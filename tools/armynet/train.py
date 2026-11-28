@@ -392,7 +392,8 @@ def value_eval(p, t):
 
 
 @torch.no_grad()
-def evaluate(model, games, dev, n_games=40, per_game=40):
+def evaluate(model, games, dev, n_games=40, per_game=40, only=None):
+    """only: {path: teams}, to score only those teams' orders (the rules sides of own games)."""
     model.eval()
     rng = random.Random(1)
     games = games[:]
@@ -413,7 +414,8 @@ def evaluate(model, games, dev, n_games=40, per_game=40):
         g = Game(path, rng=np.random.default_rng(7))
         if not g.examples:
             continue
-        exs = [g.example(t, f) for t, f in rng.sample(g.examples, min(per_game, len(g.examples)))]
+        pool = g.examples if only is None else [e for e in g.examples if e[0] in only.get(path, ())]
+        exs = [g.example(t, f) for t, f in rng.sample(pool, min(per_game, len(pool)))]
         exs = [e for e in exs if len(e["tok"])]
         if not exs:
             continue
@@ -589,6 +591,8 @@ def evaluate(model, games, dev, n_games=40, per_game=40):
             "dist_early": [len(early_m), round(med(early_m)), round(med(early_k))] if early_m else None,
             "dist_late": [len(late_m), round(med(late_m)), round(med(late_k))] if late_m else None,
             "retreat_orders": len(retreat_hit),
+            # of ordered units under enemy weapons, the share the label sends back
+            "retreat_share": round(len(retreat_hit) / max(len(retreat_hit) + len(stay_mass), 1), 3),
             "retreat_recall": round(float(np.mean(retreat_hit)), 3) if retreat_hit else None,
             "p_act_retreat": round(float(np.mean(retreat_p)), 3) if retreat_p else None,
             "retreat_mass": round(float(np.mean(retreat_mass)), 3) if retreat_mass else None,
@@ -640,19 +644,20 @@ def main(a):
     crng = random.Random(7)
     # --learn-only: these parameter prefixes learn at the full rate, the rest at --rest-lr times it, 0 = frozen
     learn = tuple(filter(None, opt("--learn-only", "").split(",")))
-    groups = [{"params": list(model.parameters()), "lr": 3e-4}]
+    lr0 = float(opt("--lr", "3e-4"))  # the peak rate (OneCycle) or the held one before decay (--constant-lr)
+    groups = [{"params": list(model.parameters()), "lr": lr0}]
     if learn:
         rest_lr = float(opt("--rest-lr", "0"))
         named = list(model.named_parameters())
-        groups = [{"params": [p_ for k, p_ in named if k.startswith(learn)], "lr": 3e-4}]
+        groups = [{"params": [p_ for k, p_ in named if k.startswith(learn)], "lr": lr0}]
         rest = [p_ for k, p_ in named if not k.startswith(learn)]
         for p_ in rest:
             p_.requires_grad_(rest_lr > 0)
         if rest_lr > 0:
-            groups.append({"params": rest, "lr": 3e-4 * rest_lr})
+            groups.append({"params": rest, "lr": lr0 * rest_lr})
         print("learning %d tensors (%d weights) at the full rate, %d at x%g" % (
             len(groups[0]["params"]), sum(p_.numel() for p_ in groups[0]["params"]), len(rest), rest_lr), flush=True)
-    optim = torch.optim.AdamW(groups, lr=3e-4, weight_decay=0.01)
+    optim = torch.optim.AdamW(groups, lr=lr0, weight_decay=0.01)
     if "--constant-lr" in a:  # an open-ended run: warm up, then decay as 1/sqrt(steps) past 5000
         # (11-19: at a held 2e-4 the held-out place error drifted 668 -> 680 -> 701 over 30k steps)
         sched = torch.optim.lr_scheduler.LambdaLR(

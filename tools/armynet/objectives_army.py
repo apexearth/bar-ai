@@ -54,6 +54,8 @@ FRESH_S = 30.0
 REACH_PAD = 200.0
 CL_R = 800.0
 BASE_R = 1500.0
+UH_R = 600.0      # serve.py --unit-contact: a unit with a visible enemy army unit this close follows the unit heads
+MEX_AIM_R = 300.0  # an order aimed this close to a remembered enemy extractor is aimed at it
 ADV_RATIO = 1.5
 KNOW_R = 1500.0
 FLIP_S = 60.0
@@ -122,7 +124,7 @@ def within(x, z, xs, zs, r):
     return ((xs - x) ** 2 + (zs - z) ** 2) <= r * r
 
 
-def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=None, side=""):
+def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=None, side="", seat=None):
     g = Game(path, rng=np.random.default_rng(0))
     z = np.load(path)
     teams = {int(t[0]): (int(t[1]), bool(t[2]), float(t[3])) for t in z["teams"]}
@@ -131,9 +133,16 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
     if side and model_team is not None:
         mal = teams[model_team][0]
         sides = [s_ for s_ in sides if (s_ == mal) == (side == "model")]
+    if seat is not None:
+        sides = [s_ for s_ in sides if seat in teams and s_ == teams[seat][0]]
     if not sides:
         return None
     com = g.ucls == CLS_COM
+    # enemy metal extractors, by name (the defs carry no extractor flag)
+    is_mex = np.zeros(len(g.d_metal), bool)
+    for d_, n_ in g.d_names.items():
+        if 0 <= d_ < len(is_mex) and ("mex" in n_ or "moho" in n_):
+            is_mex[d_] = True
     start = {}
     for t in np.unique(g.uteam[com]):
         m = com & (g.uteam == t)
@@ -142,7 +151,7 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
     rng = np.random.default_rng(1)
     end_f = int(g.frames.max())
     step = int(STEP_S * 30)
-    out = {"recs": [], "funnel": [], "stints": [], "cms": [], "flips": defaultdict(float), "kills": 0.0, "lost_cl": 0.0, "mid": [], "odds": [], "odds_lost": defaultdict(float), "atcl": [], "fights": [], "lost6": [], "outranged": [], "deaths_o": 0.0, "deaths_known": 0.0}
+    out = {"recs": [], "funnel": [], "stints": [], "cms": [], "flips": defaultdict(float), "kills": 0.0, "lost_cl": 0.0, "mid": [], "odds": [], "odds_lost": defaultdict(float), "atcl": [], "fights": [], "lost6": [], "outranged": [], "deaths_o": 0.0, "deaths_known": 0.0, "seat_odds": [], "seat_first": [], "kills_d": [0.0, 0.0], "lost_cl_d": [0.0, 0.0], "clmt_d": [0.0, 0.0], "dstays": [], "answer": [], "front": [0.0, 0.0]}
     dfr = defaultdict(list)  # uid -> frames of its recorded orders (any issuer: the model, a player, the AI)
     for fr_, u_ in zip(g.decisions[:, 0].astype(np.int64).tolist(), g.decisions[:, 3].astype(np.int64).tolist()):
         dfr[u_].append(fr_)
@@ -169,13 +178,14 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
         bases = [start[t] for t in foe_t]
         if not shuffle:
             out["mid"].append(middle(g, ally, depth, end_f))
-        ep, lastdir, stint = {}, {}, {}
+        ep, lastdir, stint, dstay = {}, {}, {}, {}
         odds_last = {}  # uid -> (odds class, metal, frame) at its last sample in contact
         tgt_last = {}   # uid -> the building it was last told to attack at a live cluster
         prev_o, prev_f = {}, {}  # uid -> (x, z, metal, def) of our and their armed units at the last sample
         fights, recent = [], []  # open fights (first contact, arrivals); our contacts of the last FIGHT_GAP_S
         pend, last_seen = [], {}
-        prev_live, prev_cover = {}, set()
+        prev_live, prev_cover, prev_cover_d = {}, set(), set()
+        prev_own, pend_ans = {}, []   # our buildings at the last sample; our buildings lost on our half, unanswered yet
         for f in range(step, end_f + 1, step):
             rows = g.rows_at(f)
             if not len(rows):
@@ -199,12 +209,69 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
             live = {int(u): float(g.d_metal[d_]) for u, d_ in zip(luid, rdef[le])}
             lhp = ru[le, 8] * g.d_hp[rdef[le]]   # each live enemy building's health now
             lmetal = g.d_metal[rdef[le]]
+            ldef = g.d_g[rdef[le]] > 0                  # live enemy buildings with a ground weapon (defences)
+            ldx, ldz, ldr = lx[ldef], lz[ldef], g.d_range[rdef[le]][ldef]
+            # known enemy defences (this side's memory), for the stays inside their range
+            kd_ = mst & (g.d_g[md] > 0)
+            kdx_, kdz_, kdr_ = mx[kd_], mz[kd_], g.d_range[md[kd_]]
             died = [u for u in prev_live if u not in live]
             if not shuffle:
+                # a building dying in the reach of units on a stay is credited to them in equal shares
+                for u in died:
+                    hold_ = [ds for ds in dstay.values() if u in ds["now"]]
+                    for ds in hold_:
+                        ds["kill"] += prev_live[u] / len(hold_)
+            if not shuffle:
                 out["kills"] += sum(prev_live[u] for u in died if u in prev_cover)
+                for u in died:
+                    if u in prev_cover:
+                        out["kills_d"][int(u in prev_cover_d)] += prev_live[u]
             dead = set(died)
-            arm = mine & built & np.isin(rcls, (CLS_ARMY, CLS_AIR)) & ((g.d_g[rdef] + g.d_a[rdef]) > 0)
+            arm = (mine if seat is None else mine & (g.uteam[rows] == seat)) & built & np.isin(rcls, (CLS_ARMY, CLS_AIR)) & ((g.d_g[rdef] + g.d_a[rdef]) > 0)
             ahead = float(g.d_metal[rdef[arm]].sum()) > ADV_RATIO * max(their_army, 1.0)
+            # our armed metal inside the range of a stay's covering defences: at its entry, and at the next sample
+            arx_, arz_, arm_m = ru[arm, 4], ru[arm, 5], g.d_metal[rdef[arm]]
+            # serve's unit-contact rule: a visible enemy army unit within UH_R; and the remembered enemy extractors
+            vis_ = ((ru[:, 10].astype(np.int64) >> (2 * k)) & 1) > 0
+            ea_ = (rally != ally) & (rally >= 0) & built & (rcls == CLS_ARMY) & (g.d_g[rdef] > 0) & vis_
+            eax_, eaz_ = ru[ea_, 4], ru[ea_, 5]
+            km_ = mst & is_mex[md]
+            kmx_, kmz_ = mx[km_], mz[km_]
+
+            def fr_in(cov_, covr_):
+                if not len(cov_) or not len(arx_):
+                    return 0.0
+                d2_ = (arx_[:, None] - cov_[None, :, 0]) ** 2 + (arz_[:, None] - cov_[None, :, 1]) ** 2
+                return float(arm_m[(d2_ <= covr_[None, :] ** 2).any(1)].sum())
+            if not shuffle:
+                for ds in dstay.values():
+                    if ds["e1"] is None and ds["f"] < f:
+                        ds["e1"] = fr_in(ds["cov0"], ds["covr0"])
+                # the front (the Fable session 11-28, Battle Blitz): army metal-time standing between our front-most
+                # building and their nearest known building along the line between the bases; and for each of our
+                # buildings lost on our half from minute 3, the seconds until an armed unit of ours is within 1,000 of
+                # it (-1: none within 120 s)
+                own_b = {int(u_): (float(x_), float(z_)) for u_, x_, z_ in zip(ruid[ob], ox, oz)}
+                if f >= 3 * 1800:
+                    for u_, (x_, z_) in prev_own.items():
+                        if u_ not in own_b and depth(x_, z_) < 0.5:
+                            pend_ans.append((f, x_, z_))
+                keep_ = []
+                for fd_, x_, z_ in pend_ans:
+                    if len(arx_) and bool((((arx_ - x_) ** 2 + (arz_ - z_) ** 2) <= 1000 ** 2).any()):
+                        out["answer"].append((f - fd_) / 30.0)
+                    elif f - fd_ > 120 * 30:
+                        out["answer"].append(-1.0)
+                    else:
+                        keep_.append((fd_, x_, z_))
+                pend_ans = keep_
+                prev_own = own_b
+                if len(ox) and len(bx) and len(arx_):
+                    dep = lambda xs, zs: ((np.asarray(xs) - o[0]) * ax[0] + (np.asarray(zs) - o[1]) * ax[1]) / L2
+                    our_front, their_front = float(dep(ox, oz).max()), float(dep(bx, bz).min())
+                    da_ = dep(arx_, arz_)
+                    out["front"][0] += float(arm_m.sum()) * STEP_S
+                    out["front"][1] += float(arm_m[(da_ >= our_front) & (da_ <= their_front)].sum()) * STEP_S
             # odds in contact (ground truth): an armed enemy unit within our unit's reach; ours and theirs armed metal
             # within ODDS_R of our unit; the order measured against their armed units' centre there
             odds = {}
@@ -225,9 +292,18 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
                 far = ((d2o > FAR_R * FAR_R) @ om) / max(tot, 1.0)
                 reach_o = g.d_range[rdef[oj]] + REACH_PAD
                 touch = (d2f <= reach_o[:, None] ** 2).any(1)
+                if seat is not None:  # the seat's allies (same side, other teams): their armed metal near each unit
+                    aj = np.nonzero(mine & (g.uteam[rows] != seat) & built & np.isin(rcls, (CLS_ARMY, CLS_AIR))
+                                    & ((g.d_g[rdef] + g.d_a[rdef]) > 0))[0]
+                    d2a = (ox_[:, None] - ru[aj, 4][None]) ** 2 + (oz_[:, None] - ru[aj, 5][None]) ** 2
+                    allies_n = (d2a <= ODDS_R * ODDS_R) @ g.d_metal[rdef[aj]]
                 for q in np.nonzero(touch)[0]:
                     r_ = ours_n[q] / max(theirs_n[q], 1.0)
                     c_ = "outgunned" if r_ < 1.0 / ADV_RATIO else ("ahead" if r_ > ADV_RATIO else "even")
+                    if seat is not None:
+                        r2 = (ours_n[q] + allies_n[q]) / max(theirs_n[q], 1.0)
+                        out["seat_odds"].append((float(om[q]) * STEP_S, c_, r2 < 1.0 / ADV_RATIO, allies_n[q] > 0,
+                                                 float(allies_n[q])))
                     nf = d2f[q] <= max(ODDS_R, float(reach_o[q])) ** 2
                     odds[int(oj[q])] = (c_, float((fx_[nf] * fm[nf]).sum() / fm[nf].sum()),
                                         float((fz_[nf] * fm[nf]).sum() / fm[nf].sum()),
@@ -238,6 +314,8 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
                            for fr_, px_, pz_ in recent):
                         continue
                     at0 = d2o[q] <= FIGHT_R * FIGHT_R
+                    if seat is not None:
+                        out["seat_first"].append((float(ours_n[q]), float(allies_n[q]), float(theirs_n[q])))
                     fights.append({"f": f, "x": x_, "z": z_, "ours": float(ours6[q]), "theirs": float(theirs6[q]),
                                    "tot": tot, "seen": set(ruid[oj[at0]].astype(np.int64).tolist()), "a10": 0.0, "a60": 0.0,
                                    "near": float(((d2o[q] <= JOIN_R * JOIN_R) @ om)), "lost_o": 0.0, "lost_f": 0.0})
@@ -288,7 +366,7 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
                         if u_ not in ft["seen"]:
                             ft["seen"].add(u_)
                             ft["a10" if f - ft["f"] <= ARRIVE_A_S * 30 else "a60"] += float(g.d_metal[rdef[j_]])
-            cover = set()
+            cover, cover_d = set(), set()
             alive = set()
             mnt = f / 1800.0
             for j in np.nonzero(arm)[0]:
@@ -329,9 +407,43 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
                 at_cl = ucm >= floor
                 inreach = set(luid[within(ux, uz, lx, lz, reach)].tolist()) if len(lx) else set()
                 at_live = at_cl and bool(inreach)
-                in_range = bool(len(lx)) and bool(within(ux, uz, lx, lz, float(g.d_range[df])).any())
+                if not shuffle:
+                    # a stay: at a live cluster inside a known defence's range, until it leaves, dies, or what it
+                    # stood against is destroyed (the buildings in its reach, or every defence that covered it)
+                    kin = (((kdx_ - ux) ** 2 + (kdz_ - uz) ** 2) <= kdr_ ** 2) if len(kdx_) else np.zeros(0, bool)
+                    if at_live and kin.any():
+                        if uid not in dstay:
+                            c0_ = np.stack([kdx_[kin], kdz_[kin]], 1)
+                            uh_ = bool(len(eax_)) and bool((((eax_ - ux) ** 2 + (eaz_ - uz) ** 2) <= UH_R ** 2).any())
+                            dstay[uid] = {"f": f, "w": w, "kill": 0.0, "cov0": c0_, "covr0": kdr_[kin],
+                                          "e0": fr_in(c0_, kdr_[kin]), "e1": None,
+                                          "dm": float(g.d_metal[md[kd_][kin]].sum()),
+                                          "name": g.d_names.get(df, str(df)), "air": bool(rcls[j] == CLS_AIR),
+                                          "uh": uh_}
+                        ds = dstay[uid]
+                        ds["now"] = inreach
+                        # where it stands, at its latest sample in the stay: its own range, the nearest covering gun's
+                        # distance and range
+                        dk_ = np.hypot(kdx_[kin] - ux, kdz_[kin] - uz)
+                        q_ = int(np.argmin(dk_))
+                        ds["geo"] = (float(g.d_range[df]), float(dk_[q_]), float(kdr_[kin][q_]))
+                        ds["cov"] = np.stack([kdx_[kin], kdz_[kin]], 1)
+                    elif uid in dstay:
+                        ds = dstay.pop(uid)
+                        if ds["now"] and ds["now"] <= dead:
+                            end_ = "cluster destroyed"
+                        elif not any(((np.abs(kdx_ - cx) < 1) & (np.abs(kdz_ - cz) < 1)).any()
+                                     for cx, cz in ds["cov"]) if len(kdx_) else True:
+                            end_ = "defence destroyed"
+                        else:
+                            end_ = "left"
+                        out["dstays"].append((ds["w"], end_, (f - ds["f"]) / 30.0, ds["kill"], ds["e0"], -1.0 if ds["e1"] is None else ds["e1"], ds["dm"], ds["name"], ds["air"], ds["uh"], ds.get("geo")))
+                in_range =bool(len(lx)) and bool(within(ux, uz, lx, lz, float(g.d_range[df])).any())
                 kind = {10: "move", 15: "patrol", 16: "fight", 20: "attack"}.get(cmd, "none") if ordered else "none"
-                out["recs"].append((w * STEP_S, tag, ahead, udep, at_cl, at_cl and not inreach, at_live, mnt, in_range, kind))
+                aim_pres = has and any(within(tx, tz, b[0], b[1], BASE_R) for b in pres)
+                aim_mex = has and bool(len(kmx_)) and bool(within(tx, tz, kmx_, kmz_, MEX_AIM_R).any())
+                out["recs"].append((w * STEP_S, tag, ahead, udep, at_cl, at_cl and not inreach, at_live, mnt, in_range, kind,
+                                    aim_pres, aim_mex))
                 if j in odds:
                     c_, cx_, cz_, r6_, far_ = odds[j]
                     if has:
@@ -359,6 +471,11 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
                     s = stint.setdefault(uid, {"f": f, "w": w, "had": set()})
                     s["had"] |= inreach
                     s["now"] = inreach
+                    # under an enemy defence: inside the weapon range of a live armed enemy building
+                    s["def"] = bool(len(ldx)) and bool((((ldx - ux) ** 2 + (ldz - uz) ** 2) <= ldr ** 2).any())
+                    out["clmt_d"][int(s["def"])] += w * STEP_S
+                    if s["def"]:
+                        cover_d |= inreach
                     if rcls[j] == CLS_ARMY:
                         # what a ground unit at a live cluster is told: an attack on a building (which one, of those in
                         # its reach: the nearest, the weakest, the most metal), an attack on something else, or the kind
@@ -441,11 +558,17 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
                 s = stint.pop(uid)
                 out["stints"].append((s["w"], "died", (f - s["f"]) / 30.0, "-", ""))
                 out["lost_cl"] += s["w"]
-            prev_live, prev_cover = live, cover
+                out["lost_cl_d"][int(s.get("def", False))] += s["w"]
+            for uid in [u for u in dstay if u not in alive]:
+                ds = dstay.pop(uid)
+                out["dstays"].append((ds["w"], "died", (f - ds["f"]) / 30.0, ds["kill"], ds["e0"], -1.0 if ds["e1"] is None else ds["e1"], ds["dm"], ds["name"], ds["air"], ds["uh"], ds.get("geo")))
+            prev_live, prev_cover, prev_cover_d = live, cover, cover_d
         for cur in ep.values():
             out["funnel"].append(_close(cur, "open", *cur["last"]))
         for s in stint.values():
             out["stints"].append((s["w"], "open", (end_f - s["f"]) / 30.0, "-", ""))
+        for ds in dstay.values():
+            out["dstays"].append((ds["w"], "open", (end_f - ds["f"]) / 30.0, ds["kill"], ds["e0"], -1.0 if ds["e1"] is None else ds["e1"], ds["dm"], ds["name"], ds["air"], ds["uh"], ds.get("geo")))
         for i_, u_, f_ in pend:
             ls_ = last_seen.get(u_, f_)
             if ls_ < f_ + NONE_WAIT_S * 30 and ls_ < end_f - step:
@@ -563,6 +686,9 @@ def main():
     ap.add_argument("--floor", type=float, default=FLOOR, help="cluster metal floor (default %(default)s)")
     ap.add_argument("--mvr-log", default="", help="model_vs_rules.sh run log(s), comma list: which team the model had")
     ap.add_argument("--side", choices=("", "model", "rules"), default="", help="with --mvr-log: read only that side")
+    ap.add_argument("--seat", type=int, default=None,
+                    help="a team game: only this team's armed units are read (and counted as ours in the odds), "
+                         "beside its allies' buildings and sight; use with --match on one game")
     a = ap.parse_args()
     fs = files(a.roots)
     if a.match:
@@ -585,11 +711,11 @@ def main():
             p_ = ln.split()
             if len(p_) >= 7 and p_[0] == "seed":
                 mt[Path(p_[6]).name] = int(p_[3].lstrip("t"))
-    A = {"recs": [], "funnel": [], "stints": [], "cms": [], "flips": defaultdict(float), "kills": 0.0, "lost_cl": 0.0, "mid": [], "odds": [], "odds_lost": defaultdict(float), "atcl": [], "fights": [], "lost6": [], "outranged": [], "deaths_o": 0.0, "deaths_known": 0.0}
+    A = {"recs": [], "funnel": [], "stints": [], "cms": [], "flips": defaultdict(float), "kills": 0.0, "lost_cl": 0.0, "mid": [], "odds": [], "odds_lost": defaultdict(float), "atcl": [], "fights": [], "lost6": [], "outranged": [], "deaths_o": 0.0, "deaths_known": 0.0, "seat_odds": [], "seat_first": [], "kills_d": [0.0, 0.0], "lost_cl_d": [0.0, 0.0], "clmt_d": [0.0, 0.0], "dstays": [], "answer": [], "front": [0.0, 0.0]}
     games = 0
     for p in fs:
         try:
-            o = read_game(p, a.who, a.top_quartile, a.winners, skill_cut, a.shuffle, a.floor, mt.get(Path(p).stem), a.side)
+            o = read_game(p, a.who, a.top_quartile, a.winners, skill_cut, a.shuffle, a.floor, mt.get(Path(p).stem), a.side, a.seat)
         except Exception as ex:  # noqa: BLE001
             print("skip", os.path.basename(p), type(ex).__name__, ex, file=sys.stderr)
             continue
@@ -600,16 +726,38 @@ def main():
             A["odds_lost"][kk] += v
         A["deaths_o"] += o["deaths_o"]
         A["deaths_known"] += o["deaths_known"]
-        for kk in ("recs", "funnel", "stints", "cms", "mid", "odds", "atcl", "fights", "lost6", "outranged"):
+        for kk in ("recs", "funnel", "stints", "cms", "mid", "odds", "atcl", "fights", "lost6", "outranged",
+                   "seat_odds", "seat_first", "dstays", "answer"):
             A[kk] += o[kk]
         A["kills"] += o["kills"]
         A["lost_cl"] += o["lost_cl"]
+        for i_ in (0, 1):
+            A["kills_d"][i_] += o["kills_d"][i_]
+            A["lost_cl_d"][i_] += o["lost_cl_d"][i_]
+            A["clmt_d"][i_] += o["clmt_d"][i_]
+            A["front"][i_] += o["front"][i_]
         for kk, v in o["flips"].items():
             A["flips"][kk] += v
     R = A["recs"]
     if not R:
         print("no states")
         return
+    if A["front"][0]:
+        ans = np.array(A["answer"]) if A["answer"] else np.zeros(0)
+        hit = ans[ans >= 0]
+        print("front      army metal-time between our front-most building and their nearest known one %.3f | our "
+              "buildings lost on our half from minute 3: %d, an armed unit of ours within 1,000 after a median %.0f s "
+              "(within 30 s %.3f), none within 120 s %.3f" % (
+                  A["front"][1] / A["front"][0], len(ans), float(np.median(hit)) if len(hit) else float("nan"),
+                  float((hit <= 30).sum()) / max(len(ans), 1), float((ans < 0).sum()) / max(len(ans), 1)))
+    # targets made 11-27: their presumed start positions while unseen, and their remembered extractors -- the share of
+    # armed metal-time whose standing order is aimed there (of all, and of the time with an order to somewhere else)
+    wall = sum(r[0] for r in R) or 1.0
+    wo = sum(r[0] for r in R if r[1] not in ("idle:target", "idle:fwd", "idle:home")) or 1.0
+    print("targets    aimed at a presumed enemy start not yet seen %.3f of metal-time (%.3f of ordered), at a remembered "
+          "enemy extractor %.3f (%.3f of ordered)" % (
+              sum(r[0] for r in R if len(r) > 10 and r[10]) / wall, sum(r[0] for r in R if len(r) > 10 and r[10]) / wo,
+              sum(r[0] for r in R if len(r) > 11 and r[11]) / wall, sum(r[0] for r in R if len(r) > 11 and r[11]) / wo))
     der = 10 ** otsu(np.log10(np.maximum(A["cms"], 1.0))) if A["cms"] else 0.0
     print("games %d  army samples %d  cluster floor %.0f (Otsu on this set: %.0f)%s" % (
         games, len(R), a.floor, der, "  SHUFFLED targets" if a.shuffle else ""))
@@ -658,6 +806,115 @@ def main():
                 shares(nn, lambda x: x[4], ("same", "ghost", "window", "idle", "dead")), len(nn)))
         print("           our army metal lost at a live cluster %.0f per building metal killed there %.0f: %.2f" % (
             A["lost_cl"], A["kills"], A["lost_cl"] / A["kills"] if A["kills"] else float("nan")))
+        tm = sum(A["clmt_d"]) or 1.0
+        print("           under an enemy defence's range (a live armed enemy building reaches the unit) / not: "
+              "metal-time %.3f / %.3f, killed per 1,000 metal-min %.0f / %.0f, lost %.0f / %.0f, lost per killed "
+              "%.2f / %.2f" % (A["clmt_d"][1] / tm, A["clmt_d"][0] / tm,
+                               60000 * A["kills_d"][1] / max(A["clmt_d"][1], 1), 60000 * A["kills_d"][0] / max(A["clmt_d"][0], 1),
+                               A["lost_cl_d"][1], A["lost_cl_d"][0],
+                               A["lost_cl_d"][1] / max(A["kills_d"][1], 1), A["lost_cl_d"][0] / max(A["kills_d"][0], 1)))
+    D = A["dstays"]
+    if D:
+        # stays inside a known enemy defence's range at a live cluster, per unit: how each ended, how long, the metal
+        # traded (building metal killed in its reach, shared among the units there; its own metal when it died)
+        wt = sum(x[0] for x in D) or 1.0
+        print("stays      %d unit stays inside a known defence's range at a live cluster, %.0f metal; killed %.0f, "
+              "lost %.0f (lost per killed %.2f)" % (
+                  len(D), wt, sum(x[3] for x in D), sum(x[0] for x in D if x[1] == "died"),
+                  sum(x[0] for x in D if x[1] == "died") / max(sum(x[3] for x in D), 1)))
+        for lo, hi, nm in ((0, 30, "under 30 s"), (30, 1e9, "30 s or more")):
+            sub = [x for x in D if lo <= x[2] < hi]
+            if not sub:
+                continue
+            ws = sum(x[0] for x in sub) or 1.0
+            print("           %s: %d stays, %.3f of stay metal, median %.0f s" % (
+                nm, len(sub), ws / wt, np.median([x[2] for x in sub])))
+            for e_ in ("cluster destroyed", "defence destroyed", "left", "died", "open"):
+                se = [x for x in sub if x[1] == e_]
+                if not se:
+                    continue
+                we = sum(x[0] for x in se)
+                ke = sum(x[3] for x in se)
+                extra = ""
+                if e_ == "died":
+                    cheap = [x for x in se if x[3] < x[0]]
+                    extra = " | died having killed less than its own metal %.3f of stay metal" % (
+                        sum(x[0] for x in cheap) / ws)
+                print("             %-17s %.3f of the metal, median %4.0f s, killed per stay metal %.2f%s" % (
+                    e_, we / ws, np.median([x[2] for x in se]), ke / max(we, 1), extra))
+        # how the short stays that die for little arrive: our armed metal inside the covering defences' range at entry
+        # and at the next sample (10 s on), against those defences' own metal; and which unit types they are
+        for part, is_air in (("ground", False), ("air", True)):
+            Dp = [x for x in D if x[8] == is_air]
+            sh = [x for x in Dp if x[2] < 30]
+            wsh = sum(x[0] for x in sh) or 1.0
+            lost_p = sum(x[0] for x in Dp if x[1] == "died")
+            print("arrival    %s: %d stays, %.3f of stay metal; lost per killed %.2f; short stays %.3f of its stay "
+                  "metal, of which died for little %.3f" % (
+                      part, len(Dp), sum(x[0] for x in Dp) / wt, lost_p / max(sum(x[3] for x in Dp), 1),
+                      wsh / (sum(x[0] for x in Dp) or 1.0),
+                      sum(x[0] for x in sh if x[1] == "died" and x[3] < x[0]) / wsh))
+        # ground short stays by how much of ours stood in the covering defences' range at entry (x their metal): the
+        # share of entries in each band, and how often a stay entered there died for little
+        gs = [x for x in D if not x[8] and x[2] < 30]
+        if gs:
+            wg = sum(x[0] for x in gs) or 1.0
+            cells = []
+            for lo, hi in ((0, 1), (1, 2), (2, 4), (4, 1e9)):
+                b_ = [x for x in gs if lo <= x[4] / max(x[6], 1.0) < hi]
+                wb = sum(x[0] for x in b_)
+                dl = sum(x[0] for x in b_ if x[1] == "died" and x[3] < x[0])
+                cells.append("%s: %.3f of entries, died for little %.3f" % (
+                    "under 1x" if lo == 0 else ("%gx+" % lo if hi > 1e8 else "%g-%gx" % (lo, hi)), wb / wg,
+                    dl / wb if wb else float("nan")))
+            print("arrival    ground short stays by ours/theirs at entry: %s" % " | ".join(cells))
+        # Fable 11-28: of the ground short stays that die for little, how many had the unit heads active at entry
+        # (a visible enemy army unit within UH_R), and where each stood at its last sample: its own range against the
+        # nearest covering gun's distance and range
+        dl_ = [x for x in D if not x[8] and x[2] < 30 and x[1] == "died" and x[3] < x[0] and x[10] is not None]
+        if dl_:
+            wd_ = sum(x[0] for x in dl_) or 1.0
+            for nm_, part_ in (("unit heads active at entry", [x for x in dl_ if x[9]]),
+                               ("unit heads not active", [x for x in dl_ if not x[9]])):
+                if not part_:
+                    print("stand      ground dying for little, %s: none" % nm_)
+                    continue
+                wp_ = sum(x[0] for x in part_) or 1.0
+                out_r = [x for x in part_ if x[10][0] > x[10][2] + 50]
+                c_in = sum(x[0] for x in out_r if x[10][1] <= x[10][2]) / wp_
+                c_out = sum(x[0] for x in out_r if x[10][1] > x[10][2]) / wp_
+                blank = sum(x[0] for x in part_ if x[10][1] < 0.5 * x[10][0]) / wp_
+                print("stand      ground dying for little, %s: %.3f of the metal (%d) | outranging the gun %.3f of it: "
+                      "stood inside its range %.3f, outside %.3f | within half its own range of the gun (point blank) "
+                      "%.3f | median own range %.0f, distance to the gun %.0f, gun range %.0f" % (
+                          nm_, wp_ / wd_, len(part_), sum(x[0] for x in out_r) / wp_, c_in, c_out, blank,
+                          np.median([x[10][0] for x in part_]), np.median([x[10][1] for x in part_]),
+                          np.median([x[10][2] for x in part_])))
+        for nm, sel in (("ground short stays dying for little",
+                         lambda x: not x[8] and x[2] < 30 and x[1] == "died" and x[3] < x[0]),
+                        ("all other ground short stays",
+                         lambda x: not x[8] and x[2] < 30 and not (x[1] == "died" and x[3] < x[0])),
+                        ("air short stays dying for little", lambda x: x[8] and x[2] < 30 and x[1] == "died" and x[3] < x[0])):
+            sub = [x for x in D if sel(x)]
+            if not sub:
+                continue
+            ws = sum(x[0] for x in sub) or 1.0
+            r0 = np.array([x[4] / max(x[6], 1.0) for x in sub])
+            nx = [x for x in sub if x[5] >= 0]
+            r1 = np.array([x[5] / max(x[6], 1.0) for x in nx])
+            under0 = sum(x[0] for x in sub if x[4] < x[6]) / ws
+            under1 = sum(x[0] for x in nx if x[5] < x[6]) / (sum(x[0] for x in nx) or 1.0)
+            alone = sum(x[0] for x in sub if x[4] <= x[0] * 1.01) / ws
+            print("arrival    %s: %d, %.0f metal | ours in the covering defences' range / their metal: at entry median "
+                  "%.2f, under 1 %.3f of the metal, entered alone %.3f | at +10 s (%d) median %.2f, under 1 %.3f" % (
+                      nm, len(sub), ws, float(np.median(r0)), under0, alone, len(nx),
+                      float(np.median(r1)) if len(r1) else float("nan"), under1))
+            if "dying" in nm:
+                by = defaultdict(float)
+                for x in sub:
+                    by[x[7]] += x[0]
+                top = sorted(by.items(), key=lambda kv: -kv[1])[:10]
+                print("           by unit type (metal share): %s" % "  ".join("%s %.3f" % (k_, v_ / ws) for k_, v_ in top))
     F = A["funnel"]
     if F:
         print("funnel     %d orders at enemy buildings or base: %s" % (len(F), shares(F, lambda x: x[1], (
@@ -682,6 +939,24 @@ def main():
         lf = [x for x in A["stints"] if x[1] == "left"]
         print("           pulled out (left with a building there alive) %.3f of stints, after a median %.0f s" % (
             len(lf) / (len(A["stints"]) or 1), np.median([x[2] for x in lf]) if lf else float("nan")))
+    S = A["seat_odds"]
+    if S:  # --seat: the seat's contact time split by allied army within ODDS_R, and outgunned with allies counted
+        st_ = sum(x[0] for x in S) or 1.0
+        print("seat odds  in contact with allied army within %d: %.3f of metal-time" % (
+            ODDS_R, sum(x[0] for x in S if x[3]) / st_))
+        for lab, sel in (("allies near", True), ("alone", False)):
+            sub = [x for x in S if x[3] == sel]
+            w_ = sum(x[0] for x in sub) or 1.0
+            print("           %-11s outgunned counting only the seat %.3f, counting allies too %.3f (%.3f of contact)" % (
+                lab, sum(x[0] for x in sub if x[1] == "outgunned") / w_, sum(x[0] for x in sub if x[2]) / w_,
+                sum(x[0] for x in sub) / st_))
+        F_ = A["seat_first"]
+        if F_:
+            print("           %d first contacts: allied army within %d at %.3f of them; seat / theirs median %.2f, "
+                  "seat + allies / theirs median %.2f" % (
+                      len(F_), ODDS_R, np.mean([a_ > 0 for _, a_, _ in F_]),
+                      np.median([o_ / max(t_, 1.0) for o_, _, t_ in F_]),
+                      np.median([(o_ + a_) / max(t_, 1.0) for o_, a_, t_ in F_])))
     O = A["odds"]
     if O:
         ot = sum(x[0] for x in O)

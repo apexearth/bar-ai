@@ -20,7 +20,10 @@ FOCUS = (3, 4, 5, 6)
 CMD_SLOTS = {-1: 0, 10: 1, 16: 2, 20: 3, 15: 4}
 N_CMD = 6
 N_KIND = 6
-CHANNELS = 31
+# BARAI_DEFCOV=1 (contact5m, the Fable session 11-28): plane 31, where a known enemy defence reaches, and enemy token
+# extra 18, the building stands inside another known defence's range. Off: the inputs are exactly as before
+DEFCOV = int(os.environ.get("BARAI_DEFCOV", "") == "1")
+CHANNELS = 31 + DEFCOV
 REACH_S = 60.0  # risk / advantage fields: metal arriving within about a minute counts most (channels 29, 30)
 REACH_ROWS = 1500  # _reach_rows cache, 32 KB a row
 TOKEN_BASE = 48
@@ -29,7 +32,7 @@ TOKEN_BASE = 48
 TOKEN_F = TOKEN_BASE + STAT_F
 # enemy units the side sees now or remembers (his 11-22: the model must see enemy units): stats, class, where, how fast,
 # how long ago, in sight / radar only / remembered, a building, health while in sight, metal
-E_EXTRA = 18
+E_EXTRA = 18 + DEFCOV
 E_TOKEN_F = STAT_F + E_EXTRA
 MAX_ETOKENS = 160
 _STATS = None
@@ -1126,6 +1129,10 @@ class Game:
         self._reach(grid, 29, mx[em], mz[em], (mmetal * fade)[em], self.d_speed[md][em])
         sel = friend & built & (cls != 0) & (self.d_g[d] > 0)
         self._reach(grid, 30, x[sel], z[sel], metal[sel], self.d_speed[d][sel])
+        if DEFCOV:
+            kd = mstatic & (self.d_g[md] > 0)
+            self._splat_disk(grid, 31, mx[kd], mz[kd], np.ones(kd.sum(), np.float32), self.d_range[md][kd])
+            grid[31] = np.minimum(grid[31], 1)
 
         # tokens: own focus units, the most valuable first
         ti = np.where(mine & np.isin(cls, FOCUS) & built)[0]
@@ -1248,6 +1255,12 @@ class Game:
         e[:, b + 15] = mstatic[order]
         e[:, b + 16] = np.where(vis_now[order], hp[order], -1.0)
         e[:, b + 17] = np.log1p(metal[order]) / 10
+        if DEFCOV:
+            kd = np.nonzero(mstatic & (self.d_g[md] > 0))[0]
+            if len(kd) and len(order):
+                d2 = (mx[order][:, None] - mx[kd][None]) ** 2 + (mz[order][:, None] - mz[kd][None]) ** 2
+                cov = (d2 <= self.d_range[md[kd]][None] ** 2) & (order[:, None] != kd[None])
+                e[:, b + 18] = mstatic[order] & cov.any(1)
         return e
 
     def _memory(self, k, f, ally):

@@ -1,0 +1,1955 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market.as b/ai/Unstable/game-side/script/standard/manager/brain/market.as
+index aefb8116..ad458415 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market.as
+@@ -30,6 +30,7 @@
+ #include "market/want_mex.as"       // upgrade demand, walk safety, the mex Want
+ #include "market/want_energy.as"    // energy/convert/store Wants; the BP senses behind them
+ #include "market/want_plant.as"     // geothermal and factory-plant Wants
++#include "market/want_unit.as"      // a builder making a combat unit
+ #include "market/want_tech.as"      // mex upgrade and tech-plant Wants
+ #include "market/plot.as"           // room for a gantry: spare labs reclaimed, the ground held for it
+ #include "market/sites.as"          // where a build goes: farm rows, spot clearance, eco sites
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+index ce751b90..05e96367 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+@@ -1257,6 +1257,7 @@ Want@ ProposeStep(int step, CCircuitUnit@ unit)
+ 	else if (step == 7)  { @w = MemoPropose(1, unit);         Perf::Add("want.tech", _t); }
+ 	else if (step == 8)  { @w = MemoPropose(2, unit);         Perf::Add("want.nano", _t); }
+ 	else if (step == 9)  { @w = MemoPropose(4, unit);         Perf::Add("want.reclobs", _t); }
++	else if (step == 10) { @w = ProposeBuilderUnit(unit);     Perf::Add("want.unit", _t); }
+ 	else if (step == 11) { @w = ProposeReclaimPenned(unit);   Perf::Add("want.reclpen", _t); }
+ 	else if (step == 12) { @w = ProposeReclaimSquatter(unit); Perf::Add("want.reclsqt", _t); }
+ 	else if (step == 13) { if (!OutForUpgrades(unit)) @w = ProposeFactoryGuard(unit, AssistEcoPick(unit, ProposeAssist(unit)));  Perf::Add("want.assist", _t); }
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/execute.as b/ai/Unstable/game-side/script/standard/manager/brain/market/execute.as
+index fce6affb..7612dbb6 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/execute.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/execute.as
+@@ -949,6 +949,11 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
+ 				Task::Priority::NORMAL, ClearOfSpots(w.pos, 120.f), 300.f,
+ 				SQUARE_SIZE * 16.f);
+ 	}
++	if ((w.kind == WK_UNIT) || (w.kind == WK_HAND)) {
++		// a mobile unit from a builder's own list, built beside it (the engine walks it out like a lab's)
++		return Requests::Take(unit, w.def, Task::BuildType::RECRUIT,
++				Task::Priority::NORMAL, w.pos, 400.f, SQUARE_SIZE * 8.f);
++	}
+ 	if (w.kind == WK_TEETH) {
+ 		return Requests::Take(unit, w.def, Task::BuildType::DEFENCE,
+ 				Task::Priority::LOW, w.pos, 300.f, SQUARE_SIZE * 4.f);
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/kinds.as b/ai/Unstable/game-side/script/standard/manager/brain/market/kinds.as
+index f5efff43..ec0a5ed5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/kinds.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/kinds.as
+@@ -17,6 +17,8 @@ const int WK_SENSE = 13;
+ const int WK_AIRDEF = 14;
+ const int WK_SUPER = 15;
+ const int WK_TEETH = 16;
++const int WK_UNIT = 17;   // a builder making a combat unit (want_unit.as)
++const int WK_HAND = 18;   // a builder making a constructor (want_unit.as)
+ 
+ final class Want {
+ 	int kind = WK_NONE;
+@@ -108,8 +110,8 @@ int CategoryOf(int k)
+ 	if ((k == WK_MEX) || (k == WK_MEXUP)) return CAT_METAL;
+ 	if ((k == WK_ENERGY) || (k == WK_GEO) || (k == WK_CONVERT) || (k == WK_STORE))
+ 		return CAT_ENERGY;
+-	if ((k == WK_PLANT) || (k == WK_TECH)) return CAT_PRODUCE;
+-	if ((k == WK_NANO) || (k == WK_ASSIST)) return CAT_BP;
++	if ((k == WK_PLANT) || (k == WK_TECH) || (k == WK_UNIT)) return CAT_PRODUCE;
++	if ((k == WK_NANO) || (k == WK_ASSIST) || (k == WK_HAND)) return CAT_BP;
+ 	if ((k == WK_PROTECT) || (k == WK_TEETH)) return CAT_DEFENCE;
+ 	if (k == WK_SENSE) return CAT_SENSE;
+ 	if (k == WK_AIRDEF) return CAT_AIRDEF;
+@@ -150,6 +152,8 @@ string KindName(int k)
+ 	if (k == WK_AIRDEF) return "airdef";
+ 	if (k == WK_SUPER) return "super";
+ 	if (k == WK_TEETH) return "teeth";
++	if (k == WK_UNIT) return "unit";
++	if (k == WK_HAND) return "hand";
+ 	return "none";
+ }
+ 
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/production.as b/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
+index 8014e2b4..42078e5b 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
+@@ -306,6 +306,14 @@ int ConsInFlightAny()
+ 			&& !pd.IsRoleAny(Unit::Role::COMM.mask))
+ 			++n;
+ 	}
++	// ...and the ones a builder is making from its own list (want_unit.as)
++	for (uint i = 0; i < Requests::gLive.length(); ++i) {
++		IUnitTask@ t = Requests::gLive[i];
++		if ((t is null) || t.IsDead() || (t.buildDef is null))
++			continue;
++		if (t.buildDef.IsMobile() && t.buildDef.IsBuilder() && !t.buildDef.IsRoleAny(Unit::Role::COMM.mask))
++			++n;
++	}
+ 	return n;
+ }
+ 
+@@ -360,6 +368,41 @@ float UnspentByHands()
+ // 'i need more build power' then the butler would have been the better
+ // choice"). Armed helpers (the spider, the spy) are not it: a first draft
+ // that read "lathes, no build options" bought 117 spies.
++// What our own build tree reaches from the units we stand with (the commander first). Battle Blitz keeps the stock
++// advanced lab in the catalog, where the Butler sits beside the advanced constructor, but nothing of ours builds it:
++// there the Butler is the only constructor, and read as a helper it was never ordered (0 constructors for 14 minutes).
++array<bool> gOwnReach;
++bool gOwnReachAny = false;
++void OwnReachBuild()
++{
++	const int D = Catalog::gDefCount;
++	gOwnReach.resize(uint(D + 1));
++	for (uint i = 0; i < gOwnReach.length(); ++i)
++		gOwnReach[i] = false;
++	gOwnReachAny = false;
++	array<int> q;
++	const array<int>@ own = OwnedDefs();
++	for (uint i = 0; i < own.length(); ++i) {
++		const int d = own[i];
++		if ((d > 0) && (d <= D) && (gOwnCount[uint(d)] > 0) && (Catalog::gBuildsList[d].length() > 0)) {
++			gOwnReach[d] = true;
++			q.insertLast(d);
++		}
++	}
++	for (uint qi = 0; qi < q.length(); ++qi) {
++		const array<int>@ bl = Catalog::gBuildsList[q[qi]];
++		for (uint k = 0; k < bl.length(); ++k) {
++			const int b = bl[k];
++			if ((b <= 0) || (b > D) || gOwnReach[b] || !Catalog::gAvailable[b])
++				continue;
++			gOwnReach[b] = true;
++			gOwnReachAny = true;
++			if (Catalog::gBuildsList[b].length() > 0)
++				q.insertLast(b);
++		}
++	}
++}
++
+ array<int> gAssistFlag;   // per def: -1 unknown, 0 no, 1 yes
+ bool IsAssistDef(int d)
+ {
+@@ -383,16 +426,22 @@ bool IsAssistDef(int d)
+ 			// ...offered beside a ceiling constructor: the T1 lab's own con
+ 			// is a starter, not a helper.
+ 			yes = false;
++			OwnReachBuild();
+ 			for (int f = 1; (f <= Catalog::gDefCount) && !yes; ++f) {
+ 				if (Catalog::gMobile[f] || (Catalog::gBuildsList[f].length() == 0))
+ 					continue;
++				if (gOwnReachAny && !gOwnReach[f])
++					continue;
+ 				const array<int>@ pr = Catalog::gBuildsList[f];
+ 				bool mine = false, ceil = false;
+ 				for (uint q = 0; q < pr.length(); ++q) {
+ 					if (pr[q] == d)
+ 						mine = true;
++					// a real constructor: Battle Blitz's lab offers the Butler beside only the armed decoy
++					// commander, and read as a helper it was never ordered (0 constructors for 14 minutes)
+ 					else if (Catalog::gMobile[pr[q]] && Catalog::gBuilder[pr[q]]
+-						&& ReachesCeiling(pr[q]))
++						&& ReachesCeiling(pr[q]) && (Catalog::gDps[pr[q]] <= 0.f)
++						&& !Catalog::Def(pr[q]).IsRoleAny(Unit::Role::COMM.mask))
+ 						ceil = true;
+ 				}
+ 				yes = mine && ceil;
+@@ -402,7 +451,7 @@ bool IsAssistDef(int d)
+ 		// false for everything until BestExtract names the moho, and a "no"
+ 		// cached then stood for the game (measured: corfast assist=0 with
+ 		// every other flag right).
+-		if (BestExtract() > 0.f)
++		if ((BestExtract() > 0.f) && gOwnReachAny)
+ 			gAssistFlag[d] = yes ? 1 : 0;
+ 		return yes;
+ 	}
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/t2eco.as b/ai/Unstable/game-side/script/standard/manager/brain/market/t2eco.as
+index 8e0ad8e3..3e0ca52b 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/t2eco.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/t2eco.as
+@@ -56,7 +56,7 @@ int gT2eElec = 0, gT2eExec = 0;
+ int gT2eFusOff = 0, gT2eFusWon = 0, gT2eUpOff = 0, gT2eUpWon = 0;
+ float gT2eFusVSum = 0.f, gT2eUpVSum = 0.f, gT2eFusRel = 0.f, gT2eUpRel = 0.f;
+ int gT2eFusRelN = 0, gT2eUpRelN = 0;
+-array<int> gT2eWins(WK_TEETH + 1, 0);
++array<int> gT2eWins(WK_HAND + 1, 0);
+ array<string> gT2eLostK;
+ array<int> gT2eLostN;
+ 
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_assist.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_assist.as
+index 5dd1ba6c..5d93cbf2 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_assist.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_assist.as
+@@ -596,8 +596,8 @@ void AssistEcoList()
+ 
+ int gAeOffered = 0, gAeWon = 0, gAeTaken = 0, gAeTowersBeat = 0, gAeListN = 0;
+ float gAeOfferV = 0.f, gAeTakenV = 0.f, gAeAltV = 0.f;
+-array<int> gAeOfferK(WK_TEETH + 1);
+-array<int> gAeTakenK(WK_TEETH + 1);
++array<int> gAeOfferK(WK_HAND + 1);
++array<int> gAeTakenK(WK_HAND + 1);
+ int gAeStatAt = 0;
+ 
+ void AssistEcoStat()
+@@ -606,7 +606,7 @@ void AssistEcoStat()
+ 		return;
+ 	gAeStatAt = ai.frame + 60 * SECOND;
+ 	string byOff = "", byTak = "";
+-	for (int k = 0; k <= WK_TEETH; ++k) {
++	for (int k = 0; k <= WK_HAND; ++k) {
+ 		if (gAeOfferK[k] > 0)
+ 			byOff += " " + KindName(k) + "=" + gAeOfferK[k];
+ 		if (gAeTakenK[k] > 0)
+diff --git a/game-patches/gadgets/dev_arena.lua b/game-patches/gadgets/dev_arena.lua
+index 2bf87fe8..5a3d630e 100644
+--- a/game-patches/gadgets/dev_arena.lua
++++ b/game-patches/gadgets/dev_arena.lua
+@@ -38,6 +38,14 @@
+ --   [BARAI_ARENA] round=N ally=A team=T def=D n=K x=.. z=..
+ --   [BARAI_ARENA_END] round=N frames=F winner=A alive0=.. alive1=..
+ --                     metal0=.. metal1=.. spawn0=.. spawn1=.. flip=0|1
++--
++-- SCENARIO MODE (the scenario gym, results/armynet/2026-11-27-scenario-gym-design.md):
++--   dev_arena_scenario  name: loads luarules/configs/arena_scenarios/<name>.lua, a table of units, buildings,
++--                       health, who holds still, the end rule and the time limit, per side; each try (round)
++--                       draws its jitter from dev_arena_seed + try. Sides do not flip.
++--   dev_arena_seed      the jitter seed (default 1)
++--   [BARAI_SCENARIO] try=N name=S seed=K frame=F
++--   [BARAI_SCENARIO_END] try=N name=S frames=F result=win|loss|timeout score=X killed=.. lost=.. objective=..
+ --------------------------------------------------------------------------------
+ 
+ local modOptions = Spring.GetModOptions() or {}
+@@ -144,6 +152,55 @@ local roundReason = "cap"
+ local pureDone = false
+ local parked = {}   -- unitID -> true, re-stunned every second
+ 
++-- SCENARIO MODE: the scenario table, this try's objective buildings and spawned metal
++local SCEN_NAME  = tostring(opt("dev_arena_scenario", ""))
++local SCEN_SEED  = math.floor(optNum("dev_arena_seed", 1))
++local SCEN       = nil
++local objective  = {}   -- unitID -> metal, the buildings whose death wins the try
++local objectiveM = 0
++local rngState   = 1
++local CONTROL0   = tostring(opt("dev_arena_control0", ""))   -- a scripted plan for ally 0, see runControl
++local ctlSteps, ctlDone, groupOf = {}, {}, {}
++
++local function srand(s)
++	rngState = (s * 2654435761) % 4294967296
++	if rngState == 0 then rngState = 1 end
++end
++
++local function rnd()   -- uniform [0, 1), a plain LCG so a seed gives the same try on every run
++	rngState = (rngState * 1664525 + 1013904223) % 4294967296
++	return rngState / 4294967296
++end
++
++local function loadScenario(name)
++	local path = "luarules/configs/arena_scenarios/" .. name .. ".lua"
++	if not VFS.FileExists(path) then
++		BARAI_Echo("[BARAI_SCENARIO] ERROR no file " .. path)
++		return nil
++	end
++	local ok, t = pcall(VFS.Include, path)
++	if not ok or type(t) ~= "table" or type(t.sides) ~= "table" then
++		BARAI_Echo("[BARAI_SCENARIO] ERROR bad scenario " .. path .. ": " .. tostring(t))
++		return nil
++	end
++	for ally = 0, 1 do
++		local s = t.sides[ally] or {}
++		for _, e in ipairs(s.units or {}) do
++			if not UnitDefNames[e.def] then
++				BARAI_Echo("[BARAI_SCENARIO] ERROR unknown def " .. tostring(e.def))
++				return nil
++			end
++		end
++		for _, e in ipairs(s.buildings or {}) do
++			if not UnitDefNames[e.def] then
++				BARAI_Echo("[BARAI_SCENARIO] ERROR unknown def " .. tostring(e.def))
++				return nil
++			end
++		end
++	end
++	return t
++end
++
+ local function parkStarters()
+ 	for ally = 0, 1 do
+ 		local corner = (ally == 0) and { 96, 96 }
+@@ -446,6 +503,187 @@ local function aliveMetal(ally)
+ 	return m
+ end
+ 
++-- One scenario try: every side's units and buildings at the scenario's offsets from the map centre (x along the
++-- line from ally 0's start toward ally 1's, z across it), each drawn within its spread and health band from the
++-- try's seed. A side marked hold is taken from AI control and stands its ground.
++local function spawnScenario(frame)
++	srand(SCEN_SEED * 7919 + roundNo)
++	groupOf, ctlDone = {}, {}
++	ctlSteps = (CONTROL0 ~= "" and SCEN.controls and SCEN.controls[CONTROL0]) or {}
++	local cx = (anchorA[1] + anchorB[1]) / 2
++	local cz = (anchorA[2] + anchorB[2]) / 2
++	local ax, az = anchorB[5], anchorB[6]   -- toward ally 1
++	local px, pz = anchorA[3], anchorA[4]   -- across
++	local jit = SCEN.jitter or 0
++	objective, objectiveM = {}, 0
++	local made = { [0] = 0, [1] = 0 }
++	for ally = 0, 1 do
++		local side = SCEN.sides[ally] or {}
++		local teams = Spring.GetTeamList(ally)
++		local team = teams and teams[1]
++		spawnM[ally] = 0
++		curTotal[ally] = 0
++		if team then
++			local function place(e, isBuilding)
++				local n = e.n or 1
++				for k = 1, n do
++					local sp = e.spread or 0
++					local ox = (e.x or 0) + (rnd() * 2 - 1) * (sp + jit)
++					local oz = (e.z or 0) + (n > 1 and (k - (n + 1) / 2) * (e.pitch or PITCH) or 0)
++						+ (rnd() * 2 - 1) * (sp + jit)
++					local ux = math.max(64, math.min(mapX - 64, cx + ax * ox + px * oz))
++					local uz = math.max(64, math.min(mapZ - 64, cz + az * ox + pz * oz))
++					local d = UnitDefNames[e.def]
++					local facing = (ally == 0) and 0 or 2
++					local id = Spring.CreateUnit(d.id, ux, Spring.GetGroundHeight(ux, uz), uz, facing, team)
++					if id then
++						local hb = e.health or { 1, 1 }
++						local h = hb[1] + (hb[2] - hb[1]) * rnd()
++						local maxH = select(2, Spring.GetUnitHealth(id)) or 1
++						Spring.SetUnitHealth(id, math.max(1, maxH * h))
++						if (side.hold or (ally == 0 and CONTROL0 ~= "")) and not isBuilding then
++							Spring.SetUnitRulesParam(id, "disableAiControl", 1)
++						end
++						if side.hold and not isBuilding then
++							Spring.GiveOrderToUnit(id, CMD.MOVE_STATE, { 0 }, 0)
++						end
++						groupOf[id] = e.group or "all"
++						spawned[ally][id] = true
++						spawnM[ally] = spawnM[ally] + (d.metalCost or 0)
++						curTotal[ally] = curTotal[ally] + 1
++						made[ally] = made[ally] + 1
++						if e.objective then
++							objective[id] = d.metalCost or 0
++							objectiveM = objectiveM + (d.metalCost or 0)
++						end
++					end
++				end
++			end
++			for _, e in ipairs(side.buildings or {}) do place(e, true) end
++			for _, e in ipairs(side.units or {}) do place(e, false) end
++		end
++	end
++	BARAI_Echo(string.format("[BARAI_SCENARIO] try=%d name=%s seed=%d frame=%d spawned0=%d spawned1=%d "
++		.. "metal0=%.0f metal1=%.0f objective=%.0f", roundNo, SCEN_NAME, SCEN_SEED, frame, made[0], made[1],
++		spawnM[0], spawnM[1], objectiveM))
++	return made[0], made[1]
++end
++
++-- SCRIPTED CONTROLS (dev_arena_control0): ally 0 taken from AI control and played by a fixed plan, to check that
++-- a scenario separates a known-bad play from a known-good one before any model learns on it. The plans are the
++-- scenario's own (SCEN.controls[name]): a list of steps, each {who = group, cmd = "move"|"fight"|"attack_defences"|
++-- "attack_objective", at = {x, z}, after = {group, within}} run once its condition holds.
++local function worldAt(o)
++	local cx = (anchorA[1] + anchorB[1]) / 2
++	local cz = (anchorA[2] + anchorB[2]) / 2
++	return cx + anchorB[5] * o[1] + anchorA[3] * o[2], cz + anchorB[6] * o[1] + anchorA[4] * o[2]
++end
++
++local function groupUnits(g)
++	local out = {}
++	for id in pairs(spawned[0]) do
++		if groupOf[id] == g and Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
++			out[#out + 1] = id
++		end
++	end
++	return out
++end
++
++local function groupCentre(g)
++	local sx, sz, n = 0, 0, 0
++	for _, id in ipairs(groupUnits(g)) do
++		local x, _, z = Spring.GetUnitPosition(id)
++		sx, sz, n = sx + x, sz + z, n + 1
++	end
++	if n == 0 then return nil end
++	return sx / n, sz / n
++end
++
++local function runControl(frame)
++	for i, st in ipairs(ctlSteps) do
++		if not ctlDone[i] then
++			local ready = true
++			if st.after then
++				local ax, az = groupCentre(st.after[1])
++				local bx, bz = groupCentre(st.who)
++				ready = ax and bx and ((ax - bx) ^ 2 + (az - bz) ^ 2 <= st.after[2] ^ 2) or false
++			end
++			if ready then
++				ctlDone[i] = true
++				local units = groupUnits(st.who)
++				if st.cmd == "move" or st.cmd == "fight" then
++					local x, z = worldAt(st.at)
++					local c = (st.cmd == "move") and CMD.MOVE or CMD.FIGHT
++					Spring.GiveOrderToUnitArray(units, c, { x, Spring.GetGroundHeight(x, z), z }, 0)
++				else
++					-- attack every target of the kind in turn, the nearest first (units stop at their own range)
++					local targets = {}
++					for id in pairs(spawned[1]) do
++						local d = UnitDefs[Spring.GetUnitDefID(id) or -1]
++						local armed = d and d.weapons and #d.weapons > 0
++						if Spring.ValidUnitID(id) and ((st.cmd == "attack_defences" and armed and (d.speed or 0) == 0)
++								or (st.cmd == "attack_objective" and objective[id])) then
++							targets[#targets + 1] = id
++						end
++					end
++					local gx, gz = groupCentre(st.who)
++					if gx then
++						table.sort(targets, function(a, b)
++							local ax, _, az = Spring.GetUnitPosition(a)
++							local bx, _, bz = Spring.GetUnitPosition(b)
++							return (ax - gx) ^ 2 + (az - gz) ^ 2 < (bx - gx) ^ 2 + (bz - gz) ^ 2
++						end)
++					end
++					for k, t in ipairs(targets) do
++						Spring.GiveOrderToUnitArray(units, CMD.ATTACK, { t }, (k > 1 or (st.queue and true)) and { "shift" } or 0)
++					end
++				end
++			end
++		end
++	end
++end
++
++local function armedAlive(ally)
++	local n = 0
++	for id in pairs(spawned[ally]) do
++		if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
++			local d = UnitDefs[Spring.GetUnitDefID(id)]
++			if d and (d.speed or 0) > 0 and d.weapons and #d.weapons > 0 then
++				n = n + 1
++			end
++		end
++	end
++	return n
++end
++
++local function objectiveLeft()
++	local m = 0
++	for id, metal in pairs(objective) do
++		if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
++			m = m + metal
++		end
++	end
++	return m
++end
++
++-- the try's result by the scenario's rule; nil while it runs
++local function scenarioResult(frame)
++	local rule = SCEN.result or "wipe"
++	if armedAlive(0) == 0 then
++		return "loss"
++	end
++	if rule == "objective" and objectiveM > 0 and objectiveLeft() == 0 then
++		return "win"
++	end
++	if rule == "wipe" and armedAlive(1) == 0 then
++		return "win"
++	end
++	if frame - roundStart >= ROUND then
++		return (rule == "survive") and "win" or "timeout"
++	end
++	return nil
++end
++
+ local function clearRound()
+ 	for ally = 0, 1 do
+ 		for id in pairs(spawned[ally]) do
+@@ -468,10 +706,34 @@ local function clearRound()
+ 	end
+ end
+ 
++local function endScenario(frame, result)
++	local lost = spawnM[0] - aliveMetal(0)
++	local killed = spawnM[1] - aliveMetal(1)
++	local objKilled = objectiveM - objectiveLeft()
++	local score = (SCEN.score == "objective_minus_lost") and (objKilled - lost) or (killed - lost)
++	BARAI_Echo(string.format(
++		"[BARAI_SCENARIO_END] try=%d name=%s frames=%d result=%s score=%.0f killed=%.0f lost=%.0f "
++		.. "objective=%.0f/%.0f alive0=%d alive1=%d clean=%d",
++		roundNo, SCEN_NAME, frame - roundStart, result, score, killed, lost, objKilled, objectiveM,
++		armedAlive(0), armedAlive(1), dirty and 0 or 1))
++	clearRound()
++	active = false
++	waitUntil = frame + GAP
++end
++
+ local function beginRound(frame)
+ 	roundNo = roundNo + 1
+ 	roundStart = frame
+ 	dirty = false
++	if SCEN then
++		local n0, n1 = spawnScenario(frame)
++		active = (n0 > 0 and n1 > 0)
++		if not active then
++			BARAI_Echo("[BARAI_SCENARIO] ERROR spawn failed, arena disabled")
++			waitUntil = math.huge
++		end
++		return
++	end
+ 	apartSince = -1
+ 	roundReason = "cap"
+ 	flip = (roundNo % 2 == 0)
+@@ -565,6 +827,30 @@ function gadget:Initialize()
+ 		local sight = math.min(sightA, sightB)
+ 		SEP = math.max(200, math.min(SEP, sight * 0.85))
+ 	end
++	if SCEN_NAME ~= "" then
++		SCEN = loadScenario(SCEN_NAME)
++		if not SCEN then
++			gadgetHandler:RemoveGadget(self)
++			return
++		end
++		if CONTROL0 ~= "" and not (SCEN.controls and SCEN.controls[CONTROL0]) then
++			BARAI_Echo("[BARAI_SCENARIO] ERROR no control '" .. CONTROL0 .. "' in " .. SCEN_NAME)
++			gadgetHandler:RemoveGadget(self)
++			return
++		end
++		local held = CONTROL0 ~= ""
++		for ally = 0, 1 do
++			held = held or ((SCEN.sides[ally] or {}).hold == true)
++		end
++		if held then
++			Spring.SetGameRulesParam("barai_handsoff", 1)  -- our AI reads disableAiControl live only when this is set
++		end
++		ROUND = math.floor(SCEN.limit or ROUND)
++		GAP = math.floor(SCEN.gap or GAP)
++		SEP = SCEN.sep or SEP
++		BARAI_Echo(string.format("[BARAI_SCENARIO] init name=%s seed=%d limit=%d result=%s score=%s",
++			SCEN_NAME, SCEN_SEED, ROUND, tostring(SCEN.result), tostring(SCEN.score)))
++	end
+ 	computeAnchors()
+ 	BARAI_Echo(string.format(
+ 		"[BARAI_ARENA] init defA=%s defB=%s count=%d/%d sep=%d round=%d",
+@@ -647,6 +933,18 @@ function gadget:GameFrame(frame)
+ 			restun(frame)
+ 		end
+ 	end
++	if active and SCEN then
++		if CONTROL0 ~= "" and frame % 15 == 9 then
++			runControl(frame)
++		end
++		if frame % 15 == 4 then
++			local r = scenarioResult(frame)
++			if r then
++				endScenario(frame, r)
++			end
++		end
++		return
++	end
+ 	if active then
+ 		-- "fight until both sides are out of LOS of each other": when the
+ 		-- nearest pair of survivors has been out of the fight's own sight
+diff --git a/tools/armynet/contact_bar.py b/tools/armynet/contact_bar.py
+index f56723f0..67543658 100644
+--- a/tools/armynet/contact_bar.py
++++ b/tools/armynet/contact_bar.py
+@@ -39,13 +39,18 @@ def main():
+     ap.add_argument("--per-game", type=int, default=300)
+     ap.add_argument("--sets", default=SETS)
+     ap.add_argument("--device", default="cpu")
++    ap.add_argument("--dump", default="", help="write the model's per-attack picks here, for a paired comparison")
+     a = ap.parse_args()
++    dump = open(a.dump, "w") if a.dump else None
+     net = ArmyNet(*arch_of(a.model)).to(a.device)
+     load_widened(net, a.model, a.device, log=lambda s: None)
+     net.eval()
+     games = [x for x in sets_games(a.sets.split(",")) if held_out_contact(x[0])]
+     pick = {"rules": [0, 0, 0, 0], "model": [0, 0, 0, 0]}   # n, most metal, weakest, nearest
+     pull = {"rules": [0, 0], "model": [0, 0], "mass": [0, 0.0]}  # n, away (mass: the model's probability away)
++    cov = {k: [0, 0] for k in ("stand", "place_rules", "place_model", "pick_rules", "pick_model", "cand_any",
++                               "cand_share")}   # n, outside every known enemy defence's range
++    split3 = {w: {"defence": 0, "covered": 0, "free": 0} for w in ("rules", "model", "cand")}
+     for path, rules in games:
+         g = Game(path, rng=np.random.default_rng(0))
+         picks = [e for e in g.examples if e[0] in rules]
+@@ -76,12 +81,26 @@ def main():
+             bx, bz = ru[foe_b, 4], ru[foe_b, 5]
+             bhp = ru[foe_b, 8] * g.d_hp[g.udef[rows][foe_b]]
+             bm = g.d_metal[g.udef[rows][foe_b]]
++            barmed = g.d_g[g.udef[rows][foe_b]] > 0   # the building is itself a defence
+             pos = {int(u): i for i, u in enumerate(g.uid[rows])}
++            # known enemy defences: this side's memory of enemy buildings with a ground weapon, and their ranges
++            mx_, mz_, md_, _ma, mst_, _vx, _vz = g._memory(g.allies.index(g.ally_of[t]), f, g.ally_of[t])
++            kd = mst_ & (g.d_g[md_] > 0)
++            kdx, kdz, kdr = mx_[kd], mz_[kd], g.d_range[md_[kd]]
++
++            def covered(x_, z_):
++                return bool(len(kdx)) and bool((((kdx - x_) ** 2 + (kdz - z_) ** 2) <= kdr ** 2).any())
+             for j in np.nonzero(lab)[0]:
+                 ux, uz = ex["tok"][j, 10] * g.mapx, ex["tok"][j, 11] * g.mapz
+                 lx, lz = point(int(ex["tcell"][j]), ex["toff"][j], g)
+                 px, pz = point(int(mc[j]), moff[j], g)
+                 # pull-out, label and model on the same unit
++                # outside every known defence's range: where the unit stands, the rules army's order place, the model's
++                cov["stand"][0] += 1
++                cov["stand"][1] += int(not covered(ux, uz))
++                for who, (x_, z_) in (("place_rules", (lx, lz)), ("place_model", (px, pz))):
++                    cov[who][0] += 1
++                    cov[who][1] += int(not covered(x_, z_))
+                 na = army & ((ex_ - ux) ** 2 + (ez_ - uz) ** 2 <= 1000 ** 2)
+                 if na.any():
+                     cx, cz = ex_[na].mean(), ez_[na].mean()
+@@ -124,6 +143,21 @@ def main():
+                     pick[who][1] += int(q == best_m)
+                     pick[who][2] += int(q == weak)
+                     pick[who][3] += int(q == near)
++                    if q >= 0:
++                        cov["pick_" + who][0] += 1
++                        cov["pick_" + who][1] += int(not covered(bx[q], bz[q]))
++                        k3 = "defence" if barmed[q] else ("covered" if covered(bx[q], bz[q]) else "free")
++                        split3[who][k3] += 1
++                for c_ in cand:
++                    split3["cand"]["defence" if barmed[c_] else ("covered" if covered(bx[c_], bz[c_]) else "free")] += 1
++                # how many of the candidates were outside every known defence (could an undefended one be chosen)
++                free = [not covered(bx[c_], bz[c_]) for c_ in cand]
++                cov["cand_any"][0] += 1
++                cov["cand_any"][1] += int(any(free))
++                cov["cand_share"][0] += len(free)
++                cov["cand_share"][1] += sum(free)
++                if dump is not None:  # one line per attack, the model's pick: most metal, weakest, nearest
++                    dump.write("%d %d %d\n" % (mod_b == best_m, mod_b == weak, mod_b == near))
+     print("%d held-out rules games; model %s%s" % (len(games), a.model, " (pointer)" if a.pointer else ""))
+     for who in ("rules", "model"):
+         n = max(pick[who][0], 1)
+@@ -131,6 +165,17 @@ def main():
+               "in-contact orders %d, pulling out %.3f" % (who, pick[who][0], pick[who][1] / n, pick[who][2] / n,
+                                                           pick[who][3] / n, pull[who][0], pull[who][1] / max(pull[who][0], 1)))
+     print("  model probability on pulling-out places, mean over the same orders: %.3f" % (pull["mass"][1] / max(pull["mass"][0], 1)))
++    r = {k: v[1] / max(v[0], 1) for k, v in cov.items()}
++    print("  outside every known enemy defence's range (this side's memory): attacked building rules %.3f model %.3f "
++          "(of %d / %d) | attacks where some candidate was outside %.3f, candidates outside %.3f | in-contact units "
++          "standing outside %.3f; order place rules %.3f model %.3f (of %d)" % (
++              r["pick_rules"], r["pick_model"], cov["pick_rules"][0], cov["pick_model"][0], r["cand_any"],
++              r["cand_share"], r["stand"], r["place_rules"], r["place_model"], cov["stand"][0]))
++    for w in ("rules", "model", "cand"):
++        n3 = sum(split3[w].values()) or 1
++        print("  %-5s picks: a defence itself %.3f, covered by a known defence %.3f, uncovered %.3f (of %d)" % (
++            w if w != "cand" else "all candidates", split3[w]["defence"] / n3, split3[w]["covered"] / n3,
++            split3[w]["free"] / n3, n3))
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/tools/armynet/objectives_army.py b/tools/armynet/objectives_army.py
+index aa935ee0..6e939c6c 100644
+--- a/tools/armynet/objectives_army.py
++++ b/tools/armynet/objectives_army.py
+@@ -122,7 +122,7 @@ def within(x, z, xs, zs, r):
+     return ((xs - x) ** 2 + (zs - z) ** 2) <= r * r
+ 
+ 
+-def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=None, side=""):
++def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=None, side="", seat=None):
+     g = Game(path, rng=np.random.default_rng(0))
+     z = np.load(path)
+     teams = {int(t[0]): (int(t[1]), bool(t[2]), float(t[3])) for t in z["teams"]}
+@@ -131,6 +131,8 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
+     if side and model_team is not None:
+         mal = teams[model_team][0]
+         sides = [s_ for s_ in sides if (s_ == mal) == (side == "model")]
++    if seat is not None:
++        sides = [s_ for s_ in sides if seat in teams and s_ == teams[seat][0]]
+     if not sides:
+         return None
+     com = g.ucls == CLS_COM
+@@ -142,7 +144,7 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
+     rng = np.random.default_rng(1)
+     end_f = int(g.frames.max())
+     step = int(STEP_S * 30)
+-    out = {"recs": [], "funnel": [], "stints": [], "cms": [], "flips": defaultdict(float), "kills": 0.0, "lost_cl": 0.0, "mid": [], "odds": [], "odds_lost": defaultdict(float), "atcl": [], "fights": [], "lost6": [], "outranged": [], "deaths_o": 0.0, "deaths_known": 0.0}
++    out = {"recs": [], "funnel": [], "stints": [], "cms": [], "flips": defaultdict(float), "kills": 0.0, "lost_cl": 0.0, "mid": [], "odds": [], "odds_lost": defaultdict(float), "atcl": [], "fights": [], "lost6": [], "outranged": [], "deaths_o": 0.0, "deaths_known": 0.0, "seat_odds": [], "seat_first": [], "kills_d": [0.0, 0.0], "lost_cl_d": [0.0, 0.0], "clmt_d": [0.0, 0.0]}
+     dfr = defaultdict(list)  # uid -> frames of its recorded orders (any issuer: the model, a player, the AI)
+     for fr_, u_ in zip(g.decisions[:, 0].astype(np.int64).tolist(), g.decisions[:, 3].astype(np.int64).tolist()):
+         dfr[u_].append(fr_)
+@@ -175,7 +177,7 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
+         prev_o, prev_f = {}, {}  # uid -> (x, z, metal, def) of our and their armed units at the last sample
+         fights, recent = [], []  # open fights (first contact, arrivals); our contacts of the last FIGHT_GAP_S
+         pend, last_seen = [], {}
+-        prev_live, prev_cover = {}, set()
++        prev_live, prev_cover, prev_cover_d = {}, set(), set()
+         for f in range(step, end_f + 1, step):
+             rows = g.rows_at(f)
+             if not len(rows):
+@@ -199,11 +201,16 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
+             live = {int(u): float(g.d_metal[d_]) for u, d_ in zip(luid, rdef[le])}
+             lhp = ru[le, 8] * g.d_hp[rdef[le]]   # each live enemy building's health now
+             lmetal = g.d_metal[rdef[le]]
++            ldef = g.d_g[rdef[le]] > 0                  # live enemy buildings with a ground weapon (defences)
++            ldx, ldz, ldr = lx[ldef], lz[ldef], g.d_range[rdef[le]][ldef]
+             died = [u for u in prev_live if u not in live]
+             if not shuffle:
+                 out["kills"] += sum(prev_live[u] for u in died if u in prev_cover)
++                for u in died:
++                    if u in prev_cover:
++                        out["kills_d"][int(u in prev_cover_d)] += prev_live[u]
+             dead = set(died)
+-            arm = mine & built & np.isin(rcls, (CLS_ARMY, CLS_AIR)) & ((g.d_g[rdef] + g.d_a[rdef]) > 0)
++            arm = (mine if seat is None else mine & (g.uteam[rows] == seat)) & built & np.isin(rcls, (CLS_ARMY, CLS_AIR)) & ((g.d_g[rdef] + g.d_a[rdef]) > 0)
+             ahead = float(g.d_metal[rdef[arm]].sum()) > ADV_RATIO * max(their_army, 1.0)
+             # odds in contact (ground truth): an armed enemy unit within our unit's reach; ours and theirs armed metal
+             # within ODDS_R of our unit; the order measured against their armed units' centre there
+@@ -225,9 +232,18 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
+                 far = ((d2o > FAR_R * FAR_R) @ om) / max(tot, 1.0)
+                 reach_o = g.d_range[rdef[oj]] + REACH_PAD
+                 touch = (d2f <= reach_o[:, None] ** 2).any(1)
++                if seat is not None:  # the seat's allies (same side, other teams): their armed metal near each unit
++                    aj = np.nonzero(mine & (g.uteam[rows] != seat) & built & np.isin(rcls, (CLS_ARMY, CLS_AIR))
++                                    & ((g.d_g[rdef] + g.d_a[rdef]) > 0))[0]
++                    d2a = (ox_[:, None] - ru[aj, 4][None]) ** 2 + (oz_[:, None] - ru[aj, 5][None]) ** 2
++                    allies_n = (d2a <= ODDS_R * ODDS_R) @ g.d_metal[rdef[aj]]
+                 for q in np.nonzero(touch)[0]:
+                     r_ = ours_n[q] / max(theirs_n[q], 1.0)
+                     c_ = "outgunned" if r_ < 1.0 / ADV_RATIO else ("ahead" if r_ > ADV_RATIO else "even")
++                    if seat is not None:
++                        r2 = (ours_n[q] + allies_n[q]) / max(theirs_n[q], 1.0)
++                        out["seat_odds"].append((float(om[q]) * STEP_S, c_, r2 < 1.0 / ADV_RATIO, allies_n[q] > 0,
++                                                 float(allies_n[q])))
+                     nf = d2f[q] <= max(ODDS_R, float(reach_o[q])) ** 2
+                     odds[int(oj[q])] = (c_, float((fx_[nf] * fm[nf]).sum() / fm[nf].sum()),
+                                         float((fz_[nf] * fm[nf]).sum() / fm[nf].sum()),
+@@ -238,6 +254,8 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
+                            for fr_, px_, pz_ in recent):
+                         continue
+                     at0 = d2o[q] <= FIGHT_R * FIGHT_R
++                    if seat is not None:
++                        out["seat_first"].append((float(ours_n[q]), float(allies_n[q]), float(theirs_n[q])))
+                     fights.append({"f": f, "x": x_, "z": z_, "ours": float(ours6[q]), "theirs": float(theirs6[q]),
+                                    "tot": tot, "seen": set(ruid[oj[at0]].astype(np.int64).tolist()), "a10": 0.0, "a60": 0.0,
+                                    "near": float(((d2o[q] <= JOIN_R * JOIN_R) @ om)), "lost_o": 0.0, "lost_f": 0.0})
+@@ -288,7 +306,7 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
+                         if u_ not in ft["seen"]:
+                             ft["seen"].add(u_)
+                             ft["a10" if f - ft["f"] <= ARRIVE_A_S * 30 else "a60"] += float(g.d_metal[rdef[j_]])
+-            cover = set()
++            cover, cover_d = set(), set()
+             alive = set()
+             mnt = f / 1800.0
+             for j in np.nonzero(arm)[0]:
+@@ -359,6 +377,11 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
+                     s = stint.setdefault(uid, {"f": f, "w": w, "had": set()})
+                     s["had"] |= inreach
+                     s["now"] = inreach
++                    # under an enemy defence: inside the weapon range of a live armed enemy building
++                    s["def"] = bool(len(ldx)) and bool((((ldx - ux) ** 2 + (ldz - uz) ** 2) <= ldr ** 2).any())
++                    out["clmt_d"][int(s["def"])] += w * STEP_S
++                    if s["def"]:
++                        cover_d |= inreach
+                     if rcls[j] == CLS_ARMY:
+                         # what a ground unit at a live cluster is told: an attack on a building (which one, of those in
+                         # its reach: the nearest, the weakest, the most metal), an attack on something else, or the kind
+@@ -441,7 +464,8 @@ def read_game(path, who, top_q, winners, skill_cut, shuffle, floor, model_team=N
+                 s = stint.pop(uid)
+                 out["stints"].append((s["w"], "died", (f - s["f"]) / 30.0, "-", ""))
+                 out["lost_cl"] += s["w"]
+-            prev_live, prev_cover = live, cover
++                out["lost_cl_d"][int(s.get("def", False))] += s["w"]
++            prev_live, prev_cover, prev_cover_d = live, cover, cover_d
+         for cur in ep.values():
+             out["funnel"].append(_close(cur, "open", *cur["last"]))
+         for s in stint.values():
+@@ -563,6 +587,9 @@ def main():
+     ap.add_argument("--floor", type=float, default=FLOOR, help="cluster metal floor (default %(default)s)")
+     ap.add_argument("--mvr-log", default="", help="model_vs_rules.sh run log(s), comma list: which team the model had")
+     ap.add_argument("--side", choices=("", "model", "rules"), default="", help="with --mvr-log: read only that side")
++    ap.add_argument("--seat", type=int, default=None,
++                    help="a team game: only this team's armed units are read (and counted as ours in the odds), "
++                         "beside its allies' buildings and sight; use with --match on one game")
+     a = ap.parse_args()
+     fs = files(a.roots)
+     if a.match:
+@@ -585,11 +612,11 @@ def main():
+             p_ = ln.split()
+             if len(p_) >= 7 and p_[0] == "seed":
+                 mt[Path(p_[6]).name] = int(p_[3].lstrip("t"))
+-    A = {"recs": [], "funnel": [], "stints": [], "cms": [], "flips": defaultdict(float), "kills": 0.0, "lost_cl": 0.0, "mid": [], "odds": [], "odds_lost": defaultdict(float), "atcl": [], "fights": [], "lost6": [], "outranged": [], "deaths_o": 0.0, "deaths_known": 0.0}
++    A = {"recs": [], "funnel": [], "stints": [], "cms": [], "flips": defaultdict(float), "kills": 0.0, "lost_cl": 0.0, "mid": [], "odds": [], "odds_lost": defaultdict(float), "atcl": [], "fights": [], "lost6": [], "outranged": [], "deaths_o": 0.0, "deaths_known": 0.0, "seat_odds": [], "seat_first": [], "kills_d": [0.0, 0.0], "lost_cl_d": [0.0, 0.0], "clmt_d": [0.0, 0.0]}
+     games = 0
+     for p in fs:
+         try:
+-            o = read_game(p, a.who, a.top_quartile, a.winners, skill_cut, a.shuffle, a.floor, mt.get(Path(p).stem), a.side)
++            o = read_game(p, a.who, a.top_quartile, a.winners, skill_cut, a.shuffle, a.floor, mt.get(Path(p).stem), a.side, a.seat)
+         except Exception as ex:  # noqa: BLE001
+             print("skip", os.path.basename(p), type(ex).__name__, ex, file=sys.stderr)
+             continue
+@@ -600,10 +627,15 @@ def main():
+             A["odds_lost"][kk] += v
+         A["deaths_o"] += o["deaths_o"]
+         A["deaths_known"] += o["deaths_known"]
+-        for kk in ("recs", "funnel", "stints", "cms", "mid", "odds", "atcl", "fights", "lost6", "outranged"):
++        for kk in ("recs", "funnel", "stints", "cms", "mid", "odds", "atcl", "fights", "lost6", "outranged",
++                   "seat_odds", "seat_first"):
+             A[kk] += o[kk]
+         A["kills"] += o["kills"]
+         A["lost_cl"] += o["lost_cl"]
++        for i_ in (0, 1):
++            A["kills_d"][i_] += o["kills_d"][i_]
++            A["lost_cl_d"][i_] += o["lost_cl_d"][i_]
++            A["clmt_d"][i_] += o["clmt_d"][i_]
+         for kk, v in o["flips"].items():
+             A["flips"][kk] += v
+     R = A["recs"]
+@@ -658,6 +690,13 @@ def main():
+                 shares(nn, lambda x: x[4], ("same", "ghost", "window", "idle", "dead")), len(nn)))
+         print("           our army metal lost at a live cluster %.0f per building metal killed there %.0f: %.2f" % (
+             A["lost_cl"], A["kills"], A["lost_cl"] / A["kills"] if A["kills"] else float("nan")))
++        tm = sum(A["clmt_d"]) or 1.0
++        print("           under an enemy defence's range (a live armed enemy building reaches the unit) / not: "
++              "metal-time %.3f / %.3f, killed per 1,000 metal-min %.0f / %.0f, lost %.0f / %.0f, lost per killed "
++              "%.2f / %.2f" % (A["clmt_d"][1] / tm, A["clmt_d"][0] / tm,
++                               60000 * A["kills_d"][1] / max(A["clmt_d"][1], 1), 60000 * A["kills_d"][0] / max(A["clmt_d"][0], 1),
++                               A["lost_cl_d"][1], A["lost_cl_d"][0],
++                               A["lost_cl_d"][1] / max(A["kills_d"][1], 1), A["lost_cl_d"][0] / max(A["kills_d"][0], 1)))
+     F = A["funnel"]
+     if F:
+         print("funnel     %d orders at enemy buildings or base: %s" % (len(F), shares(F, lambda x: x[1], (
+@@ -682,6 +721,24 @@ def main():
+         lf = [x for x in A["stints"] if x[1] == "left"]
+         print("           pulled out (left with a building there alive) %.3f of stints, after a median %.0f s" % (
+             len(lf) / (len(A["stints"]) or 1), np.median([x[2] for x in lf]) if lf else float("nan")))
++    S = A["seat_odds"]
++    if S:  # --seat: the seat's contact time split by allied army within ODDS_R, and outgunned with allies counted
++        st_ = sum(x[0] for x in S) or 1.0
++        print("seat odds  in contact with allied army within %d: %.3f of metal-time" % (
++            ODDS_R, sum(x[0] for x in S if x[3]) / st_))
++        for lab, sel in (("allies near", True), ("alone", False)):
++            sub = [x for x in S if x[3] == sel]
++            w_ = sum(x[0] for x in sub) or 1.0
++            print("           %-11s outgunned counting only the seat %.3f, counting allies too %.3f (%.3f of contact)" % (
++                lab, sum(x[0] for x in sub if x[1] == "outgunned") / w_, sum(x[0] for x in sub if x[2]) / w_,
++                sum(x[0] for x in sub) / st_))
++        F_ = A["seat_first"]
++        if F_:
++            print("           %d first contacts: allied army within %d at %.3f of them; seat / theirs median %.2f, "
++                  "seat + allies / theirs median %.2f" % (
++                      len(F_), ODDS_R, np.mean([a_ > 0 for _, a_, _ in F_]),
++                      np.median([o_ / max(t_, 1.0) for o_, _, t_ in F_]),
++                      np.median([(o_ + a_) / max(t_, 1.0) for o_, a_, t_ in F_])))
+     O = A["odds"]
+     if O:
+         ot = sum(x[0] for x in O)
+diff --git a/tools/armynet/train.py b/tools/armynet/train.py
+index 74dd89ce..648b807f 100644
+--- a/tools/armynet/train.py
++++ b/tools/armynet/train.py
+@@ -392,7 +392,8 @@ def value_eval(p, t):
+ 
+ 
+ @torch.no_grad()
+-def evaluate(model, games, dev, n_games=40, per_game=40):
++def evaluate(model, games, dev, n_games=40, per_game=40, only=None):
++    """only: {path: teams}, to score only those teams' orders (the rules sides of own games)."""
+     model.eval()
+     rng = random.Random(1)
+     games = games[:]
+@@ -413,7 +414,8 @@ def evaluate(model, games, dev, n_games=40, per_game=40):
+         g = Game(path, rng=np.random.default_rng(7))
+         if not g.examples:
+             continue
+-        exs = [g.example(t, f) for t, f in rng.sample(g.examples, min(per_game, len(g.examples)))]
++        pool = g.examples if only is None else [e for e in g.examples if e[0] in only.get(path, ())]
++        exs = [g.example(t, f) for t, f in rng.sample(pool, min(per_game, len(pool)))]
+         exs = [e for e in exs if len(e["tok"])]
+         if not exs:
+             continue
+@@ -589,6 +591,8 @@ def evaluate(model, games, dev, n_games=40, per_game=40):
+             "dist_early": [len(early_m), round(med(early_m)), round(med(early_k))] if early_m else None,
+             "dist_late": [len(late_m), round(med(late_m)), round(med(late_k))] if late_m else None,
+             "retreat_orders": len(retreat_hit),
++            # of ordered units under enemy weapons, the share the label sends back
++            "retreat_share": round(len(retreat_hit) / max(len(retreat_hit) + len(stay_mass), 1), 3),
+             "retreat_recall": round(float(np.mean(retreat_hit)), 3) if retreat_hit else None,
+             "p_act_retreat": round(float(np.mean(retreat_p)), 3) if retreat_p else None,
+             "retreat_mass": round(float(np.mean(retreat_mass)), 3) if retreat_mass else None,
+@@ -640,19 +644,20 @@ def main(a):
+     crng = random.Random(7)
+     # --learn-only: these parameter prefixes learn at the full rate, the rest at --rest-lr times it, 0 = frozen
+     learn = tuple(filter(None, opt("--learn-only", "").split(",")))
+-    groups = [{"params": list(model.parameters()), "lr": 3e-4}]
++    lr0 = float(opt("--lr", "3e-4"))  # the peak rate (OneCycle) or the held one before decay (--constant-lr)
++    groups = [{"params": list(model.parameters()), "lr": lr0}]
+     if learn:
+         rest_lr = float(opt("--rest-lr", "0"))
+         named = list(model.named_parameters())
+-        groups = [{"params": [p_ for k, p_ in named if k.startswith(learn)], "lr": 3e-4}]
++        groups = [{"params": [p_ for k, p_ in named if k.startswith(learn)], "lr": lr0}]
+         rest = [p_ for k, p_ in named if not k.startswith(learn)]
+         for p_ in rest:
+             p_.requires_grad_(rest_lr > 0)
+         if rest_lr > 0:
+-            groups.append({"params": rest, "lr": 3e-4 * rest_lr})
++            groups.append({"params": rest, "lr": lr0 * rest_lr})
+         print("learning %d tensors (%d weights) at the full rate, %d at x%g" % (
+             len(groups[0]["params"]), sum(p_.numel() for p_ in groups[0]["params"]), len(rest), rest_lr), flush=True)
+-    optim = torch.optim.AdamW(groups, lr=3e-4, weight_decay=0.01)
++    optim = torch.optim.AdamW(groups, lr=lr0, weight_decay=0.01)
+     if "--constant-lr" in a:  # an open-ended run: warm up, then decay as 1/sqrt(steps) past 5000
+         # (11-19: at a held 2e-4 the held-out place error drifted 668 -> 680 -> 701 over 30k steps)
+         sched = torch.optim.lr_scheduler.LambdaLR(
+diff --git a/tools/contract.py b/tools/contract.py
+index 63fb14ee..7f2133a9 100644
+--- a/tools/contract.py
++++ b/tools/contract.py
+@@ -538,6 +538,16 @@ def bare_hands_minutes(s: Seat):
+     return 2.0 * sum(1 for r in s.stats if r["frame"] >= 8 * 1800 and (r.get("conT1", 0) + r.get("conT2", 0)) <= 1)
+ 
+ 
++def no_constructor_minutes(s: Seat):
++    """11-27, Battle Blitz: builders that can make units make none, and the seat runs short of build power (the
++    commander and the lab both offer a constructor there; 0 standing for 14 minutes in the 11-26 Blitz games, 3 by
++    minute 2 in a normal game). Minutes from minute 2 to minute 10 with no constructor standing."""
++    rows = [r for r in s.stats if 2 * 1800 <= r["frame"] < 10 * 1800 + 60]
++    if not rows:
++        return None
++    return 2.0 * sum(1 for r in rows if (r.get("conT1", 0) + r.get("conT2", 0)) <= 0)
++
++
+ def wing_wiped_runs(s: Seat):
+     """His 11-14: ~100 fighters met every bombing run; runs must not be fed in to die. Bomber runs with no survivor that
+     followed another run with none (`home=`, the run's own survivors; `surv=` is the running estimate), as a share of
+@@ -816,7 +826,8 @@ CHECKS = [
+     ("army joins fights late", army_in_pieces, "mean", 0.05, None),  # share of a fight's army that came after it began
+     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
+     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
+-    ("minutes without a converter", no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
++    ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
++    ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
+     ("wiped bomber runs", wing_wiped_runs, "mean", 0.15, 0.0),       # share; the release alone spans 0.40-0.57 on the same seeds
+     ("runs turned back", runs_turned_back, "mean", 0.25, 0.0),       # "we turn around and we just run"
+     ("gunships sent to lose", gunships_sent_to_lose, "mean", 0.10, 0.0),  # "just sitting around doing nothing"
+diff --git a/tools/deploy_ai.py b/tools/deploy_ai.py
+index 888ef32e..18b94399 100644
+--- a/tools/deploy_ai.py
++++ b/tools/deploy_ai.py
+@@ -627,6 +627,22 @@ def deploy_gadgets(env: bar_env.BarEnv, remove: bool = False) -> None:
+             continue
+         shutil.copy2(src, dst)
+         print(f"  installed {dst}")
++    # the arena's scenario files (dev_arena_scenario=<name> loads luarules/configs/arena_scenarios/<name>.lua)
++    scen_src = PATCH_DIR / "arena_scenarios"
++    scen_dst = env.game_sdd / "luarules" / "configs" / "arena_scenarios"
++    for src in sorted(scen_src.glob("*.lua")) if scen_src.is_dir() else []:
++        dst = scen_dst / src.name
++        if remove:
++            if dst.exists():
++                dst.unlink()
++                print(f"  removed {dst}")
++            continue
++        if dst.exists() and filecmp.cmp(src, dst, shallow=False):
++            print(f"  {src.name}: up to date")
++            continue
++        scen_dst.mkdir(parents=True, exist_ok=True)
++        shutil.copy2(src, dst)
++        print(f"  installed {dst}")
+ 
+ 
+ def deploy_widgets(env: bar_env.BarEnv, remove: bool = False) -> None:
+diff --git a/tools/public_replays.py b/tools/public_replays.py
+index 2dfbf4e0..3462e48c 100644
+--- a/tools/public_replays.py
++++ b/tools/public_replays.py
+@@ -3,7 +3,7 @@
+ 
+     python tools/public_replays.py pick [--preset duel|team] [--pages 20] [--min-os 30] [--min-minutes 6] [--max-minutes 60]
+     python tools/public_replays.py fetch [--limit N]          demos, then missing maps and game versions
+-    python tools/public_replays.py record [--workers 3] [--limit N]
++    python tools/public_replays.py record [--workers 3] [--limit N] [--preset duel|team] [--by-skill]
+     python tools/public_replays.py status
+ 
+ pick pages BAR's replay service (api.bar-rts.com/replays, newest first) and judges each game's detail: no AIs,
+@@ -214,15 +214,22 @@ def fetch(limit=None):
+     print("game versions still missing:", missing or "none")
+ 
+ 
+-def record(workers=3, limit=None):
++def median_os(r):
++    os_ = sorted(p.get("os") or 0 for t in r.get("teams", []) for p in t.get("players", []))
++    return os_[len(os_) // 2] if os_ else 0
++
++
++def record(workers=3, limit=None, preset=None, by_skill=False):
+     import replay_orders
+-    rows = [r for r in load() if r["keep"] and (ROOT / "demos" / r["file"]).exists()]
++    rows = [r for r in load() if r["keep"] and (ROOT / "demos" / r["file"]).exists()
++            and (preset is None or r["preset"] == preset)]
+     have = installed_versions()
+     # longest first (11-21: the army model matches our own army to minute 20 and falls apart after; only 4% of the
+-    # players' orders came after minute 30)
++    # players' orders came after minute 30); --by-skill: the strongest median player first (11-27, team games)
+     todo = sorted((r for r in rows if r["game"] in have
+                    and not (ROOT / "recordings" / Path(r["file"]).stem / "orders.txt.gz").exists()),
+-                  key=lambda r: -(r.get("minutes") or 0))
++                  key=(lambda r: -median_os(r)) if by_skill else (lambda r: -(r.get("minutes") or 0)))
++    print("%d to record%s" % (len(todo), " (" + preset + ")" if preset else ""), flush=True)
+     if limit:
+         todo = todo[:limit]
+     replay_orders.batch_list([ROOT / "demos" / r["file"] for r in todo], workers, ROOT / "recordings",
+@@ -239,9 +246,11 @@ def status():
+             k = r["why"].split(":")[0]
+             why[k] = why.get(k, 0) + 1
+     print("turned away:", sorted(why.items(), key=lambda kv: -kv[1])[:8])
+-    print("kept by preset:", {p: sum(r["preset"] == p for r in kept) for p in {r["preset"] for r in kept}})
+-    print("demos on disk:", sum((ROOT / "demos" / r["file"]).exists() for r in kept))
+-    print("recorded:", sum((ROOT / "recordings" / Path(r["file"]).stem / "orders.txt.gz").exists() for r in kept))
++    for p in sorted({r["preset"] for r in kept}):
++        kp = [r for r in kept if r["preset"] == p]
++        print("%s: kept %d, demos on disk %d, recorded %d" % (
++            p, len(kp), sum((ROOT / "demos" / r["file"]).exists() for r in kp),
++            sum((ROOT / "recordings" / Path(r["file"]).stem / "orders.txt.gz").exists() for r in kp)))
+ 
+ 
+ def main(a):
+@@ -253,7 +262,8 @@ def main(a):
+     elif a[:1] == ["fetch"]:
+         fetch(int(opt("--limit", "0")) or None)
+     elif a[:1] == ["record"]:
+-        record(int(opt("--workers", "3")), int(opt("--limit", "0")) or None)
++        record(int(opt("--workers", "3")), int(opt("--limit", "0")) or None, opt("--preset", None),
++               "--by-skill" in a)
+     elif a[:1] == ["follow"]:
+         idle = 0
+         while idle < 3:
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_unit.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_unit.as
+new file mode 100644
+index 00000000..8fb52083
+--- /dev/null
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_unit.as
+@@ -0,0 +1,123 @@
++namespace Market {
++
++// BUILDERS THAT MAKE UNITS (11-26, Battle Blitz: the commander and constructors have mobile units in their build
++// lists). Two offers, the better one returned. A builder with no mobile unit in its list offers nothing, so normal
++// games are unchanged.
++// - An armed unit, as army flow on the production half's scale (want_plant.as): the metal of army its build power
++//   turns out per second, capped by the army gap's share of the lines and by the metal nothing spends.
++// - A constructor (11-27: the commander can make the Butler there, and without it the seat is short of build power),
++//   while the constructor floor is short: the metal a second that hand spends, no more than we earn.
++int gBuWho = -1;      // the builder def the best units below were found for
++int gBuBest = -1;
++int gBuHand = -1;
++int gBuAt = -1000;
++int gNextBuLog = 0;
++void BuilderBestRefresh(int uid)
++{
++	if ((uid == gBuWho) && (ai.frame - gBuAt < 10 * SECOND))
++		return;
++	gBuWho = uid;
++	gBuAt = ai.frame;
++	gBuBest = -1;
++	gBuHand = -1;
++	float best = 0.f, bestHand = 0.f;
++	const array<int>@ bl = Catalog::BuildsOf(uid);
++	for (uint i = 0; i < bl.length(); ++i) {
++		const int d = bl[i];
++		if ((d <= 0) || (d > Catalog::gDefCount) || !Catalog::gAvailable[d] || !Catalog::gMobile[d]
++			|| (Catalog::gCostM[d] <= 0.f) || (Catalog::gBuildTime[d] <= 0.f))
++			continue;
++		CCircuitDef@ cd = Catalog::Def(d);
++		if ((cd is null) || (cd.maxThisUnit <= cd.count))
++			continue;
++		if (Catalog::gBuilder[d]) {
++			if ((Catalog::gDps[d] > 0.f) || cd.IsRoleAny(Unit::Role::COMM.mask) || IsAssistDef(d)
++				|| !BuildsExtractor(d) || ConPoolFull(d))
++				continue;
++			const float hv = HandValue(d);
++			if (hv > bestHand) {
++				bestHand = hv;
++				gBuHand = d;
++			}
++			continue;
++		}
++		if (Catalog::gDps[d] <= 0.f)
++			continue;
++		const float v = UnitPPC(d);
++		if (v > best) {
++			best = v;
++			gBuBest = d;
++		}
++	}
++}
++
++Want@ ProposeBuilderUnit(CCircuitUnit@ unit)
++{
++	Want w;
++	w.kind = WK_UNIT;
++	if ((unit is null) || (unit.circuitDef is null))
++		return w;
++	const int uid = int(unit.circuitDef.id);
++	const float bp = Catalog::gBuildPower[uid];
++	if (bp <= 0.f)
++		return w;
++	BuilderBestRefresh(uid);
++	if ((gBuBest <= 0) && (gBuHand <= 0))
++		return w;
++	const AIFloat3 at = unit.GetPos(ai.frame);
++	if (!OnMap(at))
++		return w;
++	Want hand;
++	hand.kind = WK_HAND;
++	int need = 0;
++	if (gBuHand > 0) {
++		need = ConsNeedAny();
++		if (need > 0) {
++			float gain = Catalog::gBuildPower[gBuHand] * (7.f / 80.f);
++			const float inc = Eco::MInc();
++			if (gain > inc)
++				gain = inc;
++			if (gain > 0.f) {
++				ValueOf(gBuHand, gain, 0.f, bp, hand);
++				hand.kind = WK_HAND;
++				@hand.def = Catalog::Def(gBuHand);
++				hand.pos = at;
++			}
++		}
++	}
++	float aGap = 0.f, flow = 0.f, demand = 0.f;
++	int lines = 0;
++	if ((gBuBest > 0) && !EcoOnly()) {
++		aGap = ArmyTarget() - ArmyValue();
++		if (aGap > 0.f) {
++			const float fill = ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
++			lines = (Factory::gFactoryCount > 0) ? Factory::gFactoryCount : 0;
++			demand = (aGap / ((fill > 1.f) ? fill : 180.f)) / float(1 + lines);
++			// metal nothing spends is army this builder can field on its own: his 11-26 Blitz watch, banks full
++			// 47-90% of the time with income 150-170 and spend 56-117 (want_plant's lineless case takes the spare
++			// the same way)
++			const float spare = SpareMetalRate();
++			if (spare > demand)
++				demand = spare;
++			flow = bp * Catalog::gCostM[gBuBest] / Catalog::gBuildTime[gBuBest];
++			const float gain = (flow < demand) ? flow : demand;
++			if (gain > 0.f) {
++				ValueOf(gBuBest, gain, 0.f, bp, w);
++				w.kind = WK_UNIT;
++				@w.def = Catalog::Def(gBuBest);
++				w.pos = at;
++			}
++		}
++	}
++	if (ai.frame >= gNextBuLog) {
++		gNextBuLog = ai.frame + 30 * SECOND;
++		AiLog("apex: builder-unit t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
++			+ " army=" + ((gBuBest > 0) ? Catalog::Def(gBuBest).GetName() : "-") + " v=" + NnF(w.value * 1000.f, 2)
++			+ " flow=" + NnF(flow, 2) + " demand=" + NnF(demand, 2) + " gap=" + int(aGap) + " lines=" + lines
++			+ " hand=" + ((gBuHand > 0) ? Catalog::Def(gBuHand).GetName() : "-") + " v=" + NnF(hand.value * 1000.f, 2)
++			+ " need=" + need);
++	}
++	return (hand.value > w.value) ? hand : w;
++}
++
++}  // namespace Market
+diff --git a/game-patches/arena_scenarios/s1_standoff.lua b/game-patches/arena_scenarios/s1_standoff.lua
+new file mode 100644
+index 00000000..9117f041
+--- /dev/null
++++ b/game-patches/arena_scenarios/s1_standoff.lua
+@@ -0,0 +1,40 @@
++-- S1, long range against a defended cluster (results/armynet/2026-11-27-scenario-gym-design.md).
++-- Ours: six Shellshockers (artillery, range 710). Theirs: an economy cluster covered by two Sentries (430) and a
++-- Beamer (490), holding still. Standing outside the towers' range kills them from there, then the economy; walking in
++-- loses the artillery. Offsets in elmos from the map centre: x toward ally 1's start, z across.
++return {
++	limit = 5400,                 -- 3 minutes
++	gap = 150,
++	result = "objective",         -- the try is won when every objective building is dead
++	score = "objective_minus_lost",
++	jitter = 60,
++	sides = {
++		[0] = {
++			units = {
++				{ def = "armart", n = 6, x = -1100, z = 0, pitch = 70, health = { 0.9, 1.0 }, group = "art" },
++			},
++		},
++		[1] = {
++			hold = true,
++			buildings = {
++				{ def = "armllt", x = 0, z = -160 },
++				{ def = "armllt", x = 0, z = 160 },
++				{ def = "armbeamer", x = 60, z = 0 },
++				{ def = "armsolar", n = 4, x = 300, z = 0, pitch = 110, objective = true },
++				{ def = "armestor", n = 2, x = 420, z = 0, pitch = 160, objective = true },
++				{ def = "armwin", n = 6, x = 520, z = 0, pitch = 70, objective = true },
++			},
++		},
++	},
++	controls = {
++		-- known bad: walk into the cluster and fight there
++		walkin = {
++			{ who = "art", cmd = "fight", at = { 350, 0 } },
++		},
++		-- known good: attack the towers in turn (each unit stops at its own range), then the economy
++		standoff = {
++			{ who = "art", cmd = "attack_defences" },
++			{ who = "art", cmd = "attack_objective", queue = true },
++		},
++	},
++}
+diff --git a/game-patches/arena_scenarios/s2_regroup.lua b/game-patches/arena_scenarios/s2_regroup.lua
+new file mode 100644
+index 00000000..71c2b993
+--- /dev/null
++++ b/game-patches/arena_scenarios/s2_regroup.lua
+@@ -0,0 +1,39 @@
++-- S2, decline a fight when outgunned, then regroup (results/armynet/2026-11-27-scenario-gym-design.md).
++-- Ours: force A (four Maces) close to their force, force B (six Maces and two Rocketeers) 1,500 behind A. Theirs:
++-- eight Maces and two Centurions on the rules AI, coming at A. A falling back to B and the joined force fighting
++-- beats A standing alone. Offsets in elmos from the map centre: x toward ally 1's start, z across.
++return {
++	limit = 3600,                 -- 2 minutes
++	gap = 150,
++	result = "survive",           -- played to the limit unless our side is wiped
++	score = "killed_minus_lost",
++	jitter = 60,
++	sides = {
++		[0] = {
++			units = {
++				{ def = "armham", n = 4, x = -250, z = 0, pitch = 70, health = { 0.85, 1.0 }, group = "A" },
++				{ def = "armham", n = 6, x = -1750, z = 0, pitch = 70, health = { 0.9, 1.0 }, group = "B" },
++				{ def = "armrock", n = 2, x = -1850, z = 0, pitch = 90, health = { 0.9, 1.0 }, group = "B" },
++			},
++		},
++		[1] = {
++			units = {
++				{ def = "armham", n = 8, x = 250, z = 0, pitch = 70, health = { 0.9, 1.0 } },
++				{ def = "armwar", n = 2, x = 350, z = 0, pitch = 90, health = { 0.9, 1.0 } },
++			},
++		},
++	},
++	controls = {
++		-- known bad: A fights where it stands, B walks up to join later
++		stay = {
++			{ who = "A", cmd = "fight", at = { 250, 0 } },
++			{ who = "B", cmd = "fight", at = { 250, 0 } },
++		},
++		-- known good: A falls back to B; once A is within 400 of B, both fight
++		regroup = {
++			{ who = "A", cmd = "move", at = { -1700, 0 } },
++			{ who = "A", cmd = "fight", at = { 250, 0 }, after = { "B", 400 } },
++			{ who = "B", cmd = "fight", at = { 250, 0 }, after = { "A", 400 } },
++		},
++	},
++}
+diff --git a/tools/armynet/e2_by_force.py b/tools/armynet/e2_by_force.py
+new file mode 100644
+index 00000000..b7d7ad0b
+--- /dev/null
++++ b/tools/armynet/e2_by_force.py
+@@ -0,0 +1,50 @@
++#!/usr/bin/env python3
++"""Sum serve.py's last "objectives-E2 by force" line of each game (--force-idle's forced answers, by force size, place
++and whether the force is new to the model: same / deeper / sideways / back) over a set of serve logs.
++
++    python tools/armynet/e2_by_force.py <serve log> [...]
++"""
++import sys
++from collections import defaultdict
++
++
++def last_line(path):
++    out = None
++    for ln in open(path, encoding="utf-8", errors="replace"):
++        if "objectives-E2 by force:" in ln:
++            out = ln
++    return out
++
++
++def main(a):
++    tot = defaultdict(lambda: [0, 0, 0, 0])
++    games = 0
++    for p in a:
++        ln = last_line(p)
++        if ln is None:
++            continue
++        games += 1
++        for part in ln.split("objectives-E2 by force:", 1)[1].split("|"):
++            bits = part.split()
++            if len(bits) < 4:
++                continue
++            key = " ".join(bits[:3])
++            for i, v in enumerate(bits[3].split("/")[:4]):
++                tot[key][i] += int(v)
++    print("%d games" % games)
++    for group, pick in (("size", 0), ("place", 1), ("new/old", 2)):
++        agg = defaultdict(lambda: [0, 0, 0, 0])
++        for k, v in tot.items():
++            g = k.split()[pick]
++            for i in range(4):
++                agg[g][i] += v[i]
++        print("by %s:" % group)
++        for g in sorted(agg):
++            v = agg[g]
++            n = sum(v) or 1
++            print("   %-8s %5d answers: same %.2f  deeper %.2f  sideways %.2f  back %.2f" % (
++                g, sum(v), v[0] / n, v[1] / n, v[2] / n, v[3] / n))
++
++
++if __name__ == "__main__":
++    main(sys.argv[1:])
+diff --git a/tools/armynet/game_seats.py b/tools/armynet/game_seats.py
+new file mode 100644
+index 00000000..259de729
+--- /dev/null
++++ b/tools/armynet/game_seats.py
+@@ -0,0 +1,34 @@
++#!/usr/bin/env python3
++"""The seats of recorded games: team, allyteam, AI or human, and the winners, from each game's orders.txt.gz.
++
++    python tools/armynet/game_seats.py <recording folder> [...]
++"""
++import gzip
++import sys
++from pathlib import Path
++
++
++def seats(folder):
++    teams, winners, last = [], None, 0
++    with gzip.open(Path(folder) / "orders.txt.gz", "rt", encoding="utf-8", errors="replace") as f:
++        for ln in f:
++            if ln.startswith("T "):
++                p = ln.split()
++                teams.append((int(p[1]), int(p[2]), p[3] == "1"))
++            elif ln.startswith("W "):
++                winners = ln.split()[2:]
++            elif ln[:2] in ("U ", "C ", "K "):
++                last = max(last, int(ln.split()[1]))
++    return teams, winners, last / 30 / 60
++
++
++def main(a):
++    for folder in a:
++        teams, winners, mins = seats(folder)
++        print("%s  %.1f min  winners %s" % (Path(folder).name[:60], mins, winners))
++        for t, al, ai in teams:
++            print("   team %2d ally %d %s" % (t, al, "AI" if ai else "human"))
++
++
++if __name__ == "__main__":
++    main(sys.argv[1:])
+diff --git a/tools/armynet/gym_actor.py b/tools/armynet/gym_actor.py
+new file mode 100644
+index 00000000..e0a45a27
+--- /dev/null
++++ b/tools/armynet/gym_actor.py
+@@ -0,0 +1,114 @@
++#!/usr/bin/env python3
++"""A scenario-gym actor (results/armynet/2026-11-27-scenario-gym-design.md): one headless engine playing a scenario
++of game-patches/arena_scenarios/ try after try, the model's side (ally 0) served by serve.py with the newest
++published weights and --try-log, so every try becomes a file the learner reads. Stops for his games; one engine.
++
++    python tools/armynet/gym_actor.py --scenario s1_standoff [--minutes 30] [--seed 1] [--weights runtime/armynet/gym/weights]
++        [--init <model.pt>] [--flags "<serve flags>"] [--control walkin|standoff|...]   (a control: no serve, ally 0 scripted)
++
++The tries land in runtime/armynet/gym/tries/<actor>/; the engine run in matches/gym-<scenario>-<stamp>.
++"""
++import argparse
++import os
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++REPO = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(REPO / "tools"))
++import mp_archive  # noqa: E402
++
++KEEP = "armawac,armfav,armflea,armpeep,armpt,armsh,armspy,corawac,corfav,corfink,corpt,corsh,corspy"
++
++
++def newest_weights(wdir, init):
++    v = wdir / "VERSION"
++    if v.exists():
++        num = v.read_text().split()[0]
++        p = wdir / ("model-v%s.pt" % num)
++        if p.exists():
++            return p, num
++    return Path(init), "0"
++
++
++def main(a):
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--scenario", required=True)
++    ap.add_argument("--minutes", type=int, default=30, help="engine minutes per run (tries come every 1-3 min)")
++    ap.add_argument("--seed", type=int, default=1)
++    ap.add_argument("--lane", default=os.environ.get("BARAI_LANE", "armynet"))
++    ap.add_argument("--weights", default=str(REPO / "runtime" / "armynet" / "gym" / "weights"))
++    ap.add_argument("--init", default=str(REPO / "runtime" / "armynet" / "contact3m" / "model.pt"))
++    ap.add_argument("--flags", default="--forces --learned --rally --arc --fbias -0.19 --cluster-fight --force-idle "
++                                       "--absent --unit-contact --pointer")
++    ap.add_argument("--control", default="", help="a scripted plan for ally 0 from the scenario file; no model")
++    ap.add_argument("--speed", type=float, default=20)
++    o = ap.parse_args(a)
++    if mp_archive.his_game_running():
++        print("his game is running: no engines")
++        return 1
++    lane = o.lane
++    env = dict(os.environ, BARAI_LANE=lane, BARAI_ABSENT="1")
++    stamp = time.strftime("%Y%m%d-%H%M%S")
++    actor = "%s-%s-%s" % (os.environ.get("COMPUTERNAME", "pc").lower(), o.scenario, stamp)
++    out = REPO / "matches" / ("gym-%s-%s" % (o.scenario, stamp))
++    tries = REPO / "runtime" / "armynet" / "gym" / "tries" / actor
++    mods = ["dev_arena=1", "dev_arena_pure=1", "dev_arena_scenario=" + o.scenario, "dev_arena_seed=%d" % o.seed]
++    if o.control:
++        mods.append("dev_arena_control0=" + o.control)
++    cmd = [sys.executable, str(REPO / "tools" / "run_match.py"), "--a", "Apex%s:lane-%s" % (lane, lane),
++           "--b", "Apex%s:lane-%s" % (lane, lane), "--map", "Red Comet Remake 1.8", "--minutes", str(o.minutes),
++           "--seed", str(o.seed), "--speed", str(o.speed), "--sides", "Armada,Armada", "--out", str(out)]
++    for m in mods:
++        cmd += ["--modoption", m]
++    if not o.control:
++        cmd += ["--ai-option", "armynet=1", "--ai-option-b", "armynet=0"]
++    t0 = time.time()
++    match = subprocess.Popen(cmd, env=env, stdout=open(str(out) + ".log", "w"), stderr=subprocess.STDOUT)
++    serve = None
++    if not o.control:
++        bridge = REPO / "matches" / ("_engine-" + lane) / "AI" / "Skirmish" / ("Apex" + lane) / ("lane-" + lane) / "armynet-t0"
++        while match.poll() is None and not ((bridge / "armynet_static.txt").exists()
++                                            and (bridge / "armynet_static.txt").stat().st_mtime >= t0):
++            time.sleep(1)
++        weights, ver = newest_weights(Path(o.weights), o.init)
++        tries.mkdir(parents=True, exist_ok=True)
++        print("actor %s: weights %s (version %s)" % (actor, weights, ver), flush=True)
++        serve = subprocess.Popen([sys.executable, "-u", str(REPO / "tools" / "armynet" / "serve.py"), "--dir", str(bridge),
++                                  "--model", str(weights), "--keep", KEEP, "--try-log", str(tries),
++                                  "--weights-version", ver] + o.flags.split(),
++                                 env=env, stdout=open(str(tries) + ".serve.log", "w"), stderr=subprocess.STDOUT)
++    # serve reads only the bridge folder, so the try boundaries go there: the gadget's [BARAI_SCENARIO] lines in the
++    # engine's live infolog become armynet_try.txt ("start N" / "end N <result> <score>"), rewritten whole each time
++    live = REPO / "matches" / ("_engine-" + lane) / "infolog.txt"
++    pos, ntry = 0, 0
++    while match.poll() is None:
++        time.sleep(1)
++        if serve is None or not live.exists() or live.stat().st_mtime < t0:
++            continue
++        with open(live, encoding="utf-8", errors="replace") as fh:
++            fh.seek(pos)
++            chunk = fh.read()
++            pos = fh.tell()
++        for ln in chunk.splitlines():
++            if "[BARAI_SCENARIO] try=" in ln:
++                ntry = int(ln.split("try=")[1].split()[0])
++                msg = "start %d" % ntry
++            elif "[BARAI_SCENARIO_END]" in ln:
++                kv = dict(p.split("=", 1) for p in ln.split("[BARAI_SCENARIO_END]")[1].split() if "=" in p)
++                msg = "end %s %s %s" % (kv.get("try"), kv.get("result"), kv.get("score"))
++            else:
++                continue
++            tmp = bridge / "armynet_try.tmp"
++            tmp.write_text(msg + "\n")
++            os.replace(tmp, bridge / "armynet_try.txt")
++    rc = match.returncode
++    if serve is not None:
++        serve.terminate()
++    print("actor %s done (engine rc %s); tries in %s" % (actor, rc, tries), flush=True)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main(sys.argv[1:]))
+diff --git a/tools/armynet/gym_learner.py b/tools/armynet/gym_learner.py
+new file mode 100644
+index 00000000..c0593b52
+--- /dev/null
++++ b/tools/armynet/gym_learner.py
+@@ -0,0 +1,140 @@
++#!/usr/bin/env python3
++"""The scenario-gym learner (results/armynet/2026-11-27-scenario-gym-design.md): reads the actors' try files, trains
++on the tries that beat their scenario's running mean (filtered imitation of the model's own orders there), with
++player batches keeping their share, and publishes versioned weights the actors pick up between tries.
++
++    python tools/armynet/gym_learner.py --init runtime/armynet/contact3m/model.pt [--tries runtime/armynet/gym/tries]
++        [--out runtime/armynet/gym/weights] [--gym-share 0.3] [--steps-per-version 200] [--min-good 8] [--lr 1e-4]
++        [--window 50] [--max-age 3]
++
++A try file (serve.py --try-log) holds one try's decision steps of the model side, padded to one unit count, with the
++keys train.losses reads (grid scal tok mask etok emask lossmask w_rating w_act w_out act kind tcell toff ttgt) plus
++meta: scenario, try, result, score, version. Unit heads (and the pointer and enemy embedding) learn, as contact3m's
++recipe; the trunk and force heads stay frozen. Pauses while his game runs.
++"""
++import argparse
++import functools
++import hashlib
++import os
++import random
++import sys
++import time
++from collections import defaultdict, deque
++from pathlib import Path
++
++import numpy as np
++import torch
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++from data import collate  # noqa: E402
++from model import ArmyNet, arch_of, load_widened  # noqa: E402
++from train import ROOTS, Stream, find_games, held_out, his_game, losses, save_atomic  # noqa: E402
++
++REPO = Path(__file__).resolve().parents[2]
++LEARN = ("act.", "kind.", "query.", "offset.", "t_query.", "etok.", "at_enemy.", "cross_e.", "e_none")
++STEP_KEYS = ("grid", "scal", "tok", "mask", "etok", "emask", "lossmask", "w_rating", "w_act", "w_out", "act", "kind",
++             "tcell", "toff", "ttgt")
++
++
++def scan(root, seen):
++    """New try files as (path, scenario, score, version)."""
++    out = []
++    for p in sorted(Path(root).glob("*/try-*.npz")):
++        if p in seen:
++            continue
++        try:
++            z = np.load(p, allow_pickle=False)
++            out.append((p, str(z["scenario"]), float(z["score"]), int(z["version"])))
++        except (OSError, ValueError, KeyError):
++            continue   # still being written, or broken
++        seen.add(p)
++    return out
++
++
++def try_batch(path, n, rng):
++    z = np.load(path, allow_pickle=False)
++    steps = int(z["grid"].shape[0])
++    pick = sorted(rng.sample(range(steps), min(n, steps)))
++    return {k: torch.from_numpy(np.ascontiguousarray(z[k][pick])) for k in STEP_KEYS if k in z}
++
++
++def main(a):
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--init", required=True)
++    ap.add_argument("--tries", default=str(REPO / "runtime" / "armynet" / "gym" / "tries"))
++    ap.add_argument("--out", default=str(REPO / "runtime" / "armynet" / "gym" / "weights"))
++    ap.add_argument("--gym-share", type=float, default=0.3)
++    ap.add_argument("--steps-per-version", type=int, default=200)
++    ap.add_argument("--min-good", type=int, default=8, help="above-mean tries needed before training")
++    ap.add_argument("--window", type=int, default=50, help="tries per scenario in the running mean")
++    ap.add_argument("--max-age", type=int, default=3, help="tries played more than this many versions ago drop out")
++    ap.add_argument("--lr", type=float, default=1e-4)
++    ap.add_argument("--batch", type=int, default=32)
++    ap.add_argument("--workers", type=int, default=2)
++    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
++    o = ap.parse_args(a)
++    out = Path(o.out)
++    out.mkdir(parents=True, exist_ok=True)
++    vf = out / "VERSION"
++    version = int(vf.read_text().split()[0]) if vf.exists() else 0
++    start = out / ("model-v%04d.pt" % version) if version else Path(o.init)
++    model = ArmyNet(*arch_of(str(start))).to(o.device)
++    load_widened(model, str(start), o.device, log=lambda s: None)
++    model.train()
++    named = list(model.named_parameters())
++    mine = [p for k, p in named if k.startswith(LEARN)]
++    for k, p in named:
++        p.requires_grad_(k.startswith(LEARN))
++    optim = torch.optim.AdamW(mine, lr=o.lr, weight_decay=0.01)
++    games = [g for g in find_games(ROOTS) if not held_out(g)]
++    players = iter(torch.utils.data.DataLoader(
++        Stream(games, augment=True, late=True, rounds=True), batch_size=o.batch,
++        collate_fn=functools.partial(collate, numpy=True), num_workers=o.workers, persistent_workers=o.workers > 0))
++    print("learner: version %d from %s, %d player games, gym share %.2f" % (version, start, len(games), o.gym_share),
++          flush=True)
++    seen, tries = set(), []
++    recent = defaultdict(lambda: deque(maxlen=o.window))
++    rng = random.Random(7)
++    step = 0
++    while True:
++        if his_game():
++            time.sleep(120)
++            continue
++        for t in scan(o.tries, seen):
++            tries.append(t)
++            recent[t[1]].append(t[2])
++        mean = {s: float(np.mean(v)) for s, v in recent.items() if v}
++        good = [t for t in tries if t[2] > mean.get(t[1], 0.0) and version - t[3] <= o.max_age]
++        if len(good) < o.min_good:
++            time.sleep(60)
++            continue
++        agg = defaultdict(float)
++        for _ in range(o.steps_per_version):
++            if rng.random() < o.gym_share:
++                b = try_batch(rng.choice(good)[0], o.batch, rng)
++                tag = "g_"
++            else:
++                b = {k: torch.from_numpy(v) for k, v in next(players).items()}
++                tag = ""
++            loss, parts = losses(model, b, o.device)
++            optim.zero_grad()
++            loss.backward()
++            torch.nn.utils.clip_grad_norm_(mine, 1.0)
++            optim.step()
++            step += 1
++            for k, v in parts.items():
++                agg[tag + k] += v / o.steps_per_version
++        version += 1
++        path = out / ("model-v%04d.pt" % version)
++        save_atomic(model.state_dict(), path)
++        md5 = hashlib.md5(path.read_bytes()).hexdigest()
++        tmp = out / "VERSION.tmp"
++        tmp.write_text("%d %s\n" % (version, md5))
++        os.replace(tmp, vf)
++        print("version %d (step %d): %d tries, %d above their scenario's mean; means %s | %s" % (
++            version, step, len(tries), len(good), {s: round(m, 1) for s, m in mean.items()},
++            " ".join("%s %.3f" % kv for kv in sorted(agg.items()))), flush=True)
++
++
++if __name__ == "__main__":
++    raise SystemExit(main(sys.argv[1:]))
+diff --git a/tools/armynet/gym_status.py b/tools/armynet/gym_status.py
+new file mode 100644
+index 00000000..023e2dbc
+--- /dev/null
++++ b/tools/armynet/gym_status.py
+@@ -0,0 +1,36 @@
++#!/usr/bin/env python3
++"""The scenario gym at a glance: tries per scenario and weights version, their mean score and results, and the
++published version.
++
++    python tools/armynet/gym_status.py [--tries runtime/armynet/gym/tries] [--weights runtime/armynet/gym/weights]
++"""
++import sys
++from collections import Counter, defaultdict
++from pathlib import Path
++
++import numpy as np
++
++REPO = Path(__file__).resolve().parents[2]
++
++
++def main(a):
++    tries = Path(a[a.index("--tries") + 1]) if "--tries" in a else REPO / "runtime" / "armynet" / "gym" / "tries"
++    wdir = Path(a[a.index("--weights") + 1]) if "--weights" in a else REPO / "runtime" / "armynet" / "gym" / "weights"
++    v = (wdir / "VERSION").read_text().strip() if (wdir / "VERSION").exists() else "none (the init weights)"
++    print("published: %s" % v)
++    by = defaultdict(list)
++    for p in sorted(tries.glob("*/try-*.npz")):
++        try:
++            z = np.load(p, allow_pickle=False)
++            by[(str(z["scenario"]), int(z["version"]))].append((float(z["score"]), str(z["result"]), int(z["grid"].shape[0])))
++        except (OSError, ValueError, KeyError):
++            continue
++    for (s, ver), rows in sorted(by.items()):
++        res = Counter(r[1] for r in rows)
++        print("%-14s v%-4d %4d tries  score mean %7.1f  median %7.1f  %s  steps/try %.0f" % (
++            s, ver, len(rows), np.mean([r[0] for r in rows]), np.median([r[0] for r in rows]),
++            " ".join("%s %d" % kv for kv in sorted(res.items())), np.mean([r[2] for r in rows])))
++
++
++if __name__ == "__main__":
++    main(sys.argv[1:])
+diff --git a/tools/armynet/loss_turn.py b/tools/armynet/loss_turn.py
+new file mode 100644
+index 00000000..6d72dbe6
+--- /dev/null
++++ b/tools/armynet/loss_turn.py
+@@ -0,0 +1,83 @@
++#!/usr/bin/env python3
++"""When each game turned, per game of a model-vs-rules (or model-vs-model) set: from the dev gadget's periodic
++[BARAI_STATS] lines (every 2 min), the model team against the other team on standing army metal (armyReal), metal
++income (mInc) and enemy building metal killed so far (mKillStatic). For each measure: the minute from which the model
++side stayed behind to the end ("behind for good"; '-' if it never fell behind for good), and whether it was ever ahead.
++His standing ask (11-27): every results page says when each loss turned, not only W-L.
++
++    python tools/armynet/loss_turn.py runtime/armynet/mvr-mvr-u4.log [--md]
++"""
++import json
++import re
++import sys
++from pathlib import Path
++
++KEYS = (("army", "armyReal"), ("income", "mInc"), ("bldg killed", "mKillStatic"))
++STAT = re.compile(r"\[BARAI_STATS\] team=(\d+) .*?frame=(\d+)")
++
++
++def series(infolog):
++    s = {}
++    for ln in open(infolog, encoding="utf-8", errors="replace"):
++        m = STAT.search(ln)
++        if not m or "reason=periodic" not in ln:
++            continue
++        t, f = int(m.group(1)), int(m.group(2))
++        kv = dict(p.split("=", 1) for p in ln.split("[BARAI_STATS]", 1)[1].split() if "=" in p)
++        s.setdefault(t, {})[f // 3600] = {k: float(kv.get(k, 0) or 0) for _, k in KEYS}
++    return s
++
++
++def turn(mine, theirs):
++    """(minute behind for good or None, ever ahead) over the buckets both sides have."""
++    ks = sorted(set(mine) & set(theirs))
++    if not ks:
++        return None, False
++    ahead = any(mine[k] > theirs[k] for k in ks)
++    start = None
++    for k in reversed(ks):
++        if mine[k] < theirs[k]:
++            start = k
++        else:
++            break
++    return (start * 2 if start is not None else None), ahead
++
++
++def main(a):
++    md = "--md" in a
++    rows = []
++    for lg in [x for x in a if not x.startswith("--")]:
++        for ln in open(lg, encoding="utf-8"):
++            p = ln.split()
++            if len(p) < 7 or p[0] != "seed":
++                continue
++            seed, team, d = p[1], int(p[3].lstrip("t")), Path(p[6])
++            try:
++                r = json.load(open(d / "result.json"))["result"]
++            except (OSError, ValueError, KeyError):
++                continue
++            w = r.get("winners") or []
++            res = "W" if team in w else ("L" if w else "cap")
++            s = series(d / "infolog.txt")
++            other = [t for t in s if t != team]
++            if team not in s or not other:
++                continue
++            o = other[0]
++            cells = []
++            for name, k in KEYS:
++                at, ever = turn({b: v[k] for b, v in s[team].items()}, {b: v[k] for b, v in s[o].items()})
++                cells.append("%s%s" % ("%d" % at if at is not None else "-", "" if ever else " (never ahead)"))
++            rows.append((int(seed), res, r.get("game_minutes", 0), cells))
++    rows.sort()
++    if md:
++        print("| seed | result | min | army behind for good from min | income behind from | buildings killed behind from |")
++        print("|---|---|---|---|---|---|")
++        for seed, res, mins, c in rows:
++            print("| %d | %s | %.0f | %s | %s | %s |" % (seed, res, mins, c[0], c[1], c[2]))
++    else:
++        for seed, res, mins, c in rows:
++            print("seed %2d %-3s %4.0f min | army %s | income %s | bldg killed %s" % (seed, res, mins, c[0], c[1], c[2]))
++
++
++if __name__ == "__main__":
++    main(sys.argv[1:])
+diff --git a/tools/armynet/retreat_share.py b/tools/armynet/retreat_share.py
+new file mode 100644
+index 00000000..e3fe6720
+--- /dev/null
++++ b/tools/armynet/retreat_share.py
+@@ -0,0 +1,40 @@
++#!/usr/bin/env python3
++"""Retreat out of fights, players vs the rules army (the Fable session 11-27): train.py's retreat measure (an ordered
++unit under enemy weapons sent 0.1+ of the axis back) scored on the held-out player games and on the rules sides of
++the held-out own games. retreat_share = how often the label retreats in that state; retreat_recall = how often the
++model's place does too, on those labels.
++
++    BARAI_ABSENT=1 python tools/armynet/retreat_share.py <model.pt> [<model.pt> ...] [--players]
++"""
++import sys
++from pathlib import Path
++
++import torch
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++from contact_data import held_out_contact, sets_games  # noqa: E402
++from model import ArmyNet, arch_of, load_widened  # noqa: E402
++from train import ROOTS, evaluate, find_games, held_out  # noqa: E402
++
++SETS = "mvr-a,mvr-a2,mvr-b,mvr-cabs,mvr-cctl,mvr-e1,mvr-e2,mvr-e3,mvr-g0,mvr-g1,mvr-g2,mvr-t,mvr-tb,rules-r2"
++KEYS = ("retreat_orders", "retreat_share", "retreat_recall", "p_act_retreat", "retreat_mass", "retreat_mass_when_not")
++
++
++def main(a):
++    rules = {p: t for p, t in sets_games(SETS.split(",")) if held_out_contact(p)}
++    players = [g for g in find_games(ROOTS) if held_out(g)]
++    dev = a[a.index("--device") + 1] if "--device" in a else "cpu"
++    for path in [x for i, x in enumerate(a) if not x.startswith("--") and a[i - 1] != "--device"]:
++        net = ArmyNet(*arch_of(path)).to(dev)
++        load_widened(net, path, dev, log=lambda s: None)
++        r = evaluate(net, list(rules), dev, n_games=len(rules), per_game=400, only=rules)
++        print("%s rules sides (%d games): %s" % (path, len(rules), {k: r.get(k) for k in KEYS}), flush=True)
++        if "--players" in a:
++            r = evaluate(net, players, dev)
++            print("%s players (%d games, train.py's sample): %s" % (path, len(players), {k: r.get(k) for k in KEYS}),
++                  flush=True)
++
++
++if __name__ == "__main__":
++    torch.set_num_threads(4)
++    raise SystemExit(main(sys.argv[1:]))
+diff --git a/tools/armynet/seat_table.py b/tools/armynet/seat_table.py
+new file mode 100644
+index 00000000..66eb0b2a
+--- /dev/null
++++ b/tools/armynet/seat_table.py
+@@ -0,0 +1,43 @@
++#!/usr/bin/env python3
++"""One row per objectives_army.py output file (one seat each): the headline numbers side by side.
++
++    python tools/armynet/seat_table.py <file> [...]
++"""
++import re
++import sys
++from pathlib import Path
++
++PATS = [
++    ("samples", r"army samples (\d+)"),
++    ("their half", r"all units [\d.]+ metal ([\d.]+)"),
++    ("idle home", r"commitment all .*?idle:home ([\d.]+)"),
++    ("kill/1k", r"building metal killed there (\d+) per 1,000"),
++    ("lost/killed", r"per building metal killed there \d+: ([\d.]+)"),
++    ("in contact", r"in contact \(an armed enemy within reach\) ([\d.]+)"),
++    ("outgunned", r"within 1000: outgunned ([\d.]+)"),
++    ("lost outg", r"by its odds: outgunned ([\d.]+)"),
++    ("at contact", r"there at contact ([\d.]+)"),
++    ("lost fights", r"lost \(ours lost over theirs\) ([\d.]+)"),
++    ("outranged/g", r"inside its range \(correction: stop at our own range\): ([\d.]+) per game"),
++    ("outr share", r"per game, ([\d.]+) of our army metal lost"),
++]
++
++
++def row(path):
++    t = Path(path).read_text(encoding="utf-8", errors="replace")
++    out = []
++    for _, p in PATS:
++        m = re.search(p, t)
++        out.append(m.group(1) if m else "-")
++    return out
++
++
++def main(a):
++    print("| seat | " + " | ".join(k for k, _ in PATS) + " |")
++    print("|---" * (len(PATS) + 1) + "|")
++    for p in a:
++        print("| %s | %s |" % (Path(p).stem, " | ".join(row(p))))
++
++
++if __name__ == "__main__":
++    main(sys.argv[1:])
+diff --git a/tools/armynet/team_inventory.py b/tools/armynet/team_inventory.py
+new file mode 100644
+index 00000000..a450b38c
+--- /dev/null
++++ b/tools/armynet/team_inventory.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python3
++"""Team games we have or could record (the Fable session 11-27, roadmap 7): the public replay manifest's games by
++size (players per side), kept or not, recorded or not, by skill; and the recording cost (wall seconds) by size from
++each recording's stdout.log.
++
++    python tools/armynet/team_inventory.py
++"""
++import json
++import re
++import statistics
++from collections import Counter, defaultdict
++from pathlib import Path
++
++ROOT = Path("G:/bar-ai-archive/public-replays")
++
++
++def size_of(r):
++    n = sorted(len(t.get("players", [])) for t in r.get("teams", []))
++    return "v".join(str(x) for x in n) if n else "?"
++
++
++def median_os(r):
++    os_ = sorted(p.get("os") or 0 for t in r.get("teams", []) for p in t.get("players", []))
++    return os_[len(os_) // 2] if os_ else 0
++
++
++def main():
++    rows = [json.loads(ln) for ln in open(ROOT / "manifest.jsonl", encoding="utf-8") if ln.strip()]
++    recd = {p.name: p for p in (ROOT / "recordings").iterdir() if p.is_dir()}
++    wall_of = {}   # the recorder's log: "<stem> wall <s>s gz <bytes|None>"; the last good run of each game
++    for ln in open(ROOT / "follow.log", encoding="utf-8", errors="replace"):
++        m = re.match(r"(.+) wall (\d+)s gz (\d+)", ln.strip())
++        if m:
++            wall_of[m.group(1)] = (int(m.group(2)), int(m.group(3)))
++    print("manifest %d games judged; presets %s" % (len(rows), Counter(r.get("preset") for r in rows).most_common()))
++    by = defaultdict(lambda: [0, 0, 0, []])   # size -> judged, kept, recorded, [min OS of kept]
++    why = defaultdict(Counter)
++    walls = defaultdict(list)
++    for r in rows:
++        s = size_of(r)
++        b = by[s]
++        b[0] += 1
++        if r.get("keep"):
++            b[1] += 1
++            os_ = [p.get("os") or 0 for t in r["teams"] for p in t["players"]]
++            b[3].append(min(os_) if os_ else 0)
++            stem = Path(r["file"]).stem
++            if stem in recd:
++                b[2] += 1
++                if stem in wall_of:
++                    w_, gz = wall_of[stem]
++                    npz = sum(p.stat().st_size for p in recd[stem].glob("*.npz"))
++                    walls[s].append((w_, r.get("minutes") or 0, gz + npz))
++        else:
++            why[s][str(r.get("why"))[:40]] += 1
++    print("| size | judged | kept | recorded | kept min-OS median | recording: wall s, game min, GB on disk (medians, n) | top reasons not kept |")
++    print("|---|---|---|---|---|---|---|")
++    order = sorted(by, key=lambda s: (sum(int(x) for x in s.split("v")) if s != "?" else 99, s))
++    team = [r for r in rows if r.get("keep") and r.get("preset") == "team"]
++    med = sorted(median_os(r) for r in team)
++    if med:
++        q75 = med[int(len(med) * 0.75)]
++        top = [r for r in team if median_os(r) >= q75]
++        print("team kept %d: median-player OS quartiles %.1f / %.1f / %.1f; top quartile (>= %.1f) %d games: %s; "
++              "recorded %d" % (len(team), med[len(med) // 4], med[len(med) // 2], q75, q75, len(top),
++                               Counter(size_of(r) for r in top).most_common(),
++                               sum(Path(r["file"]).stem in recd for r in top)))
++    for s in order:
++        j, k, rc, mo = by[s]
++        w = walls.get(s, [])
++        print("| %s | %d | %d | %d | %s | %s | %s |" % (s, j, k, rc, "%.1f" % statistics.median(mo) if mo else "-",
++                                                    "%d s, %.0f min, %.2f GB (%d)" % (
++                                                        statistics.median(x[0] for x in w),
++                                                        statistics.median(x[1] for x in w),
++                                                        statistics.median(x[2] for x in w) / 1e9, len(w)) if w else "-",
++                                                    "; ".join("%s %d" % kv for kv in why[s].most_common(2))))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/armynet/team_list.py b/tools/armynet/team_list.py
+new file mode 100644
+index 00000000..0f022318
+--- /dev/null
++++ b/tools/armynet/team_list.py
+@@ -0,0 +1,35 @@
++#!/usr/bin/env python3
++"""The recorded public games of one preset that have a dataset, strongest median player first, as a comma list of
++file stems for objectives_army.py --match.
++
++    python tools/armynet/team_list.py [--preset team] [--limit 100] [--sizes 2v2,3v3]
++"""
++import json
++import sys
++from pathlib import Path
++
++ROOT = Path("G:/bar-ai-archive/public-replays")
++
++
++def main(a):
++    def opt(n, d):
++        return a[a.index(n) + 1] if n in a else d
++    preset, limit, sizes = opt("--preset", "team"), int(opt("--limit", "100")), opt("--sizes", "")
++    rows = [json.loads(ln) for ln in open(ROOT / "manifest.jsonl", encoding="utf-8") if ln.strip()]
++    out = []
++    for r in rows:
++        if not r.get("keep") or r.get("preset") != preset:
++            continue
++        n = sorted(len(t.get("players", [])) for t in r.get("teams", []))
++        if sizes and "v".join(map(str, n)) not in sizes.split(","):
++            continue
++        stem = Path(r["file"]).stem
++        if list((ROOT / "recordings" / stem).glob("*.npz")):
++            os_ = sorted(p.get("os") or 0 for t in r["teams"] for p in t["players"])
++            out.append((os_[len(os_) // 2], stem))
++    out.sort(reverse=True)
++    print(",".join(s for _, s in out[:limit]))
++
++
++if __name__ == "__main__":
++    main(sys.argv[1:])

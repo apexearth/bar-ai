@@ -3,7 +3,7 @@
 
     python tools/public_replays.py pick [--preset duel|team] [--pages 20] [--min-os 30] [--min-minutes 6] [--max-minutes 60]
     python tools/public_replays.py fetch [--limit N]          demos, then missing maps and game versions
-    python tools/public_replays.py record [--workers 3] [--limit N]
+    python tools/public_replays.py record [--workers 3] [--limit N] [--preset duel|team] [--by-skill]
     python tools/public_replays.py status
 
 pick pages BAR's replay service (api.bar-rts.com/replays, newest first) and judges each game's detail: no AIs,
@@ -214,15 +214,22 @@ def fetch(limit=None):
     print("game versions still missing:", missing or "none")
 
 
-def record(workers=3, limit=None):
+def median_os(r):
+    os_ = sorted(p.get("os") or 0 for t in r.get("teams", []) for p in t.get("players", []))
+    return os_[len(os_) // 2] if os_ else 0
+
+
+def record(workers=3, limit=None, preset=None, by_skill=False):
     import replay_orders
-    rows = [r for r in load() if r["keep"] and (ROOT / "demos" / r["file"]).exists()]
+    rows = [r for r in load() if r["keep"] and (ROOT / "demos" / r["file"]).exists()
+            and (preset is None or r["preset"] == preset)]
     have = installed_versions()
     # longest first (11-21: the army model matches our own army to minute 20 and falls apart after; only 4% of the
-    # players' orders came after minute 30)
+    # players' orders came after minute 30); --by-skill: the strongest median player first (11-27, team games)
     todo = sorted((r for r in rows if r["game"] in have
                    and not (ROOT / "recordings" / Path(r["file"]).stem / "orders.txt.gz").exists()),
-                  key=lambda r: -(r.get("minutes") or 0))
+                  key=(lambda r: -median_os(r)) if by_skill else (lambda r: -(r.get("minutes") or 0)))
+    print("%d to record%s" % (len(todo), " (" + preset + ")" if preset else ""), flush=True)
     if limit:
         todo = todo[:limit]
     replay_orders.batch_list([ROOT / "demos" / r["file"] for r in todo], workers, ROOT / "recordings",
@@ -239,9 +246,11 @@ def status():
             k = r["why"].split(":")[0]
             why[k] = why.get(k, 0) + 1
     print("turned away:", sorted(why.items(), key=lambda kv: -kv[1])[:8])
-    print("kept by preset:", {p: sum(r["preset"] == p for r in kept) for p in {r["preset"] for r in kept}})
-    print("demos on disk:", sum((ROOT / "demos" / r["file"]).exists() for r in kept))
-    print("recorded:", sum((ROOT / "recordings" / Path(r["file"]).stem / "orders.txt.gz").exists() for r in kept))
+    for p in sorted({r["preset"] for r in kept}):
+        kp = [r for r in kept if r["preset"] == p]
+        print("%s: kept %d, demos on disk %d, recorded %d" % (
+            p, len(kp), sum((ROOT / "demos" / r["file"]).exists() for r in kp),
+            sum((ROOT / "recordings" / Path(r["file"]).stem / "orders.txt.gz").exists() for r in kp)))
 
 
 def main(a):
@@ -253,7 +262,8 @@ def main(a):
     elif a[:1] == ["fetch"]:
         fetch(int(opt("--limit", "0")) or None)
     elif a[:1] == ["record"]:
-        record(int(opt("--workers", "3")), int(opt("--limit", "0")) or None)
+        record(int(opt("--workers", "3")), int(opt("--limit", "0")) or None, opt("--preset", None),
+               "--by-skill" in a)
     elif a[:1] == ["follow"]:
         idle = 0
         while idle < 3:
