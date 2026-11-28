@@ -627,6 +627,22 @@ def deploy_gadgets(env: bar_env.BarEnv, remove: bool = False) -> None:
             continue
         shutil.copy2(src, dst)
         print(f"  installed {dst}")
+    # the arena's scenario files (dev_arena_scenario=<name> loads luarules/configs/arena_scenarios/<name>.lua)
+    scen_src = PATCH_DIR / "arena_scenarios"
+    scen_dst = env.game_sdd / "luarules" / "configs" / "arena_scenarios"
+    for src in sorted(scen_src.glob("*.lua")) if scen_src.is_dir() else []:
+        dst = scen_dst / src.name
+        if remove:
+            if dst.exists():
+                dst.unlink()
+                print(f"  removed {dst}")
+            continue
+        if dst.exists() and filecmp.cmp(src, dst, shallow=False):
+            print(f"  {src.name}: up to date")
+            continue
+        scen_dst.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        print(f"  installed {dst}")
 
 
 def deploy_widgets(env: bar_env.BarEnv, remove: bool = False) -> None:

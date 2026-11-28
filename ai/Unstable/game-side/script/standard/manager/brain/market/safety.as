@@ -320,18 +320,20 @@ bool CommCaution(CCircuitUnit@ unit)
 		return false;
 	if (Factory::gHaveT2)
 		return FieldOutclasses(int(unit.circuitDef.id));
-	const float heavies = aiEnemyMgr.GetEnemyCost(RT::HEAVY)
-			+ aiEnemyMgr.GetEnemyCost(RT::SUPER);
-	if (heavies >= mine * ai.GetTunable("apex_comm_heavy_frac", TUNE_COMM_HEAVY_FRAC))
-		return true;
 	// T2 COMING AT HIM, not their whole field (his 2026-10-05: T1 he handles
 	// with towers around himself; T2, from ~minute 10, he cannot).
 	const int cd = int(unit.circuitDef.id);
 	FoeT2Fill(cd);
 	if (gFoeT2Out)
 		return true;
-	return gFoeT2Str >= UnitStrength(cd)
-			* ai.GetTunable("apex_comm_mass_mult", TUNE_COMM_MASS_MULT);
+	// THEIR HEAVY FIELD AS A FIGHT AGAINST HIM (11-28; it was a cost share and a worth ratio, which a game that makes
+	// commanders tough turned into permanent caution: Battle Blitz, he ran from forward ground all game while his
+	// base died). The time he needs to kill them, and what they do to his armour class over it as they fall.
+	const float hisDps = Catalog::gSurfDps[cd];
+	const float hisHp = Catalog::gHealth[cd];
+	if ((hisDps <= 0.f) || (hisHp <= 0.f))
+		return gFoeT2Dps > 0.f;
+	return 0.5f * gFoeT2Dps * (gFoeT2Hp / hisDps) >= hisHp;
 }
 
 // Their known T2+ ground units that are not raiders or scouts (ComRaidF's
@@ -339,6 +341,7 @@ bool CommCaution(CCircuitUnit@ unit)
 // outruns the commander -- his 09-24 "a single tier 2 tank can kill him".
 int gFoeT2At = -1;
 float gFoeT2Str = 0.f;
+float gFoeT2Dps = 0.f, gFoeT2Hp = 0.f;
 bool gFoeT2Out = false;
 void FoeT2Fill(int cd)
 {
@@ -347,6 +350,10 @@ void FoeT2Fill(int cd)
 	gFoeT2At = ai.frame;
 	gFoeT2Str = 0.f;
 	gFoeT2Out = false;
+	gFoeT2Dps = 0.f;
+	gFoeT2Hp = 0.f;
+	if (gComArmor < 0)
+		gComArmor = Catalog::Def(cd).GetArmorType();
 	const float cRng = Catalog::gLandRange[cd];
 	const float cSpd = Catalog::gSpeed[cd];
 	const int nG = aiEnemyMgr.GetEnemyGroupCount();
@@ -355,10 +362,13 @@ void FoeT2Fill(int cd)
 		for (int k = 0; k < nU; ++k) {
 			const int d = aiEnemyMgr.GetEnemyGroupUnitDef(gi, k);
 			if (!Catalog::ValidId(d) || !Catalog::gMobile[d] || Catalog::gFlyer[d]
-				|| (Catalog::gSurfT[d] <= 0.f) || (DefTier(d) < 2)
+				|| (Catalog::gSurfT[d] <= 0.f)
+				|| ((DefTier(d) < 2) && !Catalog::Def(d).IsRoleAny(Unit::Role::HEAVY.mask | Unit::Role::SUPER.mask))
 				|| Catalog::Def(d).IsRoleAny(Unit::Role::RAIDER.mask | Unit::Role::SCOUT.mask))
 				continue;
 			gFoeT2Str += UnitStrength(d);
+			gFoeT2Dps += ComFoeDps(d);
+			gFoeT2Hp += Catalog::gHealth[d];
 			if ((cSpd > 0.f) && (Catalog::gLandRange[d] > cRng) && (Catalog::gSpeed[d] > cSpd))
 				gFoeT2Out = true;
 		}
@@ -436,7 +446,7 @@ void ComRaidFill(CCircuitUnit@ unit)
 				continue;
 			++nMob;
 			++nKill;
-			dps += Catalog::gSurfDps[d];
+			dps += ComFoeDps(d);
 			if (Catalog::gSurfDps[d] > 0.f) hpS += Catalog::gHealth[d];
 			if (Catalog::gSpeed[d] > vmax)
 				vmax = Catalog::gSpeed[d];

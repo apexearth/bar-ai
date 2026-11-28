@@ -399,6 +399,7 @@ local NAMES = {
 	"apex_focus_fire",       -- SquadTask.cpp FocusTick + FighterTask.cpp ScriptMove + Attack/Defend/RaidTask FocusHold: set targets by enemy damage removed per second of our fire, lethal doses (0)
 	"apex_join_arrive",      -- requests/joinarrive.as + want_assist/decide defjoin + floor.as + want_mex JoinBig + take.as fork + rules_rezzer.as + gift.as + lift.as: a hand joins live work only for what it adds after it arrives (0)
 	"apex_gather",           -- gather.as + nnraid.as + DefendTask.cpp pool join/promote + RaidTask.cpp sealed goal pack, bounded path: raid packs launch whole from the gathered raiders and keep their members (0)
+	"apex_safety_net",       -- safetynet.as: pools stand at the facing edge of our ground; a breach draws them
 	"apex_team_air",       -- air/teamair.as + plannet.as rule/PlanSet + production.as gunships + air/state.as + air/update.as HoldsUnit + nnair.as: priced team AIR plan, one rally, joint launch (0)
 	"apex_aa_threat",        -- aathreat.as + protect_senseprice.as AA site/gain + decide.as AA panic/exposure + budget.as AIRDEF row + production.as lab AA/AASplit + hooks.as AA guard: AA where their air hurts us (0)
 	"apex_lab_nano",         -- labnano.as + want_nano.as + execute.as NS_LAB: a nano at a lab priced by the army m/s it adds, bounded by income / labs less its ring (0)

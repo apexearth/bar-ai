@@ -410,6 +410,66 @@ def army_on_dead_ground(s: Seat):
     return idle / n if n else None
 
 
+COM_AT = re.compile(r"com-pos t=\d+ at=(-?\d+),(-?\d+)")
+
+
+def com_away_from_breach(s: Seat):
+    """11-28, Battle Blitz: the commander hides or runs while his base is killed, though he would win the fight.
+    Share of our buildings an enemy killed on our half, from minute 3, with the commander alive and more than
+    1,000 elmos from the killer (his nearest 30-s position sample within 30 s of the kill)."""
+    starts = [o.start for o in s.foes if o.start is not None]
+    pos = sorted((f, int(m.group(1)), int(m.group(2))) for f, b in s.lines["com-pos "] if (m := COM_AT.search(b)))
+    if s.start is None or not starts or not pos or not s.building_kills:
+        return None
+    ex, ez = sum(q[0] for q in starts) / len(starts), sum(q[1] for q in starts) / len(starts)
+    fr = [q[0] for q in pos]
+    n = away = 0
+    for f, _k, x, z in s.building_kills:
+        if f < 3 * 1800 or (x - s.start[0]) ** 2 + (z - s.start[1]) ** 2 > (x - ex) ** 2 + (z - ez) ** 2:
+            continue
+        i = bisect.bisect_left(fr, f)
+        near = [pos[j] for j in (i - 1, i) if 0 <= j < len(pos) and abs(pos[j][0] - f) <= 900]
+        if not near:
+            continue
+        n += 1
+        away += 0 if any((cx - x) ** 2 + (cz - z) ** 2 <= 1000 ** 2 for _f, cx, cz in near) else 1
+    return away / n if n >= 3 else None
+
+
+def breach_unanswered(s: Seat):
+    """11-28, Battle Blitz and hosted games: no front line stands between their army and our buildings, and when
+    they break in our army does not come. Share of our buildings an enemy killed on our half (nearer our start than
+    theirs), from minute 3, with no army unit of ours within 1,000 elmos of the killer at the kill or in the 30 s
+    after it, in games where we had army standing at the time."""
+    starts = [o.start for o in s.foes if o.start is not None]
+    if s.start is None or not starts or not s.army_snaps or not s.building_kills:
+        return None
+    ex, ez = sum(p[0] for p in starts) / len(starts), sum(p[1] for p in starts) / len(starts)
+    fr = sorted(s.army_snaps)
+    n = bare = 0
+    for f, _killer, x, z in s.building_kills:
+        if f < 3 * 1800:
+            continue
+        if (x - s.start[0]) ** 2 + (z - s.start[1]) ** 2 > (x - ex) ** 2 + (z - ez) ** 2:
+            continue
+        i = bisect.bisect_left(fr, f - 150)
+        near = had = False
+        while i < len(fr) and fr[i] <= f + 900:
+            for _u, ux, uz, _ in s.army_snaps[fr[i]]:
+                had = True
+                if (ux - x) ** 2 + (uz - z) ** 2 <= 1000 ** 2:
+                    near = True
+                    break
+            if near:
+                break
+            i += 1
+        if not had:
+            continue
+        n += 1
+        bare += 0 if near else 1
+    return bare / n if n >= 3 else None
+
+
 def army_lost_outgunned(s: Seat):
     """11-27 (results/armynet/2026-11-27-odds-in-contact.md): the army goes into fights it is outgunned in and does
     not preserve itself. Share of our army metal lost (finished army units in the army snapshots) where, at the last
@@ -536,6 +596,28 @@ def bare_hands_minutes(s: Seat):
     Minutes after minute 8 with at most one constructor standing (anomaly sweep: 98 seats fell to 0-1 with commander
     and labs alive)."""
     return 2.0 * sum(1 for r in s.stats if r["frame"] >= 8 * 1800 and (r.get("conT1", 0) + r.get("conT2", 0)) <= 1)
+
+
+MEX_RECLAIM = re.compile(r"exec t=\d+ \w+ #\d+ reclaim:\w*(mex|moho)\w*")
+
+
+def own_extractors_reclaimed(s: Seat):
+    """11-28, Battle Blitz: builders reclaim our own working extractors (there an extractor makes energy and levels
+    up by itself, and the levelled one was priced as a weak generator to retire). Reclaim jobs given on our own
+    extractors, per game."""
+    if not s.lines["exec t="]:
+        return None
+    return float(sum(1 for _f, b in s.lines["exec t="] if MEX_RECLAIM.search(b)))
+
+
+def no_constructor_minutes(s: Seat):
+    """11-27, Battle Blitz: builders that can make units make none, and the seat runs short of build power (the
+    commander and the lab both offer a constructor there; 0 standing for 14 minutes in the 11-26 Blitz games, 3 by
+    minute 2 in a normal game). Minutes from minute 2 to minute 10 with no constructor standing."""
+    rows = [r for r in s.stats if 2 * 1800 <= r["frame"] < 10 * 1800 + 60]
+    if not rows:
+        return None
+    return 2.0 * sum(1 for r in rows if (r.get("conT1", 0) + r.get("conT2", 0)) <= 0)
 
 
 def wing_wiped_runs(s: Seat):
@@ -814,9 +896,13 @@ CHECKS = [
     ("army idle on dead enemy ground", army_on_dead_ground, "mean", 0.02, 0.0),  # stands where their base was
     ("army lost outgunned", army_lost_outgunned, "mean", 0.05, None),  # share of army metal lost in fights it was outgunned in
     ("army joins fights late", army_in_pieces, "mean", 0.05, None),  # share of a fight's army that came after it began
+    ("buildings killed with the commander away", com_away_from_breach, "mean", 0.1, None),  # he hides while the base dies
+    ("buildings killed unanswered", breach_unanswered, "mean", 0.1, 0.0),  # they break in and our army does not come
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
-    ("minutes without a converter", no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
+    ("own extractors reclaimed", own_extractors_reclaimed, "mean", 0.5, 0.0),  # a working extractor is not a generator to retire
+    ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
+    ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
     ("wiped bomber runs", wing_wiped_runs, "mean", 0.15, 0.0),       # share; the release alone spans 0.40-0.57 on the same seeds
     ("runs turned back", runs_turned_back, "mean", 0.25, 0.0),       # "we turn around and we just run"
     ("gunships sent to lose", gunships_sent_to_lose, "mean", 0.10, 0.0),  # "just sitting around doing nothing"

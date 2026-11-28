@@ -30,6 +30,8 @@
 #include "market/want_mex.as"       // upgrade demand, walk safety, the mex Want
 #include "market/want_energy.as"    // energy/convert/store Wants; the BP senses behind them
 #include "market/want_plant.as"     // geothermal and factory-plant Wants
+#include "market/want_unit.as"      // a builder making a combat unit
+#include "market/want_repair.as"    // a builder repairing one of ours
 #include "market/want_tech.as"      // mex upgrade and tech-plant Wants
 #include "market/plot.as"           // room for a gantry: spare labs reclaimed, the ground held for it
 #include "market/sites.as"          // where a build goes: farm rows, spot clearance, eco sites

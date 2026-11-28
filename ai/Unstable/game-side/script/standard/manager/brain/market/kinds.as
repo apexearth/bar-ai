@@ -17,6 +17,9 @@ const int WK_SENSE = 13;
 const int WK_AIRDEF = 14;
 const int WK_SUPER = 15;
 const int WK_TEETH = 16;
+const int WK_UNIT = 17;   // a builder making a combat unit (want_unit.as)
+const int WK_HAND = 18;   // a builder making a constructor (want_unit.as)
+const int WK_REPAIR = 19; // a builder repairing one of ours (want_repair.as)
 
 final class Want {
 	int kind = WK_NONE;
@@ -108,8 +111,8 @@ int CategoryOf(int k)
 	if ((k == WK_MEX) || (k == WK_MEXUP)) return CAT_METAL;
 	if ((k == WK_ENERGY) || (k == WK_GEO) || (k == WK_CONVERT) || (k == WK_STORE))
 		return CAT_ENERGY;
-	if ((k == WK_PLANT) || (k == WK_TECH)) return CAT_PRODUCE;
-	if ((k == WK_NANO) || (k == WK_ASSIST)) return CAT_BP;
+	if ((k == WK_PLANT) || (k == WK_TECH) || (k == WK_UNIT)) return CAT_PRODUCE;
+	if ((k == WK_NANO) || (k == WK_ASSIST) || (k == WK_HAND) || (k == WK_REPAIR)) return CAT_BP;
 	if ((k == WK_PROTECT) || (k == WK_TEETH)) return CAT_DEFENCE;
 	if (k == WK_SENSE) return CAT_SENSE;
 	if (k == WK_AIRDEF) return CAT_AIRDEF;
@@ -150,6 +153,9 @@ string KindName(int k)
 	if (k == WK_AIRDEF) return "airdef";
 	if (k == WK_SUPER) return "super";
 	if (k == WK_TEETH) return "teeth";
+	if (k == WK_UNIT) return "unit";
+	if (k == WK_HAND) return "hand";
+	if (k == WK_REPAIR) return "repair";
 	return "none";
 }
 

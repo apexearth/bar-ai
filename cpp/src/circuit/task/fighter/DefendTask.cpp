@@ -212,6 +212,9 @@ void CDefendTask::Update()
 {
 	if (IsStockTask()) {
 		StockUpdate();
+		if (!units.empty()) {
+			ScriptMoveUpdate();  // apex: safetynet.as sends a stock pool to a gap or a breach; promotion and merge stay stock's
+		}
 		return;
 	}
 	++updCount;

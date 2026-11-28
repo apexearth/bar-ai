@@ -678,6 +678,15 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 			}
 			if ((weaponCat & circuit->GetLandCategory()) && isLandWeapon) {
 				adjustDamage(armor.surfTypes, sD, sP);
+				if (dpsByArmor.size() < damages.size()) {
+					dpsByArmor.resize(damages.size(), 0.f);
+				}
+				for (size_t ty = 0; ty < damages.size(); ++ty) {
+					float one = wd->IsParalyzer() ? std::min(100.0f, damages[ty]) : damages[ty];
+					one *= std::pow(2.0f, (wd->IsDynDamageInverted() ? 1 : -1) * wd->GetDynDamageExp());
+					dpsByArmor[ty] += one * wd->GetSalvoSize()
+						/ (std::max(reloadTime, wd->IsStockpileable() ? wd->GetStockpileTime() : 0)) * scale;
+				}
 			}
 			if ((weaponCat & circuit->GetWaterCategory()) && isWaterWeapon) {
 				adjustDamage(armor.waterTypes, wD, wP);

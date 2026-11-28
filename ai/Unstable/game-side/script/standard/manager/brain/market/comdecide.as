@@ -96,7 +96,7 @@ void ComArmyAt(const AIFloat3& in p, float r, float& out dps, float& out hp)
 		if (u.GetPos(ai.frame).distance2D(p) > r)
 			continue;
 		const int d = int(u.circuitDef.id);
-		dps += Catalog::gSurfDps[d];
+		dps += ComFoeDps(d);
 		hp += Catalog::gHealth[d] * u.GetHealthPercent();
 	}
 }
@@ -167,7 +167,7 @@ float ComBar(CCircuitUnit@ u, float hp, int tier)
 	// low at the median and at worst 18 high, so T1 fights clear 0.2 of his health.
 	if ((tier <= 1) && (ai.GetTunable("apex_com_bold", TUNE_COM_BOLD) > 0.f))
 		return COM_BOLD_BUFFER;
-	return (tier <= 1) ? u.circuitDef.GetRetreat() : COM_RETREAT_HEALTH * hp;
+	return (tier <= 1) ? ComRetreatLine(u) : COM_RETREAT_HEALTH * hp;
 }
 const float COM_BOLD_BUFFER = 0.2f;
 
@@ -183,6 +183,43 @@ int gCsJob = -1;
 int gCsRule = COM_WORK;
 int gCsTowersK = 0;
 float gCsHp = 1.f;
+// What a unit's land weapons do a second to HIS armour class (C++ GetDpsVs). The averaged surface rate overstated it
+// wherever a game makes commanders tough: 11-28 Battle Blitz, most weapons do a tenth to a half to a commander, and
+// he read 21 units as 4,850 dps and hid while his base died.
+int gComArmor = -1;
+float ComFoeDps(int d)
+{
+	if (gComArmor < 0)
+		return Catalog::gSurfDps[d];
+	CCircuitDef@ cd = Catalog::Def(d);
+	return (cd is null) ? Catalog::gSurfDps[d] : cd.GetDpsVs(gComArmor);
+}
+// The engine pulls him into retreat below his def's health line and holds him until he is above it. While he works
+// with nothing reaching him, or fights a fight he was judged to win, that line is 0 (11-28: at 0.75 of his health
+// with a 0.85 line he stood in retreat with no threat for the rest of the game, his base gone, building nothing).
+CCircuitDef@ gComLineDef = null;
+float gComLineWas = 0.f;
+void ComWorkLine(CCircuitUnit@ u, bool on)
+{
+	if (on) {
+		if ((gComLineDef !is null) || (gShipDef !is null))
+			return;
+		@gComLineDef = ai.GetCircuitDef(u.circuitDef.id);
+		if (gComLineDef is null)
+			return;
+		gComLineWas = gComLineDef.GetRetreat();
+		gComLineDef.SetRetreat(0.f);
+	} else if (gComLineDef !is null) {
+		gComLineDef.SetRetreat(gComLineWas);
+		@gComLineDef = null;
+	}
+}
+float ComRetreatLine(CCircuitUnit@ u)
+{
+	if (gComLineDef !is null)
+		return gComLineWas;
+	return (gShipDef !is null) ? gShipRetWas : u.circuitDef.GetRetreat();
+}
 float gCsMyDps = 0.f;
 float gCsFoeHp = 0.f;
 float gCsFoeM = 0.f;
@@ -350,7 +387,7 @@ void ComAssess(CCircuitUnit@ u)
 			++nKill;
 			if (Catalog::gLandRange[d] <= dgR)
 				++nCl;
-			dps += Catalog::gSurfDps[d];
+			dps += ComFoeDps(d);
 			hpS += Catalog::gHealth[d];
 			rad += 4.f * float((Catalog::gFootX[d] > Catalog::gFootZ[d]) ? Catalog::gFootX[d] : Catalog::gFootZ[d]);
 			if (Catalog::gSpeed[d] > vmax)
@@ -872,8 +909,12 @@ void ComDecideTick(CCircuitUnit@ u)
 // His job against the decision. A held job is never re-elected, so a
 // withdrawal or a fight is ASSIGNED here (RemoveUnit on the idle task orphans
 // him); a tower needs the election, so the builder job in its way is let go.
+float gComRetHp = 0.f;   // his health when the flat-health watch on a held retreat began
+int gComRetHpAt = -1;
 void ComEnforce(CCircuitUnit@ u)
 {
+	gComArmor = u.circuitDef.GetArmorType();
+	ComWorkLine(u, ((gComDec == COM_WORK) && !gCsThreat) || (gComDec == COM_FIGHT));
 	if (ai.frame - gComDropAt < 3 * SECOND)
 		return;
 	IUnitTask@ t = u.task;
@@ -900,6 +941,13 @@ void ComEnforce(CCircuitUnit@ u)
 	} else if (gComDec == COM_TURRET) {
 		if ((bt < 0) || (bt == int(Task::BuildType::DEFENCE)) || (ComSelfGun(u, false) is null))
 			return;
+		gComDropAt = ai.frame;
+		++gComDropN;
+		t.RemoveUnit(u);
+	} else if ((gComDec == COM_WORK) && (ty == int(Task::Type::RETREAT)) && !gCsThreat) {
+		// THE ENGINE'S RETREAT ENDS ONLY ON HEALTH (RetreatTask.cpp). With no threat on him and his health not
+		// rising, nothing is healing him and the wait buys nothing: 11-27 Battle Blitz, he stood at 0.36-0.80 from
+		// minute 5 to the end, and there only he builds a factory. Health rising keeps the wait.
 		gComDropAt = ai.frame;
 		++gComDropN;
 		t.RemoveUnit(u);
@@ -1185,7 +1233,7 @@ void ComAirAssess(CCircuitUnit@ u, const AIFloat3& in here, float hpMax)
 			const int d = aiEnemyMgr.GetEnemyGroupUnitDef(gi, k);
 			if (!Catalog::ValidId(d) || !Catalog::gFlyer[d] || Catalog::gBuilder[d] || (Catalog::gSurfDps[d] <= 0.f))
 				continue;
-			dps += Catalog::gSurfDps[d];
+			dps += ComFoeDps(d);
 			hp += Catalog::gHealth[d];
 			if (Catalog::gSpeed[d] > vmax)
 				vmax = Catalog::gSpeed[d];

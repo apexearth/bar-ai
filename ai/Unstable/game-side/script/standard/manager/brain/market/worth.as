@@ -251,16 +251,31 @@ bool AdvancedPlantAvailable()
 {
 	if (gAdvAvail >= 0)
 		return gAdvAvail > 0;
-	gAdvAvail = 0;
 	const int D = Catalog::gDefCount;
 	array<bool> reach(D + 1, false);
 	array<int> q;
-	for (int d = 1; d <= D; ++d) {
-		if (Catalog::gAvailable[d] && Catalog::gT1Hand[d] && !Catalog::gT1Line[d] && Catalog::gMobile[d]) {
-			reach[d] = true;
-			q.insertLast(d);
+	// From what we stand with, once we stand with anything: Battle Blitz keeps the stock first constructors in the
+	// catalog, and from them the stock gantry was "available" though nothing of ours builds it, so every plant after
+	// the first waited for it all game (11-27: bank full, income 450, one lab).
+	OwnReachBuild();
+	if (gOwnReachAny) {
+		const array<int>@ own = OwnedDefs();
+		for (uint i = 0; i < own.length(); ++i) {
+			const int d = own[i];
+			if ((d > 0) && (d <= D) && (gOwnCount[uint(d)] > 0) && (Catalog::gBuildsList[d].length() > 0)) {
+				reach[d] = true;
+				q.insertLast(d);
+			}
 		}
 	}
+	if (q.length() == 0) {
+		// asked before we own a builder: answered from the stock first hands, and asked again later
+		bool any = false;
+		for (int d = 1; (d <= D) && !any; ++d)
+			any = Catalog::gAvailable[d] && Catalog::gT1Hand[d] && !Catalog::gT1Line[d] && Catalog::gMobile[d];
+		return any;
+	}
+	gAdvAvail = 0;
 	for (uint qi = 0; qi < q.length(); ++qi) {
 		const array<int>@ bl = Catalog::gBuildsList[q[qi]];
 		for (uint k = 0; k < bl.length(); ++k) {

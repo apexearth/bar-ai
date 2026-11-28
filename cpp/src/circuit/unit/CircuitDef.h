@@ -283,6 +283,11 @@ public:
 		return ((armor >= 0) && ((size_t)armor < dgunShots.size())) ? dgunShots[armor] : 0.f;
 	}
 	int GetArmorType() const { return armorType; }
+	// apex: what this def's land weapons do a second to one armour class (a game can make a class tough: Battle
+	// Blitz commanders take a tenth of most weapons). Outside the table: the averaged surface rate.
+	float GetDpsVs(int type) const {
+		return ((type >= 0) && (type < (int)dpsByArmor.size())) ? dpsByArmor[type] : rawDps;
+	}
 	float GetPower() const { return power; }
 	float GetDefThreat() const { return defThreat; }
 	void SetRange(float range);
@@ -563,6 +568,7 @@ private:
 	float dgunReload = 0.f;
 	std::vector<float> dgunShots;
 	int armorType = 0;
+	std::vector<float> dpsByArmor;  // apex: GetDpsVs
 	float power;  // ally max threat
 	float defThreat;  // enemy max threat
 	float minRange;

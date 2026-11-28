@@ -1722,6 +1722,24 @@ int HandKinOf(int d, int con)
 }
 
 int gPlantPaybackCut = 0, gPlantPaybackLogAt = 0;
+// Why a plant was not priced for a commander, at most one line every 20 s a reason (Battle Blitz: surplus metal and
+// no second lab).
+dictionary gPlantSkipAt;
+void PlantSkipNote(CCircuitUnit@ unit, int d, const string& in why)
+{
+	if ((unit is null) || !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		return;
+	const string key = why + ":" + d;
+	int at = -100000;
+	gPlantSkipAt.get(key, at);
+	if (ai.frame - at < 20 * SECOND)
+		return;
+	gPlantSkipAt.set(key, ai.frame);
+	AiLog("apex: plant-skip t=" + ai.teamId + " " + ((d > 0) ? Catalog::Def(d).GetName() : "-") + " why=" + why
+		+ " fac=" + Factory::gFactoryCount + " over=" + int(OverflowM()));
+}
+
+
 Want@ ProposePlant(CCircuitUnit@ unit)
 {
 	Want w;
@@ -1732,7 +1750,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	if (AnyPlantInFlight()) {
 		if (!WealthWaiver()) {
 			AdvDeferLog("plant-any");
-			return w;
+			{ PlantSkipNote(unit, -1, "inflight"); return w; }
 		}
 		// Logged so the audit can tell a sanctioned parallel start from the
 		// simultaneous-start bug it hunts (non-copy starts print no 'copy
@@ -1769,7 +1787,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	const bool evOn = Air::EveryOn();
 	const bool navalEx = MapHasWater() && (OwnedWaterPlants() == 0) && NavalLead();
 	if (overLine && !navalEx && !evOn) {
-		return w;
+		{ PlantSkipNote(unit, -1, "overline"); return w; }
 	}
 	const int uid = int(unit.circuitDef.id);
 	const array<int>@ builds = Catalog::BuildsOf(uid);
@@ -1812,7 +1830,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	const float pipeTerm = BPGap() * pipe;
 	const float prodHalf = prodTerm * pipe;
 	if ((stream + pipeTerm + prodHalf <= 0.05f) && !evOn) {
-		return w;
+		{ PlantSkipNote(unit, -1, "noterm"); return w; }
 	}
 	// None of these varies with the candidate plant; the two flags and the
 	// denial premium were re-read per rung, and the fallback anchor -- a base
@@ -1899,7 +1917,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			&& advHeld)
 		{
 			AdvDeferLog("plant:" + Catalog::Def(d).GetName());
-			continue;
+			{ PlantSkipNote(unit, d, "advheld"); continue; }
 		}
 		// FOCUS: ONE T1 LINE UNTIL T2 (apexearth 2026-10-03: "focusing on the
 		// factories is good. Later on in the game, you can have multiple types"
@@ -1913,13 +1931,13 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			&& !((dClass == PC_AIR) && gEcoRole && MetalWasting())
 			&& !evAir
 			&& ((Factory::gFacUnits.length() > 0) || AnyPlantInFlight()))
-			continue;
+			{ PlantSkipNote(unit, d, "t1-before-adv"); continue; }
 		// The water mandate is held and ships-only -- see the naval election
 		// above. The commander may place it (the old ban on commanders at
 		// water plants was removed at his call 2026-09-28). The backoff kills
 		// the elect-order-abort churn for every def alike.
 		if (Builder::AbortBackoff(d))
-			continue;
+			{ PlantSkipNote(unit, d, "backoff"); continue; }
 		if (dClass == PC_WATER) {
 			if (!NavalLead())
 				continue;
@@ -1984,7 +2002,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		}
 		const bool hands = bestMob > 0.f;
 		if (!hands)
-			continue;
+			{ PlantSkipNote(unit, d, "nohands"); continue; }
 		MeasureReach(d, bestCon, at, unit);
 		// gMexOpen is the LAND asker's own probe and cannot see water ground,
 		// so a water line asks its own reach whether any is open.
@@ -2057,7 +2075,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				+ " aGap=" + int(aGap));
 		}
 		if (gain <= 0.05f)
-			continue;
+			{ PlantSkipNote(unit, d, "s2060"); continue; }
 		// A DUPLICATE line is only parallel capacity: value divides per
 		// copy owned (watched: T1 air labs multiplying). And a plant whose
 		// cons reach the extraction ceiling outranks a T1 copy -- "we want
@@ -2080,14 +2098,14 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		for (uint ci = 0; ci < ComLen(); ++ci) {
 			const int rd = gComDef[ci];
 			if (Catalog::gBuildsList[rd].length() == 0)
-				continue;
+				{ PlantSkipNote(unit, d, "s2083"); continue; }
 			if ((rd != d)
 				&& ((PlantReachOf(rd) < myReach) || (PlantClass(rd) != dClass)))
-				continue;
+				{ PlantSkipNote(unit, d, "s2086"); continue; }
 			if ((gComState[ci] != CS_FINISHED)
 				&& ((gComTask[ci] is null)
 					|| (Requests::Workers(gComTask[ci]) == 0)))
-				continue;
+				{ PlantSkipNote(unit, d, "s2090"); continue; }
 			++reachKin;
 		}
 		// A LINE UNDER CONSTRUCTION IS A COMMITMENT WHATEVER ITS DOMAIN.
@@ -2104,11 +2122,11 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		for (uint fo = 0; inflOn && (fo < Requests::gLive.length()); ++fo) {
 			IUnitTask@ ot = Requests::gLive[fo];
 			if ((ot is null) || ot.IsDead() || (ot.buildDef is null))
-				continue;
+				{ PlantSkipNote(unit, d, "s2107"); continue; }
 			const int od = int(ot.buildDef.id);
 			if ((od == d) || Catalog::gMobile[od]
 				|| (Catalog::gBuildsList[od].length() == 0))
-				continue;
+				{ PlantSkipNote(unit, d, "s2111"); continue; }
 			if (PlantClass(od) != dClass)
 				++liveOther;
 		}
@@ -2181,7 +2199,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				AiLog(Factory::T() + "apex: plantdup " + Catalog::Def(d).GetName()
 					+ " kin=" + reachKin + " copy=1 dupGain=0 forwarded-to-nano");
 			}
-			continue;
+			{ PlantSkipNote(unit, d, "copy-nano"); continue; }
 		}
 		// (No finished-factory guard: a copy of a lab still in its nanoframe
 		// is the earliest and cheapest moment to refuse the duplicate.)
@@ -2244,7 +2262,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// pricing once one stands; air and water keep their full value --
 		// neither one's cons compete for the packed farm's ground.
 		if (EcoQuiet() && (Factory::gFactoryCount >= 1) && (dClass == PC_LAND))
-			continue;
+			{ PlantSkipNote(unit, d, "ecoquiet"); continue; }
 		// Plants stand at the base anchor -- the middle of what we own;
 		// a floating one stands at the water it was priced against. Priced
 		// against the walk THERE, not from where the asker happens to stand.

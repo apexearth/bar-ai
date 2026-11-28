@@ -56,7 +56,7 @@ int gT2eElec = 0, gT2eExec = 0;
 int gT2eFusOff = 0, gT2eFusWon = 0, gT2eUpOff = 0, gT2eUpWon = 0;
 float gT2eFusVSum = 0.f, gT2eUpVSum = 0.f, gT2eFusRel = 0.f, gT2eUpRel = 0.f;
 int gT2eFusRelN = 0, gT2eUpRelN = 0;
-array<int> gT2eWins(WK_TEETH + 1, 0);
+array<int> gT2eWins(WK_REPAIR + 1, 0);
 array<string> gT2eLostK;
 array<int> gT2eLostN;
 

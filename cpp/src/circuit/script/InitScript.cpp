@@ -2799,6 +2799,14 @@ static void IUnitTask_SetRaidGoal(IUnitTask* task, const AIFloat3& pos, float r)
 	}
 }
 
+// apex: safetynet.as -- the same order with no stock drop: a stock DEFEND or ATTACK pool sent to a gap or a breach.
+static void IUnitTask_SetNetMove(IUnitTask* task, const AIFloat3& pos, int until, bool fight)
+{
+	if ((task != nullptr) && (task->GetType() == IUnitTask::Type::FIGHTER)) {
+		static_cast<IFighterTask*>(task)->SetScriptMove(pos, until, fight);
+	}
+}
+
 // apex: comfight.as -- read by RAID, ATTACK and DEFEND tasks (FighterTask.cpp ScriptMoveUpdate).
 static void IUnitTask_SetScriptMove(IUnitTask* task, const AIFloat3& pos, int until, bool fight)
 {
@@ -3207,6 +3215,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("IUnitTask", "void SetRaidGoal(const AIFloat3& in, float)", asFUNCTION(IUnitTask_SetRaidGoal), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("IUnitTask", "bool IsRaidRefused() const", asFUNCTION(IUnitTask_IsRaidRefused), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("IUnitTask", "void SetScriptMove(const AIFloat3& in, int, bool)", asFUNCTION(IUnitTask_SetScriptMove), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("IUnitTask", "void SetNetMove(const AIFloat3& in, int, bool)", asFUNCTION(IUnitTask_SetNetMove), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("IUnitTask", "void SetKeepOut(const AIFloat3& in, float, int)", asFUNCTION(IUnitTask_SetKeepOut), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("IUnitTask", "bool IsFocusFight() const", asFUNCTION(IUnitTask_IsFocusFight), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("IUnitTask", "bool JoinOpen(CCircuitUnit@) const", asFUNCTION(IUnitTask_JoinOpen), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -3465,6 +3474,8 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsAlwaysHitDef() const", asMETHOD(CCircuitDef, IsAlwaysHit), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsDumbFireDef() const", asMETHOD(CCircuitDef, IsDumbFire), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawDps() const", asMETHOD(CCircuitDef, GetRawDps), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetDpsVs(int) const", asMETHOD(CCircuitDef, GetDpsVs), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "int GetArmorType() const", asMETHOD(CCircuitDef, GetArmorType), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawDmg() const", asMETHOD(CCircuitDef, GetRawDmg), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawSurfDps() const", asMETHOD(CCircuitDef, GetRawSurfDps), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawAirDps() const", asMETHOD(CCircuitDef, GetRawAirDps), asCALL_THISCALL); ASSERT(r >= 0);

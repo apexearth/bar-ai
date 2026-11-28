@@ -1415,8 +1415,6 @@ GROUPS = [
                   "CircuitAI entirely"),
                  ("TUNE_COMM_FIGHT", "let him fight while he still outclasses "
                   "the field"),
-                 ("TUNE_COMM_HEAVY_FRAC", "more fielded enemy heavies before "
-                  "he turns cautious"),
                  ("TUNE_COMM_FWD_CAP", "lets a cautious commander work further "
                   "forward"),
                  ("TUNE_COMM_FLEE_HP", "he flees at a higher health — safer, "
@@ -2042,8 +2040,6 @@ GOALS = [
              "note": "flee at a higher health"},
             {"ref": "TUNE_COMM_FWD_CAP", "dir": "down",
              "note": "abandon work that sits further forward"},
-            {"ref": "TUNE_COMM_HEAVY_FRAC", "dir": "down",
-             "note": "turn cautious on less fielded enemy heavy mass"},
             {"ref": "TUNE_COMM_FIGHT", "dir": "down",
              "note": "stop letting him fight even while he outclasses the field"},
         ],

@@ -1257,7 +1257,9 @@ Want@ ProposeStep(int step, CCircuitUnit@ unit)
 	else if (step == 7)  { @w = MemoPropose(1, unit);         Perf::Add("want.tech", _t); }
 	else if (step == 8)  { @w = MemoPropose(2, unit);         Perf::Add("want.nano", _t); }
 	else if (step == 9)  { @w = MemoPropose(4, unit);         Perf::Add("want.reclobs", _t); }
+	else if (step == 10) { @w = ProposeBuilderUnit(unit);     Perf::Add("want.unit", _t); }
 	else if (step == 11) { @w = ProposeReclaimPenned(unit);   Perf::Add("want.reclpen", _t); }
+	else if (step == 19) { @w = ProposeRepair(unit);          Perf::Add("want.repair", _t); }
 	else if (step == 12) { @w = ProposeReclaimSquatter(unit); Perf::Add("want.reclsqt", _t); }
 	else if (step == 13) { if (!OutForUpgrades(unit)) @w = ProposeFactoryGuard(unit, AssistEcoPick(unit, ProposeAssist(unit)));  Perf::Add("want.assist", _t); }
 	else if (step == 14) {

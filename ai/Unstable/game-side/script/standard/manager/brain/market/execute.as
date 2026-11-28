@@ -949,6 +949,18 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 				Task::Priority::NORMAL, ClearOfSpots(w.pos, 120.f), 300.f,
 				SQUARE_SIZE * 16.f);
 	}
+	if (w.kind == WK_REPAIR) {
+		if ((w.target is null) || (w.target.GetHealthPercent() >= 0.99f))
+			return null;
+		++gRepWins;
+		RepairNote(unit, w.target);
+		return aiBuilderMgr.Enqueue(TaskB::Repair(Task::Priority::NORMAL, w.target));
+	}
+	if ((w.kind == WK_UNIT) || (w.kind == WK_HAND)) {
+		// a mobile unit from a builder's own list, built beside it (the engine walks it out like a lab's)
+		return Requests::Take(unit, w.def, Task::BuildType::RECRUIT,
+				Task::Priority::NORMAL, w.pos, 400.f, SQUARE_SIZE * 8.f);
+	}
 	if (w.kind == WK_TEETH) {
 		return Requests::Take(unit, w.def, Task::BuildType::DEFENCE,
 				Task::Priority::LOW, w.pos, 300.f, SQUARE_SIZE * 4.f);

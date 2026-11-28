@@ -274,6 +274,47 @@ void Init()
 		}
 	}
 
+	// WHAT NO BUILD TREE REACHES DOES NOT EXIST FOR US (11-27, Battle Blitz: the stock labs, constructors and nano
+	// stay in the game's unit list with nothing able to build them, and rules that asked "is a better lab, a helper's
+	// real constructor, a nano available" answered from them all game). From every commander, through what each can
+	// build and what those build in turn; a def outside that is not available. In a stock game every unit is inside.
+	{
+		array<bool> reach(uint(gDefCount + 1), false);
+		array<int> q;
+		for (int i = 1; i <= gDefCount; ++i) {
+			const CCircuitDef@ cd = Def(i);
+			if ((cd !is null) && cd.IsRoleAny(Unit::Role::COMM.mask)) {
+				reach[i] = true;
+				q.insertLast(i);
+			}
+		}
+		for (uint qi = 0; qi < q.length(); ++qi) {
+			const array<int>@ bl = gBuildsList[q[qi]];
+			for (uint k = 0; k < bl.length(); ++k) {
+				const int b = bl[k];
+				if ((b <= 0) || (b > gDefCount) || reach[b] || !gAvailable[b])
+					continue;
+				reach[b] = true;
+				if (gBuildsList[b].length() > 0)
+					q.insertLast(b);
+			}
+		}
+		int cut = 0, kept = 0;
+		string names = "";
+		for (int i = 1; (q.length() > 0) && (i <= gDefCount); ++i) {
+			if (!gAvailable[i])
+				continue;
+			if (reach[i]) {
+				++kept;
+				continue;
+			}
+			gAvailable[i] = false;
+			if (++cut <= 12)
+				names += " " + Def(i).GetName();
+		}
+		AiLog("apex: reach-cut t=" + ai.teamId + " roots=" + q.length() + " kept=" + kept + " cut=" + cut + " |" + names);
+	}
+
 	// RETREAT SCALES WITH VALUE (deaths.py over the 40-game anchor: 93% of
 	// mobile-combat metal died RETREATING -- the stock 0.6 threshold makes
 	// every unit flee at 60% hp and die shot in the back). A cheap unit's
@@ -493,7 +534,9 @@ int SightPostFor(int builder)
 	const array<int>@ b = gBuildsList[builder];
 	for (uint i = 0; i < b.length(); ++i) {
 		const int d = b[i];
-		if (!IsSightPost(d))
+		// ...and it out-sees the hand that raises it: Battle Blitz's decoy fusion sees 40 elmos, and the Butlers
+		// raised them as sight posts all game (11-28 online, 60-90 jobs a seat)
+		if (!IsSightPost(d) || (gLosR[d] <= gLosR[builder]))
 			continue;
 		const float a = gLosR[d] * gLosR[d] / gCostM[d];
 		if (a > best) {

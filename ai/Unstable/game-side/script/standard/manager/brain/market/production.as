@@ -306,6 +306,14 @@ int ConsInFlightAny()
 			&& !pd.IsRoleAny(Unit::Role::COMM.mask))
 			++n;
 	}
+	// ...and the ones a builder is making from its own list (want_unit.as)
+	for (uint i = 0; i < Requests::gLive.length(); ++i) {
+		IUnitTask@ t = Requests::gLive[i];
+		if ((t is null) || t.IsDead() || (t.buildDef is null))
+			continue;
+		if (t.buildDef.IsMobile() && t.buildDef.IsBuilder() && !t.buildDef.IsRoleAny(Unit::Role::COMM.mask))
+			++n;
+	}
 	return n;
 }
 
@@ -360,6 +368,72 @@ float UnspentByHands()
 // 'i need more build power' then the butler would have been the better
 // choice"). Armed helpers (the spider, the spy) are not it: a first draft
 // that read "lathes, no build options" bought 117 spies.
+// What our own build tree reaches from the units we stand with (the commander first). Battle Blitz keeps the stock
+// advanced lab in the catalog, where the Butler sits beside the advanced constructor, but nothing of ours builds it:
+// there the Butler is the only constructor, and read as a helper it was never ordered (0 constructors for 14 minutes).
+array<bool> gOwnReach;
+bool gOwnReachAny = false;
+void OwnReachBuild()
+{
+	const int D = Catalog::gDefCount;
+	gOwnReach.resize(uint(D + 1));
+	for (uint i = 0; i < gOwnReach.length(); ++i)
+		gOwnReach[i] = false;
+	gOwnReachAny = false;
+	array<int> q;
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		const int d = own[i];
+		if ((d > 0) && (d <= D) && (gOwnCount[uint(d)] > 0) && (Catalog::gBuildsList[d].length() > 0)) {
+			gOwnReach[d] = true;
+			q.insertLast(d);
+		}
+	}
+	for (uint qi = 0; qi < q.length(); ++qi) {
+		const array<int>@ bl = Catalog::gBuildsList[q[qi]];
+		for (uint k = 0; k < bl.length(); ++k) {
+			const int b = bl[k];
+			if ((b <= 0) || (b > D) || gOwnReach[b] || !Catalog::gAvailable[b])
+				continue;
+			gOwnReach[b] = true;
+			gOwnReachAny = true;
+			if (Catalog::gBuildsList[b].length() > 0)
+				q.insertLast(b);
+		}
+	}
+}
+
+// An economy building or a plant this builder can raise and no mobile builder we own can; 0 = none.
+array<bool> gHandCan;
+int gHandCanStamp = -1;
+int OpensNewBuilding(int d)
+{
+	if (gHandCanStamp != gOwnSetStamp) {
+		gHandCanStamp = gOwnSetStamp;
+		gHandCan.resize(uint(Catalog::gDefCount + 1));
+		for (uint i = 0; i < gHandCan.length(); ++i)
+			gHandCan[i] = false;
+		const array<int>@ own = OwnedDefs();
+		for (uint i = 0; i < own.length(); ++i) {
+			const int o = own[i];
+			if ((gOwnCount[uint(o)] <= 0) || !Catalog::gMobile[o])
+				continue;
+			const array<int>@ ob = Catalog::gBuildsList[o];
+			for (uint k = 0; k < ob.length(); ++k)
+				gHandCan[ob[k]] = true;
+		}
+	}
+	const array<int>@ bl = Catalog::BuildsOf(d);
+	for (uint k = 0; k < bl.length(); ++k) {
+		const int b = bl[k];
+		if ((b <= 0) || (b > Catalog::gDefCount) || Catalog::gMobile[b] || !Catalog::gAvailable[b] || gHandCan[b])
+			continue;
+		if ((Catalog::gMakeE[b] > 0.f) || (Catalog::gExtractsM[b] > 0.f) || (Catalog::gBuildsList[b].length() > 0))
+			return b;
+	}
+	return 0;
+}
+
 array<int> gAssistFlag;   // per def: -1 unknown, 0 no, 1 yes
 bool IsAssistDef(int d)
 {
@@ -383,16 +457,22 @@ bool IsAssistDef(int d)
 			// ...offered beside a ceiling constructor: the T1 lab's own con
 			// is a starter, not a helper.
 			yes = false;
+			OwnReachBuild();
 			for (int f = 1; (f <= Catalog::gDefCount) && !yes; ++f) {
 				if (Catalog::gMobile[f] || (Catalog::gBuildsList[f].length() == 0))
+					continue;
+				if (gOwnReachAny && !gOwnReach[f])
 					continue;
 				const array<int>@ pr = Catalog::gBuildsList[f];
 				bool mine = false, ceil = false;
 				for (uint q = 0; q < pr.length(); ++q) {
 					if (pr[q] == d)
 						mine = true;
+					// a real constructor: Battle Blitz's lab offers the Butler beside only the armed decoy
+					// commander, and read as a helper it was never ordered (0 constructors for 14 minutes)
 					else if (Catalog::gMobile[pr[q]] && Catalog::gBuilder[pr[q]]
-						&& ReachesCeiling(pr[q]))
+						&& ReachesCeiling(pr[q]) && (Catalog::gDps[pr[q]] <= 0.f)
+						&& !Catalog::Def(pr[q]).IsRoleAny(Unit::Role::COMM.mask))
 						ceil = true;
 				}
 				yes = mine && ceil;
@@ -402,7 +482,7 @@ bool IsAssistDef(int d)
 		// false for everything until BestExtract names the moho, and a "no"
 		// cached then stood for the game (measured: corfast assist=0 with
 		// every other flag right).
-		if (BestExtract() > 0.f)
+		if ((BestExtract() > 0.f) && gOwnReachAny)
 			gAssistFlag[d] = yes ? 1 : 0;
 		return yes;
 	}
@@ -3161,6 +3241,22 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		const bool walker = !Catalog::gFlyer[d];
 		if (consNeedA < 0)
 			consNeedA = ConsNeedAny(walker);
+		// THE FIRST OF A CONSTRUCTOR THAT OPENS WHAT NO HAND OF OURS CAN RAISE (11-27, Battle Blitz online: only the
+		// Printer builds a fusion; the Butler reached the best extractor there, so the advanced floor read dozens of
+		// constructors owned and 8 seats ordered no Printer). Economy and plants only: a minelayer opens mines.
+		if ((Catalog::gDps[d] <= 0.f) && !Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask) && (OpensNewBuilding(d) > 0)) {
+			int pendD = 0;
+			for (uint pi = 0; pi < Brain::gFQPendDef.length(); ++pi) {
+				if ((Brain::gFQPendDef[pi] !is null) && (int(Brain::gFQPendDef[pi].id) == d))
+					++pendD;
+			}
+			if ((gOwnCount[uint(d)] + pendD == 0) && (Catalog::Def(d).maxThisUnit > 0)) {
+				AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+					+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
+					+ " (first hand that opens " + Catalog::Def(OpensNewBuilding(d)).GetName() + ")");
+				return Catalog::Def(d);
+			}
+		}
 		// FIGHTERS OWED COME BEFORE THE FLOORS (his 10-31): the army share cannot see the air answer, so at its share
 		// with no fighters the con floor took the air plant (32 T2 air cons to 2 fighters, 60k of fighters wanted)
 		const bool ftrOwed = !walker && Air::AnswerFighterOwed(prods);

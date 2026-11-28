@@ -526,6 +526,11 @@ float RetireValue(CCircuitUnit@ unit, CCircuitUnit@ tgt, int d, float ePM,
 	// discount runs for. Without it the market eats the plant it just built.
 	if (BuiltYoung(tgt))
 		return 0.f;
+	// An extractor is not a generator to retire, whatever energy a game gives it (Battle Blitz: a mex makes energy
+	// and levels up by itself; 58 levelled extractors were reclaimed in one game as weak generators once a fusion
+	// stood). Its metal is not in this value; replacing an extractor is the upgrade want's business.
+	if (Catalog::gExtractsM[d] > 0.f)
+		return 0.f;
 	// OUR ECONOMY STANDS UNTIL ITS REPLACEMENT DOES (apexearth 2026-10-03: never
 	// reclaim our own economy before the replacement is finished -- "they
 	// really genuinely waste our constructors' time"). A converter goes only

@@ -596,8 +596,8 @@ void AssistEcoList()
 
 int gAeOffered = 0, gAeWon = 0, gAeTaken = 0, gAeTowersBeat = 0, gAeListN = 0;
 float gAeOfferV = 0.f, gAeTakenV = 0.f, gAeAltV = 0.f;
-array<int> gAeOfferK(WK_TEETH + 1);
-array<int> gAeTakenK(WK_TEETH + 1);
+array<int> gAeOfferK(WK_REPAIR + 1);
+array<int> gAeTakenK(WK_REPAIR + 1);
 int gAeStatAt = 0;
 
 void AssistEcoStat()
@@ -606,7 +606,7 @@ void AssistEcoStat()
 		return;
 	gAeStatAt = ai.frame + 60 * SECOND;
 	string byOff = "", byTak = "";
-	for (int k = 0; k <= WK_TEETH; ++k) {
+	for (int k = 0; k <= WK_REPAIR; ++k) {
 		if (gAeOfferK[k] > 0)
 			byOff += " " + KindName(k) + "=" + gAeOfferK[k];
 		if (gAeTakenK[k] > 0)

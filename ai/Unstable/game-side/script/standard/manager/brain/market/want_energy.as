@@ -1546,7 +1546,12 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	// already spilling; the generation being built arrives as overflow unless its converters rise beside it. The
 	// forward surplus is income and that generation, less pull, the energy builds under way will draw, and the
 	// converters already ordered.
-	const float eAhead = Eco::EInc() + EMakeInFlight() - Eco::EPull() - EDrainInFlight() - ConvCapInFlight();
+	// ...and less the converters that stand idle, which eat it first (11-27 Battle Blitz online: 25 converters with
+	// 1,680 E/s of capacity on 900 E/s of income, and each extractor under construction read as overflow on its way).
+	float eIdleConv = ConvCapE() - ConvUseE();
+	if (eIdleConv < 0.f)
+		eIdleConv = 0.f;
+	const float eAhead = Eco::EInc() + EMakeInFlight() - Eco::EPull() - EDrainInFlight() - ConvCapInFlight() - eIdleConv;
 	// WHY THERE IS NO CONVERTER. Measured 2026-08-31 on Red Comet 1v1 +100%:
 	// 46-56% of all energy thrown away, the bank pinned at 87-99% of storage
 	// for the whole game, and `energy/convert` winning ZERO elections while
