@@ -403,8 +403,11 @@ void OwnReachBuild()
 	}
 }
 
-// An economy building or a plant this builder can raise and no mobile builder we own can; 0 = none.
+// A generator or extractor this builder can raise that out-produces every one our mobile builders can; 0 = none.
+// (11-28 review: any plant or energy building new to our hands counted, so in a stock game a vehicle constructor
+// was forced for the advanced vehicle plant and an amphibious one for a tidal generator on a dry map.)
 array<bool> gHandCan;
+float gHandBestE = 0.f, gHandBestX = 0.f;
 int gHandCanStamp = -1;
 int OpensNewBuilding(int d)
 {
@@ -413,14 +416,24 @@ int OpensNewBuilding(int d)
 		gHandCan.resize(uint(Catalog::gDefCount + 1));
 		for (uint i = 0; i < gHandCan.length(); ++i)
 			gHandCan[i] = false;
+		gHandBestE = 0.f;
+		gHandBestX = 0.f;
 		const array<int>@ own = OwnedDefs();
 		for (uint i = 0; i < own.length(); ++i) {
 			const int o = own[i];
 			if ((gOwnCount[uint(o)] <= 0) || !Catalog::gMobile[o])
 				continue;
 			const array<int>@ ob = Catalog::gBuildsList[o];
-			for (uint k = 0; k < ob.length(); ++k)
-				gHandCan[ob[k]] = true;
+			for (uint k = 0; k < ob.length(); ++k) {
+				const int hb = ob[k];
+				gHandCan[hb] = true;
+				if ((hb <= 0) || (hb > Catalog::gDefCount) || Catalog::gMobile[hb] || !Catalog::gAvailable[hb])
+					continue;
+				if (Catalog::gMakeE[hb] > gHandBestE)
+					gHandBestE = Catalog::gMakeE[hb];
+				if (Catalog::gExtractsM[hb] > gHandBestX)
+					gHandBestX = Catalog::gExtractsM[hb];
+			}
 		}
 	}
 	const array<int>@ bl = Catalog::BuildsOf(d);
@@ -428,7 +441,9 @@ int OpensNewBuilding(int d)
 		const int b = bl[k];
 		if ((b <= 0) || (b > Catalog::gDefCount) || Catalog::gMobile[b] || !Catalog::gAvailable[b] || gHandCan[b])
 			continue;
-		if ((Catalog::gMakeE[b] > 0.f) || (Catalog::gExtractsM[b] > 0.f) || (Catalog::gBuildsList[b].length() > 0))
+		if (Catalog::gFloater[b])
+			continue;
+		if ((Catalog::gMakeE[b] > gHandBestE) || (Catalog::gExtractsM[b] > gHandBestX))
 			return b;
 	}
 	return 0;

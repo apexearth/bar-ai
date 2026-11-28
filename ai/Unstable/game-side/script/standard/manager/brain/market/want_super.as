@@ -1029,10 +1029,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		float classBudget = budget;
 		float hostMul = 1.f;
 		if (sc == SC_GANTRY) {
-			if (AdvPlantInFlight() && !WealthWaiver()) {
-				AdvDeferLog("gantry");
-				{ GantryWhy(sc, "adv-in-flight"); continue; }
-			}
+			// No wait behind an advanced plant in flight (11-28: the gantry stood at v=0 from minute 23 to 29.4 on 350-570
+			// m/s while two advanced labs went up, and was first ordered at 32.7 on 713). A lab is no substitute for
+			// it; its bill against the team's income is the price.
 			// its ground is still being cleared: the hands that would die on no-site reclaim it
 			if (PlotClearing(d))
 				{ GantryWhy(sc, "plot"); continue; }

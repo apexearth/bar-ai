@@ -2098,14 +2098,14 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		for (uint ci = 0; ci < ComLen(); ++ci) {
 			const int rd = gComDef[ci];
 			if (Catalog::gBuildsList[rd].length() == 0)
-				{ PlantSkipNote(unit, d, "s2083"); continue; }
+				continue;
 			if ((rd != d)
 				&& ((PlantReachOf(rd) < myReach) || (PlantClass(rd) != dClass)))
-				{ PlantSkipNote(unit, d, "s2086"); continue; }
+				continue;
 			if ((gComState[ci] != CS_FINISHED)
 				&& ((gComTask[ci] is null)
 					|| (Requests::Workers(gComTask[ci]) == 0)))
-				{ PlantSkipNote(unit, d, "s2090"); continue; }
+				continue;
 			++reachKin;
 		}
 		// A LINE UNDER CONSTRUCTION IS A COMMITMENT WHATEVER ITS DOMAIN.
@@ -2122,11 +2122,11 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		for (uint fo = 0; inflOn && (fo < Requests::gLive.length()); ++fo) {
 			IUnitTask@ ot = Requests::gLive[fo];
 			if ((ot is null) || ot.IsDead() || (ot.buildDef is null))
-				{ PlantSkipNote(unit, d, "s2107"); continue; }
+				continue;
 			const int od = int(ot.buildDef.id);
 			if ((od == d) || Catalog::gMobile[od]
 				|| (Catalog::gBuildsList[od].length() == 0))
-				{ PlantSkipNote(unit, d, "s2111"); continue; }
+				continue;
 			if (PlantClass(od) != dClass)
 				++liveOther;
 		}

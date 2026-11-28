@@ -12,6 +12,8 @@ array<int> gRepNext(32001, 0);
 array<int> gRepTgtId(32001, -1);     // by builder id: the unit it was sent to repair
 array<float> gRepTgtHp(32001, 0.f);  // ...its health then
 array<int> gRepTgtAt(32001, 0);      // ...and when
+array<int> gRepInAt(32001, -1);     // ...and when it was first seen in reach of it
+array<int> gRepHands;               // builders holding a repair order, for the crowd on one target
 array<int> gRepStrike;               // by def
 int gRepBids = 0, gRepWins = 0, gRepLogAt = 0, gRepDead = 0;
 
@@ -28,6 +30,9 @@ void RepairNote(CCircuitUnit@ unit, CCircuitUnit@ target)
 	gRepTgtId[id] = int(target.id);
 	gRepTgtHp[id] = target.GetHealthPercent();
 	gRepTgtAt[id] = ai.frame;
+	gRepInAt[id] = -1;
+	if (gRepHands.find(id) < 0)
+		gRepHands.insertLast(id);
 }
 
 Want@ ProposeRepair(CCircuitUnit@ unit)
@@ -51,18 +56,32 @@ Want@ ProposeRepair(CCircuitUnit@ unit)
 	if (gRepStrike.length() == 0)
 		gRepStrike.resize(uint(Catalog::gDefCount + 1));
 	// the job this builder was given last: did it do anything?
-	if ((gRepTgtId[id] >= 0) && (ai.frame - gRepTgtAt[id] >= 8 * SECOND)) {
+	if ((gRepTgtId[id] >= 0) && (ai.frame - gRepTgtAt[id] >= 5 * SECOND)) {
 		IUnitTask@ held = unit.task;
+		bool keep = false;
 		const bool onIt = (held !is null) && (held.GetType() == Task::Type::BUILDER)
 				&& (held.GetBuildType() == Task::BuildType::REPAIR);
 		for (uint i = 0; onIt && (i < hurt.length()); ++i) {
 			CCircuitUnit@ h = hurt[i];
 			if ((h is null) || (h.circuitDef is null) || (int(h.id) != gRepTgtId[id]))
 				continue;
+			if (here.distance2D(h.GetPos(ai.frame)) > Catalog::gBuildDist[uid] + 64.f) {
+				keep = (ai.frame - gRepTgtAt[id] < 60 * SECOND);   // still walking to it
+				break;
+			}
+			if (gRepInAt[id] < 0) {
+				gRepInAt[id] = ai.frame;                 // in reach now: the watch starts from this health
+				gRepTgtHp[id] = h.GetHealthPercent();
+				keep = true;
+				break;
+			}
+			if (ai.frame - gRepInAt[id] < 8 * SECOND) {
+				keep = true;
+				break;
+			}
 			const float dh = h.GetHealthPercent() - gRepTgtHp[id];
 			const int hd = int(h.circuitDef.id);
-			if ((dh > -0.0005f) && (dh < 0.0005f) && (hd < int(gRepStrike.length()))
-				&& (here.distance2D(h.GetPos(ai.frame)) <= Catalog::gBuildDist[uid] + 64.f)) {
+			if ((dh > -0.0005f) && (dh < 0.0005f) && (hd < int(gRepStrike.length()))) {
 				if (++gRepStrike[hd] == 2) {
 					++gRepDead;
 					AiLog("apex: repair-dead t=" + ai.teamId + " " + h.circuitDef.GetName()
@@ -71,6 +90,8 @@ Want@ ProposeRepair(CCircuitUnit@ unit)
 			}
 			break;
 		}
+		if (keep)
+			return w;
 		gRepTgtId[id] = -1;
 	}
 	array<CCircuitUnit@> can;
@@ -101,7 +122,14 @@ Want@ ProposeRepair(CCircuitUnit@ unit)
 	const float gap = dist - Catalog::gBuildDist[uid];
 	const float walkSec = (gap > 0.f) ? ((speed > 1.f) ? (gap / speed) : 60.f) : 0.f;
 	const float repairSec = (1.f - best.GetHealthPercent()) * bt / bp;
-	w.gain = healM / H;
+	// the hands already sent to it share what is left to mend
+	int crowd = 0;
+	for (uint i = 0; i < gRepHands.length(); ++i) {
+		const int o = gRepHands[i];
+		if ((o != id) && (gRepTgtId[o] == int(best.id)) && (ai.frame - gRepTgtAt[o] < 60 * SECOND))
+			++crowd;
+	}
+	w.gain = healM / H / float(1 + crowd);
 	w.mCost = 1.f;
 	w.tCost = (walkSec + repairSec) * WageOf(unit);
 	w.value = w.gain / (w.mCost + w.tCost);

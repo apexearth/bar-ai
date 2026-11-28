@@ -96,7 +96,7 @@ void ComArmyAt(const AIFloat3& in p, float r, float& out dps, float& out hp)
 		if (u.GetPos(ai.frame).distance2D(p) > r)
 			continue;
 		const int d = int(u.circuitDef.id);
-		dps += ComFoeDps(d);
+		dps += Catalog::gSurfDps[d];
 		hp += Catalog::gHealth[d] * u.GetHealthPercent();
 	}
 }
@@ -189,7 +189,7 @@ float gCsHp = 1.f;
 int gComArmor = -1;
 float ComFoeDps(int d)
 {
-	if (gComArmor < 0)
+	if ((gComArmor < 0) || (Catalog::gSurfDps[d] <= 0.f))
 		return Catalog::gSurfDps[d];
 	CCircuitDef@ cd = Catalog::Def(d);
 	return (cd is null) ? Catalog::gSurfDps[d] : cd.GetDpsVs(gComArmor);
@@ -199,6 +199,8 @@ float ComFoeDps(int d)
 // with a 0.85 line he stood in retreat with no threat for the rest of the game, his base gone, building nothing).
 CCircuitDef@ gComLineDef = null;
 float gComLineWas = 0.f;
+float gComLineHp = 1.f;   // his health at the last tick; a fall is damage from something the threat read does not count
+int gComLineHurtAt = -100000;
 void ComWorkLine(CCircuitUnit@ u, bool on)
 {
 	if (on) {
@@ -909,12 +911,16 @@ void ComDecideTick(CCircuitUnit@ u)
 // His job against the decision. A held job is never re-elected, so a
 // withdrawal or a fight is ASSIGNED here (RemoveUnit on the idle task orphans
 // him); a tower needs the election, so the builder job in its way is let go.
-float gComRetHp = 0.f;   // his health when the flat-health watch on a held retreat began
-int gComRetHpAt = -1;
 void ComEnforce(CCircuitUnit@ u)
 {
 	gComArmor = u.circuitDef.GetArmorType();
-	ComWorkLine(u, ((gComDec == COM_WORK) && !gCsThreat) || (gComDec == COM_FIGHT));
+	// Damage with no group on him is a turret, artillery or a mine: the engine's line is what gets him out of it.
+	const float hpNow = u.GetHealthPercent();
+	if (hpNow < gComLineHp - 0.001f)
+		gComLineHurtAt = ai.frame;
+	gComLineHp = hpNow;
+	const bool hurt = (ai.frame - gComLineHurtAt < 10 * SECOND);
+	ComWorkLine(u, ((gComDec == COM_WORK) && !gCsThreat && !hurt) || (gComDec == COM_FIGHT));
 	if (ai.frame - gComDropAt < 3 * SECOND)
 		return;
 	IUnitTask@ t = u.task;
@@ -944,10 +950,10 @@ void ComEnforce(CCircuitUnit@ u)
 		gComDropAt = ai.frame;
 		++gComDropN;
 		t.RemoveUnit(u);
-	} else if ((gComDec == COM_WORK) && (ty == int(Task::Type::RETREAT)) && !gCsThreat) {
-		// THE ENGINE'S RETREAT ENDS ONLY ON HEALTH (RetreatTask.cpp). With no threat on him and his health not
-		// rising, nothing is healing him and the wait buys nothing: 11-27 Battle Blitz, he stood at 0.36-0.80 from
-		// minute 5 to the end, and there only he builds a factory. Health rising keeps the wait.
+	} else if ((gComDec == COM_WORK) && (ty == int(Task::Type::RETREAT)) && !gCsThreat && !hurt) {
+		// THE ENGINE'S RETREAT ENDS ONLY ON HEALTH (RetreatTask.cpp). With no threat on him and nothing hurting him
+		// the wait buys nothing: 11-27 Battle Blitz, he stood at 0.36-0.80 from minute 5 to the end, and there only
+		// he builds a factory. He mends as well while he works.
 		gComDropAt = ai.frame;
 		++gComDropN;
 		t.RemoveUnit(u);
@@ -1161,6 +1167,10 @@ float ComClaimHpAfter(CCircuitUnit@ u, const AIFloat3& in pos, bool& out heavy)
 // Called where COMMANDER LOST is logged: what the assessment said last.
 void ComDeathNote()
 {
+	if (gComLineDef !is null) {
+		gComLineDef.SetRetreat(gComLineWas);
+		@gComLineDef = null;
+	}
 	if (gShipDef !is null) {
 		gShipDef.SetRetreat(gShipRetWas);
 		@gShipDef = null;

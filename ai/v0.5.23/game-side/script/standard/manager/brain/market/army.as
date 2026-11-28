@@ -837,6 +837,32 @@ float ArmyValue()
 	return v;
 }
 
+// WHAT THE STANDING ARMY COSTS TO KEEP, metal a second (11-28, Battle Blitz: every combat unit drains 1% of its metal
+// a second and some energy; the army was sized as if keeping it were free and seats spent 2-6x their income). Straight
+// off the unit data, energy at its price; the same units ArmyValue counts. Zero in a game with no upkeep.
+int gArmyUpStamp = -1;
+float gArmyUp = 0.f;
+float ArmyUpkeepM()
+{
+	if (gArmyUpStamp == gOwnStamp)
+		return gArmyUp;
+	gArmyUpStamp = gOwnStamp;
+	const float ePM = EPrice();
+	float u = 0.f;
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		const int d = own[i];
+		if ((gOwnCount[uint(d)] <= 0) || !Catalog::gMobile[d] || Catalog::gBuilder[d] || (Catalog::gPower[d] <= 1.f)
+			|| Catalog::gKamikaze[d] || (Catalog::gSurfT[d] <= 0.01f) || ReachDead(d))
+			continue;
+		const float one = Catalog::gUpkeepM[d] + Catalog::gUpkeepE[d] * ePM;
+		if (one > 0.f)
+			u += float(gOwnCount[uint(d)]) * one;
+	}
+	gArmyUp = u;
+	return u;
+}
+
 // Is this def advanced -- T2 or better? Read off the build graph: anything a
 // plant carrying the T2/T3 attribute produces. Nothing here names a unit.
 array<int> gAdvKnown;
@@ -2437,6 +2463,7 @@ float ArmyFloor(float full)
 	return gArmyFloorRaw + RushFloorExtra() + SmallHardFloorExtra();
 }
 
+int gArmyUpLogAt = 0;
 float ArmyTarget()
 {
 	// NO ARMY IN AN ECONOMY-ONLY GAME: its labs make constructors alone, so the gap never closed and bought turrets at
@@ -2471,6 +2498,20 @@ float ArmyTarget()
 		const float open = ArmyValue() + Brain::TargetShare(Brain::ARMY) * Eco::MInc() * ((fillS > 1.f) ? fillS : 180.f);
 		if (open > t)
 			t = open;
+	}
+	// THE ARMY THE INCOME CAN KEEP: upkeep is army spend, so the army stops growing where its upkeep takes the army's
+	// whole flow (its share of income plus what nothing draws). Past that every unit is paid for by the economy.
+	const float up = ArmyUpkeepM();
+	if ((up > 0.f) && (ownA > 0.f)) {
+		const float keep = ownA * ArmySpendFlow() / up;
+		if (ai.frame >= gArmyUpLogAt) {
+			gArmyUpLogAt = ai.frame + 30 * SECOND;
+			AiLog(Factory::T() + "apex: upkeep t=" + ai.teamId + " army=" + int(ownA) + " upkeep=" + NnF(up, 1)
+				+ " flow=" + NnF(ArmySpendFlow(), 1) + " inc=" + NnF(Eco::MInc(), 1) + " keep=" + int(keep)
+				+ " target=" + int(t) + ((keep < t) ? " capped" : ""));
+		}
+		if (keep < t)
+			t = keep;
 	}
 	return t;
 }
