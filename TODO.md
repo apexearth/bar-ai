@@ -70,6 +70,7 @@ text: `git log -p TODO.md`.
 | [break-enemy-walls](todo/break-enemy-walls.md) | 11-11 | rez bots reclaim their walls when they can live through it; shoot walls from outside tower range |
 | [take-over-dead-ai-slots](todo/take-over-dead-ai-slots.md) | 11-12 | an AI slot left with nothing running it (a clone on a machine without Apex, or a host who left) gets taken over by our AI; blocked in multiplayer: the server refuses /aicontrol unless it grants /aictrl |
 | [air-routes-through-stale-aa](todo/air-routes-through-stale-aa.md) | 11-11 | bombers avoid the middle because seen-once mobile AA never fades; fade it and scout the route |
+| [labs-move-forward](todo/labs-move-forward.md) | 11-28 | a lab at the back keeps lanes open through the base; retire it, use the ground for economy, build labs at the front |
 | [frontline-hold](todo/frontline-hold.md) | 11-07 | a frontline strong enough that their army dies on it; costs real defence focus |
 | [air-late-mass](todo/air-late-mass.md) | 11-07 | late air grows with wealth to 100-bomber strikes; kill their AA first (bombers, EMP, missiles) |
 | [squad-judged-record](todo/squad-judged-record.md) | 09-16 | a squad's record against a unit |

@@ -286,7 +286,7 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Military::UpdateFlankGuard(); Perf::Add("up.flank", _t); }
 		{ double _t = Perf::T0(); Military::UpdateNnRaid(); Perf::Add("up.nnraid", _t); }
 		{ double _t = Perf::T0(); Military::UpdateGather(); Perf::Add("up.gather", _t); }
-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::FightCensus(); Military::ElectCensus(); Military::StockArmyStat(); Perf::Add("up.fightcensus", _t); }
+		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::FightCensus(); Military::ElectCensus(); Military::StockArmyStat(); Military::SafetyNetStat(); Perf::Add("up.fightcensus", _t); }
 		if (UpEvery(4, 3)) { double _t = Perf::T0(); Military::UpdateGuardPosts(); Perf::Add("up.guardposts", _t); }
 		++gUpTick;
 		Perf::TickSpeed();

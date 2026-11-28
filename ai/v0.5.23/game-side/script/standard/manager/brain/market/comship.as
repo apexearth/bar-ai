@@ -107,7 +107,7 @@ float ShipDGunStr(CCircuitUnit@ u, int g)
 		const int d = aiEnemyMgr.GetEnemyGroupUnitDef(g, k);
 		if (!Catalog::ValidId(d) || !Catalog::gMobile[d] || Catalog::gFlyer[d] || (Catalog::gPower[d] <= 1.f))
 			continue;
-		dps += Catalog::gSurfDps[d];
+		dps += ComFoeDps(d);
 		if (Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask))
 			continue;
 		s.insertLast(UnitStrength(d));
@@ -166,6 +166,7 @@ void ShipRetreatLine(CCircuitUnit@ u, bool on)
 	if (on) {
 		if (gShipDef !is null)
 			return;
+		ComWorkLine(u, false);
 		@gShipDef = ai.GetCircuitDef(u.circuitDef.id);
 		if (gShipDef is null)
 			return;
