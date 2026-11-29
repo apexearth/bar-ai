@@ -414,6 +414,7 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 	const float tuneWallPitch = ai.GetTunable("apex_wall_pitch", TUNE_WALL_PITCH);
 	const float tuneGateDepth = ai.GetTunable("apex_gate_depth", TUNE_GATE_DEPTH);
 	const float tuneWaveConc = ai.GetTunable("apex_wave_conc", TUNE_WAVE_CONC);
+	const float arriveM = DmArriveMean();
 	const float tuneWallLineW = ai.GetTunable("apex_wall_line_w", TUNE_WALL_LINE_W);
 	const float tuneWallRear = ai.GetTunable("apex_wall_rear", TUNE_WALL_REAR);
 	const float tuneUnprot = ai.GetTunable("apex_unprot_discount", TUNE_UNPROT_DISCOUNT);
@@ -514,6 +515,15 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		knotA[si] = isKnot;
 		float threat = cached ? PfSiteThreat(si)
 				: (isWall ? PfWallThreat(si) : ThreatAt(s));
+		// A gun is weighed against what arrives, not everything seen near the site: against their whole army one
+		// gun stops nothing and no site is worth building (11-28 hosted: threat 194k, stopped 0.000, defence 715
+		// of a 9.5k target while 137 structures died). The floors below still raise it.
+		if (arriveM > 0.f) {
+			if (threat > arriveM) {
+				threat = arriveM;
+				++gPfArrCapN;
+			}
+		}
 		// THE GATE OVERWHELMS OR IT IS A SPEED BUMP (apexearth 2026-08-29:
 		// "Have an unusual amount of tower at some spots. Try to deeply
 		// cover those choke points. Easy wins there... It matches

@@ -815,6 +815,36 @@ def covered_loss_rate(s: Seat):
     return None if cov_f < 2 * 1800 else lost / (cov_f / 1800.0)
 
 
+def defence_short_minutes(s: Seat):
+    """11-28, hosted games: after the outer defences fall no new ones go up nearer the base, while the enemy keeps
+    killing buildings there (seat 14: defence wanted 14k-53k from minute 32, standing 3-8k and then none; seat 8:
+    wanted 9.5k, standing 715). Minutes the defence stood under half of what the pricer itself asked for, counted
+    only in spans where the enemy destroyed a finished structure of ours on our half, as a share of the game."""
+    if not s.lines["defmeasured-stat "]:
+        return None
+    events = sorted([(f, 0, b) for f, b in s.lines["defmeasured-stat "]] + [(f, 1, b) for f, b in s.lines["unit-destroyed "]])
+    short, last, first, end, hit, bad = False, None, None, 0, False, 0
+    for f, kind, body in events:
+        if kind == 0:
+            m = DM_STAT.search(body)
+            if not m:
+                continue
+            if short and hit and last is not None:
+                bad += f - last
+            first = f if first is None else first
+            last, end, hit = f, f, False
+            short = float(m.group(1)) > 0.0 and float(m.group(2)) < 0.5 * float(m.group(1))
+        elif short:
+            m = STRUCT_DIED.search(body)
+            if m and float(m.group(4)) < 0.5:
+                u, fr = m.group(1), int(m.group(2))
+                if any((fr + d, u) in s.foe_deaths for d in range(-5, 6)):
+                    hit = True
+    if first is None or end - first < 5 * 1800:
+        return None
+    return bad / float(end - first)
+
+
 OLDEST = re.compile(r"facqueue lines=.* oldest=(\d+)s")
 
 
@@ -901,6 +931,7 @@ CHECKS = [
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
     ("own extractors reclaimed", own_extractors_reclaimed, "mean", 0.5, 0.0),  # a working extractor is not a generator to retire
+    ("defence under half its target while buildings die", defence_short_minutes, "mean", 0.10, 0.0),
     ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
     ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
     ("wiped bomber runs", wing_wiped_runs, "mean", 0.15, 0.0),       # share; the release alone spans 0.40-0.57 on the same seeds

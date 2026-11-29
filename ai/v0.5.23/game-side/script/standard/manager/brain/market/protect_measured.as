@@ -16,6 +16,13 @@ int gDmArrN = 0, gDmLossN = 0;
 float gDmArrM = 0.f;
 float gDmArrEN = 0.f, gDmArrEM = 0.f;   // arrivals and their metal, decayed like the counts
 float gDmTgtRaw = 0.f, gDmTgtK = 1.f;
+int gPfArrCapN = 0;   // sites whose sighted threat was capped at the mean arrival
+
+// The recent mean arrival in metal; 0 before any has been measured.
+float DmArriveMean()
+{
+	return (DefMeasuredOn() && (gDmArrEN > 0.01f)) ? gDmArrEM / gDmArrEN : 0.f;
+}
 
 bool gDmOnSet = false;
 bool gDmOn = false;
@@ -422,7 +429,7 @@ void DefMeasuredLog()
 		+ " k=" + formatFloat(DefMeasuredPressure(gDmMean), "", 0, 3)
 		+ " target=" + int(gDmTgtRaw) + "->" + int(gDmTgtRaw * gDmTgtK)
 		+ " have=" + int(DefenceValue())
-		+ " arrivals=" + gDmArrN + " arrM=" + int(gDmArrM) + " losses=" + gDmLossN
+		+ " arrivals=" + gDmArrN + " arrM=" + int(gDmArrM) + " arrMean=" + int(DmArriveMean()) + " capped=" + gPfArrCapN + " losses=" + gDmLossN
 		+ " probes=" + gDmPX.length()
 		+ " offered=" + (gDmOffered - gDmLastOffered) + "/" + gDmOffered
 		+ " won=" + (gDmWon - gDmLastWon) + "/" + gDmWon

@@ -49,7 +49,7 @@ float SnArmyNear(const AIFloat3& in pos)
 	return m;
 }
 
-// THE NET ACTS (apex_safety_net, off). A breach that outweighs what reaches it draws our pools, nearest first, until
+// THE NET ACTS (apex_safety_net). A breach that outweighs what reaches it draws our pools, nearest first, until
 // what is sent beats it by the answer's parity: home pools always, attack groups while on our half. With no such
 // breach the home pools stand on the hull's edge at the walkable bearings facing them, the least gunned first.
 // The order is a fight-move the stock task repeats (C++ SetNetMove); promotion and merging stay stock's.

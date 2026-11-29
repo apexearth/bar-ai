@@ -4,6 +4,47 @@ The major changes and improvements in each Apex release, newest first. A hosted 
 installed. Each release's full measurements are in its release commit message; the test batches behind them are under
 `results/`.
 
+## v0.5.23 (11-28)
+
+A Battle Blitz and commander update. In regular games this release plays about level with v0.5.18 (won or ahead in
+11 of 24 head-to-head games on three maps, both factions and both start sides, with no behaviour check worse and the
+same processor cost); the gains are in Battle Blitz and in how the base is defended.
+
+**Battle Blitz plays properly.** The AI used to fall apart in this mode. Measured against the previous night's build
+in 12 Blitz games: 7 wins, 4 losses, 1 capped.
+
+- **Extractors are kept.** In Blitz an extractor also makes energy and levels up by itself; builders used to price a
+  levelled one as a weak generator and reclaim it (58 and 35 reclaims in two games). Now none.
+- **The commander fights and rebuilds.** He is strong in Blitz, where most weapons do far less damage to commanders.
+  He read the enemy's damage as if it were dealt to an ordinary unit (21 units read as 4,850 damage a second; the
+  true figure against him was 799 for 7 units), so he cloaked and ran while his base died, then waited on a retreat
+  that only ends on health. He now reads damage against his own armour, stays and fights what he beats, and goes back
+  to building when nothing is hurting him. Retreat decisions on the winning side fell from 93 of 220 to 1 of 65.
+- **Builders make constructors and repair.** A seat no longer sits for minutes with no constructor, and builders
+  repair damaged buildings without piling onto one target.
+- **Army size counts upkeep.** In Blitz every combat unit costs metal while it stands. The army target is now capped
+  at what the income can keep.
+
+**The army answers a break-in.** The home groups stand toward the enemy-facing edge of our ground, and when enemy
+units get in among our buildings the nearest groups are sent at them until the answer outweighs the break-in. In
+Blitz this build beat the same build without it 7-4-1, and spent less time with enemies unanswered in the base in
+every game; in regular games it was neutral (3-3 with 6 capped).
+
+**Defences are rebuilt when the outer ones fall.** A turret was valued by the share of the enemy's whole army it
+would stop, so against a large army no site was worth building, exactly when the base was being hit (a hosted game:
+9,500 metal of defence wanted, 715 standing, 137 buildings lost). A turret is now valued against what actually
+arrives. Over the same 24 games before and after: defence standing at minute 25 rose from 6,700 to 9,600 metal and
+building losses fell (buildings killed with no answer 0.17 to 0.12).
+
+**The experimental gantry is not held back by advanced labs.** A rich seat (700 metal a second in one watched game)
+built no gantry because the order waited behind an advanced lab still under construction. It no longer waits.
+
+**Smaller fixes.** A constructor is not forced out of a lab only to unlock a building our other builders can already
+make; anti-air and torpedo units are no longer counted as a danger to the commander; the commander pulls back when a
+turret or artillery is hurting him even with no enemy group nearby.
+
+The army model stays an experimental lobby option and is off by default.
+
 ## v0.5.18 (11-23)
 
 **A tight, gridded base.** Every building now lands on one shared grid, nearest free cell first, packed to leave the

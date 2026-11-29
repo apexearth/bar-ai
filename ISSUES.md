@@ -11,6 +11,7 @@ unproven. `python tools/trial_report.py` after his games.
 | Issue | Since | In one line |
 |---|---|---|
 | [battle-blitz-open](issues/battle-blitz-open.md) | 11-28 | after v0.5.23: beaten seats do not rebuild, unit upkeep uncounted, spare metal not army, fusions late; the reach cut and builder repair unmeasured in normal games |
+| [defence-not-rebuilt](issues/defence-not-rebuilt.md) | 11-28 | after the outer defences fall none go up nearer the base: the target asks 5k-50k, 0.5k-4k stands; a gun is priced by its share of their whole army |
 | [commander-stuck-in-retreat](issues/commander-stuck-in-retreat.md) | 11-27 | after losing its base the commander stands in retreat to the end: no threat reaches it, health 0.36 never rises with no hands left, and the release waits for health |
 | [army-off-axis-corner](issues/army-off-axis-corner.md) | 11-27 | the army model parks a group in the same far corner off the line between the bases (Comet Catcher: model bottom-left, group top-left); contract "army off the line" |
 | [unit-cap-filled-air-boats](issues/unit-cap-filled-air-boats.md) | 11-25 | at the unit cap (800) a seat's slots were fighters and boats, no ground army; the slot price is lag-only, mobile-only, and reads the lobby maxunits, not the per-player limit |

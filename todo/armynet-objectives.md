@@ -166,6 +166,29 @@ same tables.
    (f) The 12-seed tables against the rules army are read after every round, so scenario skill
    that does not carry into games is caught.
 
+10. The main job from 11-28 (his direction): the unbuilt maps, used directly before they are trained on.
+   (a) Power maps and the security measure of 9a-9c.
+   (b) The threat map: ground not seen starts as ground they could be on (their believed unseen army spread by
+   travel time from their side); sight of empty ground clears it and it refills with time unseen; seen and
+   remembered units add their real reach. The safety map is our power over our own ground; the gap is our ground
+   where threat exceeds safety.
+   (c) Order: an offline check on recorded games that the maps mean something (winner scores better on security,
+   a fall in security precedes building losses, the largest gap predicts the next break-in); then serve-only use
+   (gaps become hold candidates for spare forces, the easiest way in a raid candidate); only then model inputs and
+   move ratings, trained on the PC and the Mac as actors for one learner (9g).
+
+11. The army knows the economy (his 11-28): while a large build is in flight, the advanced lab for one, the army
+   is more careful with itself and stands so the build is not lost. The bridge sends income, spend, stored metal,
+   army spend and each large build ordered or in flight (def, position, cost, share built). A build in flight
+   counts at full cost in the security measure from the moment it is ordered. The army's worth rises with its
+   replacement time (army metal over army spend per second), which raises the bar for taking a fight. Direct use
+   first, then model inputs.
+
+12. Guards around the model's orders (11-28, after G2 lost 0-7 to the rules army in Battle Blitz on its own
+   fighting: 7 into 29, reinforcements in ones and twos, healthy units ordered out of fights): a unit in contact
+   keeps its fight until it is decided, and a force goes at a target only with the strength that arrives
+   together. Serve-side, like the break-in answer; the scenario gym's s5 family measures them.
+
 In-contact behaviour is learned from the rules army first (his 11-27: it is strong in the small
 details of a fight); players and outcomes teach the larger decisions.
 
