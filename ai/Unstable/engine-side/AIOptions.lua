@@ -52,33 +52,6 @@ local options = {
 		section = 'advanced',
 		def     = false,
 	},
-	{ -- list
-		key     = 'armynet',
-		name    = 'Army',
-		desc    = 'Who commands this bot\'s army. Its economy and production stay the same.',
-		type    = 'list',
-		section = 'play',
-		def     = '4M',
-		items   = {
-			{ key = '4M', name = '4M', desc = 'A trained model with 4 million weights commands the army (default). It plays differently from the rule-based army and is still being improved. Uses about 30% of one CPU core per bot in an eight-bot game.' },
-			{ key = '1.6M', name = '1.6M', desc = 'A smaller trained model, 1.6 million weights. About two thirds of the 4M\'s CPU.' },
-			{ key = '8M', name = '8M', desc = 'A larger trained model, 8 million weights. About twice the 4M\'s CPU.' },
-			{ key = 'barb', name = 'BARb', desc = 'The rule-based army, as BARb commands it: the standard army before v0.5.24. No extra CPU.' },
-			{ key = 'external', name = 'Own server', desc = 'A model server you run on this PC commands the army. Its cost is that server\'s.' },
-		},
-	},
-	{ -- list
-		key     = 'armynet_air_rules',
-		name    = 'Air',
-		desc    = 'Who flies this bot\'s aircraft when the army is a trained model.',
-		type    = 'list',
-		section = 'play',
-		def     = '1',
-		items   = {
-			{ key = '1', name = 'Rules', desc = 'The rule-based air (default).' },
-			{ key = '0', name = 'Army model (experimental)', desc = 'The 4M army model flies the aircraft too. Untested in recent versions.' },
-		},
-	},
 	{ -- bool
 		key     = 'ally_base',
 		name    = 'Keep out of allied bases',

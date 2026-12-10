@@ -965,10 +965,10 @@ private:
 	// apex: the army model bridge inside the AI (ArmyNetBridge.cpp; AI option "armynet"): the dev gadget's job done
 	// host-side, so it runs in a hosted multiplayer game. Writes this side's view, reads the model's orders, and
 	// holds the army off the AI's own control.
-	bool isArmyNet = true;   // apex: his 11-24, on unless the lobby turns it off
+	bool isArmyNet = false;  // apex: v0.5.26 is rules only (12-09); the lobby option "armynet" turns the model on
 	// who serves the seat (12-02, approved): 1 model = the bot launches the packaged helper; 2 external = it waits for
 	// a server the host runs; 0 off = the rules army. Any mode: no orders for 20 s and the rules army has the units
-	int armyNetMode = 1;
+	int armyNetMode = 0;
 	std::string armyNetVerDir;       // where armynet-launch.txt is looked for, kept for a relaunch
 	std::string armyNetInstallDir;   // the folder this library was installed in (AIInfo.lua beside it): a package ships its launch file there
 	void* armyNetHelper = nullptr;   // the launched helper's process handle (Windows)
