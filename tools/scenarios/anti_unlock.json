@@ -1,5 +1,5 @@
 {
-  "about": "Counters phase 1 (todo/counters-and-unlocks.md): our two silos, loaded with 2 missiles each, and a T2 attack force against a Cortex base whose fusions and mohos sit behind one anti-nuke, the anti at the back. Alone, the nuke director saves for 1 + 8 per anti and the attack ranks the anti below the fusions (cost over power). With the anti offered at the strike it opens up, the attack should go for it and a missile should follow",
+  "about": "Counters phase 1 (todo/counters-and-unlocks.md): our two silos, loaded with 2 missiles each, and 6 Bulls against a Cortex base whose fusions and mohos sit behind five heavy towers, with one anti-nuke at the back that a camera of ours watches. The Bulls alone lose to the towers (the 12-10 run with 12 took the base by force and tested nothing). Alone, the nuke director saves for 1 + 8 per anti and the attack ranks the anti below the base (cost over power). With the anti offered at the strike it opens up, the attack should go for it and a missile should follow",
   "passes": "the anti dies, and at least one fusion with it or after it",
   "map": "Geyser Plains",
   "seconds": 300,
@@ -7,9 +7,10 @@
   "units": [
     {"side": 0, "def": "armsilo", "n": 2, "at": ["s0", -300, 0], "spacing": 200, "order": "ai"},
     {"side": 0, "def": "armlab", "n": 1, "at": ["s0", -300, 300], "order": "ai"},
-    {"side": 0, "def": "armbull", "n": 12, "at": ["s0", 300, 0], "spacing": 80, "order": "ai"},
+    {"side": 0, "def": "armbull", "n": 6, "at": ["s0", 300, 0], "spacing": 80, "order": "ai"},
+    {"side": 0, "def": "armeyes", "n": 1, "at": ["s1", 350, 250], "order": "ai"},
     {"side": 1, "def": "corlab", "n": 1, "at": ["s1", 0, 300], "order": "ai"},
-    {"side": 1, "def": "corhlt", "n": 3, "at": ["s1", -350, 0], "spacing": 250, "order": "ai"},
+    {"side": 1, "def": "corhlt", "n": 5, "at": ["s1", -350, 0], "spacing": 150, "order": "ai"},
     {"side": 1, "def": "corfus", "n": 3, "at": ["s1", -100, 0], "spacing": 250, "order": "ai"},
     {"side": 1, "def": "cormoho", "n": 6, "at": ["s1", 100, 0], "spacing": 160, "order": "ai"},
     {"side": 1, "def": "corfmd", "n": 1, "at": ["s1", 350, 0], "order": "ai"}

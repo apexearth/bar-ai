@@ -1,0 +1,15 @@
+{
+  "about": "Counters phase 2 (todo/counters-and-unlocks.md): 3 Big Berthas at our start against 3 fusions at theirs under two plasma shields (each 6175 charge, 130 a second back, 550 radius), and 8 bare mexes near the centre. Three Berthas send about 370 a second, the two domes take back 260 of it while they stand, so shells at the fusions mostly feed the shields. Read through the shields, the generators are worth the fusions they cover and the battery breaks them first",
+  "passes": "a shield generator dies, and at least two fusions after it",
+  "map": "Geyser Plains",
+  "seconds": 300,
+  "units": [
+    {"side": 0, "def": "armbrtha", "n": 3, "at": ["s0", 0, 0], "spacing": 120, "order": "ai"},
+    {"side": 1, "def": "corfus", "n": 3, "at": ["s1", -250, 0], "spacing": 250, "order": "ai"},
+    {"side": 1, "def": "corgate", "n": 2, "at": ["s1", -125, 220], "spacing": 250, "order": "ai"},
+    {"side": 1, "def": "cormex", "n": 8, "at": ["c", -300, 0], "spacing": 260, "order": "ai"}
+  ],
+  "expect": [
+    {"killed:corgate": [">=", 1], "killed:corfus": [">=", 2]}
+  ]
+}

@@ -60,6 +60,19 @@ void LrLetGo(array<CCircuitUnit@>@ guns, bool stop)
 	gLrTarget.resize(0);
 }
 
+// The share of a cell's hit points our shells land per shell fired, through domes of charge q recharging r per
+// second: (h + q) / (d - r) to break it where it took h / d bare; nothing while the domes recharge as fast as we hit.
+float LrLand(float h, float d, float q, float r)
+{
+	if ((q <= 0.f) && (r <= 0.f))
+		return 1.f;
+	if (d <= r)
+		return 0.f;
+	if (h < 1.f)
+		h = 1.f;
+	return h * (d - r) / (d * (h + q));
+}
+
 bool LrpcFocusOn()
 {
 	return ai.GetTunable("apex_lrpc_focus", TUNE_LRPC_FOCUS) > 0.f;
@@ -74,6 +87,7 @@ void UpdateLrpc()
 	array<CCircuitUnit@> guns;
 	array<float> reach, gdps;
 	float splash = 0.f;
+	int shotMask = 0;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
 		if (!Catalog::ValidId(d) || Catalog::gMobile[d] || (Market::SuperClassOf(d) != Market::SC_LRPC))
 			continue;
@@ -86,6 +100,7 @@ void UpdateLrpc()
 			guns.insertLast(us[k]);
 			reach.insertLast(Catalog::gMaxRange[d]);
 			gdps.insertLast(Catalog::gDps[d]);
+			shotMask |= Catalog::gShotSh[d];
 			if (Catalog::gAoe[d] * 1.25f > splash)
 				splash = Catalog::gAoe[d] * 1.25f;
 		}
@@ -112,7 +127,7 @@ void UpdateLrpc()
 	// their buildings, per cell
 	const int cols = int(AiTerrainWidth() / LR_CELL) + 1;
 	const int rows = int(AiTerrainHeight() / LR_CELL) + 1;
-	array<float> cm(cols * rows, 0.f), cam(cols * rows, 0.f), cx(cols * rows, 0.f), cz(cols * rows, 0.f), cr(cols * rows, 0.f);
+	array<float> cm(cols * rows, 0.f), cam(cols * rows, 0.f), cx(cols * rows, 0.f), cz(cols * rows, 0.f), cr(cols * rows, 0.f), ch(cols * rows, 0.f);
 	array<int> used;
 	// a ledger entry lives while its id is still listed as the same def: the dead drop out, a reused id starts over
 	array<bool> listed(gLrDmgId.length(), false);
@@ -151,6 +166,7 @@ void UpdateLrpc()
 			used.insertLast(c);
 		const float m = Catalog::gCostM[d];
 		cm[c] += m;
+		ch[c] += Catalog::gHealth[d];
 		if (Catalog::gMobile[d]) {
 			cam[c] += m;
 			const float walk = Catalog::gMaxRange[d] + Catalog::gSpeed[d] * 10.f;
@@ -167,18 +183,47 @@ void UpdateLrpc()
 			gLrDmgDef.removeAt(uint(k));
 		}
 	}
-	// the best cell, and the current focus's standing
-	float bestS = 0.f, bestV = 0.f, bestA = 0.f, curS = 0.f, curV = 0.f;
-	int bestN = 0, curN = 0;
-	AIFloat3 bestAt;
-	const int curC = gLrHave ? (int(gLrFocus.x / LR_CELL) + cols * int(gLrFocus.z / LR_CELL)) : -1;
-	for (uint u = 0; u < used.length(); ++u) {
+	// THROUGH THEIR SHIELDS (his 12-10). A cell under domes that stop our shells is worth the share of its metal that
+	// lands (LrLand); a shield generator also what its group's fall opens up, the metal in reach its domes keep from us.
+	const uint nu = used.length();
+	array<AIFloat3> uAt(nu);
+	array<int> uN(nu, 0);
+	array<float> uF(nu, 1.f), uV(nu, 0.f), uU(nu, 0.f);
+	array<float> gUn(gCgK.length(), 0.f);
+	int domed = 0;
+	for (uint u = 0; u < nu; ++u) {
 		const int c = used[u];
 		const AIFloat3 at(cx[c] / cm[c], 0.f, cz[c] / cm[c]);
-		int n = 0;
+		uAt[u] = at;
+		float dps = 0.f;
 		for (uint g = 0; g < guns.length(); ++g)
-			if (guns[g].GetPos(ai.frame).distance2D(at) <= reach[g])
-				++n;
+			if (guns[g].GetPos(ai.frame).distance2D(at) <= reach[g]) {
+				++uN[u];
+				dps += gdps[g];
+			}
+		array<int> sg;
+		array<float> sq, sr;
+		float q = 0.f, r = 0.f;
+		for (uint i = 0; (i < gCmK.length()) && (shotMask != 0); ++i) {
+			const int d = gCmD[i];
+			if ((gCmK[i] != CK_SHIELD) || ((Catalog::gShieldIT[d] & shotMask) == 0)
+				|| (gCmP[i].SqDistance2D(at) >= Catalog::gShieldR[d] * Catalog::gShieldR[d]))
+				continue;
+			q += Catalog::gShieldP[d];
+			r += Catalog::gShieldRegen[d];
+			const int k = sg.find(gCmG[i]);
+			if (k < 0) {
+				sg.insertLast(gCmG[i]);
+				sq.insertLast(Catalog::gShieldP[d]);
+				sr.insertLast(Catalog::gShieldRegen[d]);
+			} else {
+				sq[uint(k)] += Catalog::gShieldP[d];
+				sr[uint(k)] += Catalog::gShieldRegen[d];
+			}
+		}
+		uF[u] = LrLand(ch[c], dps, q, r);
+		if (sg.length() > 0)
+			++domed;
 		// an army is also worth what of ours it reaches before the next look (its reach plus ten seconds' walk), up to
 		// its own metal: it trades about at par before it is stopped, so a lone raider near a rich base does not borrow
 		// the base's value (review 11-16) (lrpc_army: 16 Hammers walked into four Berthas while the battery broke fusions)
@@ -188,8 +233,32 @@ void UpdateLrpc()
 			if (threat > cam[c])
 				threat = cam[c];
 		}
-		const float v = cm[c] + threat;
-		const float s = v * float(n);
+		uV[u] = cm[c] + threat;
+		if (uN[u] == 0)
+			continue;
+		for (uint k = 0; k < sg.length(); ++k)
+			gUn[uint(sg[k])] += uV[u] * (LrLand(ch[c], dps, q - sq[k], r - sr[k]) - uF[u]);
+	}
+	for (uint i = 0; i < gCmK.length(); ++i) {
+		const int g = gCmG[i];
+		if ((gCmK[i] != CK_SHIELD) || (gUn[uint(g)] <= 0.f))
+			continue;
+		const int u = used.find(int(gCmP[i].x / LR_CELL) + cols * int(gCmP[i].z / LR_CELL));
+		if (u < 0)
+			continue;
+		uU[uint(u)] += gUn[uint(g)] / float(gCgN[uint(g)]);
+	}
+	// the best cell, and the current focus's standing
+	float bestS = 0.f, bestV = 0.f, bestA = 0.f, curS = 0.f, curV = 0.f, bestF = 1.f, bestU = 0.f;
+	int bestN = 0, curN = 0;
+	AIFloat3 bestAt;
+	const int curC = gLrHave ? (int(gLrFocus.x / LR_CELL) + cols * int(gLrFocus.z / LR_CELL)) : -1;
+	for (uint u = 0; u < nu; ++u) {
+		const int c = used[u];
+		const AIFloat3 at = uAt[u];
+		const int n = uN[u];
+		const float v = uV[u] + uU[u];
+		const float s = v * float(n) * uF[u];
 		if (c == curC) {
 			curS = s;
 			curV = v;
@@ -201,6 +270,8 @@ void UpdateLrpc()
 			bestA = cam[c];
 			bestN = n;
 			bestAt = at;
+			bestF = uF[u];
+			bestU = uU[u];
 		}
 	}
 	string why = "";
@@ -219,7 +290,8 @@ void UpdateLrpc()
 		++gLrSerial;
 		AiLog(Factory::T() + "apex: lrpc-focus t=" + ai.teamId + " guns=" + bestN + "/" + guns.length()
 			+ " at=" + int(bestAt.x) + "," + int(bestAt.z) + " value=" + int(bestV) + " army=" + int(bestA) + " why=" + why
-			+ " was=" + int(curV) + "/" + int(gLrFocusV0) + " writtenOff=" + gLrWrittenOff + " ledger=" + gLrDmgId.length());
+			+ " was=" + int(curV) + "/" + int(gLrFocusV0) + " writtenOff=" + gLrWrittenOff + " ledger=" + gLrDmgId.length()
+			+ " land=" + formatFloat(bestF, "", 0, 2) + " unlock=" + int(bestU) + " domed=" + domed);
 	} else if (gLrHave && (bestS <= 0.f)) {
 		gLrHave = false;   // nothing of theirs left in reach: the guns pick their own targets again
 		LrLetGo(guns, true);
@@ -251,7 +323,13 @@ void UpdateLrpc()
 		// with our line)
 		if (ai.GetFriendlyCostIn(q, splash) > 0.f)
 			continue;
-		const float m = Catalog::gCostM[d];
+		float m = Catalog::gCostM[d];
+		for (uint k = 0; k < gCmK.length(); ++k) {
+			if ((gCmK[k] == CK_SHIELD) && (gCmD[k] == d) && (gCmP[k].SqDistance2D(q) < 16.f)) {
+				m += gUn[uint(gCmG[k])] / float(gCgN[uint(gCmG[k])]);
+				break;
+			}
+		}
 		uint at = tm.length();
 		while ((at > 0) && (tm[at - 1] < m))
 			--at;
