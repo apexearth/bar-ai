@@ -657,6 +657,181 @@ float UnitCore(int d)
 	return EvidenceShrink(d, UnitCoreRaw(d));
 }
 
+// TIER IS NOT STRENGTH. A type is replaced by a higher tier only where that tier holds something better: with
+// changed unit stats a basic unit can beat every advanced one, and dropping it for its tier buys the worse army.
+array<float> gBestCoreTier;
+int gBestCoreTierAt = -999999;
+bool BeatsHigherTiers(int d)
+{
+	if ((gBestCoreTier.length() == 0) || (ai.frame >= gBestCoreTierAt + 30 * SECOND)) {
+		gBestCoreTierAt = ai.frame;
+		gBestCoreTier.resize(4);
+		for (uint t = 0; t < 4; ++t)
+			gBestCoreTier[t] = 0.f;
+		for (int i = 1; i <= Catalog::gDefCount; ++i) {
+			if (!Catalog::ValidId(i) || !Catalog::gAvailable[i] || Catalog::gFlyer[i] || !WorthScorable(i))
+				continue;
+			const int ti = DefTier(i);
+			if ((ti < 1) || (ti > 3))
+				continue;
+			const float c = UnitCore(i);
+			if (c > gBestCoreTier[ti])
+				gBestCoreTier[ti] = c;
+		}
+	}
+	const int td = DefTier(d);
+	float above = 0.f;
+	for (int t = td + 1; t <= 3; ++t) {
+		if (gBestCoreTier[t] > above)
+			above = gBestCoreTier[t];
+	}
+	return (above > 0.f) && (UnitCore(d) > above);
+}
+
+// CHANGED STATS (tweakdefs / tweakunits set, as the randomizer does): some units come out far above the field, and
+// the game is won by massing those. The index is fight value for the same metal, dps x hp / cost^2: flat across the
+// standard game (every unit within ~11x of the median), 40x to 2000x for a changed game's best.
+const float STANDOUT_X = 20.f;
+int gStatsChanged = -1;
+bool StatsChanged()
+{
+	if (gStatsChanged < 0) {
+		gStatsChanged = 0;
+		dictionary@ mo = aiSetupMgr.GetModOptions();
+		for (int n = 0; (n <= 9) && (gStatsChanged == 0); ++n) {
+			const string sfx = (n == 0) ? "" : ("" + n);
+			if ((string(mo["tweakdefs" + sfx]).length() > 0) || (string(mo["tweakunits" + sfx]).length() > 0))
+				gStatsChanged = 1;
+		}
+		AiLog("apex: stats-changed t=" + ai.teamId + " " + gStatsChanged);
+	}
+	return gStatsChanged > 0;
+}
+
+// Ground and sea army only: the air line and the answer to air are bought on their own needs.
+bool StandoutEligible(int d)
+{
+	return WorthScorable(d) && !Catalog::gFlyer[d]
+		&& (Catalog::gRole[d] != int(Unit::Role::AA.type));
+}
+
+float StandoutRaw(int d)
+{
+	WorthMeans();
+	if ((gWMDps <= 0.f) || (gWMCost <= 0.f) || (Catalog::gCostM[d] <= 0.f))
+		return 0.f;
+	return UnitCoreRaw(d) / (Catalog::gCostM[d] / gWMCost);
+}
+
+float gStandMed = 0.f;
+// Times the field's median, faded by the bill against what income makes in the unit-afford window.
+float StandoutX(int d, float extraBill)
+{
+	if (!StandoutEligible(d))
+		return 0.f;
+	if (gStandMed <= 0.f) {
+		WorthMeans();
+		if (gWMDps <= 0.f)
+			return 0.f;
+		array<float> v;
+		for (int i = 1; i <= Catalog::gDefCount; ++i) {
+			if (!Catalog::ValidId(i) || !Catalog::gAvailable[i] || !StandoutEligible(i))
+				continue;
+			const float s = StandoutRaw(i);
+			if (s > 0.f)
+				v.insertLast(s);
+		}
+		if (v.length() < 8)
+			return 0.f;
+		v.sortAsc();
+		gStandMed = v[v.length() / 2];
+		if (gStandMed <= 0.f)
+			return 0.f;
+	}
+	const float reach = EcoPowerM() * ai.GetTunable("apex_unit_afford_s", TUNE_UNIT_AFFORD_S);
+	const float bill = Catalog::gCostM[d] + extraBill;
+	if (reach <= bill)
+		return 0.f;
+	return StandoutRaw(d) / gStandMed * (reach - bill) / reach;
+}
+
+int gStandLiveAt = -999999;
+array<bool> gStandLogged;
+void StandoutNote(int d, float x)
+{
+	gStandLiveAt = ai.frame;
+	if (int(gStandLogged.length()) <= Catalog::gDefCount)
+		gStandLogged.resize(Catalog::gDefCount + 1);
+	if (!gStandLogged[d]) {
+		gStandLogged[d] = true;
+		AiLog("apex: standout t=" + ai.teamId + " " + Catalog::Def(d).GetName()
+			+ " x=" + formatFloat(x, "", 0, 1) + " cost=" + formatFloat(Catalog::gCostM[d], "", 0, 0)
+			+ " hp=" + formatFloat(Catalog::gHealth[d], "", 0, 0));
+	}
+}
+// One of our lines offered a standout within the last 90 seconds.
+bool StandoutLive()
+{
+	return ai.frame < gStandLiveAt + 90 * SECOND;
+}
+
+// The best standout the plants we hold already make, and how far a plant we do not hold would lift it.
+float gStandOwnBest = 0.f;
+int gStandOwnAt = -999999;
+float StandoutOwnBest()
+{
+	if (ai.frame < gStandOwnAt + 10 * SECOND)
+		return gStandOwnBest;
+	gStandOwnAt = ai.frame;
+	float best = 0.f;
+	for (int p = 1; p <= Catalog::gDefCount; ++p) {
+		if (!Catalog::ValidId(p) || Catalog::gMobile[p] || (Catalog::gBuildsList[p].length() == 0) || !ComAnyHeld(p))
+			continue;
+		const array<int>@ prods = Catalog::gBuildsList[p];
+		for (uint i = 0; i < prods.length(); ++i) {
+			if (!Catalog::gAvailable[prods[i]])
+				continue;
+			const float x = StandoutX(prods[i], 0.f);
+			if (x > best)
+				best = x;
+		}
+	}
+	gStandOwnBest = best;
+	return best;
+}
+float StandoutPlantPull(int plant)
+{
+	if (!StatsChanged() || ComAnyHeld(plant))
+		return 1.f;
+	float best = 0.f;
+	int bestD = 0;
+	const array<int>@ prods = Catalog::gBuildsList[plant];
+	for (uint i = 0; i < prods.length(); ++i) {
+		if (!Catalog::gAvailable[prods[i]])
+			continue;
+		const float x = StandoutX(prods[i], Catalog::gCostM[plant]);
+		if (x > best) {
+			best = x;
+			bestD = prods[i];
+		}
+	}
+	if (best < STANDOUT_X)
+		return 1.f;
+	const float own = StandoutOwnBest();
+	const float pull = best / ((own > 1.f) ? own : 1.f);
+	if (pull <= 1.f)
+		return 1.f;
+	if (int(gStandLogged.length()) <= Catalog::gDefCount)
+		gStandLogged.resize(Catalog::gDefCount + 1);
+	if (!gStandLogged[plant]) {
+		gStandLogged[plant] = true;
+		AiLog("apex: standout-plant t=" + ai.teamId + " " + Catalog::Def(plant).GetName()
+			+ " for " + Catalog::Def(bestD).GetName() + " x=" + formatFloat(best, "", 0, 1)
+			+ " own=" + formatFloat(own, "", 0, 1) + " pull=" + formatFloat(pull, "", 0, 1));
+	}
+	return pull;
+}
+
 // ...and with the per-election terms the candidate is judged on. The line
 // normalizer uses UnitCore, the candidate uses this, which is what lets the
 // ratio exceed 1 -- the same asymmetry the raw gCombat/linePPC pair had.

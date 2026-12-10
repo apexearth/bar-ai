@@ -2280,7 +2280,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		const AIFloat3 askAt = (upAnchorOk && MakesUpgradeHands(d)) ? upAnchor : homeAnchor;
 		const AIFloat3 lands = OnMap(site) ? site : askAt;
 		Want c;
-		float plantG = dupGain * bestMob * PipeLatencyMult(d, Catalog::gBuildPower[uid]);
+		float plantG = dupGain * bestMob * PipeLatencyMult(d, Catalog::gBuildPower[uid]) * StandoutPlantPull(d);
 		if (((Factory::userData[d].attr & (Factory::Attr::T2 | Factory::Attr::T3)) != 0)
 			&& !EcoQuiet())
 			plantG *= RushMul(Catalog::gCostM[d]);

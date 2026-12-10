@@ -2754,7 +2754,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				&& !(spill && (TopOwnLandPlantTier() - DefTier(d) <= 1))   // rich at T2 masses T1; at T3 it is only unit count (his 10-19: T1 Janus at T3)
 				&& (RecordRaw(d) < 1.f)
 				&& (ai.RecordCount(Catalog::Def(d), -1) > 0)
-				&& (Military::FoeTierAbove(DefTier(d)) > 0.5f))
+				&& (Military::FoeTierAbove(DefTier(d)) > 0.5f)
+				&& !BeatsHigherTiers(d))
 			{
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":losing";
@@ -2762,7 +2763,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 			// A full bank does not bring the outgrown tier back (his 10-19: "fewer stronger units is what I've always
 			// advocated for"): lifted, his Odderon army at minute 38 was Thugs, Garpikes and Hammers beside a Krow.
-			if (!(spill && (ai.GetTunable("apex_spill_outgrown", TUNE_SPILL_OUTGROWN) > 0.f) && (TopOwnLandPlantTier() - DefTier(d) <= 1)) && Outgrown(d)) {
+			if (!(spill && (ai.GetTunable("apex_spill_outgrown", TUNE_SPILL_OUTGROWN) > 0.f) && (TopOwnLandPlantTier() - DefTier(d) <= 1)) && Outgrown(d) && !BeatsHigherTiers(d)) {
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":outgrown";
 				continue;
@@ -3046,6 +3047,17 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 			if (ebLogNow)
 				ebS += EbF("aff", ppc);
+			// CHANGED STATS: while one of our lines offers a unit far above the field, the rest of the ground army is not ordered.
+			if (StatsChanged() && StandoutEligible(d)) {
+				const float standX = StandoutX(d, 0.f);
+				if (standX >= STANDOUT_X)
+					StandoutNote(d, standX);
+				else if (StandoutLive()) {
+					if (prankNow)
+						prank += " " + Catalog::Def(d).GetName() + ":outclassed";
+					continue;
+				}
+			}
 			const float have = float((int(d) < int(gOwnCount.length()))
 					? gOwnCount[d] : 0);
 			// The gap is a STREAM the line fills; clamping the gain to one
