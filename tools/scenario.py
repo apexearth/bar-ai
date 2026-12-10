@@ -16,7 +16,8 @@ dev_combat_log.lua's.
 
 Spec keys: about, passes, map, seconds, units, expect; optional enemy (an AI
 spec or "none" for NullAI), commanders (remove|park|keep), los (global|normal),
-window_s (trickle window, default 4), spawn_frame, sides ("Armada,Armada" default; a Legion side turns the faction on).
+window_s (trickle window, default 4), spawn_frame, sides ("Armada,Armada" default; a Legion side turns the faction on),
+stock {def: n} (units of that def spawn with n stockpiled shots).
 A unit group: side 0 (us) or 1 (them), def, n, at [ref, x, z], spacing,
 order (ai|hold|guard|fight|move), to [ref, x, z] for fight/move. ref is c
 (map centre), s0 or s1 (an ally's start); x points from ally 0 toward ally 1.
@@ -137,6 +138,8 @@ def launch(spec: dict, args, slot: int) -> tuple[subprocess.Popen, Path]:
            "--modoption", f"dev_scenario_los={spec.get('los', 'global')}",
            "--modoption", f"dev_maxgameminutes={end_frame / FPS / 60:.4f}",
            "--modoption", f"debugcommands={end_frame + 3 * FPS}:quitforce"]
+    if spec.get("stock"):
+        cmd += ["--modoption", "dev_scenario_stock=" + ",".join(f"{d}:{int(n)}" for d, n in spec["stock"].items())]
     if spec.get("wrecks"):
         cmd += ["--modoption", f"dev_scenario_wrecks={encode_wrecks(spec)}"]
     if coms != "keep":

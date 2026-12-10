@@ -77,6 +77,16 @@ static void CMilitaryManager_AddSupportSpot(CMilitaryManager* mgr, const AIFloat
 	}
 }
 
+static void CMilitaryManager_ClearUnlockSpots(CMilitaryManager* mgr)
+{
+	mgr->ClearUnlockSpots();
+}
+
+static void CMilitaryManager_AddUnlockSpot(CMilitaryManager* mgr, const AIFloat3& pos, float worth)
+{
+	mgr->AddUnlockSpot(pos, worth);
+}
+
 static void CMilitaryManager_SetFocus(CMilitaryManager* mgr, const AIFloat3& pos, float radius, float teamPower, bool go, int until)
 {
 	if (!StockDrop(mgr, "focus")) {
@@ -134,6 +144,8 @@ CMilitaryScript::CMilitaryScript(CScriptManager* scr, CMilitaryManager* mgr)
 	r = engine->RegisterObjectMethod("CMilitaryManager", "void SetBaseDefRange(float)", asMETHOD(CMilitaryManager, SetBaseDefRange), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "void ClearSupportSpots()", asFUNCTION(CMilitaryManager_ClearSupportSpots), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "void AddSupportSpot(const AIFloat3& in, float)", asFUNCTION(CMilitaryManager_AddSupportSpot), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "void ClearUnlockSpots()", asFUNCTION(CMilitaryManager_ClearUnlockSpots), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CMilitaryManager", "void AddUnlockSpot(const AIFloat3& in, float)", asFUNCTION(CMilitaryManager_AddUnlockSpot), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "void SetFocus(const AIFloat3& in, float, float, bool, int)", asFUNCTION(CMilitaryManager_SetFocus), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "void SetFocusHome(const AIFloat3& in)", asFUNCTION(CMilitaryManager_SetFocusHome), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CMilitaryManager", "string StockArmyStat()", asMETHOD(CMilitaryManager, StockArmyStat), asCALL_THISCALL); ASSERT(r >= 0);

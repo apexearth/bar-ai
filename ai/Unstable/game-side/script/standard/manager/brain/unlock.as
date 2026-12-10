@@ -1,8 +1,9 @@
 namespace Brain {
-// THE COUNTER MAP (todo/counters-and-unlocks.md, phase 0: instrument only). Every enemy building we know of
+// THE COUNTER MAP (todo/counters-and-unlocks.md). Every enemy building we know of
 // that blocks a weapon of ours -- a nuke interceptor, a shield, AA -- read from its stats, never its name.
 // Counters that stand under each other's cover form one group: a group is killed whole or unlocks nothing.
-// Each group is priced by what our strike systems gain with it gone, each through its own pricing code.
+// Each group is priced by what our strike systems gain with it gone, each through its own pricing code, and the
+// interceptors are offered to every seat's attack at that worth (phase 1).
 
 const int CK_ANTI = 0;
 const int CK_SHIELD = 1;
@@ -177,6 +178,68 @@ float ShieldBlocksOurs(int d)
 	return m;
 }
 
+// THE OFFER. The seat that holds the team's silos posts each interceptor it would want gone, worth its share of
+// the strike that opens up, and only as far as missiles stand ready to fly through the gap. Every seat's attack
+// reads the board: a counter is priced like any target, by its own metal plus this.
+const int UL_BOARD = 12000;   // [0] count, [1] frame written, then x, z, worth per counter
+const int UL_MAX = 32;
+int gUlPosted = 0;
+float gUlPostedM = 0.f;
+int gUlRead = 0;
+
+int SiloStock()
+{
+	int s = 0;
+	for (uint i = 0; i < gSiloIds.length(); ++i) {
+		CCircuitUnit@ u = ai.GetTeamUnit(Id(gSiloIds[i]));
+		if (u !is null)
+			s += u.GetStockpile();
+	}
+	return s;
+}
+
+void UnlockPublish()
+{
+	const float ready = (SiloStock() >= 1) ? 1.f : 0.f;
+	int n = 0;
+	gUlPostedM = 0.f;
+	for (uint i = 0; (i < gCmG.length()) && (n < UL_MAX); ++i) {
+		const int g = gCmG[i];
+		if ((gCgK[g] != CK_ANTI) || (gCgNuke[g] <= 0.f))
+			continue;
+		const float w = gCgNuke[g] * ready / float(gCgN[g]);
+		if (w <= 0.f)
+			continue;
+		ai.SetTeamBoard(UL_BOARD + 2 + 3 * n, gCmP[i].x);
+		ai.SetTeamBoard(UL_BOARD + 3 + 3 * n, gCmP[i].z);
+		ai.SetTeamBoard(UL_BOARD + 4 + 3 * n, w);
+		gUlPostedM += w;
+		++n;
+	}
+	ai.SetTeamBoard(UL_BOARD, float(n));
+	ai.SetTeamBoard(UL_BOARD + 1, float(ai.frame));
+	gUlPosted = n;
+}
+
+void UnlockRead()
+{
+	aiMilitaryMgr.ClearUnlockSpots();
+	gUlRead = 0;
+	if (ai.frame - int(ai.GetTeamBoard(UL_BOARD + 1, -100000.f)) > 30 * SECOND)
+		return;
+	const int n = int(ai.GetTeamBoard(UL_BOARD, 0.f));
+	for (int k = 0; (k < n) && (k < UL_MAX); ++k) {
+		const float w = ai.GetTeamBoard(UL_BOARD + 4 + 3 * k, 0.f);
+		if (w <= 0.f)
+			continue;
+		const AIFloat3 p(ai.GetTeamBoard(UL_BOARD + 2 + 3 * k, -1.f), 0.f, ai.GetTeamBoard(UL_BOARD + 3 + 3 * k, -1.f));
+		if (!OnMap(p))
+			continue;
+		aiMilitaryMgr.AddUnlockSpot(p, w);
+		++gUlRead;
+	}
+}
+
 void UpdateCounters()
 {
 	if (ai.frame - gCmAt < 10 * SECOND)
@@ -196,7 +259,9 @@ void UpdateCounters()
 			gCgNuke[g] = (without > gCmNukeBase) ? (without - gCmNukeBase) : 0.f;
 		}
 		gNkQuiet = false;
+		UnlockPublish();
 	}
+	UnlockRead();
 	Perf::Add("unlock.scan", _t);
 	if (ai.frame < gCmNextLog)
 		return;
@@ -210,7 +275,8 @@ void UpdateCounters()
 		+ " anti=" + nK[CK_ANTI] + "/" + gK[CK_ANTI]
 		+ " shield=" + nK[CK_SHIELD] + "/" + gK[CK_SHIELD]
 		+ " aa=" + nK[CK_AA] + "/" + gK[CK_AA]
-		+ " silos=" + gSiloIds.length() + " nukeBase=" + int(gCmNukeBase));
+		+ " silos=" + gSiloIds.length() + " stock=" + SiloStock() + " nukeBase=" + int(gCmNukeBase)
+		+ " posted=" + gUlPosted + ":" + int(gUlPostedM) + " read=" + gUlRead);
 	for (uint g = 0; g < gCgK.length(); ++g) {
 		if (gCgK[g] == CK_AA)
 			continue;

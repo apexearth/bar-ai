@@ -19,6 +19,7 @@
 --   dev_scenario_coms   remove (default) | park | keep: the starting units
 --   dev_scenario_los    global (default) | normal
 --   dev_scenario_clear  1 (default): destroy every feature at spawn
+--   dev_scenario_stock  "def:n,def:n": units of that def spawn with n stockpiled shots (a silo loaded)
 --
 -- Lines:
 --   [BARAI_SCEN] name= frame= axis= c= s0= s1=
@@ -85,6 +86,8 @@ local function defFacts(udid)
 	local armed = ud ~= nil and ud.weapons ~= nil and #ud.weapons > 0
 	return ud, mobile, armed, (ud and ud.maxWeaponRange) or 0
 end
+
+local stockFor = {}
 
 local function parseGroups(spec)
 	for part in tostring(spec):gmatch("[^|]+") do
@@ -225,6 +228,10 @@ local function spawnAll()
 					cost = ud.metalCost or 0, mob = mobile, contact = -1, moved = 0, hist = {},
 					lx = ux, lz = uz, tx = tx, tz = tz }
 				units[uid] = rec
+				local st = stockFor[ud.name]
+				if st then
+					Spring.SetUnitStockpile(uid, st)
+				end
 				if mobile and g.order ~= "ai" then
 					local ms = (g.order == "hold") and 0 or ((g.order == "guard") and 1 or 2)
 					Spring.GiveOrderToUnit(uid, CMD.MOVE_STATE, { ms }, 0)
@@ -367,6 +374,9 @@ end
 
 function gadget:Initialize()
 	parseGroups(modOptions.dev_scenario_units or "")
+	for def, n in string.gmatch(modOptions.dev_scenario_stock or "", "([%w_]+):(%d+)") do
+		stockFor[def] = tonumber(n)
+	end
 	if #groups == 0 then
 		Echo("[BARAI_SCEN] ERROR no groups; disabled")
 		gadgetHandler:RemoveGadget(self)

@@ -224,6 +224,7 @@ public:
 	int guardFlipLogAt = 0;
 	int mergeLogAt = 0;
 	std::vector<std::pair<springai::AIFloat3, float>> supportSpots;
+	std::vector<std::pair<springai::AIFloat3, float>> unlockSpots;  // a counter of theirs and what killing it opens up (unlock.as)
 	// 0 = off-cadence, 1 = IsMergeSafe refused, 2 = dispatched pool
 	unsigned mergeSkip[3] = {0, 0, 0};
 	unsigned mergeRan = 0;
@@ -247,6 +248,9 @@ public:
 	void ClearSupportSpots() { supportSpots.clear(); }
 	void AddSupportSpot(const springai::AIFloat3& pos, float worth) { supportSpots.emplace_back(pos, worth); }
 	const std::vector<std::pair<springai::AIFloat3, float>>& GetSupportSpots() const { return supportSpots; }
+	void ClearUnlockSpots() { unlockSpots.clear(); }
+	void AddUnlockSpot(const springai::AIFloat3& pos, float worth) { unlockSpots.emplace_back(pos, worth); }
+	const std::vector<std::pair<springai::AIFloat3, float>>& GetUnlockSpots() const { return unlockSpots; }
 	// apex: the TEAM PUSH -- the breach the allied team masses at, and whether
 	// its gathered power has called the go. Set by the script each tick.
 	void SetFocus(const springai::AIFloat3& pos, float radius, float teamPower, bool go, int until);

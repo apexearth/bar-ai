@@ -835,6 +835,7 @@ void CAttackTask::FindTarget()
 	bool bestThreat = false;
 	int bestGroup = -1;
 	const auto& supSpots = circuit->GetMilitaryManager()->GetSupportSpots();
+	const auto& unlockSpots = circuit->GetMilitaryManager()->GetUnlockSpots();
 	const float sqOBDist = pos.SqDistance2D(basePos);  // Own to Base distance
 	float minSqDist = std::numeric_limits<float>::max();
 	bool hasGoodTarget = false;
@@ -1223,6 +1224,12 @@ void CAttackTask::FindTarget()
 						if (ePos.SqDistance2D(s.first) < SQUARE(reach)) {
 							sup = std::max(sup, s.second);
 						}
+					}
+				}
+				// A counter of theirs carries what killing it opens up for our other weapons (unlock.as).
+				for (const auto& u : unlockSpots) {
+					if (ePos.SqDistance2D(u.first) < SQUARE(64.f)) {
+						sup += u.second;
 					}
 				}
 				pull = std::max(enemy->GetCost() + sup, 1.f) / (edef->GetPower() + ownPow);
