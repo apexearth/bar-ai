@@ -1052,6 +1052,7 @@ int gNpLogAt = 0;
 void NukeShotNote(const string &in how)
 {
 	gNpShotAt.insertLast(ai.frame);
+	gNpLastShotAt = ai.frame;
 	if (ai.frame >= gNpLogAt) {
 		gNpLogAt = ai.frame + 10 * SECOND;
 		AiLog(Factory::T() + "apex: nukepress t=" + ai.teamId + " " + how + " recent=" + NukeShotsRecent()
@@ -1080,6 +1081,9 @@ void NukeHitNote(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 // enters AntisForSalvo twice: our refill keeping pace with theirs, and the race to full stock.
 int gNpSalvoAt = -1;
 int gNpSalvo = 0;
+int gNpVolleyMax = 0;     // the most missiles seen within one restock, all game
+int gNpHidden = 0;        // silos nobody has seen that the biggest volley implies
+int gNpLastShotAt = 0;
 float gNpFullInS = 0.f;   // seconds until every seen silo could be full (0: it could be now)
 float gNpFoeRate = 0.f;   // missiles per second their seen silos restock
 array<int> gNpSiloDef;    // a seen silo type, and the frame each of its seen copies was first counted
@@ -1114,12 +1118,18 @@ int NukeSalvoMax()
 	int s = 0;
 	float fullIn = 0.f;
 	float rate = 0.f;
+	int hidLim = 0;
+	float hidPer = 120.f;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
 		if (Market::SuperClassOf(d) != Market::SC_SILO)
 			continue;
 		CCircuitDef@ cd = Catalog::Def(d);
 		if (cd is null)
 			continue;
+		if (cd.GetStockLimit() > hidLim) {
+			hidLim = cd.GetStockLimit();
+			hidPer = (cd.GetStockTime() > 1.f) ? cd.GetStockTime() : 120.f;
+		}
 		const int n = ai.CountEnemyDefNear(cd.id, mid, r);
 		int at = gNpSiloDef.find(d);
 		if ((at < 0) && (n > 0)) {
@@ -1149,6 +1159,20 @@ int NukeSalvoMax()
 		}
 	}
 	const int shots = NukeShotsRecent();
+	// SILOS NOBODY HAS SEEN (GitHub #6): the biggest volley that reached us was fired by silos, seen or not.
+	// What the seen ones cannot account for is laid to unseen ones, held to the same assumption as a seen
+	// silo: full when they fire, restocking since their last missile.
+	if (shots > gNpVolleyMax)
+		gNpVolleyMax = shots;
+	gNpHidden = 0;
+	if ((gNpVolleyMax > s) && (hidLim > 0)) {
+		gNpHidden = int(ceil(float(gNpVolleyMax - s) / float(hidLim)));
+		s += gNpHidden * hidLim;
+		rate += float(gNpHidden) / hidPer;
+		const float left = float(hidLim) * hidPer - float(ai.frame - gNpLastShotAt) / float(SECOND);
+		if (left > fullIn)
+			fullIn = left;
+	}
 	gNpSalvo = (shots > s) ? shots : s;
 	gNpFullInS = (shots > s) ? 0.f : fullIn;
 	gNpFoeRate = rate;
@@ -1246,7 +1270,8 @@ void NukePressureTick()
 		gNpMathLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: nukemath t=" + ai.teamId + " salvo=" + gNpSalvo + " fullIn=" + int(gNpFullInS)
 			+ "s foeRate=" + formatFloat(gNpFoeRate * 60.f, "", 0, 2) + "/min restock=" + int(AntiRestockS())
-			+ "s antis=" + gNpAntiId.length() + " countNeed=" + AntisForSalvo());
+			+ "s antis=" + gNpAntiId.length() + " countNeed=" + AntisForSalvo()
+			+ " volleyMax=" + gNpVolleyMax + " hidden=" + gNpHidden);
 	}
 	array<int> seenId;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
