@@ -122,7 +122,7 @@ What the prices showed (Ancient Vault, candidate seat):
   metal, and it rose from v 0.7 to 9.5 by minute 21. The brain alone would have picked the copy.
 - **What fixes that:**
   - the copy's double count (74e816e3);
-  - the gantry's lift, which is a power-per-metal guess (2.0) until the fights measure it.
+  - the gantry's lift, a power-per-metal guess (2.0). The fights (results/economy/2026-12-10-t3-equal-metal-fights-mac.md) say it is not one number: the Juggernaut beat every equal-metal answer untouched, the Korgoth traded even with Marauders, the Titan lost to equal metal of Cans and Goliaths but broke a turret line. The lift becomes per unit against what the enemy fields.
 - **T2 constructors were held by hoists, not prices.** In that game 45 of their decisions came from the role hoist
   (`why=role`), plus `t2fusion` and `upfirst`. The brain's hand-out now sits above role and t2fusion. Role is next to
   delete in phase 3.
