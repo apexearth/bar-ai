@@ -37,6 +37,7 @@ text: `git log -p TODO.md`.
 | [dont-let-them-mass-lrpcs](todo/dont-let-them-mass-lrpcs.md) | 10-23 | their LRPCs and frames as top targets |
 | [one-target-late-game](todo/one-target-late-game.md) | 10-23 | LRPC, nukes, air and T3 on one target |
 | [heavy-air-breaks-in](todo/heavy-air-breaks-in.md) | 12-10 | heavy gunships with fighter cover arrive with the T3 push; kill the anti-nuke, then nukes land |
+| [counters-and-unlocks](todo/counters-and-unlocks.md) | 12-10 | a counter (anti-nuke, shields, AA) is worth its metal plus what its death unlocks for our other weapons; plan of record
 | [break-the-front](todo/break-the-front.md) | 11-12 | (breach built and removed 11-13, see note) when attacks stop paying, pivot: one coordinated breakthrough (defences opposite theirs, EMP launchers, Junos, bombing the front, LRPC, Starfall with storage); remember what failed; more vehicles |
 
 ## Next big job
