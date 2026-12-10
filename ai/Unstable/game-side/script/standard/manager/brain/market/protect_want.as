@@ -944,7 +944,7 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 				? (hUPos.distance2D(at) / hUSpeed) : 60.f;
 		const double _tPv = Perf::T0();
 		ValueOf(d, gain, walkSec, Catalog::gBuildPower[uid], c,
-				cls != PROT_DEF);
+				cls != PROT_DEF, 0.f, (cls != PROT_DEF) && (EcoHorizonOn() || EcoReturnOn()));   // a stream: the horizon share, as the economy
 		Perf::Add("pw.value", _tPv);
 		if (cls == PROT_AA)
 			AansNoteAA(d, gain, c.value, c.mCost + c.tCost);

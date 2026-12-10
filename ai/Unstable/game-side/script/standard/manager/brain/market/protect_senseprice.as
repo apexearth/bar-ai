@@ -60,6 +60,121 @@ AIFloat3 JamSiteNear(int d, const AIFloat3& in at, float r)
 
 int gHomeRadarLog = -1000;
 
+// THEIR CANNONS, FROM THEIR SIDE (his 12-10: our counters are worth the loss they prevent). Their seen long-range
+// guns shell the cell of ours where metal falls fastest, at the battery's own landing arithmetic (Brain::LrLand);
+// a dome of def sd over that cell is worth the drop in that best rate, since they turn to the next cell.
+int gStcAt = -1000000, gStcDef = -1, gStcLogAt = 0;
+float gStcGain = 0.f;
+AIFloat3 gStcPos;
+float ShieldStopsCannons(int sd, AIFloat3& out at)
+{
+	if ((gStcDef == sd) && (ai.frame - gStcAt < 2 * SECOND)) {
+		at = gStcPos;
+		return gStcGain;
+	}
+	gStcAt = ai.frame;
+	gStcDef = sd;
+	gStcGain = 0.f;
+	const uint ng = Brain::gFgP.length();
+	const float R = Catalog::gShieldR[sd];
+	if ((ng == 0) || (R <= 1.f))
+		return 0.f;
+	const int cols = int(AiTerrainWidth() / Brain::LR_CELL) + 1;
+	array<int> cell;
+	array<float> cm, ch, cx, cz;
+	for (uint i = 0; i < gOwnBig.length(); ++i) {
+		CCircuitUnit@ u = gOwnBig[i];
+		if ((u is null) || (u.circuitDef is null))
+			continue;
+		const AIFloat3 p = u.GetPos(ai.frame);
+		if (!OnMap(p))
+			continue;
+		const int ud = int(u.circuitDef.id);
+		const int c = int(p.x / Brain::LR_CELL) + cols * int(p.z / Brain::LR_CELL);
+		int k = cell.find(c);
+		if (k < 0) {
+			k = int(cell.length());
+			cell.insertLast(c);
+			cm.insertLast(0.f); ch.insertLast(0.f); cx.insertLast(0.f); cz.insertLast(0.f);
+		}
+		const float m = Catalog::gCostM[ud];
+		cm[k] += m;
+		ch[k] += Catalog::gHealth[ud];
+		cx[k] += p.x * m;
+		cz[k] += p.z * m;
+	}
+	const uint nc = cell.length();
+	array<float> rate0(nc, 0.f), d(nc, 0.f), ds(nc, 0.f), q(nc, 0.f), r(nc, 0.f);
+	array<int> mask(nc, 0);
+	float best0 = 0.f;
+	int k0 = -1;
+	for (uint k = 0; k < nc; ++k) {
+		if (cm[k] <= 0.f)
+			continue;
+		const AIFloat3 c(cx[k] / cm[k], 0.f, cz[k] / cm[k]);
+		for (uint g = 0; g < ng; ++g) {
+			const int gd = Brain::gFgD[g];
+			if (Brain::gFgP[g].distance2D(c) > Catalog::gMaxRange[gd])
+				continue;
+			d[k] += Catalog::gDps[gd];
+			ds[k] += Catalog::gShieldDps[gd];
+			mask[k] |= Catalog::gShotSh[gd];
+		}
+		if (d[k] <= 0.f)
+			continue;
+		for (uint s = 0; s < gProtUnit[PROT_SHIELD].length(); ++s) {
+			CCircuitUnit@ su = gProtUnit[PROT_SHIELD][s];
+			if ((su is null) || (su.circuitDef is null))
+				continue;
+			const int od = int(su.circuitDef.id);
+			if (((Catalog::gShieldIT[od] & mask[k]) == 0) || (su.GetPos(ai.frame).distance2D(c) >= Catalog::gShieldR[od]))
+				continue;
+			q[k] += Catalog::gShieldP[od];
+			r[k] += Catalog::gShieldRegen[od];
+		}
+		rate0[k] = d[k] * Brain::LrLand(ch[k], d[k], ds[k], q[k], r[k]) * cm[k] / ch[k];
+		if (rate0[k] > best0) {
+			best0 = rate0[k];
+			k0 = int(k);
+		}
+	}
+	if (k0 < 0)
+		return 0.f;
+	gStcPos = AIFloat3(cx[k0] / cm[k0], 0.f, cz[k0] / cm[k0]);
+	float best1 = 0.f;
+	for (uint k = 0; k < nc; ++k) {
+		if (rate0[k] <= 0.f)
+			continue;
+		float rk = rate0[k];
+		const AIFloat3 c(cx[k] / cm[k], 0.f, cz[k] / cm[k]);
+		if (((Catalog::gShieldIT[sd] & mask[k]) != 0) && (c.distance2D(gStcPos) < R))
+			rk = d[k] * Brain::LrLand(ch[k], d[k], ds[k], q[k] + Catalog::gShieldP[sd], r[k] + Catalog::gShieldRegen[sd])
+					* cm[k] / ch[k];
+		if (rk > best1)
+			best1 = rk;
+	}
+	gStcGain = best0 - best1;
+	at = gStcPos;
+	if (ai.frame >= gStcLogAt) {
+		gStcLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: shield-cannon t=" + ai.teamId + " def=" + Catalog::Def(sd).GetName() + " guns=" + ng
+			+ " cells=" + nc + " best0=" + formatFloat(best0, "", 0, 2) + " best1=" + formatFloat(best1, "", 0, 2)
+			+ " at=" + int(gStcPos.x) + "," + int(gStcPos.z) + " cellM=" + int(cm[k0]) + " d=" + int(d[k0])
+			+ " ds=" + int(ds[k0]) + " q=" + int(q[k0]) + " r=" + int(r[k0]));
+	}
+	return gStcGain;
+}
+
+// A gate on the bombardment term closed: the shield still stands on what it stops of their cannons.
+bool ShieldCannonOnly(float cannonG, const AIFloat3& in cAt, AIFloat3& out at, float& out gain)
+{
+	if (cannonG <= 0.f)
+		return false;
+	gain = cannonG;
+	at = cAt;
+	return true;
+}
+
 bool SenseGainOf(CCircuitUnit@ unit, int d, int cls, const AIFloat3& in core,
 		float rate, AIFloat3& out at, float& out gain)
 {
@@ -257,20 +372,12 @@ bool SenseGainOf(CCircuitUnit@ unit, int d, int cls, const AIFloat3& in core,
 		// Shields answer bombardment: worth the arty mass they blank,
 		// covering the interior (the stock feature our gap survey ranked
 		// first; their arty ground our statics 38k:7k).
-		// An enemy LRPC is bombardment too -- it is STATIC, so the
-		// mobile-role census above never counts it, and it fires from
-		// across the map, so "no threat within 1800" is exactly what
-		// its presence looks like (apexearth: "if enemy has LRPC we
-		// need to build shields"). Its seen mass joins the basis and
-		// waives the nearness gate.
-		// LrpcStake, not gFoeLrpcCost: the raw census is live visibility and
-		// flickers to zero whenever we lose eyes on their base, which is
-		// almost always. See LrpcStake in protect_target.as.
-		const float lrpcS = LrpcStake();
-		const int lrpc = (lrpcS > 0.f) ? 1 : 0;
+		// An enemy LRPC fires from across the map, so no gate below applies to it: its dome is priced on its own
+		// (ShieldStopsCannons, every gate's fallback), and the shells already landing are the floor at the end.
+		AIFloat3 cAt;
+		const float cannonG = ShieldStopsCannons(d, cAt);
 		float artyS = Military::EnemyCostOf(Unit::Role::ARTY.type)
-				+ Military::EnemyCostOf(Unit::Role::SKIRM.type) * 0.5f
-				+ lrpcS;
+				+ Military::EnemyCostOf(Unit::Role::SKIRM.type) * 0.5f;
 		// THE SHIELD IN THE LINE. A shield behind the mains stops the shells
 		// of their tanks as well as their artillery: against a tank army the
 		// line holds with shields and does not without. Sited on the support
@@ -287,18 +394,17 @@ bool SenseGainOf(CCircuitUnit@ unit, int d, int cls, const AIFloat3& in core,
 			at = lineAtS;
 		}
 		if (Gate(GATE_SHLD_ARTY, artyS < 200.f))
-			return false;
+			return ShieldCannonOnly(cannonG, cAt, at, gain);
 		// ...and only when a threat is actually NEAR: a global arty
 		// census bought shield stacks in a base nothing could reach
 		// (apexearth: "too many shields while theres still no threat
 		// very close"). The bombardier must be within twice its reach
 		// of what the shield would cover -- unless it is an LRPC, whose
 		// reach covers everything.
-		if (!onLine && Gate(GATE_SHLD_FAR,
-				(lrpc <= 0) && (ai.GetEnemyCostAt(core, 1800.f) < 200.f)))
-			return false;
+		if (!onLine && Gate(GATE_SHLD_FAR, ai.GetEnemyCostAt(core, 1800.f) < 200.f))
+			return ShieldCannonOnly(cannonG, cAt, at, gain);
 		if (!onLine && Gate(GATE_SHLD_COVER, ProtCovered(PROT_SHIELD, core, 400.f)))
-			return false;
+			return ShieldCannonOnly(cannonG, cAt, at, gain);
 		// THE SAME THREE TERMS AS AA BELOW: what is at risk, how often it is
 		// being hit, and the share THIS dome newly blanks. What stood here
 		// was an insurance rate with a x4 fudge -- the shape AA was rewritten
@@ -321,7 +427,7 @@ bool SenseGainOf(CCircuitUnit@ unit, int d, int cls, const AIFloat3& in core,
 			sShort1 = 0.f;
 		const float stoppedS = sShort0 - sShort1;
 		if (Gate(GATE_SHLD_SAT, stoppedS <= 0.f))
-			return false;
+			return ShieldCannonOnly(cannonG, cAt, at, gain);
 		// Turrets are excluded from the stake for the same reason AA and
 		// SiegeRiskAt exclude them: defence must not be its own reason.
 		float econS = onLine ? lineGuns : (gAssetsM - gProtM);
@@ -337,11 +443,15 @@ bool SenseGainOf(CCircuitUnit@ unit, int d, int cls, const AIFloat3& in core,
 		// mex is dead. Exactly AA's use of AirLossRate.
 		const float measuredS = Military::PlasmaLossRate() * stoppedS;
 		gain = (measuredS > gainS) ? measuredS : gainS;
+		if (cannonG > gain) {
+			gain = cannonG;
+			at = cAt;
+		}
 		// Under LRPC fire a dome is worth the shells that land in it: the
 		// bombardment rate times the share of our recent structure losses inside
 		// its radius, sited on the worst-hit unshielded spot.
 		const float plasma = Military::PlasmaLossRate();
-		if ((lrpc > 0) && (plasma > 0.f)) {
+		if ((LrpcStake() > 0.f) && (plasma > 0.f)) {
 			float totL = 0.f;
 			for (uint li = 0; li < gLossM.length(); ++li)
 				totL += gLossM[li];

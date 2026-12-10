@@ -1355,7 +1355,8 @@ float ExposeCharge(Want@ c, const AIFloat3& in at, bool airBuilder, float unitM,
 	const float exposed = ExpectedLossAt(at, c.def.costM);
 	if (exposed <= 0.f)
 		return 0.f;
-	float charge = ((c.kind == WK_PROTECT) || ((c.kind == WK_AIRDEF) && AatOn())) ? 0.f : exposed;
+	float charge = ((c.kind == WK_PROTECT) || ((c.kind == WK_SENSE) && (c.spotId == PROT_SHIELD))
+			|| ((c.kind == WK_AIRDEF) && AatOn())) ? 0.f : exposed;
 	// An air con pays for its own exposure too, towers included; ground
 	// cons have the C++ road check.
 	if (airBuilder)
@@ -2564,8 +2565,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		gDefClaim = -1;
 	}
 	if (defEmerg && defClaimOk) {
+		// a dome is the answer to shells, which no tower stops; the list's own ranking picks between them
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
-			if (ranked[ri].kind != WK_PROTECT)
+			if ((ranked[ri].kind != WK_PROTECT) && !((ranked[ri].kind == WK_SENSE) && (ranked[ri].spotId == PROT_SHIELD)))
 				continue;
 			if (ri > 0) {
 				Want@ dw = ranked[ri];

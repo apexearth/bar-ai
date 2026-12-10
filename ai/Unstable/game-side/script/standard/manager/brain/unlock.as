@@ -14,6 +14,8 @@ array<int> gCmD;
 array<int> gCmK;
 array<int> gCmG;
 array<float> gCmQ;     // each counter's shield charge as last seen
+array<AIFloat3> gFgP;  // their long-range guns seen: where (static, so a remembered one still stands there)
+array<int> gFgD;       // ...and which
 array<int> gCgK;        // per group: kind
 array<int> gCgN;
 array<AIFloat3> gCgC;   // centre
@@ -61,13 +63,15 @@ void CounterScan()
 	gCmP.resize(0); gCmD.resize(0); gCmK.resize(0); gCmG.resize(0); gCmQ.resize(0);
 	gCgK.resize(0); gCgN.resize(0); gCgC.resize(0); gCgOwn.resize(0); gCgHp.resize(0); gCgR.resize(0);
 	gCgNuke.resize(0);
+	gFgP.resize(0); gFgD.resize(0);
 	const int total = aiEnemyMgr.GetEnemyUnitTotal();
 	for (int i = 0; i < total; ++i) {
 		const int d = aiEnemyMgr.GetEnemyUnitDefAt(i);
 		if (!Catalog::ValidId(d))
 			continue;
 		const int k = CounterKind(d);
-		if (k < 0)
+		const bool gun = !Catalog::gMobile[d] && (Market::SuperClassOf(d) == Market::SC_LRPC);
+		if ((k < 0) && !gun)
 			continue;
 		const int los = aiEnemyMgr.GetEnemyUnitLosAt(i);
 		if ((los < 0) || ((los & (4 | 8 | 32 | 64)) != 0))
@@ -75,6 +79,12 @@ void CounterScan()
 		const AIFloat3 p = aiEnemyMgr.GetEnemyUnitPosAt(i);
 		if (!OnMap(p))
 			continue;
+		if (gun) {
+			gFgP.insertLast(p);
+			gFgD.insertLast(d);
+			if (k < 0)
+				continue;
+		}
 		gCmP.insertLast(p);
 		gCmD.insertLast(d);
 		gCmK.insertLast(k);
