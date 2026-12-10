@@ -243,7 +243,6 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `TUNE_RADAR_OVERLAP` = 0.45. Was 0.8: no redundancy, one death made a dark zone.
 - `TUNE_DRAW_SHARP` = 2.903. 1 took a lower want in 34% of elections; pure argmax starved every category never #1. 2 -> 2.903 by the 10-04 valuation search.
 - `TUNE_ROLE_SHARE` = 0.5. His design. 10-18 his scav 8v8, 3 seeds: roles off cost 7% metal at min 20, slower wins, +10-52% decisions. 10-20 with DRAW_BEST, 5 seeds: 3-2 for roles. Roles stand in for the switching cost the draw does not price.
-- `TUNE_T2_FUSION_PULL` = 0. We tech first and then wait 8.2 min for a fusion (BARb 1.1). It overrides a price, so it waits on his ruling ("fusions ... pretty soon").
 - `TUNE_REZ_FLEE_S` = 20. 90 s parked bots for a stray shell.
 - `TUNE_REZ_SCAN_S` = 1. A team-wide clock left most idle bots standing.
 - `TUNE_REZ_REACT_S` = 1. His "delays of more than a second are unacceptable", as distance.

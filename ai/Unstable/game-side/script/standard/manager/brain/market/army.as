@@ -2165,7 +2165,6 @@ bool AdvancedOnlyDef(int d)
 const float T2_HOME_WALK_S = 30.f;
 string gT2Missing = "";
 bool gT2NoFus = true;
-int gNextFusDiag = 0;
 
 float T2HomeRadius()
 {
