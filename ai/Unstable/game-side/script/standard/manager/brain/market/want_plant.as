@@ -2302,7 +2302,8 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		const float prodDup = prodOwn * evCaution * ((evAir && !isCopy) ? 1.f : dupSubst);
 		// In the opening the constructor half is held with it: an air plant's hands are metal the ground army has not had.
 		const float conHeld = conSub * (evAir ? Air::EvOpeningCaution() : 1.f);
-		float dupGain = padCopy ? (conHeld / float(1 + dupKin) + prodDup) : ((conHeld + prodDup) / float(1 + dupKin));
+		// A copy adds one pad, which builds constructors or army at any moment, not both: its worth is the better use.
+		float dupGain = padCopy ? ((conHeld / float(1 + dupKin) > prodDup) ? (conHeld / float(1 + dupKin)) : prodDup) : ((conHeld + prodDup) / float(1 + dupKin));
 		if (liveOther > 0)
 			dupGain /= float(1 + liveOther);
 		if (padCopy && (dupGain > 0.f))
