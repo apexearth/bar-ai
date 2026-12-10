@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export an army model to ONNX, so it runs with no PyTorch (his 11-24: easy for anyone who downloads it, CPU is fine).
 
-    python tools/armynet/export_onnx.py <model.pt> <out_dir> [--check <dataset.npz>]
+    python tools/armynet/export_onnx.py <model.pt> <out_dir> [--check <dataset.npz>] [--minute 18]  (a minute with 2+ units each side)
 
 Writes main.onnx (the step's forward), forces.onnx (the force heads) and offset.onnx (the offset head). --check runs
 one live example through both and prints the largest difference per output, and the CPU time of each.
@@ -102,7 +102,7 @@ def main(a):
         if isinstance(mod, nn.TransformerEncoder):
             mod.enable_nested_tensor = False
     torch.backends.mha.set_fastpath_enabled(False)
-    inp = example_inputs(a[a.index("--check") + 1])
+    inp = example_inputs(a[a.index("--check") + 1], float(a[a.index("--minute") + 1]) if "--minute" in a else 18.0)
     with torch.no_grad():
         o = m(*inp)
         n = inp[2].shape[1]

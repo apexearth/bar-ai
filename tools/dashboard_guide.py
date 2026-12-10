@@ -423,6 +423,16 @@ PANELS = [
              "`apex: airevery-stat` each minute: players with an air plant, the plant's price and what won "
              "instead, its parts, our aircraft by kind, idle ones, why the bombers and gunships went or "
              "stayed, the enemy air seen, our fighter metal, the fighters wanted and ordered, hunts flown"),
+            ("TUNE_SCORE_READ", "ON (test): units are scored on what their weapons really do: range only from "
+             "weapons that hurt something, a whole volley rather than one shell, and a bomber's sweeping beam on "
+             "what one target takes per pass. Bombers and big-volley units rise, targeting-only reach falls, and "
+             "Legion's units stop being measured against an antinuke's 72,000 range. `apex: score-move` at the "
+             "start lists every unit's score before and after"),
+            ("TUNE_AIR_YIELD", "ON (test): an air plant leaves the army money to the factories whose best ground "
+             "attacker is better, as a bot or vehicle lab already does, so a seat does not end up mostly air "
+             "while its ground labs could spend the money. Every factory is compared on the units that can hit "
+             "the ground; fighters still answer enemy air in full. `apex: fac-ppc` each minute per factory: "
+             "its best unit and the best ground attacker, with their scores"),
             ("TUNE_UNIT_LIFE", "ON: a scout or radar plane is worth only the scouting it does before it is shot down, "
              "judged from how long ours have lived so far; nothing changes until we lose some. OFF: each one "
              "is priced as if it flew the whole window, so a plane that dies in seconds keeps being rebuilt."),

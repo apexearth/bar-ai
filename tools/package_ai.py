@@ -87,6 +87,8 @@ def main() -> int:
     ap.add_argument("--so", help="libSkirmishAI.so to ship beside the DLL, for Linux hosts")
     ap.add_argument("--engine", help="engine name the zip is for, e.g. recoil_2026.07.04")
     ap.add_argument("--label", help="replaces <date>-<git> in the zip name, e.g. a release tag")
+    ap.add_argument("--armynet", help="army model package (tools/armynet/package_native.py output): its "
+                                      "armynet-launch.txt and armynet/ go beside the DLL, where the bot looks")
     args = ap.parse_args()
 
     variant = args.variant
@@ -149,6 +151,12 @@ def main() -> int:
             if not so.exists():
                 raise SystemExit(f"--so does not exist: {so}")
             shutil.copy2(so, target / "libSkirmishAI.so")
+        if args.armynet:
+            pkg = Path(args.armynet)
+            if not (pkg / "armynet-launch.txt").exists() or not (pkg / "armynet" / "models.txt").exists():
+                raise SystemExit(f"--armynet is not a model package: {pkg}")
+            shutil.copy2(pkg / "armynet-launch.txt", target / "armynet-launch.txt")
+            shutil.copytree(pkg / "armynet", target / "armynet")
         for required in ("AIInfo.lua", "SkirmishAI.dll"):
             if not (target / required).exists():
                 raise SystemExit(f"package incomplete: {required} missing")
@@ -197,7 +205,7 @@ def main() -> int:
                     if rel in win_only:
                         continue
                     info = t.gettarinfo(str(f), arcname=rel)
-                    info.mode = 0o755 if rel in linux_only else 0o644
+                    info.mode = 0o755 if (rel in linux_only or "/armynet/linux/" in rel) else 0o644
                     info.uid = info.gid = 0
                     info.uname = info.gname = ""
                     with open(f, "rb") as fh:

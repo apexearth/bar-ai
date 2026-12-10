@@ -23,11 +23,12 @@ import statistics
 import sys
 from pathlib import Path
 
-DEATH_LINE = re.compile(r"\[BARAI_DEATH\] frame=(\d+) team=(\d+) unit=(\w+) .*? atkteam=(-?\d+) atk=(\w+)")
+DEATH_LINE = re.compile(r"\[BARAI_DEATH\] frame=(\d+) team=(\d+) unit=(\w+) .*? atkteam=(-?\d+) atk=(\S+)")
 KILLER = re.compile(r" mob=(\d) .*? atkx=(-?[\d.]+) atkz=(-?[\d.]+) .*? atkid=(\d+)")
 LINE = re.compile(r"\[f=(-?\d+)\] Skirmish AI <ApexUnstable-([^>]+)>: (?:\[[\d.]+m t(\d+)\] )?apex: (.*)")
 T_IN = re.compile(r"\bt=(\d+)\b")
 ARMY_LINE = re.compile(r"\[BARAI_ARMY\] frame=(\d+) team=(\d+) n=\d+ part=\S+ (.*)")
+POS_LINE = re.compile(r"\[BARAI_POS\] team=(\d+) ally=\d+ frame=(\d+) n=\d+ part=\S+ (.*)")
 DEATH_POS = re.compile(r" x=(-?\d+) z=(-?\d+) .*? built=1 mob=(\d)")
 DEATH_COST = re.compile(r" unit=(\S+) cost=([\d.]+) .*? uid=(\d+)")
 
@@ -42,19 +43,23 @@ class Seat:
         self.kills: list[tuple[int, str, str]] = []    # (frame, their unit, our killer)
         self.foe_deaths: set[tuple[int, str]] = set()  # (frame, unit) of ours an enemy killed (not our own reclaim)
         self.building_kills: list[tuple[int, int, float, float]] = []  # (frame, killer uid, killer x, z), our buildings
+        self.building_lost: list[tuple[int, str, float, float]] = []  # (frame, building, killer x, z), enemy kills
         self.army_snaps: dict[int, list[tuple[int, float, float, int]]] = collections.defaultdict(list)  # frame -> (uid, x, z, fired)
         self.foe_bld_dead: list[tuple[int, float, float]] = []  # (frame, x, z) of enemy buildings that died
         self.army_def: dict[int, str] = {}              # army snapshot uid -> unit name
+        self.bld_snaps: dict[int, list[tuple[str, float, float]]] = collections.defaultdict(list)  # frame -> buildings
         self.mob_deaths: list[tuple[int, float, float, float, int]] = []  # (frame, x, z, cost, uid), finished mobiles
+        self.mob_killed: list[tuple[int, str, str, float]] = []  # (frame, unit, killer, cost), finished mobiles an enemy killed
         self.foes: list["Seat"] = []                    # the other side's seats in this game
         self.cost: dict[str, float] = {}                # unit name -> metal, from this game's death lines
         self.start: tuple[float, float] | None = None   # the commander's first army snapshot
 
 
-KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=",
+KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ",
-        "unit-destroyed ", "defmeasured-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
-        "com-pos ", "armyest t=", "AA PANIC")
+        "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
+        "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
+        "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ")
 
 
 def load(match: Path) -> list[Seat]:
@@ -87,6 +92,15 @@ def load(match: Path) -> list[Seat]:
                         elif len(p) >= 6 and seats[int(a.group(2))].start is None:
                             seats[int(a.group(2))].start = (float(p[2]), float(p[3]))
                 continue
+            if raw.startswith("[") and "[BARAI_POS]" in raw:
+                a = POS_LINE.search(raw)
+                if a and int(a.group(1)) in seats:
+                    snap = seats[int(a.group(1))].bld_snaps[int(a.group(2))]
+                    for it in a.group(3).replace(",", " ").split():
+                        p = it.split(":")
+                        if len(p) >= 3:
+                            snap.append((p[0], float(p[1]), float(p[2])))
+                continue
             if raw.startswith("[") and "[BARAI_DEATH]" in raw:
                 d = DEATH_LINE.search(raw)
                 bp = DEATH_POS.search(raw)
@@ -107,10 +121,15 @@ def load(match: Path) -> list[Seat]:
                     at = int(d.group(4))
                     if at >= 0 and ally_of.get(at, at) != ally_of.get(int(d.group(2))):
                         seats[int(d.group(2))].foe_deaths.add((int(d.group(1)), d.group(3)))
+                        if bp and c and bp.group(3) == "1":
+                            seats[int(d.group(2))].mob_killed.append(
+                                (int(d.group(1)), d.group(3), d.group(5), float(c.group(2))))
                         k = KILLER.search(raw)
                         if k and k.group(1) == "0":
                             seats[int(d.group(2))].building_kills.append(
                                 (int(d.group(1)), int(k.group(4)), float(k.group(2)), float(k.group(3))))
+                            seats[int(d.group(2))].building_lost.append(
+                                (int(d.group(1)), d.group(3), float(k.group(2)), float(k.group(3))))
                 if d and int(d.group(4)) in seats and int(d.group(4)) != int(d.group(2)):
                     seats[int(d.group(4))].kills.append((int(d.group(1)), d.group(3), d.group(5)))
                 continue
@@ -282,6 +301,38 @@ def their_mex_killed(s: Seat):
         return None
     n = sum(1 for f, u, k in s.kills if "mex" in u or "moho" in u)
     return -10.0 * n / mins
+
+
+def extractor_share_neg(s: Seat):
+    """12-02: in team games our side does not let the other side hold the larger part of the map. This seat's
+    extractors over its own plus the mean opposing seat's, mean of the samples from minute 8 to 20 (negated); None
+    outside games of three or more a side and in games shorter than 10 minutes."""
+    if len(s.foes) < 3 or not s.stats or s.stats[-1]["frame"] < 10 * 1800:
+        return None
+    out = []
+    for r in s.stats:
+        if not 8 * 1800 <= r["frame"] <= 20 * 1800:
+            continue
+        theirs = []
+        for o in s.foes:
+            rows = [x for x in o.stats if x["frame"] <= r["frame"]]
+            theirs.append(float(rows[-1].get("mex", 0) or 0) if rows else 0.0)
+        mine, foe = float(r.get("mex", 0) or 0), statistics.mean(theirs)
+        if mine + foe > 0:
+            out.append(mine / (mine + foe))
+    return -statistics.mean(out) if out else None
+
+
+BASIC_TOWERS = ("armllt", "corllt", "leglht", "armbeamer", "corhllt", "armhlt", "corhlt", "legmg", "leghive", "armrl",
+                "corrl", "legrl")
+
+
+def basic_towers_killed_neg(s: Seat):
+    """12-02: basic towers are killed, not avoided: units that outrange them take them for nothing. The other side's
+    basic towers this seat killed per 10 minutes played (negated); None in games under 10 minutes."""
+    if not s.stats or s.stats[-1]["frame"] < 10 * 1800:
+        return None
+    return -10.0 * sum(1 for f, u, k in s.kills if u in BASIC_TOWERS) / (s.stats[-1]["frame"] / 1800.0)
 
 
 def trade_lost_per_killed(s: Seat):
@@ -468,6 +519,43 @@ def breach_unanswered(s: Seat):
         n += 1
         bare += 0 if near else 1
     return bare / n if n >= 3 else None
+
+
+def costly_buildings_lost_army_away(s: Seat):
+    """11-29: the army does not react while our important buildings come more and more under threat. Share of the
+    building METAL an enemy killed on our half, from minute 3, with no army unit of ours within 1,000 elmos of the
+    killer at any time in the 30 s before the kill, in games where we had army standing then. Weighted by metal, so
+    a lab or a fusion counts for what it cost and an extractor for little."""
+    starts = [o.start for o in s.foes if o.start is not None]
+    if s.start is None or not starts or not s.army_snaps or not s.building_lost:
+        return None
+    ex, ez = sum(p[0] for p in starts) / len(starts), sum(p[1] for p in starts) / len(starts)
+    fr = sorted(s.army_snaps)
+    tot = bare = 0.0
+    n = 0
+    for f, unit, x, z in s.building_lost:
+        cost = s.cost.get(unit, 0.0)
+        if f < 3 * 1800 or cost <= 0:
+            continue
+        if (x - s.start[0]) ** 2 + (z - s.start[1]) ** 2 > (x - ex) ** 2 + (z - ez) ** 2:
+            continue
+        i = bisect.bisect_left(fr, f - 900)
+        near = had = False
+        while i < len(fr) and fr[i] <= f + 30:
+            for _u, ux, uz, _ in s.army_snaps[fr[i]]:
+                had = True
+                if (ux - x) ** 2 + (uz - z) ** 2 <= 1000 ** 2:
+                    near = True
+                    break
+            if near:
+                break
+            i += 1
+        if not had:
+            continue
+        n += 1
+        tot += cost
+        bare += 0.0 if near else cost
+    return bare / tot if n >= 3 and tot > 0 else None
 
 
 def army_lost_outgunned(s: Seat):
@@ -659,6 +747,287 @@ def army_stuck_per_10(s: Seat):
     return 10.0 * n / (end / 1800.0) / mean_k
 
 
+def _army_orders(s: Seat):
+    from armynet import army_orders
+    m = _MATCH_DIRS.get(s.match)
+    r = army_orders.cached(m) if m else None
+    return r.get(s.team) if r else None
+
+
+def _early_raid(s: Seat):
+    from armynet import early_raid
+    m = _MATCH_DIRS.get(s.match)
+    r = early_raid.cached(m) if m else None
+    return r.get(s.team) if r else None
+
+
+def _odds(s: Seat):
+    from armynet import odds_orders
+    m = _MATCH_DIRS.get(s.match)
+    r = odds_orders.cached(m) if m else None
+    return r.get(s.team) if r else None
+
+
+def _grouping(s: Seat):
+    from armynet import grouping
+    m = _MATCH_DIRS.get(s.match)
+    r = grouping.cached(m) if m else None
+    return r.get(s.team) if r else None
+
+
+def orders_into_double(s: Seat):
+    """Groups are not ordered into fights they cannot win (12-09 BARb watch game: units sent against much larger
+    armies, lost for nothing). Share of the metal the zone model ordered whose destination held, within one zone, known
+    enemy armed metal at least twice the group's plus ours already there or sent with it; tools/armynet/odds_orders.py.
+    Needs the game's recording."""
+    r = _odds(s)
+    return r["outmatched_metal_share"] if r else None
+
+
+def orders_into_double_count(s: Seat):
+    """The same as orders_into_double, as a share of the orders."""
+    r = _odds(s)
+    return r["outmatched_order_share"] if r else None
+
+
+def double_lost_per_killed(s: Seat):
+    """Those groups' metal dead within 120 s of the order per enemy metal they killed in that time."""
+    r = _odds(s)
+    return r["outmatched_lost120"] / max(r["outmatched_killed120"], 1.0) if r and r["outmatched_lost120"] else None
+
+
+def front_lost_outnumbered(s: Seat):
+    """The army holds the enemy-facing edge of its own base (12-09 BARb watch game: enemy units killed buildings there
+    while the army was elsewhere). Building metal our side lost in its front base zones while our army within two
+    zones was smaller than the enemy's there, per ten minutes (the side's figure, on each of its seats)."""
+    r = _odds(s)
+    end = max((x["frame"] for x in s.stats), default=0)
+    return 10.0 * r["front_lost_outnumbered_metal"] / (end / 1800.0) if r and r["front_lost_outnumbered_metal"] is not None and end > 1800 * 5 else None
+
+
+def front_answer_s(s: Seat):
+    """Seconds from an enemy armed unit entering a front base zone (after a minute with none) to the first zone order
+    of this side to within one zone of it; 180 when none came in 3 minutes. Median over the game's incursions."""
+    r = _odds(s)
+    v = [180 if x is None else x for x in (r or {}).get("front_answer_s") or []]
+    return sorted(v)[len(v) // 2] if v else None
+
+
+def defence_unreplaced(s: Seat):
+    """Lost defences are rebuilt with urgency (12-09 BARb watch game: towers destroyed, nothing built, the base left
+    open). Share of our side's armed-building metal lost to the enemy whose zone (and the next toward home) did not get
+    back to what stood there less half the loss within 3 minutes."""
+    r = _odds(s)
+    return r["defence_unanswered_3min"] if r else None
+
+
+def defence_dropped_per_10(s: Seat):
+    """Defence elections refused or dropped with nothing built (def-refuse ok=0), per ten minutes; the reasons are on
+    the line (grave, take, periodic, interior, shutdown)."""
+    n = sum(1 for _f, b in s.lines["def-refuse "] if " ok=0" in b)
+    end = max((x["frame"] for x in s.stats), default=0)
+    return 10.0 * n / (end / 1800.0) if end > 1800 * 5 else None
+
+
+def army_enters_outnumbered(s: Seat):
+    """The army takes fights it can win (his 12-09 summary: army spent in fights at bad odds). Share of this seat's
+    army metal whose engagement (first hit after 60 s without one) began with our army within two zones smaller than
+    the enemy's armed metal there (army and armed buildings, actual); tools/armynet/grouping.py. Needs the recording."""
+    r = _grouping(s)
+    return r["entering_below_1to1"] if r else None
+
+
+def army_lost_entered_outnumbered(s: Seat):
+    """Share of this seat's army metal lost whose last engagement began below 1:1 (as army_enters_outnumbered)."""
+    r = _grouping(s)
+    return r["lost_entered_below_1to1"] if r else None
+
+
+def army_spread_neg(s: Seat):
+    """The army groups up (his 12-09 summary: units spread all over). Share of this seat's army metal within two zones
+    of its largest body, mean over minutes, negative; tools/armynet/grouping.py."""
+    r = _grouping(s)
+    return -r["conc"] if r and r["conc"] is not None else None
+
+
+def early_kills_8_neg(s: Seat):
+    """Our seats put early pressure on the enemy: their extractors (finished or being built) and constructors that
+    this seat's units killed before minute 8, negative (more is better). 12-09, his online games: the early raids the
+    rules army made are gone, so human opponents have a comfortable opening; tools/armynet/early_raid.py. Needs the
+    game's recording."""
+    r = _early_raid(s)
+    return -r["kills8"] if r else None
+
+
+def early_kills_12_neg(s: Seat):
+    """The same as early_kills_8_neg, before minute 12."""
+    r = _early_raid(s)
+    return -r["kills12"] if r else None
+
+
+def enemy_zone_min_10_neg(s: Seat):
+    """Minutes of this seat's armed ground units inside enemy-held zones (an enemy building there and none of ours)
+    before minute 10, negative: raiders are on their ground early; tools/armynet/early_raid.py."""
+    r = _early_raid(s)
+    return -r["enemy_min10"] if r else None
+
+
+def own_mex_lost_bare_12(s: Seat):
+    """If we are not raiding we at least cover the extractors we mean to hold: this seat's extractors an enemy killed
+    before minute 12 with no armed ground unit of the seat's own within one zone (512) when it died;
+    tools/armynet/early_raid.py."""
+    r = _early_raid(s)
+    return r["bare12"] if r else None
+
+
+def waves_collapse(s: Seat):
+    """Units the army model sends to one destination keep their spread: a wave must not collapse onto one point
+    (12-08 watch game, a bunched army wiped by one area-damage unit). Share of arrived waves (5+ armed ground units
+    ordered to one zone centre in one decision) whose spread on arrival is under the enemy's largest blast radius in
+    play while it was over it when ordered; tools/armynet/army_orders.py. Needs the game's recording."""
+    r = _army_orders(s)
+    return r["collapsed"] / r["arrived"] if r and r["arrived"] else None
+
+
+def armed_idle_share(s: Seat):
+    """An armed mobile unit under the army model never stands without a command for longer than one decision (10 s)
+    after its target dies or its order completes (12-08 watch game: units stood still, some in enemy range). Share of
+    armed ground unit-seconds spent in such stretches; tools/armynet/army_orders.py. Needs the game's recording."""
+    r = _army_orders(s)
+    return r["idle_long_s"] / r["unit_s"] if r and r["unit_s"] > 600 else None
+
+
+def armed_idle_safe_share(s: Seat):
+    """An army with nothing left to do where it stands heads for the front, gathered (12-08 watch game: a body of
+    units sat for minutes where an enemy base had been, then left one by one when an enemy came into view). Share of
+    the seat's armed ground army metal-seconds spent with no command for over 10 s while no enemy could hit them;
+    tools/armynet/army_orders.py. Needs the game's recording."""
+    r = _army_orders(s)
+    return r["idle_long_safe_metal_s"] / r["metal_s"] if r and r.get("metal_s") else None
+
+
+def idle_sent_alone_lost(s: Seat):
+    """An idle group is not sent toward the enemy by itself. Share of the metal of idle ground groups that the zone
+    model sent out of their zone with no other group going within a zone of the same destination, lost within 120 s
+    of the order; tools/armynet/army_orders.py, from the helper's zone-order lines and the game's recording."""
+    r = _army_orders(s)
+    return r["lone_lost"] / r["lone_sent"] if r and r.get("lone_sent") else None
+
+
+COM_WITHDRAW = re.compile(r"near=(\d+) arrive=([\d.]+)s")
+
+
+def com_flees_far(s: Seat):
+    """The commander withdraws only from a group that can reach him (issue #3: all seven commanders retreated from
+    small groups 4,400-8,400 away, the group's reach taken from a plasma cannon among them). Withdraw decisions that
+    read the group as already in reach (arrive 0) from 4,000 or more away, farther than any mobile ground gun shoots."""
+    n, seen = 0, False
+    for f, b in s.lines["com-withdraw t="]:
+        m = COM_WITHDRAW.search(b)
+        if m:
+            seen = True
+            n += int(m.group(1)) >= 4000 and float(m.group(2)) == 0.0
+    return n if seen else 0
+
+
+NUKE_VOLLEY = re.compile(r"NUKE VOLLEY (\d+) missiles in .*? at (-?\d+),(-?\d+) worth (\d+)")
+
+
+def nuke_kills_nothing(s: Seat):
+    """A nuke lands where something is (issue #5: missiles landed on ground an army had left, its value counted from
+    every remembered unit). Share of the seat's volleys after which its silos killed nothing within 90 s; an anti-nuke
+    intercept reads the same, so compare versions on the same games rather than against zero."""
+    vols = [f for f, b in s.lines["NUKE VOLLEY "] if NUKE_VOLLEY.search(b)]
+    if not vols:
+        return None
+    dry = 0
+    for f in vols:
+        if not any(f <= kf <= f + 2700 and "silo" in killer for kf, _u, killer in s.kills):
+            dry += 1
+    return dry / len(vols)
+
+
+HEAVY_BOMBERS = ("corcrwh", "armliche", "armblade")
+HEAVY_ZEROED = re.compile(r"\b(" + "|".join(HEAVY_BOMBERS) + r"):wing0\(worth \d+<\d+ obs=-1\)")
+
+
+def heavy_bomber_zeroed(s: Seat):
+    """A heavy bomber is priced on what it adds to the wing that stands (issue #10: Dragons zeroed by worth 71 times
+    with no scored run, every held T2 bomber counted as tough as a Dragon). Plant ranking lines that zeroed a heavy
+    bomber on worth before any run of it was scored."""
+    n = sum(len(HEAVY_ZEROED.findall(b)) for _f, b in s.lines["prodrank fac="])
+    return n if s.lines["prodrank fac="] else None
+
+
+_UNIT_SPEED: dict[str, float] = {}
+
+
+def unit_speed(name: str) -> float:
+    """The unit file's top-level speed; 0 for a building or a name the game does not have."""
+    if not _UNIT_SPEED:
+        import bar_env
+        for f in (bar_env.load().game_sdd / "units").rglob("*.lua"):
+            m = re.search(r"\n\t\tspeed = ([\d.]+)", f.read_text(encoding="utf-8", errors="replace"))
+            _UNIT_SPEED[f.stem.lower()] = float(m.group(1)) if m else 0.0
+    return _UNIT_SPEED.get(name, 0.0)
+
+
+BOMB_SPREAD = re.compile(r"primary=(\w+) hp=(\d+) pass=(\d+) need=(\d+) got=(\d+)")
+
+
+def bomb_mobile_no_kill(s: Seat):
+    """A bomber strike at a moving unit is sent only with the planes to kill it in the one pass the wing survives:
+    a pass that leaves it alive does a few percent of its metal, it walks on and is repaired, and the planes fly
+    deep into its army's anti-air (his Behemoth games). Share of the seat's strikes whose primary target is mobile
+    and was given fewer planes than the kill needs."""
+    n = bad = 0
+    for _f, b in s.lines["bomb spread "]:
+        m = BOMB_SPREAD.search(b)
+        if not m or unit_speed(m.group(1)) <= 0:
+            continue
+        n += 1
+        bad += int(m.group(5)) < int(m.group(4))
+    return bad / n if n else None
+
+
+AIR_TO_GROUND = re.compile(r"airToGround=(\d+)")
+
+
+def air_to_ground(s: Seat):
+    """An aircraft is owned by the army model or the air layer, never by a ground attack task: the aircraft the bridge
+    handed to a stock ground attack when the model let them go (token cap, hybrid release), from its minute line.
+    None on a build without the count."""
+    n = None
+    for f, b in s.lines["armynet t="]:
+        m = AIR_TO_GROUND.search(b)
+        if m:
+            n = int(m.group(1))
+    return n
+
+
+LRPC_FOCUS = re.compile(r"lrpc-focus t=\d+ guns=\d+/\d+ at=-?\d+,-?\d+ value=(\d+) army=(\d+) why=\w+ was=(\d+)/(\d+)")
+
+
+def lrpc_futile_min(s: Seat):
+    """A long-range gun battery does not keep firing at a target that loses nothing: the minutes the seat's battery
+    held a building target (no army in it) that had lost under a tenth of its value by the time the battery moved on.
+    A target that is gone but still remembered, or one the guns cannot hurt, reads this way. From the battery's own
+    switch lines (brain/lrpc.as); the hold still open at game end is not counted."""
+    held = 0.0
+    prev = None
+    for f, b in s.lines["lrpc-focus "]:
+        m = LRPC_FOCUS.search(b)
+        if not m:
+            continue
+        if prev is not None:
+            f0, v0, army0 = prev
+            cur, base = int(m.group(3)), v0   # the line prints its new value after "/": the old one is the previous line's
+            if army0 == 0 and base > 0 and cur >= 0.9 * base:
+                held += (f - f0) / 1800
+        prev = (f, int(m.group(1)), int(m.group(2)))
+    return held if prev is not None else None
+
+
 FRONT_CELLS = re.compile(r"cAlly=(\d+) cFoe=(\d+)")
 
 
@@ -845,6 +1214,38 @@ def defence_short_minutes(s: Seat):
     return bad / float(end - first)
 
 
+def army_at_t2_start_neg(s: Seat):
+    """11-28 hosted games with scavengers: seats go for the advanced lab with almost no army and die to an early
+    push, or lose the map and play from behind (7 of 8 seats ordered the lab by minute 5 with 258-1,405 metal of
+    army; one stood at 129 metal of army at minute 8). The lab's metal is army not made; the economy seat may go
+    early, the others hold ground first. Standing army metal when the first advanced lab was started, negated so
+    lower is worse; None for a seat that never started one."""
+    if eco_seat(s):
+        return None
+    start = max((r.get("techStart", -1) for r in s.stats), default=-1)
+    if start <= 0:
+        return None
+    rows = [r for r in s.stats if r["frame"] <= start + 1800]
+    if not rows:
+        return None
+    return -float(rows[-1].get("armyReal", 0.0))
+
+
+def eco_seat(s: Seat):
+    """The seat plays the economy role (it logs ecoseat-stat with strict=1); going up early is its job."""
+    return any("strict=1" in b for _f, b in s.lines["ecoseat-stat "])
+
+
+def t2_start_minute_neg(s: Seat):
+    """11-28, his ask for an 8v8 validation: seats that do not play the economy role must not go for the advanced
+    lab early; their job is army and ground. The minute a non-economy seat started its first advanced lab,
+    negated so earlier is worse; None for the economy seat and for a seat that never started one."""
+    if eco_seat(s):
+        return None
+    start = max((r.get("techStart", -1) for r in s.stats), default=-1)
+    return None if start <= 0 else -start / 1800.0
+
+
 OLDEST = re.compile(r"facqueue lines=.* oldest=(\d+)s")
 
 
@@ -880,6 +1281,28 @@ def cons_peak(s: Seat):
     return math.log(cons / inc) if cons > 0 and inc > 0 else None
 
 
+def _stalled_share(s: Seat, key: str):
+    rows = [r for r in s.stats if r["frame"] >= 5 * 1800 and "resSamp" in r]
+    if len(rows) < 2:
+        return None
+    n = rows[-1]["resSamp"] - rows[0]["resSamp"]
+    return (rows[-1].get(key, 0) - rows[0].get(key, 0)) / n if n > 0 else None
+
+
+def energy_stalled_share(s: Seat):
+    """11-29, a player's report he confirmed as a long-standing fault: the AI starts more than its economy carries,
+    runs out of energy, and production stops for minutes while several generators go up at once. Share of the game
+    from minute 5 on in which builders asked for more energy than they got (v0.5.23 vs v0.5.18, 12 games: 0.33 and
+    0.53 of minutes 10-15, 0.49 and 0.56 of minutes 15-20)."""
+    return _stalled_share(s, "eStall")
+
+
+def metal_stalled_share(s: Seat):
+    """The same report for metal: share of the game from minute 5 on in which builders asked for more metal than
+    they got."""
+    return _stalled_share(s, "mStall")
+
+
 def income_at_20(s: Seat):
     """His eco target (memory eco-target-750): metal income at minute 20. Negative log, so lower is better and the
     margin is a ratio (0.15 ~ 14% below the release's median seat). None for a seat gone before minute 20."""
@@ -895,6 +1318,560 @@ def army_share(s: Seat):
     if not s.stats or s.stats[-1].get("mBuiltReal", 0) <= 0:
         return None
     return -s.stats[-1].get("mArmy", 0) / s.stats[-1]["mBuiltReal"]
+
+
+_UNIT_KIND: dict[str, tuple[bool, bool, bool]] = {}
+WEAPON_BLOCK = re.compile(r"\n\t\t\t(\w+) = \{(.*?)\n\t\t\t\},", re.S)
+
+
+def unit_kind(name: str) -> tuple[bool, bool, bool]:
+    """(ship, aircraft, every weapon fires only into water), read from the game's own unit files."""
+    if not _UNIT_KIND:
+        import bar_env
+        for f in (bar_env.load().game_sdd / "units").rglob("*.lua"):
+            txt = f.read_text(encoding="utf-8", errors="replace")
+            path = str(f.parent).lower()
+            wd = txt.lower().split("weapondefs", 1)
+            blocks = [b for _n, b in WEAPON_BLOCK.findall(wd[1])] if len(wd) > 1 else []
+            armed = [b for b in blocks if "damage" in b]
+            wet = bool(armed) and all(re.search(r"waterweapon\s*=\s*true", b) for b in armed)
+            _UNIT_KIND[f.stem.lower()] = ("ship" in path or "seaplane" in path, "aircraft" in path or "seaplane" in path, wet)
+    return _UNIT_KIND.get(name, (False, False, False))
+
+
+def _built(r: dict) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for key in ("allBuilt", "cheapBuilt"):
+        for it in (r.get(key) or "").split(","):
+            n, _, v = it.partition(":")
+            if v:
+                out[n] = float(v)
+    return out
+
+
+def no_water_weapons_vs_ships(s: Seat):
+    """Units whose weapons fire only into water (torpedo bombers, submarines, torpedo launchers) are built when the
+    enemy fields ships. Share of the seat's army metal that went to mobile ones (negated, so lower is better); None
+    when the other side built under 1,000 metal of ships. The hosted v0.5.23 built 0-0.07 on water maps."""
+    if not s.stats or not s.foes:
+        return None
+    fleet = sum(v for o in s.foes if o.stats for n, v in _built(o.stats[-1]).items() if unit_kind(n)[0])
+    army = s.stats[-1].get("mArmy", 0)
+    if fleet < 1000 or army <= 0:
+        return None
+    return -sum(v for n, v in _built(s.stats[-1]).items() if unit_kind(n)[2] and (unit_kind(n)[0] or unit_kind(n)[1])) / army
+
+
+def air_stops_late(s: Seat):
+    """A seat that built aircraft early keeps building them as its economy grows. 1 when the seat built 500+ metal of
+    armed aircraft in the first half of a 20+ minute game and none in the last third, else 0."""
+    if not s.stats or s.stats[-1]["frame"] < 20 * 1800:
+        return None
+    end = s.stats[-1]["frame"]
+    def air(frame):
+        rows = [r for r in s.stats if r["frame"] <= frame]
+        return sum(v for n, v in _built(rows[-1]).items() if unit_kind(n)[1] and not n.endswith(("ca", "aca", "csa"))) if rows else 0.0
+    if air(end / 2) < 500:
+        return None
+    return 1.0 if air(end) - air(end * 2 / 3) <= 0 else 0.0
+
+
+TECH_DECIDE = re.compile(r"exec t=\d+ \w+ #\d+ tech:")
+
+
+def air_idle_late_minutes(s: Seat):
+    """12-03: aircraft that cannot reach the other side's economy through its anti-air strike what they can reach,
+    their front line, instead of standing at home for the rest of the game. For a seat that built 2,000+ metal of
+    armed aircraft in a 25+ minute game: the longest stretch after minute 15, in minutes, with no bomber run scored
+    and no gunship launch."""
+    if not s.stats or s.stats[-1]["frame"] < 25 * 1800:
+        return None
+    end = s.stats[-1]["frame"]
+    air = sum(v for n, v in _built(s.stats[-1]).items() if unit_kind(n)[1] and not n.endswith(("ca", "aca", "csa")))
+    if air < 2000:
+        return None
+    marks = sorted(f for key in ("air run scored", "nnair-go gunships") for f, _b in s.lines[key] if f >= 15 * 1800)
+    edges = [15 * 1800] + marks + [end]
+    return max(b - a for a, b in zip(edges, edges[1:])) / 1800.0
+
+
+def own_adv_lab_early(s: Seat):
+    """On a team of three or more, the seats do not all start their own advanced lab early: the team keeps making army
+    while one lab serves it. 1 when this seat ordered an advanced lab before minute 8, else 0; None outside team games
+    and in games shorter than 8 minutes."""
+    if len(s.foes) < 3 or not s.stats or s.stats[-1]["frame"] < 8 * 1800:
+        return None
+    return 1.0 if any(f < 8 * 1800 and TECH_DECIDE.match(b) for f, b in s.lines["exec t="]) else 0.0
+
+
+AIR_PLANT_DECIDE = re.compile(r"exec t=\d+ \w+ #\d+ (?:plant|tech):(?:arm|cor|leg)ap\b")
+FOE_AIR = re.compile(r"foeAir=(\d+)")
+
+
+def air_plant_early(s: Seat):
+    """A seat does not put up an air plant in the opening while no enemy aircraft has been seen: that metal and build
+    time are ground army and ground taken. 1 when this seat ordered a basic air plant before minute 8 with no enemy
+    air seen up to then, else 0; None in games shorter than 8 minutes."""
+    if not s.stats or s.stats[-1]["frame"] < 8 * 1800:
+        return None
+    first = min((f for f, b in s.lines["exec t="] if f < 8 * 1800 and AIR_PLANT_DECIDE.match(b)), default=None)
+    if first is None:
+        return 0.0
+    seen = any(f <= first and (m := FOE_AIR.search(b)) and int(m.group(1)) > 0 for f, b in s.lines["airevery-stat "])
+    return 0.0 if seen else 1.0
+
+
+AIR_BEAT = re.compile(r"air \d+/\d+ bombers.*plants=(\d+),(\d+) cons=(\d+) want=(\S+)")
+
+
+def adv_air_plant_wanted_unbuilt(s: Seat):
+    """A seat whose air wants the advanced air plant gets one while it has an air constructor to build it, instead of
+    flying basic bombers for the rest of the game. The longest run, in minutes, of the air heartbeat naming the advanced
+    air plant as wanted with an air constructor alive and no advanced air plant standing; None if never wanted."""
+    run, best, start, wanted = 0.0, 0.0, None, False
+    for f, b in s.lines["air "]:
+        m = AIR_BEAT.match(b)
+        if not m:
+            continue
+        on = m.group(4).endswith("aap") and int(m.group(3)) > 0 and int(m.group(2)) == 0
+        wanted |= m.group(4).endswith("aap")
+        if on and start is None:
+            start = f
+        elif not on and start is not None:
+            best, start = max(best, (f - start) / 1800.0), None
+        if start is not None:
+            run = (f - start) / 1800.0
+    if not wanted:
+        return None
+    return max(best, run if start is not None else 0.0)
+
+
+PLANT_DECIDE = re.compile(r"exec t=\d+ \w+ #\d+ plant:\w+")
+METAL_CUR = re.compile(r"metal cur=(\d+)/(\d+) inc=([\d.]+) pull=([\d.]+)")
+
+
+def plant_while_broke(s: Seat):
+    """A seat does not start another factory while it has no metal for it. Counts this seat's factory orders after
+    minute 2 placed while its metal bank was under a tenth of storage and it was already spending more than its
+    income (the seat's last metal reading before the order); None when the seat logged no metal readings."""
+    cur = [(f, m) for f, b in s.lines["metal cur="] if (m := METAL_CUR.search(b))]
+    if not cur:
+        return None
+    n = 0
+    for f, b in s.lines["exec t="]:
+        if f < 2 * 1800 or not PLANT_DECIDE.match(b):
+            continue
+        last = None
+        for cf, m in cur:
+            if cf > f:
+                break
+            last = m
+        if last is None:
+            continue
+        bank, stor, inc, pull = (float(last.group(i)) for i in (1, 2, 3, 4))
+        if stor > 0 and bank < 0.1 * stor and pull > inc:
+            n += 1
+    return float(n)
+
+
+_UNIT_METAL: dict[str, float] = {}
+CALIB_BUILD = re.compile(r"calib-build t=\d+ def=(\w+) .*?actual=(\d+)")
+
+
+def _unit_metal(name: str) -> float:
+    if not _UNIT_METAL:
+        import bar_env
+        for f in (bar_env.load().game_sdd / "units").rglob("*.lua"):
+            m = re.search(r"metalcost\s*=\s*([\d.]+)", f.read_text(encoding="utf-8", errors="replace"))
+            _UNIT_METAL[f.stem.lower()] = float(m[1]) if m else 0.0
+    return _UNIT_METAL.get(name, 0.0)
+
+
+_ONE_WAY_AIR: set[str] = set()
+
+
+def one_way_aircraft_share(s: Seat):
+    """A seat does not put a large part of its army metal into aircraft that destroy themselves to attack while those
+    aircraft return little: its own kill record credits them nothing, so no price holds them back. Share of the
+    seat's army metal built that went to such aircraft; None when it built no army."""
+    if not _ONE_WAY_AIR:
+        import bar_env
+        for f in (bar_env.load().game_sdd / "units").rglob("*.lua"):
+            t = f.read_text(encoding="utf-8", errors="replace").lower()
+            if re.search(r"canfly\s*=\s*true", t) and re.search(r"selfdestructcountdown\s*=\s*0\b", t) \
+                    and "buildoptions" not in t:
+                _ONE_WAY_AIR.add(f.stem.lower())
+        _ONE_WAY_AIR.add("")
+    if not s.stats:
+        return None
+    built = _built(s.stats[-1])
+    army = sum(v for n, v in built.items() if _unit_army(n))
+    if army <= 0:
+        return None
+    return sum(v for n, v in built.items() if n in _ONE_WAY_AIR) / army
+
+
+PRODRANK_CAND = re.compile(r" (\w+)=[\d.]+\((?:g[\d.]+,)?p([\d.]+),")
+
+
+def armed_units_priced_powerless(s: Seat):
+    """Every armed unit a factory can build is priced on the damage it does: none reads as having no combat power, or
+    it can never win an order however well it fights. Counts the armed unit types this seat's factories priced with
+    zero power on every pricing of the game; None when the seat logged no factory pricing."""
+    seen: dict[str, float] = {}
+    for _f, b in s.lines["prodrank fac="]:
+        for n, p in PRODRANK_CAND.findall(b):
+            seen[n] = max(seen.get(n, 0.0), float(p))
+    if not seen:
+        return None
+    return float(sum(1 for n, p in seen.items() if p == 0.0 and _unit_army(n)))
+
+
+_UNIT_ARMY: dict[str, bool] = {}
+
+
+def _unit_army(name: str) -> bool:
+    if not _UNIT_ARMY:
+        import bar_env
+        for f in (bar_env.load().game_sdd / "units").rglob("*.lua"):
+            t = f.read_text(encoding="utf-8", errors="replace").lower()
+            sp = re.search(r"\bspeed\s*=\s*([\d.]+)", t)
+            _UNIT_ARMY[f.stem.lower()] = bool(sp and float(sp[1]) > 0 and "weapondefs" in t and "buildoptions" not in t)
+    return _UNIT_ARMY.get(name, False)
+
+
+_TOP_TIER: set[str] = set()
+
+
+def _top_tier() -> set[str]:
+    """Armed mobile units only the deepest plants of a commander's own tree make. Plant depth is counted down the
+    build tree from each mobile builder nothing builds (a commander): a plant it builds is 1, a plant built by a unit
+    of a depth-k plant is k+1. Each tree has its own deepest level."""
+    if _TOP_TIER:
+        return _TOP_TIER
+    import bar_env
+    opts: dict[str, list[str]] = {}
+    mobile: dict[str, bool] = {}
+    for f in (bar_env.load().game_sdd / "units").rglob("*.lua"):
+        t = f.read_text(encoding="utf-8", errors="replace").lower()
+        b = re.search(r"buildoptions\s*=\s*\{([^}]*)\}", t)
+        opts[f.stem.lower()] = re.findall(r'"(\w+)"', b[1]) if b else []
+        sp = re.search(r"\bspeed\s*=\s*([\d.]+)", t)
+        mobile[f.stem.lower()] = bool(sp and float(sp[1]) > 0)
+    built = {o for v in opts.values() for o in v}
+    def plant(u):
+        return not mobile.get(u) and bool(opts.get(u))
+    made_at: dict[str, int] = {}
+    reach: dict[str, set[str]] = {}
+    for root in [u for u, v in opts.items() if v and mobile.get(u) and u not in built and any(plant(o) for o in v)]:
+        dist = {root: 0}
+        q = collections.deque([root])
+        while q:
+            u = q.popleft()
+            for o in opts.get(u, []):
+                if o not in opts:
+                    continue
+                w = 1 if (not mobile.get(o) and opts[o]) else 0
+                if dist[u] + w < dist.get(o, 1 << 30):
+                    dist[o] = dist[u] + w
+                    q.appendleft(o) if w == 0 else q.append(o)
+        reach[root] = set(dist)
+        for p, d in dist.items():
+            if plant(p):
+                for o in opts[p]:
+                    if _unit_army(o):
+                        made_at[o] = min(made_at.get(o, d), d)
+    for root, seen in reach.items():
+        mine = {u: d for u, d in made_at.items() if u in seen}
+        top = max(mine.values(), default=0)
+        if top >= 3:
+            _TOP_TIER.update(u for u, d in mine.items() if d == top)
+    return _TOP_TIER
+
+
+def heavy_army_idle_minutes(s: Seat):
+    """12-04: late in a game a group of the heaviest units stands in one spot doing nothing. For a seat holding 5,000+
+    metal of armed mobile units that only the deepest plants make: the longest stretch, in minutes, in which the
+    centroid of those units stays within 300 elmos of where the stretch began while none of them fires and no enemy
+    army unit is within 1,500 elmos of any of them, counted outside 1,500 elmos of the seat's start, and inside it too
+    while the game runs (a base group standing at home while the enemy lives is the same idleness). None when the seat
+    never held 5,000 metal of them."""
+    if not s.army_snaps:
+        return None
+    top = _top_tier()
+    foe_snaps = [o.army_snaps for o in s.foes]
+    best = 0
+    run_start = run_at = None
+    held = False
+    for f in sorted(s.army_snaps):
+        units = [(x, z, fired, s.cost.get(s.army_def.get(u, ""), 0.0) or _unit_metal(s.army_def.get(u, "")))
+                 for u, x, z, fired in s.army_snaps[f] if s.army_def.get(u, "") in top]
+        metal = sum(m for *_r, m in units)
+        if metal < 5000:
+            run_start = None
+            continue
+        held = True
+        cx = sum(x * m for x, _z, _f, m in units) / metal
+        cz = sum(z * m for _x, z, _f, m in units) / metal
+        foes = [(x, z) for snaps in foe_snaps for _u, x, z, _fd in snaps.get(f, [])]
+        contact = any(fired for _x, _z, fired, _m in units) or any(
+            (x - fx) ** 2 + (z - fz) ** 2 <= 1500 ** 2 for x, z, _f, _m in units for fx, fz in foes)
+        if contact or run_start is None or (cx - run_at[0]) ** 2 + (cz - run_at[1]) ** 2 > 300 ** 2:
+            run_start, run_at = (None, None) if contact else (f, (cx, cz))
+            continue
+        best = max(best, f - run_start)
+    return best / 1800.0 if held else None
+
+
+def one_type_army_share(s: Seat):
+    """12-02: the army is made of the units that answer what the other side fields, not of one unit whatever they
+    have. The largest single unit type's share of the metal this seat put into armed mobile units, at the end of
+    its game; None under 2,000 metal of army built."""
+    if not s.stats:
+        return None
+    by: dict[str, float] = {}
+    for key in ("allBuilt", "cheapBuilt"):
+        for part in str(s.stats[-1].get(key, "") or "").split(","):
+            name, _, metal = part.partition(":")
+            if metal.replace(".", "").isdigit() and _unit_army(name):
+                by[name] = by.get(name, 0.0) + float(metal)
+    total = sum(by.values())
+    return max(by.values()) / total if total >= 2000 else None
+
+
+def large_sites_open_s(s: Seat):
+    """12-02: a seat puts its metal into one large building at a time, not into several that each then take several
+    times as long. Metal cost of the buildings of 400+ metal under construction at once, in seconds of the seat's
+    income, mean over the samples from minute 5. Counts buildings that were finished, from start of work to finish."""
+    sites = []
+    for f, b in s.lines["calib-build "]:
+        m = CALIB_BUILD.match(b)
+        if m and _unit_metal(m[1]) >= 400:
+            sites.append((f - int(m[2]) * 30, f, _unit_metal(m[1])))
+    rows = [r for r in s.stats if r["frame"] >= 5 * 1800 and float(r.get("mInc", 0) or 0) > 0]
+    if len(rows) < 5:
+        return None
+    return statistics.mean(sum(c for a, e, c in sites if a <= r["frame"] <= e) / float(r["mInc"]) for r in rows)
+
+
+def unpaid_duplicate_sites(s: Seat):
+    """12-04: a seat with no metal starts several of the same costly building at once, and does it most while its
+    base is under attack. Times a new site of a 400+ metal building was opened while another of the same building
+    was still unfinished and the metal bank held less than one of them, per 10 minutes of game."""
+    bank = [(f, float(m[1])) for f, b in s.lines["metal cur="] if (m := re.match(r"metal cur=([\d.]+)", b))]
+    if len(bank) < 5 or not s.stats:
+        return None
+    n, i = 0, 0
+    for f, b in s.lines["request new "]:
+        m = re.match(r"request new (\w+) inFlight=(\d+)", b)
+        if not m or int(m[2]) < 2:
+            continue
+        cost = _unit_metal(m[1])
+        if cost < 400:
+            continue
+        while i + 1 < len(bank) and bank[i + 1][0] <= f:
+            i += 1
+        if bank[i][1] < cost:
+            n += 1
+    return n * 18000.0 / max(s.stats[-1]["frame"], 18000)
+
+
+LONG_GUNS = ("armbrtha", "corint", "leglrpc")
+
+
+def long_guns_after_first_neg(s: Seat):
+    """A seat that finished one long-range cannon with 8+ minutes left to play builds more of them. Cannons finished
+    after the first (negated); None when the seat built none or its first came in the last 8 minutes."""
+    first = None
+    for r in s.stats:
+        m = sum(v for n, v in _built(r).items() if n in LONG_GUNS)
+        if m > 0:
+            first = (r["frame"], m)
+            break
+    if not first or s.stats[-1]["frame"] - first[0] < 8 * 1800:
+        return None
+    end = sum(v for n, v in _built(s.stats[-1]).items() if n in LONG_GUNS)
+    return -(end / first[1] - 1.0)
+
+
+STANDOUT = re.compile(r"standout t=\d+ (\w+) ")
+
+
+_GROUND_RANGE: dict[str, float] = {}
+_FLIES: set[str] = set()
+
+
+def _ground_range(name: str) -> float:
+    """A unit's longest weapon that hurts ground units (the standard armour class), from runtime/armynet/defs.json."""
+    if not _GROUND_RANGE:
+        d = json.loads((REPO / "runtime" / "armynet" / "defs.json").read_text(encoding="utf-8"))
+        ia = int(d["armor"].get("standard", d["armor"].get("default", 0)))
+        for n, u in d["units"].items():
+            _GROUND_RANGE[n] = max((float(w.get("range", 0)) for w in u.get("weapons", [])
+                                    if not w.get("interceptor") and len(w.get("damages", [])) > ia
+                                    and float(w["damages"][ia]) > 1.0), default=0.0)
+            if u.get("fly"):
+                _FLIES.add(n)
+    return _GROUND_RANGE.get(name, 0.0)
+
+
+def lost_to_outranged(s: Seat):
+    """Design (m) (12-05): our units walk into the reach of things they outrange and die there, snipers and artillery
+    lost to units and turrets they could have shot from out of reach. Metal of our finished mobile ground units (not
+    the commander) killed by an enemy ground unit or turret whose longest ground weapon is shorter than theirs, per 10
+    minutes played."""
+    if not s.stats:
+        return None
+    mins = s.stats[-1]["frame"] / 1800.0
+    if mins < 5:
+        return None
+    _ground_range("")
+    lost = 0.0
+    for _f, unit, killer, cost in s.mob_killed:
+        if unit.endswith("com") or unit in _FLIES or killer in _FLIES:
+            continue
+        own = _ground_range(unit)
+        if own > 0 and 0 < _ground_range(killer) < own:
+            lost += cost
+    return lost * 10.0 / mins
+
+
+_AIR: dict[str, tuple[bool, float, float, float]] = {}   # unit -> (flies, ground range, anti-air range, metal)
+
+
+def _air(name: str) -> tuple[bool, float, float, float]:
+    """From runtime/armynet/defs.json: whether it flies, its longest weapon that hurts ground units, its longest
+    weapon that can only shoot aircraft, and its metal."""
+    if not _AIR:
+        d = json.loads((REPO / "runtime" / "armynet" / "defs.json").read_text(encoding="utf-8"))
+        ia = int(d["armor"].get("standard", 0))
+        for n, u in d["units"].items():
+            ws = [w for w in u.get("weapons", []) if not w.get("interceptor")]
+            gr = max((float(w["range"]) for w in ws if "vtol" not in w.get("only", [])
+                      and len(w.get("damages", [])) > ia and float(w["damages"][ia]) > 1.0), default=0.0)
+            aa = max((float(w["range"]) for w in ws if "vtol" in w.get("only", [])), default=0.0)
+            _AIR[n] = (bool(u.get("fly")), gr, aa, float(u.get("metal", 0)))
+    return _AIR.get(name, (False, 0.0, 0.0, 0.0))
+
+
+def _striker(n: str) -> bool:
+    f, gr, _aa, _m = _air(n)
+    return f and gr > 0
+
+
+def _fighter(n: str) -> bool:
+    f, gr, aa, _m = _air(n)
+    return f and aa > 0 and gr == 0
+
+
+def _snap_at(snaps: dict, frame: int):
+    """The army snapshot at or just before a frame (snapshots every 10 s)."""
+    ks = sorted(snaps)
+    i = bisect.bisect_right(ks, frame) - 1
+    return snaps[ks[i]] if i >= 0 else []
+
+
+def _within(x, z, pts, r):
+    return any((px - x) ** 2 + (pz - z) ** 2 <= r * r for px, pz in pts)
+
+
+def air_trade_share(s: Seat):
+    """His 12-09 watch game (air flown by the zone model): the planes died to fighters and anti-air having killed
+    little. Metal of our finished aircraft that died (an aircraft's killer is rarely named), as a share of that plus
+    the enemy metal our aircraft killed (0 = all gain, 1 = all loss). None when our air neither lost nor killed."""
+    lost = sum(_air(u)[3] for _f, u in s.done_deaths if _air(u)[0])
+    killed = sum(_air(u)[3] for _f, u, k in s.kills if _air(k)[0])
+    return lost / (lost + killed) if lost + killed > 0 else None
+
+
+def air_kills_cheap(s: Seat):
+    """His 12-09 watch game: the planes went after cheap small units. Share of our aircraft's kills whose victim was
+    worth less metal than the plane that killed it (kills, not attacks: an attack that killed nothing is not seen)."""
+    ks = [(u, k) for _f, u, k in s.kills if _striker(k)]
+    return sum(1 for u, k in ks if _air(u)[3] < _air(k)[3]) / len(ks) if len(ks) >= 3 else None
+
+
+def air_wing_at_contact_neg(s: Seat):
+    """His 12-09 watch game: planes went in a few at a time, with no massing before a strike. For each of our strike
+    aircraft, the first army snapshot in which it fired; the wing is our strike aircraft that fired in that snapshot
+    within that plane's own weapon range of it. Median wing size over the seat's first contacts (negated)."""
+    seen: set[int] = set()
+    sizes = []
+    for f in sorted(s.army_snaps):
+        firing = [(u, x, z) for u, x, z, fired in s.army_snaps[f] if fired and _striker(s.army_def.get(u, ""))]
+        for u, x, z in firing:
+            if u in seen:
+                continue
+            seen.add(u)
+            r = _air(s.army_def[u])[1]
+            sizes.append(sum(1 for _u, x2, z2 in firing if (x2 - x) ** 2 + (z2 - z) ** 2 <= r * r))
+    return -statistics.median(sizes) if len(sizes) >= 3 else None
+
+
+def air_lost_to_fighters_alone(s: Seat):
+    """His 12-09 watch game: the planes died to fighters. Share of our aircraft metal lost while an enemy fighter stood
+    within the distance it flies in 10 s (one snapshot) and no fighter of ours stood within that distance. Aircraft
+    deaths rarely name the killer, so the fighter is read from the snapshot before the death."""
+    tot = bad = 0.0
+    for f, x, z, cost, uid in s.mob_deaths:
+        if not _air(s.army_def.get(uid, ""))[0]:
+            continue
+        tot += cost
+        foe = [(x2, z2, 10.0 * _air_speed(o.army_def[u2])) for o in s.foes for u2, x2, z2, _fi in
+               _snap_at(o.army_snaps, f) if _fighter(o.army_def.get(u2, ""))]
+        near = [fs for x2, z2, fs in foe if (x2 - x) ** 2 + (z2 - z) ** 2 <= fs * fs]
+        if not near:
+            continue
+        r = max(near)
+        own = [(x2, z2) for u2, x2, z2, _fi in _snap_at(s.army_snaps, f) if _fighter(s.army_def.get(u2, ""))]
+        if not _within(x, z, own, r):
+            bad += cost
+    return bad / tot if tot > 0 else None
+
+
+_SPEED: dict[str, float] = {}
+
+
+def _air_speed(n: str) -> float:
+    if not _SPEED:
+        d = json.loads((REPO / "runtime" / "armynet" / "defs.json").read_text(encoding="utf-8"))
+        _SPEED.update({k: float(u.get("speed", 0)) for k, u in d["units"].items()})
+    return _SPEED.get(n, 0.0)
+
+
+def air_into_known_aa(s: Seat):
+    """His 12-09 watch game: the planes flew into known enemy anti-air with no weighing of their own loss, in wings too
+    small to finish anything. Share of our strike-aircraft metal lost inside the reach of an enemy anti-air turret
+    that already stood at the building snapshot before the death, while the strike aircraft of ours within the dead
+    plane's weapon range were worth less metal than the anti-air covering that point (a wing that cannot outlast the
+    cover it flew into)."""
+    tot = bad = 0.0
+    for f, x, z, cost, uid in s.mob_deaths:
+        name = s.army_def.get(uid, "")
+        if not _striker(name):
+            continue
+        tot += cost
+        cover = [(bx, bz, _air(d)[3]) for o in s.foes for d, bx, bz in _snap_at(o.bld_snaps, f)
+                 if _air(d)[2] > 0 and (bx - x) ** 2 + (bz - z) ** 2 <= _air(d)[2] ** 2]
+        if not cover:
+            continue
+        r = _air(name)[1]
+        wing = sum(_air(s.army_def.get(u, ""))[3] for u, x2, z2, _fi in _snap_at(s.army_snaps, f)
+                   if _striker(s.army_def.get(u, "")) and (x2 - x) ** 2 + (z2 - z) ** 2 <= r * r)
+        if wing < sum(c for _x, _z, c in cover):
+            bad += cost
+    return bad / tot if tot > 0 else None
+
+
+def standout_share_neg(s: Seat):
+    """In a game whose unit stats were changed, the units far better per metal than the field are what the army is made
+    of. Share of built metal that went to the units the seat named as standouts (negated); None with none named."""
+    names = {m.group(1) for _f, b in s.lines["standout t="] for m in [STANDOUT.match(b)] if m}
+    if not names or not s.stats:
+        return None
+    built = _built(s.stats[-1])
+    army = s.stats[-1].get("mArmy", 0)
+    return -sum(v for n, v in built.items() if n in names) / army if army > 0 else None
 
 
 # (name, measure, aggregate, noise margin, his stated aim or None). A regression past the margin FAILS the batch; the
@@ -926,10 +1903,26 @@ CHECKS = [
     ("army idle on dead enemy ground", army_on_dead_ground, "mean", 0.02, 0.0),  # stands where their base was
     ("army lost outgunned", army_lost_outgunned, "mean", 0.05, None),  # share of army metal lost in fights it was outgunned in
     ("army joins fights late", army_in_pieces, "mean", 0.05, None),  # share of a fight's army that came after it began
+    ("orders into 2x their strength, metal", orders_into_double, "mean", 0.03, None),
+    ("orders into 2x their strength, orders", orders_into_double_count, "mean", 0.03, None),
+    ("those groups lost per killed, 120 s", double_lost_per_killed, "median", 0.25, None),
+    ("front base metal lost outnumbered /10min", front_lost_outnumbered, "mean", 200.0, None),
+    ("front incursion to first order, s", front_answer_s, "median", 10.0, None),
+    ("defence lost, unreplaced in 3 min", defence_unreplaced, "mean", 0.10, None),
+    ("defence elections dropped /10min", defence_dropped_per_10, "mean", 2.0, None),
+    ("army entering fights below 1:1", army_enters_outnumbered, "mean", 0.05, None),
+    ("army lost in fights entered below 1:1", army_lost_entered_outnumbered, "mean", 0.05, None),
+    ("army near its largest body (neg)", army_spread_neg, "mean", 0.03, None),
+    ("adv air plant wanted, unbuilt min", adv_air_plant_wanted_unbuilt, "mean", 1.0, 0.0),  # basic bombers past minute 25 with the adv plant wanted
+    ("one-way aircraft share of army metal", one_way_aircraft_share, "mean", 0.02, 0.0),
+    ("armed units priced with no power", armed_units_priced_powerless, "mean", 0.25, 0.0),
     ("buildings killed with the commander away", com_away_from_breach, "mean", 0.1, None),  # he hides while the base dies
     ("buildings killed unanswered", breach_unanswered, "mean", 0.1, 0.0),  # they break in and our army does not come
+    ("costly building metal lost with the army away", costly_buildings_lost_army_away, "mean", 0.1, 0.0),
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
+    ("army when the advanced lab starts (neg)", army_at_t2_start_neg, "median", 300.0, None),
+    ("advanced lab start minute, non-economy seats (neg)", t2_start_minute_neg, "median", 0.75, None),
     ("own extractors reclaimed", own_extractors_reclaimed, "mean", 0.5, 0.0),  # a working extractor is not a generator to retire
     ("defence under half its target while buildings die", defence_short_minutes, "mean", 0.10, 0.0),
     ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
@@ -939,11 +1932,47 @@ CHECKS = [
     ("gunships sent to lose", gunships_sent_to_lose, "mean", 0.10, 0.0),  # "just sitting around doing nothing"
     ("stacked radar/jammers", stacked_senses, "mean", 0.5, 0.0),     # "completely adjacent ... pretty much pointless"
     ("army stuck /10min/1k army", army_stuck_per_10, "median", 1.0, 0.0),  # "continuously retries to move to a place it can't go"
+    ("waves collapsed on arrival", waves_collapse, "mean", 0.10, 0.0),
+    ("armed unit-s idle over 10 s", armed_idle_share, "mean", 0.05, 0.0),
+    ("army metal-s idle, no enemy in reach", armed_idle_safe_share, "mean", 0.05, 0.0),
+    ("idle groups sent alone, metal lost in 120 s", idle_sent_alone_lost, "mean", 0.10, 0.0),
+    ("enemy extractors+builders killed by min 8 (neg)", early_kills_8_neg, "mean", 0.5, None),
+    ("enemy extractors+builders killed by min 12 (neg)", early_kills_12_neg, "mean", 1.0, None),
+    ("unit-min in enemy-held zones by min 10 (neg)", enemy_zone_min_10_neg, "mean", 2.0, None),
+    ("own extractors lost uncovered by min 12", own_mex_lost_bare_12, "mean", 0.5, 0.0),
+    ("gun battery minutes on a target losing nothing", lrpc_futile_min, "mean", 3.0, 0.0),
+    ("aircraft handed to a ground attack", air_to_ground, "mean", 0.0, 0.0),
+    ("commander withdraws from 4,000+ away", com_flees_far, "mean", 0.0, 0.0),
+    ("nuke volleys that killed nothing", nuke_kills_nothing, "mean", 0.25, None),
+    ("heavy bombers zeroed before a run", heavy_bomber_zeroed, "mean", 0.0, 0.0),
+    ("bomber strikes at a mobile unit they cannot kill in a pass", bomb_mobile_no_kill, "mean", 0.0, 0.0),
+    ("air metal lost, share of air trade", air_trade_share, "mean", 0.05, None),
+    ("air kills worth less than the plane", air_kills_cheap, "mean", 0.05, None),
+    ("strike wing size at first contact (neg)", air_wing_at_contact_neg, "median", 1.0, None),
+    ("aircraft metal lost to fighters, none of ours near", air_lost_to_fighters_alone, "mean", 0.05, 0.0),
+    ("strike metal lost in known anti-air, wing outweighed", air_into_known_aa, "mean", 0.05, 0.0),
     ("ground given up share", ground_given_up, "mean", 0.05, 0.0),   # "falling back ... tight into your base ... slow death"
     ("anomalous seats", anomalous_seat, "mean", 0.10, 0.0),          # "acts dramatically different"
     ("log peak cons per income", cons_peak, "mean", 0.10, None),   # mean: a median falls between map clusters
     ("army share (neg)", army_share, "median", 0.03, None),
+    ("share of the game stalled on energy", energy_stalled_share, "mean", 0.05, None),
+    ("share of the game stalled on metal", metal_stalled_share, "mean", 0.05, None),
     ("-log income at 20", income_at_20, "median", 0.15, None),  # his eco target, minute 20
+    ("water-only weapons share against a fleet (neg)", no_water_weapons_vs_ships, "mean", 0.03, None),
+    ("aircraft stop late", air_stops_late, "mean", 0.15, 0.0),
+    ("air idle late, longest min", air_idle_late_minutes, "mean", 2.0, None),
+    ("heaviest units standing idle, longest min", heavy_army_idle_minutes, "mean", 2.0, 0.0),
+    ("own advanced lab before min 8, team game", own_adv_lab_early, "mean", 0.15, None),
+    ("air plant before min 8, no enemy air seen", air_plant_early, "mean", 0.15, 0.0),
+    ("factories ordered with no metal for them, per seat", plant_while_broke, "mean", 0.25, 0.0),
+    ("long-range cannons after the first (neg)", long_guns_after_first_neg, "mean", 0.5, None),
+    ("large sites open, seconds of income", large_sites_open_s, "mean", 10.0, None),
+    ("same costly building started again unpaid /10min", unpaid_duplicate_sites, "mean", 0.25, 0.0),
+    ("extractor share, team game, min 8-20 (neg)", extractor_share_neg, "mean", 0.03, None),
+    ("their basic towers killed /10min (neg)", basic_towers_killed_neg, "mean", 0.5, None),
+    ("largest unit type, share of army metal", one_type_army_share, "mean", 0.05, None),
+    ("standout share of army (neg)", standout_share_neg, "mean", 0.10, None),
+    ("metal lost to shorter-ranged killers /10min", lost_to_outranged, "median", 250.0, 0.0),
 ]
 
 
@@ -971,6 +2000,17 @@ def games_code_key(dirs, us: str):
                 text = (REPO / p["patch"]).read_text(encoding="utf-8", errors="replace") if p.get("patch") else ""
                 keys.add(ai_code_key(p["head"], text))
     return keys
+
+
+def games_tree(dirs, us: str):
+    """The script trees our seats played, from the provenance a deploy writes (deploy_ai.py: tree)."""
+    out = set()
+    for d in dirs:
+        prov = (json.loads((Path(d) / "result.json").read_text()).get("provenance") or {})
+        for spec, p in prov.items():
+            if us in spec:
+                out.add(p.get("tree"))
+    return out
 
 
 def current_code_key() -> str:
@@ -1047,6 +2087,9 @@ def main(argv):
     ap.add_argument("--md", action="store_true", help="print a markdown table (for results pages)")
     ap.add_argument("--record", action="store_true",
                     help="on PASS with >= %d games of one AI code, record it; a release deploy requires that record" % MIN_GAMES)
+    ap.add_argument("--tree", default=None,
+                    help="with --record: the games played ai/<tree> (a lane deployed with --from <tree>); every game's "
+                         "provenance must carry that tree's hash, and the record is stored under it")
     a = ap.parse_args(argv)
     paths = []
     for p in a.matches:
@@ -1115,7 +2158,16 @@ def main(argv):
             print("  %-22s ours %8s  release %8s  aim %5s  %s" % (name, fmt(o, name), fmt(t, name), fmt(aim, name), v))
         print("contract: %s; %d short of his aim" % ("FAIL (%d)" % fails if fails else "PASS", short))
     if a.record:
-        keys = games_code_key(sorted({str(p) for p in paths if (p / "result.json").exists()}), a.us)
+        dirs = sorted({str(p) for p in paths if (p / "result.json").exists()})
+        want = None
+        if a.tree:
+            # a release's gate batch: the lane was materialised from ai/<tree>, and the record is that tree's
+            want = tree_hash(REPO / "ai" / a.tree)
+            played = games_tree(dirs, a.us)
+            keys = {"%s-tree-%s" % (a.tree, want)} if played == {want} else {"%s (games: %s)" % (
+                a.tree, sorted(str(x) for x in played))}
+        else:
+            keys = games_code_key(dirs, a.us)
         import anomaly
         bar = anomaly.latest_release()
         them = sorted({s.ai for s in theirs})
@@ -1126,16 +2178,20 @@ def main(argv):
                   % (bar, them))
         elif games < MIN_GAMES:
             print("contract: not recorded -- %d games, a release needs %d" % (games, MIN_GAMES))
+        elif want is not None and keys != {"%s-tree-%s" % (a.tree, want)}:
+            print("contract: not recorded -- the games' provenance does not carry ai/%s's tree %s: %s"
+                  % (a.tree, want, sorted(keys)))
         elif len(keys) != 1:
             print("contract: not recorded -- the games ran %d different AI codes %s" % (len(keys), sorted(keys)))
-        elif current_code_key() not in keys:
+        elif want is None and current_code_key() not in keys:
             print("contract: not recorded -- the AI code changed since these games (%s now, games ran %s)"
                   % (current_code_key(), sorted(keys)))
         else:
             key = keys.pop()
             RECORDS.mkdir(parents=True, exist_ok=True)
             (RECORDS / ("%s.json" % key)).write_text(json.dumps({
-                "key": key, "tree": tree_hash(REPO / "ai" / "Unstable"), "games": games, "us": a.us, "them": them,
+                "key": key, "tree": want or tree_hash(REPO / "ai" / "Unstable"), "games": games, "us": a.us,
+                "them": them,
                 "matches": sorted({s.match for s in seats}),
                 "rows": [[n, o, t, aim, v] for n, o, t, aim, v in rows]}, indent=1))
             print("contract: recorded PASS for AI code %s" % key)

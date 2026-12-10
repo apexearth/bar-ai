@@ -6,12 +6,18 @@ it was given in the next second (kind, cell on the grid, offset inside the cell)
 """
 import glob
 import os
+import sys
 import math
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 
-from tasks import QUIET, forces_at
+sys.path.append(str(Path(__file__).resolve().parent.parent))   # tools/: replay_dataset's outcome measures
+import balance
+import front
+from movement import group_class_of, moves_as_kbot
+from tasks import BLOCK, QUIET, blocks_at, forces_at, groups_at
 from unitstats import STAT_F, UnitStats
 
 G = 64
@@ -23,7 +29,39 @@ N_KIND = 6
 # BARAI_DEFCOV=1 (contact5m, the Fable session 11-28): plane 31, where a known enemy defence reaches, and enemy token
 # extra 18, the building stands inside another known defence's range. Off: the inputs are exactly as before
 DEFCOV = int(os.environ.get("BARAI_DEFCOV", "") == "1")
-CHANNELS = 31 + DEFCOV
+# BARAI_ECO=1 (the Fable session 11-29, his ask: the model reads the economy): ECO_S scalars (income, pull, stored,
+# storage, energy, army spend, the remaining cost of our large builds in flight by kind, all over our metal income) and
+# two map layers (a large build's remaining cost over income where it stands, and its share built). Replays give the
+# resources from their eco.txt.gz (R lines, replay_orders.py eco mode), serve from the bridge's B line; builds and army
+# spend come from our own unit samples on both. Off: the inputs are exactly as before
+ECO = int(os.environ.get("BARAI_ECO", "") == "1")
+# BARAI_E5=<table.json> (E5, the Fable session 11-29, todo/armynet-objectives.md): every example's w_rating becomes a
+# side-level advantage weight from how the next 180 s went against our income (Game.e5_r, e5_table.py). Unset: 1
+E5_PATH = os.environ.get("BARAI_E5", "")
+E5_TABLE = None
+E5_H = 5400
+# BARAI_E2=1 (E2, the Fable session 11-29): label heads on the pooled state for what E0 found the economy explains --
+# the side's orders per unit over the next 60 s, its army spend share over 60 s, what it starts next (120 s). Labels
+# only, never inputs; off, the examples and the model are exactly as before
+E2 = int(os.environ.get("BARAI_E2", "") == "1")
+E2_NEXT = ("lab", "energy", "defence", "metal", "other")
+ECO_S = 13
+ECO_TOP = 6
+ECO_GANTRY_X = 8.0
+BASE_CHANNELS = 31 + DEFCOV
+# BARAI_BAL (Workhorse balance.py, 12-03): three planes after the eco ones, the army balance around each cell (enemy known,
+# own now, own arriving within 10 s; log1p metal within 1,000)
+BAL = int(os.environ.get("BARAI_BAL", "") == "1")
+BAL_C = BASE_CHANNELS + 2 * ECO
+# BARAI_COMMIT (design (k), 12-05): one plane, our team's finished armed mobile metal at its order target (log1p): what
+# of ours is already headed to each cell. Own team only: the bridge reports no order target for allies' units
+COMMIT = int(os.environ.get("BARAI_COMMIT", "") == "1")
+COMMIT_C = BAL_C + 3 * BAL
+# BARAI_LOSSMEM (design (l)): two planes, our side's metal lost where it died over the last 60 s and 300 s (log1p)
+LOSSMEM = int(os.environ.get("BARAI_LOSSMEM", "") == "1")
+LOSS_C = COMMIT_C + COMMIT
+LOSS_S = (60, 300)
+CHANNELS = LOSS_C + 2 * LOSSMEM
 REACH_S = 60.0  # risk / advantage fields: metal arriving within about a minute counts most (channels 29, 30)
 REACH_ROWS = 1500  # _reach_rows cache, 32 KB a row
 TOKEN_BASE = 48
@@ -49,8 +87,145 @@ def unit_stats():
 MAX_TOKENS = 160
 MEMORY_S = 300
 STEP = 10  # frames per decision (replay_dataset.STEP; his 11-19: under 500 ms)
+_SETUP_STATIC = ("height", "d_cls", "d_metal", "d_hp", "d_speed", "d_range", "d_g", "d_a", "d_sight", "d_radar", "d_eco",
+                 "d_move", "d_income", "d_stat")
+_SETUP_CACHE = {}
 SHOT_DIR = 500.0
-SCALARS = 10
+BASE_SCALARS = 10
+ECO_END = BASE_SCALARS + ECO_S * ECO
+# BARAI_HIST=1 (the Fable session 11-30, his direction: the model knows how the game has been going, over seconds and
+# minutes; todo/armynet-objectives.md 'History inputs'): history.py's N_INPUTS scalars and a 'known' flag after the
+# economy's. Replays read them from the history cache (history_cache.py), serve from history.Live (the bridge's K
+# line). Off: the inputs are exactly as before
+HIST = int(os.environ.get("BARAI_HIST", "") == "1")
+if HIST:
+    import history as _history
+    HIST_S = _history.N_INPUTS + 1
+else:
+    HIST_S = 0
+SCALARS = ECO_END + HIST_S
+# BARAI_HIST_TOK=1 with BARAI_HIST (HT, the Fable session 12-01; the probe found history predicts attacks, contact and
+# losses well beyond the snapshot, and H's one projection beside the scalars left it unused): the same history block,
+# standardised, enters as tokens each unit attends to (model.py) -- one per window of the ladder, one per episode kind,
+# one for the game so far, each with the 'known' flag. The attack-commitment head gains two labels from the same cache,
+# the share of our army in contact and our metal lost over the next 120 s. Off: exactly as before
+HIST_TOK = int(HIST and os.environ.get("BARAI_HIST_TOK", "") == "1")
+N_ATT = 4 if HIST_TOK else 2
+# BARAI_GROUPS (runtime/armynet/group-model-design.md): the forces are tasks.groups_at's groups, split by movement
+# class and merged to its cap, instead of tasks.forces_at's. Off: exactly as before
+GROUPS = os.environ.get("BARAI_GROUPS", "") == "1"
+# BARAI_BLOCKS: the unit layers attend inside tasks.blocks_at blocks, linked by one layer over the blocks (model.py)
+BLOCKS = os.environ.get("BARAI_BLOCKS", "") == "1"
+# BARAI_BLOCK_MIN (training, Fable 12-04): each example's block limit drawn from [min, 160], so the weights learn the
+# blocked regime on states whose whole-army answer is known; unset, the limit is 160 (play)
+BLOCK_MIN = int(os.environ.get("BARAI_BLOCK_MIN", "0") or 0)
+# BARAI_OUTCOME (design (g)2): per force, the outcome of the action it took over OUT_S seconds, for the outcome head
+OUTCOME = os.environ.get("BARAI_OUTCOME", "") == "1"
+# BARAI_GLAYER (design (i)): one layer over the side's forces and the enemy tokens before the force heads, with army
+# strength along the front (front.py) as its input; starts as an exact copy of its init
+GLAYER = os.environ.get("BARAI_GLAYER", "") == "1"
+# BARAI_ATTN (design (j)): a player's "no click" on a force is weighted by the share of the seat's attention it could
+# have had, min(1, ATTN_N0 / forces); clicks and AI seats keep weight 1. A loss weight only: no input or layer changes.
+# ATTN_N0: the force count up to which the players' click rate per force does not fall (Workhorse 12-05, human seats
+# at a fixed minute: 1-3 forces .124, 4-8 .046, 9-16 .022, 17+ .008)
+ATTN = os.environ.get("BARAI_ATTN", "") == "1"
+ATTN_N0 = float(os.environ.get("BARAI_ATTN_N0", "2") or 2)
+# BARAI_ATTN_TABLE (design (j), the direct form when no N0 is flat): a json {"force_edges": [1, 4, 9, 17],
+# "minute_edges": [0, 4, 8, 14, 20], "near_r": 1500, "w": [[[near, far] per minute band] per force bucket]}: the no-click
+# weight per bucket, fitted so the weighted rate equals the 1-3 force rate of its minute band. A force is near when an
+# enemy army token (mobile, armed, not a building; seen or remembered) stands within near_r of its centre
+ATTN_TABLE = None
+if os.environ.get("BARAI_ATTN_TABLE"):
+    import json as _json
+    with open(os.environ["BARAI_ATTN_TABLE"], encoding="utf-8") as _f:
+        ATTN_TABLE = _json.load(_f)
+
+
+def attn_weights(force, f_click, ai, minute=None, near=None):
+    """(nf,) the act-label weight per force (design (j)): 1 for a click or on an AI seat; else min(1, ATTN_N0 / n)
+    with n the seat's forces in this reading (the ones with members), or ATTN_TABLE's weight for the force's bucket
+    (minute: of the reading; near: (nf,) bool per force)."""
+    f_click = np.asarray(f_click)
+    w = np.ones(len(f_click), np.float32)
+    if ai:
+        return w
+    force = np.asarray(force)
+    n = len(np.unique(force[force >= 0]))
+    quiet = f_click <= 0
+    if ATTN_TABLE is None:
+        w[quiet] = min(1.0, ATTN_N0 / max(n, 1))
+        return w
+    fb = max(int(np.searchsorted(ATTN_TABLE["force_edges"], n, "right")) - 1, 0)
+    mb = min(max(int(np.searchsorted(ATTN_TABLE["minute_edges"], minute, "right")) - 1, 0),
+             len(ATTN_TABLE["minute_edges"]) - 1)
+    cell = ATTN_TABLE["w"][fb][min(mb, len(ATTN_TABLE["w"][fb]) - 1)]
+    w[quiet] = np.where(np.asarray(near)[quiet], cell[0], cell[1])
+    return w
+
+
+def force_near(force, nf, ux, uz, etok, mapx, mapz, r):
+    """(nf,) bool: an enemy army token within r of the force's centre."""
+    out = np.zeros(nf, bool)
+    if etok is None or not len(etok):
+        return out
+    a = (etok[:, STAT_F + 3] > 0) & (etok[:, STAT_F + 13] > 0) & (etok[:, STAT_F + 15] <= 0)
+    if not a.any():
+        return out
+    ex, ez = etok[a, STAT_F + 8] * mapx, etok[a, STAT_F + 9] * mapz
+    force = np.asarray(force)
+    for k in range(nf):
+        m = force == k
+        if m.any():
+            out[k] = (np.hypot(ex - ux[m].mean(), ez - uz[m].mean()) <= r).any()
+    return out
+
+
+# the switches that shape a model's inputs or layers (review 12-04, item 13): saved beside every checkpoint
+SWITCH_ENV = ("BARAI_ABSENT", "BARAI_BAL", "BARAI_BLOCKS", "BARAI_DEFCOV", "BARAI_E2", "BARAI_ECO", "BARAI_GLAYER",
+              "BARAI_GROUPS", "BARAI_HIST", "BARAI_HIST_TOK", "BARAI_OUTCOME", "BARAI_OUTCOME_DETACH", "BARAI_COMMIT",
+              "BARAI_LOSSMEM")
+
+
+def switches():
+    return {k: os.environ.get(k, "") for k in SWITCH_ENV}
+
+
+REFUSED = {}   # games refused under BARAI_OUTCOME in this process: path -> why
+NOT_OWN = {}   # all-AI games read outside an own-games folder in this process
+EMPTY_OWN = {}    # own games that did not play (Game.empty_own): path -> (minutes, orders per seat-minute)
+OWN_MIN_RATE, OWN_MIN_MIN = 20.0, 2.0
+OUT_METAL = 1000.0   # the outcome loss weight: a force's metal over this, at most 1 (review 12-04, item 11)
+# BARAI_OUTCOME_DETACH: the outcome head reads the trunk detached (the comparison arm; Fable 12-04: through the trunk)
+OUTCOME_DETACH = os.environ.get("BARAI_OUTCOME_DETACH", "") == "1"
+OUT_S = 60
+_block_rng = np.random.default_rng()
+
+
+def block_limit():
+    return int(_block_rng.integers(BLOCK_MIN, BLOCK + 1)) if 0 < BLOCK_MIN < BLOCK else BLOCK
+
+
+HIST_GROUPS = []   # HT: per token, its columns in the history block (the 'known' flag last in each)
+if HIST_TOK:
+    import re as _re
+    _names = _history.input_names()
+    for _w in _history.WINDOWS:
+        HIST_GROUPS.append([i for i, n in enumerate(_names) if _re.fullmatch(r"[a-z_]+@%ds(:chg)?" % _w, n)])
+    for _kind in ("attack", "retreat"):
+        HIST_GROUPS.append([i for i, n in enumerate(_names) if n.startswith(_kind + "@") or n.startswith(_kind + ".")])
+    HIST_GROUPS.append([i for i, n in enumerate(_names) if n.startswith("sofar.")])
+    assert sum(len(g_) for g_ in HIST_GROUPS) == len(_names), "HT: the token groups must cover the history block"
+    HIST_GROUPS = [g_ + [len(_names)] for g_ in HIST_GROUPS]
+ECO_KINDS = None  # def name -> (factory, makes energy), from runtime/armynet/def_kinds.json (eco_replay.py kinds)
+
+
+def eco_kinds():
+    global ECO_KINDS
+    if ECO_KINDS is None:
+        import json
+        p = Path(__file__).resolve().parents[2] / "runtime" / "armynet" / "def_kinds.json"
+        ECO_KINDS = {k: tuple(v) for k, v in json.load(open(p)).items()} if p.exists() else {}
+    return ECO_KINDS
 # (horizon index, measure): own 5/15/60 s, area 3/10 min, side 10 min; map control near the target 3/10 min and the
 # side's share 10 min (his 11-18: "one 'pro' can be measured in increasing the map control we have")
 # and economy buildings destroyed, theirs minus ours, near the target 3/10 min and the side's 10 min (his 11-19:
@@ -116,6 +291,15 @@ class Game:
         self.stays = z["stays"] if "stays" in z.files else None
         self.dec_odds = z["dec_odds"] if "dec_odds" in z.files else None
         self.dec_hit = z["dec_hit"] if "dec_hit" in z.files else None
+        # the group model's outcome label inputs (replay_dataset.py since 12-04); None in older datasets
+        self.trade_hits = z["trade_hits"] if "trade_hits" in z.files else None
+        self.kills = z["kills"] if "kills" in z.files else None
+        if self.kills is not None and self.kills.shape[1] == 5:   # the first 12-04 builds kept only enemy-caused deaths
+            self.kills = np.concatenate([self.kills, np.ones((len(self.kills), 1))], 1)
+        self.over_frame = int(z["over_frame"]) if "over_frame" in z.files else -1
+        self.end_reason = str(z["end_reason"]) if "end_reason" in z.files else None
+        self.ai_decisions = z["ai_decisions"] if "ai_decisions" in z.files else None
+        self.ai_task_starts = z["ai_task_starts"] if "ai_task_starts" in z.files else None
         self._setup(z["units"], z["defs"], z["map"], z["allies"], z["teams"], z["spots"], z["heights"],
                     names=z["def_names"] if "def_names" in z.files else None)
         self._index_tasks(self.decisions, z["task_starts"] if "task_starts" in z.files else np.zeros((0, 5)))
@@ -123,17 +307,38 @@ class Game:
         self.rating_parts = RATING_PARTS
         self._index_decisions()
         self._index_sides(z["sides"] if "sides" in z.files else None)
+        self.eco_b = None
+        self._eco_load()
         self.neg_share = neg_share
+        # under BARAI_OUTCOME a game the frozen builder did not make keeps its imitation and kd rows but gives no
+        # outcome label (Fable's option (b), 12-04): no label is ever measured from raw hits
+        self.no_outcome = None
+        if OUTCOME:
+            if self.trade_hits is None or self.kills is None or self.kills.shape[1] < 8:
+                self.no_outcome = "not built by the frozen builder"
+            elif self.end_reason is not None:
+                # the builder's end (replay_dataset.end_reason, Fable 12-05): a cap end is labelled up to the
+                # recording's end like a game over; a recording that stopped before its game did is not
+                if self.end_reason not in ("gameover", "cap"):
+                    self.no_outcome = "recording ended before its game (%s)" % self.end_reason
+            elif self.over_frame < 0:
+                self.no_outcome = "no game-over frame"
         self.examples = self._pick_examples(neg_share, rng or np.random.default_rng(0))
 
     @classmethod
     def live(cls, units, defs, mapxz, allies, teams, spots, heights, orders=None, task_starts=None, hits=None,
-             names=None, absent=None):
+             names=None, absent=None, losses=None):
         """A game being played: no labels, just the view (tools/armynet/serve.py); `orders` are the model's own past
         orders in the decisions layout (task id in column 10) and `task_starts` their tasks, for the task inputs;
         `absent` the folded store's absence marks (absent_of)."""
         g = cls.__new__(cls)
         g.path, g.desync, g.is_live = None, -1, True
+        g.no_outcome = "live"   # outcome labels need the game's future
+        g.kills = None
+        if losses is not None:   # (l): serve's own losses, (frame, ally, x, z, metal)
+            lr_ = np.asarray(losses, np.float64).reshape(-1, 5)
+            lr_ = np.concatenate([lr_, np.tile([-1.0, 1.0, 1.0, -1.0], (len(lr_), 1))], 1)   # serve filtered
+            g._lossr = lr_[np.argsort(lr_[:, 0], kind="stable")]
         g._absent_prior = {key: np.array([v], np.int64) for key, v in (absent or {}).items()}
         g.decisions = np.zeros((0, 11))
         g.dec_by = {}
@@ -142,7 +347,51 @@ class Game:
         g._index_tasks(orders if orders is not None else np.zeros((0, 11)),
                        task_starts if task_starts is not None else np.zeros((0, 5)))
         g.examples = []
+        g.eco_r, g.eco_army = {}, {}
+        g.eco_b = None   # serve sets this each decision: the bridge's B line (economy_b)
+        g.hist_live = None   # serve sets this each decision: history.Live.inputs() (BARAI_HIST)
+        g.eco_fac = np.zeros(len(g.d_metal), bool)
+        g.eco_en = np.zeros(len(g.d_metal), bool)
+        g.eco_min_lab = 0.0
+        if ECO:
+            g._eco_def_kinds({})
         return g
+
+    def _loss_rows(self):
+        """(l) the loss-memory planes' rows, (frame, ally, x, z, metal, team, hit) by frame, in serve's form
+        (serve.track_losses; Fable 12-05: training equals serve by construction, no kills rows needed): a finished unit
+        of a side that leaves the samples is lost at its last position, at the next state (a building at the next 10-s
+        state); one still listed at the recording's end is not. `hit`: hit in the 10 s before, which serve needs for
+        its own team's units (the X lines), so a reclaim or a gift of ours is not a loss. A live game passes serve's
+        own rows (Game.live losses=)."""
+        if not hasattr(self, "_lossr"):
+            fin = np.flatnonzero((self.units[:, 9] >= 1.0) & (self.ually >= 0))
+            key = self.uid[fin] * 64 + self.ually[fin]
+            _, last = np.unique(key[::-1], return_index=True)
+            j = fin[len(fin) - 1 - last]
+            f0, uf = self.frames[j], np.unique(self.frames)
+            bld = self.ucls[j] == 0
+            nxt = np.searchsorted(uf, f0, "right")
+            lf = np.where(bld, (f0 // 300 + 1) * 300, uf[np.minimum(nxt, len(uf) - 1)])
+            keep = np.where(bld, lf <= uf[-1], nxt < len(uf)) if len(uf) else np.zeros(0, bool)
+            j, lf = j[keep], lf[keep]
+            h = self.hits
+            hk = np.sort(h[:, 2].astype(np.int64) * (1 << 32) + h[:, 0].astype(np.int64)) if len(h) else np.zeros(0, np.int64)
+            base = self.uid[j] * (1 << 32)
+            hit = np.searchsorted(hk, base + lf, "right") > np.searchsorted(hk, base + lf - 300, "right")
+            # fell: its health at its last sample under the most it had in the 10 s before (an ally's test: a
+            # reclaimed or self-destructed unit mostly leaves at the health it had)
+            ok_ = np.lexsort((self.frames[fin], key))
+            kf_ = key[ok_] * (1 << 32) + self.frames[fin][ok_]
+            hp_ = self.units[fin[ok_], 8].astype(np.float64)   # as serve compares (a drop of exactly .01 ties in float32)
+            kj = (self.uid[j] * 64 + self.ually[j]) * (1 << 32)
+            lo_ = np.searchsorted(kf_, kj + self.frames[j] - 300, "left")
+            hi_ = np.searchsorted(kf_, kj + self.frames[j], "right")
+            fell = np.array([hp_[b - 1] < hp_[a:b].max() - 0.01 for a, b in zip(lo_, hi_)], bool)   # health as a share
+            r = np.stack([lf, self.ually[j], self.units[j, 4], self.units[j, 5], self.d_metal[self.udef[j]],
+                          self.uteam[j], hit, fell, self.uid[j]], 1).astype(np.float64) if len(j) else np.zeros((0, 9))
+            self._lossr = r[np.argsort(r[:, 0], kind="stable")]
+        return self._lossr
 
     def _index_hits(self, hits):
         """Hits in frame order (frame, attacker or -1, victim, damage), for the incoming-fire layers."""
@@ -554,12 +803,17 @@ class Game:
             return None
         return s[1] / s[0], s[2] / s[0]
 
-    def _force_labels(self, task, ux, uz, uids, pos, decided, grid, f):
+    def _force_labels(self, task, ux, uz, uids, pos, decided, grid, f, defs=None):
         """Per force (tasks.forces_at; his 11-20: the order is the click, not the unit -- 90% of players' unit orders
         are clicks of 3+ units): clicked this step; the click's kind, place, rating weight; point or line, and the
         line's length (log1p / 7) and angle to the enemy direction there (cos 2a, sin 2a: a line has no head); and
         where the force's units were 60 s later (a hindsight goal, our own side's future only)."""
-        force = forces_at(task, ux, uz)
+        if GROUPS:
+            force, gj, _ = groups_at(task, ux, uz, self.group_classes()[defs], uids)
+            joint = gj[force]
+        else:
+            force = forces_at(task, ux, uz)
+            joint = force
         nf = int(force.max()) + 1 if len(force) else 0
         own_g = "own-games" in str(getattr(self, "path", "")).replace("\\", "/")
         own_k = float(os.environ.get("BARAI_OWN_RATE_K", "0")) if own_g else 0.0
@@ -578,6 +832,7 @@ class Game:
                 clicks.setdefault(int(self.decisions[i, 7]), []).append((i, j))
         ax = None
         best_n = np.zeros(nf, np.int64)
+        click_xz = {}
         for cl in clicks.values():
             held = np.bincount(force[[j for _, j in cl]], minlength=nf)
             fi = int(held.argmax())
@@ -594,6 +849,7 @@ class Game:
             ii = np.array([i for i, _ in cl])
             T = self.decisions[ii][:, 5:7].astype(np.float64)
             c = T.mean(0)
+            click_xz[fi] = (float(c[0]), float(c[1]))
             out["f_click"][fi] = 1
             out["f_kind"][fi] = int(np.bincount(self.decisions[ii, 4].astype(np.int64)).argmax())
             out["f_cell"][fi], out["f_off"][fi] = self._cell_off(c[0], c[1])
@@ -647,7 +903,123 @@ class Game:
             if xs:
                 out["f_goal"][fi] = self._cell_off(float(np.mean(xs)), float(np.mean(zs)))[0]
                 out["f_alive"][fi] = alive / max(total, 1e-6)
+        out["joint"] = np.asarray(joint, np.int64)
+        if OUTCOME:
+            out.update(self._outcome_labels(force, nf, out, click_xz, task, uids, defs, f, ux, uz))
         return out
+
+    def _outcome_labels(self, force, nf, fl, click_xz, task, uids, defs, f, ux, uz):
+        """The outcome head's labels (runtime/armynet/group-model-design.md (g)2, review 12-04), per force: the action
+        it took (0 clicked to o_cell, 1 kept its standing order, 2 no order) and what followed over OUT_S: [trade,
+        territory, extractors]. Trade is group_trade's dealt minus taken over the force's own metal. Territory and
+        extractors are measured around the click's target for a clicked force (its largest click, the one o_cell
+        holds), around the force's own centre for keep and none (the builder's 'near' and 'eco_near'; extractors over
+        the force's metal). All three NaN where the trade is unknown. o_w: the force's metal over OUT_METAL, at most
+        1 (the loss weight); o_contact: the force dealt or took fire in the window."""
+        # a synthetic click (_wake_idle: own games, a parked force) has no target; what the force did was keep or nothing
+        kind = np.array([0 if fl["f_click"][fi] > 0 and fi in click_xz else 2 for fi in range(nf)], np.int64)
+        val = np.full((nf, 3), np.nan, np.float32)
+        w = np.zeros(nf, np.float32)
+        contact = np.zeros(nf, np.float32)
+        metal = self.d_metal[defs] if defs is not None else np.ones(len(force), np.float32)
+        ally = self.ally_of.get(int(self.uteam[self._last_rows(np.asarray(uids[:1], np.int64),
+                                                               np.array([f], np.int64))[0]]), None) if len(uids) else None
+        for fi in range(nf):
+            m = force == fi
+            gm = max(float(metal[m].sum()), 1.0)
+            w[fi] = min(gm / OUT_METAL, 1.0)
+            if kind[fi] == 2 and (np.asarray(task)[m] >= 0).any():
+                kind[fi] = 1
+            if self.no_outcome:
+                continue
+            r = self.group_trade(np.asarray(uids)[m], f, OUT_S)
+            if r is None or ally is None:
+                continue
+            val[fi, 0] = np.clip((r[0] - r[1]) / gm, -3, 3)
+            contact[fi] = float(r[0] + r[1] > 0)
+            x, z = click_xz[fi] if kind[fi] == 0 else (float(ux[m].mean()), float(uz[m].mean()))
+            terr, eco = self.place_outcome(ally, f, x, z, OUT_S)
+            val[fi, 1] = terr
+            val[fi, 2] = np.clip(eco / gm, -3, 3)
+        return {"o_kind": kind, "o_cell": fl["f_cell"].copy(), "o_val": val, "o_w": w, "o_contact": contact}
+
+    def place_outcome(self, ally, f, x, z, h_s):
+        """Around (x, z) over (f, f + h_s]: the change in the side's territory near it (the builder's 'near': owned
+        cells within NEAR, ours minus theirs, over the cells there) and the economy the enemy lost near it minus ours
+        (the builder's 'eco_near': deaths caused by the enemy within AREA, at their kill value). Labels only."""
+        import replay_dataset as rd
+        if not hasattr(self, "_ctl"):
+            self._ctl = self._control_series()
+            k = self.kills[self.kills[:, 5] > 0] if self.kills is not None and len(self.kills) else np.zeros((0, 6))
+            k = k[np.argsort(k[:, 0], kind="stable")]
+            if k.shape[1] >= 8:   # the builder's death position (kills x, z; 12-04 evening)
+                xz = k[:, 6:8]
+            else:                 # earlier builds: the unit's last sample, and deaths never sampled are left out
+                pos = [self._last_pos(int(u), int(fr)) for fr, u in zip(k[:, 0], k[:, 1])]
+                ok = np.array([q is not None for q in pos], bool)
+                k = k[ok]
+                xz = np.array([(q[0], q[1]) for q in pos if q is not None]).reshape(-1, 2)
+            eco = np.array([self.d_cls[int(d)] == 0 and bool(rd.ECO.search(self.d_names.get(int(d), "")))
+                            for d in k[:, 2]], bool)
+            self._dth = (k[:, 0], k[:, 4], np.array([self.ally_of.get(int(t), -9) for t in k[:, 3]]),
+                         xz[:, 0], xz[:, 1], eco)
+        end = f + h_s * 30
+        cf, owned = self._ctl
+        cx = (np.arange(rd.CONTROL_G) + 0.5) * (self.mapx / rd.CONTROL_G)
+        cz = (np.arange(rd.CONTROL_G) + 0.5) * (self.mapz / rd.CONTROL_G)
+        near = ((cx[None, :] - x) ** 2 + (cz[:, None] - z) ** 2) <= rd.NEAR * rd.NEAR
+        n = max(int(near.sum()), 1)
+
+        def ctl(fr):
+            if not len(cf) or ally not in owned:
+                return 0.0
+            k = int(np.searchsorted(cf, fr, "right")) - 1
+            if k < 0:
+                return 0.0
+            ours = owned[ally][k]
+            theirs = np.zeros_like(ours)
+            for b_, m_ in owned.items():
+                if b_ != ally:
+                    theirs |= m_[k]
+            return float((ours & near).sum() - (theirs & near).sum()) / n
+        df, dv, da, dx, dz, de = self._dth
+        lo, hi = np.searchsorted(df, [f, end], "right")
+        sl = slice(lo, hi)
+        nm = (dx[sl] - x) ** 2 + (dz[sl] - z) ** 2 <= rd.AREA * rd.AREA
+        mine = da[sl] == ally
+        ec = de[sl]
+        eco = float(dv[sl][nm & ec & ~mine].sum() - dv[sl][nm & ec & mine].sum())
+        return ctl(end) - ctl(f), eco
+
+    def _control_series(self):
+        """replay_dataset.control_series from the game's own rows (rows_at per sample instead of a scan per sample)."""
+        import replay_dataset as rd
+        holds = np.zeros(len(self.d_cls), bool)
+        for d, v in self.defs.items():
+            c = rd.CLASSES[int(v[0])] if int(v[0]) < len(rd.CLASSES) else "other"
+            holds[d] = c == "static" or (c in ("army", "com") and v[5] > 0)
+        out_f, out = [], {a: [] for a in self.allies}
+        fr_all = np.unique(self.frames[self.frames % rd.CONTROL_STEP == 0])
+        for fr in fr_all:
+            a_, b_ = np.searchsorted(self.frames, [fr, fr + 1])
+            rows = self.units[a_:b_]
+            d = np.clip(rows[:, 2].astype(np.int64), 0, len(holds) - 1)
+            ok = holds[d] & (rows[:, 9] >= 1.0)
+            rows, d = rows[ok], d[ok]
+            cx = np.clip((rows[:, 4] / self.mapx * rd.CONTROL_G).astype(np.int64), 0, rd.CONTROL_G - 1)
+            cz = np.clip((rows[:, 5] / self.mapz * rd.CONTROL_G).astype(np.int64), 0, rd.CONTROL_G - 1)
+            al = np.array([self.ally_of.get(int(t), -9) for t in rows[:, 3]])
+            w = {}
+            for a in self.allies:
+                g = np.zeros((rd.CONTROL_G, rd.CONTROL_G), np.float32)
+                m = al == a
+                np.add.at(g, (cz[m], cx[m]), self.d_metal[d[m]].astype(np.float32))
+                w[a] = g
+            for a in self.allies:
+                others = np.max([w[b] for b in self.allies if b != a], axis=0) if len(self.allies) > 1 else 0
+                out[a].append((w[a] > others) & (w[a] > 0))
+            out_f.append(int(fr))
+        return np.array(out_f), {a: np.array(v) for a, v in out.items()}
 
     def _setup(self, units, defs, mapxz, allies, teams, spots, heights, names=None):
         self.units = units
@@ -660,29 +1032,40 @@ class Game:
         self.is_ai = {int(t[0]): bool(t[2]) for t in teams}
         self.skill = {int(t[0]): float(t[3]) for t in teams}
         self.spots = spots
-        self.height = self._grid_heights(heights)
-        nd = max(self.defs) + 1
-        self.d_cls = np.zeros(nd, np.int64)
-        self.d_metal, self.d_hp, self.d_speed, self.d_range, self.d_g, self.d_a, self.d_sight, self.d_radar = (
-            np.zeros(nd, np.float32) for _ in range(8))
-        self.d_eco = np.zeros(nd, bool)
-        self.d_move = np.zeros((nd, 5), np.float32)
-        self.d_income = np.zeros(nd, np.float32)
-        for d, v in self.defs.items():
-            self.d_cls[d] = int(v[0])
-            self.d_metal[d], self.d_hp[d], self.d_speed[d], self.d_range[d] = v[1], v[2], v[3], v[4]
-            self.d_g[d], self.d_a[d], self.d_sight[d], self.d_radar[d] = v[5], v[6], v[7], v[8]
-            self.d_eco[d] = v[10] > 0 if len(v) > 10 else False
-            if len(v) >= 16:
-                self.d_move[d] = v[11:16]
-            if len(v) >= 17:
-                self.d_income[d] = v[16]
-        st = unit_stats()
-        self.d_stat = np.zeros((nd, STAT_F), np.float32)
-        if st and self.d_names:
-            for d, n in self.d_names.items():
-                if 0 <= d < nd:
-                    self.d_stat[d] = st.vector(n)
+        # the unit-type tables and the height grid depend only on the game's static data; a live game passes the same
+        # objects every decision, so they are built once (read only after this)
+        key = (id(defs), id(heights), id(names), tuple(float(v) for v in mapxz))
+        hit = _SETUP_CACHE.get(key)
+        if hit is not None and hit[0] is defs and hit[1] is heights and hit[2] is names:
+            self.__dict__.update(hit[3])
+            nd = len(self.d_cls)
+        else:
+            self.height = self._grid_heights(heights)
+            nd = max(self.defs) + 1
+            self.d_cls = np.zeros(nd, np.int64)
+            self.d_metal, self.d_hp, self.d_speed, self.d_range, self.d_g, self.d_a, self.d_sight, self.d_radar = (
+                np.zeros(nd, np.float32) for _ in range(8))
+            self.d_eco = np.zeros(nd, bool)
+            self.d_move = np.zeros((nd, 5), np.float32)
+            self.d_income = np.zeros(nd, np.float32)
+            for d, v in self.defs.items():
+                self.d_cls[d] = int(v[0])
+                self.d_metal[d], self.d_hp[d], self.d_speed[d], self.d_range[d] = v[1], v[2], v[3], v[4]
+                self.d_g[d], self.d_a[d], self.d_sight[d], self.d_radar[d] = v[5], v[6], v[7], v[8]
+                self.d_eco[d] = v[10] > 0 if len(v) > 10 else False
+                if len(v) >= 16:
+                    self.d_move[d] = v[11:16]
+                if len(v) >= 17:
+                    self.d_income[d] = v[16]
+            st = unit_stats()
+            self.d_stat = np.zeros((nd, STAT_F), np.float32)
+            if st and self.d_names:
+                for d, n in self.d_names.items():
+                    if 0 <= d < nd:
+                        self.d_stat[d] = st.vector(n)
+            if len(_SETUP_CACHE) >= 32:   # one entry per seat a process serves (serve_multi.py), not one per process
+                _SETUP_CACHE.clear()
+            _SETUP_CACHE[key] = (defs, heights, names, {k: getattr(self, k) for k in _SETUP_STATIC})
         u = self._fill_steps(self.units)
         order = np.argsort(u[:, 0], kind="stable")
         self.units = u = u[order]
@@ -739,6 +1122,47 @@ class Game:
                          np.minimum(mx.reshape(G, G), 3.0)]).astype(np.float32)
 
     def _index_decisions(self):
+        """_index_decisions_fresh, read from a sidecar beside the npz when one matches the game, the rating settings
+        and the defs' metal (BARAI_ABSENT_CACHE=0 skips it, like the absence sidecar)."""
+        if (not len(self.decisions) or os.environ.get("BARAI_ABSENT_CACHE", "1") == "0"
+                or getattr(self, "path", None) is None):
+            return self._index_decisions_fresh()
+        import zlib
+        st = self.path.stat()
+        cfg = repr((HORIZON_PICK, WINDOW_S, STEP, sorted(self.rating_parts))).encode()
+        tag = np.array([st.st_size, st.st_mtime_ns, zlib.crc32(cfg), zlib.crc32(np.ascontiguousarray(self.d_metal).tobytes())],
+                       np.int64)
+        side = self.path.with_suffix(".dec1.cache")
+        if side.exists():
+            try:
+                with np.load(side) as c:
+                    if np.array_equal(c["tag"], tag):
+                        self.dec_cols, self.dec_neg, self.dec_raw = c["cols"], c["neg"], c["raw"]
+                        self.dec_score = c["score"]
+                        o, starts, keys = c["o"].tolist(), c["starts"].tolist(), c["keys"]
+                        ends = starts[1:] + [len(o)]
+                        self.dec_by = {(int(k[0]), int(k[1])): o[a:b] for k, a, b in zip(keys, starts, ends)}
+                        return
+            except Exception:
+                pass
+        self._index_decisions_fresh()
+        keys = np.array(list(self.dec_by.keys()), np.int64).reshape(-1, 2)
+        groups = list(self.dec_by.values())
+        starts = np.concatenate([[0], np.cumsum([len(g) for g in groups])[:-1]]).astype(np.int64) if groups else np.zeros(0, np.int64)
+        o = np.array([i for g in groups for i in g], np.int64)
+        tmp = side.with_name(side.name + ".%d.part" % os.getpid())
+        try:
+            with open(tmp, "wb") as fh:
+                np.savez(fh, tag=tag, cols=self.dec_cols, neg=self.dec_neg, raw=self.dec_raw, score=self.dec_score, o=o,
+                         starts=starts, keys=keys)
+            os.replace(tmp, side)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    def _index_decisions_fresh(self):
         d = self.decisions
         self.dec_by = {}
         self.dec_neg = np.zeros(len(d), bool)
@@ -759,13 +1183,13 @@ class Game:
                 # the units' own trade per unit against what units that stayed got (same side, window, odds band): a
                 # retreat out of a losing fight earns the loss it avoided (his 11-19: "EXITING a fight")
                 v = self.outcome[:, h, 0].astype(np.float64) / self.group_n - base[h]
-                ok = ~np.isnan(v)
+                ok = np.isfinite(v)  # a group of 0 units divides to inf
             else:
                 # near the target: over the order's own span (until half its units have a newer order), so later
                 # orders' work is theirs; chained back below
                 src = self.outcome_span if (self.outcome_span is not None and m in (1, 4, 5) and "span" in self.rating_parts) else self.outcome
                 v = src[:, h, m].astype(np.float64)
-                ok = ~np.isnan(v)
+                ok = np.isfinite(v)
                 # against the same side's other orders in the same WINDOW_S: what this order did better or worse than
                 # theirs, not whether the side was ahead then (11-19 review)
                 ii = np.flatnonzero(ok)
@@ -777,7 +1201,7 @@ class Game:
                 z[ok] = v[ok] / (np.sqrt(np.mean(v[ok] ** 2)) + 1e-6)
             cols.append(np.clip(z, -3, 3))
         self.dec_cols = np.array(cols)  # per picked measure, for the rating checks
-        score = np.mean(cols, axis=0)
+        score = np.mean(cols, axis=0) if cols else np.zeros(len(d))  # built before every picked measure
         if self.idle_m is not None and "idle" in self.rating_parts:
             # his 11-20 "penalize such a position hard": a point per minute the group stood idle after the order
             # (replay_dataset idle_cost: standing, trading nothing, nothing of ours within 1,000, no enemy seen), at
@@ -785,6 +1209,7 @@ class Game:
             score = score - np.minimum(self.idle_m / self._group_metal(), 3.0)
         if self.outcome_span is not None and "chain" in self.rating_parts:
             score = self._chain(score)
+        score = np.where(np.isfinite(score), score, 0.0)  # a NaN here reaches every loss through the unit weights
         self.dec_neg = score < -1
         self.dec_raw = score
         self.dec_score = np.where(score < -1, score + 1, np.maximum(score, 0.0))
@@ -871,12 +1296,56 @@ class Game:
             out[h, sel] = got[sel]
         return out
 
+    def empty_own(self):
+        """An own game that did not play: under OWN_MIN_RATE orders per AI seat per game minute, or under OWN_MIN_MIN
+        minutes (12-04: games whose AI script failed to compile ended at frame ~160 with no orders; every real own
+        game had 57 or more). Counted in EMPTY_OWN, printed once."""
+        seats = max(sum(1 for ai in self.is_ai.values() if ai), 1)
+        minutes = float(self.frames.max()) / 1800.0 if len(self.frames) else 0.0
+        n = len(self.decisions) + (len(self.ai_decisions) if self.ai_decisions is not None else 0)
+        rate = n / seats / max(minutes, 1e-6)
+        if minutes >= OWN_MIN_MIN and rate >= OWN_MIN_RATE:
+            return False
+        if str(self.path) not in EMPTY_OWN:
+            EMPTY_OWN[str(self.path)] = (minutes, rate)
+            print("own game left out, it did not play: %s (%.1f min, %.0f orders per seat-minute); %d in this process"
+                  % (self.path.name, minutes, rate, len(EMPTY_OWN)), flush=True)
+        return True
+
     def _pick_examples(self, neg_share, rng):
         out = []
+        self.ai_seats = {}
+        if self.no_outcome and str(self.path) not in REFUSED:
+            REFUSED[str(self.path)] = self.no_outcome
+            if len(REFUSED) <= 5 or len(REFUSED) % 200 == 0:
+                print("outcome: no labels from %s (%s); %d such games in this process" % (
+                    self.path.name, self.no_outcome, len(REFUSED)), flush=True)
         # our own games (a path under an "own-games" folder): every side learns, ours and the opponent alike, the
         # ratings (idle cost, f_unlike) pushing down what went wrong (his 11-20: our parked group, which players never do)
         own = "own-games" in str(self.path).replace("\\", "/")
+        if own and self.empty_own():
+            return out
         human = [t for t, ai in self.is_ai.items() if (own or not ai) and self.ally_of.get(t, -9) in self.allies]
+        if not own and not human and self.is_ai and str(self.path) not in NOT_OWN:
+            # Fable 12-05: an own game copied outside an "own-games" folder read as a game with no player seats and gave
+            # no examples, silently
+            NOT_OWN[str(self.path)] = True
+            if len(NOT_OWN) <= 5 or len(NOT_OWN) % 200 == 0:
+                print("examples: %s has only AI seats and its path has no 'own-games' folder, so no seat is learned as a player "
+                      "(%d such games in this process)" % (self.path, len(NOT_OWN)), flush=True)
+        if OUTCOME:
+            # review 12-04: AI seats teach the outcome head only, never imitation or kd; their orders are
+            # ai_decisions (the builder since 12-04), or decisions in an own game built with every team
+            human = [t for t in human if not self.is_ai.get(t)]
+            ai_rows = set(self.ai_decisions[:, 2].astype(np.int64).tolist()) if self.ai_decisions is not None \
+                and len(self.ai_decisions) else set()
+            main_rows = set(self.decisions[:, 2].astype(np.int64).tolist()) if len(self.decisions) else set()
+            for t, ai in self.is_ai.items():
+                if ai and self.ally_of.get(t, -9) in self.allies and not self.no_outcome:
+                    if t in ai_rows:
+                        self.ai_seats[t] = "ai"
+                    elif own and t in main_rows:
+                        self.ai_seats[t] = "main"
         if own and os.environ.get("BARAI_OWN_TEAM"):
             # 11-24 A/B: learn only our model's side of an own game (its own failures), not the stock opponent's
             human = [t for t in human if t == int(os.environ["BARAI_OWN_TEAM"])]
@@ -892,12 +1361,32 @@ class Game:
         last = int(self.frames.max()) if len(self.frames) else 0
         if self.desync >= 0:
             last = min(last, self.desync)
-        for t in human:
-            secs_with = {s for (tt, s) in self.dec_by if tt == t}
+        for t in human + list(self.ai_seats):
+            by = self._ai_view()["dec_by"] if self.ai_seats.get(t) == "ai" else self.dec_by
+            secs_with = {s for (tt, s) in by if tt == t}
             for s in range(1, last // STEP):
                 if s in secs_with or rng.random() < neg_share:
                     out.append((t, s * STEP))
         return out
+
+    def _ai_view(self):
+        """The AI seats' orders in the attributes an example reads (decisions and their per-decision arrays, the
+        per-second index, the units' orders and the tasks), swapped in for an AI seat's example."""
+        if not hasattr(self, "_aiv"):
+            d = self.ai_decisions
+            keep = (self.unit_orders, self.task_start)
+            self._index_tasks(d, self.ai_task_starts if self.ai_task_starts is not None else np.zeros((0, 5)))
+            view = {"decisions": d, "unit_orders": self.unit_orders, "task_start": self.task_start,
+                    "outcome": np.full((len(d),) + self.outcome.shape[1:], np.nan, np.float32),
+                    "dec_raw": np.zeros(len(d)), "dec_score": np.zeros(len(d)), "dec_neg": np.zeros(len(d), bool),
+                    "span_s": np.full(len(d), -1.0, np.float32), "idle_m": np.zeros(len(d), np.float32)}
+            self.unit_orders, self.task_start = keep
+            by = {}
+            for i, (fr, t) in enumerate(zip(d[:, 1].astype(np.int64), d[:, 2].astype(np.int64))):
+                by.setdefault((int(t), int(fr) // STEP), []).append(i)
+            view["dec_by"] = by
+            self._aiv = view
+        return self._aiv
 
     # ---- one example ----
     def rows_near(self, f, tol=60):
@@ -912,8 +1401,14 @@ class Game:
         a, b = np.searchsorted(self.frames, [f, f + 1])
         idx = np.arange(a, b)
         sf = f - f % 300
-        if sf != f and self.path is not None:
+        if sf != f:   # own and allied buildings are listed on the 10-s states only, live as in training (Fable 12-06)
             a2, b2 = np.searchsorted(self.frames, [sf, sf + 1])
+            if a2 == b2 and self.path is None:
+                # live, a decision overran the 10-s state so it never entered history: the newest one before it
+                k = np.flatnonzero(self.frames[:a2] % 300 == 0)
+                if len(k) and self.frames[k[-1]] >= sf - 600:
+                    sf = int(self.frames[k[-1]])
+                    a2, b2 = np.searchsorted(self.frames, [sf, sf + 1])
             st = np.arange(a2, b2)
             st = st[self.ucls[st] == 0]
             idx = np.concatenate([idx, st])
@@ -934,7 +1429,11 @@ class Game:
         key = (cz * G + cx) * 10000 + sp.astype(np.int64)
         uk, inv = np.unique(key, return_inverse=True)
         m = np.bincount(inv, weights=metal, minlength=len(uk))
-        grid[ch] = np.log1p((m[:, None] * self._reach_rows(uk)).sum(0).reshape(G, G)).astype(np.float32)
+        rows = self._reach_rows(uk)
+        acc = m[0] * rows[0]
+        for w, r in zip(m[1:], rows[1:]):   # L9: in row order, as the axis-0 sum adds them (bit-identical, 4x faster)
+            acc = acc + w * r
+        grid[ch] = np.log1p(acc.reshape(G, G)).astype(np.float32)
 
     def _reach_rows(self, uk):
         """exp(-t / REACH_S) over the grid for each (cell, speed) key; a game's examples ask the same rows again (half
@@ -955,7 +1454,7 @@ class Game:
             t = np.hypot(px[None, :] - gx[:, None], pz[None, :] - gz[:, None]) / spd[:, None]
             for k, row in zip(miss, np.exp(-t / REACH_S)):
                 cache[k] = row
-        return np.stack([cache[k] for k in keys])
+        return [cache[k] for k in keys]
 
     def _splat(self, grid, ch, x, z, val):
         cx, cz = self.cell(x, z)
@@ -1023,7 +1522,474 @@ class Game:
             out[-1] = r
         return out
 
+    def group_classes(self):
+        """Per def, movement.group_class_of from the defs table's movement and the engine's kbot rule by name (the
+        engine's default, kbot, for a name the unit files lack; a vehicle with no name). -1 for a building."""
+        gc = self.__dict__.get("_gclass")
+        if gc is None:
+            gc = np.full(len(self.d_cls), -1, np.int64)
+            for d in range(len(gc)):
+                name = self.d_names.get(d, "")
+                gc[d] = group_class_of(int(self.d_cls[d]) == 4, self.d_move[d], bool(name) and moves_as_kbot(name))
+            self._gclass = gc
+        return gc
+
+    def group_trade(self, members, f, h_s):
+        """The outcome label of the group reader (runtime/armynet/group-model-design.md (g)): over (f, f + h_s], the
+        metal-equivalent damage these units dealt to enemy units minus what they took (damage x metal / health, capped
+        at a unit's metal, as replay_dataset's 'own'), and the metal of the members whose last sample falls inside the
+        window (lost; a unit sampled to the recording's end is alive). Labels only, never inputs. None past the
+        recording's end, the game's end or its desync. With the builder's trade_hits and kills (12-04): hits on economy
+        at their kill value, as 'own' has them, and losses at the exact frame the enemy killed the unit."""
+        end = f + h_s * 30
+        last = int(self.frames.max()) if len(self.frames) else 0
+        if end > last or (self.desync >= 0 and end > self.desync) or (0 <= self.over_frame < end):
+            return None
+        if self.trade_hits is not None and self.kills is not None:
+            return self._group_trade_scaled({int(u) for u in members}, f, end)
+        if not hasattr(self, "_uid_def"):
+            o = np.lexsort((self.frames, self.uid))
+            ids, fr = self.uid[o], self.frames[o]
+            lastix = np.flatnonzero(np.r_[ids[1:] != ids[:-1], True])
+            self._uid_def = dict(zip(self.uid.tolist(), self.udef.tolist()))
+            self._uid_team = dict(zip(self.uid.tolist(), self.uteam.tolist()))
+            self._uid_last = dict(zip(ids[lastix].tolist(), fr[lastix].tolist()))
+        mem = {int(u) for u in members}
+        if not mem:
+            return 0.0, 0.0, 0.0
+        ally = self.ally_of.get(self._uid_team.get(next(iter(mem)), -1))
+        h = self.hits
+        lo, hi = np.searchsorted(h[:, 0], [f, end], "right") if len(h) else (0, 0)
+        dealt = taken = 0.0
+        for _, a, v, dmg in h[lo:hi]:
+            a, v = int(a), int(v)
+            if a in mem and v not in mem:
+                vt = self._uid_team.get(v)
+                if vt is not None and self.ally_of.get(vt) != ally:
+                    d = self._uid_def[v]
+                    dealt += min(dmg / max(self.d_hp[d], 1.0), 1.0) * self.d_metal[d]
+            elif v in mem:
+                d = self._uid_def[v]
+                taken += min(dmg / max(self.d_hp[d], 1.0), 1.0) * self.d_metal[d]
+        lost = sum(float(self.d_metal[self._uid_def[u]]) for u in mem
+                   if f < self._uid_last.get(u, last) <= end and self._uid_last.get(u, last) < last - 300)
+        return float(dealt), float(taken), lost
+
+    def _group_trade_scaled(self, mem, f, end):
+        if not hasattr(self, "_tix"):
+            th, k = self.trade_hits, self.kills
+
+            def index(col, rows, val):
+                out = {}
+                if not len(rows):
+                    return out
+                o = np.lexsort((rows[:, 0], rows[:, col]))
+                ids, fr, v = rows[o, col].astype(np.int64), rows[o, 0], rows[o, val]
+                cuts = np.flatnonzero(np.diff(ids)) + 1
+                for lo, hi in zip(np.r_[0, cuts], np.r_[cuts, len(ids)]):
+                    out[int(ids[lo])] = (fr[lo:hi], np.r_[0.0, np.cumsum(v[lo:hi])])
+                return out
+            th = th if th is not None and len(th) else np.zeros((0, 4))
+            k = k if k is not None and len(k) else np.zeros((0, 6))
+            self._tix = (index(1, th, 3), index(2, th, 3), index(1, k, 4))
+        if not mem:
+            return 0.0, 0.0, 0.0
+
+        def window(ix, u):
+            r = ix.get(u)
+            if r is None:
+                return 0.0
+            fr, cs = r
+            return float(cs[np.searchsorted(fr, end, "right")] - cs[np.searchsorted(fr, f, "right")])
+        by_a, by_v, lost = self._tix
+        return (sum(window(by_a, u) for u in mem), sum(window(by_v, u) for u in mem),
+                sum(window(lost, u) for u in mem))
+
+    def _e5_lost(self, team):
+        """Our buildings the enemy killed: (frame gone, metal), sorted. Gone = last sample before the recording's end
+        with an enemy hit on it in its last 20 s."""
+        cache = self.__dict__.setdefault("_e5_lost_c", {})
+        if team in cache:
+            return cache[team]
+        ally = self.ally_of.get(team)
+        sel = np.flatnonzero((self.uteam == team) & (self.ucls == 0))
+        end = int(self.frames.max()) if len(self.frames) else 0
+        out = np.zeros((0, 2))
+        if len(sel):
+            ids, fr, dd = self.uid[sel], self.frames[sel], self.udef[sel]
+            o = np.lexsort((fr, ids))
+            ids, fr, dd = ids[o], fr[o], dd[o]
+            lastix = np.flatnonzero(np.r_[ids[1:] != ids[:-1], True])
+            gone = lastix[fr[lastix] < end - 300]
+            h = self.hits
+            rows = []
+            for i in gone:
+                u_, f_ = int(ids[i]), int(fr[i])
+                lo, hi = np.searchsorted(h[:, 0], [f_ - 600, f_ + 300], "left") if len(h) else (0, 0)
+                hh = h[lo:hi]
+                hh = hh[hh[:, 2] == u_]
+                hit = False
+                for a in hh[:, 1]:
+                    ai = self._pos(int(a), float(f_)) if a >= 0 else None
+                    if ai is not None and self.ally_of.get(ai[2], -9) != ally:
+                        hit = True
+                        break
+                if hit:
+                    rows.append((f_, float(self.d_metal[dd[i]])))
+            if rows:
+                out = np.array(sorted(rows))
+        cache[team] = out
+        return out
+
+    def _e5_threat(self, team, f):
+        """Enemy armed mobile metal (ground truth, finished) within 1,500 of any building of ours at about frame f."""
+        ally = self.ally_of.get(team)
+        fr = self.frames
+        i = int(np.searchsorted(fr, f, "right")) - 1
+        if i < 0:
+            return 0.0
+        f0 = fr[i]
+        lo, hi = np.searchsorted(fr, f0, "left"), np.searchsorted(fr, f0, "right")
+        sfr = self.__dict__.get("_e5_sfr")
+        if sfr is None:
+            sfr = self._e5_sfr = np.unique(fr[self.ucls == 0])
+        k = int(np.searchsorted(sfr, f, "right")) - 1
+        if k < 0:
+            return 0.0
+        s0, s1 = np.searchsorted(fr, sfr[k], "left"), np.searchsorted(fr, sfr[k], "right")
+        st = np.flatnonzero((self.uteam[s0:s1] == team) & (self.ucls[s0:s1] == 0)) + s0
+        u = self.units
+        al = self.ually[lo:hi]
+        foe = np.flatnonzero((al != ally) & (al >= 0) & np.isin(self.ucls[lo:hi], (3, 4))
+                             & ((self.d_g + self.d_a)[self.udef[lo:hi]] > 0) & (u[lo:hi, 9] >= 1.0)) + lo
+        if not len(st) or not len(foe):
+            return 0.0
+        bx, bz = u[st, 4], u[st, 5]
+        ex, ez = u[foe, 4], u[foe, 5]
+        near = np.zeros(len(foe), bool)
+        for j in range(0, len(st), 256):
+            d2 = (ex[:, None] - bx[None, j:j + 256]) ** 2 + (ez[:, None] - bz[None, j:j + 256]) ** 2
+            near |= (d2 <= 1500.0 ** 2).any(1)
+        return float(self.d_metal[self.udef[foe[near]]].sum())
+
+    def e5_r(self, team, f):
+        """E5's return at frame f: (the 180-s trade minus our buildings killed by metal) over our income x 180 s,
+        clipped to +-5, and its baseline key (3-min bin, log2 income band, a build of 60 s income or more in
+        progress); None where the income or the next 180 s is unknown."""
+        ally = self.ally_of.get(team)
+        if ally not in getattr(self, "sides", {}) or len(self.sides) < 2:
+            return None
+        last = min(float(s[-1, 0]) for s in self.sides.values())
+        if self.desync >= 0:
+            last = min(last, self.desync)
+        if f + E5_H > last:
+            return None
+        b = self.eco_b_at(team, f)
+        if b is None:
+            return None
+        inc = max(float(b[0]), 1.0)
+
+        def at(a, fr):
+            s = self.sides[a]
+            return s[max(int(np.searchsorted(s[:, 0], fr, "right")) - 1, 0)]
+        others = [a for a in self.sides if a != ally]
+        trade = sum(at(a, f + E5_H)[2] - at(a, f)[2] for a in others) - (at(ally, f + E5_H)[2] - at(ally, f)[2])
+        lost = self._e5_lost(team)
+        if len(lost):
+            lo, hi = np.searchsorted(lost[:, 0], [f, f + E5_H], "right")
+            trade -= float(lost[lo:hi, 1].sum())
+        flag = 0
+        n = self.eco_n.get(team)
+        if n is not None and len(n):
+            now = n[(n[:, 0] == f // 30 * 30) & (n[:, 4] < 1.0)]
+            dd = now[:, 1].astype(np.int64)
+            dd = dd[(dd >= 0) & (dd < len(self.d_metal))]
+            flag = int(bool(len(dd)) and float(self.d_metal[dd].max()) >= 60.0 * inc)
+        # threat held constant too (the Fable session 11-29: bigger threats draw more response and still kill, so A
+        # must compare a side with others under the same threat): enemy armed metal near our buildings, 0 none, then
+        # log2 bands of it over 300 metal
+        th = self._e5_threat(team, f)
+        tb = 0 if th <= 0 else 1 + int(np.clip(math.floor(math.log2(max(th, 1.0) / 300.0)), 0, 5))
+        key = "%d,%d,%d,%d" % (int(f / 1800.0 // 3), int(math.floor(math.log2(inc))), flag, tb)
+        return float(np.clip(trade / (inc * 180.0), -5, 5)), key
+
+    def e2_labels(self, team, f, ntok):
+        """E2's labels (as eco_ceiling.py's E0 targets): log1p of the side's orders per own unit token over the next
+        60 s, its army spend share over 60 s (metal into armed mobile units / metal spent), and the class of the next
+        build it starts within 120 s (E2_NEXT); NaN / -1 where unknown."""
+        out = np.array([np.nan, np.nan, -1.0], np.float32)
+        r = self.eco_r.get(team)
+        if r is None or not len(r) or f + 3600 > r[-1, 0]:
+            return out
+        df = self.__dict__.setdefault("_e2_dec", {})
+        if team not in df:
+            d = self.decisions
+            df[team] = np.sort(d[d[:, 2] == team, 1]) if len(d) else np.zeros(0)
+        lo, hi = np.searchsorted(df[team], [f, f + 1800], "right")
+        out[0] = math.log1p((hi - lo) / max(ntok, 1))
+        army = self.eco_army.get(team)
+        rr = r[(r[:, 0] > f) & (r[:, 0] <= f + 1800)]
+        if army is not None and len(army[0]) and len(rr):
+            def inv(t):
+                i = np.searchsorted(army[0], t, "right") - 1
+                return float(army[1][i]) if i >= 0 else 0.0
+            tot = float(rr[:, 5].mean()) * 60.0
+            if tot > 1.0:
+                out[1] = min(max((inv(f + 1800) - inv(f)) / tot, 0.0), 2.0)
+        n = self.eco_n.get(team)
+        if n is not None and len(n):
+            now = n[n[:, 0] == f // 30 * 30]
+            have = {(int(a), int(b), int(c)) for a, b, c in now[:, 1:4]}
+            fut = n[(n[:, 0] > f) & (n[:, 0] <= f + 3600) & (n[:, 4] < 0.1)]
+            for row in fut[np.argsort(fut[:, 0], kind="stable")]:
+                dd = int(row[1])
+                if (dd, int(row[2]), int(row[3])) in have or not 0 <= dd < len(self.d_metal):
+                    continue
+                out[2] = (0 if self.eco_fac[dd] else 1 if self.eco_en[dd] else 2 if (self.d_g[dd] > 0 or self.d_a[dd] > 0)
+                          else 3 if self.d_income[dd] > 0 else 4)
+                break
+        return out
+
+    def e5_weight(self, team, f):
+        global E5_TABLE
+        if E5_TABLE is None:
+            import json
+            E5_TABLE = json.loads(Path(E5_PATH).read_text())
+        r = self.e5_r(team, f)
+        if r is None:
+            return 1.0
+        # a sparse cell falls back to the same cell over every threat band ("c:" + key without the band)
+        cell = E5_TABLE.get(r[1])
+        if cell is None or cell[2] < 20:
+            cell = E5_TABLE.get("c:" + r[1].rsplit(",", 1)[0])
+        if cell is None:
+            return 1.0
+        mean, sd, _ = cell
+        return float(math.exp(0.5 * float(np.clip((r[0] - mean) / sd, -2, 2))))
+
+    def _eco_load(self):
+        """BARAI_ECO: the recording's eco.txt.gz beside the .npz (R: team resources each second; Q: def kinds), and
+        per team the metal put into armed mobile units over time, from the unit samples (the bridge's army spend)."""
+        self.eco_r, self.eco_army, self.eco_n = {}, {}, {}
+        nd = len(self.d_metal)
+        self.eco_fac = np.zeros(nd, bool)
+        self.eco_en = np.zeros(nd, bool)
+        if not ECO and not E5_PATH:  # E5 reads the sidecar for its weights, with or without the economy inputs
+            return
+        import gzip
+        p = self.path.parent / "eco.txt.gz" if self.path is not None else None
+        q = {}
+        if p is not None and p.exists():
+            rows, nrows = defaultdict(list), defaultdict(list)
+            with gzip.open(p, "rt", encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    if ln[0] == "R":
+                        v = ln.split()
+                        rows[int(v[2])].append([float(v[1])] + [float(x) for x in v[3:13]])
+                    elif ln[0] == "N":
+                        v = ln.split()
+                        nrows[int(v[4])].append((float(v[1]), float(v[3]), float(v[5]), float(v[6]), float(v[7])))
+                    elif ln[0] == "Q":
+                        v = ln.split()
+                        q[int(v[1])] = (v[2] == "1", v[3] == "1")
+            self.eco_r = {t: np.array(r, np.float64) for t, r in rows.items()}
+            # buildings under construction each second (frame, def, x, z, progress): the U samples give buildings
+            # every 10 s only, staler than the bridge's every-second units
+            self.eco_n = {t: np.array(r, np.float64) for t, r in nrows.items()}
+        self._eco_def_kinds(q)
+        u = self.units
+        armed = np.isin(self.ucls, (3, 4)) & ((self.d_g[self.udef] + self.d_a[self.udef]) > 0)
+        sec = (self.frames % 30) == 0
+        for t in np.unique(self.uteam[armed & sec]):
+            sel = np.nonzero(armed & sec & (self.uteam == t))[0]
+            fr, uid, bp = self.frames[sel], self.uid[sel], u[sel, 9]
+            cost = self.d_metal[self.udef[sel]].astype(np.float64)
+            secs = np.unique(fr)
+            done = bp >= 1.0
+            first = {}
+            for f_, i_, c_ in zip(fr[done], uid[done], cost[done]):
+                if i_ not in first or f_ < first[i_][0]:
+                    first[i_] = (f_, c_)
+            fin = np.zeros(len(secs))
+            if first:
+                ff = np.array([v[0] for v in first.values()])
+                fc = np.array([v[1] for v in first.values()])
+                o = np.argsort(ff)
+                fin = np.concatenate([[0.0], np.cumsum(fc[o])])[np.searchsorted(ff[o], secs, "right")]
+            prog = np.zeros(len(secs))
+            b = ~done
+            np.add.at(prog, np.searchsorted(secs, fr[b]), cost[b] * bp[b])
+            self.eco_army[int(t)] = (secs, fin + prog)
+
+    def _eco_def_kinds(self, q):
+        """Per def: a factory, makes energy -- from the recording's Q lines, else by name (def_kinds.json)."""
+        names = eco_kinds()
+        for d in range(len(self.d_metal)):
+            k = q.get(d)
+            if k is None:
+                k = names.get(self.d_names.get(d, ""), (False, False))
+            self.eco_fac[d], self.eco_en[d] = bool(k[0]), bool(k[1])
+        fac_cost = self.d_metal[self.eco_fac & (self.d_metal > 0)]
+        self.eco_min_lab = float(fac_cost.min()) if len(fac_cost) else 0.0
+
+    def eco_b_at(self, team, f):
+        """The bridge's B fields at frame f (income, pull, stored, storage; energy income, pull, stored; army spend),
+        or None: live from the B line serve hands over, in a replay from the R lines (10-s means) and the samples."""
+        if getattr(self, "is_live", False):
+            return self.eco_b
+        r = self.eco_r.get(team)
+        if r is None:
+            return None
+        w = r[(r[:, 0] > f - 300) & (r[:, 0] <= f)]
+        if not len(w):
+            return None
+        m = w.mean(0)
+        army = 0.0
+        a = self.eco_army.get(team)
+        if a is not None and len(a[0]):
+            def inv(t):
+                i = np.searchsorted(a[0], t, "right") - 1
+                return float(a[1][i]) if i >= 0 else 0.0
+            army = (inv(f) - inv(f - 300)) / 10.0
+        return [m[4], m[3], m[1], m[2], m[9], m[8], m[6], army]
+
+    def _eco_inputs(self, team, f, grid, mine, cls, d, x, z, bp):
+        """ECO_S scalars and the two map layers; all zero (and 'known' 0) when the economy is not known."""
+        s = np.zeros(ECO_S, np.float32)
+        b = self.eco_b_at(team, f)
+        if b is None:
+            return s
+        mi, mp, mst, msto, ei, ep, est, army = [float(v) for v in b]
+        inc = max(mi, 1.0)
+        s[0] = 1.0
+        s[1] = math.log1p(max(mi, 0.0)) / 5
+        s[2] = min(max(mp / inc, 0.0), 5.0) / 5
+        s[3] = min(max(mst / max(msto, 1.0), 0.0), 1.0)
+        s[4] = math.log1p(max(msto, 0.0)) / 10
+        s[5] = min(max(ei / (60.0 * inc), 0.0), 5.0) / 5
+        s[6] = min(max(ep / max(ei, 1.0), 0.0), 5.0) / 5
+        s[7] = min(max(est / max(ei, 1.0) / 60.0, 0.0), 5.0) / 5
+        s[8] = min(max(army / inc, 0.0), 3.0) / 3
+        # our buildings under construction, as the bridge's L lines: every factory and the ECO_TOP costliest others.
+        # Live from this second's unit rows; in a replay from its N lines (the U samples are 10 s stale for buildings)
+        n = self.eco_n.get(team) if not getattr(self, "is_live", False) else None
+        if n is not None:
+            w = n[n[:, 0] == f // 30 * 30]
+            dd, bx, bz, bb = w[:, 1].astype(np.int64), w[:, 2], w[:, 3], w[:, 4]
+            ok = (dd >= 0) & (dd < len(self.d_metal))
+            dd, bx, bz, bb = dd[ok], bx[ok], bz[ok], bb[ok]
+        else:
+            sel = np.nonzero(mine & (cls == 0) & (bp < 1.0))[0]
+            dd, bx, bz, bb = d[sel], x[sel], z[sel], bp[sel]
+        if len(dd):
+            cost = self.d_metal[dd].astype(np.float64)
+            fac = self.eco_fac[dd]
+            keep = fac.copy()
+            oth = np.nonzero(~fac)[0]
+            keep[oth[np.argsort(-cost[oth], kind="stable")[:ECO_TOP]]] = True
+            dd, bx, bz, bb, cost, fac = dd[keep], bx[keep], bz[keep], bb[keep], cost[keep], fac[keep]
+            left = cost * (1.0 - bb) / (60.0 * inc)
+            gantry = fac & (self.eco_min_lab > 0) & (cost >= ECO_GANTRY_X * self.eco_min_lab)
+            kinds = (fac & ~gantry, gantry, ~fac & self.eco_en[dd], ~fac & ~self.eco_en[dd])
+            for i, k in enumerate(kinds):
+                s[9 + i] = min(float(left[k].sum()), 5.0) / 5
+            c0 = BASE_CHANNELS
+            self._splat(grid, c0, bx, bz, np.minimum(left, 5.0).astype(np.float32))
+            self._splat(grid, c0 + 1, bx, bz, bb.astype(np.float32))
+        return s
+
+    def att_labels(self, team, f):
+        """The attack-commitment head's labels (Fable 11-30; label only, never an input): an attack of weight 0.5 or
+        more (a rise of 20% of our army, history.py) launched within 60 s and within 120 s after f; NaN where unknown
+        (no cache, or the game ends first). From the cached episode block: an attack's in-progress clock (elapsed) runs
+        from the second after its start, and its weight on its last in-progress second is its final weight.
+        HT adds, from the cached series rows as history_probe.py takes them: the mean share of our army in contact over
+        the next 120 s, and our metal lost (army and buildings) in the next 120 s over our army now (at least 100),
+        capped at 3."""
+        out = np.full(N_ATT, np.nan, np.float32)
+        if not hasattr(self, "_att_starts"):
+            self._att_starts = {}
+        if team not in self._att_starts:
+            self._hist_inputs(team, 0)
+            z = self._hist
+            starts, n = None, 0
+            if z is not None and ("tail_%d" % team) in z.files:
+                tl = z["tail_%d" % team]
+                n = len(tl)
+                i0 = len(_history.EP_TAUS) * len(_history.EP_FIELDS)
+                on, el = tl[:, i0], tl[:, i0 + 1]
+                starts = []
+                k = 0
+                while k < n:
+                    if el[k] > 0:
+                        # row k is second k + 1, the first with the clock running: the attack started at second k.
+                        # The clock grows a second at a time and holds at its 600-s cap; a drop is a new attack
+                        j = k
+                        while j + 1 < n and el[j + 1] > 0 and (el[j + 1] > el[j] or el[j] >= 2.0 - 1e-6):
+                            j += 1
+                        if on[j] >= 0.5:
+                            starts.append(k)
+                        k = j + 1
+                    else:
+                        k += 1
+                starts = np.array(starts, np.int64)
+            self._att_starts[team] = (starts, n)
+        starts, n = self._att_starts[team]
+        if starts is None:
+            return out
+        s = f // 30
+        for j, h in enumerate((60, 120)):
+            if s + h <= n:
+                out[j] = float(((starts > s) & (starts <= s + h)).any())
+        if HIST_TOK and s >= 1:
+            rows = self._hist["rows_%d" % team]
+            if s + 120 <= len(rows):
+                nt = len(_history.TOTALS)
+                now, later = rows[s - 1], rows[s + 119]   # row k is second k + 1
+                out[2] = float(rows[s:s + 120, nt + 6].mean())
+                out[3] = float(min((later[0] + later[1] - now[0] - now[1]) / max(float(now[nt]), 100.0), 3.0))
+        return out
+
+    def _hist_inputs(self, team, f):
+        """HIST_S scalars: the history inputs at f and 1, or zeros and 0 when unknown (no cache for this game or side,
+        or serve has none yet)."""
+        out = np.zeros(HIST_S, np.float32)
+        if getattr(self, "is_live", False):
+            v = self.hist_live
+        else:
+            if not hasattr(self, "_hist"):
+                p = _history.cache_path(self.path)
+                self._hist = np.load(p) if p.exists() else None
+            z = self._hist
+            v = None
+            if z is not None and ("rows_%d" % team) in z.files:
+                v = _history.inputs_at(z["rows_%d" % team], z["tail_%d" % team], f)
+        if v is not None:
+            out[:-1] = v
+            out[-1] = 1.0
+        return out
+
     def example(self, team, f):
+        """_example, with an AI seat's orders swapped in for its own examples; under BARAI_OUTCOME each example says
+        whether it is outcome-only ('oo': an AI seat's)."""
+        src = getattr(self, "ai_seats", {}).get(team)
+        if src == "ai":
+            view = self._ai_view()
+            saved = {k: getattr(self, k, None) for k in view}
+            for k, v in view.items():
+                setattr(self, k, v)
+            try:
+                ex = self._example(team, f)
+            finally:
+                for k, v in saved.items():
+                    setattr(self, k, v)
+        else:
+            ex = self._example(team, f)
+        if ex is not None and OUTCOME:
+            ex["oo"] = np.array(src is not None)
+        return ex
+
+    def _example(self, team, f):
         ally = self.ally_of[team]
         k = self.allies.index(ally)
         u = self.units
@@ -1136,7 +2102,7 @@ class Game:
 
         # tokens: own focus units, the most valuable first
         ti = np.where(mine & np.isin(cls, FOCUS) & built)[0]
-        ti = ti[np.argsort(-metal[ti], kind="stable")][:MAX_TOKENS]
+        ti = ti[np.argsort(-metal[ti], kind="stable")][:None if BLOCKS else MAX_TOKENS]
         rows = idx[ti]
         tok = np.zeros((len(ti), TOKEN_F), np.float32)
         for j, c in enumerate(FOCUS):
@@ -1182,6 +2148,25 @@ class Game:
                          # quartile, 17-23% in their half vs Q2-Q4's 27-36%): learned from every player, asked for a
                          # rating in play (serve --skill). Unknown (AIs, unrated) is its own case
                          float(self.skill.get(team, -1.0) >= 0.0), max(self.skill.get(team, -1.0), 0.0) / 50], np.float32)
+        if BAL:
+            grid[BAL_C:BAL_C + 3] = balance.planes_local(self, team, f, G)
+        if COMMIT:
+            sel = mine & mobile_army & built & ((self.d_g[d] + self.d_a[d]) > 0) & (u[idx, 12] >= 0)
+            self._splat(grid, COMMIT_C, u[idx, 12][sel], u[idx, 13][sel], metal[sel])
+            grid[COMMIT_C] = np.log1p(grid[COMMIT_C])
+        if LOSSMEM:
+            lr = self._loss_rows()
+            lo, hi = np.searchsorted(lr[:, 0], [f - LOSS_S[1] * 30, f], "right")
+            r = lr[lo:hi]
+            r = r[(r[:, 1] == ally) & np.where(r[:, 5] == team, r[:, 6] > 0, r[:, 7] > 0)]
+            for c_, s_ in enumerate(LOSS_S):
+                q = r[r[:, 0] > f - s_ * 30]
+                self._splat(grid, LOSS_C + c_, q[:, 2], q[:, 3], q[:, 4])
+                grid[LOSS_C + c_] = np.log1p(grid[LOSS_C + c_])
+        if ECO:
+            scal = np.concatenate([scal, self._eco_inputs(team, f, grid, mine, cls, d, x, z, u[idx, 9])])
+        if HIST:
+            scal = np.concatenate([scal, self._hist_inputs(team, f)])
 
         # labels
         act = np.zeros(len(ti), np.float32)
@@ -1193,7 +2178,7 @@ class Game:
         # best moments"): over 240 player-games the rating explained 1% of the spread in a game's 60-s trade (corr
         # -0.05), while the old weight clip((OS-15)/20, .25, 2) gave a best moment at OS 30-35 0.99 and at 45+ 2.38.
         # The order's own score (f_w, dec_score) weighs the moment
-        w_r = 1.0
+        w_r = self.e5_weight(team, f) if E5_PATH else 1.0
         uids = self.uid[rows]
         pos = {int(v): j for j, v in enumerate(uids)}
         decided = self.dec_by.get((team, f // STEP), [])
@@ -1210,7 +2195,19 @@ class Game:
             tcell[j] = cz * G + cx
             toff[j] = (np.clip(gx - cx, 0, 1), np.clip(gz - cz, 0, 1))
             wt[j] = math.exp(0.5 * float(np.clip(self.dec_score[i], -2, 2)))
-        fl = self._force_labels(task, u[rows, 4], u[rows, 5], uids, pos, decided, grid, f)
+        fl = self._force_labels(task, u[rows, 4], u[rows, 5], uids, pos, decided, grid, f, defs=dd)
+        if BLOCKS:
+            fl["block"] = blocks_at(fl["joint"], u[rows, 4], u[rows, 5], uids, limit=block_limit())
+        if ATTN and "force" in fl:
+            near = force_near(fl["force"], len(fl["f_click"]), u[rows, 4], u[rows, 5], etok, self.mapx, self.mapz,
+                              ATTN_TABLE["near_r"]) if ATTN_TABLE else None
+            fl["f_attn"] = attn_weights(fl["force"], fl["f_click"], bool(self.is_ai.get(team, False)), f / 1800.0, near)
+            # the weight a no-click on each force would carry, click or not: the teacher's act target is shifted by it
+            fl["f_attn_t"] = attn_weights(fl["force"], np.zeros_like(fl["f_click"]), bool(self.is_ai.get(team, False)),
+                                          f / 1800.0, near)
+        if GLAYER and "force" in fl:
+            fl.update(front.example_inputs(self, team, f, u[rows, 4], u[rows, 5], fl["force"], len(fl["f_click"]),
+                                              (mx, mz, md, mage, mstatic)))
         # (his 11-21: players assume where the enemy base is and that they hold the spots around it) where the enemy's
         # economy stands now, seen or not: a label from the replay's truth, never an input
         b_eco = np.zeros((1, G, G), np.float32)
@@ -1219,6 +2216,8 @@ class Game:
         return {"grid": grid, "tok": tok, "etok": etok, "scal": scal, "act": act, "kind": kind, "tcell": tcell, "toff": toff,
                 "w_out": wt, "w_rating": w_r, "uid": uids, "revealed": np.zeros(len(ti), bool), **fl,
                 "v_t": self.value_labels(team, f), "b_eco": np.minimum(b_eco[0], 1.0),
+                **({"e2": self.e2_labels(team, f, len(ti))} if E2 else {}),
+                **({"att": self.att_labels(team, f)} if HIST and not getattr(self, "is_live", False) else {}),
                 # quiet steps are sampled at neg_share: each stands for 1 / neg_share of them in the act loss, so the
                 # chance of a new order matches the players' per-step rate (11-19 review: 2.4x too high otherwise)
                 "w_act": 1.0 if decided else 1.0 / max(getattr(self, "neg_share", 1.0), 1e-3)}
@@ -1238,7 +2237,7 @@ class Game:
         vis_now = now & insight
         fade = np.where(mstatic, 1.0, np.exp(-mage / 60.0))
         order = np.lexsort((-(metal * fade), ~vis_now))
-        order = order[:MAX_ETOKENS]
+        order = order if BLOCKS else order[:MAX_ETOKENS]
         e = np.zeros((len(order), E_TOKEN_F), np.float32)
         e[:, :STAT_F] = self.d_stat[md[order]]
         b = STAT_F
@@ -1299,6 +2298,45 @@ class Game:
         self._mem_last = (insight[keep], hp[keep], ui[keep])
         return x[keep], z[keep], d[keep], age.astype(np.float32), st[keep], vx[keep], vz[keep]
 
+    def _absent_cached(self):
+        """absence_marks over the whole game, read from a sidecar beside the npz when one matches it (the marks depend
+        on the game alone, and computing them was half of a data worker's time). BARAI_ABSENT_CACHE=0 skips it."""
+        if getattr(self, "path", None) is None:   # a live game (serve): no file to keep it beside
+            u = self.units
+            return absence_marks(self.frames, self.uid, u[:, 4], u[:, 5], u[:, 10].astype(np.int64),
+                                 self.ually, self.ucls == 0, self.d_sight[self.udef], list(self.allies))
+        st = self.path.stat()
+        tag = np.array([st.st_size, st.st_mtime_ns, int(ABSENT_SIGHT * 1e6)], np.int64)
+        side = self.path.with_suffix(".absent1.cache")
+        use = os.environ.get("BARAI_ABSENT_CACHE", "1") != "0"
+        if use and side.exists():
+            try:
+                with np.load(side) as c:
+                    if np.array_equal(c["tag"], tag):
+                        keys, cuts, fr = c["keys"], c["cuts"], c["frames"]
+                        return {tuple(int(v) for v in keys[i]): fr[cuts[i]:cuts[i + 1]] for i in range(len(keys))}
+            except Exception:
+                pass
+        u = self.units
+        out = absence_marks(self.frames, self.uid, u[:, 4], u[:, 5], u[:, 10].astype(np.int64),
+                            self.ually, self.ucls == 0, self.d_sight[self.udef], list(self.allies))
+        if use:
+            keys = np.array(list(out.keys()), np.int64).reshape(-1, 4)
+            vals = list(out.values())
+            cuts = np.concatenate([[0], np.cumsum([len(v) for v in vals])]).astype(np.int64)
+            fr = np.concatenate(vals).astype(np.int64) if vals else np.zeros(0, np.int64)
+            tmp = side.with_name(side.name + ".%d.part" % os.getpid())
+            try:
+                with open(tmp, "wb") as fh:
+                    np.savez(fh, tag=tag, keys=keys, cuts=cuts, frames=fr)
+                os.replace(tmp, side)
+            except OSError:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        return out
+
     def _absent_now(self, k, f, uids, last, static, xs, zs):
         """Remembered buildings this side has since seen to be gone: a spot in our sight after the building's last
         sample with nothing there (absence_marks). A player sees a building die, or finds the spot empty."""
@@ -1306,11 +2344,10 @@ class Game:
         if not ABSENT_ON:
             return drop
         if not hasattr(self, "_absent"):
-            u = self.units
-            self._absent = absence_marks(self.frames, self.uid, u[:, 4], u[:, 5], u[:, 10].astype(np.int64),
-                                         self.ually, self.ucls == 0, self.d_sight[self.udef], list(self.allies))
+            self._absent = self._absent_cached()
             for key, v in getattr(self, "_absent_prior", {}).items():
-                self._absent[key] = np.union1d(self._absent.get(key, np.zeros(0, np.int64)), v)
+                had = self._absent.get(key)
+                self._absent[key] = np.unique(v) if had is None else np.union1d(had, v)
         if not self._absent:
             return drop
         for i in np.nonzero(static)[0]:
@@ -1354,22 +2391,47 @@ def absence_marks(frames, uid, x, z, bits, row_ally, row_static, row_sight, alli
         o = np.argsort(x[own], kind="stable")
         of, ox, oz, orr = frames[own][o], x[own][o], z[own][o], (row_sight[own] * ABSENT_SIGHT)[o]
         maxr = float(orr.max())
-        so = np.argsort(su, kind="stable")
-        su, sx, sz, sf = su[so], sx[so], sz[so], sf[so]
-        for B, bx, bz in pos:
-            lo, hi = np.searchsorted(ox, [bx - maxr, bx + maxr])
-            if hi <= lo:
-                continue
-            m = (ox[lo:hi] - bx) ** 2 + (oz[lo:hi] - bz) ** 2 <= orr[lo:hi] ** 2
-            if not m.any():
-                continue
-            fs = np.unique(of[lo:hi][m])
-            a, c = np.searchsorted(su, [B, B + 1])
-            if c > a:
-                here = (sx[a:c] == bx) & (sz[a:c] == bz)
-                fs = fs[~np.isin(fs, sf[a:c][here])]
-            if len(fs):
-                out[(k, int(B), int(bx), int(bz))] = fs.astype(np.int64)
+        # every building at once (L9: the loop over remembered buildings was 14 ms a decision late), the same test in
+        # the same dtypes: pairs of (building, own sample in its x window), kept within sight, unique frames each
+        pl = list(pos)
+        px = np.array([p[1] for p in pl], np.int64)
+        pz = np.array([p[2] for p in pl], np.int64)
+        # own samples bucketed on a grid of maxr: a sample within sight of a building is in its cell or a neighbour
+        cs = max(maxr, 1.0)
+        W = int(max(float(ox.max()), float(px.max())) // cs) + 3
+        ock = (np.floor(oz / cs).astype(np.int64) + 1) * W + np.floor(ox / cs).astype(np.int64) + 1
+        oo = np.argsort(ock, kind="stable")
+        ock = ock[oo]
+        bcx = np.floor(px / cs).astype(np.int64) + 1
+        bcz = np.floor(pz / cs).astype(np.int64) + 1
+        los, cnts = [], []
+        for dzc in (-1, 0, 1):
+            base = (bcz + dzc) * W + bcx
+            lo = np.searchsorted(ock, base - 1)
+            hi = np.searchsorted(ock, base + 2)
+            los.append(lo)
+            cnts.append(np.maximum(hi - lo, 0))
+        lo, cnt = np.concatenate(los), np.concatenate(cnts)
+        if not cnt.sum():
+            continue
+        bi = np.tile(np.arange(len(pl)), 3)
+        bi = np.repeat(bi, cnt)
+        oi = oo[np.arange(int(cnt.sum())) - np.repeat(np.cumsum(cnt) - cnt, cnt) + np.repeat(lo, cnt)]
+        dt = (ox[:0] - 1).dtype
+        m = (ox[oi] - px.astype(dt)[bi]) ** 2 + (oz[oi] - pz.astype(dt)[bi]) ** 2 <= orr[oi] ** 2
+        bi, fr = bi[m], of[oi[m]].astype(np.int64)
+        # the building's own sightings at that spot remove those frames
+        idx = {p: n for n, p in enumerate(pl)}
+        hb = np.array([idx.get(t, -1) for t in zip(su.tolist(), sx.tolist(), sz.tolist())], np.int64)
+        span = int(max(fr.max(initial=0), sf.max(initial=0))) + 1
+        key = np.unique(bi * span + fr)
+        if (hb >= 0).any():
+            key = key[~np.isin(key, hb[hb >= 0] * span + sf[hb >= 0].astype(np.int64))]
+        kb, kf = key // span, key % span
+        cut = np.searchsorted(kb, np.arange(len(pl) + 1))
+        for n in np.nonzero(cut[1:] > cut[:-1])[0]:
+            B, bx, bz = pl[n]
+            out[(k, int(B), int(bx), int(bz))] = kf[cut[n]:cut[n + 1]]
     return out
 
 
@@ -1592,7 +2654,36 @@ def mirror(ex, fx, fz):
             fo[:, 1] = np.where(hc, 1 - fo[:, 1], fo[:, 1])
             fs[:, 2] = -fs[:, 2]
         out.update(f_cell=fc, f_off=fo, f_goal=fg, f_shape=fs)
+    if "o_cell" in ex:
+        oc = ex["o_cell"].copy()
+        ho = oc >= 0
+        if fx:
+            oc = np.where(ho, oc // G * G + (G - 1 - oc % G), oc)
+        if fz:
+            oc = np.where(ho, (G - 1 - oc // G) * G + oc % G, oc)
+        out["o_cell"] = oc
+    if "front" in ex:
+        out["front"], out["f_front"] = front.mirror(ex["front"], ex["f_front"], fx, fz)
     return out
+
+
+def pack_blocks(block, width=MAX_TOKENS):
+    """model.blocked_units's pack from per-unit blocks (B, n), -1 for padding: (P, width) indices into the flattened
+    (B * n) units, each row one block's units in token order and -1 after them, and (P,) each block's batch row. The
+    rows are `width` wide (the unblocked model's token width), so one block per state is its unblocked call exactly."""
+    block = np.asarray(block)
+    B, n = block.shape
+    rows, pb = [], []
+    for b in range(B):
+        for k in np.unique(block[b][block[b] >= 0]):
+            j = np.flatnonzero(block[b] == k)
+            if len(j) > width:
+                raise ValueError("a block of %d units is wider than %d" % (len(j), width))
+            r = np.full(width, -1, np.int64)
+            r[:len(j)] = b * n + j
+            rows.append(r)
+            pb.append(b)
+    return (np.array(rows, np.int64).reshape(-1, width), np.array(pb, np.int64))
 
 
 def collate(batch, numpy=False):
@@ -1631,7 +2722,16 @@ def collate(batch, numpy=False):
             **({"ttgt": T(np.stack([np.pad(b["ttgt"], (0, n - len(b["ttgt"])), constant_values=-1)
                                     for b in batch]))} if all("ttgt" in b for b in batch) else {}),
             **({"v_t": T(np.stack([b["v_t"] for b in batch]))} if all("v_t" in b for b in batch) else {}),
-            **({"b_eco": T(np.stack([b["b_eco"] for b in batch]))} if all("b_eco" in b for b in batch) else {})}
+            **({"b_eco": T(np.stack([b["b_eco"] for b in batch]))} if all("b_eco" in b for b in batch) else {}),
+            **({"e2": T(np.stack([b["e2"] for b in batch]))} if all("e2" in b for b in batch) else {}),
+            **({"att": T(np.stack([b["att"] for b in batch]))} if all("att" in b for b in batch) else {}),
+            **({"oo": T(np.stack([b["oo"] for b in batch]))} if all("oo" in b for b in batch) else {}),
+            **({"front": T(np.stack([b["front"] for b in batch]))} if all("front" in b for b in batch) else {}),
+            **({"joint": T(np.stack([np.pad(b["joint"], (0, n - len(b["joint"])), constant_values=-1)
+                                     for b in batch]))} if all("joint" in b for b in batch) else {}),
+            **({"pack": tuple(T(v) for v in pack_blocks(np.stack([np.pad(b["block"], (0, n - len(b["block"])),
+                                                                        constant_values=-1) for b in batch])))}
+               if all("block" in b for b in batch) else {})}
 
 
 def _collate_forces(batch, n, numpy=False):
@@ -1647,6 +2747,16 @@ def _collate_forces(batch, n, numpy=False):
            "f_w": np.zeros((B, nf), np.float32), "f_neg": np.zeros((B, nf), np.float32), "f_raw": np.zeros((B, nf), np.float32), "f_contact": np.zeros((B, nf), np.float32),
            "f_goal": np.full((B, nf), -1, np.int64),
            "f_mask": np.zeros((B, nf), bool), "f_alive": np.full((B, nf), -1.0, np.float32)}
+    if all("o_kind" in b for b in batch):
+        out.update({"o_kind": np.full((B, nf), -1, np.int64), "o_cell": np.full((B, nf), -1, np.int64),
+                    "o_val": np.full((B, nf, 3), np.nan, np.float32), "o_w": np.zeros((B, nf), np.float32),
+                    "o_contact": np.zeros((B, nf), np.float32)})
+    if all("f_front" in b for b in batch):
+        out["f_front"] = np.zeros((B, nf, front.NF_FORCE), np.float32)
+    if all("f_attn" in b for b in batch):
+        out["f_attn"] = np.zeros((B, nf), np.float32)
+    if all("f_attn_t" in b for b in batch):
+        out["f_attn_t"] = np.ones((B, nf), np.float32)
     member = np.full((B, n), -1.0, np.float32)
     for i, b in enumerate(batch):
         force[i, :len(b["force"])] = b["force"]
@@ -1659,8 +2769,47 @@ def _collate_forces(batch, n, numpy=False):
     return {"force": T(force), "f_member": T(member), **{key: T(v) for key, v in out.items()}}
 
 
+def _rows(path, key="decisions", missing=None):
+    """Rows of one array in an npz, read from its header alone; `missing` when the npz has no such array."""
+    import zipfile
+    with zipfile.ZipFile(path) as z:
+        if missing is not None and key + ".npy" not in z.namelist():
+            return missing
+        f = z.open(key + ".npy")
+        v = np.lib.format.read_magic(f)
+        hdr = np.lib.format.read_array_header_1_0 if v == (1, 0) else np.lib.format.read_array_header_2_0
+        return hdr(f)[0][0]
+
+
 def find_games(roots):
+    """The games <root>/<game>/<game>.npz of each root. Refused (ValueError): a root whose games sit one level deeper
+    (a folder of sets: name the sets), a root that mixes the two, and a root where most games have no orders; games
+    with none are left out and named (12-05: --own on the own-games root read 18 loose games of 494 for weeks)."""
     out = []
     for r in roots:
-        out += sorted(glob.glob(str(Path(r) / "*" / "*.npz")))
+        if not r:
+            continue
+        ok = lambda p: not p.endswith(".part.npz") and not Path(p).name.startswith("rec-")
+        d1 = sorted(p for p in glob.glob(str(Path(r) / "*" / "*.npz")) if ok(p))
+        d2 = [p for p in glob.glob(str(Path(r) / "*" / "*" / "*.npz")) if ok(p)]
+        if d2 and d1:
+            raise ValueError("%s mixes %d games in its own folders with %d inside set folders: name the sets" % (
+                r, len(d1), len(d2)))
+        if d2:
+            raise ValueError("%s holds sets (%d games one level deeper): name the set folders, comma-separated" % (
+                r, len(d2)))
+        empty = []
+        for p in d1:
+            try:
+                if _rows(p) == 0 and _rows(p, "ai_decisions", 0) == 0:
+                    empty.append(p)
+            except (KeyError, OSError, ValueError):
+                pass
+        if empty and len(empty) * 2 > len(d1):
+            raise ValueError("%s: %d of %d games have no orders" % (r, len(empty), len(d1)))
+        if empty:
+            print("find_games: %d of %d games in %s have no orders, left out: %s" % (
+                len(empty), len(d1), r, ", ".join(Path(p).stem for p in empty[:8])), flush=True)
+        drop = set(empty)
+        out += [p for p in d1 if p not in drop]
     return out

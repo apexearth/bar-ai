@@ -70,6 +70,9 @@ def _build():
             if m:
                 f[key] = _value(m.group(1), consts)
         f["sub"] = bool(re.search(r"subMarine\s*=\s*true", body))
+        m = re.search(r"speedModClass\s*=\s*SPEED_CLASS\.(\w+)", body)
+        if m:
+            f["speed_class"] = m.group(1).lower()
         classes[name.lower()] = f
     units = {}
     for p in (sdd / "units").rglob("*.lua"):
@@ -114,6 +117,43 @@ def movement(name):
     depth = AMPHIBIOUS if depth is None else min(depth, AMPHIBIOUS)
     wade = math.log1p(max(depth, 0.0)) / math.log1p(AMPHIBIOUS)
     return (1.0, 0.0, float(depth >= AMPHIBIOUS), slope, wade)
+
+
+VEHICLE, BOT, HOVER, AMPHIB, SHIP, SUB, AIR = range(7)
+GROUP_CLASSES = ("vehicle", "bot", "hover", "amphib", "ship", "sub", "air")
+
+
+def group_class_of(fly, move, kbot):
+    """The group reader's movement class (runtime/armynet/group-model-design.md): a group never mixes two. move is
+    movement()'s tuple, kbot whether the engine moves the unit as a kbot. -1 for a building."""
+    land, water, under = move[0], move[1], move[2]
+    if fly:
+        return AIR
+    if not land and not water:
+        return -1
+    if not land:
+        return SUB if under else SHIP
+    if water:
+        return HOVER
+    if under:
+        return AMPHIB
+    return BOT if kbot else VEHICLE
+
+
+def moves_as_kbot(name):
+    """The engine's own rule for the speed class (MoveDefHandler: the movedef's speedModClass, else its name holds
+    boat/ship, hover or tank, else a kbot)."""
+    u = _data()["units"].get(name.lower())
+    mc = (u or {}).get("class") or ""
+    sc = _data()["classes"].get(mc, {}).get("speed_class")
+    return sc == "kbot" if sc else not any(k in mc for k in ("boat", "ship", "hover", "tank"))
+
+
+@lru_cache(maxsize=None)
+def group_class(name):
+    """group_class_of from the game's files."""
+    u = _data()["units"].get(name.lower())
+    return group_class_of(bool(u and u["fly"]), movement(name), moves_as_kbot(name))
 
 
 if __name__ == "__main__":

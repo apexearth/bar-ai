@@ -4,6 +4,80 @@ The major changes and improvements in each Apex release, newest first. A hosted 
 installed. Each release's full measurements are in its release commit message; the test batches behind them are under
 `results/`.
 
+## v0.5.25 (draft, experimental)
+
+An experimental release. It adds a second army model on top of v0.5.24's, and it has been played far less than a
+normal release.
+
+**A zone model moves the army in team games.** Every ten seconds a model looks at the whole map in areas about
+512 wide and decides which groups of the ground army move to which area. Groups that set out together leave
+together and keep their spread on the way, instead of trickling forward one at a time or bunching onto a single
+point. Close fighting is still done by v0.5.24's army model: a unit that can shoot an enemy, or be shot by one,
+takes its orders from that model until the fight is over. Aircraft are unchanged.
+
+- **Fewer idle units.** Armed units whose target died or whose order finished could stand still for minutes. The
+  zone model no longer leaves a group with nothing to do where it stands: it gets a destination at its next decision.
+- **Raiders join the army.** Pawns, Grunts and similar fast units are now commanded by the army models like the
+  rest of the army; before, they stayed with the rule-based logic.
+- **Other changes riding along** (not measured on their own): in team games the seat that teches first hands out
+  advanced constructors one at a time, and they walk to their new base first; other seats wait for their army before
+  building their own advanced lab; idle constructors help extractor upgrades and an unfinished advanced lab; a copy
+  of a lab is priced by what spare metal can feed it (measured: economy, 12-06).
+- **Chat commands.** Any player in the game (not spectators) can type `!apex help`, `!apex status`,
+  `!apex model zone` or `!apex model 4m`, with an optional team number at the end, to switch between the zone model
+  and v0.5.24's army model alone, mid-game. Replies appear in chat under the name of the player whose computer runs
+  the AIs, prefixed "Apex:".
+- **Measured so far:** filled in from the 12-08 test games before release.
+
+## v0.5.24 (12-03)
+
+A trained model now commands the army by default, and no setup is needed to run it. The rule-based army of earlier
+releases is still there as a choice. Head-to-head numbers against v0.5.23 for the default model are not in yet; the
+figures below say what was measured and with which model.
+
+**A trained model commands the army.** Each bot has an **Army** option in the Play section of its lobby settings: a
+model with 4 million weights (the default), smaller and larger ones with 1.6 and 8 million, or BARb, the rule-based
+army that was standard before this release. The models were trained on recorded games between players. Nothing has
+to be installed or started: a bot starts its own small helper program when the game begins and stops it when the game
+ends. A bot's economy and production are the same whichever army it uses. (A fifth choice, Own server, is for running
+a model server yourself.)
+
+- **Cost.** Measured in an eight-bot game on the 4M model: about 30% of one processor core and 230 MB of memory per
+  bot, with the game at full speed. The 1.6M model costs less and the 8M more. A host short on processor can set bots
+  to 1.6M or BARb. If a helper cannot start or stops answering, the bot commands its own army again after 20 seconds.
+- **What the model commands.** Ground armies: about three quarters of the army by metal before minute 10 and nearly
+  all of it later. Aircraft stay with the standard air logic, and Pawns, Grunts and other scouts stay with the
+  rule-based army.
+- **How it plays.** Differently from the rule-based army: it spreads over the map and fights in more places. Measured
+  with the 1.6M model against v0.5.23's rule-based army: 2 wins, 3 losses and 3 at the time limit on Comet Catcher,
+  and 2 wins, 6 losses in Battle Blitz. It takes close fights with too little on the spot, its groups still get
+  orders that contradict each other, and its units do not step back or spread under fire. These are being worked on
+  in the model itself.
+- **Linux.** The Linux download carries the same helper and models and gives the same orders as the Windows one on
+  600 recorded game situations; it has not yet been played in a full game.
+
+**The rule-based army attacks more readily.** The strength it wants before attacking is lowered to about a quarter
+of what it was, a setting chosen from games against people. Against v0.5.23 in mirror games this costs: 8 wins, 20
+losses and 4 at the time limit over 32 games, with the loss in its raiders, which now take fights they used to avoid.
+It applies to bots set to BARb and to the units the model does not command.
+
+**Bots no longer slow themselves down for lag that is not there.** A bot judges whether it is behind the game by
+timing its own orders, and one unusually fast early reading could set a baseline that made every normal reading look
+late; the bot then made its economy and building decisions far less often for the rest of the game. It depended on
+where the bot started. In test games on Comet Catcher the affected start won 1 of 12 decided games with the fault and
+9 of 28 with the check switched off. The baseline now needs a full set of readings and has a sensible minimum.
+
+**Aircraft are never pulled between two commanders.** Strike wings used to be sent out by the air logic and called
+home by the model. Every armed unit now has one owner, and a wing that launches flies its run: 170 of 174 strikes
+finished in the test games.
+
+**Fixes.** Units the model commands no longer block factory exits; scout flights are counted correctly while a model
+holds other aircraft; the unit-stats fixes for randomizer games from the v0.5.23 patch are kept.
+
+**Known issues.** The standard air logic still aims only at the enemy's economy, so late in a game against heavy
+anti-air large air forces can sit unused; striking their army instead was built and measured (ahead in team games,
+behind in 1v1) and is not in this release.
+
 ## v0.5.23 (11-28)
 
 A Battle Blitz and commander update. In regular games this release plays about level with v0.5.18 (won or ahead in

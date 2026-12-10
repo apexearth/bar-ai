@@ -27,6 +27,7 @@ import netrun  # noqa: E402
 from netrun import sigmoid, softmax  # noqa: E402
 from tasks import GROUP_R, Tracker, cluster_targets  # noqa: E402
 import trylog  # noqa: E402
+import breach  # noqa: E402
 
 KIND_CMD = {0: 0, 1: 10, 2: 16, 3: 20, 4: 16, 5: 15}
 # players' line drags: median 415 elmos for a median 7-unit click (group_orders.py, 40 games), ~64 between units
@@ -101,9 +102,13 @@ CONTACT_BLD = 0       # --contact-buildings (serve_gym only): a known armed enem
 CB_MARGIN = 50.0      # the least lead (elmos) for a unit that does not move
 CB_LEAD_S = 3.0       # about to enter a gun's range: within this many seconds of travel at the unit's speed
 CB_LOG = [0]          # unit-steps in contact through a building alone
-ORACLE = ""           # --oracle standoff (serve_gym only): the scripted standoff as the unit heads' outputs
+ORACLE = ""           # --oracle (serve_gym only): a scenario's ceiling as the unit heads' outputs: standoff (s1), gather or
+                      # stayout (s3), hold (s5_even), fallback (s5_out), stay (s5_joined), breakoff (s5_losing)
 ORACLE_LOG = [0]      # unit orders the oracle gave
 ORACLE_GO = [False]   # the gather oracle has massed this try (reset at each try's start)
+S5_STATE = {}         # the s5 oracles' try state: each unit's start spot and group, and whether A has reached B
+S5_SPLIT = 800.0      # s5: our units this far apart at a try's start are two groups, A forward and B behind
+S5_JOIN = 400.0       # s5 fallback/breakoff: A within this of B's centre has joined it
 ATK_PEND = {}         # uid -> (frame, target) of the attacks sent, checked at the next state
 ATK_LOG = [0, 0, 0]   # attacks checked; not attacking with the target still in view; not attacking, target gone
 HYBRID = 0           # --hybrid: units in contact go back to the AI's own fight logic (11-24)
@@ -487,6 +492,7 @@ def main(a):
     HYBRID = int("--hybrid" in a)
     UNIT_CONTACT = int("--unit-contact" in a)
     CONTACT_BLD = int("--contact-buildings" in a)
+    BR = breach.Breach() if "--breach" in a else None
     ORACLE = opt("--oracle", "")
     ARC_ROWS = int(opt("--arc-rows", str(ARC_ROWS)))
     RANGE_FRAC = float(opt("--range-frac", str(RANGE_FRAC)))
@@ -564,6 +570,7 @@ def main(a):
             hurt_prev.clear()
             seen_prev.clear()
             ORACLE_GO[0] = False
+            S5_STATE.clear()
         if ev_ == "start" and try_weights:
             wp, wv = trylog.newest(try_weights)
             if wp is not None and int(wv) != TL.version:
@@ -1163,6 +1170,56 @@ def main(a):
                     decided = ~kept
                     if TL is not None:
                         uh = oracle_uh(act, kind, X, Z, sx, sz)
+            if ORACLE in ("hold", "stay", "fallback", "breakoff"):
+                # the s5 ceilings through the heads (the Fable session 11-28), as unit-head outputs every step, no model
+                # choice. hold (s5_even) and stay (s5_joined): every unit fights at its own spot from the try's start,
+                # taking what comes. fallback (s5_out) and breakoff (s5_losing): the groups are told apart by position
+                # at the try's start (S5_SPLIT); A, the forward one, moves to B's centre, B fights at its own spots,
+                # and once A is within S5_JOIN of B both fight at B's centre (latched, as the s3 gather)
+                ux1, uz1 = ex["tok"][:, 10] * mapxz[0], ex["tok"][:, 11] * mapxz[1]
+                uids_ = [int(v) for v in ex["uid"]]
+                spot = S5_STATE.setdefault("spot", {})
+                grp = S5_STATE.setdefault("grp", {})
+                if not grp:
+                    fw = np.asarray(axis(ux1, uz1), np.float64)
+                    order_ = np.argsort(-fw)
+                    cut = len(order_)
+                    for i_ in range(1, len(order_)):
+                        a_, b_ = order_[i_ - 1], order_[i_]
+                        if np.hypot(ux1[a_] - ux1[b_], uz1[a_] - uz1[b_]) > S5_SPLIT and fw[a_] - fw[b_] > 0.05:
+                            cut = i_
+                            break
+                    for i_, j_ in enumerate(order_):
+                        grp[uids_[j_]] = "A" if (i_ < cut or ORACLE in ("hold", "stay")) else "B"
+                for j_, u_ in enumerate(uids_):
+                    spot.setdefault(u_, (float(ux1[j_]), float(uz1[j_])))
+                    grp.setdefault(u_, "B")
+                inb = np.array([grp[u_] == "B" for u_ in uids_], bool) & ~kept
+                ina = ~inb & ~kept
+                sp_ = np.array([spot[u_] for u_ in uids_], np.float64)
+                kind[:] = 2
+                X[:], Z[:] = sp_[:, 0], sp_[:, 1]
+                if ORACLE in ("fallback", "breakoff") and inb.any():
+                    bx_, bz_ = float(sp_[inb, 0].mean()), float(sp_[inb, 1].mean())
+                    if ina.any() and np.hypot(ux1[ina].mean() - bx_, uz1[ina].mean() - bz_) <= S5_JOIN:
+                        S5_STATE["go"] = True
+                    if S5_STATE.get("go"):
+                        X[:], Z[:] = bx_, bz_
+                    else:
+                        kind[ina] = 1
+                        X[ina], Z[ina] = bx_, bz_
+                    if frame % 300 < STEP:
+                        print("oracle %s frame %d: A %d units at %.0f,%.0f, B %d at %.0f,%.0f, joined %d" % (
+                            ORACLE, frame, int(ina.sum()), float(ux1[ina].mean()) if ina.any() else -1,
+                            float(uz1[ina].mean()) if ina.any() else -1, int(inb.sum()), bx_, bz_,
+                            int(bool(S5_STATE.get("go")))), flush=True)
+                mine_ = {str(v) for v in uids_}
+                out = [ln for ln in out if ln.split(",")[0] not in mine_]
+                act = ~kept
+                ORACLE_LOG[0] += int(act.sum())
+                decided = ~kept
+                if TL is not None:
+                    uh = oracle_uh(act, kind, X, Z, sx, sz)
             here = units[units[:, 0] == frame]
             # the probability the model puts on places past 0.7 of the way to their base, per unit (its best place
             # may never be deep while deep places still carry real weight)
@@ -1226,6 +1283,24 @@ def main(a):
                 is_atk = np.array([KIND_CMD[int(v)] == 20 for v in k_], bool)
                 tt_ = np.where(is_atk & (tgt_pick is not None), (tgt_pick if tgt_pick is not None else 0) - 1, -1)
                 TL.record(ex, a_, k_, c_, f_, tt_, decided)
+            if BR is not None and forces and learned:
+                # --breach (the Fable session 11-28, his ask; breach.py): a bare break-in into our ground draws 1.2x
+                # its metal of the nearest units, a fight at it (a raid) or a move to gather first (a push)
+                fid_ = locals().get("fidx")
+                if fid_ is None or len(fid_) != n_tok:
+                    fid_ = np.asarray(ex.get("force", np.full(n_tok, -1)), np.int64)
+                al_ = g.ally_of[holder]
+                ob_ = here[np.isin(here[:, 2].astype(np.int64), static_defs)
+                           & np.array([g.ally_of.get(int(t_), -9) == al_ for t_ in here[:, 3]], bool)]
+                bl_ = [(float(r_[4]), float(r_[5]), int(r_[2])) for r_ in ob_]
+                bo_, bl_line = BR.answer(ex["tok"], ex["uid"], fid_, decided, kept, ex.get("etok", np.zeros((0, 1))),
+                                         STAT_F, mapxz, bl_, lambda d_: (metal_by_def.get(d_, 0.0), range_by_def.get(d_, 0.0),
+                                                                         armed_by_def.get(d_, False)),
+                                         axis, gap * STEP / 30.0)
+                if bo_:
+                    out = [ln for ln in out if ln.split(",")[0] not in {str(u_) for u_ in bo_}]
+                    out += ["%d,%d,%.0f,%.0f" % (u_, c_, x_, z_) for u_, (x_, z_, c_) in bo_.items()]
+                    print("frame %d %s" % (frame, bl_line), flush=True)
             for j in np.where(hyb)[0]:
                 out.append("%d,-1,%d" % (ex["uid"][j], HYB_HOLD))
                 HYB_LOG[1] += 1
@@ -1291,6 +1366,8 @@ def main(a):
                     print("minute %d attacks: %d checked at the next state, not attacking with the target still in view "
                           "%d (%.3f), not attacking with the target gone %d" % (
                               frame // 1800, ATK_LOG[0], ATK_LOG[1], ATK_LOG[1] / ATK_LOG[0], ATK_LOG[2]), flush=True)
+                if BR is not None:
+                    print(BR.summary(frame // 1800), flush=True)
                 if CONTACT_BLD:
                     print("minute %d contact-buildings: unit-steps in contact through an armed building alone %d" % (
                         frame // 1800, CB_LOG[0]), flush=True)

@@ -49,6 +49,7 @@ it loses; a number here is his, carried as the default, never as a threshold to 
 - In a team game one seat goes T2 a little sooner and hands out T2 constructors as allies' extractors need them; the others stay T1 with a strong army, upgrade their extractors with the handouts, and build their own advanced lab later, not never.
 - When the enemy can reach us soon (small or crowded maps), army comes before tech: build the economy and a strong T1 army first, then the T2 lab.
 - Spilling metal and short of hands: an air plant and many air constructors; lots of T1 air constructors is fine, late too.
+- Ground first (12-05): air cannot be relied on until the ground is held and home is safe from a ground attack. Bombs do not stop a ground army, they miss, and anti-air kills planes cheaply. No air plant in the opening; air comes once the ground army stands (roughly minute 10 on, never by a clock).
 - Every seat eventually builds air: an air plant comes when what it yields (air constructors, bombers and gunships against the AA seen) beats what else the income buys -- not at a fixed income bar, and not on one seat only.
 - An air constructor starts a safe big build; a front-line site belongs to the ground crew.
 - Builders work near where they are.
@@ -169,6 +170,7 @@ it loses; a number here is his, carried as the default, never as a threshold to 
 - Air hits the home base's economy, varies targets, and coordinates with the land fight on the same front; fighters first, then bombers, gunships and atomics on one point.
 - A wave over its target commits; a raid past the point of no return commits.
 - Dragons and gunships go for converters and fusions, not defences; a gunship's role follows their AA.
+- A strike is worth the metal it is expected to destroy against the planes it is expected to lose (12-09). One pass that leaves a big unit alive does a few percent of its metal, and that is worth it only if the wing survives to finish it. Against defences, anti-air above all, the sum compounds: each one killed makes every later pass cheaper, so whittling them down can pay when a single pass would not.
 - An early atomic bomber flies round the AA through the gap scouts found.
 - Pool aircraft on the ally who holds most; any player may buy bombers.
 - A push about to break off calls the air wing instead of turning home.
@@ -239,6 +241,7 @@ it loses; a number here is his, carried as the default, never as a threshold to 
 - Every ally picking the same target.
 - Unarmed scouts into a fighter wall; going in with fewer fighters than theirs.
 - Gunships trading with defences.
+- Bombers flying deep into an army for one pass at a Behemoth-class unit they cannot kill.
 - Bombing a building under construction when the finished one beside it is what explodes.
 - Drone carriers and Epic Tumbleweeds.
 - Amphibious tanks acting cowardly, or engaging a fleet.

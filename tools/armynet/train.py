@@ -11,10 +11,12 @@ median distance in elmos from the predicted place to the player's, against "keep
 """
 import functools
 import hashlib
+import json
 import math
 import os
 import random
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -23,10 +25,28 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from data import G, STAT_F, VALUE_H, Game, base_axis, collate, find_games, mirror, reveal  # noqa: E402
+from data import (E5_PATH, GROUPS, G, MAX_ETOKENS, STAT_F, VALUE_H, Game, base_axis, collate, find_games, mirror,  # noqa: E402
+                  reveal, switches)
 from model import ArmyNet, arch_of, load_widened  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
+# BARAI_BIG_W (Fable 12-04: under 3% of play is over 160 units): a state whose side has over 160 army and air units
+# is drawn this many times as often (1: off)
+BIG_W = float(os.environ.get("BARAI_BIG_W", "1") or 1)
+# BARAI_OUTCOME_W: the outcome head's loss weight (with BARAI_OUTCOME=1)
+OUT_W = float(os.environ.get("BARAI_OUTCOME_W", "1") or 1)
+# BARAI_NAN_HUNT=1: stop at the first step whose loss or gradient norm is not finite (nan_report)
+NAN_HUNT = os.environ.get("BARAI_NAN_HUNT", "") == "1"
+NAN_HUNT_STEPS = int(os.environ.get("BARAI_NAN_HUNT_STEPS", "0") or 0)   # 0: the whole run
+
+
+def big_weights(g):
+    """Per example of game g: BIG_W where its team had over 160 army and air units at that frame, else 1."""
+    sel = np.isin(g.ucls, (3, 4))
+    keys, cnt = np.unique(g.uteam[sel].astype(np.int64) * (1 << 32) + g.frames[sel].astype(np.int64),
+                          return_counts=True)
+    big = {(int(k >> 32), int(k & 0xFFFFFFFF)) for k in keys[cnt > 160]}
+    return [BIG_W if (t, f) in big else 1.0 for t, f in g.examples]
 ROOTS = ["G:/bar-ai-archive/public-replays/recordings", "G:/bar-ai-archive/replay-orders"]
 
 
@@ -34,6 +54,10 @@ def his_game():
     sys.path.insert(0, str(REPO / "tools"))
     import mp_archive
     return mp_archive.his_game_running()
+
+
+# set within 10 s of his online game starting (yield_guard, started by main): training and its held-out passes pause
+HIS_GAME = threading.Event()
 
 
 def held_out(path):
@@ -61,24 +85,41 @@ class Stream(torch.utils.data.IterableDataset):
     recordings join a running training (held-out games stay out)."""
 
     def __init__(self, games, per_game=64, seed=0, roots=None, augment=False, late=False, rounds=False, own=(),
-                 own_share=0.0):
+                 own_share=0.0, eco_share=0.0, fixed=False):
         self.games, self.per_game, self.seed, self.roots, self.augment = games, per_game, seed, roots, augment
+        self.fixed = fixed
         self.late, self.rounds = late, rounds
         # our own games (data._pick_examples learns every side of them): drawn at own_share whatever their count
         self.own, self.own_share = list(own), own_share
+        # BARAI_ECO (the Fable session 11-29): the training games that already have their economy (eco.txt.gz v2) are
+        # drawn at eco_share, the list re-read every 10 minutes as the playback adds games; the rest of the draws are
+        # the whole set, as before (without a sidecar a game's economy inputs are zero and 'known' 0)
+        self.eco_share = eco_share
 
     def __iter__(self):
         info = torch.utils.data.get_worker_info()
-        rng = random.Random(self.seed + (info.id if info else 0) + int(time.time()))
+        # --seed: the same draws on every run (E5's two arms, the Fable session 11-29); otherwise new each start
+        rng = random.Random(self.seed * 1000 + (info.id if info else 0) + (0 if self.fixed else int(time.time())))
+        if self.fixed:
+            import data as data_
+            data_._block_rng = np.random.default_rng(self.seed * 1000 + (info.id if info else 0))
         buf = []
         games, scanned = self.games, time.time()
+        eco, eco_scanned = (eco_games(games) if self.eco_share > 0 else []), time.time()
         while True:
             if self.roots and time.time() - scanned > 600:
                 fresh = [p for p in find_games(self.roots) if not held_out(p)]
                 if fresh:
                     games = fresh
                 scanned = time.time()
-            path = rng.choice(self.own) if self.own and rng.random() < self.own_share else rng.choice(games)
+            if self.eco_share > 0 and time.time() - eco_scanned > 600:
+                eco, eco_scanned = eco_games(games), time.time()
+            if self.own and rng.random() < self.own_share:
+                path = rng.choice(self.own)
+            elif eco and rng.random() < self.eco_share:
+                path = rng.choice(eco)
+            else:
+                path = rng.choice(games)
             try:
                 g = Game(path, rng=np.random.default_rng(rng.randrange(1 << 30)))
             except Exception as e:
@@ -86,8 +127,10 @@ class Stream(torch.utils.data.IterableDataset):
                 continue
             if not g.examples:
                 continue
-            if self.late:
-                picks = rng.choices(g.examples, weights=[late_weight(f) for _, f in g.examples],
+            if self.late or BIG_W != 1.0:
+                wl = [late_weight(f) if self.late else 1.0 for _, f in g.examples]
+                wb = big_weights(g) if BIG_W != 1.0 else [1.0] * len(wl)
+                picks = rng.choices(g.examples, weights=[x * y for x, y in zip(wl, wb)],
                                     k=min(self.per_game, len(g.examples)))
             else:
                 picks = rng.sample(g.examples, min(self.per_game, len(g.examples)))
@@ -102,10 +145,28 @@ class Stream(torch.utils.data.IterableDataset):
                 yield buf.pop()
 
 
+def eco_games(games):
+    """The games whose folder holds an eco.txt.gz of version 2 (with the N lines)."""
+    import gzip
+    out = []
+    for p in games:
+        e = Path(p).parent / "eco.txt.gz"
+        if e.exists():
+            try:
+                with gzip.open(e, "rt") as fh:
+                    if fh.readline().strip() == "E 2":
+                        out.append(p)
+            except OSError:
+                pass
+    return out
+
+
 def save_atomic(state, path):
     """Write beside, then rename into place; on Windows the rename fails while a test game's serve.py has the file
     open (11-20: the trainer died at its first checkpoint), so it retries for up to a minute."""
     tmp = path.with_suffix(".tmp")
+    if path.suffix == ".pt":
+        Path(str(path) + ".switches.json").write_text(json.dumps(switches(), indent=1))
     torch.save(state, tmp)
     for _ in range(300):
         try:
@@ -116,24 +177,120 @@ def save_atomic(state, path):
     print("could not replace %s (in use); kept %s" % (path, tmp), flush=True)
 
 
+# --hide (the Fable session's E1, 11-29): per example, at random, the own army's map layers, the enemy's moving units'
+# layers or the base scalars read zero, so the model has to fall back on what is never hidden (the economy inputs,
+# the incomes, the buildings, the unit tokens)
+HIDE_OWN = (2, 5, 30)
+HIDE_FOE = (7, 9, 10, 11, 12, 20, 21, 22, 27, 29)
+HIDE_SCAL = (0, 1, 2, 3, 4, 5, 8, 9)
+
+
+def hide_inputs(b, p, rng):
+    B = b["grid"].shape[0]
+    for chans, key in ((HIDE_OWN, "grid"), (HIDE_FOE, "grid"), (HIDE_SCAL, "scal")):
+        rows = torch.from_numpy(np.flatnonzero(rng.random(B) < p))
+        if len(rows):
+            ix = torch.tensor(chans)
+            if key == "grid":
+                b["grid"][rows[:, None], ix[None, :]] = 0
+            else:
+                b["scal"][rows[:, None], ix[None, :]] = 0
+    return b
+
+
+def _rows(o, b, sel):
+    """The model output and batch cut to the rows sel (the block pack is the forward's alone)."""
+    n = len(sel)
+    return ({k: v[sel] for k, v in o.items() if torch.is_tensor(v) and v.dim() > 0 and v.shape[0] == n},
+            {k: v[sel] for k, v in b.items() if torch.is_tensor(v) and v.dim() > 0 and v.shape[0] == n})
+
+
+def nan_report(step, loss, gn, parts, b, model, out):
+    """BARAI_NAN_HUNT: the non-finite loss parts, the inputs and labels holding non-finite values (count per key), the
+    parameters already non-finite, and the batch saved to <out>/nan-batch-<step>.npz."""
+    print("NAN HUNT step %d: loss %s, grad norm %s" % (step, float(loss), float(gn)), flush=True)
+    bad = {k: v for k, v in parts.items() if not math.isfinite(float(v))}
+    print("  loss parts not finite: %s" % (bad or "none (the gradient alone)"), flush=True)
+    flat = {}
+    for k, v in b.items():
+        for i, t in enumerate(v if isinstance(v, tuple) else (v,)):
+            name = k if not isinstance(v, tuple) else "%s.%d" % (k, i)
+            t = t.detach().cpu()
+            flat[name] = t.numpy()
+            if t.is_floating_point():
+                n = int((~torch.isfinite(t)).sum())
+                if n:
+                    print("  input %s: %d of %d not finite" % (name, n, t.numel()), flush=True)
+    for nm, p_ in model.named_parameters():
+        if not torch.isfinite(p_).all():
+            print("  parameter %s not finite" % nm, flush=True)
+        elif p_.grad is not None and not torch.isfinite(p_.grad).all():
+            print("  gradient of %s not finite" % nm, flush=True)
+    Path(out).mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(Path(out) / ("nan-batch-%06d.npz" % step), **flat)
+    print("  batch saved: %s" % (Path(out) / ("nan-batch-%06d.npz" % step)), flush=True)
+
+
 def losses(model, b, dev):
-    b = {k: v.to(dev) for k, v in b.items()}
-    o = model(b["grid"], b["scal"], b["tok"], b["mask"], b.get("etok"), b.get("emask"))
+    """One forward, then the losses by row (review 12-04): an AI seat's state (b['oo']) takes the outcome loss only;
+    with a teacher, a state of 160 units or fewer takes kd plus the labels at LABEL_W, a larger one the labels at 1;
+    the outcome loss runs over every state."""
+    b = {k: tuple(t.to(dev) for t in v) if isinstance(v, tuple) else v.to(dev) for k, v in b.items()}
+    o = model(b["grid"], b["scal"], b["tok"], b["mask"], b.get("etok"), b.get("emask"), pack=b.get("pack"))
+    oo = b["oo"].bool() if "oo" in b else torch.zeros(len(b["mask"]), dtype=torch.bool, device=b["mask"].device)
+    z = torch.zeros((), device=b["mask"].device)
+    total, logs = z, {}
+    if TEACHER is None:
+        if not oo.any():
+            total, logs = labels_loss(model, o, b, dev)
+        elif (~oo).any():
+            total, logs = labels_loss(model, *_rows(o, b, ~oo), dev)
+    else:
+        cnt = b["mask"].sum(1)
+        kd_rows = (cnt <= 160) & (cnt > 0) & ~oo
+        big = (cnt > 160) & ~oo
+        if kd_rows.any():
+            ro, rb = _rows(o, b, kd_rows)
+            kd = kd_losses(model, ro, rb, dev)
+            lab, logs = labels_loss(model, ro, rb, dev)
+            logs.update({k: v.item() for k, v in kd.items()})
+            total = sum(kd.values()) + LABEL_W * lab
+        if big.any():
+            lab, lg = labels_loss(model, *_rows(o, b, big), dev)
+            logs.update({"big_" + k: v for k, v in lg.items()})
+            total = total + lab
+    if "o_kind" in b and getattr(model, "o_q", None) is not None:
+        fo = model.forces(o["h"], o["u64"], b["force"], g=model.glayer_inputs(o, b))
+        l_o = outcome_loss(fo, b)
+        total = total + OUT_W * l_o
+        logs["o_out"] = l_o.item()
+    logs["oo_share"] = float(oo.float().mean())
+    return total, logs
+
+
+def labels_loss(model, o, b, dev):
+    """The players' labels (imitation, value and the label-only heads) on the rows given."""
     m = (b["mask"] & b["lossmask"]).float()  # revealed units are inputs this time, not predictions
     wr = b["w_rating"][:, None]
+    e5_sd = None
+    if E5_PATH:  # E5's advantage weight moves weight between states, never the batch's total
+        e5_sd = wr.std().item()  # logged as w_e5_sd: 0 would mean the weights never reached the batch
+        wr = wr / wr.mean().clamp(min=1e-6)
     wa = b["w_act"][:, None]
-    l_act = (F.binary_cross_entropy_with_logits(o["act"], b["act"], reduction="none") * m * wr * wa).sum() /         (m * wa).sum()
+    l_act = (F.binary_cross_entropy_with_logits(o["act"], b["act"], reduction="none") * m * wr * wa).sum() /         (m * wa).sum().clamp(min=1e-6)
     new = (b["act"] > 0) & b["mask"] & b["lossmask"]
     w = (b["w_out"] * wr)[new]
     if new.any():
-        l_kind = (F.cross_entropy(o["kind"][new], b["kind"][new].clamp(min=0), reduction="none") * w).sum() / w.sum()
-        l_cell = (F.cross_entropy(o["cells"][new], b["tcell"][new].clamp(min=0), reduction="none") * w).sum() / w.sum()
+        l_kind = (F.cross_entropy(o["kind"][new], b["kind"][new].clamp(min=0), reduction="none") * w).sum() / w.sum().clamp(min=1e-6)
+        l_cell = (F.cross_entropy(o["cells"][new], b["tcell"][new].clamp(min=0), reduction="none") * w).sum() / w.sum().clamp(min=1e-6)
         off = model.offset_at(o["h"], o["u64"], b["tcell"])[new]
-        l_off = ((off - b["toff"][new]).abs().sum(-1) * w).sum() / w.sum()
+        l_off = ((off - b["toff"][new]).abs().sum(-1) * w).sum() / w.sum().clamp(min=1e-6)
     else:
         l_kind = l_cell = l_off = torch.zeros((), device=dev)
     total = l_act + l_kind + l_cell + l_off
     logs = {"act": l_act.item(), "kind": l_kind.item(), "cell": l_cell.item(), "off": l_off.item()}
+    if e5_sd is not None:
+        logs["w_e5_sd"] = e5_sd
     if "ttgt" in b and "tgt" in o:
         # the attack's target among the enemy tokens (index 0 is "none"; contact_data.py labels the rules army's)
         sel = (b["ttgt"] >= 0) & b["mask"] & b["lossmask"]
@@ -153,7 +310,44 @@ def losses(model, b, dev):
         l_b = 10.0 * F.binary_cross_entropy_with_logits(o["b_eco"].float(), b["b_eco"])
         total = total + l_b
         logs["b_eco"] = l_b.item()
+    if "e2" in b and "e2" in o:
+        parts = e2_losses(o["e2"].float(), b["e2"])
+        total = total + E2_W * sum(parts.values())
+        logs.update({k: v.item() for k, v in parts.items()})
+    if "att" in b and "att" in o:
+        # the attack-commitment head (Fable 11-30): label only, its input detached in the model, so this trains the
+        # head and nothing else
+        t, p = b["att"], o["att"].float()
+        ok = ~torch.isnan(t[:, :2])
+        if ok.any():
+            l_a = F.binary_cross_entropy_with_logits(p[:, :2][ok], t[:, :2][ok])
+            total = total + l_a
+            logs["att"] = l_a.item()
+        if t.shape[1] > 2:
+            # HT: contact share and losses over 120 s, squared error (the same detached head)
+            ok = ~torch.isnan(t[:, 2:])
+            if ok.any():
+                l_c = F.mse_loss(p[:, 2:][ok], t[:, 2:][ok])
+                total = total + l_c
+                logs["att_risk"] = l_c.item()
     return total, logs
+
+
+# E2 (the Fable session 11-29): targets standardised by their spread over E0's 46,271 player states, so each term starts
+# near 1; E2_W (--e2-w) brings the three to about a third of the order losses
+E2_SCALE = ((2.3427, 0.9232), (0.4588, 0.2727))
+E2_W = 1.5
+
+
+def e2_losses(p, t):
+    out = {}
+    for j, name in ((0, "e2_rate"), (1, "e2_spend")):
+        ok = ~torch.isnan(t[:, j])
+        mu, sd = E2_SCALE[j]
+        out[name] = F.mse_loss(p[ok, j], (t[ok, j] - mu) / sd) if ok.any() else p.sum() * 0
+    ok = t[:, 2] >= 0
+    out["e2_next"] = F.cross_entropy(p[ok, 2:], t[ok, 2].long()) if ok.any() else p.sum() * 0
+    return out
 
 
 def belief_eval(rows):
@@ -219,16 +413,126 @@ def value_loss(pred, t):
     return l
 
 
+# the kd recipe (Workhorse's kd-recipe/, how s1-30k and s2-30k were made from g2): --teacher <g2> --label-w 0.1; the
+# student learns the teacher's outputs on every head serve reads, plus the players' labels at --label-w. With
+# BARAI_BLOCKS the student runs blocked and the teacher whole, on the states of 160 units or fewer (the teacher's own
+# regime): the sampled block limit makes those states the distillation signal for the blocked layout. Larger states
+# learn from the labels alone.
+TEACHER, LABEL_W = None, 0.1
+
+
+def _kl(s, t, w=None):
+    """KL(teacher || student) over the last axis, rows weighted by w (mean if none)."""
+    pt = torch.softmax(t.float(), -1)
+    kl = (pt * (torch.log_softmax(t.float(), -1) - torch.log_softmax(s.float(), -1))).sum(-1)
+    return kl.mean() if w is None else (kl * w).sum() / w.sum().clamp(min=1e-6)
+
+
+def _bce(s, t, w):
+    l_ = F.binary_cross_entropy_with_logits(s.float(), torch.sigmoid(t.float()), reduction="none")
+    pt = torch.sigmoid(t.float()).clamp(1e-6, 1 - 1e-6)
+    l_ = l_ + pt * torch.log(pt) + (1 - pt) * torch.log(1 - pt)
+    return (l_ * w).sum() / w.sum().clamp(min=1e-6)
+
+
+def attn_shift(p, w):
+    """Design (j) on the teacher: weighting a no-click by w moves the label term's optimum from p to p / (p + w (1-p));
+    the teacher's act target gets the same shift (w = 1: unchanged)."""
+    return p / (p + w * (1 - p)).clamp(min=1e-6)
+
+
+def _bce_p(s, pt, w):
+    """_bce against a target probability."""
+    pt = pt.float().clamp(1e-6, 1 - 1e-6)
+    l_ = F.binary_cross_entropy_with_logits(s.float(), pt, reduction="none")
+    l_ = l_ + pt * torch.log(pt) + (1 - pt) * torch.log(1 - pt)
+    return (l_ * w).sum() / w.sum().clamp(min=1e-6)
+
+
+def _per_joint(ft, js):
+    """The teacher's per-force outputs taken at each student force's joint group js (B, nf_s), -1 none."""
+    out = {}
+    ix = js.clamp(min=0)
+    for k, v in ft.items():
+        if torch.is_tensor(v) and v.dim() >= 2 and v.shape[:2] == ft["present"].shape:
+            g = ix.reshape(ix.shape + (1,) * (v.dim() - 2)).expand(ix.shape + v.shape[2:])
+            out[k] = v.gather(1, g)
+        else:
+            out[k] = v
+    out["present"] = out["present"] & (js >= 0)
+    return out
+
+
+def kd_losses(model, o, b, dev):
+    """The kd recipe's losses on rows of 160 units or fewer (losses cuts them); the teacher sees the enemy tokens it
+    was trained on (the first MAX_ETOKENS) and, with BARAI_GROUPS, gives each class group its joint group's force."""
+    et = b.get("etok")
+    em = b.get("emask")
+    if et is not None:
+        et, em = et[:, :MAX_ETOKENS], em[:, :MAX_ETOKENS]
+    with torch.no_grad():
+        t = TEACHER(b["grid"], b["scal"], b["tok"], b["mask"], et, em)
+    out = {}
+    m = (b["mask"] & b["lossmask"]).float()
+    out["k_act"] = _bce(o["act"], t["act"], m)
+    pu = (torch.sigmoid(t["act"].float()) + 0.1) * m
+    out["k_kind"] = _kl(o["kind"][m > 0], t["kind"][m > 0], pu[m > 0])
+    out["k_cell"] = _kl(o["cells"][m > 0], t["cells"][m > 0], pu[m > 0])
+    tc = t["cells"].argmax(-1)
+    with torch.no_grad():
+        toff = TEACHER.offset_at(t["h"], t["u64"], tc)
+    off = model.offset_at(o["h"], o["u64"], tc)
+    out["k_off"] = ((off.float() - toff.float()).abs().sum(-1) * pu).sum() / pu.sum().clamp(min=1e-6)
+    if "force" in b:
+        fs = model.forces(o["h"], o["u64"], b["force"], g=model.glayer_inputs(o, b))
+        with torch.no_grad():
+            if GROUPS and "joint" in b:
+                ft = TEACHER.forces(t["h"], t["u64"], b["joint"], g=TEACHER.glayer_inputs(t, b))
+                nfs = fs["present"].shape[1]
+                js = torch.full((len(b["force"]), nfs), -1, dtype=torch.long, device=b["force"].device)
+                um = b["force"] >= 0
+                rr = torch.arange(len(b["force"]), device=um.device)[:, None].expand_as(b["force"])
+                js[rr[um], b["force"][um]] = b["joint"][um]
+                ft = _per_joint(ft, js)
+            else:
+                ft = TEACHER.forces(t["h"], t["u64"], b["force"], g=TEACHER.glayer_inputs(t, b))
+        fm = (b["f_mask"][:, :ft["present"].shape[1]] & ft["present"]).float()
+        tp = torch.sigmoid(ft["act"].float())
+        if "f_attn_t" in b:   # design (j): the teacher's click odds divided by the force's no-click weight, rows at 1
+            tp = attn_shift(tp, b["f_attn_t"][:, :fm.shape[1]].float())
+        out["k_f_act"] = _bce_p(fs["act"], tp, fm)
+        pf = (tp + 0.1) * fm
+        sel = fm > 0
+        if sel.any():
+            out["k_f_kind"] = _kl(fs["kind"][sel], ft["kind"][sel], pf[sel])
+            out["k_f_cell"] = _kl(fs["cells"][sel], ft["cells"][sel], pf[sel])
+            out["k_f_goal"] = 0.3 * _kl(fs["goal"][sel], ft["goal"][sel])
+            top = ft["cells"].float().topk(16, -1).indices
+            jt, js = ft["judge"].float().gather(2, top), fs["judge"].float().gather(2, top)
+            out["k_f_judge"] = 0.3 * F.smooth_l1_loss(js[sel], jt[sel])
+            out["k_f_spread"] = _bce(fs["spread"], ft["spread"], pf)
+            out["k_f_shape"] = (((fs["shape"].float() - ft["shape"].float()) ** 2).sum(-1) * pf).sum() / pf.sum()
+            fc = ft["cells"].argmax(-1)
+            with torch.no_grad():
+                tfo = TEACHER.offset_at(ft["fh"], t["u64"], fc)
+            fo_ = model.offset_at(fs["fh"], o["u64"], fc)
+            out["k_f_off"] = ((fo_.float() - tfo.float()).abs().sum(-1) * pf).sum() / pf.sum()
+        inf = ((b["force"] >= 0) & b["mask"]).float()
+        out["k_f_member"] = _bce(fs["member"], ft["member"], inf)
+    return out
+
+
 def force_losses(model, o, b, wr, dev):
     """The force heads (his 11-20, one order per group): click or not on every force (quiet steps up-weighted like the
     unit act head); for clicked forces the kind, place, offset, point-or-line and the line's shape, weighted by the
     click's rating; the 60-s hindsight goal on every force that has one."""
-    fo = model.forces(o["h"], o["u64"], b["force"])
+    fo = model.forces(o["h"], o["u64"], b["force"], nf=b["f_mask"].shape[1], g=model.glayer_inputs(o, b))
     z = torch.zeros((), device=dev)
     fm = (b["f_mask"] & fo["present"]).float()
     wa = b["w_act"][:, None]
-    out = {"f_act": (F.binary_cross_entropy_with_logits(fo["act"], b["f_click"], reduction="none") * fm * wr * wa).sum()
-           / (fm * wa).sum().clamp(min=1e-6)}
+    fa = fm * b["f_attn"] if "f_attn" in b else fm   # design (j): a no-click weighted by the attention it could have had
+    out = {"f_act": (F.binary_cross_entropy_with_logits(fo["act"], b["f_click"], reduction="none") * fa * wr * wa).sum()
+           / (fa * wa).sum().clamp(min=1e-6)}
     # a synthetic click (data._wake_idle: own games, parked idle) teaches the click head only: it has no place
     clicked = (b["f_click"] > 0) & (fm > 0) & (b["f_cell"] >= 0)
     if clicked.any():
@@ -278,6 +582,25 @@ def force_losses(model, o, b, wr, dev):
     return out
 
 
+def outcome_loss(fo, b):
+    """The outcome head (design (g)2): Huber between the predicted [trade, territory, extractors] of the action each
+    force took (its clicked cell, keep, or no order) and what followed; unknown measures, unlabelled forces (f_mask)
+    left out; weighted by the force's metal."""
+    nf = fo["present"].shape[1]
+    k, v, w = b["o_kind"][:, :nf], b["o_val"][:, :nf], b["o_w"][:, :nf]
+    ocell = b["o_cell"][:, :nf]
+    cell = ocell.clamp(min=0)
+    pc = torch.gather(fo["o_cells"], 3, cell[:, :, None, None].expand(-1, -1, 3, 1))[..., 0]
+    pred = torch.where((k == 0)[..., None], pc, torch.where((k == 1)[..., None], fo["o_alt"][:, :, 0], fo["o_alt"][:, :, 1]))
+    ok = (k >= 0) & fo["present"] & b["f_mask"][:, :nf] & ((k != 0) | (ocell >= 0))
+    m = torch.isfinite(v) & ok[..., None]
+    if not m.any():
+        return torch.zeros((), device=v.device)
+    # each force weighted by its metal (o_w, capped at 1): a lone cheap unit trading nothing counts little
+    wm = w[..., None].expand_as(v)[m]
+    return (F.smooth_l1_loss(pred[m], v[m], reduction="none") * wm).sum() / wm.sum().clamp(min=1e-6)
+
+
 
 
 @torch.no_grad()
@@ -285,7 +608,7 @@ def force_eval(model, o, bd, b, st):
     """Held-out force measures: the click rate per force-step (players, weighted for quiet-step sampling, vs the
     model's mean chance); for clicked forces, how far the model's best place is from the player's click target
     against just staying at the force's centre; the same for the 60-s goal; point-or-line accuracy."""
-    fo = model.forces(o["h"], o["u64"], bd["force"])
+    fo = model.forces(o["h"], o["u64"], bd["force"], nf=b["f_mask"].shape[1], g=model.glayer_inputs(o, bd))
     fm = (b["f_mask"] & fo["present"].cpu()).numpy()
     wa = np.broadcast_to(b["w_act"].numpy()[:, None], fm.shape)
     pc = torch.sigmoid(fo["act"]).cpu().numpy()
@@ -396,6 +719,9 @@ def evaluate(model, games, dev, n_games=40, per_game=40, only=None):
     """only: {path: teams}, to score only those teams' orders (the rules sides of own games)."""
     model.eval()
     rng = random.Random(1)
+    import data as data_
+    data_._block_rng = np.random.default_rng(1)   # the sampled block limit, the same at every eval
+    reveal_rng = random.Random(11) if os.environ.get("BARAI_EVAL_REVEAL") == "1" else None
     games = games[:]
     rng.shuffle(games)
     acts, preds, kinds_t, kinds_p = [], [], [], []
@@ -409,8 +735,11 @@ def evaluate(model, games, dev, n_games=40, per_game=40, only=None):
     spot_player, spot_model, spot_mass_yes, spot_mass_no = [], [], [], []
     f_stats = {}
     v_pred, v_true = [], []
-    b_rows = []
+    b_rows, e2_rows, att_rows = [], [], []
     for path in games[:n_games]:
+        if HIS_GAME.is_set():  # a held-out pass pauses too, between games
+            while his_game():
+                time.sleep(30)
         g = Game(path, rng=np.random.default_rng(7))
         if not g.examples:
             continue
@@ -419,12 +748,16 @@ def evaluate(model, games, dev, n_games=40, per_game=40, only=None):
         exs = [e for e in exs if len(e["tok"])]
         if not exs:
             continue
+        if reveal_rng is not None:
+            # BARAI_EVAL_REVEAL=1: as serve's rounds show the state (a random share of units marked as decided, the
+            # same draws for every model); the shown units are scored no more than the loss scores them
+            exs = [reveal(e, reveal_rng) for e in exs]
         b = collate(exs)
         if os.environ.get("BARAI_EVAL_SKILL"):
             # ask the model to play at one skill (data.py's skill scalars), as serve --skill does
             b["scal"][:, 8], b["scal"][:, 9] = 1.0, float(os.environ["BARAI_EVAL_SKILL"]) / 50
-        bd = {k: v.to(dev) for k, v in b.items()}
-        o = model(bd["grid"], bd["scal"], bd["tok"], bd["mask"], bd.get("etok"), bd.get("emask"))
+        bd = {k: tuple(t.to(dev) for t in v) if isinstance(v, tuple) else v.to(dev) for k, v in b.items()}
+        o = model(bd["grid"], bd["scal"], bd["tok"], bd["mask"], bd.get("etok"), bd.get("emask"), pack=bd.get("pack"))
         if "force" in bd:
             force_eval(model, o, bd, b, f_stats)
         if "v_t" in b:
@@ -433,7 +766,11 @@ def evaluate(model, games, dev, n_games=40, per_game=40, only=None):
         if "b_eco" in b and "b_eco" in o:
             bl, bt, bg = o["b_eco"].float().cpu().numpy(), b["b_eco"].numpy(), b["grid"].numpy()
             b_rows.extend((bl[i], bt[i], bg[i]) for i in range(len(bl)))
-        msk = b["mask"].numpy()
+        if "e2" in b and "e2" in o:
+            e2_rows.append((o["e2"].float().cpu().numpy(), b["e2"].numpy()))
+        if "att" in b and "att" in o:
+            att_rows.append((o["att"].float().cpu().numpy(), b["att"].numpy()))
+        msk = (b["mask"] & b["lossmask"]).numpy() if reveal_rng is not None else b["mask"].numpy()
         acts.append(b["act"].numpy()[msk])
         pact = torch.sigmoid(o["act"]).cpu().numpy()
         preds.append(pact[msk])
@@ -566,6 +903,36 @@ def evaluate(model, games, dev, n_games=40, per_game=40, only=None):
         fs.update(value_eval(np.concatenate(v_pred), np.concatenate(v_true)))
     if b_rows:
         fs.update(belief_eval(b_rows))
+    if e2_rows:
+        p, t = np.concatenate([r[0] for r in e2_rows]), np.concatenate([r[1] for r in e2_rows])
+        for j, name in ((0, "e2_rate_r2"), (1, "e2_spend_r2")):
+            ok = ~np.isnan(t[:, j])
+            if ok.sum() > 2:
+                mu, sd = E2_SCALE[j]
+                y = (t[ok, j] - mu) / sd
+                fs[name] = round(float(1 - np.mean((p[ok, j] - y) ** 2) / max(np.var(y), 1e-9)), 4)
+        ok = t[:, 2] >= 0
+        if ok.any():
+            lg = p[ok, 2:] - p[ok, 2:].max(1, keepdims=True)
+            lp = lg - np.log(np.exp(lg).sum(1, keepdims=True))
+            fs["e2_next_ll"] = round(float(-lp[np.arange(ok.sum()), t[ok, 2].astype(int)].mean()), 4)
+    if att_rows:
+        # held-out logloss of the attack-commitment head, and of the base rate (the probe and the ceiling are the bar)
+        p, t = np.concatenate([r[0] for r in att_rows]), np.concatenate([r[1] for r in att_rows])
+        for j, h in ((0, 60), (1, 120)):
+            ok = ~np.isnan(t[:, j])
+            if ok.sum() > 10:
+                y, q = t[ok, j], np.clip(1 / (1 + np.exp(-p[ok, j])), 1e-6, 1 - 1e-6)
+                r = np.clip(y.mean(), 1e-6, 1 - 1e-6)
+                fs["att%d_ll" % h] = round(float(-(y * np.log(q) + (1 - y) * np.log(1 - q)).mean()), 4)
+                fs["att%d_ll_base" % h] = round(float(-(y * np.log(r) + (1 - y) * np.log(1 - r)).mean()), 4)
+                fs["att%d_rate" % h] = round(float(y.mean()), 3)
+        for j, name in ((2, "contact120"), (3, "lost120")):
+            if t.shape[1] > j:
+                ok = ~np.isnan(t[:, j])
+                if ok.sum() > 10:
+                    y, q = t[ok, j], p[ok, j]
+                    fs["%s_r2" % name] = round(float(1 - ((y - q) ** 2).sum() / max(((y - y.mean()) ** 2).sum(), 1e-9)), 4)
     return {**fs, "tokens": len(a), "new_rate": round(float(base), 4), "act_logloss": round(float(ll), 4),
             "act_logloss_base": round(float(ll0), 4), "kind_acc": round(float((kt == kp).mean()), 3),
             "kind_acc_always_move": round(float((kt == 1).mean()), 3), "orders": len(d_model),
@@ -612,7 +979,17 @@ def main(a):
     test = [g for g in games if held_out(g)] or train[:2]
     dev = opt("--device", "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
     print("games: %d train, %d held out; device %s" % (len(train), len(test), dev), flush=True)
+    if "--seed" in a:
+        torch.manual_seed(int(opt("--seed", "0")))
     model = ArmyNet(*arch_of(opt("--init", "") or opt("--eval-only", ""))).to(dev)
+    if "--teacher" in a and "--eval-only" not in a:
+        global TEACHER, LABEL_W
+        LABEL_W = float(opt("--label-w", "0.1"))
+        TEACHER = load_widened(ArmyNet(*arch_of(opt("--teacher", ""))).to(dev), opt("--teacher", ""), dev).eval()
+        for p_ in TEACHER.parameters():
+            p_.requires_grad_(False)
+        print("kd: teacher %s (unblocked, states of 160 units or fewer), label weight %g" % (
+            opt("--teacher", ""), LABEL_W), flush=True)
     if "--eval-only" in a:
         load_widened(model, opt("--eval-only", ""), dev)
         print(evaluate(model, games if "--eval-all" in a else test, dev, per_game=int(opt("--per-game", "40"))))
@@ -620,13 +997,29 @@ def main(a):
     steps = int(opt("--steps", "20000"))
     out = Path(opt("--out", str(REPO / "runtime" / "armynet" / time.strftime("%Y%m%d-%H%M"))))
     out.mkdir(parents=True, exist_ok=True)
-    if "--init" in a:
+    # --resume: continue this --out run from its last checkpoint (train-state.pt: step, optimizer, schedule, written
+    # beside every model-<step>.pt), so a crash costs at most one save interval
+    resumed = torch.load(out / "train-state.pt", map_location=dev, weights_only=False) if "--resume" in a else None
+    if resumed is not None:
+        model.load_state_dict(torch.load(out / ("model-%06d.pt" % resumed["step"]), map_location=dev))
+        print("resumed from %s at step %d" % (out / ("model-%06d.pt" % resumed["step"]), resumed["step"]), flush=True)
+    elif "--init" in a:
         load_widened(model, opt("--init", ""), dev, log=lambda s: print(s, flush=True))
+    if getattr(model, "hist_tok", None) is not None:
+        # HT standardises the history block with runtime/armynet/hist-norm.json (hist_norm.py); without it the
+        # buffers stay 0 / 1 and the run would train on unscaled inputs
+        if float(model.hist_sd[:-1].sub(1).abs().sum()) == 0:
+            raise SystemExit("HT: runtime/armynet/hist-norm.json not loaded (model.HIST_NORM); run hist_norm.py")
+        print("HT: %d history tokens, standardised (sd %.3f-%.3f)" % (
+            len(model.hist_tok), float(model.hist_sd[:-1].min()), float(model.hist_sd[:-1].max())), flush=True)
     save_every = int(opt("--save-every", "0"))
     start = int(opt("--start-step", "0"))  # a continued run keeps its place on the rate's decay
     dl = torch.utils.data.DataLoader(Stream(train, roots=roots if "--refresh" in a else None, augment="--mirror" in a, late="--late" in a,
-                                            rounds="--rounds" in a, own=find_games(opt("--own", "").split(",")) if "--own" in a else (),
-                                            own_share=float(opt("--own-share", "0.25"))),
+                                            rounds="--rounds" in a, own=[g for g in find_games(opt("--own", "").split(",")) if not held_out(g)] if "--own" in a else (),
+                                            own_share=float(opt("--own-share", "0.25")),
+                                            eco_share=float(opt("--eco-share", "0")),
+                                            seed=int(opt("--seed", "0")) + (resumed["step"] if resumed else 0),
+                                            fixed="--seed" in a),
                                      batch_size=int(opt("--batch", "32")), collate_fn=functools.partial(collate, numpy=True),
                                      num_workers=int(opt("--workers", "4")), persistent_workers=int(opt("--workers", "4")) > 0)
     contact_it, contact_share = None, float(opt("--contact-share", "0.0"))
@@ -642,6 +1035,13 @@ def main(a):
             ContactExamples(ctrain), batch_size=int(opt("--batch", "32")), collate_fn=functools.partial(collate, numpy=True),
             num_workers=int(opt("--contact-workers", "2")), persistent_workers=int(opt("--contact-workers", "2")) > 0))
     crng = random.Random(7)
+    import yield_guard
+    his_game_flag = HIS_GAME
+    yield_guard.start(on_game=his_game_flag.set)
+    hide_p, hrng = float(opt("--hide", "0")), np.random.default_rng(11)
+    global E2_W
+    E2_W = float(opt("--e2-w", str(E2_W)))
+    eval_every = int(opt("--eval-every", "2000"))
     # --learn-only: these parameter prefixes learn at the full rate, the rest at --rest-lr times it, 0 = frozen
     learn = tuple(filter(None, opt("--learn-only", "").split(",")))
     lr0 = float(opt("--lr", "3e-4"))  # the peak rate (OneCycle) or the held one before decay (--constant-lr)
@@ -664,47 +1064,97 @@ def main(a):
             optim, lambda s: min(1.0, (s + 1) / 500) * 0.67 / math.sqrt(max(1.0, (s + start) / 5000.0)))
     else:
         sched = torch.optim.lr_scheduler.OneCycleLR(optim, [g["lr"] for g in groups], total_steps=steps, pct_start=0.05)
+    step0 = 0
+    if resumed is not None:
+        optim.load_state_dict(resumed["optim"])
+        sched.load_state_dict(resumed["sched"])
+        step0 = resumed["step"]
     t0, agg = time.time(), {}
     # heads new to a checkpoint learn alone first: their early errors would otherwise reach the trained trunk (11-20:
     # 30 steps of fresh force heads raised the unit act loss 0.06 -> 0.23)
     fresh_steps = int(opt("--fresh-steps", "0"))
     fresh = [p_ for k, p_ in model.named_parameters() if k.startswith(tuple(opt("--fresh-prefix", "f_").split(",")))]
+    if getattr(model, "g_layer", None) is not None:
+        # review 12-05 of the group layer: settings that would leave it unlearned without a word
+        if not any(p_.requires_grad for k, p_ in model.named_parameters() if k.startswith("g_")):
+            raise SystemExit("BARAI_GLAYER: --learn-only freezes the group layer (g_in, g_layer, g_out); add g_ to it")
+        if fresh_steps and "g_" not in opt("--fresh-prefix", "f_").split(","):
+            raise SystemExit("BARAI_GLAYER: a warm-up (--fresh-steps) needs --fresh-prefix f_,g_")
+        if hide_p > 0:
+            raise SystemExit("BARAI_GLAYER: no --hide (the front input reads the side's units directly, around it)")
+        if model.outcome_detach or int(os.environ.get("BARAI_OUTCOME_WARMUP", "0") or 0):
+            print("BARAI_GLAYER: the outcome head reads fh detached, so the outcome loss does not teach the group layer "
+                  "while detached", flush=True)
     # workers hand back numpy arrays: on Windows a batch of ~30 tensors through the worker queue cost more than
     # building it (6 workers: 1.9 batches/s as tensors, 3.3 as arrays)
-    for step, b in enumerate(dl, 1):
+    warm = int(os.environ.get("BARAI_OUTCOME_WARMUP", "0"))   # the outcome head reads the trunk detached this long
+    # --accum A: each step sums the gradients of A batches (the Mac: batch 16 x 2); --empty-cache-every N: release the
+    # allocator's cache every N steps (MPS)
+    accum = max(int(opt("--accum", "1")), 1)
+    ec_every = int(opt("--empty-cache-every", "0"))
+    has_grad = False
+    for mstep, b in enumerate(dl, 1):
+        step = step0 + (mstep - 1) // accum + 1
+        first, last_m = (mstep - 1) % accum == 0, mstep % accum == 0
+        if warm and getattr(model, "o_q", None) is not None:
+            if model.outcome_detach != (step <= warm):
+                print("outcome head %s at step %d" % ("detached" if step <= warm else "through the trunk", step), flush=True)
+            model.outcome_detach = step <= warm
         if contact_it is not None and crng.random() < contact_share:
             b = next(contact_it)   # this step learns from the rules army in contact instead of the player batch
-            b = {k: torch.from_numpy(v) for k, v in b.items()}
+            b = {k: tuple(torch.from_numpy(t) for t in v) if isinstance(v, tuple) else torch.from_numpy(v) for k, v in b.items()}
             loss, parts = losses(model, b, dev)
             parts = {"c_" + k: v for k, v in parts.items()}
         else:
-            b = {k: torch.from_numpy(v) for k, v in b.items()}
+            b = {k: tuple(torch.from_numpy(t) for t in v) if isinstance(v, tuple) else torch.from_numpy(v) for k, v in b.items()}
+            if hide_p > 0:
+                b = hide_inputs(b, hide_p, hrng)
             loss, parts = losses(model, b, dev)
-        optim.zero_grad()
-        loss.backward()
-        if step <= fresh_steps:
-            keep = {id(p_) for p_ in fresh}
-            for p_ in model.parameters():
-                if id(p_) not in keep:
-                    p_.grad = None
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        optim.step()
-        sched.step()
+        if first:
+            optim.zero_grad()
+            has_grad = False
+        if loss.requires_grad:   # else nothing to learn in this batch (AI seats only, none with an outcome label)
+            (loss / accum).backward()
+            has_grad = True
+        if last_m and has_grad:
+            if step <= fresh_steps:
+                keep = {id(p_) for p_ in fresh}
+                for p_ in model.parameters():
+                    if id(p_) not in keep:
+                        p_.grad = None
+            gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            if NAN_HUNT and (not NAN_HUNT_STEPS or step <= NAN_HUNT_STEPS) and not (torch.isfinite(loss) and torch.isfinite(gn)):
+                nan_report(step, loss, gn, parts, b, model, out)
+                return 1
+            optim.step()
+        if last_m:
+            sched.step()
         for k, v in parts.items():
-            agg[k] = agg.get(k, 0) + v
-        if step % 200 == 0 and his_game():
-            print("his game is running: paused", flush=True)
+            agg[k] = agg.get(k, 0) + v / accum
+        if not last_m:
+            continue
+        if ec_every and step % ec_every == 0:
+            if dev == "mps":
+                torch.mps.empty_cache()
+            elif dev == "cuda":
+                torch.cuda.empty_cache()
+        if his_game_flag.is_set():  # set within 10 s of his game starting (yield_guard)
+            print("his game is running: paused at step %d" % step, flush=True)
             while his_game():
-                time.sleep(120)
+                time.sleep(30)
+            his_game_flag.clear()
+            print("his game is over: resumed", flush=True)
         if step % 200 == 0:
-            print("step %d %.0fs " % (step, time.time() - t0) + " ".join("%s %.3f" % (k, v / 200) for k, v in agg.items()),
-                  flush=True)
+            gpu = (" gpu_peak_gb %.2f" % (torch.cuda.max_memory_allocated() / 2 ** 30)) if dev == "cuda" else ""
+            print("step %d %.0fs " % (step, time.time() - t0) + " ".join("%s %.3f" % (k, v / 200) for k, v in agg.items())
+                  + gpu, flush=True)
             agg = {}
-        if step % 2000 == 0 or step == steps:
+        if step % eval_every == 0 or step == steps:
             save_atomic(model.state_dict(), out / "model.pt")
             print("eval", evaluate(model, test, dev), flush=True)
         if save_every and step % save_every == 0:
             save_atomic(model.state_dict(), out / ("model-%06d.pt" % step))
+            save_atomic({"step": step, "optim": optim.state_dict(), "sched": sched.state_dict()}, out / "train-state.pt")
             print("checkpoint", step, flush=True)
         if step >= steps:
             break

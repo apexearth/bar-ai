@@ -13,7 +13,8 @@ for m in "$@"; do
     demo=$(ls "$m"/*.sdfz 2>/dev/null | head -1)
     [ -z "$demo" ] && { echo "$name: no replay"; continue; }
     [ -f "$ROOT/$name/$name.npz" ] && { echo "$name: built"; continue; }
-    while tasklist | grep -qi "^spring.exe"; do sleep 60; done
+    while python -c "import sys; sys.path.insert(0, 'tools'); import mp_archive; sys.exit(0 if mp_archive.his_game_running() else 1)"; do sleep 60; done
+    while [ "$(tasklist //FI "IMAGENAME eq spring-headless.exe" | grep -c spring-headless)" -ge 4 ]; do sleep 60; done
     rec=matches/rec-$name
     python tools/replay_orders.py one "$demo" "$rec" > "$rec.log" 2>&1
     if [ ! -f "$rec/orders.txt.gz" ]; then echo "$name: no orders ($rec.log)"; continue; fi

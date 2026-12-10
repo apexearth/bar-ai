@@ -35,6 +35,15 @@ def newest_weights(wdir, init):
     return Path(init), "0"
 
 
+BLITZ_TWEAKS = ("tweakdefs", "tweakunits") + tuple("tweakunits%d" % k for k in range(1, 10))
+
+
+def is_blitz(scenario):
+    """The scenario file says blitz = true (it spawns Blitz units: Legion, the lobby's tweaked stats)."""
+    p = REPO / "game-patches" / "arena_scenarios" / (scenario + ".lua")
+    return p.exists() and any(ln.strip().startswith("blitz = true") for ln in p.read_text().splitlines())
+
+
 def main(a):
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", required=True)
@@ -53,11 +62,17 @@ def main(a):
     ap.add_argument("--label", default="", help="an eval arm's name: the run is listed in runtime/armynet/gym/eval/runs.txt")
     ap.add_argument("--control", default="", help="a scripted plan for ally 0 from the scenario file; no model")
     ap.add_argument("--speed", type=float, default=0, help="default 4 with the model (serve keeps up, as model_vs_rules.sh), 20 for a scripted control")
+    ap.add_argument("--serve", default="serve_gym.py", help="the serve script in tools/armynet: serve_gym.py (tries for "
+                                                           "the learner) or serve_guards.py (a played model and its "
+                                                           "guard flags, scored by the gadget's lines; --init is the model)")
+    ap.add_argument("--rules", action="store_true", help="our AI's own army commands ally 0: no model, no control")
     o = ap.parse_args(a)
     if mp_archive.his_game_running():
         print("his game is running: no engines")
         return 1
-    lane = o.lane
+    # --lane name:suffix runs a second engine on a lane's deployed AI in its own write dir (_engine-<name>-<suffix>)
+    lane, _, wsuf = o.lane.partition(":")
+    engine_dir = "_engine-" + lane + ("-" + wsuf if wsuf else "")
     env = dict(os.environ, BARAI_LANE=lane, BARAI_ABSENT="1")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     actor = "%s-%s-%s" % (os.environ.get("COMPUTERNAME", "pc").lower(), o.scenario, stamp)
@@ -66,21 +81,42 @@ def main(a):
     mods = ["dev_arena=1", "dev_arena_pure=1", "dev_arena_scenario=" + o.scenario, "dev_arena_seed=%d" % o.seed]
     if o.control:
         mods.append("dev_arena_control0=" + o.control)
+    if o.label:
+        mods.append("dev_arena_label=" + o.label)   # the arm's name in the defend scenario's lines
     if o.debug:
         mods.append("dev_arena_debug=1")
     cmd = [sys.executable, str(REPO / "tools" / "run_match.py"), "--a", "Apex%s:lane-%s" % (lane, lane),
            "--b", "Apex%s:lane-%s" % (lane, lane), "--map", "Red Comet Remake 1.8", "--minutes", str(o.minutes),
-           "--seed", str(o.seed), "--speed", str(o.speed or (20 if o.control else 4)), "--sides", "Armada,Armada",
+           "--seed", str(o.seed), "--speed", str(o.speed or (20 if (o.control or o.rules) else 4)), "--sides", "Armada,Armada",
            "--out", str(out)]
+    if wsuf:
+        cmd += ["--write-dir", str(REPO / "matches" / engine_dir)]
+    if is_blitz(o.scenario):
+        # a Battle Blitz scenario (s5): the lobby's tweaks and settings as tools/armynet/blitz_games.sh, and the
+        # Blitz unit stats for the model's tokens
+        live = REPO / "runtime" / "battleblitz" / "live"
+        mods += ["experimentallegionfaction=1", "multiplier_energyconversion=0.5", "multiplier_energyproduction=0.8"]
+        mods += ["%s=@%s" % (f, live / (f + ".b64")) for f in BLITZ_TWEAKS]
+        env["ARMYNET_DEFS"] = str(REPO / "runtime" / "armynet" / "defs-blitz.json")
     for m in mods:
         cmd += ["--modoption", m]
-    if not o.control:
+    model = not (o.control or o.rules)
+    if model:
         cmd += ["--ai-option", "armynet=1", "--ai-option-b", "armynet=0"]
     t0 = time.time()
     match = subprocess.Popen(cmd, env=env, stdout=open(str(out) + ".log", "w"), stderr=subprocess.STDOUT)
     serve = None
-    if not o.control:
-        bridge = REPO / "matches" / ("_engine-" + lane) / "AI" / "Skirmish" / ("Apex" + lane) / ("lane-" + lane) / "armynet-t0"
+    if model and o.serve != "serve_gym.py":
+        bridge = REPO / "matches" / engine_dir / "AI" / "Skirmish" / ("Apex" + lane) / ("lane-" + lane) / "armynet-t0"
+        while match.poll() is None and not ((bridge / "armynet_static.txt").exists()
+                                            and (bridge / "armynet_static.txt").stat().st_mtime >= t0):
+            time.sleep(1)
+        print("actor %s: %s %s %s" % (actor, o.serve, o.init, o.flags), flush=True)
+        serve = subprocess.Popen([sys.executable, "-u", str(REPO / "tools" / "armynet" / o.serve), "--dir", str(bridge),
+                                  "--model", o.init, "--keep", KEEP] + o.flags.split(),
+                                 env=env, stdout=open(str(out) + ".serve.log", "w"), stderr=subprocess.STDOUT)
+    elif model:
+        bridge = REPO / "matches" / engine_dir / "AI" / "Skirmish" / ("Apex" + lane) / ("lane-" + lane) / "armynet-t0"
         while match.poll() is None and not ((bridge / "armynet_static.txt").exists()
                                             and (bridge / "armynet_static.txt").stat().st_mtime >= t0):
             time.sleep(1)
@@ -100,7 +136,7 @@ def main(a):
     # armynet_try.txt ("start N" / "end N <result> <score>"), rewritten whole each time. They are read from the gadgets'
     # own log (dev_log_sink.lua), written as they happen; the infolog holds them back until it flushes (11-28: all of a
     # 30-minute run's lines arrived at its end)
-    live = REPO / "matches" / ("_engine-" + lane) / "barai-gadgets.log"
+    live = REPO / "matches" / engine_dir / "barai-gadgets.log"
     pos, ntry = 0, 0
     while match.poll() is None:
         time.sleep(1)

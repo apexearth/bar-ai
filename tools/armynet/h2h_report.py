@@ -120,7 +120,7 @@ def main():
     a, b = names[0], names[-1]
     wins = defaultdict(int)
     print(f"{'seed':>4} {'winner':>8} {'min':>5}  per game: {a} vs {b}")
-    for seed, s, tm, r in sorted(games):
+    for seed, s, tm, r in sorted(games, key=lambda g: g[0]):
         specs = r.get("winners") or []
         w = tm.get(specs[0]) if specs else None
         wins[w or "draw"] += 1

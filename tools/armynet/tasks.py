@@ -55,6 +55,77 @@ def forces_at(task, x, z):
     return out
 
 
+GROUP_CAP = 96
+
+
+def groups_at(task, x, z, mclass, uid, cap=GROUP_CAP):
+    """The groups of the group reader (runtime/armynet/group-model-design.md), the same in training, serve.py and the
+    helper. task: per unit its live task id or -1; mclass: its movement class (int); uid: its unit id, which fixes
+    every order this rule visits. A live task is one joint group; units in none are clustered by where they stand
+    (GROUP_R, any class), and each cluster is one joint group. A joint group splits by class into groups. Past cap,
+    the two nearest groups of one class merge (centroid distance, then the smaller pair, then the lower ids), the
+    merged group keeping the bigger one's joint id. Returns (group per unit, joint id per group, class per group)."""
+    task, x, z = np.asarray(task), np.asarray(x, np.float64), np.asarray(z, np.float64)
+    mclass, uid = np.asarray(mclass), np.asarray(uid)
+    order = np.argsort(uid, kind="stable")
+    joint = np.full(len(task), -1, np.int64)
+    ids = {}
+    for j in order.tolist():
+        if task[j] >= 0:
+            joint[j] = ids.setdefault(int(task[j]), len(ids))
+    free = [j for j in order.tolist() if task[j] < 0]
+    nj = len(ids)
+    for k, grp in enumerate(cluster_targets([[j, x[j], z[j]] for j in free], 1, 2)):
+        for r in grp:
+            joint[int(r[0])] = nj + k
+    members = {}
+    for j in order.tolist():
+        members.setdefault((int(joint[j]), int(mclass[j])), []).append(j)
+    keys = sorted(members, key=lambda k: min(uid[members[k]]))
+    groups = [[k[0], k[1], members[k]] for k in keys]   # joint id, class, members
+    if len(groups) > cap:
+        cx = np.array([x[g[2]].mean() for g in groups])
+        cz = np.array([z[g[2]].mean() for g in groups])
+        cls = np.array([g[1] for g in groups])
+        size = np.array([len(g[2]) for g in groups], np.float64)
+        dist = (cx[:, None] - cx[None, :]) ** 2 + (cz[:, None] - cz[None, :]) ** 2
+        dist[(cls[:, None] != cls[None, :]) | np.tri(len(groups), dtype=bool)] = np.inf
+        alive = np.ones(len(groups), bool)
+        rowmin = dist.min(1)
+        left = len(groups)
+        while left > cap:
+            m = rowmin.min()
+            if not np.isfinite(m):
+                break
+            pairs = [(r, c) for r in np.nonzero(rowmin == m)[0].tolist() for c in np.nonzero(dist[r] == m)[0].tolist()]
+            pick = min((size[r] + size[c], r, c) for r, c in pairs)
+            a, b = pick[1], pick[2]
+            old_a, old_b = dist[:, a].copy(), dist[:, b].copy()
+            big = a if size[a] >= size[b] else b
+            groups[a] = [groups[big][0], groups[a][1], sorted(groups[a][2] + groups[b][2], key=lambda j: uid[j])]
+            alive[b] = False
+            size[a] += size[b]
+            cx[a], cz[a] = x[groups[a][2]].mean(), z[groups[a][2]].mean()
+            dist[b, :] = dist[:, b] = np.inf
+            row = (cx[a] - cx) ** 2 + (cz[a] - cz) ** 2
+            ok = alive & (cls == cls[a])
+            ok[a] = False
+            dist[a, :] = np.where(ok & (np.arange(len(groups)) > a), row, np.inf)
+            dist[:, a] = np.where(ok & (np.arange(len(groups)) < a), row, np.inf)
+            left -= 1
+            # rows whose minimum sat in column a or b are recomputed; the rest can only gain column a's new values
+            stale = ((rowmin == old_a) | (rowmin == old_b)) & np.isfinite(rowmin)
+            stale[a] = True
+            rowmin = np.minimum(rowmin, dist[:, a])
+            rowmin[stale] = dist[stale].min(1)
+            rowmin[b] = np.inf
+        groups = [g for g, al in zip(groups, alive) if al]
+    out = np.full(len(task), -1, np.int64)
+    for gi, g in enumerate(groups):
+        out[g[2]] = gi
+    return out, np.array([g[0] for g in groups], np.int64), np.array([g[1] for g in groups], np.int64)
+
+
 class Tracker:
     """Feed order groups in frame order; read each unit's task and each task's state at any time after."""
 
@@ -112,6 +183,64 @@ class Tracker:
         self.tasks[tid]["units"] |= units
         self.tasks[tid]["last"] = frame
         return tid
+
+
+BLOCK = 160
+
+
+def blocks_at(joint, x, z, uid, limit=BLOCK):
+    """The attention blocks of the group model (Fable 12-04): each unit attends to the units of its block only. A block
+    is joint groups packed by nearness up to `limit` units: the largest unpacked item first, then the nearest item
+    (any class) that still fits, until none does. A joint group over the limit is first cut into chunks: the member
+    farthest from the rest's centroid with its limit - 1 nearest. At `limit` units or fewer the whole army is one
+    block, so the model is exactly the unblocked one. Returns the block of every unit (order of making).
+
+    Every float is a numpy mean of unit-id-ordered members or a squared distance, and every tie goes to the lower
+    index, so the C++ port (cpp/armynet/groups.cpp) gives the same blocks (groups_parity.py)."""
+    joint, uid = np.asarray(joint), np.asarray(uid)
+    x, z = np.asarray(x, np.float64), np.asarray(z, np.float64)
+    n = len(joint)
+    out = np.full(n, -1, np.int64)
+    if n == 0:
+        return out
+    order = np.argsort(uid, kind="stable")
+    members = {}
+    for j in order.tolist():
+        members.setdefault(int(joint[j]), []).append(j)
+    items = []
+    for mem in members.values():   # joint groups in the order of their lowest unit id
+        while len(mem) > limit:
+            d = (x[mem] - x[mem].mean()) ** 2 + (z[mem] - z[mem].mean()) ** 2
+            s = mem[int(np.argmax(d))]
+            ds = (x[mem] - x[s]) ** 2 + (z[mem] - z[s]) ** 2
+            take = np.zeros(len(mem), bool)
+            take[np.argsort(ds, kind="stable")[:limit]] = True
+            items.append([j for j, t in zip(mem, take) if t])
+            mem = [j for j, t in zip(mem, take) if not t]
+        items.append(mem)
+    size = np.array([len(m) for m in items], np.int64)
+    ix = np.array([x[m].mean() for m in items])
+    iz = np.array([z[m].mean() for m in items])
+    free = np.ones(len(items), bool)
+    nb = 0
+    while free.any():
+        seed = int(np.argmax(np.where(free, size, -1)))
+        free[seed] = False
+        blk = list(items[seed])
+        room = limit - int(size[seed])
+        while True:
+            ok = free & (size <= room)
+            if not ok.any():
+                break
+            blk.sort(key=lambda j: uid[j])
+            bx, bz = x[blk].mean(), z[blk].mean()
+            k = int(np.argmin(np.where(ok, (ix - bx) ** 2 + (iz - bz) ** 2, np.inf)))
+            free[k] = False
+            blk += items[k]
+            room -= int(size[k])
+        out[blk] = nb
+        nb += 1
+    return out
 
 
 def tasks_of_game(decisions, units_xy):

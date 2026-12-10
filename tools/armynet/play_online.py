@@ -44,11 +44,18 @@ def main(a):
     if not extra:
         extra = list(flags)
     print("flags %s" % " ".join(extra), flush=True)
+    # the frozen copy (online_freeze.py, 11-29): his games never import a module we are editing
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from online_freeze import current
+    serve = current(REPO)
+    if serve is None:
+        raise SystemExit("no frozen online serve: run python tools/armynet/online_freeze.py first")
+    print("serve %s" % serve, flush=True)
     launch = root / "armynet-launch.txt"
     if "--install" in a:
         # his 11-24: every bot with the option starts its own server (ArmyNetLaunch, a DLL with the launch); this
         # script is then not needed and must not also run, or two servers command one bot
-        launch.write_text("\n".join([sys.executable, "-u", str(REPO / "tools" / "armynet" / "serve.py"),
+        launch.write_text("\n".join([sys.executable, "-u", str(serve),
                                      "--model", str(Path(model).resolve()), *extra]) + "\n", encoding="utf-8")
         print("wrote %s: each bot with the option starts its own server" % launch)
         return 0
@@ -60,7 +67,8 @@ def main(a):
     if launch.exists():
         raise SystemExit("%s is installed: the bots start their own servers (--uninstall to use this instead)" % launch)
     while True:
-        rc = subprocess.call([sys.executable, "-u", str(REPO / "tools" / "armynet" / "serve.py"), "--find", str(root),
+        serve = current(REPO) or serve   # a refresh between games takes effect at the next game
+        rc = subprocess.call([sys.executable, "-u", str(serve), "--find", str(root),
                               "--model", model, *extra])
         if rc != 3:   # 3: serve.py saw a new game begin; start fresh for it
             return rc

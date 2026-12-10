@@ -37,21 +37,23 @@ Bridge cost: read 724 / write 118 ms per game minute (U1 783 / 146, G2 466 / 101
 
 The minute from which the model side stayed behind to the end, on standing army metal, metal income and enemy
 building metal killed so far ("-": never behind for good). "Never ahead" means it never led on that measure.
+The buildings column was regenerated 11-28: it first read mKillStatic, which is metal killed by towers, not enemy
+buildings killed; it now sums finished enemy buildings from the [BARAI_DEATH] lines.
 
 | seed | U4 result, min | army | income | buildings killed | U1 result, min | army | income | buildings killed |
 |---|---|---|---|---|---|---|---|---|
-| 1 | L 11 | 8 | - | 6 | W 11 | - | - | - |
-| 2 | W 24 | - | - | 14 | cap 40 | 30 | - | - |
-| 3 | L 20 | 8 | 12 | - | L 23 | 6 | 8 | - |
-| 4 | L 26 | 4 (never ahead) | 8 | - | L 17 | 4 (never ahead) | 8 | - |
-| 5 | L 23 | 6 | 6 | 4 (never ahead) | cap 40 | 22 | 38 | - |
-| 6 | L 28 | 18 | 24 | - | L 30 | 14 | 22 | - |
-| 7 | L 25 | 4 | 6 | 20 | L 36 | 26 | 18 | 36 |
-| 8 | L 24 | 12 | 6 | - | L 36 | 30 | 30 | 30 |
-| 9 | L 13 | 4 (never ahead) | 10 | 12 | W 30 | - | - | - |
-| 10 | L 26 | 8 | 8 | - | W 34 | - | - | - |
-| 11 | L 25 | 10 | 14 | - | W 31 | - | - | - |
-| 12 | L 29 | 20 | 10 (never ahead) | 20 | L 32 | 26 | 18 | 26 |
+| 1 | L 11 | 8 | - | - | W 11 | - | - | 4 |
+| 2 | W 24 | - | - | - | cap 40 | 30 | - | 22 |
+| 3 | L 20 | 8 | 12 | 16 | L 23 | 6 | 8 | 6 (never ahead) |
+| 4 | L 26 | 4 (never ahead) | 8 | 4 (never ahead) | L 17 | 4 (never ahead) | 8 | 6 (never ahead) |
+| 5 | L 23 | 6 | 6 | 4 | cap 40 | 22 | 38 | - |
+| 6 | L 28 | 18 | 24 | 6 (never ahead) | L 30 | 14 | 22 | 18 |
+| 7 | L 25 | 4 | 6 | 6 | L 36 | 26 | 18 | 30 |
+| 8 | L 24 | 12 | 6 | 10 | L 36 | 30 | 30 | 8 (never ahead) |
+| 9 | L 13 | 4 (never ahead) | 10 | 8 | W 30 | - | - | - |
+| 10 | L 26 | 8 | 8 | 10 | W 34 | - | - | - |
+| 11 | L 25 | 10 | 14 | 14 | W 31 | - | - | - |
+| 12 | L 29 | 20 | 10 (never ahead) | 8 | L 32 | 26 | 18 | 12 |
 
 - **U4's losses turn early and on the army first:** the median loss fell behind for good on standing army at minute
   8, and on income at minute 9. The army fell behind first in 7 of its 11 losses, at the same time in 2, and after

@@ -84,7 +84,8 @@ def read_game(d: Path, us: str) -> dict:
     else:
         out = "w" if (iend or 0) > 0 else ("l" if iend is not None else "-")
     prov = r.get("provenance") or {}
-    return dict(dir=rel(d), us=teams[ally]["spec"] if teams else "?",
+    gb = json.loads((d / "game_build.json").read_text()) if (d / "game_build.json").exists() else {}
+    return dict(build=gb.get("tested") or "not recorded", lobby=gb.get("lobby") or "not recorded", dir=rel(d), us=teams[ally]["spec"] if teams else "?",
                 ver=(teams[ally].get("version") or teams[ally]["spec"]) if teams else "?",
                 them=", ".join(sorted({t["spec"] for i, t in enumerate(teams) if i != ally})) or "?",
                 map=r.get("map"), sides="/".join(dict.fromkeys(r.get("sides") or [])), seed=r.get("seed"),
@@ -123,6 +124,9 @@ def add(args):
     ]
     if args.verdict:
         page.append(f"- **Verdict:** {args.verdict}")
+    builds = Counter(x["build"] for x in rows)
+    page.append("- **Game build tested:** " + "; ".join(f"{b} ({n} games)" for b, n in sorted(builds.items()))
+                + " | **his lobby's build:** " + ", ".join(sorted({x["lobby"] for x in rows})))
     page += [
         f"- **Ours:** {', '.join(sorted({x['us'] for x in rows}))}",
         f"- **Opponents:** {', '.join(sorted({x['them'] for x in rows}))}",

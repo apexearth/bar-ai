@@ -44,13 +44,53 @@ def bot_logs(env):
     return [p for p in (env.data / "AI" / "Skirmish").glob("Apex*/*/apex-t*.log") if not p.name.endswith(".prev.log")]
 
 
+def spectated(env):
+    # a game he only watches (12-02: spectating is not playing or hosting): runtime/armynet/spectating.txt names its
+    # demo; it holds while that demo is the newest one still being written and no bot log of ours is fresh
+    flag = Path(__file__).resolve().parents[1] / "runtime" / "armynet" / "spectating.txt"
+    if not flag.exists():
+        return False
+    name = flag.read_text().strip()
+    demos = env.data / "demos"
+    live = sorted((q for q in demos.glob("*.sdfz") if q.stat().st_size == 0 and time.time() - q.stat().st_mtime < 3 * 3600),
+                  key=lambda q: q.stat().st_mtime)
+    if not live or live[-1].name != name:
+        return False
+    return not any(time.time() - q.stat().st_mtime < QUIET_S for q in bot_logs(env))
+
+
+def menu_last(env):
+    # the lobby client keeps its memory after a game (12-02: 5.6 GB at the menu for hours after his hosted game ended
+    # at 00:06); its infolog then ends on menu frames, f=-000001, where a game logs its frame number
+    log = env.data / "infolog.txt"
+    if not log.exists():
+        return False
+    with open(log, "rb") as f:
+        f.seek(max(0, log.stat().st_size - 8192))
+        tags = re.findall(rb"\]\[f=(-?\d{6,7})\]", f.read())
+    return bool(tags) and tags[-1] == b"-000001"
+
+
 def his_game_running():
     # A lobby game runs INSIDE the lobby's spring.exe, so no process tells it
     # apart: our bots' logs being written does. A separate non-lobby
     # spring.exe (a dashboard game) counts too. A watch game we launched for him (its start script under this repo's
     # matches/) does not: he asked for it on top of the running games (10-29: "a 9th game in watch mode").
+    # A spring.exe holding over 2 GB is a game in progress whatever the logs say (12-01: open log files only get a new
+    # modified time now and then, and a 5-minute quiet stretch fired a watcher at minute 22 of his game), unless the
+    # install's infolog last logged the menu (menu_last). Our headless
+    # engines are spring-headless.exe; a watch game we launched for him is excluded as below.
     try:
+        if spectated(bar_env.load()):
+            return False
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "(Get-CimInstance Win32_Process -Filter \"Name='spring.exe'\" | "
+                              "Where-Object { $_.WorkingSetSize -gt 2GB -and "
+                              "$_.CommandLine -notmatch 'bar-ai.matches.watch-' } | Measure-Object).Count"],
+                             capture_output=True, text=True, timeout=30).stdout.strip()
         env = bar_env.load()
+        if out not in ("", "0") and not menu_last(env):
+            return True
         if any(time.time() - p.stat().st_mtime < QUIET_S for p in bot_logs(env)):
             return True
         # a lobby game with no AI of ours writes no bot log (11-21): the install's infolog showing game frames
@@ -67,7 +107,7 @@ def his_game_running():
         if log.exists() and time.time() - log.stat().st_mtime < QUIET_S:
             with open(log, "rb") as f:
                 f.seek(max(0, log.stat().st_size - 8192))
-                if re.search(rb"\]\[f=\d{7}\]", f.read()):
+                if re.search(rb"\]\[f=\d{7}\]", f.read()) and not menu_last(env):
                     return True
         out = subprocess.run(["powershell", "-NoProfile", "-Command",
                               "(Get-CimInstance Win32_Process -Filter \"Name='spring.exe'\" | "

@@ -190,6 +190,10 @@ def main() -> int:
                     help="wall-clock seconds before both processes are killed")
     ap.add_argument("--out", default=None)
     ap.add_argument("--modoption", action="append", default=[], metavar="K=V")
+    ap.add_argument("--ai-option", dest="ai_option", action="append", default=[], metavar="K=V",
+                    help="per-AI option on side A, as run_match")
+    ap.add_argument("--ai-option-b", dest="ai_option_b", action="append", default=[], metavar="K=V",
+                    help="per-AI option on side B, as run_match")
     args = ap.parse_args()
 
     env = bar_env.load()
@@ -226,6 +230,8 @@ def main() -> int:
         args.minutes, args.seed, host_name=HOST_NAME, speed=args.speed,
         per_side=args.per_side, sides=sides, boxes=args.boxes,
         box_size=args.box_size, handicap=args.handicap, extra_modoptions=extra,
+        ai_options=dict(o.split("=", 1) for o in args.ai_option),
+        ai_options_b=dict(o.split("=", 1) for o in args.ai_option_b),
     )
     host_script = out / "host_script.txt"
     peer_script = out / "peer_script.txt"

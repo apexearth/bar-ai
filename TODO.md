@@ -39,6 +39,8 @@ text: `git log -p TODO.md`.
 | [one-pricing-scale](todo/one-pricing-scale.md) | 10-19 | THE CURRENT JOB (valuation): one inherited price, then no overrides |
 | [learn-army-from-replays](todo/learn-army-from-replays.md) | 11-18 | army orders learned from strong players' replays, each order weighted by its outcome and the player's rating |
 | [armynet-self-play](todo/armynet-self-play.md) | 11-25 | the army model learns from our own games; a candidate counts only if it beats the champion head-to-head, 60% of 20 games |
+| [armynet-objectives](todo/armynet-objectives.md) | 11-27 | the army model's standing objectives and roadmap |
+| [army-model-native-helper](todo/army-model-native-helper.md) | 12-02 | the army model players run is a C++ helper (no Python), byte-identical orders to serve.py, a student decision in 20 ms on 1 thread |
 | [army-command-levels](todo/army-command-levels.md) | 11-21 | ranks that think at their own level (general, tactical, squad); risk and advantage by reach; control the valuable land; a planner |
 | [learn-from-each-decision](todo/learn-from-each-decision.md) | 11-04 | learn from what each building, fight, raid and push actually did, in damage and metal, not a 2-minute window |
 
@@ -111,3 +113,6 @@ the rest of the lathe-site spike (ls.raw up to ~30-38 ms: its per-probe tests); 
 recomputes behind the 10-15 ms spikes (mc.protect, mc.plant, mc.sense/sense.jam). Tried and dropped: the bundled
 AngelScript JIT (its native calls break on MinGW x64, and once routed through AngelScript it crashed in its own
 code after 3.6 min, with no clear gain).
+- [Evasive sub-moves under the army's orders](todo/evasive-sub-moves.md) - 12-03: small dodging and spreading moves relative to the standing order when shot at or a dangerous enemy arrives; held units have none today
+- [Chat commands to the AI during a game](todo/chat-commands.md) - 12-08 idea: a help listing and a model switch typed in chat mid-game; the AI already receives chat, host-side
+- [A network for what is built and where](todo/build-network-prototype.md) - 12-03 idea, not for now: a fork where a network decides production and base layout

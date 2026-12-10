@@ -4,6 +4,8 @@ function widget:GetInfo()
 end
 
 local out, maxFrame
+local eco                -- where the R lines go: out, or eco.txt in eco mode
+local ecoTeams = {}
 local classOf, mobileDef = {}, {}
 local allies = {}
 local dmg = {}
@@ -51,7 +53,32 @@ function widget:Initialize()
 	local f = io.open("LuaUI/Config/orders_maxframe.txt", "r")
 	maxFrame = f and tonumber(f:read("*l")) or 1e9
 	if f then f:close() end
-	out = io.open("LuaUI/Config/orders.txt", "w")
+	-- orders_mode.txt "eco" (the Fable session 11-29, his ask: the model reads the economy): only the R lines, into
+	-- eco.txt, for recordings that already have their orders
+	local m = io.open("LuaUI/Config/orders_mode.txt", "r")
+	local mode = m and m:read("*l") or "full"
+	if m then m:close() end
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= Spring.GetGaiaTeamID() then ecoTeams[#ecoTeams + 1] = t end
+	end
+	if mode == "eco" then
+		eco = io.open("LuaUI/Config/eco.txt", "w")
+		eco:write("E 2\n")   -- 2: with the N lines
+	else
+		out = io.open("LuaUI/Config/orders.txt", "w")
+		eco = out
+	end
+	-- Q defid factory energy-maker metal-storage energy-storage: what the bridge's large-build kinds need
+	for id, ud in pairs(UnitDefs) do
+		-- an energy generator as the bridge counts one: makes energy, and not a metal extractor
+		local makes = (ud.extractsMetal or 0) <= 0 and ((ud.energyMake or 0) > 0 or (ud.windGenerator or 0) > 0
+			or (ud.tidalGenerator or 0) > 0 or (ud.energyUpkeep or 0) < 0)
+		eco:write(string.format("Q %d %d %d %.0f %.0f\n", id, ud.isFactory and 1 or 0, makes and 1 or 0,
+			ud.metalStorage or 0, ud.energyStorage or 0))
+	end
+	if mode == "eco" then
+		return
+	end
 	out:write(string.format("V 2 %d %d\n", Game.mapSizeX, Game.mapSizeZ))
 	for id, ud in pairs(UnitDefs) do
 		classOf[id] = cls(ud)
@@ -171,11 +198,53 @@ local function sample(frame, statics)
 	end
 end
 
+-- R frame team: metal current storage pull income expense, then energy the same (GetTeamResources), every second
+local GetTeamResources = Spring.GetTeamResources
+-- N frame uid defid team x z progress: every building under construction, every second (the U samples give buildings
+-- every 10 s only, too stale for a build's share built)
+local GetUnitIsBeingBuilt, GetUnitDefID, GetUnitTeam, GetUnitPosition =
+	Spring.GetUnitIsBeingBuilt, Spring.GetUnitDefID, Spring.GetUnitTeam, Spring.GetUnitPosition
+local staticDef = {}
+for id, ud in pairs(UnitDefs) do
+	staticDef[id] = ud.isBuilding or (ud.speed or 0) <= 0
+end
+
+local function writeEco(frame)
+	for _, uid in ipairs(Spring.GetAllUnits()) do
+		local d = GetUnitDefID(uid)
+		if d and staticDef[d] then
+			local bb, bp = GetUnitIsBeingBuilt(uid)
+			if bb then
+				local x, _, z = GetUnitPosition(uid)
+				eco:write(string.format("N %d %d %d %d %.0f %.0f %.3f\n", frame, uid, d, GetUnitTeam(uid) or -1,
+					x or -1, z or -1, bp or 0))
+			end
+		end
+	end
+	for _, t in ipairs(ecoTeams) do
+		local mc, ms, mp, mi, me = GetTeamResources(t, "metal")
+		local ec, es, ep, ei, ee = GetTeamResources(t, "energy")
+		if mc then
+			eco:write(string.format("R %d %d %.1f %.0f %.2f %.2f %.2f %.1f %.0f %.2f %.2f %.2f\n", frame, t, mc, ms or 0,
+				mp or 0, mi or 0, me or 0, ec or 0, es or 0, ep or 0, ei or 0, ee or 0))
+		end
+	end
+end
+
+local function closeAll()
+	if out then out:close() end
+	if eco and eco ~= out then eco:close() end
+	out, eco = nil, nil
+end
+
 local nextSpeed = 300
 function widget:GameFrame(frame)
-	if not out then return end
+	if not out and not eco then return end
+	if eco and frame % 30 == 0 then
+		writeEco(frame)
+	end
 	-- every 10 frames (his 11-19: decisions under 500 ms; players re-order a unit in a fight every 0.23 s median)
-	if frame % 10 == 0 then
+	if out and frame % 10 == 0 then
 		for a, row in pairs(dmg) do
 			for v, amount in pairs(row) do
 				out:write(string.format("X %d %d %d %.0f\n", frame, a, v, amount))
@@ -187,24 +256,24 @@ function widget:GameFrame(frame)
 	if frame >= nextSpeed then
 		nextSpeed = frame + 300
 		Spring.SendCommands({ "setmaxspeed 1000", "setminspeed 1000" })
-		out:flush()
+		if out then out:flush() end
+		if eco and eco ~= out then eco:flush() end
 	end
 	if frame >= maxFrame then
-		out:close()
-		out = nil
+		closeAll()
 		Spring.SendCommands("quitforce")
 	end
 end
 
 function widget:GameOver(winners)
-	if out then
-		out:write(string.format("W %d %s\n", Spring.GetGameFrame(), table.concat(winners or {}, ",")))
-		out:close()
-		out = nil
+	local w = out or eco
+	if w then
+		w:write(string.format("W %d %s\n", Spring.GetGameFrame(), table.concat(winners or {}, ",")))
 	end
+	closeAll()
 	Spring.SendCommands("quitforce")
 end
 
 function widget:Shutdown()
-	if out then out:close() out = nil end
+	closeAll()
 end

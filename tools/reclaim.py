@@ -243,6 +243,10 @@ def main() -> int:
                     help="an item is stale when nothing in it has changed for this "
                          "long (default 3)")
     ap.add_argument("--apply", action="store_true", help="actually delete")
+    ap.add_argument("--keep", action="append", default=[], metavar="LANE",
+                    help="lanes: leave this lane and its suffixed write dirs (LANE-<x>) alone, repeatable")
+    ap.add_argument("--keep-claimed", action="store_true",
+                    help="lanes: leave every lane another session has claimed")
     args = ap.parse_args()
 
     if args.apply:
@@ -279,7 +283,9 @@ def main() -> int:
             print("         deleted")
 
     if "lanes" in want:
-        items = find_lanes(cutoff, env)
+        items = [it for it in find_lanes(cutoff, env)
+                 if not any(it[0] == k or it[0].startswith(k + "-") for k in args.keep)
+                 and not (args.keep_claimed and it[4])]
         size = sum(s for _, _, s, _, _ in items)
         total += size
         print("lanes    %6.1f GB  %d lanes idle >%.3g days (this session's '%s' is never listed)"

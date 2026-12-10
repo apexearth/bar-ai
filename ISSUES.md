@@ -5,12 +5,34 @@ line, and put the measurement in the commit message. A new issue gets a file (wh
 tried) and a line here. The fight layer is stock BARb since 2026-09-07 (`7a1a9895`).
 
 **Validation list**: [`issues/validation.md`](issues/validation.md), every fix for one of his issues that no game
-has proven yet, grouped by status: 1 trial running, 12 broken or inert, 35 never measured, 37 firing but
+has proven yet, grouped by status: no trial running, 12 broken or inert, 35 never measured, 37 firing but
 unproven. `python tools/trial_report.py` after his games.
 
 | Issue | Since | In one line |
 |---|---|---|
+| [zone-memory-forgets-buildings-off-grid](issues/zone-memory-forgets-buildings-off-grid.md) | 12-09 | the installed zone helper forgets an enemy building seen between 10-s building samples once it leaves sight (16% of known buildings by min 15 in his Seven Rivers); fix is the `--absent-grid` flag for grid-trained models, 192 keeps the old rule |
+| [chat-replies-stop-when-lowest-seat-dies](issues/chat-replies-stop-when-lowest-seat-dies.md) | 12-08 | in v0.5.25 the !apex commands still act but nobody answers once the lowest-numbered Apex seat is dead; fixed in the next build |
+| [armed-units-stand-without-orders](issues/armed-units-stand-without-orders.md) | 12-08 | armed units under the army model sit with no command for long stretches (47-67% of armed unit-seconds in a Flats 4v4, both layers), some in enemy range; in what he hosts |
+| [raiders-never-reach-army-model](issues/raiders-never-reach-army-model.md) | 12-08 | the bridge keeps armpw, corak and corgator (scout attribute in the config) with the rules army in every release with the army model; training orders them; his decision |
+| [armynet-bridge-one-writer](issues/armynet-bridge-one-writer.md) | 12-07 | each served seat writes its own state (1.3-3.3 ms a frame for 8 seats on the sim thread), and a team's first seat writes enemy rows one refresh older than its teammates; training read current positions |
+| [plant-yield-by-kind](issues/plant-yield-by-kind.md) | 12-08 | Air and sea plants answer the shared army gap by different rules than land labs; air's main exemption under test (`apex_air_yield`), the rest listed for his ruling |
+| [legion-air-martyrs-not-mosquitos](issues/legion-air-martyrs-not-mosquitos.md) | 12-07 | Legion air seats build Martyrs by the hundred (no damage ever credited to one) and 0-1 Mosquitos, whose core worth prices near zero |
+| [adv-air-plant-never-built](issues/adv-air-plant-never-built.md) | 12-07 | air seats strike with T1 bombers past minute 25: the air layer wants the advanced air plant from minute 7, the market never elects it for the air constructor (105 mex, 59 nanos instead) |
+| [bridge-seat-commands](issues/bridge-seat-commands.md) | 12-04 | in team games only the first model seat on a side sees its units' current orders; the others read every unit as unordered, so their model, force-idle and stand head run blind (fixed: the v0.5.24 library is the rc9 build (cb4ffed2), the rc9 and rc10 packages carry it; the fixed T3 bed and both Red Comet air batches pass the seat check on every seat) |
+| [own-root-thin-read](issues/own-root-thin-read.md) | 12-05 | --own on a folder of sets read only its loose games; no past PC run was affected (sets came after); Mac runs to check |
+| [armynet-token-cap](issues/armynet-token-cap.md) | 12-04 | the army model sees at most 160 of a seat's own units; past that a held unit had no orders (rc12 hands those to the rules army; scouts and rules air still take slots) |
+| [lag-floor-detection](issues/lag-floor-detection.md) | 12-04 | the lag ladder never sees a host behind from its first reading, and needs just over 3 s of lag to read behind |
+| [model-order-churn](issues/model-order-churn.md) | 12-04 | the army model re-orders gantry units every 0.4 s to points 335 elmos away (players 4.5 s, 1,250), so slow turners stand still while ordered; his Carrot 8v8 T3 group |
+| [hosted-army-unreadable](issues/hosted-army-unreadable.md) | 12-04 | a hosted game's army model cannot be read without its replay: no living-unit positions, no per-force decisions, serve.log overwritten; what to log next build |
+| [v0524-review-notes](issues/v0524-review-notes.md) | 12-03 | eight review notes on v0.5.24: the armynet parse takes any string as on, the attack setting reaches bomb/raid/scout tasks, its 0.3 never plays, stale comments, three small model-off differences, one gap with the model on, the lobby section |
+| [t1-only-air-spend](issues/t1-only-air-spend.md) | 12-03 | with advanced labs closed our seats put ~370k metal into aircraft in a 4v4 (about 80% of what they build), under either owner of the aircraft; the rules price of air when T2 is closed |
 | [battle-blitz-open](issues/battle-blitz-open.md) | 11-28 | after v0.5.23: beaten seats do not rebuild, unit upkeep uncounted, spare metal not army, fusions late; the reach cut and builder repair unmeasured in normal games |
+| [overspend-stall](issues/overspend-stall.md) | 11-29 | starts more than the economy carries: stalled on energy 37% of the game from minute 5 (v0.5.18 50%), several generators at once while production stops |
+| [army-ignores-buildings-at-risk](issues/army-ignores-buildings-at-risk.md) | 11-29 | the army carries on while important buildings come under growing threat; 26% of building metal lost on our half had no army near in the 30 s before (v0.5.23 44%) |
+| [army-share-of-spending-low](issues/army-share-of-spending-low.md) | 11-30 | army gets 0.24-0.33 of spending from minute 5 where players give 0.44-0.57, on Blitz and on Comet Catcher; defence started about 3x as often as players start it |
+| [air-plant-in-the-opening](issues/air-plant-in-the-opening.md) | 12-05 | every seat orders an air plant at minute 2.5-4.5 with no enemy air seen (his 2v2 at +50); the army caution covers only 1v1 and front seats, and the constructor half is never held |
+| [factory-ordered-with-no-metal](issues/factory-ordered-with-no-metal.md) | 12-06 | a seat orders another factory with the bank empty and spending above income; a lab copy is now bounded by free metal in Unstable (39 -> 13 on six seeds), not in his install |
+| [early-t2-no-army](issues/early-t2-no-army.md) | 11-28 | non-economy seats order the advanced lab at minute 4-5 with 300-1,400 metal of army in his 8-seat games; air plant second on every seat |
 | [defence-not-rebuilt](issues/defence-not-rebuilt.md) | 11-28 | after the outer defences fall none go up nearer the base: the target asks 5k-50k, 0.5k-4k stands; a gun is priced by its share of their whole army |
 | [commander-stuck-in-retreat](issues/commander-stuck-in-retreat.md) | 11-27 | after losing its base the commander stands in retreat to the end: no threat reaches it, health 0.36 never rises with no hands left, and the release waits for health |
 | [army-off-axis-corner](issues/army-off-axis-corner.md) | 11-27 | the army model parks a group in the same far corner off the line between the bases (Comet Catcher: model bottom-left, group top-left); contract "army off the line" |

@@ -13,13 +13,18 @@ FORCE_OUT = ["fh", "act", "kind", "cells", "goal", "member", "spread", "shape", 
 
 
 def softmax(x, axis=-1):
-    x = np.asarray(x, np.float64)
-    e = np.exp(x - x.max(axis, keepdims=True))
-    return (e / e.sum(axis, keepdims=True)).astype(np.float32)
+    x = np.asarray(x)
+    e = np.subtract(x, x.max(axis, keepdims=True).astype(np.float64), dtype=np.float64)   # L16: one pass, exact
+    np.exp(e, out=e)
+    np.divide(e, e.sum(axis, keepdims=True), out=e)
+    return e.astype(np.float32)
 
 
 def sigmoid(x):
     return (1.0 / (1.0 + np.exp(-np.asarray(x, np.float64)))).astype(np.float32)
+
+
+_SHARED = {}   # (path, device) -> (model, has_member, lock): one copy per process, every seat's wrapper uses it
 
 
 class TorchNet:
@@ -30,10 +35,15 @@ class TorchNet:
         if dev == "cpu":
             torch.set_num_threads(threads)
         self.dev = dev
-        self.model = ArmyNet(*arch_of(path)).to(dev)
-        load_widened(self.model, path, dev)
-        self.model.eval()
-        self.has_member = bool(path) and any(k.startswith("f_member.") for k in torch.load(path, map_location="cpu"))
+        import threading
+        key = (str(Path(path).resolve()) if path else "", dev)
+        if key not in _SHARED:
+            m = ArmyNet(*arch_of(path)).to(dev)
+            load_widened(m, path, dev)
+            m.eval()
+            _SHARED[key] = (m, bool(path) and any(k.startswith("f_member.") for k in torch.load(path, map_location="cpu")),
+                            threading.Lock())
+        self.model, self.has_member, self.lock = _SHARED[key]
         self.name = "torch " + dev
 
     def _t(self, x):
@@ -43,16 +53,23 @@ class TorchNet:
         return {k: v.float().cpu().numpy() if v.is_floating_point() else v.cpu().numpy() for k, v in d.items()}
 
     def step(self, b):
-        with self.torch.no_grad():
-            o = self.model(*[self._t(b[k]) for k in MAIN_IN])
-        return self._n({k: o[k] for k in MAIN_OUT + (["tgt"] if "tgt" in o else [])})
+        # BARAI_BLOCKS models read their units in blocks (collate's pack); the group layer reads forward's e/em
+        pack = tuple(self._t(v) for v in b["pack"]) if "pack" in b else None
+        with self.lock, self.torch.no_grad():
+            o = self.model(*[self._t(b[k]) for k in MAIN_IN], pack=pack)
+        self._e = (o.get("e"), o.get("em"))
+        return self._n({k: o[k] for k in MAIN_OUT + [x for x in ("tgt", "e2") if x in o]})
 
-    def forces(self, h, u64, force):
-        with self.torch.no_grad():
-            return self._n(self.model.forces(self._t(h), self._t(u64), self._t(force.astype(np.int64))))
+    def forces(self, h, u64, force, g=None):
+        """g: {"front", "f_front"} (numpy, batch first) for a model with the group layer, f_front per force of `force`."""
+        gt = None
+        if g is not None:
+            gt = {"front": self._t(g["front"]), "f_front": self._t(g["f_front"]), "e": self._e[0], "em": self._e[1]}
+        with self.lock, self.torch.no_grad():
+            return self._n(self.model.forces(self._t(h), self._t(u64), self._t(force.astype(np.int64)), g=gt))
 
     def offset_at(self, h, u64, cell):
-        with self.torch.no_grad():
+        with self.lock, self.torch.no_grad():
             return self.model.offset_at(self._t(h), self._t(u64), self._t(cell.astype(np.int64))).float().cpu().numpy()
 
 
@@ -79,7 +96,9 @@ class OnnxNet:
         r = self.s["main"].run(None, {k: np.ascontiguousarray(b[k]) for k in MAIN_IN})
         return dict(zip(MAIN_OUT, r))
 
-    def forces(self, h, u64, force):
+    def forces(self, h, u64, force, g=None):
+        if g is not None:
+            raise ValueError("the ONNX export has no group layer: serve this checkpoint from its .pt")
         force = force.astype(np.int64)
         nf = max(int(force.max()) + 1 if force.size else 0, 1)
         r = self.s["forces"].run(None, {"h": h, "u64": u64, "force": force, "slots": np.zeros((1, nf), np.float32)})

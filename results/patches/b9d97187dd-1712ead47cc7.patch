@@ -1,0 +1,258 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/army.as b/ai/Unstable/game-side/script/standard/manager/brain/market/army.as
+index b6e47e96..b3fe72fc 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/army.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/army.as
+@@ -837,6 +837,32 @@ float ArmyValue()
+ 	return v;
+ }
+ 
++// WHAT THE STANDING ARMY COSTS TO KEEP, metal a second (11-28, Battle Blitz: every combat unit drains 1% of its metal
++// a second and some energy; the army was sized as if keeping it were free and seats spent 2-6x their income). Straight
++// off the unit data, energy at its price; the same units ArmyValue counts. Zero in a game with no upkeep.
++int gArmyUpStamp = -1;
++float gArmyUp = 0.f;
++float ArmyUpkeepM()
++{
++	if (gArmyUpStamp == gOwnStamp)
++		return gArmyUp;
++	gArmyUpStamp = gOwnStamp;
++	const float ePM = EPrice();
++	float u = 0.f;
++	const array<int>@ own = OwnedDefs();
++	for (uint i = 0; i < own.length(); ++i) {
++		const int d = own[i];
++		if ((gOwnCount[uint(d)] <= 0) || !Catalog::gMobile[d] || Catalog::gBuilder[d] || (Catalog::gPower[d] <= 1.f)
++			|| Catalog::gKamikaze[d] || (Catalog::gSurfT[d] <= 0.01f) || ReachDead(d))
++			continue;
++		const float one = Catalog::gUpkeepM[d] + Catalog::gUpkeepE[d] * ePM;
++		if (one > 0.f)
++			u += float(gOwnCount[uint(d)]) * one;
++	}
++	gArmyUp = u;
++	return u;
++}
++
+ // Is this def advanced -- T2 or better? Read off the build graph: anything a
+ // plant carrying the T2/T3 attribute produces. Nothing here names a unit.
+ array<int> gAdvKnown;
+@@ -2437,6 +2463,7 @@ float ArmyFloor(float full)
+ 	return gArmyFloorRaw + RushFloorExtra() + SmallHardFloorExtra();
+ }
+ 
++int gArmyUpLogAt = 0;
+ float ArmyTarget()
+ {
+ 	// NO ARMY IN AN ECONOMY-ONLY GAME: its labs make constructors alone, so the gap never closed and bought turrets at
+@@ -2472,6 +2499,20 @@ float ArmyTarget()
+ 		if (open > t)
+ 			t = open;
+ 	}
++	// THE ARMY THE INCOME CAN KEEP: upkeep is army spend, so the army stops growing where its upkeep takes the army's
++	// whole flow (its share of income plus what nothing draws). Past that every unit is paid for by the economy.
++	const float up = ArmyUpkeepM();
++	if ((up > 0.f) && (ownA > 0.f)) {
++		const float keep = ownA * ArmySpendFlow() / up;
++		if (ai.frame >= gArmyUpLogAt) {
++			gArmyUpLogAt = ai.frame + 30 * SECOND;
++			AiLog(Factory::T() + "apex: upkeep t=" + ai.teamId + " army=" + int(ownA) + " upkeep=" + NnF(up, 1)
++				+ " flow=" + NnF(ArmySpendFlow(), 1) + " inc=" + NnF(Eco::MInc(), 1) + " keep=" + int(keep)
++				+ " target=" + int(t) + ((keep < t) ? " capped" : ""));
++		}
++		if (keep < t)
++			t = keep;
++	}
+ 	return t;
+ }
+ 
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+index ec4b6ca8..19ecf840 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+@@ -1029,10 +1029,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
+ 		float classBudget = budget;
+ 		float hostMul = 1.f;
+ 		if (sc == SC_GANTRY) {
+-			if (AdvPlantInFlight() && !WealthWaiver()) {
+-				AdvDeferLog("gantry");
+-				{ GantryWhy(sc, "adv-in-flight"); continue; }
+-			}
++			// No wait behind an advanced plant in flight (11-28: the gantry stood at v=0 from minute 23 to 29.4 on 350-570
++			// m/s while two advanced labs went up, and was first ordered at 32.7 on 713). A lab is no substitute for
++			// it; its bill against the team's income is the price.
+ 			// its ground is still being cleared: the hands that would die on no-site reclaim it
+ 			if (PlotClearing(d))
+ 				{ GantryWhy(sc, "plot"); continue; }
+diff --git a/tools/armynet/breach.py b/tools/armynet/breach.py
+new file mode 100644
+index 00000000..9972dd60
+--- /dev/null
++++ b/tools/armynet/breach.py
+@@ -0,0 +1,125 @@
++"""The break-in response for serve (--breach; the Fable session 11-28, his direct ask, after the rules army's
++military/safetynet.as). Serve-only, off by default; with the flag off nothing here runs.
++
++Each decision:
++1. Breach: an armed enemy ground group (the known enemy army tokens, clustered) standing within our ground: within
++   BREACH_R of one of our buildings and nearer our buildings than theirs (base axis under 0.5).
++2. Bare: its metal exceeds what of ours meets it: our armed metal within MEET_R, and the metal of our armed buildings
++   whose weapon range reaches it.
++3. Answer: for the largest bare breach, forces are sent nearest first by travel time (distance from the force's centre
++   over its slowest member's speed) until the metal sent is PARITY times the breach; forces on the far half go only
++   if the near ones do not reach it. Each sent force's members get a fight order at the breach, in place of what the
++   model chose for them this decision; units in contact keep the unit heads' orders.
++4. No bare breach: nothing changes. Re-evaluated every decision, so a force is released the decision after the breach
++   is gone or met.
++"""
++import numpy as np
++
++BREACH_R = 600.0
++MEET_R = 1000.0
++PARITY = 1.2
++GROUP_R = 500.0       # enemy army tokens this close join one group
++MIN_SPEED = 30.0      # elmos/s floor for travel time (a unit with no speed stat)
++
++
++def groups(xs, zs, r=GROUP_R):
++    """Single-link groups of points: a list of index arrays."""
++    n = len(xs)
++    if n == 0:
++        return []
++    near = (xs[:, None] - xs[None]) ** 2 + (zs[:, None] - zs[None]) ** 2 <= r * r
++    lab = np.arange(n)
++    while True:
++        nl = np.array([lab[near[i]].min() for i in range(n)])
++        if (nl == lab).all():
++            break
++        lab = nl
++    return [np.nonzero(lab == v)[0] for v in np.unique(lab)]
++
++
++class Breach:
++    def __init__(self):
++        self.breach_s = self.bare_s = self.bare_ms = 0.0
++        self.decisions = self.active = 0
++
++    def answer(self, tok, uids, fidx, contact, kept, etok, stat_f, mapxz, buildings, defs_of, axis, dt):
++        """tok/uids/fidx/contact/kept: this decision's own tokens; etok: the enemy tokens; buildings: (x, z, def) of
++        our side's buildings; defs_of(def) -> (metal, range, armed); axis(x, z): 0 at our buildings, 1 at theirs;
++        dt: seconds since the last decision. Returns ({uid: (x, z)} fight orders, a log line or None)."""
++        self.decisions += 1
++        if not len(etok) or not len(buildings) or not len(tok):
++            return {}, None
++        b = stat_f
++        army = (etok[:, b + 3] > 0) & (etok[:, b + 15] <= 0)
++        if not army.any():
++            return {}, None
++        ex, ez = etok[army, b + 8] * mapxz[0], etok[army, b + 9] * mapxz[1]
++        em = np.expm1(etok[army, b + 17] * 10.0)
++        bx = np.array([p[0] for p in buildings], np.float64)
++        bz = np.array([p[1] for p in buildings], np.float64)
++        bmeta = [defs_of(int(p[2])) for p in buildings]
++        b_metal = np.array([v[0] for v in bmeta])
++        b_range = np.array([v[1] for v in bmeta])
++        b_armed = np.array([v[2] for v in bmeta], bool)
++        ux, uz = tok[:, 10] * mapxz[0], tok[:, 11] * mapxz[1]
++        um = np.expm1(tok[:, 4])
++        best, n_br, bare_m = None, 0, 0.0
++        for idx in groups(ex, ez):
++            m = float(em[idx].sum())
++            if m <= 0:
++                continue
++            gx = float((ex[idx] * em[idx]).sum() / m)
++            gz = float((ez[idx] * em[idx]).sum() / m)
++            if float(np.asarray(axis(gx, gz))) >= 0.5:
++                continue
++            d2b = (bx - gx) ** 2 + (bz - gz) ** 2
++            if not bool((d2b <= BREACH_R ** 2).any()):
++                continue
++            n_br += 1
++            met = float(um[(((ux - gx) ** 2 + (uz - gz) ** 2) <= MEET_R ** 2) & ~kept].sum())
++            met += float(b_metal[b_armed & (d2b <= b_range ** 2)].sum())
++            if m > met:
++                bare_m += m
++                if best is None or m > best[0]:
++                    best = (m, gx, gz, met)
++        if n_br:
++            self.breach_s += dt
++        if best is None:
++            return {}, None
++        self.bare_s += dt
++        self.bare_ms += bare_m * dt
++        m, gx, gz, met = best
++        # forces, nearest first by travel time; the far half only if the near half falls short
++        fs = []
++        for f in np.unique(fidx[(fidx >= 0) & ~kept]):
++            mem = (fidx == f) & ~kept
++            fm = float(um[mem].sum())
++            if fm <= 0:
++                continue
++            cx, cz = float(ux[mem].mean()), float(uz[mem].mean())
++            sp = max(float((tok[mem, 6] * 100.0).min()), MIN_SPEED)
++            t = float(np.hypot(cx - gx, cz - gz)) / sp
++            far = float(np.asarray(axis(cx, cz))) > 0.5
++            fs.append((far, t, int(f), fm))
++        fs.sort()
++        need = PARITY * m
++        sent, sent_m, worst_t = [], 0.0, 0.0
++        for far, t, f, fm in fs:
++            if sent_m >= need:
++                break
++            sent.append(f)
++            sent_m += fm
++            worst_t = max(worst_t, t)
++        orders = {}
++        for f in sent:
++            for j in np.nonzero((fidx == f) & ~kept & ~contact)[0]:
++                orders[int(uids[j])] = (gx, gz)
++        self.active += 1
++        line = ("breach: bare %.0f metal at %.0f,%.0f (ours meeting it %.0f); sent %d forces, %.0f metal (%.2fx), %d "
++                "units ordered, slowest arrives in %.0f s" % (m, gx, gz, met, len(sent), sent_m, sent_m / m,
++                                                             len(orders), worst_t))
++        return orders, line
++
++    def summary(self, minute):
++        return ("minute %d breach: decisions %d, answering %d | breach s %.0f, bare s %.0f, bare metal-s %.0f" % (
++            minute, self.decisions, self.active, self.breach_s, self.bare_s, self.bare_ms))
+diff --git a/tools/lua_check.py b/tools/lua_check.py
+new file mode 100644
+index 00000000..93600d71
+--- /dev/null
++++ b/tools/lua_check.py
+@@ -0,0 +1,37 @@
++#!/usr/bin/env python3
++"""Syntax-check Lua files without the engine (lupa's LuaJIT, the engine's Lua 5.1 dialect): each file is compiled,
++not run. Scenario files (game-patches/arena_scenarios/) are also run, since they only return a table.
++
++    python tools/lua_check.py <file.lua> ...
++"""
++import sys
++from pathlib import Path
++
++try:
++    from lupa import luajit21 as lj
++except ImportError:
++    import lupa as lj
++
++
++def main(paths):
++    bad = 0
++    for p in paths:
++        rt = lj.LuaRuntime(unpack_returned_tuples=True)
++        src = Path(p).read_text(encoding="utf-8")
++        load = rt.eval("function(s, n) local f, e = loadstring(s, n); if f then return true, f end; return false, e end")
++        ok, res = load(src, "@" + Path(p).name)
++        if not ok:
++            print("FAIL %s: %s" % (p, res))
++            bad += 1
++            continue
++        if "arena_scenarios" in Path(p).as_posix():
++            t = res()
++            keys = sorted(str(k) for k in t.keys()) if t is not None else []
++            print("ok   %s (returns %s)" % (p, ", ".join(keys)))
++        else:
++            print("ok   %s" % p)
++    return 1 if bad else 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main(sys.argv[1:]))

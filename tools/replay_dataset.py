@@ -11,6 +11,10 @@ Per recording, <name>.npz beside it (or in --out):
     outcome    per decision, per horizon in HORIZONS: [own, area, team, control, near, eco_near, eco_side, eco_traced, own_change]
     result     per decision: 1 the team's side won, 0 lost, -1 unknown
     spots, heights, map, allies, desync_frame (data after it is not the game that was played)
+    trade_hits frame attacker victim value: hits between sides in 'own' values (data.Game.group_trade)
+    kills      frame uid def team value by_enemy x z: every death, where it died
+    over_frame the game-over frame, -1 if the recording has none
+    ai_decisions, ai_task_starts   the AI seats' orders, as decisions and task_starts (outcome labels, never imitation)
 
 A decision: a human team's move/fight/attack/patrol/area-attack/stop to an army, air, radar or jammer
 unit, one per unit per STEP frames (the last non-queued click in the step sets the target); shift-queued waypoints
@@ -32,6 +36,7 @@ ground units there outweigh the other side's in metal;
 import bisect
 import collections
 import gzip
+import json
 import os
 import re
 import sys
@@ -363,18 +368,51 @@ def factory_rallies(C, Fin, cls, human, focus, ordered):
     return out
 
 
+END_TOL_F = 150   # 5 s: a recording that ends further than this from its match's last frame was cut short
+
+
+def end_reason(orders_path, over_f, last_f):
+    """How the recording ended (Fable 12-05): "gameover" (a W line, or the match's result says game over at the
+    recording's end), "cap" (the match's time limit, at the recording's end), "cut" (anything else: no match result
+    beside the recording -- hosted and public games -- or a match whose end differs from the recording's). The match
+    result is matches/<name>/result.json beside matches/rec-<name>/orders.txt.gz."""
+    if over_f >= 0:
+        return "gameover"
+    rec = Path(orders_path).parent
+    if not rec.name.startswith("rec-"):
+        return "cut"
+    res = rec.parent / rec.name[4:] / "result.json"
+    try:
+        r = json.loads(res.read_text()).get("result", {})
+        frames, why = int(r.get("game_frames", -1)), r.get("reason")
+    except (OSError, ValueError, TypeError):
+        return "cut"
+    if frames < 0 or abs(frames - last_f) > END_TOL_F:
+        return "cut"
+    return {"timelimit": "cap", "gameover": "gameover"}.get(why, "cut")
+
+
 def build(path, out_dir=None):
     path = Path(path)
     defs, teams, allies, spots, heights, moves, names = {}, {}, [], [], None, {}, {}
     eco = set()
     mapxz = (0, 0)
     U, C, K, X, Fin = [], [], [], [], []
+    ub = []                  # U fields as text, a block at a time (Python floats in lists took ~500 bytes a sample)
+
+    def flush_u():
+        if ub:
+            U.append(np.array(ub, dtype=np.float64).reshape(-1, 14).astype(np.float32))
+            ub.clear()
     winners = None
+    over_f = -1
     for ln in gzip.open(path, "rt", errors="replace"):
         k = ln[:1]
         p = ln.split()
         if k == "U":
-            U.append([float(v) for v in p[1:15]])
+            ub.extend(p[1:15])
+            if len(ub) >= 14 * 262144:
+                flush_u()
         elif k == "C":
             # split on single spaces: an order with no modifier keys (widget and factory orders) has an empty field
             q = ln.rstrip("\r\n").split(" ")
@@ -405,7 +443,10 @@ def build(path, out_dir=None):
             mapxz = (int(p[2]), int(p[3]))
         elif k == "W":
             winners = [int(v) for v in p[2].split(",")] if len(p) > 2 and p[2] else []
-    units = np.array(U, dtype=np.float32) if U else np.zeros((0, 14), np.float32)
+            over_f = int(p[1])
+    flush_u()
+    units = np.concatenate(U) if U else np.zeros((0, 14), np.float32)
+    del U
     if heights is not None and mapxz[0]:
         nx = len(range(step // 2, mapxz[0] + 1, step))
         heights = heights[: (len(heights) // nx) * nx].reshape(-1, nx)
@@ -426,13 +467,20 @@ def build(path, out_dir=None):
     focus = {d for d, c in cls.items() if CLASSES[c] in FOCUS}
 
     # unit id -> def and team (last known), and positions by uid for target-unit lookups
-    def_of, team_of = {}, {}
-    pos_by_uid = collections.defaultdict(list)
-    for r in units:
-        uid = int(r[1])
-        def_of[uid] = int(r[2])
-        team_of[uid] = int(r[3])
-        pos_by_uid[uid].append((r[0], r[4], r[5]))
+    # samples sorted by unit, then frame (stable: equal frames keep the recording's order); a unit's rows are one slice
+    u_id = units[:, 1].astype(np.int64)
+    order = np.lexsort((units[:, 0], u_id))
+    s_uid, s_fr, s_x, s_z = u_id[order], units[order, 0], units[order, 4], units[order, 5]
+    del order
+    _, first = np.unique(u_id, return_index=True)
+    seen_order = u_id[np.sort(first)]                     # units in order of first appearance, as the dicts were
+    lo, hi = np.searchsorted(s_uid, seen_order, "left"), np.searchsorted(s_uid, seen_order, "right")
+    _, last_r = np.unique(u_id[::-1], return_index=True)
+    last_row = {int(u): len(u_id) - 1 - int(i) for u, i in zip(np.unique(u_id), last_r)}
+    def_of = {int(u): int(units[last_row[int(u)], 2]) for u in seen_order}
+    team_of = {int(u): int(units[last_row[int(u)], 3]) for u in seen_order}
+    span_of = {int(u): (int(a), int(b)) for u, a, b in zip(seen_order, lo, hi)}
+    del u_id, last_row
     for f, t, u, d, c, o, ps in C:
         def_of.setdefault(u, d)
         team_of.setdefault(u, t)
@@ -441,63 +489,68 @@ def build(path, out_dir=None):
         print("  %s: victims recovered %d (ambiguous %d), dropped %d" % (path.parent.name[:40], n_rec, n_amb, n_drop),
               flush=True)
 
-    for rows in pos_by_uid.values():
-        rows.sort(key=lambda r: r[0])
-    frames_by_uid = {u: [r[0] for r in rows] for u, rows in pos_by_uid.items()}
-
     def where(uid, frame):
         """the sample nearest in time (the earlier one on a tie)"""
-        rows = pos_by_uid.get(uid)
-        if not rows:
+        sp = span_of.get(uid)
+        if sp is None:
             return -1.0, -1.0
-        fs = frames_by_uid[uid]
+        a, b = sp
+        fs = s_fr[a:b]
         i = bisect.bisect_left(fs, frame)
         if i == len(fs) or (i > 0 and abs(fs[i - 1] - frame) <= abs(fs[i] - frame)):
             i -= 1
             while i > 0 and fs[i - 1] == fs[i]:
                 i -= 1
-        return rows[i][1], rows[i][2]
+        return s_x[a + i], s_z[a + i]
 
-    # decisions
-    per_unit = collections.defaultdict(list)
-    for f, t, u, d, c, o, ps in C:
-        if t in human and d in focus and c in KINDS:
-            per_unit[u].append((f, t, c, o, ps))
-    dec = []
-    for u, rows in per_unit.items():
-        rows.sort()
-        burst = [rows[0]]
-        for r in rows[1:] + [None]:
-            if r is not None and ((r[0] // STEP == burst[0][0] // STEP)
-                                  or ("s" in r[3] and r[0] - burst[-1][0] <= BURST)):
-                burst.append(r)
-                continue
-            plain = [b for b in burst if "s" not in b[3]] or burst
-            last = plain[-1]
-            f, t, c, o, ps = last
-            # A queued route's destination is its last waypoint, not the first leg (his 11-19, raiding: 4.7% of
-            # bursts, the end a median 1,259 elmos past the first leg and 0.81 of the way to their base vs 0.63).
-            routed = burst[-1] is not last and "s" in burst[-1][3] and len(burst[-1][4]) >= 3
-            src = burst[-1] if routed else last
-            sps = src[4]
-            if len(sps) >= 3:
-                tx, tz = float(sps[0]), float(sps[2])
-            elif len(sps) == 1 and src[2] == 20:
-                tx, tz = where(int(sps[0]), f)
-            else:
-                tx, tz = where(u, f)
-            dec.append([f, burst[0][0], t, u, KINDS[c], tx, tz, -1, len(burst), int(routed), -1])
-            burst = [r] if r is not None else []
-    dec += factory_rallies(C, Fin, cls, human, focus, {(int(r[3]), int(r[0]) // STEP) for r in dec})
-    dec.sort()
-    decisions = np.array(dec, dtype=np.float64) if dec else np.zeros((0, 11))
-    # groups (one moment, kind and target area) and tasks (units ordered together over time): tools/armynet/tasks.py
-    gid, tid, tracker = tasks_of_game(decisions, where) if len(dec) else (np.zeros(0), np.zeros(0), None)
-    for i, row in enumerate(dec):
-        row[7], row[10] = int(gid[i]), int(tid[i])
-    decisions[:, 7], decisions[:, 10] = gid, tid
-    task_starts = np.array([[k, *v] for k, v in sorted(tracker.starts.items())], dtype=np.float64).reshape(-1, 5) \
-        if tracker else np.zeros((0, 5))
+    def extract(who):
+        """The decisions of the teams in who, their groups and tasks, and the tasks' starts."""
+        per_unit = collections.defaultdict(list)
+        for f, t, u, d, c, o, ps in C:
+            if t in who and d in focus and c in KINDS:
+                per_unit[u].append((f, t, c, o, ps))
+        dec = []
+        for u, rows in per_unit.items():
+            rows.sort()
+            burst = [rows[0]]
+            for r in rows[1:] + [None]:
+                if r is not None and ((r[0] // STEP == burst[0][0] // STEP)
+                                      or ("s" in r[3] and r[0] - burst[-1][0] <= BURST)):
+                    burst.append(r)
+                    continue
+                plain = [b for b in burst if "s" not in b[3]] or burst
+                last = plain[-1]
+                f, t, c, o, ps = last
+                # A queued route's destination is its last waypoint, not the first leg (his 11-19, raiding: 4.7% of
+                # bursts, the end a median 1,259 elmos past the first leg and 0.81 of the way to their base vs 0.63).
+                routed = burst[-1] is not last and "s" in burst[-1][3] and len(burst[-1][4]) >= 3
+                src = burst[-1] if routed else last
+                sps = src[4]
+                if len(sps) >= 3:
+                    tx, tz = float(sps[0]), float(sps[2])
+                elif len(sps) == 1 and src[2] == 20:
+                    tx, tz = where(int(sps[0]), f)
+                else:
+                    tx, tz = where(u, f)
+                dec.append([f, burst[0][0], t, u, KINDS[c], tx, tz, -1, len(burst), int(routed), -1])
+                burst = [r] if r is not None else []
+        dec += factory_rallies(C, Fin, cls, who, focus, {(int(r[3]), int(r[0]) // STEP) for r in dec})
+        dec.sort()
+        decisions = np.array(dec, dtype=np.float64) if dec else np.zeros((0, 11))
+        # groups (one moment, kind and target area) and tasks (units ordered together over time): tools/armynet/tasks.py
+        gid, tid, tracker = tasks_of_game(decisions, where) if len(dec) else (np.zeros(0), np.zeros(0), None)
+        for i, row in enumerate(dec):
+            row[7], row[10] = int(gid[i]), int(tid[i])
+        decisions[:, 7], decisions[:, 10] = gid, tid
+        task_starts = np.array([[k, *v] for k, v in sorted(tracker.starts.items())], dtype=np.float64).reshape(-1, 5) \
+            if tracker else np.zeros((0, 5))
+        return dec, decisions, task_starts
+
+    dec, decisions, task_starts = extract(human)
+    # the AI seats' own orders, apart (the group model's own-play outcome labels, never imitation; Fable 12-04): their
+    # decisions, groups and tasks as the human ones are made, without touching the human ones or their ratings
+    ai_teams = {t for t, (a, ai) in teams.items() if ai and a in allies and t not in human}
+    _, ai_decisions, ai_task_starts = extract(ai_teams) if ai_teams else ([], np.zeros((0, 11)), np.zeros((0, 5)))
 
     # outcome inputs: damage in metal by attacker/victim, deaths in metal
     dmg = attribute_damage(X, units, defs, def_of, team_of, ally_of, metal, hp)
@@ -510,6 +563,7 @@ def build(path, out_dir=None):
     for f, a, v, val, aa, va in dmg:
         if aa != va:
             last_hit[v] = max(last_hit.get(v, -1e9), f)
+    K_all = list(K)
     K = [k for k in K if (k[7] >= 0 and ally_of.get(k[7], -1) != ally_of.get(k[3], -2))
          or (k[7] < 0 and k[0] - last_hit.get(k[1], -1e9) <= 300)]
     kill_value, hit_scale = eco_values(K, units, eco, names, metal, ally_of)
@@ -523,6 +577,14 @@ def build(path, out_dir=None):
     deaths = [(f, kill_value.get(i, metal.get(d, 0.0)), ally_of.get(t, -9), x, z, float(d in eco))
               for i, (f, u, d, t, x, z, au, at) in enumerate(K)]
     dmg = [(f, a, v, val * hit_scale.get(def_of.get(v), 1.0), aa, va) for f, a, v, val, aa, va in dmg]
+    # for the group model's outcome label (data.Game.group_trade, Fable 12-04): every hit between two sides in the
+    # values 'own' uses (economy hits at their kill value), and every death by unit id: frame, uid, def, team, value,
+    # 1 if the enemy caused it (the filter above) else 0
+    trade_hits = np.array([(f, a, v, val) for f, a, v, val, aa, va in dmg if aa != va],
+                          dtype=np.float64).reshape(-1, 4)
+    by_enemy = {(k[0], k[1]): kill_value.get(i, metal.get(k[2], 0.0)) for i, k in enumerate(K)}
+    kills = np.array([(f, u, d, t, by_enemy.get((f, u), metal.get(d, 0.0)), float((f, u) in by_enemy), x, z)
+                      for f, u, d, t, x, z, au, at in K_all], dtype=np.float64).reshape(-1, 8)
     # running totals: per unit, damage dealt to enemies and taken from enemies (frames, cumulative metal)
     dealt, taken = collections.defaultdict(list), collections.defaultdict(list)
     for f, a, v, val, aa, va in dmg:
@@ -610,7 +672,7 @@ def build(path, out_dir=None):
             if len(frame_cache) > 4000:
                 frame_cache.clear()
         return frame_cache[t]
-    last_seen = {u: fr[-1] for u, fr in frames_by_uid.items()}
+    last_seen = {u: s_fr[b - 1] for u, (a, b) in span_of.items()}
 
     def idle_cost(members, f, se, ally):
         k = allies.index(ally) if ally in allies else -1
@@ -844,7 +906,10 @@ def build(path, out_dir=None):
     sides = side_series(units, defs, ally_of, allies, death_f, side_cum, cf, owned)
     # unit names, one per defs row (the army model looks up full stats by name: tools/armynet/unitstats.py)
     def_names = np.array([names.get(d, "") for d, _ in sorted(defs.items())])
-    np.savez_compressed(dest, units=units, defs=defs_arr, def_names=def_names, teams=teams_arr, decisions=decisions, outcome=outcome,
+    last_f = max([int(units[:, 0].max()) if len(units) else -1] + [int(row[0]) for row in K[-1:]] + [int(row[0]) for row in X[-1:]])
+    ended = end_reason(path, over_f, last_f)
+    part = dest.with_name(dest.stem + ".part.npz")   # written whole, then renamed: a crash never leaves half a file
+    np.savez_compressed(part, units=units, defs=defs_arr, def_names=def_names, teams=teams_arr, decisions=decisions, outcome=outcome,
                         sides=sides, outcome_span=outcome_span, span_s=span_s, idle_m=idle_m, afk_m=afk_m, afk_w=afk_w,
                         result=result, spots=np.array(spots, np.float32), heights=heights if heights is not None
                         else np.zeros((0, 0), np.float32), map=np.array(mapxz), allies=np.array(allies),
@@ -855,7 +920,11 @@ def build(path, out_dir=None):
                         hits=np.array(X, dtype=np.float32).reshape(-1, 4),
                         # units that stayed in fights (frame, team, uid, odds, own trade at the first 3 horizons) and
                         # each decision's local odds: the baseline an order is rated against (data.py)
-                        stays=stays, dec_odds=dec_odds, dec_hit=dec_hit)
+                        stays=stays, dec_odds=dec_odds, dec_hit=dec_hit,
+                        trade_hits=trade_hits, kills=kills, over_frame=np.array(over_f), end_reason=np.array(ended),
+                        last_frame=np.array(last_f),
+                        ai_decisions=ai_decisions, ai_task_starts=ai_task_starts)
+    os.replace(part, dest)
     return dest, len(dec), len(groups), attributed
 
 

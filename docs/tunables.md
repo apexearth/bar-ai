@@ -107,6 +107,24 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `TUNE_AIR_EVERY` = 1. His 10-16: pretty much all our players should eventually make air. His v0.2.8 game at min 28: only the air-lead seat had an air plant; headless 4v4s v0.2.3-v0.2.8 built 1-1.5 per 4 seats. Escorts are capped at what beats their fighters (39 armfig + 258 armhawk had been built against no air). On since v0.3.2; `apex: airevery-stat`.
 - `TUNE_GANTRY_OWN_SLOT`, `TUNE_SUPER_FLIGHT_PER`: deleted 11-12 with the one-at-a-time strategic slot (his "just go on our pricing logic"); it held breach tools behind silos in 36 of 51 readings.
 - `TUNE_AIR_COVER` = 1. His ask after watching lone scouts die. Unmeasured.
+- `TUNE_SCORE_READ` = 0 (`apex_score_read`, worth.as `WorthDps/WorthAlpha/WorthRange/WorthMeans`, `OutrangeMul`).
+  Three misreadings in the unit score, fixed together for one test arm. Reach comes only from weapons that deal
+  damage to units: legphoenix's 1,280 was a 0-damage targeting bomb (the beam reaches 950), and an antinuke ship's
+  72,000-range interceptor set Legion's whole range mean (1,527; 529 without it). Alpha is one volley (burst x
+  projectiles x per-shot), not one projectile. An aircraft's sweep beam counts the ticks one target spends inside
+  its AoE at flight speed, not the whole sweep (legphoenix 1,178 -> ~490 dps). Only the score reads these (the
+  DLL's `GetVolley*`, `Get*RangeDmg`, `GetScore*Dps`); power, threat, roles and line class keep the old reads. Off is
+  exactly the old score (`apex: score-move` reads core=1.000 for every def). Unmeasured.
+- `TUNE_AIR_YIELD` = 0 (`apex_air_yield`). His 12-08: ground armies matter, most on small maps, and a seat must not end
+  up mostly air. Off, an air plant never yields its army gap to better lines (`yield=off(air)`), so any positive
+  aircraft price is built beside the ground labs. On, it goes through the same better-lines-spend-first cut as a lab,
+  and land and air plants are compared on `FacBestPPC` over units that hit the ground (`AirOnlyAA` left out; a water
+  plant keeps the old number, its budget is `NavyShare`; linealloc, lineobs, the lag cut and the gantry terms keep
+  their air exemptions): a fighter's
+  anti-air output is scored against surface means, so it is not line quality, and it let a ground lab leave its gap to
+  an air plant. The AA role gap, the fighter escort/hunt demand, escort/raid/siege gaps and the wing's own value are
+  outside the cut. Unmeasured: the 8-seed Legion batch decides it. `apex: fac-ppc` logs both values once a minute.
+- `TUNE_AIR_ARMY_CELLS` = 0 (`apex_air_army_cells`, air/nnair.as `NaArmyCands`; DLL `CBombTask::FindTarget` takes mobiles inside an army cell when the team value `strike_army` is 1). Measured and left off (12-03, `results/armynet/2026-12-03-air-army-cells.md`, cells side). Priced against economy cells at all times: T1-only 4v4 0W 2L 2D, with the opening wings sent at their army. Only when no economy cell is reachable (ecoReach): T1-only 4v4 2W 0L 2D on one to four bomber army strikes a game, so variance; Comet 1v1 2W 4L 2D, with fewer economy strikes and a longer idle stretch. Two faults to fix before another trial. First, reach is judged on the wing standing now, so a one- or two-bomber wing finds no economy reachable before their AA stands; judge it against the wing the demand will buy. Second, gunships take their army instead of raiding.
 
 ## Scouting, intel, ghosts
 
@@ -171,6 +189,7 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `TUNE_SUPER_PER_INCOME` = 150. His "at least 1 usually, more if we want to be safer"; never a cap. Extra anti-nukes only once an enemy silo is seen: unseen they beat the gantry in every election.
 - `TUNE_CON_FEED_HEADROOM` = 1.847. His "we make too many constructors"; 1.5 -> 1.847 by the 10-04 valuation search.
 - `TUNE_UNIT_AFFORD_S` = 120. 60 -> 120 at his call ("we need more Titans or Thors"): a Thor bids from 75 m/s, a Titan from 112.
+- `TUNE_STANDOUT_X` = 20. Only in a game with tweakdefs/tweakunits set. The standard game's units all sit within ~11x of the median of dps x hp / cost^2; a changed game's best run 40x to 2000x. 20 sits between; not swept, and no test game has yet named a standout (his 12-01 game named none).
 - `TUNE_ECO_ROLE` = 1. Re-armed at his ask 08-31: it names a different target (EcoRoleTargetM) instead of crushing army and defence targets.
 - `TUNE_ECO_LATCH` = 1. His 10-15 "just have 1 eco": his 8v8 had moved the role t6 -> t2 at 18 min when t7 died beside t6.
 - `TUNE_ECO_SEAT_STRICT` = 1. On since v0.4.06: 8v8 Carrot +50 vs BARb hard, 4 games per arm, 30 min: eco seat 531 m/s at min 28 vs 310 off (off, its hands reclaimed 42% and assisted factories 23-49%).

@@ -26,7 +26,8 @@ def tries_of(run_dir):
         if "[BARAI_SCENARIO_END]" not in ln:
             continue
         kv = dict(t.split("=", 1) for t in ln.split("[BARAI_SCENARIO_END]")[1].split() if "=" in t)
-        out[int(kv["try"])] = (float(kv["score"]), kv["result"], float(kv["lost"]))
+        out[int(kv["try"])] = (float(kv["score"]), kv["result"], float(kv["lost"]), float(kv.get("killed", "nan")),
+                               float(kv.get("left_m", "nan")), float(kv.get("arrive600_m", "nan")))
     return out
 
 
@@ -52,8 +53,9 @@ def main(a):
     for sc in sorted({k[0] for k in by}):
         arms = sorted(a_ for s_, a_ in by if s_ == sc)
         if md:
-            print("\n%s\n\n| arm | tries | mean score | 95%% interval | wins | lost per try | vs v0, paired (n) |" % sc)
-            print("|---|---|---|---|---|---|---|")
+            print("\n%s\n\n| arm | tries | mean score | 95%% interval | wins | killed per try | lost per try | left per try "
+                  "| arrive600 share | vs v0, paired (n) |" % sc)
+            print("|---|---|---|---|---|---|---|---|---|---|")
         else:
             print("\n== %s" % sc)
         base = by.get((sc, "v0"), {})
@@ -63,6 +65,7 @@ def main(a):
             m, lo, hi = ci(sc_, rng)
             wins = sum(1 for r in d.values() if r[1] == "win")
             lost = np.mean([r[2] for r in d.values()])
+            killed, left, arr = (np.nanmean([r[k] for r in d.values()]) for k in (3, 4, 5))
             both = sorted(set(d) & set(base))
             if arm != "v0" and both:
                 diff = np.array([d[k][0] - base[k][0] for k in both])
@@ -71,10 +74,12 @@ def main(a):
             else:
                 vs = "-"
             if md:
-                print("| %s | %d | %.0f | %.0f to %.0f | %d | %.0f | %s |" % (arm, len(d), m, lo, hi, wins, lost, vs))
+                print("| %s | %d | %.0f | %.0f to %.0f | %d | %.0f | %.0f | %.0f | %.2f | %s |" % (
+                    arm, len(d), m, lo, hi, wins, killed, lost, left, arr, vs))
             else:
-                print("  %-12s tries %3d  mean %7.1f [%7.1f, %7.1f]  wins %3d  lost/try %6.1f  vs v0 %s" % (
-                    arm, len(d), m, lo, hi, wins, lost, vs))
+                print("  %-12s tries %3d  mean %7.1f [%7.1f, %7.1f]  wins %3d  killed/try %6.1f  lost/try %6.1f  "
+                      "left/try %6.1f  arrive600 %.2f  vs v0 %s" % (
+                    arm, len(d), m, lo, hi, wins, killed, lost, left, arr, vs))
 
 
 if __name__ == "__main__":

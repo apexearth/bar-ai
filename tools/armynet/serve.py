@@ -8,6 +8,7 @@ Reads armynet_static.txt once and armynet_state.txt each time its frame advances
 orders go to the holder's units only. Each unit takes a new order with the probability the model gives (players
 give one about every ten seconds per unit); the kind and place are the model's best.
 """
+import math
 import os
 from collections import defaultdict
 import sys
@@ -17,10 +18,14 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from data import ABSENT_ON, CLASSES, G, MEMORY_S, RECENT_S, STAT_F, STEP, Game, absence_ctx, absent_of, base_axis, collate, face_dir, fold_history, history_rows, unit_stats  # noqa: E402
+import front  # noqa: E402
+from data import ABSENT_ON, CLASSES, G, GLAYER, LOSSMEM, LOSS_S, MEMORY_S, RECENT_S, STAT_F, STEP, Game, absence_ctx, absent_of, base_axis, collate, face_dir, fold_history, history_rows, unit_stats  # noqa: E402
+import data as _data  # noqa: E402
+_data.BLOCK_MIN = 0   # BARAI_BLOCK_MIN is a training draw; play is one fixed limit (Fable 12-06)
 import netrun  # noqa: E402
 from netrun import sigmoid, softmax  # noqa: E402
-from tasks import GROUP_R, Tracker, cluster_targets  # noqa: E402
+from tasks import GROUP_R, QUIET, Tracker, cluster_targets  # noqa: E402
+import standing  # noqa: E402
 
 KIND_CMD = {0: 0, 1: 10, 2: 16, 3: 20, 4: 16, 5: 15}
 # players' line drags: median 415 elmos for a median 7-unit click (group_orders.py, 40 games), ~64 between units
@@ -34,6 +39,27 @@ STANDOFF = 0.0        # --standoff F: the front arc no further than F x the shor
 KIND_MODE = "model"   # --kind-mode model|fight|fightnear
 CLUSTER_FIGHT = False  # --cluster-fight: a move aimed within reach of a known enemy cluster or their presumed base goes as a fight order (todo/armynet-objectives.md E1)
 FORCE_IDLE = False     # --force-idle: a force standing idle at its target is asked every decision, no click roll (E2)
+ALWAYS = False         # --always: every force takes the model's order at every decision, no click roll (his 12-06 watch ask)
+# Fable 12-06, which serve-side system put a unit somewhere other than the model's place: LFO is learned_force_order's
+# record of its last call (place argmax/region/sample, commit hold, shape); SYS_SEC unit-seconds with the executed
+# target over SYS_R from the force's best place, by the systems that set it; SYS_ALT consecutive orders on one unit
+# within SYS_ALT_S set by different systems (A-B), SYS_ABA A-B-A; logged each minute as "systems"; a commit hold adds
+# "commit" to units whose held point is over SYS_R from the best place; "other" = over SYS_R with none of them
+LFO = {}
+SYS_R, SYS_ALT_S = 300.0, 10.0
+SYS_SEC = defaultdict(float)
+SYS_ALT = defaultdict(int)
+SYS_ABA = [0]
+UNIT_SYS = {}    # uid -> (x, z, tags)
+UNIT_HIST = {}   # uid -> [(frame, systems label)], last three
+SYS_LAST = [-1]
+NONFINITE = [0]
+STATE_MT = [0.0]   # the state file's write time, for the answer latency (state written to orders written)
+READ_MT = [None]   # the write time of the last state file read whole
+LATENCY = []
+SYS_DUMPF = None   # test games: sys_orders.txt in the seat folder, every order with the systems that set it
+STAND = None           # --stand <dir>: the standing-order head (stand4.onnx, Fable 12-03): none / keep / adjust / new per force
+STAND_LOG = defaultdict(int)
 CLUSTER_FLOOR = 2000.0  # metal of known enemy buildings within CLUSTER_R that makes a cluster (objectives_army.FLOOR)
 CLUSTER_R = 800.0
 E_DETAIL = defaultdict(int)  # (force size, place, new/old, answer) -> E2 forced answers
@@ -78,6 +104,9 @@ def cluster_cells(grid, sx, sz):
 HYB_CLUSTER = False    # --hybrid-cluster: units at a live known enemy cluster go to the AI's own attack until no building is in view (E3)
 PLACE_SRC = "cells"   # --place cells|goal
 SPLIT_DEFS = 0        # --split-defs: ground forces split by unit def
+AIR_COMMIT = 0.0      # --air-commit F: an all-air force keeps its order while its place rates F of the best (his 12-06)
+GROUP_HEAD = None     # --group-head <pt>: ground forces from group_head.py's learned affinity (his 12-06), not position
+GH_LOG = [0, 0, 0]    # decisions, forces made, units in them
 GATHER = 0            # --gather: a ground force of 1-2 units joins a force with a unit of the same def within GROUP_R (11-24)
 GATHER_LOG = [0, 0]   # forces gathered, decisions
 UNIT_CONTACT = 0      # --unit-contact: units within 600 of a visible enemy army unit follow the unit heads (11-24)
@@ -93,12 +122,24 @@ EXPLORE_K = 8        # among the place head's top K cells
 EXPLORE_LOG = [0, 0]  # force-steps explored, of those a cell other than the head's best
 ARC_INRANGE = 0       # --arc-inrange: the front within the shortest range, no row pushed past its units' range
 ARC = {"slots": 0, "in_range": 0, "in_range_old": 0}  # armed units placed on range arcs, and those standing within their range of what the arc faces
+RANGE_STOP = 0        # --range-stop (design (m)): range_place and range_stop
+RS_MARGIN_S = 2.0   # Fable 12-06: a unit outranges a threat only by its real reach + the threat's speed x this + RS_PAD
+RS_PAD, RS_MOBILE_S, RS_SEND_S, RS_TOL = 50.0, 60.0, 1.0, 16.0   # RS_SEND_S: the rule sends a unit at most one order a second, so a threat's reach counts that long of its walk
+RS_HULL = 80.0     # elmos of hull radius per unit of the stats' size (sqrt(fx fz) / 10, footprint squares of 16)
+RS_TURNS = (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8)   # bearings tried, in 22.5-degree steps from straight away
+RS_OWN = {}        # uid -> [frame the rule last sent it an order, that point x, z, holder]: the units the rule owns
+RS_RESEND_S = 5.0  # the same point is sent again after this long if the unit is not there
+# so far in the game: units checked, no threat on the path, stopped short, only reaches that outrange them, starting inside a
+# reach, elmos cut, force orders checked, split (some members stopped short, others not), split with others walking into a
+# reach that outranges them; unit-readings the rule owned, units it took, orders it sent, units it released, units left in
+# a reach because the threat is as fast, placings with no clear bearing
+RS = {"units": 0, "clear": 0, "short": 0, "outranged": 0, "inside": 0, "cut": 0.0, "orders": 0, "split": 0,
+      "split_in": 0, "owned": 0, "took": 0, "sent": 0, "released": 0, "stay_slow": 0, "into": 0}
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from replay_dataset import ECO  # noqa: E402
-from movement import movement  # noqa: E402
-from economy import income  # noqa: E402
+from livedefs import LiveDefs  # noqa: E402
+LIVE = None   # the game's own unit stats, from the static file's C/E/W lines (his 12-02 ruling)
 
 
 def force_orders(members, p, kind_probs, cell_probs, off, ux, uz, rng_of, cell_fwd, axis, sx, sz, rng, layer):
@@ -214,13 +255,222 @@ def arc_slots(members, tx, tz, pt, length, rngs, armed, ux, uz):
     return out
 
 
+def range_stop(ux, uz, tx, tz, own_r, cx, cz, cr, hull=None, cv=None):
+    """Design (m), range at execution. A threat's real reach on a unit: its range cr + the unit's hull + RS_SEND_S of
+    the threat's walk cv. Per unit, the first known threat it outranges (own_r > real reach) whose real reach + RS_PAD
+    the straight path from (ux, uz) to (tx, tz) enters; threats whose reach holds the start, and threats that outrange
+    it, are passed over. The unit stops on the path at min(real reach + RS_PAD, own_r) from that threat (where it
+    already stands, if it is that close), or at the reach's edge when the path never comes that close. Returns the new targets and a status per unit: 0 nothing on the path, 1 stopped
+    short, 2 the path enters only reaches that outrange it, 3 its start inside the reach of one it outranges and
+    nothing entered after."""
+    n = len(ux)
+    nx, nz, status = tx.astype(np.float64).copy(), tz.astype(np.float64).copy(), np.zeros(n, np.int64)
+    if not n or not len(cx):
+        return nx, nz, status
+    dx, dz = (tx - ux)[:, None], (tz - uz)[:, None]
+    ox, oz = (ux[:, None] - cx[None]), (uz[:, None] - cz[None])
+    a = dx * dx + dz * dz
+    b = 2.0 * (dx * ox + dz * oz)
+    # a threat's real reach on the unit: its range + the unit's hull + RS_SEND_S of its walk (Fable 12-05)
+    rr = cr[None] + (np.zeros(n) if hull is None else hull)[:, None] + (np.zeros(len(cx)) if cv is None else cv)[None] * RS_SEND_S
+    reach = rr + RS_PAD
+    c = ox * ox + oz * oz - reach * reach
+    inside = c <= 0.0
+    disc = b * b - 4.0 * a * c
+    with np.errstate(invalid="ignore", divide="ignore"):
+        t1 = (-b - np.sqrt(np.maximum(disc, 0.0))) / (2.0 * a)
+    enters = ~inside & (a > 1.0) & (disc >= 0.0) & (t1 >= 0.0) & (t1 <= 1.0)
+    # threats that outrange the unit are passed over (review 12-05: a remembered long gun deep in their base is the
+    # first reach nearly every path enters, and would hide the turret line in front of it)
+    outr = own_r[:, None] > rr + (np.zeros(len(cx)) if cv is None else cv)[None] * RS_MARGIN_S + RS_PAD
+    t1 = np.where(enters & outr, t1, np.inf)
+    first = t1.argmin(1)
+    hit = np.isfinite(t1[np.arange(n), first])
+    status[~hit & (enters & ~outr).any(1)] = 2
+    status[~hit & (status == 0) & (inside & outr).any(1)] = 3
+    for j in np.flatnonzero(hit):
+        i = int(first[j])
+        s = min(float(rr[j, i]) + RS_PAD, float(own_r[j]))
+        aj, bj = float(a[j, 0]), float(b[j, i])
+        cj = float(ox[j, i] ** 2 + oz[j, i] ** 2) - s * s
+        dj = bj * bj - 4.0 * aj * cj
+        if cj <= 0.0:
+            t = 0.0
+        elif dj >= 0.0:
+            t = (-bj - math.sqrt(dj)) / (2.0 * aj)
+        else:
+            t = float(t1[j, i])
+        t = min(max(t, 0.0), 1.0)
+        if t >= 1.0:
+            continue
+        status[j] = 1
+        nx[j], nz[j] = ux[j] + t * (tx[j] - ux[j]), uz[j] + t * (tz[j] - uz[j])
+    return nx, nz, status
+
+
+def track_losses(rows, frame, alive, loss_log, hit_log, ally_by_team, cls_by_def, metal_by_def, holders, uids=None):
+    """(l), the serve form of the loss memory: the bridge lists every finished friendly unit each state (buildings
+    on the 10-s states only), so one that leaves the list died where it was last seen. Our own team's count only if
+    hit in their last 10 s (X lines), so a reclaim or a gift is not a loss; allies' have no X lines and count only if
+    their health fell in the 10 s before they left (a reclaimed or self-destructed unit mostly leaves at the health it
+    had). Appends (frame, ally, x, z, metal) to loss_log and keeps its last LOSS_S[-1] seconds."""
+    own = holders[0][1]
+    ally = ally_by_team.get(own, -9)
+    cur = rows[rows[:, 0] == frame]
+    fr_ = cur[(np.array([ally_by_team.get(int(t), -8) for t in cur[:, 3]]) == ally) & (cur[:, 9] >= 1.0)]
+    bld_step = frame % 300 == 0
+    now = set()
+    for r in fr_:
+        uid = int(r[1])
+        now.add(uid)
+        hps = [q for q in (alive[uid][5] if uid in alive else []) if q[0] >= frame - 300] + [(frame, float(r[8]))]
+        alive[uid] = (frame, float(r[4]), float(r[5]), int(r[2]), int(r[3]), hps)
+    hit = set()
+    for h in hit_log:
+        hit.update(h[h[:, 0] > frame - 300, 2].astype(np.int64).tolist())
+    for uid in [u_ for u_ in alive if u_ not in now]:
+        f0, x, z, d, t, hps = alive[uid]
+        if cls_by_def.get(d, 7) == 0 and not bld_step:
+            continue   # a standing building is listed on the 10-s states only
+        del alive[uid]
+        if t == own and uid not in hit:
+            continue
+        if t != own and not hps[-1][1] < max(q[1] for q in hps) - 0.01:   # health is a share of full
+            continue
+        loss_log.append((float(frame), float(ally), x, z, metal_by_def.get(d, 0.0)))
+        if uids is not None:   # lossmem_parity.py: which units
+            uids.append((uid, d, t))
+    while loss_log and loss_log[0][0] <= frame - LOSS_S[-1] * 30:
+        loss_log.pop(0)
+
+
+def range_threats(g, holder, frame, speeds=False):
+    """The threats (m) stops short of: enemy armed ground units and commanders this side sees or saw in the last
+    RS_MOBILE_S, and every remembered enemy building with a ground weapon, with their ranges (data._memory); with
+    speeds=True also their speeds (0 for a building)."""
+    ally = g.ally_of[holder]
+    mx, mz, md, mage, mst, _, _ = g._memory(g.allies.index(ally), frame, ally)
+    if not len(md):
+        return (np.zeros(0),) * (4 if speeds else 3)
+    gun = g.d_g[md] > 0
+    mob = ~mst & np.isin(g.d_cls[md], (2, 3)) & (mage <= RS_MOBILE_S)
+    k = gun & (mob | mst) & (g.d_range[md] > 0)
+    out = mx[k].astype(np.float64), mz[k].astype(np.float64), g.d_range[md[k]].astype(np.float64)
+    if speeds:
+        out += (np.where(mst[k], 0.0, g.d_speed[md[k]]).astype(np.float64),)
+    return out
+
+
+def range_place(ux, uz, own_r, own_v, hull, owned, tx, tz, cx, cz, cr, cv):
+    """Design (m), the rule owns the units it places (Fable 12-05, after the every-reading games). A threat's real
+    reach on this unit is its range + the unit's hull + RS_SEND_S of the threat's walk; the unit outranges it only if
+    its own range clears that. A unit faster than such a threat (or the threat a building) that comes within its reach +
+    RS_PAD is the rule's, and stays the rule's until no such threat is within reach + 2 RS_PAD, or it stands clear at
+    its range and the model's order (tx, tz; nan for none) keeps it there. While it is the rule's it is placed at the
+    stand of the deepest such threat, min(reach + RS_PAD, own range), at the bearing nearest straight away from it whose
+    point is outside every other threat's real reach (+ RS_PAD for threats that outrange it). A model order that keeps
+    an unowned unit clear (ends at the stand, its path never nearer than the stand or than the unit stands now) is left.
+    (tx, tz) is the model's new order, or for a unit the rule does not own its standing order. While the rule owns a unit
+    the model's order is dropped (Fable 12-06); it is released only when no such threat is near. A unit outranges a
+    threat only if its range clears the real reach by the threat's speed x RS_MARGIN_S + RS_PAD.
+    Returns (status, x, z, into): 0 nothing, 5 in reach of one it outranges that is as fast (left to the model), 7
+    placed at (x, z), 8 released; into: no point was outside every other threat's reach, so the point is only outside
+    the reaches that outrange it, or (none of those either) the rule lets the unit go."""
+    nan = float("nan")
+    if not len(cx):
+        return (8 if owned else 0), nan, nan, False
+    rr = cr + hull + cv * RS_SEND_S
+    ox, oz = ux - cx, uz - cz
+    d = np.hypot(ox, oz)
+    qual = own_r > rr + cv * RS_MARGIN_S + RS_PAD
+    fast = (own_v > cv) | (cv <= 0)
+    q = qual & fast & (d <= rr + (2.0 * RS_PAD if owned else RS_PAD))
+    if not q.any():
+        return (8 if owned else (5 if (qual & ~fast & (d <= rr + RS_PAD)).any() else 0)), nan, nan, False
+    i = int(np.argmin(np.where(q, d - rr, np.inf)))
+    stand = min(float(rr[i]) + RS_PAD, float(own_r))
+    di = float(d[i])
+    if np.isfinite(tx) and not owned:
+        sx_, sz_ = tx - ux, tz - uz
+        a_ = sx_ * sx_ + sz_ * sz_
+        t_ = min(max(-(float(ox[i]) * sx_ + float(oz[i]) * sz_) / a_, 0.0), 1.0) if a_ > 1.0 else 0.0
+        clear = (float(np.hypot(float(ox[i]) + t_ * sx_, float(oz[i]) + t_ * sz_)) >= min(stand, di) - RS_TOL
+                 and float(np.hypot(tx - float(cx[i]), tz - float(cz[i]))) >= stand - RS_TOL)
+        if clear:
+            return (8 if owned else 0), nan, nan, False
+    base = float(np.arctan2(float(oz[i]), float(ox[i]))) if di > 1.0 else 0.0
+    lim = rr + np.where(qual, 0.0, RS_PAD)
+    for k in RS_TURNS:
+        ang = base + k * (np.pi / 8.0)
+        px, pz = float(cx[i]) + stand * float(np.cos(ang)), float(cz[i]) + stand * float(np.sin(ang))
+        dm = np.hypot(px - cx, pz - cz)
+        dm[i] = np.inf
+        if (dm > lim).all():
+            return 7, px, pz, False
+    for k in RS_TURNS:
+        ang = base + k * (np.pi / 8.0)
+        px, pz = float(cx[i]) + stand * float(np.cos(ang)), float(cz[i]) + stand * float(np.sin(ang))
+        dm = np.hypot(px - cx, pz - cz)
+        if (qual | (dm > lim)).all():
+            return 7, px, pz, True
+    return (8 if owned else 0), nan, nan, True
+
+
+_RING = {}
+
+
+HELD_POINT_R = 16.0   # a standing order whose targets lie within this RMS of their mean was a point (a spread's gap >= 24)
+
+
+def held_shape(tok, mem, mapx, mapz, S):
+    """The standing order's shape (Fable 12-03: an adjust keeps it): spread or point, the targets' principal axis and
+    their extent along it."""
+    mem = np.asarray(mem)
+    h = mem[tok[mem, 21] > 0.5]
+    tx = (tok[h, 10] * mapx + tok[h, 22] * 2000).astype(np.float64) - S[0]
+    tz = (tok[h, 11] * mapz + tok[h, 23] * 2000).astype(np.float64) - S[1]
+    sxx, szz, sxz = float(np.mean(tx * tx)), float(np.mean(tz * tz)), float(np.mean(tx * tz))
+    ang = 0.5 * float(np.arctan2(2.0 * sxz, sxx - szz))
+    lx, lz = float(np.cos(ang)), float(np.sin(ang))
+    pr = tx * lx + tz * lz
+    return (len(h) >= 2 and math.sqrt(sxx + szz) > HELD_POINT_R, lx, lz, float(pr.max() - pr.min()))
+
+
+def stand_ring(p, S, mapxz):
+    """The adjust read-out (Workhorse's SPEC 12-03): the force's cells in the ring KEEP_R..ADJ_R around its standing
+    target, renormalised; the disc when the ring holds no mass."""
+    if mapxz not in _RING:
+        _RING[mapxz] = standing.cell_centres(G, mapxz[0], mapxz[1])
+    CX, CZ = _RING[mapxz]
+    d2 = (CX - S[0]) ** 2 + (CZ - S[1]) ** 2
+    q = np.where((d2 > standing.KEEP_R ** 2) & (d2 <= standing.ADJ_R ** 2), p, 0.0)
+    return q / q.sum() if q.sum() > 0 else standing.renorm(p, S, CX, CZ)
+
+def sys_order(uid, frame, x, z, tags):
+    """A unit's new order and the serve systems that moved it off the model's place (empty: the model's place)."""
+    UNIT_SYS[uid] = (x, z, tags)
+    if SYS_DUMPF is not None:
+        SYS_DUMPF.write("%d %d %.0f %.0f %s\n" % (frame, uid, x, z, "+".join(sorted(tags)) or "model"))
+    prim = "+".join(sorted(tags)) if tags else "model"
+    h = UNIT_HIST.setdefault(uid, [])
+    if h and frame - h[-1][0] <= SYS_ALT_S * 30 and h[-1][1] != prim:
+        SYS_ALT[tuple(sorted((h[-1][1], prim)))] += 1
+        if len(h) >= 2 and frame - h[-2][0] <= SYS_ALT_S * 30 and h[-2][1] == prim:
+            SYS_ABA[0] += 1
+    h.append((frame, prim))
+    del h[:-3]
+
+
 def learned_force_order(members, pf, kind_p, cell_p, off_f, spread_p, shape, ux, uz, rng_of, cell_fwd, axis, sx, sz,
-                        rng, layer, dirfirst=True, grid=None, arc=False, commit=0.0, cur=None, fight_near=False):
+                        rng, layer, dirfirst=True, grid=None, arc=False, commit=0.0, cur=None, fight_near=False,
+                        held=None):
     """One force's order from the force heads (11-20): the click chance, kind and place are the model's for the force;
     point or line and the line's length and angle to the enemy direction too (learned from players' drags), so the
     hand geometry above is only the switch's fallback. With `layer` the rows step back by range as in force_orders.
     `dirfirst` picks back / hold / forward first as for units; without it the place is drawn from the force's own
     distribution (11-20 review: the hold band is ~600-900 elmos, and players' median click of 650 falls inside it)."""
+    LFO.clear()
+    LFO["place"] = "argmax"
     if rng.random() >= pf:
         return None
     k = int(kind_p.argmax())
@@ -242,6 +492,7 @@ def learned_force_order(members, pf, kind_p, cell_p, off_f, spread_p, shape, ux,
             cc = int(np.clip(cur[1] / sz, 0, G - 1)) * G + int(np.clip(cur[0] / sx, 0, G - 1))
             if around(cc) >= commit * around(best):
                 COMMIT["kept"] += 1
+                LFO["commit"] = True
                 return None
         COMMIT["changed"] += 1
         c = best
@@ -254,12 +505,20 @@ def learned_force_order(members, pf, kind_p, cell_p, off_f, spread_p, shape, ux,
             return None
         pick = int(min((rng.random() > np.cumsum(mass / mass.sum())).sum(), 2))
         c = int(np.where(regions[pick], cell_p, -1.0).argmax())
+        if c != int(cell_p.argmax()):
+            LFO["place"] = "region"
     else:
         pp = cell_p / max(float(cell_p.sum()), 1e-12)
         c = int(min(np.searchsorted(np.cumsum(pp), rng.random()), len(pp) - 1))
+        if c != int(cell_p.argmax()):
+            LFO["place"] = "sample"
     tx, tz = (c % G + off_f[0]) * sx, (c // G + off_f[1]) * sz
-    if k in (0, 3) or len(members) == 1 or ((spread_p < 0.5) if commit > 0.0 else (rng.random() >= spread_p)):
+    LFO["txz"] = (tx, tz)
+    # held (--stand, Fable 12-03): an adjusted order keeps the standing order's shape, (spread, lx, lz, length); no coin
+    if k in (0, 3) or len(members) == 1 or ((not held[0]) if held is not None else
+                                            (spread_p < 0.5) if commit > 0.0 else (rng.random() >= spread_p)):
         SHAPES["point"] += 1
+        LFO["shape"] = "point"
         return k, c, [(int(j), tx, tz) for j in members]
     h = 64.0
     ex_, ez_ = float(axis(tx + h, tz)) - float(axis(tx - h, tz)), float(axis(tx, tz + h)) - float(axis(tx, tz - h))
@@ -271,11 +530,14 @@ def learned_force_order(members, pf, kind_p, cell_p, off_f, spread_p, shape, ux,
     ca, sa = float(np.cos(ang)), float(np.sin(ang))
     lx, lz = ex_ * ca - ez_ * sa, ex_ * sa + ez_ * ca    # the line's own direction
     length = float(np.expm1(np.clip(shape[0], 0, 1.2) * 7))
+    if held is not None:
+        lx, lz, length = held[1], held[2], held[3]
     rngs = np.array([rng_of.get(int(j), 0.0) for j in members])
     armed = rngs > 0
     pt = face_dir(grid, tx, tz, sx, sz, axis, point=True)[2:] if arc and grid is not None else (None, None)
     if pt[0] is not None and np.hypot(tx - pt[0], tz - pt[1]) > 100:
         SHAPES["arc"] += 1
+        LFO["shape"] = "arc"
         return k, c, arc_slots(members, tx, tz, pt, length, rngs, armed, ux, uz)
     if layer and armed.any():
         depth = np.where(armed, rngs - rngs[armed].min(), 0.0)
@@ -294,6 +556,7 @@ def learned_force_order(members, pf, kind_p, cell_p, off_f, spread_p, shape, ux,
             s = (i - (len(js) - 1) / 2.0) * gap
             out.append((j, tx - ex_ * r * LINE_GAP + lx * s, tz - ez_ * r * LINE_GAP + lz * s))
     SHAPES["line"] += 1
+    LFO["shape"] = "line"
     return k, c, out
 
 
@@ -318,7 +581,28 @@ def cluster_near(grid, tx, tz, reach, sx, sz, axis):
 DEF_NAMES = []  # one per D line, in the defs order (the army model's full stats are looked up by name)
 
 
+def seat_mode(d):
+    """The bot's army setting from its static file's M line: external, model, or None (a bot older than 12-02)."""
+    try:
+        with open(d / "armynet_static.txt", encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                if ln.startswith("M "):
+                    return ln.split()[1]
+                if ln.startswith("D "):
+                    return None
+    except OSError:
+        pass
+    return None
+
+
 def read_static(d):
+    global LIVE
+    LIVE = LiveDefs.read(d / "armynet_static.txt")
+    if LIVE is None:
+        raise SystemExit("refusing to start, the seat plays the rules army: the static file has no unit stats "
+                         "(E lines); the bot predates live definitions")
+    import data as _data
+    _data._STATS = LIVE.stats   # every by-name stats lookup (data.py, maps.py) reads the live game's numbers
     defs, teams, allies, spots, holders, heights, mapxz = [], [], [], [], [], None, (0, 0)
     for ln in open(d / "armynet_static.txt", encoding="utf-8", errors="replace"):
         p = ln.split()
@@ -326,12 +610,10 @@ def read_static(d):
             continue
         if p[0] == "D":
             DEF_NAMES.append(p[2])
-            # the AI-side bridge (ArmyNetBridge.cpp) writes id, name, class only: the stats come from defs.json by the
-            # recorder's own formula, so live inputs match the recordings
-            stats = [float(v) for v in p[4:13]] if len(p) >= 13 else [float(v) for v in unit_stats().d_line(p[2])]
+            stats = [float(v) for v in p[4:13]] if len(p) >= 13 else [float(v) for v in LIVE.stats.d_line(p[2])]
             defs.append([float(p[1]), float(CLASSES.index(p[3]) if p[3] in CLASSES else 7)] + stats
-                        + [float(p[3] == "static" and bool(ECO.search(p[2])))] + list(movement(p[2]))
-                        + [income(p[2])])
+                        + [float(LIVE.eco(p[2], p[3]))] + list(LIVE.movement(p[2]))
+                        + [LIVE.income(p[2])])
         elif p[0] == "T":
             teams.append([int(p[1]), int(p[2]), p[3] == "true", -1.0])  # skill unknown (an AI), unless --skill
         elif p[0] == "A":
@@ -351,28 +633,139 @@ def read_static(d):
             heights if heights is not None else np.zeros((0, 0), np.float32), mapxz)
 
 
-def read_state(d, last):
+CH = {"conn": None, "capture": False}   # --pipe: the bot's channel once it connects; --capture: also keep the file
+
+
+def pipe_open(d):
+    """Bridge phase 2: a channel for this seat named in armynet_pipe.txt, a pipe on Windows and a Unix socket elsewhere
+    (multiprocessing's framing, which ArmyNetBridge.inc's CArmyNetPipe reads). Until the bot connects, files."""
+    import atexit
+    import tempfile
+    import threading
+    from multiprocessing.connection import Listener
+    if os.name == "nt":
+        name = r"\\.\pipe\barai-armynet-%d-%s" % (os.getpid(), d.name)
+        lst = Listener(name, family="AF_PIPE")
+    else:
+        name = os.path.join(tempfile.gettempdir(), "barai-armynet-%d-%s.sock" % (os.getpid(), d.name))
+        lst = Listener(name, family="AF_UNIX")
+
+    def accept():
+        while True:
+            try:
+                c = lst.accept()
+            except OSError:
+                return
+            old, CH["conn"] = CH["conn"], c
+            if old is not None:   # the bot reconnected: its old end is dead
+                try:
+                    old.close()
+                except OSError:
+                    pass
+            print("channel: the bot connected on %s" % name, flush=True)
+
+    threading.Thread(target=accept, daemon=True).start()
+    CH["name"] = name
+    pipe_publish(d)
+    atexit.register(lambda: (d / "armynet_pipe.txt").unlink(missing_ok=True))
+    print("channel: %s named in armynet_pipe.txt" % name, flush=True)
+
+
+def pipe_publish(d):
+    tmp = d / "armynet_pipe.tmp"
+    tmp.write_text(CH["name"] + "\n", encoding="utf-8")
+    os.replace(tmp, d / "armynet_pipe.txt")
+
+
+def pipe_watch(d):
+    """Once a second while unconnected: the name is put back if the bot's start deleted it (a serve started before the
+    game began, on the last game's static file). Once a minute: which channel is live, so a run cannot be misread."""
+    now = time.time()
+    if CH["conn"] is None and now - CH.get("checked", 0) > 1:
+        CH["checked"] = now
+        if not (d / "armynet_pipe.txt").exists():
+            try:
+                pipe_publish(d)
+                print("channel: the name was gone; published again", flush=True)
+            except OSError as e:
+                print("channel: name not published: %s" % e, flush=True)
+    if now - CH.get("logged", 0) > 60:
+        CH["logged"] = now
+        print("channel: %s" % ("pipe" if CH["conn"] is not None else "files"), flush=True)
+
+
+def pipe_text(d):
+    """The newest state on the channel (older ones unread are dropped, as a rewritten file drops them), or None."""
+    c, text = CH["conn"], None
     try:
-        if last >= 0 and time.time() - (d / "armynet_state.txt").stat().st_mtime > 60:
+        if c.poll(0.05):
+            while True:
+                text = c.recv_bytes().decode("utf-8", errors="replace")
+                if not c.poll():
+                    break
+    except (EOFError, OSError):
+        print("channel closed by the bot: reading the file again", flush=True)
+        if CH["conn"] is c:   # not a connection the accept thread has put in since
+            CH["conn"], CH["since"] = None, time.time()
+        return None
+    if text is not None:
+        STATE_MT[0] = time.time()
+        head = text.split("\n", 1)[0].split()
+        if CH.get("dump") and len(head) == 2 and head[0] == "F" and head[1].isdigit():
+            (CH["dump"] / ("state-%07d.txt" % int(head[1]))).write_text(text, encoding="utf-8")
+        if CH["capture"]:
+            tmp = d / "armynet_state.tmp"
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, d / "armynet_state.txt")
+    return text
+
+
+def read_state(d, last):
+    if "name" in CH:
+        pipe_watch(d)
+    if CH["conn"] is not None:
+        text = pipe_text(d)
+        return (None, None) if text is None else parse_state(text, last, None)
+    try:
+        sst = (d / "armynet_state.txt").stat()
+        STATE_MT[0] = sst.st_mtime
+        if last >= 0 and time.time() - STATE_MT[0] > 60 and time.time() - CH.get("since", 0) > 60:
             # his 11-24 game: the next game's bots were other teams, so this folder went still and serve waited on it
             print("state file still for 60 s: the game ended; exiting for a restart", flush=True)
             raise SystemExit(3)
+        if last >= 0 and (sst.st_mtime_ns, sst.st_size) == READ_MT[0]:
+            return None, None   # L9: a file already read whole is not read again (3.5 reads a decision)
         text = (d / "armynet_state.txt").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None, None
+    return parse_state(text, last, (sst.st_mtime_ns, sst.st_size))
+
+
+def parse_state(text, last, mark):
     lines = text.splitlines()
     if len(lines) < 2 or not lines[0].startswith("F ") or not lines[-1].startswith("E "):
         return None, None
-    frame = int(lines[0].split()[1])
+    if mark is not None:
+        READ_MT[0] = mark
+    try:
+        frame = int(lines[0].split()[1])
+    except (IndexError, ValueError):   # a malformed head skips the state, not the game
+        print("state skipped: head %r" % lines[0][:40], flush=True)
+        return None, None
     if last >= 0 and frame + 900 < last:
         # the frame went back 30 s or more: a new game in the same folder (play_online.py starts a fresh serve)
         print("new game (frame %d after %d): exiting for a restart" % (frame, last), flush=True)
         raise SystemExit(3)
     if frame <= last:
         return None, None
-    rows = [[float(v) for v in ln.split()[1:15]] for ln in lines[1:-1] if ln.startswith("U ")]
+    ul = [ln for ln in lines[1:-1] if ln.startswith("U ")]
+    tok = " ".join(ul).split()
+    if len(tok) == 15 * len(ul):   # every U line its 14 values: one parse, as float() then float32
+        rows = np.array(tok, dtype=object).reshape(-1, 15)[:, 1:].astype(np.float64).astype(np.float32)
+    else:
+        rows = np.array([[float(v) for v in ln.split()[1:15]] for ln in ul], np.float32).reshape(-1, 14)
     hits = [[float(v) for v in ln.split()[1:5]] for ln in lines[1:-1] if ln.startswith("X ")]
-    return frame, (np.array(rows, np.float32).reshape(-1, 14), np.array(hits, np.float32).reshape(-1, 4))
+    return frame, (rows, np.array(hits, np.float32).reshape(-1, 4))
 
 
 def main(a):
@@ -389,13 +782,18 @@ def main(a):
         print("waiting for an armynet-t* folder under %s" % root, flush=True)
         while True:
             # the state file is rewritten every 10 frames, so a game already running is found too
+            # a seat another server holds is skipped, so several serves each find a seat of their own
+            # and so is a seat whose bot runs its own helper (M model); an older bot writes no M line
             fresh = [p for p in root.rglob("armynet-t*/armynet_state.txt")
-                     if p.stat().st_mtime >= t0 - 5 and (p.parent / "armynet_static.txt").exists()]
+                     if p.stat().st_mtime >= t0 - 5 and (p.parent / "armynet_static.txt").exists()
+                     and not (p.parent / "serve.lock").exists() and seat_mode(p.parent) in ("external", None)]
             if fresh:
                 d = max(fresh, key=lambda p: p.stat().st_mtime).parent
                 break
             time.sleep(1)
         print("bridge folder %s" % d, flush=True)
+    from seatlock import take_seat
+    SEAT_LOCK = take_seat(d)  # noqa: F841 -- held for the life of the process
     # one server per bot (ArmyNetLaunch): a few threads each on CPU, so several bots share the cores instead of fighting
     net = netrun.load(opt("--model", ""), cpu="--cpu" in a, threads=int(opt("--threads", "2")))
     dev = net.name
@@ -422,8 +820,9 @@ def main(a):
     # 41) clicks at least at P a step; where it goes is still the model's
     wake_p = float(opt("--wake", "0"))
     commit_a = float(opt("--commit", "0"))
-    global ARC_ROWS, RANGE_FRAC, STANDOFF, ARC_INRANGE
+    global ARC_ROWS, RANGE_FRAC, STANDOFF, ARC_INRANGE, RANGE_STOP
     ARC_INRANGE = int("--arc-inrange" in a)
+    RANGE_STOP = int("--range-stop" in a)
     global KIND_MODE
     KIND_MODE = opt("--kind-mode", "model")
     global ABSENT_ON
@@ -433,6 +832,12 @@ def main(a):
         _data.ABSENT_ON = ABSENT_ON = True
     global CLUSTER_FIGHT, FORCE_IDLE
     CLUSTER_FIGHT, FORCE_IDLE = "--cluster-fight" in a, "--force-idle" in a
+    global ALWAYS
+    ALWAYS = "--always" in a
+    global STAND
+    if "--stand" in a:
+        import onnxruntime as _ort
+        STAND = _ort.InferenceSession(str(Path(a[a.index("--stand") + 1]) / "stand4.onnx"), providers=["CPUExecutionProvider"])
     global HYB_CLUSTER, FORCE_THREAT
     HYB_CLUSTER = "--hybrid-cluster" in a
     FORCE_THREAT = "--force-threat" in a
@@ -441,12 +846,23 @@ def main(a):
     # on in every test game (a bridge folder under this repo's matches/), off in his own installs; --src-log /
     # --no-src-log override
     SRC_LOG = ("--src-log" in a) or ("--no-src-log" not in a and "matches" in str(opt("--dir", opt("--find", ""))))
+    global SYS_DUMPF
+    if SRC_LOG:
+        SYS_DUMPF = open(d / "sys_orders.txt", "a", encoding="utf-8", buffering=1)   # frame uid x z systems, one line per order
     global FORCE_FIRE, FORCE_SEEN
     FORCE_FIRE, FORCE_SEEN = "--force-fire" in a, "--force-seen" in a
     global PLACE_SRC
     PLACE_SRC = opt("--place", "cells")
     global SPLIT_DEFS
     SPLIT_DEFS = int("--split-defs" in a)
+    global AIR_COMMIT
+    AIR_COMMIT = float(opt("--air-commit", "0"))
+    global GROUP_HEAD
+    if "--group-head" in a:
+        import torch as _torch
+        GROUP_HEAD = {k_: v_.numpy().astype(np.float32) for k_, v_ in
+                      _torch.load(opt("--group-head", ""), weights_only=True).items()}
+        print("group head %s: ground forces by learned affinity" % opt("--group-head", ""), flush=True)
     global GATHER
     GATHER = int("--gather" in a)
     global UNIT_CONTACT, HYBRID, JUDGE_K
@@ -470,19 +886,22 @@ def main(a):
         time.sleep(1)
     time.sleep(1)
     defs, teams, allies, spots, holders, heights, mapxz = read_static(d)
-    # the stats table names every unit's stats; without it (or for another game version) the model plays blind
+    CH["capture"] = "--capture" in a
+    if "--pipe-dump" in a:   # the byte check: every state the channel brings, kept whole
+        CH["dump"] = Path(opt("--pipe-dump", ""))
+        CH["dump"].mkdir(parents=True, exist_ok=True)
+    if "--pipe" in a:
+        pipe_open(d)
     st = unit_stats()
-    if not st:
-        raise SystemExit("no unit stats: runtime/armynet/defs.json is missing (run a game with dev_defs_dump=1)")
     known = sum(1 for n in DEF_NAMES if n in st.units)
-    print("unit stats for %d of %d unit types" % (known, len(DEF_NAMES)), flush=True)
-    if known < 0.8 * max(len(DEF_NAMES), 1):
-        print("WARNING: many unit types have no stats -- defs.json is from another game version", flush=True)
+    print("unit stats for %d of %d unit types from the live definitions; %s" % (known, len(DEF_NAMES),
+                                                                                 LIVE.armor_note), flush=True)
     range_by_def = {int(r[0]): float(r[5]) for r in defs}
     cls_by_def = {int(r[0]): int(r[1]) for r in defs}
     metal_by_def = {int(r[0]): float(r[2]) for r in defs}
     armed_by_def = {int(r[0]): float(r[6]) + float(r[7]) > 0 for r in defs}
     ally_by_team = {int(t[0]): int(t[1]) for t in teams}
+    alive, loss_log = {}, []   # (l): finished friendly units last seen, uid -> (frame, x, z, def, team); losses
     threat_prev = {}  # holder -> enemy uids within reach of our buildings or builders at the last step
     hurt_prev, seen_prev = {}, {}  # holder -> our uids hurt at the last step; known cluster positions at the last step
     if not holders:
@@ -512,6 +931,7 @@ def main(a):
     ev_seen = 0
     tracker, order_log = Tracker(), []
     hit_log = []
+    reach_cache = {}
     fp_log, fkind_log, last_order, rally, rallied, boxed_log = [], [], {}, None, set(), []
     member_log = []  # (force size, members the click took) per click with the member head
     # his 11-22 "maybe you just have bugs": every 5 s, each unit's force as the model sees it, to set against the screen
@@ -519,7 +939,8 @@ def main(a):
     while True:
         frame, rows = read_state(d, last)
         if frame is None:
-            time.sleep(0.05)
+            if CH["conn"] is None:   # the channel's read waits on its own
+                time.sleep(0.05)
             continue
         gap = 1.0 if last < 0 else min(max((frame - last) / float(STEP), 1.0), 90.0)
         last = frame
@@ -530,6 +951,8 @@ def main(a):
             hit_log.append(new_hits)
         while hit_log and hit_log[0][0, 0] <= frame - 300:
             hit_log.pop(0)
+        if LOSSMEM:
+            track_losses(rows, frame, alive, loss_log, hit_log, ally_by_team, cls_by_def, metal_by_def, holders)
         history.append(rows)
         while len(history) > 1 and (not len(history[0]) or history[0][0, 0] < frame - RECENT_S * 30):
             fold_history(seen_static, history.pop(0), len(allies), actx)
@@ -540,10 +963,12 @@ def main(a):
             u[u[:, 3] == source, 3] = holder
             # the model's own past orders and their tasks, built by the rules training's tasks were (tasks.py)
             past = np.array(order_log, np.float64).reshape(-1, 11)
-            starts = np.array([[k, *v] for k, v in tracker.starts.items()], np.float64).reshape(-1, 5)
+            live_t_ = {int(r_[10]) for r_ in order_log}
+            starts = np.array([[k, *v] for k, v in tracker.starts.items() if k in live_t_], np.float64).reshape(-1, 5)
             hits = np.concatenate(hit_log) if hit_log else np.zeros((0, 4), np.float32)
             g = Game.live(u, defs, mapxz, allies, team_arr, spots, heights, orders=past, task_starts=starts, hits=hits,
-                          names=DEF_NAMES, absent=absent_of(seen_static))
+                          names=DEF_NAMES, absent=absent_of(seen_static), losses=loss_log if LOSSMEM else None)
+            g._reach_cache = reach_cache   # a Game a decision emptied it: 139 of 140 rows a call were rebuilt late
             ex = g.example(holder, frame)
             issued = []  # (uid, kind index, x, z, unit x, unit z) of this second's orders
             if not len(ex["tok"]):
@@ -608,8 +1033,10 @@ def main(a):
             ux_all, uz_all = ex["tok"][:, 10] * mapxz[0], ex["tok"][:, 11] * mapxz[1]
             act = draws < p
             src = np.full(n_tok, "roll", object)   # which part of serve gave each order (SRC_LOG)
+            sys_pre, bp_xz = {}, None   # per token: (systems, x, z) before range stop; the forces' best places
             X = (cell % G + off[:, 0]) * sx
             Z = (cell // G + off[:, 1]) * sz
+            order_grp = np.full(n_tok, -1, np.int64)   # the force order each unit's order came from (--range-stop's split count)
             if forces and learned:
                 act[:] = False
                 if UNIT_CONTACT and len(ex.get("etok", [])):
@@ -669,6 +1096,22 @@ def main(a):
                         HYB_LOG[0] += int(hc.sum())
                         E_LOG["released"] += int(hc.sum())
                 fidx = np.asarray(ex["force"], np.int64).copy()
+                if GROUP_HEAD is not None and len(fidx):
+                    import group_head as _gh
+                    dg_ = np.array([def_of.get(int(v), -1) for v in ex["uid"]], np.int64)
+                    gr_ = np.flatnonzero((fidx >= 0) & np.array([cls_by_def.get(int(d_), 7) != 4 for d_ in dg_], bool))
+                    if len(gr_):
+                        hh_ = np.asarray(o["h"][0], np.float32)[gr_]
+                        lab_ = _gh.cluster(_gh.head_logits(GROUP_HEAD, hh_, ux_all[gr_], uz_all[gr_]))
+                        nc_ = int(lab_.max()) + 1
+                        new_ = np.where(fidx >= 0, fidx + nc_, -1)
+                        new_[gr_] = lab_
+                        _, inv_ = np.unique(new_[new_ >= 0], return_inverse=True)
+                        new_[new_ >= 0] = inv_
+                        fidx = new_.astype(np.int64)
+                        GH_LOG[0] += 1
+                        GH_LOG[1] += nc_
+                        GH_LOG[2] += len(gr_)
                 # air and ground never share an order (his 11-22: "they move at very different speeds"): a force's
                 # flyers become a force of their own, which the force heads then decide for alone
                 # ...and flyers by their def (his 11-22: fighters, bombers, gunships and EMP bombers each apart --
@@ -723,13 +1166,21 @@ def main(a):
                             _, fidx_c = np.unique(np.where(fidx >= 0, fidx, nxt + 1), return_inverse=True)
                             fidx = np.where(fidx >= 0, fidx_c, -1).astype(np.int64)
                 if True:
-                    fo = net.forces(o["h"], o["u64"], fidx[None])
+                    gx = None
+                    if GLAYER:
+                        # the front inputs per force of the serve's own grouping (air split, gathers), as example() makes
+                        fi = front.example_inputs(g, holder, frame, ex["tok"][:, 10] * mapxz[0], ex["tok"][:, 11] * mapxz[1],
+                                                  fidx, max(int(fidx.max()) + 1, 1) if len(fidx) else 1)
+                        gx = {"front": fi["front"][None], "f_front": fi["f_front"][None]}
+                    fo = net.forces(o["h"], o["u64"], fidx[None], g=gx)
                     pf_all = 1.0 - (1.0 - sigmoid(fo["act"][0] + fbias)) ** gap
                     kp_all = softmax(fo["kind"][0])
                     # --place goal (his 11-22, "train a little differently ... as we discover new ways to use the model"):
                     # always-order asks the place every decision, but the place head learned only clicked steps; the
                     # 60-s goal head learned every force at every step (where it will be), so it can stand in
                     cp_all = softmax(fo["goal" if PLACE_SRC == "goal" else "cells"][0])
+                    bc_ = cp_all.argmax(1)
+                    bp_xz = ((bc_ % G + .5) * sx, (bc_ // G + .5) * sz)
                     if JUDGE_K > 1 and "judge" in fo:
                         jg = np.asarray(fo["judge"][0], np.float32)
                         for fk_ in range(cp_all.shape[0]):
@@ -753,6 +1204,34 @@ def main(a):
                     sp_all = sigmoid(fo["spread"][0])
                     pm_all = sigmoid(fo["member"][0]) if has_member else None
                     sh_all = np.asarray(fo["shape"][0], np.float32)
+                    st_cls, st_S, st_con, st_held = None, None, None, None
+                    if STAND is not None and cp_all.shape[0]:
+                        nF = cp_all.shape[0]
+                        con_ = getattr(g, "_contact", None)
+                        if con_ is None or len(con_) != n_tok:
+                            con_ = np.zeros(n_tok, bool)
+                        exb = np.zeros((1, nF, standing.NEX), np.float32)
+                        st_S, st_con, st_held = [None] * nF, np.zeros(nF, bool), [None] * nF
+                        for fk_ in range(nF):
+                            mem_ = np.where(fidx == fk_)[0]
+                            if not len(mem_):
+                                continue
+                            lo_ = [last_order[int(ex["uid"][j])] for j in mem_ if int(ex["uid"][j]) in last_order]
+                            st_con[fk_] = bool(con_[mem_].any())
+                            exb[0, fk_], st_S[fk_] = standing.block(ex["tok"], mem_, mapxz[0], mapxz[1],
+                                                                    (frame - max(lo_)) / 30.0 if lo_ else None, st_con[fk_])
+                            if st_S[fk_] is not None:
+                                st_held[fk_] = held_shape(ex["tok"], mem_, mapxz[0], mapxz[1], st_S[fk_])
+                        lg_ = STAND.run(None, {"fh": np.asarray(fo["fh"], np.float32)[:1, :nF], "ex": exb})[0][0]
+                        # the head's rates are per data.STEP; an order over this decision's gap steps as the act roll
+                        st_cls = []
+                        for k_ in range(nF):
+                            q_ = softmax(lg_[k_]).astype(np.float64)
+                            a_ = q_[2] + q_[3]
+                            if rng.random() < 1.0 - (1.0 - a_) ** gap:
+                                st_cls.append(2 if rng.random() * a_ < q_[2] else 3)
+                            else:
+                                st_cls.append(0 if rng.random() * (q_[0] + q_[1]) < q_[0] else 1)
                 raid = None
                 if FORCE_THREAT:
                     # a visible enemy armed mobile unit within its weapon range + 200 of one of our buildings or
@@ -852,6 +1331,16 @@ def main(a):
                             if near_fight and pf_k < wake_p:
                                 pf_k = wake_p
                                 wake_log.append(len(members))
+                    cp_k, st_c = cp_all[fk], -1
+                    if st_cls is not None:
+                        st_c = st_cls[fk]
+                        if st_c == 2 and st_S[fk] is None:
+                            STAND_LOG["nostand"] += 1
+                            st_c = 3
+                        STAND_LOG[("contact " if st_con[fk] else "free ") + standing.CLASSES4[st_c]] += 1
+                        pf_k = 1.0 if st_c >= 2 else 0.0
+                        if st_c == 2:
+                            cp_k = stand_ring(cp_k, st_S[fk], mapxz)
                     forced = False
                     if FORCE_IDLE:
                         # E2: a force standing still with no order, or at the place it was sent, must answer now
@@ -862,6 +1351,8 @@ def main(a):
                         still3 = float(np.hypot(tk3[members, 12], tk3[members, 13]).mean()) * 100.0 < 5.0
                         if still3 and at_t.mean() > 0.5:
                             forced, pf_k = True, 1.0
+                    if ALWAYS:
+                        pf_k = 1.0
                     fire_ev = FORCE_FIRE and bool(new_hurt[members].any())
                     if raid is not None or fire_ev or new_cl is not None:
                         pf_k = 1.0
@@ -870,24 +1361,41 @@ def main(a):
                         tk2 = ex["tok"]
                         hurt2 = (tk2[:, 39] < -0.01) | (tk2[:, 41] > 0)
                         fight_near = bool((hurt2 & (np.hypot(ux_all - ux_all[members].mean(), uz_all - uz_all[members].mean()) <= WAKE_R)).any())
+                    ca_ = commit_a
+                    if AIR_COMMIT > 0.0 and all(cls_by_def.get(def_of.get(int(ex["uid"][j]), -1), 7) == 4 for j in members):
+                        ca_ = AIR_COMMIT   # a bomber run needs one target held (his 12-06), argmax not a draw
                     cur_t = None   # no order standing: where it stands is what it is doing
-                    if commit_a > 0.0:
+                    if ca_ > 0.0:
                         cur_t = (float(ux_all[members].mean()), float(uz_all[members].mean()))
-                    if commit_a > 0.0:
+                    if ca_ > 0.0:
                         tk_ = ex["tok"]
                         ht = members[tk_[members, 21] > 0]
                         if len(ht):
                             cur_t = (float((ux_all[ht] + tk_[ht, 22] * 2000.0).mean()), float((uz_all[ht] + tk_[ht, 23] * 2000.0).mean()))
-                    res = learned_force_order(members_x, pf_k, kp_all[fk], cp_all[fk], (0.5, 0.5),
+                    if st_c in (0, 1) and pf_k >= 1.0:
+                        # a forcing rule over none / keep is read out as an adjust around S (Fable 12-03)
+                        STAND_LOG["forced"] += 1
+                        if st_S[fk] is not None:
+                            STAND_LOG["forced adjust"] += 1
+                            st_c, cp_k = 2, stand_ring(cp_k, st_S[fk], mapxz)
+                    res = learned_force_order(members_x, pf_k, kp_all[fk], cp_k, (0.5, 0.5),
                                               float(sp_all[fk]), sh_all[fk], ux_all, uz_all, rng_of, cell_fwd, axis,
-                                              sx, sz, rng, layer, dirfirst, ex["grid"], arc, commit_a, cur_t, fight_near)
+                                              sx, sz, rng, layer, dirfirst, ex["grid"], arc, ca_, cur_t, fight_near,
+                                              held=st_held[fk] if st_c == 2 else None)
                     if res is None:
+                        if LFO.get("commit") and cur_t is not None and \
+                                np.hypot(cur_t[0] - bp_xz[0][fk], cur_t[1] - bp_xz[1][fk]) > SYS_R:
+                            for j in members:
+                                e_ = UNIT_SYS.get(int(ex["uid"][j]))
+                                if e_ is not None and "commit" not in e_[2]:
+                                    UNIT_SYS[int(ex["uid"][j])] = (e_[0], e_[1], e_[2] | {"commit"})
                         continue
                     if pm_all is not None and len(members) >= 2:
                         member_log.append(took_n)
                     k_f, c_f, slots = res
                     tx_ = float(np.mean([s_[1] for s_ in slots]))
                     tz_ = float(np.mean([s_[2] for s_ in slots]))
+                    k_model = k_f
                     if CLUSTER_FIGHT and k_f == 1:
                         E_LOG["moves"] += 1
                         reach_ = max(rng_of.get(int(j), 0.0) for j in members) + 200.0
@@ -942,6 +1450,15 @@ def main(a):
                         act[j], kind[j] = True, k_f
                         X[j], Z[j] = x_ + (of[0] - 0.5) * sx, z_ + (of[1] - 0.5) * sz
                         src[j] = src_
+                        order_grp[j] = fidx[j]
+                        t_ = set()
+                        if LFO.get("place", "argmax") != "argmax":
+                            t_.add(LFO["place"])
+                        if LFO.get("shape") in ("arc", "line") and np.hypot(x_ - LFO["txz"][0], z_ - LFO["txz"][1]) > SYS_R:
+                            t_.add(LFO["shape"])
+                        if k_f != k_model:
+                            t_.add("cluster")
+                        sys_pre[j] = (t_, float(X[j]), float(Z[j]))
                     for j in near:
                         rallied.discard(int(ex["uid"][j]))
                     boxed_log.append(len(near))
@@ -955,6 +1472,7 @@ def main(a):
                             X[j] = rally[0] + rng.normal(0, LINE_GAP)
                             Z[j] = rally[1] + rng.normal(0, LINE_GAP)
                             rallied.add(int(ex["uid"][j]))
+                            sys_pre[j] = ({"rally"}, float(X[j]), float(Z[j]))
             elif forces:
                 # forces (his 11-20): the units of one live task are one force; units in none are grouped by where
                 # they stand, as a player box-selects, by the radius that groups clicks (tasks.GROUP_R)
@@ -998,6 +1516,104 @@ def main(a):
                     if len(js) >= 3:
                         spread_log.append(float(np.mean(np.hypot(ux_all[js] - ux_all[js].mean(),
                                                                  uz_all[js] - uz_all[js].mean()))))
+            if RANGE_STOP:
+                # design (m): move and fight orders of armed ground units stop short of the first known threat on the
+                # path that they outrange; where the army goes stays the model's
+                dj_ = np.array([def_of.get(int(v), -1) for v in ex["uid"]], np.int64)
+                own_r = np.array([range_by_def.get(int(v), 0.0) for v in dj_])
+                gun_ = np.array([0 <= v < len(g.d_g) and g.d_g[v] > 0 for v in dj_], bool)
+                air_ = np.array([cls_by_def.get(int(v), 7) == 4 for v in dj_], bool)
+                com_ = np.array([cls_by_def.get(int(v), 7) == 2 for v in dj_], bool)   # the commander: its own logic
+                hull_ = np.array([float(g.d_stat[v, 12]) * RS_HULL if 0 <= v < len(g.d_stat) else 0.0 for v in dj_])
+                arm_ = np.flatnonzero(gun_ & ~air_ & (own_r > 0) & ~kept & ~hyb & ~com_)
+                cx_r, cz_r, cr_r, cv_r = range_threats(g, holder, frame, speeds=True)
+                placed_ = np.zeros(len(act), bool)
+                seen_ = {int(ex["uid"][j]) for j in arm_}
+                for u_ in [u_ for u_, o_ in RS_OWN.items() if o_[3] == holder and u_ not in seen_]:
+                    del RS_OWN[u_]   # released by hybrid, kept, gone: the rule's last point is no longer its
+                tk_r = ex["tok"]
+                for j in arm_:
+                    # every armed ground unit, whatever its order and whether the model ordered it now
+                    uid_ = int(ex["uid"][j])
+                    v_ = int(dj_[j])
+                    owned_ = uid_ in RS_OWN
+                    ord_ = bool(act[j]) and int(kind[j]) in (1, 2, 3, 4)   # an attack is an order to its target point
+                    if ord_:
+                        tx_, tz_ = float(X[j]), float(Z[j])
+                    elif not owned_ and tk_r[j, 21] > 0.5:   # what it is doing now: an earlier clear order stays clear
+                        tx_ = float(np.float32(ux_all[j]) + np.float32(tk_r[j, 22]) * np.float32(2000.0))
+                        tz_ = float(np.float32(uz_all[j]) + np.float32(tk_r[j, 23]) * np.float32(2000.0))
+                    else:
+                        tx_ = tz_ = float("nan")
+                    st_, px_, pz_, in_ = range_place(float(ux_all[j]), float(uz_all[j]), float(own_r[j]),
+                                                     float(g.d_speed[v_]) if 0 <= v_ < len(g.d_speed) else 0.0,
+                                                     float(hull_[j]), owned_, tx_, tz_, cx_r, cz_r, cr_r, cv_r)
+                    RS["into"] += int(in_)
+                    if st_ == 5:
+                        RS["stay_slow"] += 1
+                    elif st_ == 8:
+                        RS_OWN.pop(uid_, None)
+                        RS["released"] += 1
+                    elif st_ == 7:
+                        if not owned_:
+                            RS_OWN[uid_] = [-1 << 40, float("nan"), float("nan"), holder]
+                            RS["took"] += 1
+                        RS["owned"] += 1
+                        placed_[j] = True
+                        act[j] = False   # the model's order for a unit the rule owns is not sent
+                        o_ = RS_OWN[uid_]
+                        same_ = np.isfinite(o_[1]) and np.hypot(px_ - o_[1], pz_ - o_[2]) <= RS_TOL
+                        stuck_ = (frame - o_[0] >= RS_RESEND_S * 30
+                                  and np.hypot(float(ux_all[j]) - px_, float(uz_all[j]) - pz_) > RS_TOL)
+                        if frame - o_[0] >= RS_SEND_S * 30 and (not same_ or stuck_):
+                            act[j], kind[j], X[j], Z[j] = True, 1, px_, pz_
+                            src[j] = "place"
+                            RS_OWN[uid_] = [frame, px_, pz_, holder]
+                            RS["sent"] += 1
+                cand = np.flatnonzero(act & np.isin(kind, (1, 2, 4)) & gun_ & ~air_ & (own_r > 0) & ~placed_ & ~com_)
+                if len(cand):
+                    nx_, nz_, st_ = range_stop(ux_all[cand].astype(np.float64), uz_all[cand].astype(np.float64),
+                                               X[cand].astype(np.float64), Z[cand].astype(np.float64), own_r[cand],
+                                               cx_r, cz_r, cr_r, hull_[cand], cv_r)
+                    RS["units"] += len(cand)
+                    for key_, v_ in (("clear", 0), ("short", 1), ("outranged", 2), ("inside", 3)):
+                        RS[key_] += int((st_ == v_).sum())
+                    RS["cut"] += float(np.hypot(X[cand] - nx_, Z[cand] - nz_).sum())
+                    for fk_ in set(order_grp[cand][order_grp[cand] >= 0].tolist()):
+                        in_ = order_grp[cand] == fk_
+                        RS["orders"] += 1
+                        RS["split"] += int((st_[in_] == 1).any() and (st_[in_] != 1).any())
+                        RS["split_in"] += int((st_[in_] == 1).any() and (st_[in_] == 2).any())
+                    X[cand], Z[cand] = nx_, nz_
+                    kind[cand[st_ == 1]] = 2   # a stop point is a fight order: it engages from there
+            if bp_xz is not None:
+                dt_ = (frame - SYS_LAST[0]) / 30.0 if SYS_LAST[0] >= 0 else 0.0
+                SYS_LAST[0] = frame
+                for j in np.flatnonzero(~kept & ~hyb):
+                    e_ = UNIT_SYS.get(int(ex["uid"][j]))
+                    SYS_SEC["_all"] += dt_
+                    if e_ is None:
+                        SYS_SEC["never ordered"] += dt_
+                    elif not e_[2]:
+                        SYS_SEC["model"] += dt_
+                    else:
+                        for t_ in e_[2]:
+                            SYS_SEC[t_] += dt_
+                        if len(e_[2]) > 1:
+                            SYS_SEC["2+ systems"] += dt_
+                for j in np.flatnonzero(act):
+                    fk_ = int(fidx[j])
+                    if fk_ < 0 or fk_ >= len(bp_xz[0]):
+                        continue
+                    pre_ = sys_pre.get(j)
+                    t_ = set(pre_[0]) if pre_ is not None else set()
+                    if (pre_ is not None and np.hypot(X[j] - pre_[1], Z[j] - pre_[2]) > SYS_R) or src[j] == "place":
+                        t_.add("range")
+                    if np.hypot(X[j] - bp_xz[0][fk_], Z[j] - bp_xz[1][fk_]) <= SYS_R:
+                        t_ &= {"cluster"}
+                    elif not t_:
+                        t_ = {"other"}
+                    sys_order(int(ex["uid"][j]), frame, float(X[j]), float(Z[j]), frozenset(t_))
             here = units[units[:, 0] == frame]
             # the probability the model puts on places past 0.7 of the way to their base, per unit (its best place
             # may never be deep while deep places still carry real weight)
@@ -1009,6 +1625,12 @@ def main(a):
                     continue
                 k = int(kind[j])
                 x, z = float(X[j]), float(Z[j])
+                if not (np.isfinite(x) and np.isfinite(z)):
+                    NONFINITE[0] += 1
+                    if NONFINITE[0] in (1, 10, 100, 1000):
+                        print("frame %d: %d orders with no finite target dropped" % (frame, NONFINITE[0]), flush=True)
+                    continue
+                x, z = min(max(x, 0.0), float(mapxz[0])), min(max(z, 0.0), float(mapxz[1]))
                 cmd = KIND_CMD[k]
                 if SRC_LOG:
                     if TURN[0] is None:
@@ -1067,14 +1689,22 @@ def main(a):
                     tid = tracker.group(frame, holder, [r[0] for r in grp], xy)
                     for r in grp:
                         order_log.append([frame, frame, holder, r[0], k, r[2], r[3], -1, 1, 0, tid])
+            # the task inputs read a unit's orders of the last QUIET seconds only (data._task_features)
+            cut_ = 0
+            while cut_ < len(order_log) and order_log[cut_][0] < frame - QUIET * 30 - 30:
+                cut_ += 1
+            if cut_:
+                del order_log[:cut_]
             gaps.append(gap)
             spent.append(time.time() - t0)
             if frame // 300 != logged // 300:
                 print("frame %d units %d new orders %d mean p %.2f tasks %d" % (
                     frame, len(ex["uid"]), len(out) - 1, p.mean(), len(tracker.tasks)), flush=True)
             if frame // 1800 != logged // 1800 and gaps:
-                print("decisions %d, steps between them mean %.2f max %.0f, compute mean %.3f s" % (
-                    len(gaps), float(np.mean(gaps)), float(np.max(gaps)), float(np.mean(spent))), flush=True)
+                print("decisions %d, steps between them mean %.2f max %.0f, compute mean %.3f s, answer latency mean %.2f max %.2f s" % (
+                    len(gaps), float(np.mean(gaps)), float(np.max(gaps)), float(np.mean(spent)),
+                    float(np.mean(LATENCY)) if LATENCY else -1.0, float(np.max(LATENCY)) if LATENCY else -1.0), flush=True)
+                LATENCY.clear()
                 gaps.clear()
                 spent.clear()
             if frame // 1800 != logged // 1800 and fp_log:
@@ -1087,11 +1717,28 @@ def main(a):
                           fa[idle, 0].mean() if idle.any() else -1, fa[idle, 1].mean() if idle.any() else 0,
                           fa[idle, 2].mean() if idle.any() else -1, np.bincount(fkind_log, minlength=6).tolist(), sum(boxed_log), dict(SHAPES), dict(COMMIT), dict(ARC), dict(ROWS)),
                       flush=True)
+                if GROUP_HEAD is not None and GH_LOG[0]:
+                    print("minute %d group head: %d decisions, %.1f ground forces a decision, %.1f units a force" % (
+                        frame // 1800, GH_LOG[0], GH_LOG[1] / GH_LOG[0], GH_LOG[2] / max(GH_LOG[1], 1)), flush=True)
+                if SYS_SEC["_all"] > 0:
+                    print("minute %d systems: unit-seconds %.0f, share by what set the executed target (over %.0f from "
+                          "the force's best place): %s | orders on one unit within %.0f s set by different systems %s, "
+                          "A-B-A %d" % (frame // 1800, SYS_SEC["_all"], SYS_R, ", ".join(
+                              "%s %.1f%%" % (k_, 100 * v_ / SYS_SEC["_all"]) for k_, v_ in
+                              sorted(SYS_SEC.items(), key=lambda kv: -kv[1]) if k_ != "_all"), SYS_ALT_S,
+                              dict(sorted(SYS_ALT.items(), key=lambda kv: -kv[1])[:8]), SYS_ABA[0]), flush=True)
                 sz_ = fa[:, 1]
                 print("minute %d army shape: forces %.1f a decision, mean size %.1f, units in forces of 2 or fewer %.0f%% "
                       "| gather merges %d over %d decisions | unit-contact %d unit-steps, %d orders, one-step p %.3f, orders per 10 frames %.3f (players .143, their p .155)" % (frame // 1800, len(sz_) / max(GATHER_LOG[1], 1) if GATHER else -1,
                                                               sz_.mean(), 100 * sz_[sz_ <= 2].sum() / max(sz_.sum(), 1),
                                                               GATHER_LOG[0], GATHER_LOG[1], UC_LOG[0], UC_LOG[1], UC_LOG[2] / max(UC_LOG[0], 1), UC_LOG[1] / max(UC_LOG[3], 1)), flush=True)
+                if RANGE_STOP:
+                    print("minute %d range-stop: units %d clear %d short %d outranged %d inside %d cut %.0f orders %d "
+                          "split %d split-in %d owned %d took %d sent %d released %d stay-slow %d into %d" % (
+                              frame // 1800, RS["units"], RS["clear"], RS["short"], RS["outranged"], RS["inside"],
+                              RS["cut"], RS["orders"], RS["split"], RS["split_in"], RS["owned"], RS["took"], RS["sent"],
+                              RS["released"], RS["stay_slow"], RS["into"]),
+                          flush=True)
                 if JUDGE_K > 1:
                     print("minute %d judge: %d force-steps judged among the top %d places, %d picks differ from the place "
                           "head's best" % (frame // 1800, JUDGE_LOG[0], JUDGE_K, JUDGE_LOG[1]), flush=True)
@@ -1134,6 +1781,9 @@ def main(a):
                               frame // 1800, nm_, ("new clusters %d, " % V_LOG["seen"]["events"]) if nm_ == "seen" else "",
                               len(vl), cnt["toward"], cnt["away"], cnt["forward"], cnt["sideways"], cnt["stay"], cnt["back"],
                               float(np.median(rs_)) if rs_ else -1.0), flush=True)
+                if STAND is not None:
+                    print("minute %d stand: %s" % (frame // 1800, " ".join(
+                        "%s=%d" % (k_, v_) for k_, v_ in sorted(STAND_LOG.items()))), flush=True)
                 if CLUSTER_FIGHT or FORCE_IDLE or HYB_CLUSTER:
                     # running totals: moves turned to fight at a cluster (E1); forced answers and where they went (E2)
                     print("minute %d objectives-E: moves %d -> fight at a cluster %d | released at a cluster %d | forced %d: same %d deeper %d "
@@ -1185,11 +1835,22 @@ def main(a):
                 deep_mass_log.clear()
             logged = frame
         out.append("E")
+        conn = CH["conn"]
+        if conn is not None:
+            try:
+                conn.send_bytes(("\n".join(out) + "\n").encode("utf-8"))
+                LATENCY.append(time.time() - STATE_MT[0])
+                continue
+            except OSError as e:   # the bot went back to files
+                print("channel lost (%s): answering in the file" % e, flush=True)
+                if CH["conn"] is conn:
+                    CH["conn"], CH["since"] = None, time.time()
         tmp = d / "armynet_orders.tmp"
         tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
         for _ in range(50):
             try:
                 os.replace(tmp, d / "armynet_orders.txt")
+                LATENCY.append(time.time() - STATE_MT[0])
                 break
             except PermissionError:  # the game has the file open for a moment
                 time.sleep(0.01)

@@ -248,7 +248,7 @@ def _running_lockers() -> list[str]:
 
 
 def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
-           repo_dll: bool = False) -> None:
+           repo_dll: bool = False, own_dll: bool = False, armynet: str = None) -> None:
     src = AI_DIR / variant
     if not (src / "game-side").is_dir():
         raise SystemExit(
@@ -320,7 +320,7 @@ def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
     # different and locked -> refuse before touching a file.
     built_dll = (_lane.artifact(variant[len('lane-'):]) if variant.startswith('lane-')
                  else _lane.artifact())
-    want_dll = built_dll if built_dll.exists() else (src / "engine-side" / "SkirmishAI.dll")
+    want_dll = built_dll if (built_dll.exists() and not own_dll) else (src / "engine-side" / "SkirmishAI.dll")
     live_dll = target / "SkirmishAI.dll"
     keep_dll = False
     if live_dll.exists():
@@ -372,7 +372,9 @@ def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
         if name == "SkirmishAI.dll" and keep_dll:
             overlaid.append("SkirmishAI.dll (loaded, identical, kept)")
             continue
-        if name == "SkirmishAI.dll" and built_dll.exists():
+        if name == "SkirmishAI.dll" and own_dll and f.exists():
+            name += " (the tree's own engine-side build)"
+        elif name == "SkirmishAI.dll" and built_dll.exists():
             f = built_dll
             name += " (local build)"
         elif name == "SkirmishAI.dll":
@@ -440,10 +442,20 @@ def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
     print(f"  game-side    {game_target}")
     digest = _tree_digest(game_target)
     print(f"               digest {digest}")
+    if armynet:
+        # the army-model package beside the library, as a release zip lays it out (package_native.py output)
+        pkg = Path(armynet)
+        if not (pkg / "armynet-launch.txt").is_file() or not (pkg / "armynet").is_dir():
+            raise SystemExit(f"--armynet {pkg}: no armynet/ and armynet-launch.txt there")
+        shutil.copytree(pkg / "armynet", target / "armynet", dirs_exist_ok=True)
+        shutil.copy2(pkg / "armynet-launch.txt", target / "armynet-launch.txt")
+        print(f"  armynet      {pkg} (helper, models, launch file)")
     import provenance
+    import contract as _contract
     prov = provenance.write([target, game_target], ai=f"{short}:{variant}", game_digest=digest,
                             dll_sha=hashlib.sha256((target / "SkirmishAI.dll").read_bytes()).hexdigest()[:12]
-                            if (target / "SkirmishAI.dll").is_file() else "")
+                            if (target / "SkirmishAI.dll").is_file() else "",
+                            tree=_contract.tree_hash(src))
     print(f"  provenance   {provenance.label(prov)}" + (f"  ({prov['patch']})" if prov.get("patch") else ""))
     # the deployed copy must play tunables.as as committed (tools/settings_check.py)
     chk = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "settings_check.py"),
@@ -711,6 +723,12 @@ def main() -> int:
     d.add_argument("--repo-dll", dest="repo_dll", action="store_true",
                    help="ship the checked-in stripped DLL when there is no local "
                         "build (it may lack bindings the script uses)")
+    d.add_argument("--from", dest="from_tree", default=None,
+                   help="a lane only: materialise it from ai/<tree> (a release, for its gate batch) instead of "
+                        "ai/Unstable, with that tree's own engine-side DLL")
+    d.add_argument("--armynet", default=None,
+                   help="an army-model package (package_native.py output: armynet/ and armynet-launch.txt) to "
+                        "install beside the library, as the release zip does")
     d.add_argument("--allow-red", dest="allow_red", action="store_true",
                    help="ship to the shared slot without a green gate record (his call)")
     d.add_argument("--allow-running", dest="allow_running", action="store_true",
@@ -749,7 +767,7 @@ def main() -> int:
             # The shared slot is his: a session with no claim is refused here
             # rather than shipping over what he is playing.
             lane = _lane.require("deploy")
-            v = _lane.sync_variant(lane) if lane else "Unstable"
+            v = _lane.sync_variant(lane, base=args.from_tree) if lane else "Unstable"
             # HIS SLOT SHIPS ONLY WHAT THE GATE HAS CLEARED (tools/gate.py):
             # a green expect.py run on this exact commit. Four regressions
             # reached him in one day without it. --allow-red is for him.
@@ -784,8 +802,11 @@ def main() -> int:
             # this it shipped the snapshot from the last unnamed deploy and
             # still printed "Deployed": four batteries and two watched games
             # ran one stale tree on 2026-09-08 (docs/traps.md, S22).
-            v = _lane.sync_variant(v[len("lane-"):])
-        deploy(env, v, args.allow_running, args.repo_dll)
+            v = _lane.sync_variant(v[len("lane-"):], base=args.from_tree)
+        if args.from_tree and not v.startswith("lane-"):
+            print("deploy: --from is for a lane (deploy lane-X --from v0.5.24)", file=sys.stderr)
+            return 1
+        deploy(env, v, args.allow_running, args.repo_dll, own_dll=bool(args.from_tree), armynet=args.armynet)
     elif args.cmd == "pull":
         pull(env, args.variant)
     elif args.cmd == "patches":

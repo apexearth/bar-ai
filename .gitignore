@@ -38,6 +38,9 @@ scratch_*.log
 /.barai-lane
 /.barai-lanes
 /ai/lane-*
+
+# release DLLs are build output (~200 MB each), never committed
+/ai/v*/engine-side/SkirmishAI.dll
 reference/within-reason/
 
 # Windows crash dumps from the shell

@@ -341,6 +341,16 @@ def random_boxes(rect0: dict, size: float, sym: str, rng) -> tuple[dict, dict]:
     return box(cx, cz), box(mx, mz)
 
 
+def _seat_options(items):
+    """--seat-option a:1:K=V -> {(0, 1): {K: V}}: side a/b, the seat's slot on that side."""
+    out = {}
+    for it in items:
+        side, slot, kv = it.split(":", 2)
+        k, v = kv.split("=", 1)
+        out.setdefault(("ab".index(side.lower()), int(slot)), {})[k] = v
+    return out
+
+
 def build_script(
     ais: list[AISpec],
     map_name: str,
@@ -362,9 +372,11 @@ def build_script(
     map_size: tuple = (0, 0),
     ai_options: dict | None = None,
     ai_options_b: dict | None = None,
+    seat_options: dict | None = None,
     extras: list | None = None,
     restrictions: dict[str, int] | None = None,
     random_box: float = 0.0,
+    swap_boxes: bool = False,
 ) -> str:
     """Emit a Spring start script for N AIs, each alone on its own ally team.
 
@@ -465,6 +477,9 @@ def build_script(
         print("boxes    random %.2f (%s mirror): %s | %s" % (size, sym,
               ",".join("%.2f" % rects[0][k] for k in ("StartRectLeft", "StartRectTop", "StartRectRight", "StartRectBottom")),
               ",".join("%.2f" % rects[1][k] for k in ("StartRectLeft", "StartRectTop", "StartRectRight", "StartRectBottom"))))
+    if swap_boxes and len(rects) == 2:
+        rects.reverse()
+        print("boxes    swapped: team 0 starts in side 1's box")
 
     team_id = 0
     for ally, ai in enumerate(ais):
@@ -474,7 +489,8 @@ def build_script(
                                      handicap[min(ally, len(handicap) - 1)] if isinstance(handicap, (list, tuple)) else handicap,
                                      drop_ai_version,
                                      pos[slot] if slot < len(pos) else None,
-                                     ai_options if ally == 0 else ai_options_b if ally == 1 else None))
+                                     {**((ai_options if ally == 0 else ai_options_b if ally == 1 else None) or {}),
+                                      **(seat_options or {}).get((ally, slot), {})} or None))
             team_id += 1
     # Extra teams ride on an existing ally after the real players: a NullAI
     # holder for gadget-driven units (dev_raid.lua), never a side of its own.
@@ -798,6 +814,8 @@ def run(args) -> int:
     # 11-26: C: filled at 02:37 mid-run (17 GB of our output in 30 h); the archive step runs before a launch instead
     import archive_old
     archive_old.ensure_disk()
+    import game_build
+    game_build.check(outdir)
 
     # His 10-27: launch on free memory, not on a clock. Waits until a worst-case game fits beside his reserve.
     if not args.no_mem_gate:
@@ -836,7 +854,9 @@ def run(args) -> int:
         ai_options={**(json.loads(Path(args.ai_options_file).read_text(encoding="utf-8")) if args.ai_options_file else {}),
                     **dict(o.split('=', 1) for o in args.ai_option)},
         ai_options_b=dict(o.split('=', 1) for o in args.ai_option_b),
+        seat_options=_seat_options(args.seat_option),
         random_box=args.random_box,
+        swap_boxes=args.swap_boxes,
     )
     script_path = outdir / "script.txt"
     script_path.write_text(script, encoding="utf-8")
@@ -1069,6 +1089,10 @@ def run(args) -> int:
     except Exception as e:  # noqa: BLE001 -- the match result stands regardless
         print(f"audit    failed to run: {e}")
 
+    t_script = (outdir / "script.txt").stat().st_mtime if (outdir / "script.txt").exists() else 0
+    for log in write_dir.glob("AI/Skirmish/*/*/armynet-t*/serve*.log"):
+        if log.stat().st_mtime >= t_script:
+            shutil.copy2(log, outdir / f"{log.parents[2].name}-{log.parent.name}-{log.name}")
     release_write_dir(write_dir)
     # A side-stepped write dir was this run's alone, and everything in it -- the infolog with the AI
     # logs merged in, the replay -- is in outdir by now. Left behind, they piled up: 318 on one lane.
@@ -1226,6 +1250,9 @@ def main() -> int:
     ap.add_argument("--random-box", dest="random_box", type=float, default=0.0,
                     help="his 11-04: a start box of this fraction of the map at a random spot in side 0's band, "
                          "mirrored for side 1 (the map's own symmetry, read off its starts); seeded by --seed")
+    ap.add_argument("--swap-boxes", dest="swap_boxes", action="store_true",
+                    help="1v1: team 0 (side A, launched and updated first) starts in side 1's box and team 1 in side "
+                         "0's, to tell the start position from the team order (Fable 12-03)")
     ap.add_argument("--box-size", dest="box_size", type=float, default=0.0,
                     help="start-box size as a fraction of the map, e.g. 0.35; 0 = the "
                          "map default from MAP_BOXES (Isthmus 0.45), else auto "
@@ -1247,6 +1274,8 @@ def main() -> int:
                     help="a JSON object of per-AI options for side A: a weight vector is too long for a command line")
     ap.add_argument("--ai-option-b", dest="ai_option_b", action="append", default=[], metavar="K=V",
                     help="per-AI option on side B, repeatable; an apex_* key outranks the modoption for that side only")
+    ap.add_argument("--seat-option", dest="seat_option", action="append", default=[], metavar="SIDE:SLOT:K=V",
+                    help="per-AI option on one seat, over its side's options: a:1:armynet=barb is side A's second seat")
     ap.add_argument("--record-seed", action="store_true",
                     help="seed each match's unit record from the live game "
                          "(off by default: it collapsed army spend)")

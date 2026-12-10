@@ -187,18 +187,21 @@ def short(lane: str = None) -> str:
     return BASE_SHORT if not lane else BASE_SHORT + lane
 
 
-def sync_variant(lane: str = None) -> str:
-    """Materialise `ai/lane-<lane>` from `ai/Unstable`, and return the variant.
+def sync_variant(lane: str = None, base: str = None) -> str:
+    """Materialise `ai/lane-<lane>` from `ai/Unstable` (or `ai/<base>`, a release tree), and return the variant.
 
     Refreshed on every deploy rather than kept: the lane is a SHIPPING slot, not
     a fork. The AI source we edit stays `ai/Unstable/` for every lane, so a lane
     never diverges from the work -- only the name it is installed under differs,
-    which is what lets two of them sit side by side in the engine.
+    which is what lets two of them sit side by side in the engine. `base` is for
+    a release's gate batch (deploy_ai.py deploy lane-X --from v0.5.24).
     """
     lane = name() if lane is None else lane
     if not lane:
         return BASE_VARIANT
-    src = REPO / "ai" / BASE_VARIANT
+    src = REPO / "ai" / (base or BASE_VARIANT)
+    if not (src / "game-side").is_dir():
+        raise SystemExit("no variant ai/%s to materialise lane %s from" % (base, lane))
     dst = REPO / "ai" / variant(lane)
     if dst.exists():
         shutil.rmtree(dst)

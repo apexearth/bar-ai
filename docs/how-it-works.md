@@ -233,7 +233,7 @@ and factory production). Head names and weights are in `policydata.as`.
 - Before that, the **random search**: `tools/randsearch.py` (stopped 10-28) played networks drawn around the (zero-weight, rule-centred since 10-28; every game its own random map, team size 1-8 regardless of map size, factions, opponent, handicap and length since his 10-28, saved as `c<net>-g<game>.setup.json`)
   middle (or annealed around a centre), one game each on rotating maps, sizes and opponents, every
   game its own seed, and re-tests winners up a 1/4/12/24-game ladder; `tools/weightmine.py` merges
-  what winners share. State in `runtime/nn/`. The older regression trainer (`nntrain.py`, the
+  what winners share. Its state was in `runtime/nn/` (moved to the archive drive). The older regression trainer (`nntrain.py`, the
   `apex: nn*` decision rows, `decisions.py` labels) stays off while the search runs.
 - Every decision logs a row (`apex: nn`, `apex: nnval head=...`, per-head tags) through
   `market/nnlog.as`, so any game can be read back.
