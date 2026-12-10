@@ -655,7 +655,6 @@ GROUPS = [
                  ("TUNE_VW_MCS_FROM", "metal-bank fill at which the metal bill starts being forgiven (search scaffolding)"),
                  ("TUNE_VW_MCS_SPAN", "bank fill over which that forgiveness ramps to full (search scaffolding)"),
                  ("TUNE_VW_MCS_DEPTH", "how much of the metal bill a full bank forgives (search scaffolding)"),
-                 ("TUNE_T2_FUSION_PULL", "while the T2 switch is on and no advanced generator stands, TAKE the fusion instead of drawing it. The switch already names fusions as its purpose but only removes army from the target, and the freed metal went to wind: measured first fusion at minute 16.2 against BARb's 9.7, from a T2 plant we finished FIRST at 8.0"),
              ]},
             {"title": "Metal converters",
              "what": "Turning surplus energy back into metal. These modulate "

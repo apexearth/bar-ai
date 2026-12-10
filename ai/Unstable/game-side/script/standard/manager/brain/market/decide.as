@@ -1,5 +1,4 @@
 namespace Market {
-int gMetalFirstCut = 0;   // wants dropped while the unlock is starved
 //------------------------------------------------------------------------------
 // The arbiter's builder side. Called only from Brain::Decide.
 //------------------------------------------------------------------------------
@@ -3293,96 +3292,10 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			break;
 		}
 	}
-	// THE ONLY ADVANCED HAND UPGRADES A MEX FIRST (his rule, 2026-09-15:
-	// "after you make the first advanced constructor... it should be to make
-	// an advanced metal extractor, and if it's not, then something's
-	// wrong"). The draw had it start the reactor at v=15 over the moho at
-	// v=17 -- a 60-second payback against a ten-minute one, and no other
-	// hand can build either. While no second advanced hand stands, a mexup
-	// in the list is taken, not drawn.
-	if (!aaPanic && !superPush && !coverPush && !floorPush && !convertPush && (ranked.length() > 1)
-		&& SoleAdvancedHand(unit)) {
-		for (uint ri = 0; ri < ranked.length(); ++ri) {
-			if (ranked[ri].kind != WK_MEXUP)
-				continue;
-			if (ri > 0) {
-				Want@ mw = ranked[ri];
-				ranked.removeAt(ri);
-				ranked.insertAt(0, mw);
-			}
-			floorPush = true;
-			why = "firstT2";
-			break;
-		}
-	}
-	// THE T2 SWITCH'S OWN PURPOSE, TAKEN AND NOT SAMPLED. The switch names
-	// fusions as what it is for and then only removes army from the target;
-	// the freed metal went to the draw, which bought wind 48 times to the
-	// fusion's 3 while the switch read NOFUS from frame 18.
-	if (!aaPanic && !superPush && !coverPush && !floorPush && !convertPush
-		&& (ranked.length() > 1)
-		&& (ai.GetTunable("apex_t2_fusion_pull", TUNE_T2_FUSION_PULL) > 0.f)
-		&& T2WantsFusion()) {
-		int fusSeen = 0;
-		int fusEnergy = 0;
-		for (uint ri = 0; ri < ranked.length(); ++ri) {
-			Want@ fw = ranked[ri];
-			if ((fw.kind != WK_ENERGY) || (fw.def is null))
-				continue;
-			++fusEnergy;
-			const int fd = int(fw.def.id);
-			if (!AdvancedOnlyDef(fd) || (Catalog::gMakeE[fd] <= 0.f))
-				continue;
-			++fusSeen;
-			if (ri > 0) {
-				ranked.removeAt(ri);
-				ranked.insertAt(0, fw);
-			}
-			floorPush = true;
-			why = "t2fusion";
-			break;
-		}
-		if ((why != "t2fusion") && (ai.frame >= gNextFusDiag)) {
-			gNextFusDiag = ai.frame + 15 * SECOND;
-			AiLog(Factory::T() + "apex: t2fusion-miss " + unit.circuitDef.GetName()
-				+ " ranked=" + ranked.length()
-				+ " energyWants=" + fusEnergy
-				+ " advGenWants=" + fusSeen);
-		}
-	}
-	bool roled = false;
-	if (!aaPanic && !superPush && !coverPush && !floorPush && !convertPush && (ranked.length() > 1)
-		&& (ai.GetTunable("apex_role_share", TUNE_ROLE_SHARE) > 0.f)
-		) {
-		const double _tRa = Perf::T0();
-		roled = ConRoleApply(unit, ranked);
-		Perf::Add("dr.roleapply", _tRa);
-		if (roled)
-			why = "role";
-	}
-	// METAL FIRST: while the unlock is starved of feed, no hand opens
-	// another sink -- four Dragon's Claws and an air plant went up beside
-	// a T2 plant crawling at share 0.77. Metal, its energy, reclaim and
-	// help stay; the panics above have already had their say.
-	if (!aaPanic && !superPush && !coverPush && !floorPush && !convertPush && !roled
-		&& (ranked.length() > 1) && MetalPathStarved()
-		)
-	{
-		for (uint ri = 0; ri < ranked.length(); ) {
-			const int k = ranked[ri].kind;
-			if ((k == WK_MEX) || (k == WK_MEXUP) || (k == WK_TECH) || (k == WK_ENERGY)
-				|| (k == WK_CONVERT) || (k == WK_RECLAIM) || (k == WK_ASSIST) || (k == WK_GEO)) {
-				++ri;
-				continue;
-			}
-			ranked.removeAt(ri);
-			++gMetalFirstCut;
-		}
-	}
 	// METAL FIRST: a free hand joins the unlock in flight (want_assist.as).
 	// Not over its own metal work -- a mex, an upgrade or the plant itself.
 	const bool djPriced = (ai.GetTunable("apex_ladder_yields", TUNE_LADDER_YIELDS) > 0.f) && DefJoinPriceOn();
-	if (!aaPanic && !superPush && !coverPush && !floorPush && !convertPush && !roled
+	if (!aaPanic && !superPush && !coverPush && !floorPush && !convertPush
 		&& (ranked.length() > 0) && (djPriced || ((ranked[0].kind != WK_MEX)
 		&& (ranked[0].kind != WK_MEXUP) && (ranked[0].kind != WK_TECH))))
 	{
@@ -3422,16 +3335,10 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		openPush = true;
 		why = "open";
 	}
-	bool upFirst = false;
-	if (!defRole && !aaPanic && !superPush && !coverPush && !openPush && (ai.GetTunable("apex_upfirst", TUNE_UPFIRST) > 0.f)
-		&& UpgradesFirst(unit, ranked)) {
-		upFirst = true;
-		why = "upfirst";
-	}
 	Perf::Add("dec.roles", _tRoles);
 	const double _tDraw = Perf::T0();
 	@gDrawDefJoin = edDj;
-	if ((ranked.length() > 1) && !aaPanic && !superPush && !coverPush && !floorPush && !roled && !convertPush && !upFirst && !openPush)
+	if ((ranked.length() > 1) && !aaPanic && !superPush && !coverPush && !floorPush && !convertPush && !openPush)
 		if (CategoryDraw(unit, ranked, 0, elecAt))
 			why = gDrawLadderTaken ? "ladder" : "draw";
 	// A hoisted nano or defence want pays the budget hold; held, the election is the draw.
@@ -3449,8 +3356,6 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			ranked = bdhSnap;
 			floorPush = false;
 			coverPush = false;
-			roled = false;
-			upFirst = false;
 			openPush = false;
 			why = "held";
 			if (CategoryDraw(unit, ranked, 1, elecAt))
@@ -3765,7 +3670,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// want left is hoisted, and only a list with none rolls the draw again --
 	// falling through to ranked[1] was the value argmax, half of all
 	// executions.
-	const bool redraw = !aaPanic && !superPush && !coverPush && !floorPush && !roled;
+	const bool redraw = !aaPanic && !superPush && !coverPush && !floorPush;
 	const int topKind = (ranked.length() > 0) ? ranked[0].kind : -1;
 	const string topDef = ((ranked.length() > 0) && (ranked[0].def !is null))
 			? ranked[0].def.GetName() : "-";
@@ -3898,14 +3803,6 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				const AIFloat3 tp0 = t.GetBuildPos();
 				gIncWalk0[int(unit.id)] = OnMap(tp0) ? unit.GetPos(ai.frame).distance2D(tp0) : 0.f;
 			}
-			// A category that could not be executed is not a job this hand
-			// can do: the role goes with the fall-through.
-			if (roled && (CategoryOf(ranked[i].kind) != ConRoleOf(unit))
-				&& !(EcoHandOn() && (ConRoleOf(unit) == CAT_ENERGY))) {
-				NoteCategoryFell(ConRoleOf(unit));
-				ConRoleForget(int(unit.id));
-				++gRoleFell;
-			}
 			CrewPublish(unit, ranked);
 			return t;
 		}
@@ -3976,11 +3873,6 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// ...and a refused election is still an idle constructor, which is the
 	// exit that actually fires (measured: 472 all-refused elections in one
 	// game against zero of the no-want exit above).
-	if (roled && !(EcoHandOn() && (ConRoleOf(unit) == CAT_ENERGY))) {
-		NoteCategoryFell(ConRoleOf(unit));
-		ConRoleForget(int(unit.id));
-		++gRoleFell;
-	}
 	DefRoleForget(int(unit.id));
 	return IdleFloor(unit, "all wants refused");
 }

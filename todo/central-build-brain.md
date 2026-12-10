@@ -113,6 +113,7 @@ replaces deleted in the same commit.
 | b4da4143 | the spam lab yields to a constructor only when no other plant makes one of its tier | not yet in a batch |
 | 74e816e3 | a lab copy is worth the better use of its one pad, not production plus constructors | not yet in a batch |
 | 59f27827 | seven equal-metal T3 fight scenarios (`tools/scenarios/t3_*.json`) | Mac batch t3-fights |
+| d3059287 | brain-site (59f27827 vs v0.5.26, 32 games) lost 4-23: the hand-out forced the base's plant pick onto a builder whatever its price (an advanced lab at minute 1.6 at v=0.001 over a want at 102.8). The hand-out is deleted; the filter stays | Mac batch brain-d |
 
 What the prices showed (Ancient Vault, candidate seat):
 
