@@ -132,7 +132,7 @@ CCircuitUnit@ AnyAircraft()
 	CCircuitUnit@ b = AnyBomber();
 	if (b !is null)
 		return b;
-	for (int i = 4; i < 6; ++i) {
+	for (int i = 3; i < 5; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;

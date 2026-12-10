@@ -157,7 +157,7 @@ void VanguardWatch()
 	const float trig = r + ((reach > 0.f) ? reach : r);
 	float near = -1.f;
 	int nb = 0;
-	for (int i = 0; i < 4; ++i) {
+	for (int i = 0; i < 3; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;

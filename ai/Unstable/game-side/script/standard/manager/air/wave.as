@@ -11,15 +11,14 @@ namespace Air {
 //------------------------------------------------------------------------------
 
 // The six defs a strike can be made of, in one place so the roster, the hold
-// gate and the survivor count cannot drift apart. Indices 0-3 are bombers.
+// gate and the survivor count cannot drift apart. Indices 0-2 are bombers (2 the atomic), 3-4 fighters.
 CCircuitDef@ StrikeDef(int i)
 {
-	if (i == 0) return gBomberH;
-	if (i == 1) return gBomber;
-	if (i == 2) return gBomber1;
-	if (i == 3) return gBomberN;
-	if (i == 4) return gFighter;
-	if (i == 5) return gFighter1;
+	if (i == 0) return gBomber;
+	if (i == 1) return gBomber1;
+	if (i == 2) return gBomberN;
+	if (i == 3) return gFighter;
+	if (i == 4) return gFighter1;
 	return null;
 }
 
@@ -98,7 +97,7 @@ void BuildWave()
 	if (!atRally && (aiMilitaryMgr.GetBaseDefRange() > gatherR))
 		gatherR = aiMilitaryMgr.GetBaseDefRange();
 	int away = 0;
-	for (int i = 0; i < 6; ++i) {
+	for (int i = 0; i < 5; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -116,7 +115,7 @@ void BuildWave()
 				continue;
 			}
 			gWave.insertLast(us[k].id);
-			if (i < 4) {
+			if (i < 3) {
 				gRunWave.insertLast(us[k].id);
 				++gWaveBombers;
 				gWaveMass += BomberUnits(d);
@@ -132,7 +131,7 @@ void BuildWave()
 float WavePower()
 {
 	float p = 0.f;
-	for (int i = 0; i < 4; ++i) {
+	for (int i = 0; i < 3; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -161,7 +160,7 @@ void ScanWave()
 	int bomb = 0;
 	float mass = 0.f;
 	int fight = 0;
-	for (int i = 0; i < 6; ++i) {
+	for (int i = 0; i < 5; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -172,7 +171,7 @@ void ScanWave()
 			if ((us[k] is null) || !InWave(us[k].id))
 				continue;
 			alive.insertLast(us[k].id);
-			if (i < 4) { ++bomb; mass += BomberUnits(d); } else ++fight;
+			if (i < 3) { ++bomb; mass += BomberUnits(d); } else ++fight;
 		}
 	}
 	gWave = alive;
@@ -191,7 +190,7 @@ int RunSurvivors()
 	if (gRunWave.length() == 0)
 		return 0;
 	int n = 0;
-	for (int i = 0; i < 4; ++i) {
+	for (int i = 0; i < 3; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -231,15 +230,15 @@ float BomberUnits(CCircuitDef@ d)
 float BomberMass()
 {
 	return float(Have(gBomber)) * BomberUnits(gBomber) + float(Have(gBomber1)) * BomberUnits(gBomber1)
-		+ float(Have(gBomberH)) * BomberUnits(gBomberH) + float(Have(gBomberN)) * BomberUnits(gBomberN);
+		+ float(Have(gBomberN)) * BomberUnits(gBomberN);
 }
 int HeldBombers()  { const float n = BomberMass() - gWaveMass;  return (n < 0.f) ? 0 : int(n); }
 // health per unit of BomberMass over the wing we own, so a mass of T1s soaks as T1s
 float BomberHpPerUnit()
 {
 	float hp = 0.f;
-	for (int k = 0; k < 4; ++k) {
-		CCircuitDef@ d = (k == 0) ? gBomber : (k == 1) ? gBomber1 : (k == 2) ? gBomberH : gBomberN;
+	for (int k = 0; k < 3; ++k) {
+		CCircuitDef@ d = (k == 0) ? gBomber : (k == 1) ? gBomber1 : gBomberN;
 		if ((d !is null) && (BomberUnits(d) > 0.f))
 			hp += float(Have(d)) * Catalog::gHealth[int(d.id)];
 	}
@@ -252,7 +251,7 @@ float BomberHpPerUnit()
 float CmdBomberMass()
 {
 	return float(CmdHave(gBomber)) * BomberUnits(gBomber) + float(CmdHave(gBomber1)) * BomberUnits(gBomber1)
-		+ float(CmdHave(gBomberH)) * BomberUnits(gBomberH) + float(CmdHave(gBomberN)) * BomberUnits(gBomberN);
+		+ float(CmdHave(gBomberN)) * BomberUnits(gBomberN);
 }
 int HomeBombers()  { const float n = CmdBomberMass() - gWaveMass;  return (n < 0.f) ? 0 : int(n); }
 
@@ -262,7 +261,7 @@ int HomeBombers()  { const float n = CmdBomberMass() - gWaveMass;  return (n < 0
 float StandingHeldMass()
 {
 	float m = 0.f;
-	for (int i = 0; i < 4; ++i) {
+	for (int i = 0; i < 3; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -321,7 +320,7 @@ void RecallWave()
 	if (!Builder::gHomeSet)
 		return;
 	int kept = 0;
-	for (int i = 0; i < 6; ++i) {
+	for (int i = 0; i < 5; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;

@@ -62,7 +62,7 @@ int Have(CCircuitDef@ def)
 // EVERY tier counts: a heavy or an atomic bomber standing on the pad is part of
 // the strike. Counting only the two original tiers left the wing permanently
 // short of ScaledBombers(), so it would never read as massed.
-int Bombers()  { return Have(gBomber) + Have(gBomber1) + Have(gBomberH) + Have(gBomberN); }
+int Bombers()  { return Have(gBomber) + Have(gBomber1) + Have(gBomberN); }
 int Fighters() { return Have(gFighter) + Have(gFighter1); }
 
 // THE WING THE AIR MODULE ASKS FOR IS BUILT (his 11-07: late air "tends to disappear"; "ensure we have enough

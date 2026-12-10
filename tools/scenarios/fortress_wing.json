@@ -2,6 +2,7 @@
   "about": "18 Tyrannus (legfort, 100,800 m) at home vs a Cortex base (2 fusions, 6 mohos, a lab) under 4 flak and 4 SAM, with 6 light AA on the way (his 12-10 8v8: 18 Tyrannus held at home all game, every cell priced as the whole wing lost)",
   "passes": "the wing goes: at least 3 of their economy buildings die",
   "map": "Geyser Plains",
+  "sides": "Legion,Cortex",
   "seconds": 300,
   "units": [
     {"side": 0, "def": "leglab", "n": 1, "at": ["s0", 0, 0], "order": "ai"},

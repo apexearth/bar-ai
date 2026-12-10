@@ -148,7 +148,7 @@ AIFloat3 gAtomCellCurAt, gAtomCellAt;
 
 CCircuitUnit@ AnyBomber()
 {
-	for (int i = 0; i < 4; ++i) {
+	for (int i = 0; i < 3; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -281,8 +281,6 @@ float EcoDensity()
 float BomberHP()
 {
 	float hp = 0.f;
-	if ((gBomberH !is null) && gBomberH.IsAvailable(ai.frame))
-		hp = Catalog::gHealth[int(gBomberH.id)];
 	if ((hp <= 0.f) && (gBomber !is null))
 		hp = Catalog::gHealth[int(gBomber.id)];
 	if ((hp <= 0.f) && (gBomber1 !is null))
@@ -523,7 +521,6 @@ void ObsInit()
 // The type that actually flew, so the outcome is attributed to it.
 bool IsBomberDef(int d)
 {
-	if ((gBomberH !is null) && (int(gBomberH.id) == d)) return true;
 	if ((gBomber  !is null) && (int(gBomber.id)  == d)) return true;
 	if ((gBomber1 !is null) && (int(gBomber1.id) == d)) return true;
 	if ((gBomberN !is null) && (int(gBomberN.id) == d)) return true;
@@ -537,8 +534,6 @@ int BuyableBomberDef()
 		return int(gBomber.id);
 	if (gBomber1 !is null)
 		return int(gBomber1.id);
-	if (gBomberH !is null)
-		return int(gBomberH.id);
 	return -1;
 }
 
@@ -1010,7 +1005,6 @@ int DominantBomberDef()
 {
 	int bestId = -1;
 	int bestN = 0;
-	if ((gBomberH !is null) && (Have(gBomberH) > bestN)) { bestN = Have(gBomberH); bestId = int(gBomberH.id); }
 	if ((gBomber  !is null) && (Have(gBomber)  > bestN)) { bestN = Have(gBomber);  bestId = int(gBomber.id); }
 	if ((gBomber1 !is null) && (Have(gBomber1) > bestN)) { bestN = Have(gBomber1); bestId = int(gBomber1.id); }
 	if ((gBomberN !is null) && (Have(gBomberN) > bestN)) { bestN = Have(gBomberN); bestId = int(gBomberN.id); }
@@ -1125,7 +1119,6 @@ CCircuitDef@ gFighter = null;   // advanced fighter
 // BASIC tier, built off the T1 plant rather than waiting on the advanced one --
 // cheaper, and surprise is cheapest early.
 CCircuitDef@ gBomber1  = null;
-CCircuitDef@ gBomberH  = null;  // heavy: the AA-shrugging tier, may be null
 CCircuitDef@ gBomberN  = null;  // atomic bomber, may be null (Armada only)
 CCircuitDef@ gFighter1 = null;
 

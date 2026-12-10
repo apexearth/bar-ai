@@ -37,7 +37,7 @@ bool HoldsUnit(CCircuitUnit@ unit)
 			|| (Military::EnemyCostOf(Unit::Role::SUB.type) <= 1.f)))
 		return true;
 	bool strikeDef = false;
-	for (int i = 0; i < 6; ++i) {
+	for (int i = 0; i < 5; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if ((d !is null) && (id == int(d.id))) {
 			strikeDef = true;
@@ -343,10 +343,6 @@ void Release(const string& in why)
 	if (gBomber1 !is null) {
 		gBomber1.AddAttribute(Unit::Attr::ANTI_STAT.type);
 		gBomber1.SetRetreat(0.f);
-	}
-	if (gBomberH !is null) {
-		gBomberH.AddAttribute(Unit::Attr::ANTI_STAT.type);
-		gBomberH.SetRetreat(0.f);
 	}
 	if (gBomberN !is null) {
 		gBomberN.AddAttribute(Unit::Attr::ANTI_STAT.type);
@@ -852,7 +848,7 @@ void Update()
 		// "Air bombing attacks should never retreat. You'll take 75% losses
 		// and achieve nothing." Previously zeroed only at Release; a wave
 		// that took hits inbound still peeled home with bombs unspent.
-		for (int i = 0; i <= 3; ++i) {
+		for (int i = 0; i <= 2; ++i) {
 			CCircuitDef@ b = StrikeDef(i);
 			if (b is null)
 				continue;

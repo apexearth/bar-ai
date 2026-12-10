@@ -16,7 +16,7 @@ dev_combat_log.lua's.
 
 Spec keys: about, passes, map, seconds, units, expect; optional enemy (an AI
 spec or "none" for NullAI), commanders (remove|park|keep), los (global|normal),
-window_s (trickle window, default 4), spawn_frame.
+window_s (trickle window, default 4), spawn_frame, sides ("Armada,Armada" default; a Legion side turns the faction on).
 A unit group: side 0 (us) or 1 (them), def, n, at [ref, x, z], spacing,
 order (ai|hold|guard|fight|move), to [ref, x, z] for fight/move. ref is c
 (map centre), s0 or s1 (an ally's start); x points from ally 0 toward ally 1.
@@ -127,7 +127,7 @@ def launch(spec: dict, args, slot: int) -> tuple[subprocess.Popen, Path]:
     cmd = [sys.executable, "-u", str(HERE / "run_match.py"),
            "--a", args.ai or default_ai(), "--b", enemy,
            "--map", spec["map"], "--minutes", str(math.ceil(end_frame / FPS / 60) + 1),
-           "--speed", str(args.speed), "--sides", "Armada,Armada",
+           "--speed", str(args.speed), "--sides", spec.get("sides", "Armada,Armada"),
            "--out", str(out), "--write-dir", str(wdir), "--timeout", "420",
            "--modoption", f"dev_scenario={spec['name']}",
            "--modoption", f"dev_scenario_units={encode_units(spec)}",
