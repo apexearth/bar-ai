@@ -401,7 +401,7 @@ void ComAssess(CCircuitUnit@ u)
 		if ((nMob == 0) || (vmax <= 0.f))
 			continue;
 		const float dd = gp.distance2D(here);
-		const float rng = aiEnemyMgr.GetEnemyGroupRange(gi);
+		const float rng = GroupMobileReach(gi, false);
 		const AIFloat3 vv = aiEnemyMgr.GetEnemyGroupVelVec(gi);
 		AIFloat3 toMe = here - gp;
 		toMe.SafeNormalize2D();
@@ -1251,7 +1251,7 @@ void ComAirAssess(CCircuitUnit@ u, const AIFloat3& in here, float hpMax)
 		if ((dps <= 0.f) || (vmax <= 0.f))
 			continue;
 		const float dd = gp.distance2D(here);
-		const float rng = aiEnemyMgr.GetEnemyGroupRange(gi);
+		const float rng = GroupMobileReach(gi, true);
 		const AIFloat3 vv = aiEnemyMgr.GetEnemyGroupVelVec(gi);
 		AIFloat3 toMe = here - gp;
 		toMe.SafeNormalize2D();

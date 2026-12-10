@@ -1,4 +1,22 @@
 namespace Market {
+
+// a group's reach as its mobile members' (its aircraft when air): GetEnemyGroupRange is its longest member's, a
+// building's included, so a few tanks by a plasma cannon read as on top of him from 8,000 away (issue #3)
+float GroupMobileReach(int gi, bool air)
+{
+	float r = 0.f;
+	const int nU = aiEnemyMgr.GetEnemyGroupUnitCount(gi);
+	for (int k = 0; k < nU; ++k) {
+		const int d = aiEnemyMgr.GetEnemyGroupUnitDef(gi, k);
+		if (!Catalog::ValidId(d) || !Catalog::gMobile[d] || (Catalog::gFlyer[d] != air))
+			continue;
+		const float x = air ? Catalog::gMaxRange[d] : Catalog::gLandRange[d];
+		if (x > r)
+			r = x;
+	}
+	const float gr = aiEnemyMgr.GetEnemyGroupRange(gi);
+	return (r < gr) ? r : gr;
+}
 //------------------------------------------------------------------------------
 // COMMANDER SELF-PRESERVATION. Restored from rules_commander.as, which the
 // overhaul kill removed wholesale; only the safety layer comes back, because
@@ -459,7 +477,7 @@ void ComRaidFill(CCircuitUnit@ unit)
 		if (nMob == 0)
 			continue;
 		gCrGp.insertLast(gp);
-		const float gr = aiEnemyMgr.GetEnemyGroupRange(gi);
+		const float gr = GroupMobileReach(gi, false);
 		gCrRng.insertLast((rng > gr) ? rng : gr);
 		gCrSpd.insertLast(vmax);
 		gCrDps.insertLast(dps);
@@ -577,7 +595,7 @@ Want@ ComSelfGun(CCircuitUnit@ unit, bool note = true)
 		if (!OnMap(gp))
 			continue;
 		const float dd = gp.distance2D(here);
-		if (dd > aiEnemyMgr.GetEnemyGroupRange(gi) + r)
+		if (dd > GroupMobileReach(gi, false) + r)
 			continue;
 		int nMob = 0;
 		const int nU = aiEnemyMgr.GetEnemyGroupUnitCount(gi);
