@@ -249,7 +249,6 @@ void Intercept()
 		if (u !is null)
 			rosterM += Catalog::gCostM[int(u.circuitDef.id)];
 	}
-	const bool open = fixedRoster && (worstRaid > rosterM);
 	int sent = 0, held = 0, joined = 0, diverted = 0;
 	for (int pass = 0; pass < 2; ++pass) {
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
@@ -263,6 +262,12 @@ void Intercept()
 		for (uint i = 0; i < wings.length(); ++i) {
 			if ((wings[i] is null) || InWave(wings[i].id))
 				continue;
+			const bool listed = InList(gInterceptRoster, wings[i].id);
+			if (fixedRoster && !listed && !(worstRaid > rosterM)) {
+				if (!Covering(wings[i].id))
+					++held;
+				continue;
+			}
 			if (Covering(wings[i].id)) {
 				const int k = gCoverUnit.find(wings[i].id);
 				CCircuitUnit@ vip = (k >= 0) ? ai.GetTeamUnit(gCoverVip[uint(k)]) : null;
@@ -273,14 +278,12 @@ void Intercept()
 				gCoverVip.removeAt(uint(k));
 				++diverted;
 			}
-			if (fixedRoster && !open && !InList(gInterceptRoster, wings[i].id)) {
-				++held;
-				continue;
-			}
-			if (!fixedRoster || !InList(gInterceptRoster, wings[i].id)) {
+			if (!fixedRoster || !listed) {
 				gInterceptRoster.insertLast(wings[i].id);
-				if (fixedRoster)
+				if (fixedRoster) {
 					++joined;
+					rosterM += Catalog::gCostM[int(fd.id)];
+				}
 			}
 			if (!aimed) {
 				aimed = true;

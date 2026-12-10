@@ -982,7 +982,8 @@ void GantryWhyLog(CCircuitUnit@ unit, const string &in why, float v, const Want@
 		+ " gantW=" + formatFloat((gGantLiftDef > 0) ? PlantLineWorth(gGantLiftDef) : 0.f, "", 0, 2)
 		+ " bestLineW=" + formatFloat(gGantLiftBest, "", 0, 2)
 		+ " unlock=" + formatFloat(gGantUnlock, "", 0, 2)
-		+ " armyFlow=" + formatFloat(ArmySpendFlow(), "", 0, 1));
+		+ " armyFlow=" + formatFloat(ArmySpendFlow(), "", 0, 1)
+		+ " spare=" + formatFloat(SpareMetalRate(), "", 0, 1));
 }
 
 Want@ ProposeSuper(CCircuitUnit@ unit)
@@ -1199,13 +1200,19 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				gapF = 0.f;
 			const float gapStream = gapF / ((fillS > 1.f) ? fillS : 60.f);
 			// The first gantry is an unlock (his 12-09): a line of its own, at full price, plus the better units on
-			// every metal the army spends. Further gantries add only throughput, marked down by what they cost.
+			// every metal the army spends. Further gantries add only throughput, marked down by what they cost. The
+			// unlock is the team's: an ally's gantry already brings it. The line eats the same unspent metal a copy
+			// of a lab is priced on (SpareMetalRate), not the bank's spill alone.
 			const float lift = GantryLift(d);
+			AIFloat3 fgAt;
+			int fgDef = -1;
+			float fgDone = 0.f;
 			const bool firstGant = (SuperHave(SC_GANTRY) == 0)
-					&& ((ComCountOf(d, CS_FINISHED) + ComCountManned(d, CS_FRAMED | CS_ORDERED)) == 0);
+					&& ((ComCountOf(d, CS_FINISHED) + ComCountManned(d, CS_FRAMED | CS_ORDERED)) == 0)
+					&& (AllyGantryFor(unit, fgAt, fgDef, fgDone) < 0);
+			const float lineM = SpareMetalRate() + gapStream;
 			gGantUnlock = (firstGant && (lift > 1.f)) ? ArmySpendFlow() * (lift - 1.f) : 0.f;
-			gain = firstGant ? ((OverflowM() + gapStream) * lift + gGantUnlock)
-					: ((OverflowM() + gapStream) * afford * lift);
+			gain = firstGant ? (lineM * lift + gGantUnlock) : (lineM * afford * lift);
 			// CAPABILITY INSURANCE (apexearth: "If the enemy comes at us
 			// with a Behemoth and we do not have one we are in big
 			// trouble"): the answer to enemy T3 has to exist BEFORE one is
