@@ -87,6 +87,23 @@ So the price itself tells the killer to wait for the follow-up: the same group i
 stocked. Nukes and air are team-wide (seats hand silos to one director), so the map and the offer live on the team
 board, and one seat owns each operation.
 
+### 4b. The same in reverse: our counters to their threats (his 12-10, later the same night)
+
+Every threat of theirs has counters of ours, and each counter is worth the loss it prevents, by the same
+arithmetic run from their side. Their strike system's best net against us, with and without our counter:
+
+| Their threat | Our counters | Worth: their best net against us without it, less with it |
+|---|---|---|
+| nukes | anti-nuke | their best volley on our base (NukeRank run over our own buildings) times the missiles they can field over its life |
+| long-range cannons, artillery | shields; killing the guns | their battery's best cell on us (the LrLand arithmetic over our cells, our domes in place) |
+| air | fighters, AA | the air answer's prevented loss (`airanswer`), moved onto this scale |
+| T3 | pulsars and heavy turrets, our own T3, high-dps units, spam | the T3 exchange per answer (the fights in `results/economy/2026-12-10-t3-equal-metal-fights-mac.md`), against their T3 seen or arriving |
+
+Killing their counter-system is the other answer to each row (raid the silo, shoot the guns), and it competes on
+the same scale. What exists today: our anti-nuke and shields are bought on an affordability ladder in
+`want_super.as` (gated on their silos seen or a wealth waiver) and as storage, not on what they stop. That is
+the first thing this replaces.
+
 ### 5. The buy side (later)
 
 When the board holds large unlock values that no killer of ours can take, that is demand for a killer: gunships,
@@ -120,6 +137,11 @@ on big team maps (his 8v8 shape). The code it replaces is deleted in the same co
    - the ground army arriving at the same time counts in the gunship race;
    - fighter cover for gunships.
 5. **The buy side.** Unlock demand prices killers in production.
+6. **Reverse, anti-nuke first** (4b). Our anti-nuke is worth their best volley on us, run over our own buildings,
+   times the missiles they can field over its life, less what our standing antis already stop. It replaces the
+   affordability gate. Scenario: their stocked silo against our base, with and without the anti affordable.
+7. **Reverse, shields against their cannons and artillery.** The LrLand arithmetic run over our cells.
+8. **Reverse, T3 answers.** Our answers to their T3 priced on the measured exchange (central build brain step 5).
 
 ## Rules of the work
 
