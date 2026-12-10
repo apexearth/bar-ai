@@ -671,21 +671,25 @@
 				"role": ["raider"]
 			},
 			"legerailtank": {
-				"role": ["assault"],
-				"attribute": ["melee"]
+				"role": ["assault", "heavy"],
+				"attribute": ["melee"],
+				"power": 2.0
 			},
 			"legeshotgunmech": {
-				"role": ["riot"],
-				"attribute": ["melee"]
+				"role": ["riot", "heavy"],
+				"attribute": ["melee"],
+				"power": 2.0
 			},
 			"legeheatraymech": {
-				"role": ["heavy"],
+				"role": ["super"],
 				"attribute": ["melee"],
+				"power": 2.2,
 				"retreat": 0.00
 			},
 			"legelrpcmech": {
 				"role": ["artillery"],
 				//"attribute": ["siege", "support"],
+				"power": 2.0,
 				"threat": {"air": 0.0, "water": 0.0}
 			},
 			"legeallterrainmech": {
