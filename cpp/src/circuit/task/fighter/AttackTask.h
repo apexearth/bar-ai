@@ -41,6 +41,10 @@ private:
 	bool FlankStep(const springai::AIFloat3& tgtPos, int key, int frame, springai::AIFloat3& via);
 	springai::AIFloat3 SideArrivals(const springai::AIFloat3& at, int key, float nearR) const;
 	void FindTarget();
+	// a counter of theirs offered on the team board (unlock.as): its worth at p, and whether a fight we would lose pays
+	float UnlockAt(const springai::AIFloat3& p) const;
+	bool UnlockPays(const std::vector<int>& gUnits, float gCost, float ours, float theirs);  // ICoreUnit::Id is int
+	int unlockLogAt = 0;
 	void ApplyTargetPath(const CQueryPathSingle* query, bool viaPath = false);
 	bool MarchEnemyBox();
 	springai::AIFloat3 EnemyBoxPos() const;

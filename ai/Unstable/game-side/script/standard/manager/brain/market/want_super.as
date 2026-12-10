@@ -1185,8 +1185,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			const float asec = ai.GetTunable("apex_super_afford_s", TUNE_SUPER_AFFORD_S);
 			classBudget = (teamInc + TgPayersInc()) * ((asec > 1.f) ? asec : 60.f);
 		}
-		// A cannon's price is its time to afford (ValueOf), not this cut.
-		if ((sc != SC_LRPC) && (bill >= classBudget))
+		// A cannon's price is its time to afford (ValueOf), not this cut; so is an anti against nukes we know of (its gain is
+		// the loss it prevents).
+		if ((sc != SC_LRPC) && !AntiThreatKnown(sc) && (bill >= classBudget))
 			{ GantryWhy(sc, "afford"); continue; }   // cannot afford it; nothing else about it matters
 		AIFloat3 at;
 		if (sc == SC_ANTINUKE) {

@@ -279,8 +279,10 @@ void CAttackTask::StockFindTarget()
 		}
 		const float distBE = group.pos.distance2D(basePos);  // Base to Enemy distance
 		const float scale = std::min(distBE / sqOBDist, 1.f);
-		// seat-local: stock BARb verbatim, the switch's whole point
-		if (((maxPower <= group.influence * scale) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE))
+		// seat-local: stock BARb verbatim, the switch's whole point -- except a counter of theirs offered on the team
+		// board (his 12-10), which is fought when the fight pays (UnlockPays) and ranks nearer by what it unlocks
+		if (((maxPower <= group.influence * scale) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE)
+				&& !UnlockPays(group.units, group.cost, maxPower, group.influence * scale))
 			|| !terrainMgr->CanMobileReachAt(area, group.pos, highestRange))
 		{
 			continue;
@@ -329,7 +331,11 @@ void CAttackTask::StockFindTarget()
 				}
 			}
 
-			const float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale;  // Own to Enemy distance
+			float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale;  // Own to Enemy distance
+			const float unlock = UnlockAt(ePos);
+			if (unlock > 0.f) {
+				sqOEDist /= SQUARE(1.f + unlock / std::max(enemy->GetCost(), 1.f));
+			}
 			if (minSqDist > sqOEDist) {
 				minSqDist = sqOEDist;
 				bestTarget = enemy;
