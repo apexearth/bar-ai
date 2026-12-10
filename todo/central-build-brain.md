@@ -1,0 +1,114 @@
+# Central build brain
+
+His 12-09 evening, after seven watch games of v0.5.26 candidates. This is the plan of record for how building is
+decided. It replaces per-constructor elections, and every build-choice fix goes through it. Memory:
+`central-build-brain`.
+
+## What he wants
+
+1. **One question for the base: what do I want to build?** Metal, build power and space are limited. The base picks
+   what it wants from everything it can build, the way a player does. No builder asks what it alone can make.
+2. **Builders are hands.** Once the brain has chosen, it finds who is free:
+   - only a builder that can start a thing starts it;
+   - anyone can help finish it.
+
+   A T2 constructor starts the gantry, T1 constructors finish it, and the T2 constructor goes on to the next thing
+   only it can start. Owning 100 T1 constructors never means building what a T1 can build.
+3. **Genuine pricing, one scale.** These all come from the price, never from a rule:
+   - the first gantry being very valuable;
+   - extra gantries adding only throughput;
+   - the anti-nuke possibly coming first;
+   - the cannon and the nuke silo coming after the first gantry.
+
+   No switches, no first/extra branches, no queues, no caps, no refusals that stand in for a cost.
+4. **T3 is far stronger than our numbers say.** One Juggernaut or Behemoth walks through defences and through T2
+   armies. In a rich game the gantry should come early. Against BARb, a Juggernaut can arrive at our base before we
+   have a gantry, and that is a loss. We price T3 too low.
+5. **Space is a resource.** The base finds a gantry's ground as readily as a T2 lab's. Ground that is cleared and
+   then not built on is a loss twice over.
+6. **Spam keeps coming.** The T1 labs keep fielding army, not just constructors and rez bots. The constructor count
+   follows the build power the brain's projects need.
+7. **Less CPU.** One decision per base, not one election per constructor. His lag is the host's frame time.
+8. **Failed helper laws go.** Code meant to help that does not work is deleted, not tuned. Example: retiring a T1 lab
+   when a T2 lab finishes.
+
+## What the games showed (12-09, v0.5.26 candidates against v0.5.23, +50, 1v1)
+
+| Problem | Where it showed | What happened |
+|---|---|---|
+| T2 lab copies bought by T1 constructors | Ancient Vault; Altored Divide; Flats and Forests | Ancient Vault: copies at 13.8 and 21.0 min. Altored Divide: 19.0 and 23.3. Flats and Forests: 19.6, with spare 297 m/s and gain 430. A T1 constructor cannot build a gantry, so it never weighed one. |
+| The gantry won its own category but lost to metal makers | Ancient Vault, from 14.7 min | Gantry v=3-9.5. A metal maker of 734 metal priced v=40-45 under the energy role. The scales do not agree. |
+| No site deep enough, and cleared ground that still did not fit | Ancient Vault: 195 depth refusals. Altored Divide: three clearings. | Ancient Vault: one of our own T2 labs stood on the cleared ground. Altored Divide: 3 solars, then 3 solars, then a radar, 6 nanos, an advanced solar and 2 winds were reclaimed, each time followed by `plot-nofit`. `why=ok` on two of them shows that PlaceWhy and CanPlaceCell disagree. |
+| T3 priced near T2 | All games | PlantLineWorth averaged the gantry's list (corjugg 0.118 power per metal, corcat 0.028), giving 1.45 against corlab's 1.21. Since d0c6217e the lift uses each line's best unit plus a concentration factor, which gives about 2.0. That is still a guess, not a measurement. |
+| T1 plants became constructor plants | Altored Divide | The vehicle plant made 11-12 constructors per 3 minutes from 21 to 30 min. After minute 9 the bot lab made constructors and rez bots, with 1-2 fighters per 3 minutes. The contract check "log peak cons per income" failed in the g526 games. |
+
+## Design
+
+**The brain tick.**
+- It runs once per seat every few seconds, spread across frames. For team-scoped things (the gantry, which allies
+  share), the team-board seat decides.
+- Each tick gets three things:
+  - **The candidates:** every def any builder of ours can start, plus each unlock the next tier opens.
+  - **The resources:** metal income and bank, idle and committed build power, energy, and ground.
+  - **The standing projects:** frames and orders in the ledger (`gCom*`).
+
+**One price.**
+- Each candidate's value is its gain toward the target state per metal-second, build time included. That is the
+  `eta.as` objective extended from the economy to army and production.
+- The gain terms the market's proposers already compute become the brain's candidate list. The proposers stop being
+  per-builder, and the code is moved, not rewritten.
+- A gain's unit is stated and checked, so that a metal maker's 46 and the gantry's 136 are the same currency.
+  Opportunity cost is part of the price: a T2 lab copy's metal is metal the gantry does not get.
+
+**The portfolio.**
+- Choose projects until the metal flow and the build power are spoken for. As many run at once as income and hands
+  carry. The marginal price of a kind falls as it is bought, and nothing is serialized.
+
+**Ground.**
+- A chosen project reserves its site at once (`Base::ReserveSite`). The site's cost is priced through the risk
+  model, never refused for depth.
+- Ground is cleared only if a dry run of the footprint test, with the occupants ignored, says the building will fit
+  there.
+
+**Assignment.**
+- A project needs a starter that can build its def, plus helpers. Each free builder is matched to the project where
+  it adds most per second of its walk. Starting needs the capability; helping does not.
+- Builders do not choose what to buy. Their per-unit election shrinks to "which project do I join", which is O(open
+  projects).
+
+**Factories.**
+- Factory output is also the brain's: army in its share of spend, spam lines kept running, constructors only for the
+  build power the projects need.
+
+## Phases
+
+Each phase ends with a watch game for him, a paired headless batch against the last release, and the code it
+replaces deleted in the same commit.
+
+0. **Contract checks first** (`tools/contract.py`), one per behaviour above:
+   - no T2 lab copy is started while the gantry is affordable and not standing;
+   - in a rich game, the gantry is ordered before the second advanced plant;
+   - no ground is cleared and then abandoned (`plot-nofit` after `plot` clearing);
+   - the T1 labs' army share of output does not fall to near zero while they stand;
+   - decide CPU per minute.
+1. **Plot fix.** Dry-run the fit before clearing anything, and find why `PlaceWhy` and `CanPlaceCell` disagree.
+   This is small and independent, so it goes first.
+2. **The brain decides production buildings:** plants, the gantry and air plants. It reserves their sites and assigns
+   starters and helpers. Constructors stop proposing plants (WK_PLANT, WK_TECH, and the super market's gantry).
+3. **The brain decides the rest.** Energy, conversion, extractors, defence, nanos and storage move into the candidate
+   list. The per-builder `Market::Decide` becomes the join-a-project election.
+4. **Factory output under the brain:** continuous spam, and a constructor count derived from project build power.
+5. **Measure T3.** Equal-metal fights in headless games: Juggernaut, Behemoth and Titan against T2 armies, and
+   against a turret line. The exchange rates replace the power-per-metal guess in the gantry's price, including
+   walking through defences and splash.
+
+## Checks against his rulings
+
+- Everything is priced, nothing is gated (`no-hard-vetoes`).
+- The team thinks as one; allies share one gantry.
+- Ground before air.
+- The army is a share of spend.
+- The first T2 constructors upgrade our own extractors.
+- No hidden information.
+
+A phase that needs a new rule to work has the design wrong.

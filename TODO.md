@@ -5,6 +5,12 @@ One file per play in `todo/`, one line per file here. `ISSUES.md` is what is wro
 symptom he was watching, not a threshold. When a play is built and measured, delete its file and its line. Older
 text: `git log -p TODO.md`.
 
+## How building is decided
+
+| Play | His date | In one line |
+|---|---|---|
+| [central-build-brain](todo/central-build-brain.md) | 12-09 | one base-wide build decision on one price; builders are hands (T2 starts, T1 finishes); plan of record |
+
 ## Team strategies and personalities
 
 | Play | His date | In one line |
