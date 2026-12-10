@@ -1056,6 +1056,39 @@ void CAttackTask::FindTarget()
 			}
 		}
 	}
+	// A COUNTER OF THEIRS IS WORTH A LOSING FIGHT (his 12-10: what does killing it unlock?). A group carrying an offered
+	// counter (unlock.as) is fought when what dies plus the unlock beats the metal we lose, in a square-law fight read
+	// from the same strengths the refusal uses: at ours/theirs = r < 1 we lose all, they lose 1 - sqrt(1 - r^2) of theirs,
+	// and the counter falls when that much of the group reaches its cost.
+	float ourM = 0.f;
+	for (CCircuitUnit* u : units) {
+		ourM += u->GetCircuitDef()->GetCostM();
+	}
+	auto unlockPays = [&](const CEnemyManager::SEnemyGroup& g, float ours, float theirs) -> bool {
+		if (unlockSpots.empty() || (theirs <= 0.f)) {
+			return false;
+		}
+		const float r = std::min(ours / theirs, 1.f);
+		const float killed = g.cost * (1.f - std::sqrt(std::max(1.f - r * r, 0.f)));
+		float gain = killed;
+		for (const ICoreUnit::Id eId : g.units) {
+			CEnemyInfo* e = circuit->GetEnemyInfo(eId);
+			if (e == nullptr) {
+				continue;
+			}
+			for (const auto& u : unlockSpots) {
+				if (e->GetPos().SqDistance2D(u.first) < SQUARE(64.f)) {
+					gain += u.second * std::min(killed / std::max(e->GetCost(), 1.f), 1.f);
+				}
+			}
+		}
+		const bool pays = gain > ourM;
+		if (gain > killed) {
+			circuit->LOG("apex: atk-unlock t=%i lead=%s ourM=%.0f r=%.2f killed=%.0f gain=%.0f pays=%i",
+				circuit->GetTeamId(), cdef->GetDef()->GetName(), ourM, r, killed, gain, pays ? 1 : 0);
+		}
+		return pays;
+	};
 	std::vector<float> nearInfl(groups.size(), 0.f);
 	int pooledN = 0;
 	for (size_t i = 0; i < groups.size(); ++i) {
@@ -1122,7 +1155,9 @@ void CAttackTask::FindTarget()
 		if (effPower <= groupInfl * scale * odds) {
 			effPower = std::max(effPower, std::max(sideAt(i), withUsPow()));
 		}
-		if ((effPower <= groupInfl * scale * odds) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE)) {
+		if ((effPower <= groupInfl * scale * odds) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE)
+			&& !unlockPays(group, effPower, groupInfl * scale * odds))
+		{
 			++refusedStrong;
 			const float bd = std::sqrt(sqBEDist);
 			if ((refD < 0.f) || (bd < refD)) {
