@@ -59,7 +59,7 @@ KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ",
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
-        "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ")
+        "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ")
 
 
 def load(match: Path) -> list[Seat]:
@@ -1272,6 +1272,59 @@ def supers_before_upgrades(s: Seat):
     return sum(1 for f, b in s.lines["exec t="] if f < four and ADV_CON.search(b))
 
 
+GANT_DECIDE = re.compile(r"decide t=\d+ \S+ #\d+ -> super/super:(armshltx|corgant|leggant)\b")
+ADV_COPY_DECIDE = re.compile(r"decide t=\d+ \S+ #\d+ -> produce/plant:(arm|cor|leg)a(lab|vp)\b")
+T1_LAB_ORDER = re.compile(r"decide t=\d+ (armlab|armvp|corlab|corvp|leglab|legvp) #\d+ -> produce:(\w+)")
+BUILDER_UNIT = re.compile(r"^(arm|cor|leg)(ck|cv|ca|ch|cs|necro|rectr)$")
+
+
+def _end_frame(s: Seat):
+    return s.stats[-1]["frame"] if s.stats else None
+
+
+def adv_copies_before_gantry(s: Seat):
+    """His 12-09 watch games: a second and third T2 bot lab went up before any gantry, bought by T1 constructors that
+    cannot build one. Advanced-lab copies (plant elections, not the tech unlock) ordered before the first gantry
+    order; to the game's end when no gantry was ordered. Seats whose game ended before minute 15 are skipped."""
+    end = _end_frame(s)
+    if end is None or end < 15 * 1800:
+        return None
+    g = next((f for f, b in s.lines["decide t="] if GANT_DECIDE.search(b)), end)
+    return sum(1 for f, b in s.lines["decide t="] if f < g and ADV_COPY_DECIDE.search(b))
+
+
+def gantry_order_minute(s: Seat):
+    """His 12-09: rich games should see the gantry early; a Juggernaut can reach our base before we have one. Minute
+    of the first gantry order, the game's end when none came. Seats whose game ended before minute 15 are skipped."""
+    end = _end_frame(s)
+    if end is None or end < 15 * 1800:
+        return None
+    g = next((f for f, b in s.lines["decide t="] if GANT_DECIDE.search(b)), end)
+    return g / 1800.0
+
+
+def ground_cleared_abandoned(s: Seat):
+    """His 12-09: no gantry site found while T2 lab sites were plentiful; three times ground was cleared (solars,
+    nanos, a radar) and the gantry then did not fit. Plots dropped after clearing."""
+    return sum(1 for _f, b in s.lines["plot-drop "] if "cleared-no-fit" in b)
+
+
+def t1_lab_army_share_neg(s: Seat):
+    """His 12-09: spam does not keep coming; after minute 9 the T1 labs made constructors and rez bots. Share of T1
+    lab orders from minute 10 that are not builders, negated so lower is better. None with under 10 such orders."""
+    n = army = 0
+    for f, b in s.lines["decide t="]:
+        if f < 10 * 1800:
+            continue
+        m = T1_LAB_ORDER.search(b)
+        if not m:
+            continue
+        n += 1
+        if not BUILDER_UNIT.match(m.group(2)):
+            army += 1
+    return -(army / n) if n >= 10 else None
+
+
 def cons_peak(s: Seat):
     """His 11-14 randomizer game: 143-232 constructors a seat and no army. Most constructors standing at once, per the
     seat's best metal income, as a log so the margin is a ratio (his 11-15: a bigger economy with the same army share
@@ -1953,7 +2006,11 @@ CHECKS = [
     ("strike metal lost in known anti-air, wing outweighed", air_into_known_aa, "mean", 0.05, 0.0),
     ("ground given up share", ground_given_up, "mean", 0.05, 0.0),   # "falling back ... tight into your base ... slow death"
     ("anomalous seats", anomalous_seat, "mean", 0.10, 0.0),          # "acts dramatically different"
-    ("log peak cons per income", cons_peak, "mean", 0.10, None),   # mean: a median falls between map clusters
+    ("log peak cons per income", cons_peak, "mean", 0.10, None),
+    ("advanced lab copies before the gantry", adv_copies_before_gantry, "mean", 0.25, 0.0),  # central build brain
+    ("first gantry order minute", gantry_order_minute, "median", 1.0, None),
+    ("ground cleared then not built on", ground_cleared_abandoned, "mean", 0.25, 0.0),
+    ("T1 lab army share from minute 10 (neg)", t1_lab_army_share_neg, "mean", 0.05, None),   # mean: a median falls between map clusters
     ("army share (neg)", army_share, "median", 0.03, None),
     ("share of the game stalled on energy", energy_stalled_share, "mean", 0.05, None),
     ("share of the game stalled on metal", metal_stalled_share, "mean", 0.05, None),
