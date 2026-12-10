@@ -1366,6 +1366,28 @@ float ExposeCharge(Want@ c, const AIFloat3& in at, bool airBuilder, float unitM,
 	return charge;
 }
 
+// A shipyard whose shore no other constructor of ours has reached for two minutes is the commander's to
+// build, inside the eco leash from home (GitHub #4: yards 20-30 minutes late on Isthmus).
+int gYardComLogAt = 0;
+bool YardOnlyCom(Want@ w, const AIFloat3& in at)
+{
+	if ((w.kind != WK_PLANT) || (w.def is null) || !Builder::gHomeSet)
+		return false;
+	const int d = int(w.def.id);
+	if (!Catalog::gFloater[d] || !PlantMakesShips(d))
+		return false;
+	if (ai.frame - gWetOtherAt <= 2 * MINUTE)
+		return false;
+	if (at.distance2D(Builder::gHomePos) > ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH))
+		return false;
+	if (ai.frame >= gYardComLogAt) {
+		gYardComLogAt = ai.frame + 30 * SECOND;
+		AiLog("apex: yard-com t=" + ai.teamId + " " + w.def.GetName() + " at=" + int(at.x) + "," + int(at.z)
+			+ " d=" + int(at.distance2D(Builder::gHomePos)) + " otherAgo=" + ((ai.frame - gWetOtherAt) / SECOND));
+	}
+	return true;
+}
+
 // The commander's leash on one job site: the exec loop's test, and the executor's on a moved site.
 bool ComLeashed(CCircuitUnit@ unit, Want@ w, const AIFloat3& in at)
 {
@@ -1373,6 +1395,8 @@ bool ComLeashed(CCircuitUnit@ unit, Want@ w, const AIFloat3& in at)
 		return false;
 	const bool comClaim = (w.kind == WK_MEX)
 			|| ((w.kind == WK_RECLAIM) && (w.spotId == RCM_SPOT));
+	if (YardOnlyCom(w, at))
+		return false;
 	return ComFar(at) && (at.distance2D(unit.GetPos(ai.frame)) > HERE_R)
 		&& !(comClaim && !gCsT2 && ComClaimOk(unit, at));
 }

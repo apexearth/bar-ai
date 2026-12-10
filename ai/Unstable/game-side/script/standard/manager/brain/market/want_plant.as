@@ -222,6 +222,8 @@ AIFloat3 WetPlantSite(CCircuitDef@ plant, const AIFloat3& in anchor)
 // anchor is asked for a shore it can (the veto's own test, per asker).
 array<AIFloat3> gWetSiteFor;
 array<int> gWetSiteAt;
+// the last frame a constructor other than the commander had a yard site it can reach
+int gWetOtherAt = 0;
 
 AIFloat3 WetPlantSiteFor(CCircuitDef@ plant, const AIFloat3& in anchor,
 		int askerDef, const AIFloat3& in here)
@@ -240,10 +242,14 @@ AIFloat3 WetPlantSiteFor(CCircuitDef@ plant, const AIFloat3& in anchor,
 	CCircuitDef@ ask = Catalog::Def(askerDef);
 	const float reach = Catalog::gBuildDist[askerDef];
 	const float near = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+	const bool other = !ask.IsRoleAny(Unit::Role::COMM.mask);
 	AIFloat3 best = WetPlantSite(plant, anchor);
+	const AIFloat3 first = best;
 	if (OnMap(best) && !NearBlockedFor(best, int(plant.id))
 		&& ai.CanDefReachAt(ask, here, best, reach)) {
 		gWetSiteFor[askerDef] = best;
+		if (other)
+			gWetOtherAt = ai.frame;
 		return best;
 	}
 	best = AIFloat3(-1.f, 0.f, -1.f);
@@ -266,7 +272,34 @@ AIFloat3 WetPlantSiteFor(CCircuitDef@ plant, const AIFloat3& in anchor,
 			bestD = dd;
 		}
 	}
+	// The shore beside the nearest wet site: rings around it for ground this asker can stand on
+	// (GitHub #4). Up to 24 probes, so a miss backs off 30 s.
+	if (!OnMap(best) && OnMap(first)) {
+		for (int r = 1; (r <= 3) && !OnMap(best); ++r) {
+			for (int k = 0; k < 8; ++k) {
+				const float a = float(k) * 0.7853982f;
+				const AIFloat3 probe(first.x + cos(a) * 300.f * float(r), 0.f,
+						first.z + sin(a) * 300.f * float(r));
+				if (!OnMap(probe))
+					continue;
+				const AIFloat3 wet = ai.FindBuildSiteNear(plant, probe, 300.f);
+				if (!OnMap(wet) || (wet.distance2D(anchor) > near)
+					|| NearBlockedFor(wet, int(plant.id)) || !FoeSailsTo(wet)
+					|| !ai.CanDefReachAt(ask, here, wet, reach))
+					continue;
+				const float dd = wet.distance2D(anchor);
+				if (!OnMap(best) || (dd < bestD)) {
+					best = wet;
+					bestD = dd;
+				}
+			}
+		}
+		if (!OnMap(best))
+			gWetSiteAt[askerDef] = ai.frame + 30 * SECOND;
+	}
 	gWetSiteFor[askerDef] = best;
+	if (other && OnMap(best))
+		gWetOtherAt = ai.frame;
 	return best;
 }
 
