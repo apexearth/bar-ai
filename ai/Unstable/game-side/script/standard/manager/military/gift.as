@@ -600,8 +600,9 @@ void TeamTechGift(int mineN)
 	// Hand h+1 is worth 1/(h(h+1)) of the first (UpgradeHandsWant), so one moves while it leaves the ally holding
 	// no more than us; hands past our own upgrade crew go regardless. Own crew first, the first gift left at
 	// minute 6.7 from a lab that stood at 3.9.
+	// Our extractors first, an ally's ask included (his 12-09): no hand leaves while our upgrades can use it.
 	const int own = Market::UpgradeHandsWant();
-	if ((askPick < 0) && (pickN + 1 > mineN - 1) && (mineN <= own))
+	if (OwnUpgradesFirst() ? (mineN <= own) : ((askPick < 0) && (pickN + 1 > mineN - 1) && (mineN <= own)))
 		return;
 	const AIFloat3 toHome(ai.ReadTeamValue(pick, "homex", 0.f), 0.f, ai.ReadTeamValue(pick, "homez", 0.f));
 	float bestD = 0.f;
