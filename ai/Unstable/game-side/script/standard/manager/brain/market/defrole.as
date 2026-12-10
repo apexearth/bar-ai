@@ -148,7 +148,6 @@ bool DefRoleApply(CCircuitUnit@ unit, array<Want@>@ ranked)
 		gDrOf[id] = true;
 		++gDrHeld;
 		++gDrTaken;
-		ConRoleForget(id);
 		CrewForget(id);
 	}
 	uint at = 0;

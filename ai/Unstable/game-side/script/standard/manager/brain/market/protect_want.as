@@ -224,7 +224,7 @@ bool TeamObsCut(Want@ w)
 array<string> gTobWhy;
 array<int> gTobN;
 array<int> gTobCutN;
-int gTobFieldLent = 0, gTobRoleLent = 0, gTobBfPriced = 0, gTobCovPriced = 0, gTobRefillCut = 0;
+int gTobFieldLent = 0, gTobBfPriced = 0, gTobCovPriced = 0, gTobRefillCut = 0;
 int gTobNextLog = 0;
 void TobPathNote(const string& in why, Want@ top)
 {
@@ -249,7 +249,7 @@ void TobPathLog()
 		return;
 	gTobNextLog = ai.frame + 60 * SECOND;
 	string ln = Factory::T() + "apex: t1tower-path t=" + ai.teamId
-		+ " fieldLent=" + gTobFieldLent + " roleLent=" + gTobRoleLent
+		+ " fieldLent=" + gTobFieldLent
 		+ " bfPriced=" + gTobBfPriced + " covPriced=" + gTobCovPriced
 		+ " refillCut=" + gTobRefillCut + " |";
 	for (uint i = 0; i < gTobWhy.length(); ++i)

@@ -470,7 +470,6 @@ local NAMES = {
 	"apex_value_plot", -- plot.as: big eco also plots cleared core ground when it beats its legal site (0)
 	"apex_t3_sink", -- production.as: the gantry takes spare metal flow even when the bank is not spilling (1)
 	"apex_home_radar", -- protect_senseprice.as: a radar mast at home while home is unwatched (1)
-	"apex_upfirst", -- decide.as: T2 hands hoisted onto moho upgrades while one other works on energy (1)
 	"apex_com_escort", -- decide.as: comescort, the commander sent to assist the lab for 60 s while the top job is no mex (1)
 	"apex_hoist_waits", -- decide.as: hoists wait for a hand walking to a live job (0)
 	"apex_army_one_currency", -- production.as: army products in metal/s, one currency (0)
@@ -687,7 +686,6 @@ local NAMES = {
 	"apex_team_tech",         -- teamtech.as + gift.as: one seat techs and hands out advanced cons; the others price their own first lab down (0)
 	"apex_team_pay",          -- teamtech.as: the other seats pay the tech seat's shortfall for its advanced lab and team constructors (1)
 	"apex_role_share",
-	"apex_role_tau",
 	"apex_flank_deep_pct",    -- AttackTask: share of flanking squads whose via sits at the MAP EDGE (35)
 	"apex_def_setback",
 	"apex_gantry_insure",

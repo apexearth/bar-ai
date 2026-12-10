@@ -277,48 +277,6 @@ bool FoeGroupAtHome()
 	}
 	return false;
 }
-bool UpgradesFirst(CCircuitUnit@ unit, array<Want@>@ ranked)
-{
-	if (!ReachesCeiling(int(unit.circuitDef.id)) || unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
-		return false;
-	if (CrewSplitOn() && !CrewIsField(unit))
-		return false;   // home crew: the upgrades are the field crew's
-	// the base never dies (his 10-13): with their army at our base this hoist stripped every
-	// defence want and sent the T2 hands to mohos while the blob stood at the door
-	if (Military::BaseContested() || FoeGroupAtHome()) {
-		++gUpFirstContested;
-		return false;
-	}
-	int upAt = -1;
-	for (uint i = 0; (i < ranked.length()) && (upAt < 0); ++i)
-		if (ranked[i].kind == WK_MEXUP)
-			upAt = int(i);
-	if (upAt < 0)
-		return false;
-	for (uint i = 0; i < ranked.length(); ) {
-		const int k = ranked[i].kind;
-		if ((k == WK_MEXUP) || (k == WK_MEX) || (k == WK_RECLAIM) || (k == WK_ENERGY)
-				|| (k == WK_CONVERT) || (k == WK_ASSIST) || (k == WK_STORE) || (k == WK_NANO)) {
-			++i;
-			continue;
-		}
-		ranked.removeAt(i);
-	}
-	++gUpFirstLifted;
-	if (!OutForUpgrades(unit))
-		return false;
-	for (uint i = 0; i < ranked.length(); ++i) {
-		if (ranked[i].kind != WK_MEXUP)
-			continue;
-		if (i > 0) {
-			Want@ up = ranked[i];
-			ranked.removeAt(i);
-			ranked.insertAt(0, up);
-		}
-		break;
-	}
-	return true;
-}
 
 // A ceiling hand with an upgrade on its own list, home crew or field: the super push yields it (his 11-14: the first
 // T2 con upgrades our extractors; rc2-cm2-C9502 t0 pushed an anti-nuke at v=2.4 over an upgrade at v=52.8).

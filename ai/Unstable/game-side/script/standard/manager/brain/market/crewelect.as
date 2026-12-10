@@ -26,7 +26,7 @@ final class CrewShare {
 }
 array<CrewShare@> gCs;   // oldest first
 int gCsRun = 0, gCsPub = 0, gCsShared = 0;
-int gCsBrkDanger = 0, gCsBrkRole = 0, gCsBrkSpent = 0;
+int gCsBrkDanger = 0, gCsBrkSpent = 0;
 int gNextCsLog = 0;
 void CrewNoteRun() { ++gCsRun; }
 
@@ -135,25 +135,7 @@ IUnitTask@ CrewTake(CCircuitUnit@ unit)
 	}
 	if (s is null)
 		return null;
-	array<uint> order;
-	const int role = ConRoleOf(unit);
-	if ((role >= 0) && (CategoryOf(s.list[0].kind) != role)) {
-		for (uint i = 0; i < s.list.length(); ++i)
-			if (CategoryOf(s.list[i].kind) == role)
-				order.insertLast(i);
-		if (order.length() == 0) {
-			++gCsBrkRole;
-			return null;
-		}
-		for (uint i = 0; i < s.list.length(); ++i)
-			if (CategoryOf(s.list[i].kind) != role)
-				order.insertLast(i);
-	} else {
-		for (uint i = 0; i < s.list.length(); ++i)
-			order.insertLast(i);
-	}
-	for (uint o = 0; o < order.length(); ++o) {
-		const uint i = order[o];
+	for (uint i = 0; i < s.list.length(); ++i) {
 		if (s.cap[i] < 0)
 			s.cap[i] = CrewCap(s.list[i]);
 		if (s.taken[i] >= s.cap[i])
@@ -187,8 +169,8 @@ void CrewElectLog()
 	gNextCsLog = ai.frame + 60 * SECOND;
 	AiLog(Factory::T() + "apex: crew-elect-stat t=" + ai.teamId + " on=" + (CrewElectOn() ? 1 : 0)
 		+ " run=" + gCsRun + " shared=" + gCsShared
-		+ " breakoff=" + (gCsBrkDanger + gCsBrkRole + gCsBrkSpent)
-		+ " (danger=" + gCsBrkDanger + " role=" + gCsBrkRole + " spent=" + gCsBrkSpent + ")"
+		+ " breakoff=" + (gCsBrkDanger + gCsBrkSpent)
+		+ " (danger=" + gCsBrkDanger + " spent=" + gCsBrkSpent + ")"
 		+ " pub=" + gCsPub
 		+ " crew=" + formatFloat((gCsPub > 0) ? float(gCsPub + gCsShared) / float(gCsPub) : 0.f, "", 0, 2)
 		+ " live=" + gCs.length());
@@ -196,7 +178,6 @@ void CrewElectLog()
 	gCsPub = 0;
 	gCsShared = 0;
 	gCsBrkDanger = 0;
-	gCsBrkRole = 0;
 	gCsBrkSpent = 0;
 }
 

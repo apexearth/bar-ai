@@ -1570,12 +1570,8 @@ GROUPS = [
                   "every non-leading want before"),
                  ("TUNE_COMMIT_SHARP", "how much sharper the draw gets for an "
                   "expensive commitment"),
-                 ("TUNE_ROLE_SHARE", "more of the constructors hold a ROLE -- "
-                  "one category (metal, energy, defence, nanos...) they keep "
-                  "electing inside until the split of need moves. The rest "
-                  "stay open. 0 switches roles off; 1 leaves no open hands"),
-                 ("TUNE_ROLE_TAU", "the split of need looks further back, so "
-                  "roles change hands more slowly"),
+                 ("TUNE_ROLE_SHARE", "more of the advanced constructors may "
+                  "hold the advanced-defence role while T2 guns are short"),
              ]},
             {"title": "Pricing time",
              "what": "Cost includes time. A build that delivers nothing for "

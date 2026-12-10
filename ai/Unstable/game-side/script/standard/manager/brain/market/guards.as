@@ -1144,7 +1144,6 @@ void WorkerGone(Id id)
 {
 	for (uint i = 0; i < gWorkerIds.length(); ++i) {
 		if (gWorkerIds[i] == id) {
-			ConRoleForget(int(id));
 			CrewForget(int(id));
 			DefRoleForget(int(id));
 			gWorkerBorn.removeAt(i);

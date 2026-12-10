@@ -2450,14 +2450,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			+ " mean=" + formatFloat(float(gOfferSum) / float((gOfferN > 0) ? gOfferN : 1), "", 0, 2)
 			+ " |" + mix);
 	}
-	// THE SPLIT OF NEED, read off the full list before any hoist or role.
-	if (ranked.length() > 0) {
-		array<int> cbC;
-		array<float> wtC;
-		ConRoleCensus(wtC, DrawWeights(ranked, cbC, wtC));
-		ConRoleLog();
+	if (ranked.length() > 0)
 		DefRoleLog();
-	}
 	// THE ETA LAYER. Shadow-logs always; re-ranks the economic categories only
 	// while apex_eta is on. Above the panics on purpose -- those are safety and
 	// keep their hoist; this only decides which economy want represents its
@@ -3652,7 +3646,6 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			+ " t=" + formatFloat(top.tCost, "", 0, 0) + ")"
 			+ " nn=" + formatFloat(top.nnMult, "", 0, 3)
 			+ " why=" + why
-			+ ((ConRoleOf(unit) >= 0) ? (" role=" + CatName(ConRoleOf(unit))) : "")
 			+ ((next is null) ? " over nothing"
 				: (" over " + CatName(CategoryOf(next.kind)) + "/" + KindName(next.kind)
 					+ " v=" + formatFloat(next.value * 1000.f, "", 0, 2))));
