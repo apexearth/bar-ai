@@ -976,6 +976,10 @@ void UpdateNukes()
 			needed = stock;
 			brute = true;
 		}
+		// a blind strike already went here and the ground is still worth one: the next is sized to the antis assumed
+		// there, so a second lone missile does not follow the first into the same anti
+		if (!brute && (StrikesOn(bestPos) > 0) && (needed < bar))
+			needed = bar;
 	}
 	if (stock < needed) {
 		if (ai.frame >= gNukeNextLog) {
