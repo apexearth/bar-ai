@@ -45,3 +45,7 @@
 | supreme_isthmus_v2.1-Cortex-s1-B0 | L | gameover | 39.86 |
 | supreme_isthmus_v2.1-Cortex-s2-A0 | W | gameover | 31.0 |
 | supreme_isthmus_v2.1-Cortex-s2-B0 | W | gameover | 37.77 |
+
+## Against the parent's builds (brain-f, ddeb0a1d, same 32 games)
+
+Ours per 100 game-minutes (1,108 min in brain-f, 1,081 in brain-g): static AA 53.9 -> 45.5 (-16%), radar 57.7 -> 52.3 (-9%), jammers 16.8 -> 12.4 (-26%), domes 1.4 -> 2.6. The horizon pricing of protect streams moved AA, radar and jammers down, which it was not aimed at; it is the first suspect if the paired rerun (brain-f2, brain-g2) confirms the losses. The three fast losses end before much AA either way (brain-f's same setups: 0, 30 and 3 AA over games of 8.9, 45 and 20.8 min).
