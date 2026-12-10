@@ -1153,6 +1153,11 @@ static bool CEnemyManager_GetEnemyGroupUnitSeen(CEnemyManager* mgr, int i, int k
 	return mgr->GetEnemyGroupUnitSeen(i, k);
 }
 
+static AIFloat3 CEnemyManager_GetEnemyGroupUnitPos(CEnemyManager* mgr, int i, int k)
+{
+	return mgr->GetEnemyGroupUnitPos(i, k);
+}
+
 // apex: one registered enemy by registry index (foemem.as). Los is the raw
 // mask: 1 LOS, 2 radar, 4 hidden (its tile seen empty), 8 neutral/ignored,
 // 32 dying, 64 dead; -1 when the slot is gone.
@@ -3833,6 +3838,7 @@ void CInitScript::RegisterMgr()
 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyGroupUnitCount(int) const", asFUNCTION(CEnemyManager_GetEnemyGroupUnitCount), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyGroupUnitDef(int, int) const", asFUNCTION(CEnemyManager_GetEnemyGroupUnitDef), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEnemyManager", "bool GetEnemyGroupUnitSeen(int, int) const", asFUNCTION(CEnemyManager_GetEnemyGroupUnitSeen), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CEnemyManager", "AIFloat3 GetEnemyGroupUnitPos(int, int) const", asFUNCTION(CEnemyManager_GetEnemyGroupUnitPos), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitTotal() const", asFUNCTION(CEnemyManager_GetEnemyUnitTotal), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitIdAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitIdAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitLosAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitLosAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

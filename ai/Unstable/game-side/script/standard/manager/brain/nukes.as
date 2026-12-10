@@ -387,18 +387,42 @@ float KilledM(int d, float dist)
 	return Catalog::gCostM[d] * ((hp > dmg) ? dmg / hp : 1.f);
 }
 
-// Buildings by where they stand; a group's mobile members have no positions here, so each is priced at the centre,
-// and only one seen or on radar now: a remembered army has walked on (issue #5)
+// Buildings by where they stand; a group's mobile members only when seen or on radar now, each at its own distance
+// from the aim: a remembered army has walked on (issue #5)
 float GroupKilledM(int g, const AIFloat3 &in at, float memberDist = 0.f)
 {
 	float m = StructsKilledM(at);
 	const int n = aiEnemyMgr.GetEnemyGroupUnitCount(g);
 	for (int k = 0; k < n; ++k) {
 		const int d = aiEnemyMgr.GetEnemyGroupUnitDef(g, k);
-		if (Catalog::ValidId(d) && Catalog::gMobile[d] && aiEnemyMgr.GetEnemyGroupUnitSeen(g, k))
-			m += KilledM(d, memberDist);
+		if (!Catalog::ValidId(d) || !Catalog::gMobile[d] || !aiEnemyMgr.GetEnemyGroupUnitSeen(g, k))
+			continue;
+		const AIFloat3 q = aiEnemyMgr.GetEnemyGroupUnitPos(g, k);
+		m += KilledM(d, OnMap(q) ? q.distance2D(at) : memberDist);
 	}
 	return m;
+}
+
+// the group's centre over what is still there: its buildings and the members seen or on radar now, by metal
+AIFloat3 GroupSeenAim(int g, const AIFloat3 &in all)
+{
+	float w = 0.f, x = 0.f, z = 0.f;
+	const int n = aiEnemyMgr.GetEnemyGroupUnitCount(g);
+	for (int k = 0; k < n; ++k) {
+		const int d = aiEnemyMgr.GetEnemyGroupUnitDef(g, k);
+		if (!Catalog::ValidId(d) || (Catalog::gMobile[d] && !aiEnemyMgr.GetEnemyGroupUnitSeen(g, k)))
+			continue;
+		const AIFloat3 q = aiEnemyMgr.GetEnemyGroupUnitPos(g, k);
+		if (!OnMap(q))
+			continue;
+		const float m = Catalog::gCostM[d];
+		w += m;
+		x += q.x * m;
+		z += q.z * m;
+	}
+	if (w <= 0.f)
+		return all;
+	return AIFloat3(x / w, ai.GetElevationAt(AIFloat3(x / w, 0.f, z / w)), z / w);
 }
 
 // his 11-24: on allies, fire only when it kills far more of theirs (apex_nuke_ally_ratio times what it kills of our
@@ -712,12 +736,12 @@ void UpdateNukes()
 	const double _t = Perf::T0();
 	ScanEnemyStructs();
 	for (int i = 0; i < nGroups; ++i) {
-		const AIFloat3 p = aiEnemyMgr.GetEnemyGroupPos(i);
-		if (!OnMap(p))
+		const AIFloat3 pAll = aiEnemyMgr.GetEnemyGroupPos(i);
+		if (!OnMap(pAll))
 			continue;
-		if (VolleyServes(p))
+		if (VolleyServes(pAll))
 			continue;   // a volley already owns this ground
-		const float fwd = Military::ForwardFraction(p);
+		const float fwd = Military::ForwardFraction(pAll);
 		const bool defensive = (fwd < 0.35f);
 		if (defensive && (fwd < ai.GetTunable("apex_nuke_def_minfwd", TUNE_NUKE_DEF_MINFWD)))
 			continue;
@@ -726,6 +750,7 @@ void UpdateNukes()
 			continue;
 		// ...except the army that would end the game (his 08-21, the emergency below): losing ours beats losing the base.
 		const bool emergency = defensive && (rawCost >= ai.GetTunable("apex_nuke_emergency", TUNE_NUKE_EMERGENCY));
+		const AIFloat3 p = GroupSeenAim(i, pAll);
 		AIFloat3 aim = p;
 		float cost = GroupKilledM(i, p) - (emergency ? 0.f : OwnKilledM(p));
 		if (!emergency)
