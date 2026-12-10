@@ -3315,11 +3315,6 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			break;
 		}
 	}
-	if (!aaPanic && !superPush && !coverPush && !floorPush && !convertPush && (ranked.length() > 0)
-		&& (ProdBrainHand(unit, ranked) == 0)) {
-		floorPush = true;
-		why = "brain";
-	}
 	// THE T2 SWITCH'S OWN PURPOSE, TAKEN AND NOT SAMPLED. The switch names
 	// fusions as what it is for and then only removes army from the target;
 	// the freed metal went to the draw, which bought wind 48 times to the

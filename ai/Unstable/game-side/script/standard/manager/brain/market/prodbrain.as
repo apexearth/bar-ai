@@ -1,9 +1,11 @@
 namespace Market {
 // THE BASE'S PRODUCTION PICK (todo/central-build-brain.md, phase 2). One question for the base: of every
 // plant, tech lab and strategic building any builder type of ours can start, which do we want? Read off the
-// answers each builder type already holds (the memo), so it is a scan, not an election. A builder that can
-// start the pick is handed it; production wants of any other def leave every builder's list, so a T1
-// constructor no longer buys a lab copy the gantry it cannot build outranks.
+// answers each builder type already holds (the memo), so it is a scan, not an election. Production wants of
+// any other def leave every builder's list, so a T1 constructor no longer buys a lab copy the gantry it
+// cannot build outranks; the pick itself competes in each election at its own price. (Handing the pick to
+// a builder ahead of its election was tried at b4d32be9: plants at v=0.001 jumped every extractor, 4-23
+// against v0.5.26 on the Mac. Choosing production against the rest is the base-wide decision, phase 3.)
 
 const array<int> PB_SLOTS = {1, 7, 12};   // ProposeTech, ProposePlant, ProposeSuper
 const int PB_STALE = 60 * SECOND;          // an answer a minute old is still what the base knows
@@ -13,11 +15,7 @@ int gPbUd = -1;
 float gPbValue = 0.f;
 float gPbSecond = 0.f;
 int gPbSecondDef = -1;
-int gPbHandAt = -100000;
-int gPbHandDef = -1;
-int gPbHands = 0;
 int gPbDrops = 0;
-int gPbPrevHandAt = -1;
 int gNextPbLog = 0;
 
 bool PbKind(int k)
@@ -55,8 +53,6 @@ void ProdBrainTick()
 				if ((at <= -30000) || (ai.frame - at > PB_STALE))
 					continue;
 				const int cd = int(c.def.id);
-				if ((cd == gPbHandDef) && (at <= gPbHandAt))
-					continue;   // the answer the last hand-out consumed
 				if (c.value > gPbValue) {
 					if (cd != gPbDef) {
 						gPbSecond = gPbValue;
@@ -86,40 +82,6 @@ bool ProdBrainDrops(Want@ c)
 	return true;
 }
 
-// The asker holds the pick: it starts it. Returns the index moved to the front, -1 if none.
-int ProdBrainHand(CCircuitUnit@ unit, array<Want@>@ ranked)
-{
-	ProdBrainTick();
-	if (gPbDef < 0)
-		return -1;
-	for (uint i = 0; i < ranked.length(); ++i) {
-		Want@ c = ranked[i];
-		if ((c is null) || (c.def is null) || !PbKind(c.kind) || (int(c.def.id) != gPbDef))
-			continue;
-		if (i > 0) {
-			ranked.removeAt(i);
-			ranked.insertAt(0, c);
-		}
-		const float since = (gPbPrevHandAt >= 0) ? float(ai.frame - gPbPrevHandAt) / SECOND : -1.f;
-		AiLog("apex: prodbrain t=" + ai.teamId + " hand " + c.def.GetName()
-			+ " v=" + formatFloat(c.value, "", 0, 3)
-			+ " to " + unit.circuitDef.GetName() + " #" + unit.id
-			+ " from=" + ((gPbUd > 0) ? Catalog::Def(gPbUd).GetName() : "?")
-			+ " next=" + ((gPbSecondDef >= 0) ? Catalog::Def(gPbSecondDef).GetName() : "-")
-			+ ":" + formatFloat(gPbSecond, "", 0, 3)
-			+ " sincePrev=" + formatFloat(since, "", 0, 1)
-			+ " spare=" + formatFloat(SpareMetalRate(), "", 0, 1)
-			+ " drops=" + gPbDrops);
-		gPbPrevHandAt = ai.frame;
-		gPbHandAt = ai.frame;
-		gPbHandDef = gPbDef;
-		++gPbHands;
-		gPbAt = -1;
-		return 0;
-	}
-	return -1;
-}
-
 void ProdBrainStat()
 {
 	if (ai.frame < gNextPbLog)
@@ -132,7 +94,7 @@ void ProdBrainStat()
 		+ " by=" + ((gPbUd > 0) ? Catalog::Def(gPbUd).GetName() : "-")
 		+ " next=" + ((gPbSecondDef >= 0) ? Catalog::Def(gPbSecondDef).GetName() : "-")
 		+ ":" + formatFloat(gPbSecond, "", 0, 3)
-		+ " hands=" + gPbHands + " drops=" + gPbDrops);
+		+ " drops=" + gPbDrops);
 }
 
 }  // namespace Market
