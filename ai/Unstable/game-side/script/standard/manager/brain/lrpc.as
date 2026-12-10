@@ -16,6 +16,23 @@ int gLrSerial = 0;         // bumped on every switch
 array<int> gLrOrdered;     // gun ids ordered onto the current focus
 array<int> gLrTarget;      // ...and the enemy id each was given (parallel)
 int gLrNextAt = 0;
+int gLrShotAt = -1;
+array<int> gLrDmgId;       // targets shot at, and the damage sent at each (cleared when seen again)
+array<float> gLrDmg;
+
+// out of sight and already sent a kill's worth: presumed gone until seen again
+bool LrPresumedDead(int id, int d, int los)
+{
+	const int k = gLrDmgId.find(id);
+	if (k < 0)
+		return false;
+	if ((los & (1 | 2)) != 0) {
+		gLrDmgId.removeAt(uint(k));
+		gLrDmg.removeAt(uint(k));
+		return false;
+	}
+	return gLrDmg[uint(k)] >= Catalog::gHealth[d];
+}
 
 // An army on our half is a target, at its metal like a building (his 11-15: "if our artillery can severely damage an
 // attacking army they should ... if the enemy is encroaching, sick the lrpc on them"). Seen or on radar now only.
@@ -54,7 +71,7 @@ void UpdateLrpc()
 	gLrNextAt = ai.frame + 10 * SECOND;
 	// our guns
 	array<CCircuitUnit@> guns;
-	array<float> reach;
+	array<float> reach, gdps;
 	float splash = 0.f;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
 		if (!Catalog::ValidId(d) || Catalog::gMobile[d] || (Market::SuperClassOf(d) != Market::SC_LRPC))
@@ -67,12 +84,29 @@ void UpdateLrpc()
 				continue;
 			guns.insertLast(us[k]);
 			reach.insertLast(Catalog::gMaxRange[d]);
+			gdps.insertLast(Catalog::gDps[d]);
 			if (Catalog::gAoe[d] * 1.25f > splash)
 				splash = Catalog::gAoe[d] * 1.25f;
 		}
 	}
 	if (guns.length() == 0)
 		return;
+	// the damage the held guns sent since the last look, at their targets
+	const float dt = (gLrShotAt < 0) ? 0.f : float(ai.frame - gLrShotAt) / float(SECOND);
+	gLrShotAt = ai.frame;
+	for (uint g = 0; (g < guns.length()) && (dt > 0.f); ++g) {
+		const int have = gLrOrdered.find(int(guns[g].id));
+		if (have < 0)
+			continue;
+		const int t = gLrTarget[uint(have)];
+		const int k = gLrDmgId.find(t);
+		if (k < 0) {
+			gLrDmgId.insertLast(t);
+			gLrDmg.insertLast(gdps[g] * dt);
+		} else {
+			gLrDmg[uint(k)] += gdps[g] * dt;
+		}
+	}
 	// their buildings, per cell
 	const int cols = int(AiTerrainWidth() / LR_CELL) + 1;
 	const int rows = int(AiTerrainHeight() / LR_CELL) + 1;
@@ -87,7 +121,7 @@ void UpdateLrpc()
 		if ((los < 0) || ((los & (8 | 32 | 64)) != 0))
 			continue;
 		const AIFloat3 p = aiEnemyMgr.GetEnemyUnitPosAt(i);
-		if (!OnMap(p) || !LrWorth(d, los, p))
+		if (!OnMap(p) || !LrWorth(d, los, p) || LrPresumedDead(aiEnemyMgr.GetEnemyUnitIdAt(i), d, los))
 			continue;
 		const int c = int(p.x / LR_CELL) + cols * int(p.z / LR_CELL);
 		if ((c < 0) || (c >= cols * rows))
@@ -183,7 +217,7 @@ void UpdateLrpc()
 		if ((los < 0) || ((los & (8 | 32 | 64)) != 0))
 			continue;
 		const AIFloat3 q = aiEnemyMgr.GetEnemyUnitPosAt(i);
-		if ((q.distance2D(gLrFocus) > LR_CELL) || !LrWorth(d, los, q))
+		if ((q.distance2D(gLrFocus) > LR_CELL) || !LrWorth(d, los, q) || LrPresumedDead(aiEnemyMgr.GetEnemyUnitIdAt(i), d, los))
 			continue;
 		// never into our own metal: the C++ aim's guard, which the director bypasses (review 11-16: an army in melee
 		// with our line)
