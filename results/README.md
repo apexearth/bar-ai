@@ -127,6 +127,12 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 | 2026-11-14 | [Hands short and spot hands both counted, not multiplied (apex_con_spot_count 1 vs 0, second form)](constructors/2026-11-14-hands-short-and-spot-hands-both-counted-not-multiplied-apex-.md) | 16 | 2-3 | 7-4 | x1.17 | Con-floor orders fell 30% (935 vs 1,335 over the 8 pairs, lower in 6). Army share 48% vs 42% (Legion), 40% vs 33% (normal); built ratio 0.90 vs 1.16 (Legion; one rc game lost early), 1.13 vs 1.10 (normal). Standing cons did not fall (they follow the economy). Found: the floor runs twice -- ground labs count only walkers, the air plant only flyers -- so each side fills the whole need, and the walker floor never subtracted spare hands. Spare hands now by kind; the double floor is his call. |
 | 2026-11-14 | [Constructor floors held under the fleet cap (apex_con_floor_cap 1 vs 0)](constructors/2026-11-14-constructor-floors-held-under-the-fleet-cap-apex-con-floor-c.md) | 8 | 0-0 | 1-7 | x0.89 | Not kept as is. Cap on: built ratio median 0.84 vs 1.06 off, kill margin -15.8k vs +7.2k, our cons median 87 vs 136 -- still 2x over the cap of 40, so the floors are not the only path, and on Red Comet both cap-on games fell well behind. 4 pairs is noise-level, but nothing here says the cap helps. |
 
+## counters
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-10 | [Dome priced against their seen cannons, protect streams on the payback horizon (0230a059) vs v0.5.26 (Mac, 32 games)](counters/2026-12-10-dome-priced-against-cannons-vs-v0-5-26-mac-32-games.md) | 32 | 11-15 | 0-0 | - | Undecided, leaning worse. 11-15-6 against v0.5.26, where the same 32 games gave brain-f (ddeb0a1d, the parent) 12-9-11 and brain-e 13-12-7; game by game the batches swing as much between e and f, where nothing that plays changed, so 15 losses is a hint, not a finding. Fast losses: altored Cortex s2 A0 (11.5 min), comet Armada s1 B0 (16.8), isthmus Armada s1 A0 (12.8), our static AA 0, 2 and 3 in them. The pricing fires: shield-cannon in 18 games, our domes 28 builds against their 18 (most on Isthmus), DEF PANIC once. Builds over the 32 games, ours against theirs: static AA 492/523, radar 565/593, jammers 134/122. A paired rerun of the parent and this build is queued (brain-f2, brain-g2), with the parent's build counts to compare. |
+
 ## duplicate-sites
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
