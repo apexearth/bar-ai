@@ -1162,8 +1162,10 @@ int NukeSalvoMax()
 	// SILOS NOBODY HAS SEEN (GitHub #6): the biggest volley that reached us was fired by silos, seen or not.
 	// What the seen ones cannot account for is laid to unseen ones, held to the same assumption as a seen
 	// silo: full when they fire, restocking since their last missile.
-	if (shots > gNpVolleyMax)
-		gNpVolleyMax = shots;
+	// a volley is the missiles within one restock; before ours is measured the weapon's own time is the window
+	const int vol = (gNpRefillS > 0.f) ? shots : NukeShotsWithin(AntiRestockS());
+	if (vol > gNpVolleyMax)
+		gNpVolleyMax = vol;
 	gNpHidden = 0;
 	if ((gNpVolleyMax > s) && (hidLim > 0)) {
 		gNpHidden = int(ceil(float(gNpVolleyMax - s) / float(hidLim)));
@@ -1230,6 +1232,17 @@ int AntiStockNear(const AIFloat3& in p, float r)
 			s += (gNpAntiStock[i] < per) ? gNpAntiStock[i] : per;
 	}
 	return s;
+}
+
+int NukeShotsWithin(float sec)
+{
+	const int from = ai.frame - int(sec * float(SECOND));
+	int n = 0;
+	for (uint i = 0; i < gNpShotAt.length(); ++i) {
+		if (gNpShotAt[i] >= from)
+			++n;
+	}
+	return n;
 }
 
 int NukeShotsRecent()
