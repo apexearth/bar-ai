@@ -53,6 +53,7 @@ class Seat:
         self.foes: list["Seat"] = []                    # the other side's seats in this game
         self.cost: dict[str, float] = {}                # unit name -> metal, from this game's death lines
         self.start: tuple[float, float] | None = None   # the commander's first army snapshot
+        self.built: list[tuple[int, str, str]] = []      # (frame, unit, plant) from [BARAI_PROD]
 
 
 KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
@@ -91,6 +92,11 @@ def load(match: Path) -> list[Seat]:
                             seats[int(a.group(2))].army_def[int(p[0])] = p[1]
                         elif len(p) >= 6 and seats[int(a.group(2))].start is None:
                             seats[int(a.group(2))].start = (float(p[2]), float(p[3]))
+                continue
+            if raw.startswith("[") and "[BARAI_PROD]" in raw:
+                b = PROD_LINE.search(raw)
+                if b and int(b.group(1)) in seats:
+                    seats[int(b.group(1))].built.append((int(b.group(2)), b.group(3), b.group(4)))
                 continue
             if raw.startswith("[") and "[BARAI_POS]" in raw:
                 a = POS_LINE.search(raw)
@@ -1274,8 +1280,9 @@ def supers_before_upgrades(s: Seat):
 
 GANT_DECIDE = re.compile(r"decide t=\d+ \S+ #\d+ -> super/super:(armshltx|corgant|leggant)\b")
 ADV_COPY_DECIDE = re.compile(r"decide t=\d+ \S+ #\d+ -> produce/plant:(arm|cor|leg)a(lab|vp)\b")
-T1_LAB_ORDER = re.compile(r"decide t=\d+ (armlab|armvp|corlab|corvp|leglab|legvp) #\d+ -> produce:(\w+)")
-BUILDER_UNIT = re.compile(r"^(arm|cor|leg)(ck|cv|ca|ch|cs|necro|rectr)$")
+PROD_LINE = re.compile(r"\[BARAI_PROD\] team=(\d+) .*?frame=(\d+) .*?unit=(\w+) .*?fac=(\w+)")
+T1_LAB = {"armlab", "armvp", "corlab", "corvp", "leglab", "legvp"}
+BUILDER_UNIT = re.compile(r"^(arm|cor|leg)(ck|cv|ca|ch|cs|necro|rectr|rezbot|beaver|muskrat|otter|mlv)$")
 
 
 def _end_frame(s: Seat):
@@ -1310,17 +1317,15 @@ def ground_cleared_abandoned(s: Seat):
 
 
 def t1_lab_army_share_neg(s: Seat):
-    """His 12-09: spam does not keep coming; after minute 9 the T1 labs made constructors and rez bots. Share of T1
-    lab orders from minute 10 that are not builders, negated so lower is better. None with under 10 such orders."""
+    """His 12-09: spam does not keep coming; after minute 9 the T1 labs made constructors and rez bots. Share of
+    the T1 land labs' output from minute 10 that is not a builder ([BARAI_PROD]; the spam line's orders print no
+    decide line), negated so lower is better. None with under 10 such units."""
     n = army = 0
-    for f, b in s.lines["decide t="]:
-        if f < 10 * 1800:
-            continue
-        m = T1_LAB_ORDER.search(b)
-        if not m:
+    for f, u, fac in s.built:
+        if f < 10 * 1800 or fac not in T1_LAB:
             continue
         n += 1
-        if not BUILDER_UNIT.match(m.group(2)):
+        if not BUILDER_UNIT.match(u):
             army += 1
     return -(army / n) if n >= 10 else None
 

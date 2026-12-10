@@ -1874,9 +1874,31 @@ CCircuitDef@ ConOrderFor(CCircuitUnit@ fac, int line, int slot)
 	if (sp is null)
 		return ConOrderForInner(fac, line, slot);
 	CCircuitDef@ own = ConOrderForInner(fac, line, slot);
-	if ((own !is null) && (Catalog::gRezzer[int(own.id)] || Catalog::gBuilder[int(own.id)]))
+	if ((own !is null) && (Catalog::gRezzer[int(own.id)] || Catalog::gBuilder[int(own.id)])
+		&& !OtherPlantMakes(fac, int(own.id)))
 		return own;
 	return sp;
+}
+
+// Another standing plant of ours makes what `own` is (a rez bot, or a constructor of its tier or lower): the spam lab
+// is not the only source (12-09 Altored: the vehicle plant made 41 constructors from minute 15 while the spam lab
+// stopped for 25 rez bots and 20 constructors; spam stalled minutes 16-21).
+bool OtherPlantMakes(CCircuitUnit@ fac, int own)
+{
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null) || (f.id == fac.id))
+			continue;
+		const array<int>@ bo = Catalog::gBuildsList[int(f.circuitDef.id)];
+		for (uint i = 0; i < bo.length(); ++i) {
+			const int d = bo[i];
+			if (!Catalog::ValidId(d) || !Catalog::gAvailable[d] || !Catalog::gMobile[d])
+				continue;
+			if ((Catalog::gRezzer[own] ? Catalog::gRezzer[d] : (Catalog::gBuilder[d] && !Catalog::gRezzer[d])) && (DefTier(d) <= DefTier(own)))
+				return true;
+		}
+	}
+	return false;
 }
 
 CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
