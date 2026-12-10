@@ -101,6 +101,14 @@ replaces deleted in the same commit.
 5. **Measure T3.** Equal-metal fights in headless games: Juggernaut, Behemoth and Titan against T2 armies, and
    against a turret line. The exchange rates replace the power-per-metal guess in the gantry's price, including
    walking through defences and splash.
+   - Measured 12-10 (results/economy/2026-12-10-t3-equal-metal-fights-mac.md). The power per metal the price reads
+     (the square-law quality, sqrt(dps x hp) per metal) puts the Juggernaut and the Korgoth equal at 0.118 and 0.117.
+     The fights do not: the Juggernaut killed 20 Marauders untouched, while the Korgoth died trading even with 30.
+     The Titan lost to Cans and Goliaths at equal metal. What the formula leaves out is per matchup and in the stats:
+     shots wasted on targets smaller than one shot (overkill), targets hit per shot (splash against the answer's
+     spacing), and range against the answer's range and speed.
+   - Next: an effective-dps term per (unit, answer the enemy fields), fitted to the seven fights, then the gantry's
+     lift is the best unit's quality against what they field, not one number.
 
 ## Progress (12-09 night, branch `brain`)
 
