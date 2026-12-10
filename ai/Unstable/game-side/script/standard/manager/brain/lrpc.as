@@ -17,8 +17,10 @@ array<int> gLrOrdered;     // gun ids ordered onto the current focus
 array<int> gLrTarget;      // ...and the enemy id each was given (parallel)
 int gLrNextAt = 0;
 int gLrShotAt = -1;
-array<int> gLrDmgId;       // targets shot at, and the damage sent at each (cleared when seen again)
+array<int> gLrDmgId;       // targets shot at, and the damage sent at each (zeroed when seen again)
 array<float> gLrDmg;
+array<int> gLrDmgDef;      // the def the id had when first listed (ids are reused)
+int gLrWrittenOff = 0;     // ledger targets presumed dead at the last look
 
 // out of sight and already sent a kill's worth: presumed gone until seen again
 bool LrPresumedDead(int id, int d, int los)
@@ -27,8 +29,7 @@ bool LrPresumedDead(int id, int d, int los)
 	if (k < 0)
 		return false;
 	if ((los & (1 | 2)) != 0) {
-		gLrDmgId.removeAt(uint(k));
-		gLrDmg.removeAt(uint(k));
+		gLrDmg[uint(k)] = 0.f;
 		return false;
 	}
 	return gLrDmg[uint(k)] >= Catalog::gHealth[d];
@@ -103,6 +104,7 @@ void UpdateLrpc()
 		if (k < 0) {
 			gLrDmgId.insertLast(t);
 			gLrDmg.insertLast(gdps[g] * dt);
+			gLrDmgDef.insertLast(-1);
 		} else {
 			gLrDmg[uint(k)] += gdps[g] * dt;
 		}
@@ -112,17 +114,36 @@ void UpdateLrpc()
 	const int rows = int(AiTerrainHeight() / LR_CELL) + 1;
 	array<float> cm(cols * rows, 0.f), cam(cols * rows, 0.f), cx(cols * rows, 0.f), cz(cols * rows, 0.f), cr(cols * rows, 0.f);
 	array<int> used;
+	// a ledger entry lives while its id is still listed as the same def: the dead drop out, a reused id starts over
+	array<bool> listed(gLrDmgId.length(), false);
+	gLrWrittenOff = 0;
 	const int total = aiEnemyMgr.GetEnemyUnitTotal();
 	for (int i = 0; i < total; ++i) {
 		const int d = aiEnemyMgr.GetEnemyUnitDefAt(i);
 		if ((d <= 0) || (d > Catalog::gDefCount))
 			continue;
+		if (gLrDmgId.length() > 0) {
+			const int k = gLrDmgId.find(aiEnemyMgr.GetEnemyUnitIdAt(i));
+			if ((k >= 0) && (uint(k) < listed.length())) {
+				listed[uint(k)] = true;
+				if (gLrDmgDef[uint(k)] < 0)
+					gLrDmgDef[uint(k)] = d;
+				else if (gLrDmgDef[uint(k)] != d) {
+					gLrDmgDef[uint(k)] = d;
+					gLrDmg[uint(k)] = 0.f;
+				}
+			}
+		}
 		const int los = aiEnemyMgr.GetEnemyUnitLosAt(i);
 		if ((los < 0) || ((los & (8 | 32 | 64)) != 0))
 			continue;
 		const AIFloat3 p = aiEnemyMgr.GetEnemyUnitPosAt(i);
-		if (!OnMap(p) || !LrWorth(d, los, p) || LrPresumedDead(aiEnemyMgr.GetEnemyUnitIdAt(i), d, los))
+		if (!OnMap(p) || !LrWorth(d, los, p))
 			continue;
+		if (LrPresumedDead(aiEnemyMgr.GetEnemyUnitIdAt(i), d, los)) {
+			++gLrWrittenOff;
+			continue;
+		}
 		const int c = int(p.x / LR_CELL) + cols * int(p.z / LR_CELL);
 		if ((c < 0) || (c >= cols * rows))
 			continue;
@@ -138,6 +159,13 @@ void UpdateLrpc()
 		}
 		cx[c] += p.x * m;
 		cz[c] += p.z * m;
+	}
+	for (int k = int(listed.length()) - 1; k >= 0; --k) {
+		if (!listed[uint(k)]) {
+			gLrDmgId.removeAt(uint(k));
+			gLrDmg.removeAt(uint(k));
+			gLrDmgDef.removeAt(uint(k));
+		}
 	}
 	// the best cell, and the current focus's standing
 	float bestS = 0.f, bestV = 0.f, bestA = 0.f, curS = 0.f, curV = 0.f;
@@ -191,11 +219,11 @@ void UpdateLrpc()
 		++gLrSerial;
 		AiLog(Factory::T() + "apex: lrpc-focus t=" + ai.teamId + " guns=" + bestN + "/" + guns.length()
 			+ " at=" + int(bestAt.x) + "," + int(bestAt.z) + " value=" + int(bestV) + " army=" + int(bestA) + " why=" + why
-			+ " was=" + int(curV) + "/" + int(gLrFocusV0));
+			+ " was=" + int(curV) + "/" + int(gLrFocusV0) + " writtenOff=" + gLrWrittenOff + " ledger=" + gLrDmgId.length());
 	} else if (gLrHave && (bestS <= 0.f)) {
 		gLrHave = false;   // nothing of theirs left in reach: the guns pick their own targets again
 		LrLetGo(guns, true);
-		AiLog(Factory::T() + "apex: lrpc-focus t=" + ai.teamId + " released");
+		AiLog(Factory::T() + "apex: lrpc-focus t=" + ai.teamId + " released writtenOff=" + gLrWrittenOff + " ledger=" + gLrDmgId.length());
 		return;
 	}
 	if (!gLrHave)
