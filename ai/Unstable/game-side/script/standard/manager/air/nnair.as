@@ -620,6 +620,33 @@ float NaPathAA(const AIFloat3& in from, const AIFloat3& in to)
 	return sum;
 }
 
+// A GUNSHIP WING FIGHTS THE AA ON ITS ROUTE (12-10, his 8v8: 18 Tyrannus and 12 gunships held at home all game,
+// every one of 49 cells priced lossN=30 killF=0 -- the path AA, 117k-3.5M dps-elmos, was charged as damage taken
+// without reply). Each AA whose reach touches the route joins the cell's AA in the square-law race NaEval runs.
+NaCand@ NaGunRoute(const AIFloat3& in from, const NaCand@ c)
+{
+	NaCand@ o = NaCand();
+	o = c;
+	const float dx = c.at.x - from.x, dz = c.at.z - from.z;
+	const float len2 = dx * dx + dz * dz;
+	if (len2 < 1.f)
+		return o;
+	for (uint e = 0; e < gNaAAP.length(); ++e) {
+		if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e])
+			continue;   // over the cell: already the cell's
+		float u = ((gNaAAP[e].x - from.x) * dx + (gNaAAP[e].z - from.z) * dz) / len2;
+		u = (u < 0.f) ? 0.f : ((u > 1.f) ? 1.f : u);
+		const float cx = from.x + dx * u - gNaAAP[e].x, cz = from.z + dz * u - gNaAAP[e].z;
+		if (cx * cx + cz * cz > gNaAAR[e] * gNaAAR[e])
+			continue;
+		o.aaT += gNaAAV[e];
+		o.aaH += Catalog::gHealth[gNaAAD[e]];
+		if (gNaAAR[e] > o.aaR)
+			o.aaR = gNaAAR[e];
+	}
+	return o;
+}
+
 // Their fighters that reach the cell before we finish there.
 // THEIR AA IS A TARGET (his 11-07: "if the enemy has lots of AA we can specifically target the AA. once we kill it
 // we are more free to dominate"; "strikes against anti-air can unlock much more valuable strikes later on"; "attack
@@ -1098,19 +1125,20 @@ int NaDecide(int kind, const string why)
 	gNaAskI.resize(0);
 	for (uint i = 0; i < cs.length(); ++i) {
 		const float flyS = ctr.distance2D(cs[i].at) / spd;
-		const float pAA = NaPathAA(ctr, cs[i].at);
+		NaCand@ ci = (kind == 1) ? NaGunRoute(ctr, cs[i]) : cs[i];
+		const float pAA = (kind == 1) ? 0.f : NaPathAA(ctr, cs[i].at);
 		const float fAA = NaEscorted(kind, NaFighterAA(cs[i].at, flyS), escD);
 		NaPrice@ p = NaPrice();
 		const float pain = (kind == 1) ? NaPainFade(cs[i].at, r) : 1.f;
 		if (pain < 1.f) {
-			NaCand pc = cs[i];
+			NaCand pc = ci;
 			pc.v *= pain;
 			NaEval(pc, pAA, fAA, n, h, dps1, cost1, spd, flyS, kind == 0, obs, p);
 		} else {
-			NaEval(cs[i], pAA, fAA, n, h, dps1, cost1, spd, flyS, kind == 0, obs, p);
+			NaEval(ci, pAA, fAA, n, h, dps1, cost1, spd, flyS, kind == 0, obs, p);
 		}
 		NaLogCand(kind, i, n, cost1, p);
-		if ((p.killF > 0.f) || (cs[i].aaT + pAA + fAA <= 0.f))
+		if ((p.killF > 0.f) || (ci.aaT + pAA + fAA <= 0.f))
 			ecoReach = true;
 		if (!have || (p.netM > best.netM)) {
 			@best = p;
@@ -1124,7 +1152,7 @@ int NaDecide(int kind, const string why)
 		for (uint i = 0; i < arm.length(); ++i) {
 			const float flyS = ctr.distance2D(arm[i].at) / spd;
 			NaPrice@ p = NaPrice();
-			NaEval(arm[i], NaPathAA(ctr, arm[i].at), NaEscorted(kind, NaFighterAA(arm[i].at, flyS), escD),
+			NaEval((kind == 1) ? NaGunRoute(ctr, arm[i]) : arm[i], (kind == 1) ? 0.f : NaPathAA(ctr, arm[i].at), NaEscorted(kind, NaFighterAA(arm[i].at, flyS), escD),
 				n, h, dps1, cost1, spd, flyS, kind == 0, obs, p);
 			NaLogCand(kind, cs.length() + i, n, cost1, p);
 			if (p.netM > best.netM) {
