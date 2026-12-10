@@ -197,6 +197,59 @@ int NaEscortNeedN()
 }
 int gNaEscLogAt = 0, gNaEscSetLogAt = 0;
 
+// GO NOW OR GO WITH THE ESCORT (issue #7): the strike now at the escort we have, against the same strike once the
+// fighters it lacks are built, each as net metal per second over its cycle (escort build, flight out and back,
+// rebuilding what it loses). The wait wins only on that rate.
+int gNaEscWaitN = 0, gNaEscWaitLogAt = 0;
+float NaEscortEtaS(float missDps)
+{
+	const bool t2 = (gFighter !is null) && (Have(gPlant2) > 0);
+	CCircuitDef@ fd = t2 ? gFighter : gFighter1;
+	CCircuitDef@ pd = t2 ? gPlant2 : gPlant1;
+	if ((fd is null) || (pd is null) || (Have(pd) <= 0))
+		return -1.f;
+	const float per = NaAirDps(int(fd.id));
+	const float bp = Catalog::gBuildPower[int(pd.id)] * float(Have(pd));
+	const float inc = Eco::MInc();
+	if ((per <= 0.f) || (bp <= 0.f) || (inc <= 0.f))
+		return -1.f;
+	const float n = ceil(missDps / per);
+	const float tB = n * Catalog::gBuildTime[int(fd.id)] / bp;
+	const float tM = n * Catalog::gCostM[int(fd.id)] / inc;
+	return (tB > tM) ? tB : tM;
+}
+
+bool NaEscortWaitPays(const NaCand@ c, NaPrice@ now, float escD, int n, float h, float dps1, float cost1, float spd,
+	float obs)
+{
+	if (!NaEscortOn() || (gNaFtrNeed <= escD) || (now is null))
+		return false;
+	const float tE = NaEscortEtaS(gNaFtrNeed - escD);
+	if (tE <= 0.f)
+		return false;
+	NaPrice@ full = NaPrice();
+	NaEval(c, now.aaPath, NaEscorted(0, NaFighterAA(c.at, now.flyS), gNaFtrNeed), n, h, dps1, cost1, spd, now.flyS,
+		true, obs, full);
+	if (full.netM <= 0.f)
+		return false;
+	const float inc = Eco::MInc();
+	const float cycNow = 2.f * now.flyS + ((inc > 0.f) ? now.lossM / inc : 0.f);
+	const float cycFull = tE + 2.f * now.flyS + ((inc > 0.f) ? full.lossM / inc : 0.f);
+	const float rNow = now.netM / ((cycNow > 1.f) ? cycNow : 1.f);
+	const float rFull = full.netM / ((cycFull > 1.f) ? cycFull : 1.f);
+	const bool wait = rFull > rNow;
+	if (wait)
+		++gNaEscWaitN;
+	if (ai.frame >= gNaEscWaitLogAt) {
+		gNaEscWaitLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: escort-wait t=" + ai.teamId + " wait=" + (wait ? 1 : 0) + " netNow=" + int(now.netM)
+			+ " netFull=" + int(full.netM) + " etaS=" + int(tE) + " cycNow=" + int(cycNow) + " cycFull=" + int(cycFull)
+			+ " lossNow=" + int(now.lossM) + " lossFull=" + int(full.lossM) + " escD=" + int(escD)
+			+ " need=" + int(gNaFtrNeed) + " waits=" + gNaEscWaitN);
+	}
+	return wait;
+}
+
 // What a dead economy building costs them: its metal, and its output until one
 // of their constructors walks out from their base and builds it again.
 float NaPrizeOf(int d, const AIFloat3& in at, const AIFloat3& in foe, float spotInc)
@@ -1098,9 +1151,11 @@ int NaDecide(int kind, const string why)
 				+ " wingBuys=" + (WingBuys() ? 1 : 0) + " lead=" + (IsAirLead() ? 1 : 0) + " held=" + int(StandingHeldMass()));
 		}
 	}
+	const bool escWait = have && (kind == 0) && (bestI < cs.length())
+		&& NaEscortWaitPays(cs[bestI], best, escD, n, h, dps1, cost1, spd, obs);
 	int rule;
 	if (have)
-		rule = (best.netM > gNaAskWait) ? NA_GO : NA_WAIT;
+		rule = ((best.netM > gNaAskWait) && !escWait) ? NA_GO : NA_WAIT;
 	else
 		rule = legacy ? NA_GO : NA_WAIT;   // nothing of theirs known: the wing's own clock
 	array<float> st;
