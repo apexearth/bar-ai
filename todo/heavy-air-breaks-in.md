@@ -10,6 +10,7 @@ for:
 
 | Part | State |
 |---|---|
+| What flies the Tyrannus | **The bomber path, by name.** `election.as` fills the heavy-bomber slot by unit name with each faction's heavy gunship: Dragon, Tyrannus, Hornet. So they are held and launched by the bomber rules (one pass over the target, the legacy pool-at-its-worth WAIT). In his game, seat 13's decision lines read WAIT on that rule, and `air hold-home legfort` repeats through minute 38. The gunship pricing (bacc66b1) never sees them. The Mac `fortress_wing` runs could not show this: `scenario.py` plays both sides as Armada, so the Tyrannus were not that seat's bomber and went to the ground attack instead. |
 | Gunships price the AA on their route as a fight, not as damage taken without reply | bacc66b1 (brain branch), Mac scenario `fortress_wing` |
 | A team ground operation going GO asks the gunships to decide at once | built (`nnair.as`, `TeamGoOp`) |
 | A cell's price counting our ground army arriving there at the same time | missing. The gunships price each cell as if they attack alone, so a joint push still reads as the whole wing lost. The friendly army at the cell should share the AA and defence fire in the race, and kill AA as it goes. |
@@ -18,8 +19,12 @@ for:
 
 ## Order of work
 
-1. Measure the route fix (`fortress_wing`: 3 runs against v0.5.26).
-2. The anti-nuke unlock: priced off `nukes.as`'s best volley with and without that anti.
+1. Heavy gunships are gunships. The by-name slot goes, and the air types are read from stats: a bomber drops bombs,
+   a gunship hovers and shoots. That puts the Tyrannus under the gunship pricing. Production must not drop with it:
+   the bomber demand that buys them today becomes demand priced for what they are. Then rerun `fortress_wing` with
+   the scenario on Legion (`scenario.py` should take the sides from the spec).
+2. The anti-nuke unlock: priced off `nukes.as`'s best volley with and without that anti. The instrument is 4f6dadf5
+   (counters-and-unlocks phase 0).
 3. Ground arrival in the gunship race: our army's power at the cell in the same window.
 4. Fighter cover for gunships, by the bombers' escort price.
 
