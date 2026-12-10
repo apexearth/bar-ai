@@ -151,6 +151,9 @@ on big team maps (his 8v8 shape). The code it replaces is deleted in the same co
    times the missiles they can field over its life, less what our standing antis already stop. It replaces the
    affordability gate. Scenario: their stocked silo against our base, with and without the anti affordable.
 7. **Reverse, shields against their cannons and artillery.** The LrLand arithmetic run over our cells.
+   - Status 12-10: built for cannons (0230a059, ShieldStopsCannons); mobile artillery still on the old census
+     term. In the scenario the panic now always picks the dome; bought before shells land, the dome still loses the
+     draw (net multiplier 0.15-0.2). Full games: brain-g on the Mac.
 8. **Reverse, T3 answers.** Our answers to their T3 priced on the measured exchange (central build brain step 5).
 
 ## Rules of the work
