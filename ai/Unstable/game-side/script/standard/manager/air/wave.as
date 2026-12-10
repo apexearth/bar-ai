@@ -234,6 +234,18 @@ float BomberMass()
 		+ float(Have(gBomberH)) * BomberUnits(gBomberH) + float(Have(gBomberN)) * BomberUnits(gBomberN);
 }
 int HeldBombers()  { const float n = BomberMass() - gWaveMass;  return (n < 0.f) ? 0 : int(n); }
+// health per unit of BomberMass over the wing we own, so a mass of T1s soaks as T1s
+float BomberHpPerUnit()
+{
+	float hp = 0.f;
+	for (int k = 0; k < 4; ++k) {
+		CCircuitDef@ d = (k == 0) ? gBomber : (k == 1) ? gBomber1 : (k == 2) ? gBomberH : gBomberN;
+		if ((d !is null) && (BomberUnits(d) > 0.f))
+			hp += float(Have(d)) * Catalog::gHealth[int(d.id)];
+	}
+	const float m = BomberMass();
+	return (m > 0.f) ? hp / m : 0.f;
+}
 
 // The same, of what we command: production prices the counts above (the model's planes are still ours to own, or
 // the wing would rebuy what the model took); a launch tests these (they are what would fly).

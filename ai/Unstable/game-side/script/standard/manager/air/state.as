@@ -629,8 +629,8 @@ float OneWayBlend(int d, float prior, int who)
 	return g;
 }
 
-// The model half of MarginalGain, for a prize the caller names. n is the held wing in T2-bomber units (BomberMass),
-// so it soaks as that many T2 bombers and the candidate adds its own (issue #10: n Dragons read for n T2s priced the
+// The model half of MarginalGain, for a prize the caller names. n is the held wing in BomberMass units, soaked at
+// the owned wing's own health per unit, and the candidate adds its own (issue #10: n Dragons read for n T2s priced the
 // Dragon at almost nothing); sameType: n counts planes of d itself.
 float PrizeGain(int d, int n, float prize, bool sameType = false)
 {
@@ -642,8 +642,10 @@ float PrizeGain(int d, int n, float prize, bool sameType = false)
 	if ((aa <= 0.f) || (s <= 0.f))
 		return (n < ScaledBombers()) ? prize : 0.f;
 	float sRef = s;
-	if (!sameType && (gBomber !is null)) {
-		const float r = Catalog::gHealth[int(gBomber.id)] * soak;
+	if (!sameType) {
+		float r = BomberHpPerUnit() * soak;
+		if ((r <= 0.f) && (gBomber !is null))
+			r = Catalog::gHealth[int(gBomber.id)] * soak;
 		if (r > 0.f)
 			sRef = r;
 	}
