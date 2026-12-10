@@ -1,0 +1,16 @@
+{
+  "about": "The counter map's instrument (todo/counters-and-unlocks.md phase 0): two of our nuke silos against a Cortex base behind 2 anti-nukes and 2 shields. Read apex: unlock-stat and apex: unlock (anti group, nuke= the strike's net gain with it gone; shield group, blocksOurs=), and the catalog dump's antiR/shieldIT/shotSh with --modoption apex_catalog_dump=1",
+  "passes": "smoke: lines present, no script error",
+  "map": "Geyser Plains",
+  "seconds": 90,
+  "units": [
+    {"side": 0, "def": "armsilo", "n": 2, "at": ["s0", 0, 0], "spacing": 200, "order": "ai"},
+    {"side": 0, "def": "armlab", "n": 1, "at": ["s0", 0, 300], "order": "ai"},
+    {"side": 1, "def": "corlab", "n": 1, "at": ["s1", 0, 0], "order": "ai"},
+    {"side": 1, "def": "corfus", "n": 3, "at": ["s1", 250, 0], "spacing": 250, "order": "ai"},
+    {"side": 1, "def": "cormoho", "n": 6, "at": ["s1", 400, 0], "spacing": 160, "order": "ai"},
+    {"side": 1, "def": "corfmd", "n": 2, "at": ["s1", 150, 200], "spacing": 300, "order": "ai"},
+    {"side": 1, "def": "corgate", "n": 2, "at": ["s1", 300, -200], "spacing": 300, "order": "ai"}
+  ],
+  "expect": []
+}

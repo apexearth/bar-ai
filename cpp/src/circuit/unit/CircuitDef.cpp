@@ -411,6 +411,8 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 		Shield* shield = sd->GetShield();
 		shieldRadius = shield->GetRadius();
 		maxShield = shield->GetPower();
+		shieldRegen = shield->GetPowerRegen();
+		shieldIntercept = shield->GetInterceptType();
 		delete shield;
 	}
 	delete sd;
@@ -441,6 +443,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 			springai::WeaponDef* anWd = anMount->GetWeaponDef();
 			if ((anWd != nullptr) && (anWd->GetInterceptor() & 1)) {
 				isAntiNukeW = true;
+				antiCover = std::max(antiCover, anWd->GetCoverageRange());
 			}
 			delete anWd;
 			delete anMount;
@@ -774,6 +777,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 		// that only hits projectiles (antinuke) never shoots a unit walking past,
 		// so its range is not reach. @see GetAutoRange.
 		intercept |= wd->GetInterceptor();
+		shotShieldMask |= wd->GetInterceptedByShieldType();
 		const bool isAutoFire = !wd->IsManualFire() && (wd->GetInterceptor() == 0);
 		const bool wInstant = (wt == "BeamLaser") || (wt == "LightningCannon") || (wt == "Rifle")
 				|| (((wt == "MissileLauncher") || (wt == "StarburstLauncher") || (wt == "TorpedoLauncher")) && wd->IsTracks());

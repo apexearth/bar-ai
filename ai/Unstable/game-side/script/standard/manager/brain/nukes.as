@@ -204,6 +204,8 @@ const string TV_NKSILOS = "nksilos";
 int gNkShareAt = 0;
 int gNkGiven = 0;      // silos we built and handed over
 float gNkEcoSeen = 0.f;  // the richest economy cell the last ranking found, for the silo want
+int gNkIgnoreGrp = -1;   // the counter-map group the ranking prices as gone (unlock.as)
+bool gNkQuiet = false;   // the counter map's re-rankings log nothing
 array<int> gNkRecv;    // silos an ally handed us
 
 int LiveSilos()
@@ -320,7 +322,9 @@ int AntisCovering(const AIFloat3 &in pos)
 	if (a !is null) n += ai.CountEnemyDefNear(a.id, pos, r);
 	if (c !is null) n += ai.CountEnemyDefNear(c.id, pos, r);
 	if (l !is null) n += ai.CountEnemyDefNear(l.id, pos, r);
-	return n;
+	if (gNkIgnoreGrp >= 0)
+		n -= GroupAntisNear(gNkIgnoreGrp, pos, r);
+	return (n > 0) ? n : 0;
 }
 
 // ENEMY NUKE LAUNCHERS WE HAVE SEEN, whole map, cached. The antinuke want
@@ -432,7 +436,8 @@ bool AllyHold(int g, const AIFloat3 &in at, float theirs)
 	const float allies = ai.GetAllyBlastM(at, gWarheadR, gWarheadD);
 	if ((allies <= 0.f) || (theirs >= ai.GetTunable("apex_nuke_ally_ratio", TUNE_NUKE_ALLY_RATIO) * allies))
 		return false;
-	AiLog(Factory::T() + "apex: nuke-ally-hold g=" + g + " at=" + int(at.x) + "," + int(at.z)
+	if (!gNkQuiet)
+		AiLog(Factory::T() + "apex: nuke-ally-hold g=" + g + " at=" + int(at.x) + "," + int(at.z)
 		+ " theirs=" + int(theirs) + " allies=" + int(allies));
 	return true;
 }
@@ -469,7 +474,7 @@ float AimOffAllies(int g, const AIFloat3 &in p, float cost, AIFloat3 &out aim)
 	}
 	if (AllyHold(g, aim, cost + OwnKilledM(aim)))
 		return -1.f;
-	if (aim.x != p.x || aim.z != p.z)
+	if (!gNkQuiet && (aim.x != p.x || aim.z != p.z))
 		AiLog(Factory::T() + "apex: nuke-aim-shift g=" + g + " from=" + int(p.x) + "," + int(p.z) + " to=" + int(aim.x) + "," + int(aim.z)
 			+ " worth=" + int(at0) + "->" + int(cost) + " allies@centre=" + int(ai.GetAllyBlastM(p, gWarheadR, gWarheadD)));
 	return cost;
@@ -561,6 +566,239 @@ float StructsKilledM(const AIFloat3 &in at)
 			m += KilledM(gNkStD[i], sqrt(sq));
 	}
 	return m;
+}
+
+// The ranking, alone: the best target by its own score. ignoreGrp > -1 prices the ground as if that
+// interceptor group of the counter map were gone (unlock.as); -1 is the director's own pick.
+float NukeRank(int ignoreGrp, AIFloat3 &out bestPos, int &out bestAntis, float &out bestCost, bool &out bestDef,
+	bool &out bestBreach, string &out bestKind, float &out ecoBest)
+{
+	bestPos = AIFloat3(-1.f, 0.f, -1.f);
+	bestAntis = 0;
+	bestCost = 0.f;
+	bestDef = false;
+	bestBreach = false;
+	bestKind = "";
+	ecoBest = 0.f;
+	float bestScore = 0.f;
+	gNkIgnoreGrp = ignoreGrp;
+	// Pick the target: richest enemy cluster per antinuke covering it. Two
+	// classes of target, one ranking:
+	//  - BASE targets, deep on their ground (fwd >= 0.35): the original case.
+	//  - DEFENSIVE targets, an army on OUR side of the midfield (apexearth
+	//    2026-08-19: "prioritize nuking armies which are attacking us"). These
+	//    outrank base targets by apex_nuke_def_bias, qualify at a lower value
+	//    floor (a few missiles' worth, since the alternative is that army
+	//    reaching our base), and are refused wherever our own army already
+	//    stands -- a warhead must never land on our own fight. The
+	//    apex_nuke_def_minfwd floor keeps it off the base itself: inside that
+	//    the blast costs us more than the army does.
+	const int nGroups = aiEnemyMgr.GetEnemyGroupCount();
+	// 10k floor (apexearth: "filter the metal to target areas of 10k metal
+	// or more if possible") -- with no qualifying target the missiles KEEP
+	// SAVING, which is the point; the stockpile only grows.
+	const float minValue = ai.GetTunable("apex_nuke_min_value", TUNE_NUKE_MIN_VALUE);
+	// A defensive strike pays once the army is worth several missiles.
+	const float missileM = ai.GetTunable("apex_nuke_missile_cost", TUNE_NUKE_MISSILE_COST);
+	const float defMin = missileM * ai.GetTunable("apex_nuke_payoff", TUNE_NUKE_PAYOFF);
+	const float allyMax = ai.GetTunable("apex_nuke_ally_max", TUNE_NUKE_ALLY_MAX);
+	for (int i = 0; i < nGroups; ++i) {
+		const AIFloat3 pAll = aiEnemyMgr.GetEnemyGroupPos(i);
+		if (!OnMap(pAll))
+			continue;
+		if (VolleyServes(pAll))
+			continue;   // a volley already owns this ground
+		const float fwd = Military::ForwardFraction(pAll);
+		const bool defensive = (fwd < 0.35f);
+		if (defensive && (fwd < ai.GetTunable("apex_nuke_def_minfwd", TUNE_NUKE_DEF_MINFWD)))
+			continue;
+		const float rawCost = aiEnemyMgr.GetEnemyGroupCost(i);
+		if (rawCost < (defensive ? defMin : minValue))
+			continue;
+		// ...except the army that would end the game (his 08-21, the emergency below): losing ours beats losing the base.
+		const bool emergency = defensive && (rawCost >= ai.GetTunable("apex_nuke_emergency", TUNE_NUKE_EMERGENCY));
+		const AIFloat3 p = GroupSeenAim(i, pAll);
+		AIFloat3 aim = p;
+		float cost = GroupKilledM(i, p) - (emergency ? 0.f : OwnKilledM(p));
+		if (!emergency)
+			cost = AimOffAllies(i, p, cost, aim);
+		if (cost < (defensive ? defMin : minValue))
+			continue;
+		// WHO OWNS THIS GROUND, not "is any of ours near". GetAllyInflAt is
+		// positive across our whole territory, so an absolute bar of 0 vetoed
+		// every army attacking us -- exactly the case worth nuking. The net
+		// crossing (ally minus enemy, the same question BaseContested asks) says
+		// the enemy holds it: our units are not standing there, theirs are.
+		// ...except an army big enough to end the game: apexearth 2026-08-21,
+		// watching catapults close on the base while six warheads hit mex
+		// fields: "We nuke the other side of the map instead of the army that
+		// is about to kill us." Past this worth, losing some of our own units
+		// to the blast beats losing the base.
+		if (defensive && (ai.GetNetInflAt(p) >= allyMax)
+			&& (rawCost < ai.GetTunable("apex_nuke_emergency", TUNE_NUKE_EMERGENCY)))
+		{
+			continue;
+		}
+		// UNSEEN IS NOT ZERO. AntisCovering counts antinukes we have SIGHTED, and
+		// their base is the ground we scout least, so a shielded base read as bare
+		// and got a single missile. Past apex_nuke_assume_from minutes a base is
+		// assumed covered (apexearth's number: by then any enemy has had time to
+		// build one), so a base strike saves for a salvo instead.
+		//
+		// NOT YET the second half of the rule -- "believe otherwise once you have
+		// scouted and seen the lack thereof". Nothing here can say whether we ever
+		// LOOKED at that ground; the C++ wrapper exposes no LOS query. Until it
+		// does, an unscouted base and a scouted-empty one read the same.
+		//
+		// Field targets keep the sighted count: an army in the open is usually
+		// outside any interceptor's radius.
+		int antis = AntisCovering(p);
+		const int assumeFrom = int(ai.GetTunable("apex_nuke_assume_from", TUNE_NUKE_ASSUME_FROM)
+				* 60.f) * SECOND;
+		if (!defensive && (ai.frame >= assumeFrom)) {
+			const int assume = int(ai.GetTunable("apex_nuke_assume_antis", TUNE_NUKE_ASSUME_ANTIS));
+			if (antis < assume)
+				antis = assume;
+		}
+		float score = cost / float(1 + antis);
+		if (defensive) {
+			score *= ai.GetTunable("apex_nuke_def_bias", TUNE_NUKE_DEF_BIAS);
+		} else {
+			// The repeat-strike dampener: halved per prior volley on this
+			// ground. Base ground only -- each attacking wave through the same
+			// lane is a new army, and the intel-spend already stops re-fires
+			// until the ground is re-sighted.
+			const float decay = ai.GetTunable("apex_nuke_repeat_decay", TUNE_NUKE_REPEAT_DECAY);
+			int hits = StrikesOn(p);
+			if (!NukeStillWorth(cost, hits, minValue))
+				continue;
+			if (hits > 6)
+				hits = 6;
+			for (int h = 0; h < hits; ++h)
+				score *= decay;
+		}
+		if (score > bestScore) {
+			bestScore = score;
+			bestPos = aim;
+			bestAntis = antis;
+			bestCost = cost;
+			bestKind = defensive ? "army" : "group";
+			bestDef = defensive;
+		}
+	}
+	// THEIR ECONOMY, sighted or remembered: each costly economy building is a
+	// centre, worth every structure the blast would kill around it.
+	{
+		const int assumeFromE = int(ai.GetTunable("apex_nuke_assume_from", TUNE_NUKE_ASSUME_FROM)
+				* 60.f) * SECOND;
+		const float decayE = ai.GetTunable("apex_nuke_repeat_decay", TUNE_NUKE_REPEAT_DECAY);
+		for (uint c = 0; c < gNkEco.length(); ++c) {
+			const AIFloat3 p = gNkStP[gNkEco[c]];
+			if (VolleyServes(p) || (ai.GetNetInflAt(p) >= allyMax))
+				continue;
+			if (Military::ForwardFraction(p) < ai.GetTunable("apex_nuke_def_minfwd", TUNE_NUKE_DEF_MINFWD))
+				continue;
+			AIFloat3 aim = p;
+			float cost = StructsKilledM(p);
+			if (ai.GetAllyBlastM(p, gWarheadR, gWarheadD) > 0.f)
+				cost = AimOffAllies(-1, p, cost - OwnKilledM(p), aim);
+			if (cost > ecoBest)
+				ecoBest = cost;
+			if (cost < minValue)
+				continue;
+			int antis = AntisCovering(p);
+			if (ai.frame >= assumeFromE) {
+				const int assume = int(ai.GetTunable("apex_nuke_assume_antis", TUNE_NUKE_ASSUME_ANTIS));
+				if (antis < assume)
+					antis = assume;
+			}
+			float score = cost / float(1 + antis);
+			int hits = StrikesOn(p);
+			if (!NukeStillWorth(cost, hits, minValue))
+				continue;
+			if (hits > 6)
+				hits = 6;
+			for (int h = 0; h < hits; ++h)
+				score *= decayE;
+			if (score > bestScore) {
+				bestScore = score;
+				bestPos = aim;
+				bestAntis = antis;
+				bestCost = cost;
+				bestKind = "economy";
+				bestDef = false;
+			}
+		}
+	}
+	// THE MIRRORED BASE, always a candidate. Group targeting is LOS-slaved
+	// (hostileDatas keeps only units currently in LOS), so the enemy MAIN BASE
+	// -- the ground we scout least -- can never win the ranking, and every
+	// warhead chases whatever mex field our raiders happen to be looking at,
+	// and none at all reaches a main base with no antinuke. In a boxed game
+	// the enemy production base
+	// sits at our own start mirrored across the map; it enters the ranking at
+	// a standing value and the same assume/decay rules as any base ground.
+	{
+		// Where their base is believed to be when nothing of it is in sight. One enemy: the centre of what we have
+		// seen of theirs, else their box (Front::FoeAnchor). A team: their start box -- the centroid of every
+		// structure seen is the ground between their bases. Not our start mirrored through the centre, the empty far
+		// corner on a side-by-side map (his 11-11 Full Metal Plate watch), unless nothing else is known.
+		AIFloat3 mirror = (ai.GetEnemyTeamSize() <= 1) ? Front::FoeAnchor() : aiSetupMgr.GetEnemyBoxCentre();
+		if (!OnMap(mirror))
+			mirror = Front::FoeAnchor();
+		if (!OnMap(mirror) && Builder::gHomeSet)
+			mirror = AIFloat3(AiTerrainWidth() - Builder::gHomePos.x, 0.f, AiTerrainHeight() - Builder::gHomePos.z);
+		mirror = NukeGuessOnBaseGround(mirror);
+		if (OnMap(mirror) && !VolleyServes(mirror)) {
+			const float theirsM = NukeMirrorWorth(mirror, ai.GetTunable("apex_nuke_base_value", TUNE_NUKE_BASE_VALUE));
+			const float cost = AllyHold(-2, mirror, theirsM) ? -1.f : (theirsM - OwnKilledM(mirror));
+			int antis = AntisCovering(mirror);
+			const int assumeFrom2 = int(ai.GetTunable("apex_nuke_assume_from", TUNE_NUKE_ASSUME_FROM)
+					* 60.f) * SECOND;
+			if (ai.frame >= assumeFrom2) {
+				const int assume = int(ai.GetTunable("apex_nuke_assume_antis", TUNE_NUKE_ASSUME_ANTIS));
+				if (antis < assume)
+					antis = assume;
+			}
+			float score = cost / float(1 + antis);
+			const float decay = ai.GetTunable("apex_nuke_repeat_decay", TUNE_NUKE_REPEAT_DECAY);
+			int hits = StrikesOn(mirror);
+			if (hits > 6)
+				hits = 6;
+			for (int h = 0; h < hits; ++h)
+				score *= decay;
+			if (!NukeStillWorth(cost, StrikesOn(mirror), minValue))
+				score = 0.f;   // two blind strikes on the guessed base: nothing believed left there
+			if (score > bestScore) {
+				bestScore = score;
+				bestPos = mirror;
+				bestAntis = antis;
+				bestCost = cost;
+				bestKind = "base-guess";
+				bestDef = false;
+			}
+		}
+	}
+	// The turret line the team means to break, under its MISSILE plan.
+	if (Market::gPlan == Market::NG_MISSILE) {
+		AIFloat3 line;
+		float lineR = 0.f, lineM = 0.f;
+		if (Military::TurretTarget(line, lineR, lineM) && OnMap(line) && !VolleyServes(line) && !AllyHold(-3, line, lineM)) {
+			const int antis = AntisCovering(line);
+			const float score = lineM / float(1 + antis) * Market::NG_MUL;
+			if (score > bestScore) {
+				bestScore = score;
+				bestPos = line;
+				bestAntis = antis;
+				bestCost = lineM;
+				bestKind = "line";
+				bestDef = false;
+				bestBreach = true;
+			}
+		}
+	}
+	gNkIgnoreGrp = -1;
+	return bestScore;
 }
 
 void UpdateNukes()
@@ -706,233 +944,18 @@ void UpdateNukes()
 	silos = freeSilos;
 	stock = freeStock;
 
-	// Pick the target: richest enemy cluster per antinuke covering it. Two
-	// classes of target, one ranking:
-	//  - BASE targets, deep on their ground (fwd >= 0.35): the original case.
-	//  - DEFENSIVE targets, an army on OUR side of the midfield (apexearth
-	//    2026-08-19: "prioritize nuking armies which are attacking us"). These
-	//    outrank base targets by apex_nuke_def_bias, qualify at a lower value
-	//    floor (a few missiles' worth, since the alternative is that army
-	//    reaching our base), and are refused wherever our own army already
-	//    stands -- a warhead must never land on our own fight. The
-	//    apex_nuke_def_minfwd floor keeps it off the base itself: inside that
-	//    the blast costs us more than the army does.
-	const int nGroups = aiEnemyMgr.GetEnemyGroupCount();
-	float bestScore = 0.f;
+	const double _t = Perf::T0();
+	ScanEnemyStructs();
 	AIFloat3 bestPos;
 	int bestAntis = 0;
 	float bestCost = 0.f;
+	float ecoBest = 0.f;
 	bool bestDef = false;
 	bool bestBreach = false;
 	string bestKind = "";
-	// 10k floor (apexearth: "filter the metal to target areas of 10k metal
-	// or more if possible") -- with no qualifying target the missiles KEEP
-	// SAVING, which is the point; the stockpile only grows.
-	const float minValue = ai.GetTunable("apex_nuke_min_value", TUNE_NUKE_MIN_VALUE);
-	// A defensive strike pays once the army is worth several missiles.
-	const float missileM = ai.GetTunable("apex_nuke_missile_cost", TUNE_NUKE_MISSILE_COST);
-	const float defMin = missileM * ai.GetTunable("apex_nuke_payoff", TUNE_NUKE_PAYOFF);
-	const float allyMax = ai.GetTunable("apex_nuke_ally_max", TUNE_NUKE_ALLY_MAX);
-	const double _t = Perf::T0();
-	ScanEnemyStructs();
-	for (int i = 0; i < nGroups; ++i) {
-		const AIFloat3 pAll = aiEnemyMgr.GetEnemyGroupPos(i);
-		if (!OnMap(pAll))
-			continue;
-		if (VolleyServes(pAll))
-			continue;   // a volley already owns this ground
-		const float fwd = Military::ForwardFraction(pAll);
-		const bool defensive = (fwd < 0.35f);
-		if (defensive && (fwd < ai.GetTunable("apex_nuke_def_minfwd", TUNE_NUKE_DEF_MINFWD)))
-			continue;
-		const float rawCost = aiEnemyMgr.GetEnemyGroupCost(i);
-		if (rawCost < (defensive ? defMin : minValue))
-			continue;
-		// ...except the army that would end the game (his 08-21, the emergency below): losing ours beats losing the base.
-		const bool emergency = defensive && (rawCost >= ai.GetTunable("apex_nuke_emergency", TUNE_NUKE_EMERGENCY));
-		const AIFloat3 p = GroupSeenAim(i, pAll);
-		AIFloat3 aim = p;
-		float cost = GroupKilledM(i, p) - (emergency ? 0.f : OwnKilledM(p));
-		if (!emergency)
-			cost = AimOffAllies(i, p, cost, aim);
-		if (cost < (defensive ? defMin : minValue))
-			continue;
-		// WHO OWNS THIS GROUND, not "is any of ours near". GetAllyInflAt is
-		// positive across our whole territory, so an absolute bar of 0 vetoed
-		// every army attacking us -- exactly the case worth nuking. The net
-		// crossing (ally minus enemy, the same question BaseContested asks) says
-		// the enemy holds it: our units are not standing there, theirs are.
-		// ...except an army big enough to end the game: apexearth 2026-08-21,
-		// watching catapults close on the base while six warheads hit mex
-		// fields: "We nuke the other side of the map instead of the army that
-		// is about to kill us." Past this worth, losing some of our own units
-		// to the blast beats losing the base.
-		if (defensive && (ai.GetNetInflAt(p) >= allyMax)
-			&& (rawCost < ai.GetTunable("apex_nuke_emergency", TUNE_NUKE_EMERGENCY)))
-		{
-			continue;
-		}
-		// UNSEEN IS NOT ZERO. AntisCovering counts antinukes we have SIGHTED, and
-		// their base is the ground we scout least, so a shielded base read as bare
-		// and got a single missile. Past apex_nuke_assume_from minutes a base is
-		// assumed covered (apexearth's number: by then any enemy has had time to
-		// build one), so a base strike saves for a salvo instead.
-		//
-		// NOT YET the second half of the rule -- "believe otherwise once you have
-		// scouted and seen the lack thereof". Nothing here can say whether we ever
-		// LOOKED at that ground; the C++ wrapper exposes no LOS query. Until it
-		// does, an unscouted base and a scouted-empty one read the same.
-		//
-		// Field targets keep the sighted count: an army in the open is usually
-		// outside any interceptor's radius.
-		int antis = AntisCovering(p);
-		const int assumeFrom = int(ai.GetTunable("apex_nuke_assume_from", TUNE_NUKE_ASSUME_FROM)
-				* 60.f) * SECOND;
-		if (!defensive && (ai.frame >= assumeFrom)) {
-			const int assume = int(ai.GetTunable("apex_nuke_assume_antis", TUNE_NUKE_ASSUME_ANTIS));
-			if (antis < assume)
-				antis = assume;
-		}
-		float score = cost / float(1 + antis);
-		if (defensive) {
-			score *= ai.GetTunable("apex_nuke_def_bias", TUNE_NUKE_DEF_BIAS);
-		} else {
-			// The repeat-strike dampener: halved per prior volley on this
-			// ground. Base ground only -- each attacking wave through the same
-			// lane is a new army, and the intel-spend already stops re-fires
-			// until the ground is re-sighted.
-			const float decay = ai.GetTunable("apex_nuke_repeat_decay", TUNE_NUKE_REPEAT_DECAY);
-			int hits = StrikesOn(p);
-			if (!NukeStillWorth(cost, hits, minValue))
-				continue;
-			if (hits > 6)
-				hits = 6;
-			for (int h = 0; h < hits; ++h)
-				score *= decay;
-		}
-		if (score > bestScore) {
-			bestScore = score;
-			bestPos = aim;
-			bestAntis = antis;
-			bestCost = cost;
-			bestKind = defensive ? "army" : "group";
-			bestDef = defensive;
-		}
-	}
-	// THEIR ECONOMY, sighted or remembered: each costly economy building is a
-	// centre, worth every structure the blast would kill around it.
-	float ecoBest = 0.f;
-	{
-		const int assumeFromE = int(ai.GetTunable("apex_nuke_assume_from", TUNE_NUKE_ASSUME_FROM)
-				* 60.f) * SECOND;
-		const float decayE = ai.GetTunable("apex_nuke_repeat_decay", TUNE_NUKE_REPEAT_DECAY);
-		for (uint c = 0; c < gNkEco.length(); ++c) {
-			const AIFloat3 p = gNkStP[gNkEco[c]];
-			if (VolleyServes(p) || (ai.GetNetInflAt(p) >= allyMax))
-				continue;
-			if (Military::ForwardFraction(p) < ai.GetTunable("apex_nuke_def_minfwd", TUNE_NUKE_DEF_MINFWD))
-				continue;
-			AIFloat3 aim = p;
-			float cost = StructsKilledM(p);
-			if (ai.GetAllyBlastM(p, gWarheadR, gWarheadD) > 0.f)
-				cost = AimOffAllies(-1, p, cost - OwnKilledM(p), aim);
-			if (cost > ecoBest)
-				ecoBest = cost;
-			if (cost < minValue)
-				continue;
-			int antis = AntisCovering(p);
-			if (ai.frame >= assumeFromE) {
-				const int assume = int(ai.GetTunable("apex_nuke_assume_antis", TUNE_NUKE_ASSUME_ANTIS));
-				if (antis < assume)
-					antis = assume;
-			}
-			float score = cost / float(1 + antis);
-			int hits = StrikesOn(p);
-			if (!NukeStillWorth(cost, hits, minValue))
-				continue;
-			if (hits > 6)
-				hits = 6;
-			for (int h = 0; h < hits; ++h)
-				score *= decayE;
-			if (score > bestScore) {
-				bestScore = score;
-				bestPos = aim;
-				bestAntis = antis;
-				bestCost = cost;
-				bestKind = "economy";
-				bestDef = false;
-			}
-		}
-	}
+	const float bestScore = NukeRank(-1, bestPos, bestAntis, bestCost, bestDef, bestBreach, bestKind, ecoBest);
 	gNkEcoSeen = ecoBest;
 	Perf::Add("nuke.rank", _t);
-	// THE MIRRORED BASE, always a candidate. Group targeting is LOS-slaved
-	// (hostileDatas keeps only units currently in LOS), so the enemy MAIN BASE
-	// -- the ground we scout least -- can never win the ranking, and every
-	// warhead chases whatever mex field our raiders happen to be looking at,
-	// and none at all reaches a main base with no antinuke. In a boxed game
-	// the enemy production base
-	// sits at our own start mirrored across the map; it enters the ranking at
-	// a standing value and the same assume/decay rules as any base ground.
-	{
-		// Where their base is believed to be when nothing of it is in sight. One enemy: the centre of what we have
-		// seen of theirs, else their box (Front::FoeAnchor). A team: their start box -- the centroid of every
-		// structure seen is the ground between their bases. Not our start mirrored through the centre, the empty far
-		// corner on a side-by-side map (his 11-11 Full Metal Plate watch), unless nothing else is known.
-		AIFloat3 mirror = (ai.GetEnemyTeamSize() <= 1) ? Front::FoeAnchor() : aiSetupMgr.GetEnemyBoxCentre();
-		if (!OnMap(mirror))
-			mirror = Front::FoeAnchor();
-		if (!OnMap(mirror) && Builder::gHomeSet)
-			mirror = AIFloat3(AiTerrainWidth() - Builder::gHomePos.x, 0.f, AiTerrainHeight() - Builder::gHomePos.z);
-		mirror = NukeGuessOnBaseGround(mirror);
-		if (OnMap(mirror) && !VolleyServes(mirror)) {
-			const float theirsM = NukeMirrorWorth(mirror, ai.GetTunable("apex_nuke_base_value", TUNE_NUKE_BASE_VALUE));
-			const float cost = AllyHold(-2, mirror, theirsM) ? -1.f : (theirsM - OwnKilledM(mirror));
-			int antis = AntisCovering(mirror);
-			const int assumeFrom2 = int(ai.GetTunable("apex_nuke_assume_from", TUNE_NUKE_ASSUME_FROM)
-					* 60.f) * SECOND;
-			if (ai.frame >= assumeFrom2) {
-				const int assume = int(ai.GetTunable("apex_nuke_assume_antis", TUNE_NUKE_ASSUME_ANTIS));
-				if (antis < assume)
-					antis = assume;
-			}
-			float score = cost / float(1 + antis);
-			const float decay = ai.GetTunable("apex_nuke_repeat_decay", TUNE_NUKE_REPEAT_DECAY);
-			int hits = StrikesOn(mirror);
-			if (hits > 6)
-				hits = 6;
-			for (int h = 0; h < hits; ++h)
-				score *= decay;
-			if (!NukeStillWorth(cost, StrikesOn(mirror), minValue))
-				score = 0.f;   // two blind strikes on the guessed base: nothing believed left there
-			if (score > bestScore) {
-				bestScore = score;
-				bestPos = mirror;
-				bestAntis = antis;
-				bestCost = cost;
-				bestKind = "base-guess";
-				bestDef = false;
-			}
-		}
-	}
-	// The turret line the team means to break, under its MISSILE plan.
-	if (Market::gPlan == Market::NG_MISSILE) {
-		AIFloat3 line;
-		float lineR = 0.f, lineM = 0.f;
-		if (Military::TurretTarget(line, lineR, lineM) && OnMap(line) && !VolleyServes(line) && !AllyHold(-3, line, lineM)) {
-			const int antis = AntisCovering(line);
-			const float score = lineM / float(1 + antis) * Market::NG_MUL;
-			if (score > bestScore) {
-				bestScore = score;
-				bestPos = line;
-				bestAntis = antis;
-				bestCost = lineM;
-				bestKind = "line";
-				bestDef = false;
-				bestBreach = true;
-			}
-		}
-	}
 
 	if (bestScore <= 0.f) {
 		if (ai.frame >= gNukeNextLog) {

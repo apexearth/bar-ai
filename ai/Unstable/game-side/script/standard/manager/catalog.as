@@ -106,6 +106,10 @@ array<bool> gKamikaze;   // suicide unit: ammunition, not army
 array<bool> gShield;     // projectile shield structure
 array<float> gShieldR;   // ...and the radius its dome covers
 array<float> gShieldP;   // ...and the hit points it holds
+array<float> gShieldRegen;  // ...and what it recharges per second
+array<int> gShieldIT;       // the shield's interceptType: it stops a shot whose gShotSh shares a bit
+array<int> gShotSh;         // OR of our weapons' interceptedByShieldType
+array<float> gAntiR;        // a nuke interceptor's cover radius
 array<bool> gRezzer;     // can resurrect wrecks
 array<float> gSurfT;     // threat vs surface targets
 array<float> gAirT;      // threat vs air
@@ -168,6 +172,7 @@ void Init()
 	gAimTrue.resize(n); gDumbFire.resize(n);
 	gSurfT.resize(n); gAirT.resize(n); gWaterT.resize(n); gRole.resize(n); gKamikaze.resize(n);
 	gShield.resize(n); gShieldR.resize(n); gShieldP.resize(n); gRezzer.resize(n);
+	gShieldRegen.resize(n); gShieldIT.resize(n); gShotSh.resize(n); gAntiR.resize(n);
 	gAvailable.resize(n);
 	gBuildsList.resize(n); gBuiltBy.resize(n);
 
@@ -259,6 +264,10 @@ void Init()
 		gShield[i]       = cdef.IsShieldDef();
 		gShieldR[i]      = cdef.GetShieldRadius();
 		gShieldP[i]      = cdef.GetMaxShield();
+		gShieldRegen[i]  = cdef.GetShieldRegen();
+		gShieldIT[i]     = cdef.GetShieldIntercept();
+		gShotSh[i]       = cdef.GetShotShieldMask();
+		gAntiR[i]        = cdef.GetAntiCover();
 		gRezzer[i]       = cdef.IsRezAble();
 		gSurfT[i]        = cdef.GetSurfThreat();
 		gAirT[i]         = cdef.GetAirThreat();
@@ -772,7 +781,9 @@ void Dump()
 			+ " rng=" + formatFloat(gMaxRange[i], "", 0, 0)
 			+ " hp=" + formatFloat(gHealth[i], "", 0, 0)
 			+ " role=" + gRole[i]
-			+ " builds=" + gBuildsList[i].length());
+			+ " builds=" + gBuildsList[i].length()
+			+ " shieldIT=" + gShieldIT[i] + " shotSh=" + gShotSh[i] + " antiR=" + int(gAntiR[i])
+			+ " shieldRegen=" + formatFloat(gShieldRegen[i], "", 0, 1));
 	}
 }
 
