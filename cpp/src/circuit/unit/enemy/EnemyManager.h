@@ -95,6 +95,7 @@ public:
 	float GetEnemyGroupRange(int idx) const;
 	int GetEnemyGroupUnitCount(int i) const;
 	CCircuitDef::Id GetEnemyGroupUnitDef(int i, int k) const;  // 0 when unknown
+	bool GetEnemyGroupUnitSeen(int i, int k) const;  // in LOS or radar now
 	// apex: the registry by index, for the script's army memory; the order
 	// shifts as units die, so a sweep across frames may skip or repeat one.
 	int GetEnemyUnitTotal() const { return (int)enemyUpdates.size(); }

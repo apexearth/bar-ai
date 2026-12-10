@@ -636,6 +636,15 @@ CCircuitDef::Id CEnemyManager::GetEnemyGroupUnitDef(int i, int k) const
 	return ((e != nullptr) && (e->GetCircuitDef() != nullptr)) ? e->GetCircuitDef()->GetId() : 0;
 }
 
+bool CEnemyManager::GetEnemyGroupUnitSeen(int i, int k) const
+{
+	if ((i < 0) || (i >= (int)enemyGroups.size()) || (k < 0) || (k >= (int)enemyGroups[i].units.size())) {
+		return false;
+	}
+	CEnemyInfo* e = circuit->GetEnemyInfo(enemyGroups[i].units[k]);
+	return (e != nullptr) && e->IsInRadarOrLOS();
+}
+
 float CEnemyManager::GetEnemyGroupRange(int idx) const
 {
 	if ((idx < 0) || (idx >= (int)enemyGroups.size())) {

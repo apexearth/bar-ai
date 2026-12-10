@@ -387,14 +387,15 @@ float KilledM(int d, float dist)
 	return Catalog::gCostM[d] * ((hp > dmg) ? dmg / hp : 1.f);
 }
 
-// Buildings by where they stand; a group's mobile members have no positions here, so each is priced at the centre.
+// Buildings by where they stand; a group's mobile members have no positions here, so each is priced at the centre,
+// and only one seen or on radar now: a remembered army has walked on (issue #5)
 float GroupKilledM(int g, const AIFloat3 &in at, float memberDist = 0.f)
 {
 	float m = StructsKilledM(at);
 	const int n = aiEnemyMgr.GetEnemyGroupUnitCount(g);
 	for (int k = 0; k < n; ++k) {
 		const int d = aiEnemyMgr.GetEnemyGroupUnitDef(g, k);
-		if (Catalog::ValidId(d) && Catalog::gMobile[d])
+		if (Catalog::ValidId(d) && Catalog::gMobile[d] && aiEnemyMgr.GetEnemyGroupUnitSeen(g, k))
 			m += KilledM(d, memberDist);
 	}
 	return m;
