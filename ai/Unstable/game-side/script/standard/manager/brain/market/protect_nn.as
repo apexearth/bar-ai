@@ -394,8 +394,7 @@ float SmValueAt(Want@ w, CCircuitUnit@ unit, const AIFloat3& in at)
 	float gain = w.gain + (rk ? 0.f : ExposeCharge(w, w.pos, air, Catalog::gCostM[ud], lossH, frameK));
 	if (rk && (w.rkScale > 0.f))
 		gain /= w.rkScale;
-	ValueOf(int(w.def.id), gain, WalkSecTo(unit, at), Catalog::gBuildPower[ud], c, w.spotId != PROT_DEF, 0.f,
-			(w.spotId != PROT_DEF) && (EcoHorizonOn() || EcoReturnOn()));
+	ValueOf(int(w.def.id), gain, WalkSecTo(unit, at), Catalog::gBuildPower[ud], c, w.spotId != PROT_DEF);
 	if (!(rk && ApplyLearnedRisk(c, unit))) {
 		c.gain -= ExposeCharge(c, at, air, Catalog::gCostM[ud], lossH, frameK);
 		c.value = (c.gain > 0.f) ? (c.gain / (c.mCost + c.tCost)) : 0.f;
