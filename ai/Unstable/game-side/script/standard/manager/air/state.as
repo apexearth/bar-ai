@@ -1,5 +1,78 @@
 namespace Air {
 
+// One owner per unit: an aircraft in a player task (the army model holds it, or a player ordered it) is not ours to
+// command, so every air roster, count and order is taken over the rest. Nothing held: the engine's own list.
+bool Held(CCircuitUnit@ u)
+{
+	if (u is null)
+		return false;
+	IUnitTask@ t = u.task;
+	return (t !is null) && (t.GetType() == Task::Type::PLAYER);
+}
+
+array<CCircuitUnit@>@ DropHeld(array<CCircuitUnit@>@ us)
+{
+	if (us is null)
+		return us;
+	uint keep = 0;
+	for (uint i = 0; i < us.length(); ++i) {
+		if (Held(us[i]))
+			continue;
+		if (keep != i)
+			@us[keep] = us[i];
+		++keep;
+	}
+	if (keep != us.length())
+		us.resize(keep);
+	return us;
+}
+
+// The whole-map list (r = 0) is kept a frame per def; every own count change moves gOwnStamp, so a dead unit never
+// stays in it. Callers only read it.
+array<int> gCmdFrame, gCmdStamp, gCmdHeld;
+array<array<CCircuitUnit@>@> gCmdList;
+array<CCircuitUnit@>@ Commanded(CCircuitDef@ d, const AIFloat3 &in pos, float r)
+{
+	if ((d is null) || (r > 0.f))
+		return DropHeld(ai.GetOwnUnitsOfDef(d, pos, r));
+	const int id = int(d.id);
+	if (uint(id) >= gCmdFrame.length()) {
+		const uint n = uint(((Catalog::gDefCount > id) ? Catalog::gDefCount : id) + 1);
+		gCmdFrame.resize(n);
+		gCmdStamp.resize(n);
+		gCmdHeld.resize(n);
+		gCmdList.resize(n);
+		for (uint i = 0; i < n; ++i)
+			gCmdFrame[i] = -1;
+	}
+	if ((gCmdFrame[id] == ai.frame) && (gCmdStamp[id] == Market::gOwnStamp))
+		return gCmdList[id];
+	array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, pos, 0.f);
+	const int all = (us is null) ? 0 : int(us.length());
+	@us = DropHeld(us);
+	gCmdHeld[id] = all - ((us is null) ? 0 : int(us.length()));
+	@gCmdList[id] = us;
+	gCmdFrame[id] = ai.frame;
+	gCmdStamp[id] = Market::gOwnStamp;
+	return us;
+}
+
+// Finished units of d the model holds now.
+int HeldOf(CCircuitDef@ d)
+{
+	if (d is null)
+		return 0;
+	Commanded(d, Builder::gHomePos, 0.f);
+	return gCmdHeld[int(d.id)];
+}
+
+// What we command of d: the count less the model's.
+int CmdHave(CCircuitDef@ d)
+{
+	const int n = Have(d) - HeldOf(d);
+	return (n < 0) ? 0 : n;
+}
+
 
 //------------------------------------------------------------------------------
 // Surprise air eco-assassination: one player per ally team quietly builds a T2
@@ -79,7 +152,7 @@ CCircuitUnit@ AnyBomber()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if ((us is null) || (us.length() == 0))
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -158,7 +231,7 @@ void StrikeScanStep()
 			// through to the economy (2026-09-30: "be a bit more brave"). Priced
 			// on the wing that will fly, not the planes at home.
 			const bool wasFront = gStrikeFront;
-			const int flyN = (HeldBombers() > CommitBombers()) ? HeldBombers() : CommitBombers();
+			const int flyN = (HomeBombers() > CommitBombers()) ? HomeBombers() : CommitBombers();
 			gStrikeFront = gFrontCurHas && (gFrontCurAt.distance2D(gStrikeCurAt) > 1.f)
 					&& (gStrikeCurPrize * Throughput(flyN) < gFrontCurPrize);
 			if (gStrikeFront) {
@@ -479,6 +552,9 @@ float MarginalGain(int d, int n)
 {
 	if (d < 0)
 		return 0.f;
+	const float oneWay = OneWayGain(d, n);
+	if (oneWay >= 0.f)
+		return oneWay;
 	const float obsPer = ObsDmg(d);
 	if (obsPer >= 0.f)
 		return obsPer;
@@ -496,6 +572,61 @@ float MarginalGain(int d, int n)
 	if (mirror > prize)
 		prize = mirror;
 	return PrizeGain(d, n, prize);
+}
+
+// A plane that destroys itself to attack is spent on every sortie, so each one lost is a sample: metal destroyed per
+// plane lost from the yield record (gross, on targets we could see), against the model's prior by the largest share
+// of a planned wing spent so far. Below 0: not such a plane, or none lost yet. The run cells are logged beside it
+// only: they count every structure death in the cell, whoever killed it.
+array<float> gOneCellM;
+array<float> gOneCellSent;
+array<float> gOneW;
+array<int> gOneLogAt = {-1, -1};
+float OneWayGain(int d, int n)
+{
+	if ((d < 0) || (d >= int(Catalog::gKamikaze.length())) || !Catalog::gKamikaze[d] || !Catalog::gFlyer[d])
+		return -1.f;
+	float prize = aiEnemyMgr.GetEnemyStructCost();
+	const float mirror = MirrorPrize();
+	if (mirror > prize)
+		prize = mirror;
+	return OneWayBlend(d, PrizeGain(d, n, prize), 0);
+}
+
+// The same blend for a gross prior per plane the caller names.
+float OneWayBlend(int d, float prior, int who)
+{
+	if ((d < 0) || (d >= int(Catalog::gKamikaze.length())) || !Catalog::gKamikaze[d] || !Catalog::gFlyer[d])
+		return -1.f;
+	if ((d >= int(gLifeDead.length())) || (gLifeDead[d] <= 0))
+		return -1.f;
+	const float dead = float(gLifeDead[d]);
+	const float per = ai.YieldDealt(Catalog::Def(d), true) / dead;
+	const float cell = ((d < int(gOneCellSent.length())) && (gOneCellSent[d] > 0.f))
+			? gOneCellM[d] / gOneCellSent[d] : -1.f;
+	// The prior is a whole base per plane while no AA is seen, so a share of it kept by halving outlives any game
+	// (133,711 then 7,029 a Martyr over 63 lost). It is gone once one planned wing has been spent, and a plan that
+	// grows afterwards does not bring it back.
+	const int plan = ScaledBombers();
+	float w = (plan > 0) ? dead / float(plan) : 1.f;
+	if (w > 1.f)
+		w = 1.f;
+	if (int(gOneW.length()) <= d)
+		gOneW.resize(Catalog::gKamikaze.length());
+	if (w < gOneW[d])
+		w = gOneW[d];
+	gOneW[d] = w;
+	const float g = (1.f - w) * prior + w * per;
+	who = (who == 1) ? 1 : 0;
+	if (ai.frame >= gOneLogAt[who] + 60 * SECOND) {
+		gOneLogAt[who] = ai.frame;
+		AiLog(Factory::T() + "apex: air one-way " + ((who == 1) ? "cell" : "wing") + " def=" + Catalog::Def(d).GetName()
+			+ " dead=" + gLifeDead[d] + " yield/plane=" + formatFloat(per, "", 0, 1)
+			+ " cell/plane=" + formatFloat(cell, "", 0, 1) + " prior=" + formatFloat(prior, "", 0, 0)
+			+ " plan=" + plan + " w=" + formatFloat(w, "", 0, 2) + " gain=" + formatFloat(g, "", 0, 1)
+			+ " cost=" + formatFloat(Catalog::gCostM[d], "", 0, 0));
+	}
+	return g;
 }
 
 // The model half of MarginalGain, for a prize the caller names.
@@ -633,7 +764,7 @@ void HuntPrune()
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
 		if (fd is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(fd, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(fd, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -839,7 +970,7 @@ float WatchGainFor(int d, float fillSec)
 	const float unseen = foeEst - Military::FoeLiveM();
 	if (unseen <= 0.f)
 		return 0.f;
-	array<CCircuitUnit@>@ up = ai.GetOwnUnitsOfDef(Catalog::Def(d), Builder::gHomePos, 0.f);
+	array<CCircuitUnit@>@ up = Commanded(Catalog::Def(d), Builder::gHomePos, 0.f);
 	const float n = float((up is null) ? 0 : up.length()) + float(Brain::PendAnyOf(d));
 	return unseen / ((fillSec > 1.f) ? fillSec : 180.f) * Military::ScoutMult() / (1.f + n) * LifeShare(d, (fillSec > 1.f) ? fillSec : 180.f);
 }
@@ -905,6 +1036,11 @@ void SettleStrike()
 	if (sent <= 0)
 		return;
 	const int left = RunSurvivors();
+	if (gRunTaken > 0) {
+		AiLog(Factory::T() + "apex: air run unscored def=" + Catalog::Def(d).GetName() + " sent=" + sent
+			+ " home=" + left + " taken=" + gRunTaken);
+		return;
+	}
 	float surv = float(left) / float(sent);
 	if (surv < 0.f) surv = 0.f;
 	if (surv > 1.f) surv = 1.f;
@@ -912,6 +1048,12 @@ void SettleStrike()
 	const float per = dmg / float(sent);
 	if ((d < 0) || (d >= int(gObsSurv.length())))
 		return;
+	if (int(gOneCellM.length()) <= d) {
+		gOneCellM.resize(gObsSurv.length());
+		gOneCellSent.resize(gObsSurv.length());
+	}
+	gOneCellM[d] += dmg;
+	gOneCellSent[d] += float(sent);
 	float w = ai.GetTunable("apex_air_obs_w", TUNE_AIR_OBS_W);
 	// A RUN IS AS MUCH EVIDENCE AS IT RISKED (apex_air_obs_evidence; his 10-22: humans mass AA and we keep
 	// sending air). His 10-22 game: 89 Shadows in four runs killed nothing and the price still read 177-1,296

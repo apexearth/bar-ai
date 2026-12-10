@@ -102,7 +102,7 @@ void BuildWave()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -136,7 +136,7 @@ float WavePower()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -165,7 +165,7 @@ void ScanWave()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -183,8 +183,11 @@ void ScanWave()
 
 // Bombers of the SCORED run still alive. Separate from the roster because the
 // run settles on its own clock and the roster is cleared when the strike ends.
+// A survivor the model has since taken is alive but no longer ours to score: gRunTaken counts them.
+int gRunTaken = 0;
 int RunSurvivors()
 {
+	gRunTaken = 0;
 	if (gRunWave.length() == 0)
 		return 0;
 	int n = 0;
@@ -196,8 +199,11 @@ int RunSurvivors()
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
-			if ((us[k] !is null) && InList(gRunWave, us[k].id))
+			if ((us[k] !is null) && InList(gRunWave, us[k].id)) {
 				++n;
+				if (Held(us[k]))
+					++gRunTaken;
+			}
 		}
 	}
 	return n;
@@ -229,6 +235,15 @@ float BomberMass()
 }
 int HeldBombers()  { const float n = BomberMass() - gWaveMass;  return (n < 0.f) ? 0 : int(n); }
 
+// The same, of what we command: production prices the counts above (the model's planes are still ours to own, or
+// the wing would rebuy what the model took); a launch tests these (they are what would fly).
+float CmdBomberMass()
+{
+	return float(CmdHave(gBomber)) * BomberUnits(gBomber) + float(CmdHave(gBomber1)) * BomberUnits(gBomber1)
+		+ float(CmdHave(gBomberH)) * BomberUnits(gBomberH) + float(CmdHave(gBomberN)) * BomberUnits(gBomberN);
+}
+int HomeBombers()  { const float n = CmdBomberMass() - gWaveMass;  return (n < 0.f) ? 0 : int(n); }
+
 // Finished bombers at home, weighed: def.count includes nanoframes, which no
 // wave can take, so one Dragon frame read as 16 bombers home and recalled the
 // wave every second.
@@ -239,7 +254,7 @@ float StandingHeldMass()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -250,6 +265,11 @@ float StandingHeldMass()
 	return m;
 }
 int HeldFighters() { const int n = Fighters() - gWaveFighters; return (n < 0) ? 0 : n; }
+int HomeFighters()
+{
+	const int n = CmdHave(gFighter) + CmdHave(gFighter1) - gWaveFighters;
+	return (n < 0) ? 0 : n;
+}
 
 // Finished fighters free to fly with the next wave: not out on one, not
 // covering, not scouting, not hunting.
@@ -260,7 +280,7 @@ int ReadyFighters()
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
 		if (fd is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(fd, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(fd, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -293,7 +313,7 @@ void RecallWave()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {

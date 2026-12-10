@@ -34,6 +34,8 @@ array<int> gFQAt;                // ...and the frame we last sent one an order
 array<int> gFQEvt;               // ...and the frame the line last did ANYTHING
 array<float> gFQOutM;            // ...and the army metal it delivered, decaying over the fill window
 array<int> gFQOutAt;             // ...as of this frame
+array<int> gFQDoneAt;            // ...and the frame its last unit left the pad
+array<float> gFQDeadS;           // ...and its measured pad seconds per unit beyond the lathe's own, -1 unmeasured
 
 // EVERY ORDER STILL OUTSTANDING, as a flat FIFO of (line, def) pairs, retired
 // only when the unit is FINISHED. Reads lag sends by a whole order window
@@ -273,6 +275,8 @@ void FQForget(Id id)
 	gFQEvt.removeAt(i);
 	gFQOutM.removeAt(i);
 	gFQOutAt.removeAt(i);
+	gFQDoneAt.removeAt(i);
+	gFQDeadS.removeAt(i);
 	PendReindex(i);
 }
 
@@ -331,6 +335,8 @@ IUnitTask@ FactoryQueueTask(CCircuitUnit@ fac)
 		gFQEvt.insertLast(ai.frame);
 		gFQOutM.insertLast(0.f);
 		gFQOutAt.insertLast(ai.frame);
+		gFQDoneAt.insertLast(-1);
+		gFQDeadS.insertLast(-1.f);
 		line = int(gFQId.length()) - 1;
 		AbortRecruitsOn(fac);
 		fac.CmdRepeat(false);
@@ -560,6 +566,72 @@ float LineOutMps(Id facId)
 	return gFQOutM[line] * ((dt > 0.f) ? pow(2.718282f, -dt / tau) : 1.f) / tau;
 }
 
+// Pad seconds per unit the lathe does not explain, from two finishes in a row with the second already ordered.
+void PadDeadNote(int line, int ud, int sentAt)
+{
+	if (line >= int(gFQDeadS.length()))
+		return;
+	const int prev = gFQDoneAt[line];
+	gFQDoneAt[line] = ai.frame;
+	if ((prev < 0) || (sentAt > prev))
+		return;
+	const float bp = LineBuildPower(gFQFac[line]);
+	if (bp <= 0.f)
+		return;
+	float dead = float(ai.frame - prev) / float(SECOND) - Catalog::BuildSecondsAt(ud, bp);
+	if (dead < 0.f)
+		dead = 0.f;
+	gFQDeadS[line] = (gFQDeadS[line] < 0.f) ? dead : (0.8f * gFQDeadS[line] + 0.2f * dead);
+}
+
+// About 2 s until a line has measured its own (matches/lab25-null-s1: a ringed armlab on armpw held near 27 m/s).
+float PadDeadS(int line)
+{
+	if ((line >= 0) && (line < int(gFQDeadS.length())) && (gFQDeadS[line] >= 0.f))
+		return gFQDeadS[line];
+	return 2.f;
+}
+
+// Metal per second a line moves making this unit, at its lathe and its pad.
+float PadMps(int line, int d, float bp)
+{
+	return Catalog::gCostM[d] / (Catalog::BuildSecondsAt(d, bp) + PadDeadS(line));
+}
+
+// What the line's own queue spends [m/s]: queued metal over queued pad seconds.
+float LineQueueMps(int line, float bp)
+{
+	if ((line < 0) || (bp <= 0.f))
+		return 0.f;
+	float m = 0.f, sec = 0.f;
+	for (uint i = 0; i < gFQPendLine.length(); ++i) {
+		if ((gFQPendLine[i] != line) || (gFQPendDef[i] is null))
+			continue;
+		const int d = int(gFQPendDef[i].id);
+		m += Catalog::gCostM[d];
+		sec += Catalog::BuildSecondsAt(d, bp) + PadDeadS(line);
+	}
+	return (sec > 0.f) ? (m / sec) : 0.f;
+}
+
+// Army metal per second this line's armed orders would move at another lathe, over this line's pad time.
+float LineArmyMixMps(int line, float bp)
+{
+	if ((line < 0) || (bp <= 0.f))
+		return 0.f;
+	float m = 0.f, sec = 0.f;
+	for (uint i = 0; i < gFQPendLine.length(); ++i) {
+		if ((gFQPendLine[i] != line) || (gFQPendDef[i] is null))
+			continue;
+		const int d = int(gFQPendDef[i].id);
+		if (!Catalog::gMobile[d] || Catalog::gBuilder[d] || (Catalog::gPower[d] <= 1.f) || Catalog::gKamikaze[d])
+			continue;
+		m += Catalog::gCostM[d];
+		sec += Catalog::BuildSecondsAt(d, bp) + PadDeadS(line);
+	}
+	return (sec > 0.f) ? (m / sec) : 0.f;
+}
+
 // The honest reconcile: the ordered unit APPEARED. CountQueued lags sends by
 // up to ~45s of game time at bench speed, so ledger-vs-queue comparisons
 // starve the line; the finished event does not lie.
@@ -573,6 +645,7 @@ void NoteProduced(CCircuitUnit@ unit)
 			if ((line >= 0) && (line < int(gFQEvt.length()))) {
 				gFQEvt[line] = ai.frame;
 				const int ud = int(unit.circuitDef.id);
+				PadDeadNote(line, ud, gFQPendAt[i]);
 				if (Catalog::gMobile[ud] && !Catalog::gBuilder[ud] && (Catalog::gPower[ud] > 1.f)
 					&& !Catalog::gKamikaze[ud] && (line < int(gFQOutM.length())))
 				{

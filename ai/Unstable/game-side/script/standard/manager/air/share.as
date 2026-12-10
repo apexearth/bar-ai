@@ -50,7 +50,7 @@ void ShareWing()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -95,7 +95,7 @@ float HeldMassAtHome()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {

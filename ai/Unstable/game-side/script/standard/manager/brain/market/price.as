@@ -874,6 +874,7 @@ int gMStallLogAt = 0;
 // priced its walk against that window; charging it again here at the pull
 // rate put a line slot's tCost at 600-900 against a mex's 100-300 and priced
 // the front out of every draw.
+float gPrLastDispS = 0.f, gPrLastDispH = 0.f, gPrLastDur = 0.f, gPrLastShare = 0.f;   // stream and in-flight parts
 float gPrLastDisp = 0.f;   // the last ValueOf's terms, for the convprice line
 float gPrLastRisk = 0.f;
 float gPrLastFlow = 0.f;
@@ -893,6 +894,8 @@ float ValueOf(int defId, float gain, float walkSec, float builderBP, Want@ w,
 	// this is what re-orders fusion AFTER the mexups, with no sequencing
 	// rule anywhere -- the upgrades finish fast AND raise the feed.
 	float displacedM = 0.f;
+	gPrLastDispS = 0.f;
+	gPrLastDispH = 0.f;
 	{
 		const float mInc = Eco::MInc();
 		const float mBank = Eco::MCur();
@@ -958,6 +961,10 @@ float ValueOf(int defId, float gain, float walkSec, float builderBP, Want@ w,
 					}
 					float held = (isMex ? 0.f : DisplacedStreamM()) + hold - ((gain > 0.f) ? gain : 0.f);
 					displacedM = held * dur * share + holdPsM;
+					gPrLastDispS = (isMex ? 0.f : DisplacedStreamM()) * dur * share;
+					gPrLastDispH = hold * dur * share + holdPsM;
+					gPrLastDur = dur;
+					gPrLastShare = share;
 					if (displacedM < 0.f)
 						displacedM = 0.f;
 				}

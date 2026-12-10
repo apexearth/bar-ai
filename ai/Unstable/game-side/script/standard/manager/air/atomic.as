@@ -48,7 +48,7 @@ CCircuitUnit@ AtomicById(int id)
 {
 	if ((gBomberN is null) || (id < 0))
 		return null;
-	array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(gBomberN, Builder::gHomePos, 0.f);
+	array<CCircuitUnit@>@ us = Commanded(gBomberN, Builder::gHomePos, 0.f);
 	if (us is null)
 		return null;
 	for (uint i = 0; i < us.length(); ++i)
@@ -61,7 +61,7 @@ CCircuitUnit@ AtomicScoutById(int id)
 {
 	if ((gAtomLookDef <= 0) || (id < 0))
 		return null;
-	array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(gAtomLookDef),
+	array<CCircuitUnit@>@ us = Commanded(Catalog::Def(gAtomLookDef),
 			Builder::gHomePos, 0.f);
 	if (us is null)
 		return null;
@@ -136,7 +136,7 @@ CCircuitUnit@ AnyAircraft()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k)
@@ -390,7 +390,7 @@ void AtomicLookWatch()
 		const int d = owned[oi];
 		if (!IsLookDef(d))
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(d),
+		array<CCircuitUnit@>@ us = Commanded(Catalog::Def(d),
 				Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;

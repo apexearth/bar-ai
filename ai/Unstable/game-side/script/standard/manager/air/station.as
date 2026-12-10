@@ -80,7 +80,7 @@ void UpdateFighterStations()
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
 		if (fd is null)
 			continue;
-		array<CCircuitUnit@>@ wings = ai.GetOwnUnitsOfDef(fd, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ wings = Commanded(fd, Builder::gHomePos, 0.f);
 		if (wings is null)
 			continue;
 		for (uint i = 0; i < wings.length(); ++i) {
@@ -138,7 +138,7 @@ void RecycleOldFighters()
 	const AIFloat3 foe = aiEnemyMgr.GetEnemyPos();
 	if (!OnMap(foe) || !Builder::gHomeSet)
 		return;
-	array<CCircuitUnit@>@ wings = ai.GetOwnUnitsOfDef(gFighter1, Builder::gHomePos, 0.f);
+	array<CCircuitUnit@>@ wings = Commanded(gFighter1, Builder::gHomePos, 0.f);
 	if ((wings is null) || (wings.length() == 0))
 		return;
 	// One per pass, so the escort thins gradually instead of the whole basic

@@ -351,7 +351,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 				+ "+build" + formatFloat(buildM, "", 0, 0)
 				+ "+late" + formatFloat(lateM, "", 0, 0)
 				+ "+rest" + formatFloat(c.tCost - walkM - buildM - lateM, "", 0, 0)
-				+ " [disp" + formatFloat(gPrLastDisp, "", 0, 0) + " lock" + formatFloat(gPrLastLockC, "", 0, 0)
+				+ " [disp" + formatFloat(gPrLastDisp, "", 0, 0) + "(stream" + formatFloat(gPrLastDispS, "", 0, 0) + " hold" + formatFloat(gPrLastDispH, "", 0, 0) + " dur" + formatFloat(gPrLastDur, "", 0, 0) + " share" + formatFloat(gPrLastShare, "", 0, 2) + " free" + formatFloat(FreeMetalFlow(), "", 0, 1) + ")" + " lock" + formatFloat(gPrLastLockC, "", 0, 0)
 				+ " flow" + formatFloat(gPrLastFlow, "", 0, 0) + " risk" + formatFloat(gPrLastRisk, "", 0, 0)
 				+ " lateC" + formatFloat(gPrLastLateC, "", 0, 0) + " hz" + formatFloat(gPrLastHzShare, "", 0, 2) + "]"
 				+ ") walk=" + formatFloat(walkSec, "", 0, 0)

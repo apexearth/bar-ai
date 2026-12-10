@@ -4,6 +4,8 @@
 // 5.1 v 5.6, metal lost outnumbered 2:1 39% -> 23%, damage efficiency 0.78-0.84 -> 0.88-0.91, kills +2.5k.
 // Except escort: his 08-21 rule, every constructor outside the base keeps one armed guard all game ([12, 1, 100000]);
 // against stock [2, 1, 600], 24 pairs: damage efficiency 0.86-0.97 -> 0.93-1.02, income at 20 min +16.6 (t 2.0), lost -2.1k.
+// Except thr_mod attack 0.25-0.3 (12-02, his decision from games against humans): the army takes fights it avoided
+// at 1.0. Defence, mobile and static are stock: lowered with it they lost to v0.5.23 (3-9-4 against 9-5-2, 12-03).
 // The commented version this replaced is in git history.
 {
 	"quota": {
@@ -15,8 +17,8 @@
 		"attack": 60.0,
 		"thr_mod": {
 			"attack": [
-				1.0,
-				1.0
+				0.25,
+				0.3
 			],
 			"defence": [
 				1.0,

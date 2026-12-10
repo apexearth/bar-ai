@@ -190,7 +190,7 @@ void UsNudgeOne()
 			return;
 		}
 		if (!StockQuietUnit(u, "unstick"))
-			u.CmdMoveTo(to);
+			u.CmdClearMoveTo(to);
 		const bool bld = Catalog::gBuilder[int(u.circuitDef.id)];
 		if (bld)
 			++gUsBNudged;

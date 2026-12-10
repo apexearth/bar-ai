@@ -1417,6 +1417,10 @@ const float TUNE_CON_FEED_HEADROOM = 1.847f;
 //   surplus -- the supers' 60s affordability bar applied to units). See docs/tunables.md.
 const float TUNE_UNIT_AFFORD_S = 120.f;
 
+// STANDOUT_X [times the field median] -- in a game with changed unit stats, a ground unit this far above the
+//   median of dps x hp / cost^2 is the one to mass. See docs/tunables.md.
+const float TUNE_STANDOUT_X = 20.f;
+
 // DEF_SETBACK [elmos] -- front defence sites step this far back from the
 //   contested edge toward home, so the frame survives building; most tower
 //   ranges (430+) still cover the edge it stepped back from.
@@ -1697,6 +1701,8 @@ const float TUNE_BP_TRAVEL = 0.f;
 const float TUNE_LIFT_TURRETS = 0.f;   // [toggle 0/1] lift.as: with no line short of lathe a transport is priced on the idle turrets it can fly to the frame furthest from done, and eco-only mode may build it (his 10-20)
 const float TUNE_LIFT_HANDS = 0.f;   // [toggle 0/1] lift.as: a ground builder walking to a far job is flown when the seconds saved at its own lathe beat the AA risk on the route times plane and cargo (the commander: everything we own) (his 10-20)
 const float TUNE_AIR_RICH = 1.f;
+const float TUNE_SCORE_READ = 0.f;   // [toggle 0/1] worth.as: the unit score reads damage-only reach, one volley as alpha, an aircraft's sweep per pass (12-08 test arm)
+const float TUNE_AIR_YIELD = 0.f;   // [toggle 0/1] production.as: air plants yield to better lines like any lab, every plant compared on ground-hitting units only (12-08 test arm)
 const float TUNE_LRPC_PRIZE = 1.f;   // [toggle 0/1] want_super.as LrpcGain: a gun's kills priced like a bomber's (metal + output until rebuilt, NaPrizeOf)
 const float TUNE_MEX_COVER_SITE = 1.f;   // [toggle 0/1] execute.as: the interior-gun waiver needs the site to cover the mex; doorway slides to the nearer lane edge
 const float TUNE_STOCK_HEAL = 1.f;   // [toggle 0/1] RetreatTask.cpp + rules_rezzer.as: a wounded stock unit goes to the manned medic station when nearer than the haven
@@ -1950,6 +1956,7 @@ const float TUNE_SPAM_RAIDERS = 1.f;
 const float TUNE_SPAM_SEND = 1.f;   // [toggle 0/1] hooks.as SpamSend: late fodder gets one fight order at their base and none after
 const float TUNE_SPAM_SHELL = 1.f;   // [toggle 0/1] hooks.as SpamShellPick: late fodder moves to where fire on our structures comes from (his 11-07)
 const float TUNE_WING_BUILD = 1.f;   // [toggle 0/1] air/wing.as WingShort: the armed wing's bombers/fighters unmuted on the basic plant and its escort in the fighter target (his 11-07)
+const float TUNE_AIR_ARMY_CELLS = 0.f; // [toggle 0/1] air/nnair.as NaArmyCands: their ground army blobs are strike cells when no economy cell is in reach (12-03; 4v4 2-0-2, 1v1 2-4-2, left off)
 const float TUNE_AIR_AA_UNLOCK = 0.f; // [toggle 0/1] air/nnair.as NaAACands: seen AA clusters offered to the bombers at their metal plus the strike they unlock (his 11-07)
 const float TUNE_AIR_LATE_COPY = 0.f; // [toggle 0/1] want_plant.as AirLateCopy: a copy of the advanced air plant once its nano block is full while the wing waits (his 11-07)
 const float TUNE_AIR_FULL_LOSS = 0.f; // [toggle 0/1] air/nnair.as NaEval: a bomber run is priced at its whole wing's cost (his 11-07)

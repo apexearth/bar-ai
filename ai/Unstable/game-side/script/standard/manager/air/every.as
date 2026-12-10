@@ -263,7 +263,7 @@ bool EvHuntLaunch(CCircuitUnit@ unit)
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
 		if (fd is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(fd, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(fd, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -449,13 +449,36 @@ float EvSeatCaution()
 	AIFloat3 smh;
 	const bool front = !IsAirLead() && !Market::gEcoRole && Military::TeamHasSheltered()
 		&& (Market::ShelterMate(smh) < 0);
-	if (!Duel() && !front)
+	if (Duel() || front) {
+		const float t = Market::ArmyTarget();
+		if (t <= 1.f)
+			return 1.f;
+		const float f = Market::ArmyValue() / t;
+		return (f > 1.f) ? 1.f : ((f < 0.f) ? 0.f : f);
+	}
+	return EvOpeningCaution();
+}
+
+// Every other seat (his 12-05: a ground lab and an air plant by minute 4.5 on every seat, every game): the plant is
+// worth the share of one fill of the army's spend that the ground army already stands at. Past one fill it reads 1,
+// so nothing changes once the army stands. The economy seat and a seat that has seen their aircraft are not held.
+float EvOpeningCaution()
+{
+	// their aircraft seen: the first plant is the answer to them and is not held; a second one is
+	if (Market::gEcoRole || Market::EcoOnly()
+		|| ((aiEnemyMgr.GetEnemyCostFresh(RT::AIR) > 0.f) && (Market::OwnAirPlants() == 0)))
 		return 1.f;
-	const float t = Market::ArmyTarget();
-	if (t <= 1.f)
-		return 1.f;
-	const float f = Market::ArmyValue() / t;
-	return (f > 1.f) ? 1.f : ((f < 0.f) ? 0.f : f);
+	// Air is worth what the ground lets it be (his 12-05: bombs do not stop a ground army, and anti-air kills planes
+	// cheaply): the share of the ground attack that can reach home which home already holds, at any minute.
+	const float dr = Military::DangerRatio(Military::DangerHorizonS());
+	const float safe = (dr > 1.f) ? (1.f / dr) : 1.f;
+	const float own = Market::ArmyValue();
+	const float fill = Market::ArmyTargetFull() - own;
+	if (fill <= 1.f)
+		return safe;
+	float f = own / fill;
+	f = (f > 1.f) ? 1.f : ((f < 0.f) ? 0.f : f);
+	return (f < safe) ? f : safe;
 }
 
 // the conHalf's hands term for an air plant: spilled metal is metal short of hands, whatever the gap reads
@@ -599,7 +622,7 @@ void EveryStat()
 		const int d = own[oi];
 		if (!Catalog::gFlyer[d] || !Catalog::gMobile[d])
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(d), Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(Catalog::Def(d), Builder::gHomePos, 0.f);
 		const int n = (us is null) ? 0 : int(us.length());
 		if (n == 0)
 			continue;

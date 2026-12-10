@@ -185,7 +185,7 @@ _SENTINELS = [
     ("ai/Unstable/game-side/script/standard/manager/air/teamair.as", r"distance2D\(TairRally\(\)\)",
      "team air launches gunships at the rally only"),
     ("ai/Unstable/game-side/script/standard/manager/air/nnair.as", r"NaWingLaunch\(", "a gunship wing out is not joined"),
-    ("ai/Unstable/game-side/script/standard/manager/air/cover.as", r"GetOwnUnitsOfDef\(fd, orig, nearR\)",
+    ("ai/Unstable/game-side/script/standard/manager/air/cover.as", r"(?:GetOwnUnitsOfDef|Commanded)\(fd, orig, nearR\)",
      "cover takes fighters where its plane starts"),
     ("ai/Unstable/game-side/script/standard/manager/military/nnsiege.as", r"if \(!gSgReady \|\| !GthOn\(\)\)",
      "a siege that marched pulls no one"),

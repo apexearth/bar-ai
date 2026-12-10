@@ -805,8 +805,6 @@
 			},
 			"legmos": {
 				"role": ["skirmish", "air"],
-				"threat": {"surf": 0.2},
-				"power": 0.1,
 				"retreat": 0.8
 			},
 			"leglts": {

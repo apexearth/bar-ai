@@ -557,75 +557,66 @@ CCircuitUnit@ ConToGive(const AIFloat3& in toHome, float &out bestD)
 	return best;
 }
 
-// THE TECH SEAT HANDS OUT (TUNE_TEAM_TECH). It keeps its own share of the hands it
-// holds, in proportion to its own upgrade hands against the allies' uncovered ones,
-// and gives the rest one at a time: smooth weighted round robin on each ally's
-// uncovered hands, so each is served in proportion, the nearest first on a tie.
+// THE TECH SEAT HANDS OUT (TUNE_TEAM_TECH). It keeps its first hand, then gives one at a
+// time to the ally still owed one that holds the fewest, the nearest first on a tie.
 void TeamTechGift(int mineN)
 {
 	const array<int>@ roster = Market::TeamTechRoster();
 	const float hx = ai.ReadTeamValue(ai.teamId, "homex", -1.f);
 	const float hz = ai.ReadTeamValue(ai.teamId, "homez", -1.f);
 	const AIFloat3 myHome(hx, 0.f, hz);
-	array<int> ids;
-	array<float> u;
+	int pick = -1;
+	int pickN = 0;
+	float pickD = 0.f;
 	float total = 0.f;
 	for (uint i = 0; i < roster.length(); ++i) {
 		const int id = roster[i];
 		if (id == ai.teamId)
 			continue;
 		float need = Market::TtUncovered(id);
+		int has = int(ai.ReadTeamValue(id, TV_T2CON, 0.f) + 0.5f);
 		// An ally republishes its count every few seconds; a hand just given is not in it yet.
 		Market::TtSlot(id);
-		if (ai.frame - Market::gTtGivenAt[id] < 10 * SECOND)
+		if (ai.frame - Market::gTtGivenAt[id] < 10 * SECOND) {
 			need -= 1.f;
+			++has;
+		}
 		if (need <= 0.f)
 			continue;
-		ids.insertLast(id);
-		u.insertLast(need);
 		total += need;
-	}
-	if (total <= 0.f)
-		return;
-	const float own = float(Market::UpgradeHandsWant());
-	int keep = int(ceil(float(mineN) * own / (own + total)));
-	if (keep < 1)
-		keep = 1;
-	if (OwnUpgradesFirst() && (int(own) > keep))
-		keep = int(own);
-	if (mineN <= keep)
-		return;
-	int pick = -1;
-	float pickC = 0.f, pickD = 0.f;
-	for (uint i = 0; i < ids.length(); ++i) {
-		const int id = ids[i];
-		Market::gTtCredit[id] += u[i];
 		const AIFloat3 h(ai.ReadTeamValue(id, "homex", 0.f), 0.f, ai.ReadTeamValue(id, "homez", 0.f));
 		const float dd = h.distance2D(myHome);
-		if ((pick < 0) || (Market::gTtCredit[id] > pickC)
-				|| ((Market::gTtCredit[id] == pickC) && (dd < pickD))) {
+		if ((pick < 0) || (has < pickN) || ((has == pickN) && (dd < pickD))) {
 			pick = id;
-			pickC = Market::gTtCredit[id];
+			pickN = has;
 			pickD = dd;
 		}
 	}
+	const int askPick = Market::TtAskPick();
+	if (askPick >= 0)
+		pick = askPick;
+	if ((pick < 0) || (mineN < 2))
+		return;
+	// Hand h+1 is worth 1/(h(h+1)) of the first (UpgradeHandsWant), so one moves while it leaves the ally holding
+	// no more than us; hands past our own upgrade crew go regardless. Own crew first, the first gift left at
+	// minute 6.7 from a lab that stood at 3.9.
+	const int own = Market::UpgradeHandsWant();
+	if ((askPick < 0) && (pickN + 1 > mineN - 1) && (mineN <= own))
+		return;
 	const AIFloat3 toHome(ai.ReadTeamValue(pick, "homex", 0.f), 0.f, ai.ReadTeamValue(pick, "homez", 0.f));
 	float bestD = 0.f;
 	CCircuitUnit@ best = ConToGive(toHome, bestD);
-	if (best is null) {
-		for (uint i = 0; i < ids.length(); ++i)
-			Market::gTtCredit[ids[i]] -= u[i];
+	if (best is null)
 		return;
-	}
-	Market::gTtCredit[pick] -= total;
 	array<CCircuitUnit@> give = {best};
 	// join-arrive: a constructor handed over, not sent to a fight
+	ai.PublishTeamValue("cgift", float(best.id));
 	ai.GiveUnits(give, pick);
 	Market::TeamTechNoteGift(pick);
 	++gConGiftShipped;
 	AiLog(Factory::T() + "apex: congift -> t=" + pick + " " + best.circuitDef.GetName()
-		+ " #" + best.id + " dist=" + int(bestD) + " mine=" + mineN + " keep=" + keep
-		+ " owed=" + int(total) + " teamtech (total " + gConGiftShipped + ")");
+		+ " #" + best.id + " dist=" + int(bestD) + " mine=" + mineN + " keep=" + (mineN - 1)
+		+ " ally=" + pickN + " owed=" + int(total) + ((askPick >= 0) ? " ask" : "") + " teamtech (total " + gConGiftShipped + ")");
 }
 
 void UpdateConGift()
@@ -696,6 +687,7 @@ void UpdateConGift()
 			continue;
 		array<CCircuitUnit@> give = {best};
 		// join-arrive: a constructor handed over, not sent to a fight
+		ai.PublishTeamValue("cgift", float(best.id));
 		ai.GiveUnits(give, to);
 		++gConGiftShipped;
 		gConGiftTo = to;

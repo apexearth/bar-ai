@@ -41,7 +41,7 @@ CCircuitUnit@ FighterById(Id id)
 		CCircuitDef@ fd = (pass == 0) ? gFighter1 : gFighter;
 		if (fd is null)
 			continue;
-		array<CCircuitUnit@>@ ws = ai.GetOwnUnitsOfDef(fd, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ ws = Commanded(fd, Builder::gHomePos, 0.f);
 		if (ws is null)
 			continue;
 		for (uint i = 0; i < ws.length(); ++i)
@@ -80,7 +80,7 @@ int Cover(CCircuitUnit@ vip, const AIFloat3& in to, const string& in why)
 			continue;
 		// apex_gather: the cover leaves with its plane, so only fighters where it starts go
 		const float nearR = Military::AirGthOn() ? ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R) * 2.f : 0.f;
-		array<CCircuitUnit@>@ ws = ai.GetOwnUnitsOfDef(fd, orig, nearR);
+		array<CCircuitUnit@>@ ws = Commanded(fd, orig, nearR);
 		if (ws is null)
 			continue;
 		for (uint i = 0; i < ws.length(); ++i) {
@@ -199,7 +199,7 @@ CCircuitUnit@ WaveBomberFor(CCircuitUnit@ fighter)
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k)

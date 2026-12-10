@@ -83,6 +83,15 @@ array<float> gSurfAlpha;
 array<float> gAirAlpha;
 array<float> gLandRange;  // and the reach, likewise: armamph's VTOL missile reaches 600, its laser 275
 array<float> gAirRange;
+// What the score reads (worth.as): reach from weapons that deal damage, and one volley (burst x projectiles).
+array<float> gScoreLandR;
+array<float> gScoreAirR;
+array<float> gVolAlpha;
+array<float> gVolSurf;
+array<float> gVolAir;
+array<float> gScoreDps;
+array<float> gScoreSurfDps;
+array<float> gScoreAirDps;
 // Can this weapon actually hit something that is MOVING: instant-hit beams and
 // rifles, cannons whose shell is fast for their range, and TRACKING missiles.
 // A slow un-tracked rocket fails it -- reach it cannot land on a mover is reach
@@ -111,6 +120,22 @@ array<bool> gAdvHand;    // a mobile builder that can raise economy no T1 hand c
 
 bool gInited = false;
 
+bool ScoreReadDiff(float a, float b) { return abs(a - b) > 0.005f * ((a > b) ? a : b) + 0.01f; }
+void ScoreReadLog(int i)
+{
+	if (!ScoreReadDiff(gAlpha[i], gVolAlpha[i]) && !ScoreReadDiff(gSurfAlpha[i], gVolSurf[i])
+		&& !ScoreReadDiff(gAirAlpha[i], gVolAir[i]) && !ScoreReadDiff(gLandRange[i], gScoreLandR[i])
+		&& !ScoreReadDiff(gAirRange[i], gScoreAirR[i]) && !ScoreReadDiff(gSurfDps[i], gScoreSurfDps[i]))
+		return;
+	AiLog("apex: score-read def=" + Def(i).GetName()
+		+ " alpha=" + formatFloat(gAlpha[i], "", 0, 1) + "->" + formatFloat(gVolAlpha[i], "", 0, 1)
+		+ " surfAlpha=" + formatFloat(gSurfAlpha[i], "", 0, 1) + "->" + formatFloat(gVolSurf[i], "", 0, 1)
+		+ " airAlpha=" + formatFloat(gAirAlpha[i], "", 0, 1) + "->" + formatFloat(gVolAir[i], "", 0, 1)
+		+ " landR=" + formatFloat(gLandRange[i], "", 0, 0) + "->" + formatFloat(gScoreLandR[i], "", 0, 0)
+		+ " airR=" + formatFloat(gAirRange[i], "", 0, 0) + "->" + formatFloat(gScoreAirR[i], "", 0, 0)
+		+ " surfDps=" + formatFloat(gSurfDps[i], "", 0, 1) + "->" + formatFloat(gScoreSurfDps[i], "", 0, 1));
+}
+
 void Init()
 {
 	if (gInited)
@@ -137,6 +162,8 @@ void Init()
 	gDps.resize(n); gAlpha.resize(n); gAoe.resize(n);
 	gSurfDps.resize(n); gAirDps.resize(n); gSurfAlpha.resize(n); gAirAlpha.resize(n);
 	gLandRange.resize(n); gAirRange.resize(n);
+	gScoreLandR.resize(n); gScoreAirR.resize(n); gVolAlpha.resize(n); gVolSurf.resize(n); gVolAir.resize(n);
+	gScoreDps.resize(n); gScoreSurfDps.resize(n); gScoreAirDps.resize(n);
 	gSurfDpsOn = ai.GetTunable("apex_surf_dps", TUNE_SURF_DPS) > 0.f;
 	gAimTrue.resize(n); gDumbFire.resize(n);
 	gSurfT.resize(n); gAirT.resize(n); gWaterT.resize(n); gRole.resize(n); gKamikaze.resize(n);
@@ -215,6 +242,15 @@ void Init()
 		gAirAlpha[i]     = gSurfDpsOn ? cdef.GetRawAirDmg() : gAlpha[i];
 		gLandRange[i]    = gSurfDpsOn ? cdef.GetLandRange() : gMaxRange[i];
 		gAirRange[i]     = gSurfDpsOn ? cdef.GetAirRange() : gMaxRange[i];
+		gVolAlpha[i]     = cdef.GetVolleyDmg();
+		gVolSurf[i]      = gSurfDpsOn ? cdef.GetVolleySurfDmg() : gVolAlpha[i];
+		gVolAir[i]       = gSurfDpsOn ? cdef.GetVolleyAirDmg() : gVolAlpha[i];
+		gScoreLandR[i]   = gSurfDpsOn ? cdef.GetLandRangeDmg() : cdef.GetMaxRangeDmg();
+		gScoreAirR[i]    = gSurfDpsOn ? cdef.GetAirRangeDmg() : cdef.GetMaxRangeDmg();
+		gScoreDps[i]     = cdef.GetScoreDps();
+		gScoreSurfDps[i] = gSurfDpsOn ? cdef.GetScoreSurfDps() : gScoreDps[i];
+		gScoreAirDps[i]  = gSurfDpsOn ? cdef.GetScoreAirDps() : gScoreDps[i];
+		ScoreReadLog(i);
 		gAoe[i]          = cdef.GetAoe();
 		gAimTrue[i]      = cdef.IsAlwaysHitDef();
 		gDumbFire[i]     = cdef.IsDumbFireDef();

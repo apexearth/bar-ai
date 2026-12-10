@@ -92,7 +92,7 @@ void Vanguard()
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
 		if (fd is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(fd, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(fd, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -161,7 +161,7 @@ void VanguardWatch()
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
@@ -222,7 +222,7 @@ int FlightHave()
 		if (IsFlightDef(int(d)))
 			n += Market::gOwnCount[d] + Brain::PendAnyOf(int(d));
 	}
-	return n + HeldFighters();
+	return n + HomeFighters();
 }
 
 // Fighters at home fly the look too, and come back to the wing after.
@@ -292,7 +292,7 @@ void FlightWatch()
 		const int d = owned[oi];
 		if (!IsFlightDef(d))
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(d), Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(Catalog::Def(d), Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint i = 0; i < us.length(); ++i) {
@@ -318,7 +318,7 @@ void FlightWatch()
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
 		if (fd is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(fd, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(fd, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint i = 0; i < us.length(); ++i) {

@@ -89,7 +89,11 @@ int gLagNoGain = 0;
 // that only manages 1x reads as recovered on sim speed; how late our orders land says how far behind it is. Behind
 // is the measured order lag past the lowest this game has read (its local floor, the probe's own ~1 s cadence)
 // by more than that floor and a second. TUNE_LAG_BEHIND.
+// The floor is the lowest of every reading, never under the probe's 1 s cadence, and is used from the 31st reading:
+// a single 0.2 s first sample made it, and ordinary 1.7 s medians then read as behind for the rest of the game
+// (12-03, mostly the second seat).
 float gLagFloor = -1.f;
+int gLagReads = 0;
 float BehindS()
 {
 	if (ai.GetTunable("apex_lag_behind", TUNE_LAG_BEHIND) <= 0.f)
@@ -97,8 +101,11 @@ float BehindS()
 	const float lag = ai.GetOrderLagSec();
 	if (lag <= 0.f)
 		return 0.f;
-	if ((gLagFloor < 0.f) || (lag < gLagFloor))
-		gLagFloor = lag;
+	const float low = (lag < 1.f) ? 1.f : lag;
+	if ((gLagFloor < 0.f) || (low < gLagFloor))
+		gLagFloor = low;
+	if (++gLagReads < 31)
+		return 0.f;
 	const float over = lag - gLagFloor;
 	return (over > gLagFloor + 1.f) ? over : 0.f;
 }

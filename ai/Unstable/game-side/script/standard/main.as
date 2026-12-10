@@ -336,6 +336,7 @@ void AiUnitGiven(CCircuitUnit@ unit)
 	if (gFinishedClearPending == int(unit.id))
 		gFinishedClearPending = -1;   // ours before, given away and back
 	UnitFinishedInner(unit, false);
+	Market::GiftWalkNote(unit);
 	AiLog(Factory::T() + "apex: unit-given "
 		+ ((unit.circuitDef !is null) ? unit.circuitDef.GetName() : "?") + " #" + unit.id
 		+ " t2con=" + Market::CeilingConsAny());

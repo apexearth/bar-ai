@@ -168,7 +168,7 @@ void SweepPenVerdicts()
 			if (v !is null) {
 				const AIFloat3 to = gPenExit[i] + gPenDir[i] * (UNBLOCK_RING * 0.5f);
 				if (!StockQuietUnit(v, "unblock"))
-					v.CmdMoveTo(OnMap(to) ? to : gPenExit[i]);
+					v.CmdClearMoveTo(OnMap(to) ? to : gPenExit[i]);
 				MarkPenMoved(gPenVictim[i], v.GetPos(ai.frame));
 				++gUnblockWalks;
 				AiLog(Factory::T() + "apex: unblock-walk " + v.circuitDef.GetName()
@@ -411,7 +411,7 @@ bool StartMoveTest(CCircuitUnit@ unit, const AIFloat3& in at)
 	const AIFloat3 to = at + dir * UNBLOCK_REACH;
 	if (!OnMap(to) || StockQuietUnit(unit, "unblock"))
 		return false;
-	unit.CmdMoveTo(to);
+	unit.CmdClearMoveTo(to);
 	gTestId.insertLast(unit.id);
 	gTestFrom.insertLast(at);
 	gTestFrame.insertLast(ai.frame);
@@ -783,7 +783,7 @@ void UpdateMoveTests()
 			++gTestStrikes[i];
 			gTestFrame[i] = frame;
 			if (!StockQuietUnit(u, "unblock"))
-				u.CmdMoveTo(at + gTestDir[i] * (UNBLOCK_RING * 0.5f));
+				u.CmdClearMoveTo(at + gTestDir[i] * (UNBLOCK_RING * 0.5f));
 			++i;
 			continue;
 		}

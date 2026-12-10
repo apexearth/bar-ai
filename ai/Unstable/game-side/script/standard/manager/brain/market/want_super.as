@@ -631,6 +631,7 @@ bool AdvPlantInFlight()
 // losing -- the same "huge no no" one tier down. Same law, same waiver.
 bool AnyPlantInFlight()
 {
+	gAdvInFlightRow = -1;
 	for (uint ci = 0; ci < ComLen(); ++ci) {
 		if (gComState[ci] == CS_FINISHED)
 			continue;
@@ -647,6 +648,7 @@ bool AnyPlantInFlight()
 		// re-adopts it, and the frame rotted.
 		if (ComIsOrphan(ci))
 			continue;
+		gAdvInFlightRow = int(ci);
 		return true;
 	}
 	return false;
@@ -1245,6 +1247,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				+ " at=" + int(at.x) + "," + int(at.z)
 				+ " gain=" + formatFloat(gain, "", 0, 2)
 				+ " m=" + int(c.mCost) + " t=" + int(c.tCost)
+				+ " tWalk=" + int(gPrLastWalkC) + " tBuild=" + int(gPrLastBuildC) + " tLate=" + int(gPrLastLateC)
+				+ " tLock=" + int(gPrLastLockC) + " disp=" + int(gPrLastDisp) + "(stream" + formatFloat(gPrLastDispS, "", 0, 0) + " hold" + formatFloat(gPrLastDispH, "", 0, 0) + " dur" + formatFloat(gPrLastDur, "", 0, 0) + " share" + formatFloat(gPrLastShare, "", 0, 2) + " free" + formatFloat(FreeMetalFlow(), "", 0, 1) + ")" + " risk=" + int(gPrLastRisk)
+				+ " flow=" + int(gPrLastFlow) + " inc=" + int(Eco::MInc())
 				+ " v=" + formatFloat(c.value * 1000.f, "", 0, 2)
 				+ " best=" + ((w.def is null) ? "none" : (SuperName(w.spotId) + ":" + w.def.GetName()))
 				+ " bestV=" + formatFloat(w.value * 1000.f, "", 0, 2));

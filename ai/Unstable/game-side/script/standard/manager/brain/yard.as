@@ -205,7 +205,7 @@ void YardWatch()
 	const AIFloat3 exitTo = fp + dir * (halfD + 2.f * halfW + 48.f);
 	for (uint i = 0; i < inside.length(); ++i) {
 		if (OnMap(exitTo) && !Military::StockQuietUnit(inside[i], "yard")) {
-			inside[i].CmdMoveTo(exitTo);
+			inside[i].CmdClearMoveTo(exitTo);
 			++pushed;
 		}
 	}
@@ -215,7 +215,7 @@ void YardWatch()
 		away.SafeNormalize2D();
 		const AIFloat3 to = apron[i].GetPos(now) + away * (2.f * halfW);
 		if (OnMap(to) && !Military::StockQuietUnit(apron[i], "yard")) {
-			apron[i].CmdMoveTo(to);
+			apron[i].CmdClearMoveTo(to);
 			++pushed;
 		}
 	}

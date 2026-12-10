@@ -79,8 +79,30 @@ float LifeShare(int d, float h)
 	return l * (1.f - pow(2.7182818f, -h / l)) / h;
 }
 
+bool gAirWorthDumped = false;
+void AirWorthDump()
+{
+	if (gAirWorthDumped || (ai.frame < 60 * SECOND))
+		return;
+	gAirWorthDumped = true;
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::ValidId(d) || !Catalog::gAvailable[d] || !Catalog::gFlyer[d] || Catalog::gBuilder[d])
+			continue;
+		AiLog("apex: air-worth " + Catalog::Def(d).GetName()
+			+ " core=" + formatFloat(Market::UnitCoreRaw(d), "", 0, 4)
+			+ " dps=" + formatFloat(Market::WorthDps(d), "", 0, 1) + " alpha=" + formatFloat(Market::WorthAlpha(d), "", 0, 1)
+			+ " hp=" + formatFloat(Catalog::gHealth[d], "", 0, 0) + " rng=" + formatFloat(Market::WorthRange(d), "", 0, 0)
+			+ " aoe=" + formatFloat(Catalog::gAoe[d], "", 0, 0) + " m=" + formatFloat(Catalog::gCostM[d], "", 0, 0)
+			+ " pmod=" + formatFloat(Market::PowerMod(d), "", 0, 3) + " power=" + formatFloat(Catalog::gPower[d], "", 0, 2)
+			+ " surfT=" + formatFloat(Catalog::gSurfT[d], "", 0, 2) + " airT=" + formatFloat(Catalog::gAirT[d], "", 0, 2)
+			+ " rawDps=" + formatFloat(Catalog::gDps[d], "", 0, 1) + " kam=" + (Catalog::gKamikaze[d] ? 1 : 0)
+			+ " scorable=" + (Market::WorthScorable(d) ? 1 : 0));
+	}
+}
+
 void LifeStat()
 {
+	AirWorthDump();
 	string s = "";
 	for (uint d = 1; d < gLifeLived.length(); ++d) {
 		if ((gLifeDead[d] == 0) || !Catalog::gFlyer[d] || Catalog::gBuilder[d])

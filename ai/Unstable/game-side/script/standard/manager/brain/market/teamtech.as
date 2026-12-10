@@ -18,6 +18,22 @@ const string TV_TT_SHORT = "ttshort";
 const string TV_TT_PAID  = "ttpaid";
 const string TV_TT_INC   = "ttinc";
 const string TV_TT_OWN   = "ttown";   // every seat's own advanced lab: 2 standing, 1 coming, 0 none
+const string TV_TT_MADE  = "ttmade";  // advanced constructors the tech seat's lab has turned out
+const string TV_TT_GOT   = "ttg";     // + ally id: constructors the tech seat has given that ally
+const string TV_TT_ASK    = "ttask";    // constructors this seat has paid the tech seat for
+const string TV_TT_ASKTO  = "ttaskto";  // the seat those were paid to
+const string TV_TT_SERVED = "tts";      // + ally id: paid constructors the tech seat has handed that ally
+int gTtAskPaid = 0;
+int gTtAskSeat = -1;
+int gTtAskOpen = 0;
+int gTtAskOrdered = 0;
+array<int> gTtAskServed;
+int gTtMade = 0;
+int gTtLabSince = -1;
+int gTtGot = 0;
+int gTtUseWant = 0;
+float gTtGiftRate = 0.f;
+float gTtPrepaid = 0.f;
 int gTtPayOn = -1;
 float gTtPaid = 0.f;
 float gTtShort = 0.f;
@@ -48,7 +64,6 @@ int gTtLastMine = -1;
 int gTtGivenTick = 0;
 array<int> gTtGivenTo;
 array<int> gTtGivenAt;
-array<float> gTtCredit;
 
 bool TeamTechOn()
 {
@@ -93,8 +108,7 @@ float TtUncovered(int id)
 
 void TtSlot(int id)
 {
-	while (int(gTtCredit.length()) <= id) {
-		gTtCredit.insertLast(0.f);
+	while (int(gTtGivenTo.length()) <= id) {
 		gTtGivenTo.insertLast(0);
 		gTtGivenAt.insertLast(-1000000);
 	}
@@ -282,12 +296,14 @@ int TtOwnLab(float &out prog, int &out lab)
 	return st;
 }
 
-// What our own first advanced lab would take to deliver one advanced hand.
-// ...and the hands this seat is short of, all of them, from its own lab: the window the shared lab is compared over
-// (labtest 10-29: against the first hand alone, 36-91 s in a rich game, the shared lab covered 5-7% and every seat
-// built its own).
-float TtOwnAllSec(int hands)
+// The cheapest advanced lab we could build that turns out an advanced constructor, or -1.
+int gTtCheapAt = -1;
+int gTtCheap = -1;
+int TtCheapLab()
 {
+	if (gTtCheapAt == ai.frame)
+		return gTtCheap;
+	gTtCheapAt = ai.frame;
 	int lab = -1;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
 		if (!Catalog::gAvailable[d] || !TtAdvPlant(d)
@@ -296,6 +312,17 @@ float TtOwnAllSec(int hands)
 		if (((lab < 0) || (Catalog::gCostM[d] < Catalog::gCostM[lab])) && (TtConOf(d) >= 0))
 			lab = d;
 	}
+	gTtCheap = lab;
+	return lab;
+}
+
+// What our own first advanced lab would take to deliver one advanced hand.
+// ...and the hands this seat is short of, all of them, from its own lab: the window the shared lab is compared over
+// (labtest 10-29: against the first hand alone, 36-91 s in a rich game, the shared lab covered 5-7% and every seat
+// built its own).
+float TtOwnAllSec(int hands)
+{
+	const int lab = TtCheapLab();
 	if (lab < 0)
 		return 0.f;
 	return TtLabSec(lab, 0.f) + float((hands > 1) ? hands : 1) * TtConSec(TtConOf(lab), lab);
@@ -319,17 +346,38 @@ float TeamTechLineNeed(CCircuitUnit@ f)
 
 float TtOwnPathSec()
 {
-	int lab = -1;
-	for (int d = 1; d <= Catalog::gDefCount; ++d) {
-		if (!Catalog::gAvailable[d] || !TtAdvPlant(d)
-				|| ((Factory::userData[d].attr & Factory::Attr::T2) == 0) || !CanBuildEver(d))
-			continue;
-		if (((lab < 0) || (Catalog::gCostM[d] < Catalog::gCostM[lab])) && (TtConOf(d) >= 0))
-			lab = d;
-	}
+	const int lab = TtCheapLab();
 	if (lab < 0)
 		return 0.f;
 	return TtLabSec(lab, 0.f) + TtConSec(TtConOf(lab), lab);
+}
+
+// What a seat asks the team lab for: the hands that clear its upgrade backlog by the time its own lab would
+// deliver a first one. Its whole upgrade crew read as 70-89 constructors owed in an 8v8 and cover near zero.
+int TtUseWant(int want)
+{
+	if (want <= 1)
+		return want;
+	const float readyF = ai.ReadTeamValue(gTtSeat, TV_TT_READY, float(ai.frame));
+	const float ready = (readyF > float(ai.frame)) ? ((readyF - float(ai.frame)) / float(SECOND)) : 0.f;
+	const float win = TtOwnPathSec() - ready;
+	if (win <= 0.f)
+		return 1;
+	const int n = int(ceil(float(gUpHandsB) * gUpHandsT / win));
+	return (n < 1) ? 1 : ((n > want) ? want : n);
+}
+
+// Every mobile builder's lathe: what can be put on the lab beside its own arm and ring.
+float TtHandsBP()
+{
+	float bp = 0.f;
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		const int c = own[i];
+		if ((gOwnCount[uint(c)] > 0) && Catalog::gMobile[c] && Catalog::gBuilder[c])
+			bp += float(gOwnCount[uint(c)]) * Catalog::gBuildPower[c];
+	}
+	return bp;
 }
 
 void TeamTechTick()
@@ -337,12 +385,14 @@ void TeamTechTick()
 	if (!TeamTechOn() || (ai.frame < gTtAt))
 		return;
 	gTtAt = ai.frame + 5 * SECOND;
-	const int want = UpgradeHandsWant();
-	ai.PublishTeamValue(TV_TT_WANT, float(want));
 	const int advBefore = gTtOwnAdv;
 	const float coverBefore = gTtCover;
 	TtElect();
 	const bool me = TeamTechIsSeat();
+	const int full = UpgradeHandsWant();
+	const int want = (me || !TeamTechActive()) ? full : TtUseWant(full);
+	gTtUseWant = want;
+	ai.PublishTeamValue(TV_TT_WANT, float(want));
 	ai.PublishTeamValue(TV_TT_SEAT, me ? 1.f : 0.f);
 	float prog = 0.f;
 	int lab = -1;
@@ -371,9 +421,13 @@ void TeamTechTick()
 		}
 		gTtInflow += 0.3f * (got / 5.f - gTtInflow);
 		gTtExtraInc = gTtInflow;
+		// The lab takes what its arm, its ring and every hand we can put on it lathe; one line's drain left the
+		// team paying 20-30 m/s while a single payer banked thousands.
 		float drain = 0.f;
+		const float hands = TtHandsBP();
 		if ((st == 1) && (lab > 0)) {
-			const float bs = Catalog::BuildSecondsAt(lab, EffBP(0.f));
+			const float eff = EffBP(0.f);
+			const float bs = Catalog::BuildSecondsAt(lab, (hands > eff) ? hands : eff);
 			drain = Catalog::gCostM[lab] / ((bs > 1.f) ? bs : 1.f);
 		} else if ((st == 2) && (lab > 0) && (TtConOf(lab) >= 0)) {
 			float owed = 0.f;
@@ -382,7 +436,7 @@ void TeamTechTick()
 					owed += TtUncovered(gTtRoster[i]);
 			if (owed > 0.5f) {
 				const int con = TtConOf(lab);
-				const float bs = Catalog::BuildSecondsAt(con, TtLabBP(lab));
+				const float bs = Catalog::BuildSecondsAt(con, TtLabBP(lab) + hands);
 				drain = Catalog::gCostM[con] / ((bs > 1.f) ? bs : 1.f);
 			}
 		}
@@ -414,8 +468,16 @@ void TeamTechTick()
 	gTtTown = 0.f;
 	gTtReadyS = 0.f;
 	gTtRateA = 0.f;
+	gTtGiftRate = 0.f;
+	gTtPrepaid = 0.f;
+	gTtGot = 0;
+	gTtAskOpen = 0;
 	if (me) {
 		gTtLabState = st;
+		if (st < 2)
+			gTtLabSince = -1;
+		else if (gTtLabSince < 0)
+			gTtLabSince = ai.frame;
 		ai.PublishTeamValue(TV_TT_LAB, float(st));
 		float rate = 0.f;
 		float ready = float(ai.frame);
@@ -428,23 +490,70 @@ void TeamTechTick()
 		}
 		ai.PublishTeamValue(TV_TT_RATE, rate);
 		ai.PublishTeamValue(TV_TT_READY, ready);
+		int givenAll = 0;
 		for (uint i = 0; i < gTtRoster.length(); ++i) {
-			if (gTtRoster[i] != ai.teamId)
-				gTtOwed += TtUncovered(gTtRoster[i]);
+			const int id = gTtRoster[i];
+			if (id == ai.teamId)
+				continue;
+			gTtOwed += TtUncovered(id);
+			TtSlot(id);
+			givenAll += gTtGivenTo[id];
+			ai.PublishTeamValue(TV_TT_GOT + id, float(gTtGivenTo[id]));
+			gTtAskOpen += TtAskOpenOf(id);
+			ai.PublishTeamValue(TV_TT_SERVED + id, float(gTtAskServed[id]));
 		}
 		const int mine = CeilingConsAny();
 		if (gTtLastMine >= 0) {
 			const int add = mine - gTtLastMine + gTtGivenTick;
-			if (add > 0)
+			if (add > 0) {
 				gTtBuilt += add;
+				gTtMade += add;
+			}
 		}
 		gTtLastMine = mine;
 		gTtGivenTick = 0;
+		ai.PublishTeamValue(TV_TT_MADE, float(gTtMade));
+		if ((gTtLabSince >= 0) && (ai.frame > gTtLabSince))
+			gTtGiftRate = float(givenAll) * float(SECOND) / float(ai.frame - gTtLabSince);
 		return;
 	}
 	if (!TeamTechActive())
 		return;
 	gTtLabState = int(ai.ReadTeamValue(gTtSeat, TV_TT_LAB, 0.f) + 0.5f);
+	if (gTtLabState < 2)
+		gTtLabSince = -1;
+	else if (gTtLabSince < 0)
+		gTtLabSince = ai.frame;
+	// Hands paid for and not yet handed over.
+	gTtGot = int(ai.ReadTeamValue(gTtSeat, TV_TT_GOT + ai.teamId, 0.f) + 0.5f);
+	const int ownLab = TtCheapLab();
+	const int ownCon = (ownLab >= 0) ? TtConOf(ownLab) : -1;
+	if (gTtAskSeat != gTtSeat) {
+		gTtAskSeat = gTtSeat;
+		gTtAskPaid = 0;
+	}
+	if ((gTtPayOn != 0) && (gTtLabState > 0) && (ownCon >= 0) && (Catalog::gCostM[ownCon] > 1.f)) {
+		const int served = int(ai.ReadTeamValue(gTtSeat, TV_TT_SERVED + ai.teamId, 0.f) + 0.5f);
+		const float cost = Catalog::gCostM[ownCon];
+		if ((gTtAskPaid - served < 1) && (CeilingConsAny() < want) && (Eco::MCur() >= cost)) {
+			ai.SendResources(cost, 0.f, gTtSeat);
+			gTtPaid += cost;
+			++gTtAskPaid;
+			AiLog(Factory::T() + "apex: ttask t=" + ai.teamId + " -> t" + gTtSeat + " paid=" + int(cost)
+				+ " asks=" + gTtAskPaid + " served=" + served + " have=" + CeilingConsAny() + " want=" + want
+				+ " lab=" + gTtLabState);
+		}
+	}
+	ai.PublishTeamValue(TV_TT_ASK, float(gTtAskPaid));
+	ai.PublishTeamValue(TV_TT_ASKTO, float(gTtSeat));
+	if ((ownCon >= 0) && (Catalog::gCostM[ownCon] > 1.f)) {
+		const float pre = gTtPaid / Catalog::gCostM[ownCon] - float(gTtGot);
+		gTtPrepaid = (pre > 0.f) ? pre : 0.f;
+	}
+	// A standing lab's life in seconds, never under one tick.
+	const float stood = (gTtLabSince >= 0) ? (float(ai.frame - gTtLabSince) / float(SECOND) + 5.f) : 0.f;
+	if (stood > 0.f)
+		gTtGiftRate = float(gTtGot) / stood;
 	if ((gTtLabState <= 0) || (want <= 0))
 		return;
 	{
@@ -470,13 +579,23 @@ void TeamTechTick()
 		if ((id != ai.teamId) && (id != gTtSeat))
 			dAll += TtUncovered(id);
 	}
-	const float techU = TtUncovered(gTtSeat);
-	gTtRateA = ai.ReadTeamValue(gTtSeat, TV_TT_RATE, 0.f) * dAll / (dAll + techU);
+	// THE RATE IS WHAT ARRIVED, not what the lab could make: the nominal rate read 2-3x the hands really given
+	// (0.21-0.35/s against 0.08-0.12/s) and 0.075/s while none were. Before our first, our share of what the
+	// standing lab has made, with one constructor at the nominal time as the prior; no lab standing, nothing.
+	if (gTtGot > 0) {
+		gTtRateA = gTtGiftRate;
+	} else if (stood > 0.f) {
+		const float nominal = ai.ReadTeamValue(gTtSeat, TV_TT_RATE, 0.f);
+		if (nominal > 0.f) {
+			const float made = ai.ReadTeamValue(gTtSeat, TV_TT_MADE, 0.f);
+			gTtRateA = (made + 1.f) / (stood + 1.f / nominal) * d / (dAll + TtUncovered(gTtSeat));
+		}
+	}
 	const float readyF = ai.ReadTeamValue(gTtSeat, TV_TT_READY, float(ai.frame));
 	gTtReadyS = (readyF > float(ai.frame)) ? ((readyF - float(ai.frame)) / float(SECOND)) : 0.f;
 	gTtTown = TtOwnAllSec(int(d + 0.5f));
 	const float span = gTtTown - gTtReadyS;
-	float served = (span > 0.f) ? (gTtRateA * span * d / dAll) : 0.f;
+	float served = ((span > 0.f) ? (gTtRateA * span) : 0.f) + gTtPrepaid;
 	if (served > d)
 		served = d;
 	gTtCover = (float(have) + served) / float(want);
@@ -486,8 +605,17 @@ void TeamTechTick()
 // gTtCover of its upgrade hands, and upgrades are gTtUpShare of what the lab is for.
 float TeamTechMul(int d, bool count)
 {
-	if ((gTtCover <= 0.f) || (gTtOwnAdv > 0) || !Catalog::ValidId(d)
-			|| ((Factory::userData[d].attr & Factory::Attr::T2) == 0) || Catalog::gMobile[d])
+	if ((gTtOwnAdv > 0) || !TtAdvPlant(d) || (TtConOf(d) < 0))
+		return 1.f;
+	// A team lab standing or coming supplies the constructors: a seat asks it for them, and its own lab is then
+	// worth only the advanced army it would field (the plant kind's production half).
+	if (TeamTechActive() && !TeamTechIsSeat() && (gTtLabState > 0)) {
+		if (count) {
+			++gTtDiscN;
+		}
+		return 0.f;
+	}
+	if (gTtCover <= 0.f)
 		return 1.f;
 	float m = 1.f - gTtCover * gTtUpShare;
 	if (m < 0.f)
@@ -505,8 +633,57 @@ float TeamTechOwed()
 	return TeamTechIsSeat() ? gTtOwed : 0.f;
 }
 
+int TtAskOpenOf(int id)
+{
+	while (int(gTtAskServed.length()) <= id)
+		gTtAskServed.insertLast(0);
+	if (ai.ReadTeamValue(id, TV_TT_ASKTO, -1.f) != float(ai.teamId))
+		return 0;
+	const int n = int(ai.ReadTeamValue(id, TV_TT_ASK, 0.f) + 0.5f) - gTtAskServed[id];
+	return (n > 0) ? n : 0;
+}
+
+// The asker served the fewest so far: on a tie the first in the roster took every constructor (t7 got twelve
+// while five paid asks waited).
+int TtAskPick()
+{
+	int pick = -1;
+	int least = 0;
+	for (uint i = 0; i < gTtRoster.length(); ++i) {
+		const int id = gTtRoster[i];
+		if ((id == ai.teamId) || (TtAskOpenOf(id) <= 0))
+			continue;
+		if ((pick < 0) || (gTtAskServed[id] < least)) {
+			least = gTtAskServed[id];
+			pick = id;
+		}
+	}
+	return pick;
+}
+
+// A PAID ASK IS BUILT FIRST: the tech seat's lab makes a constructor for each one it cannot serve from the hands it
+// holds past its first, ahead of the ranking.
+CCircuitDef@ TeamTechAskOrder(CCircuitUnit@ fac)
+{
+	if ((fac is null) || !TeamTechIsSeat() || (gTtAskOpen <= 0))
+		return null;
+	const int f = int(fac.circuitDef.id);
+	if (!TtAdvPlant(f))
+		return null;
+	const int con = TtConOf(f);
+	if (con < 0)
+		return null;
+	const int spare = CeilingConsAny() - 1;
+	if (gTtAskOpen <= ((spare > 0) ? spare : 0) + CeilingConsInFlight())
+		return null;
+	++gTtAskOrdered;
+	return Catalog::Def(con);
+}
+
 void TeamTechNoteGift(int to)
 {
+	if (TtAskOpenOf(to) > 0)
+		++gTtAskServed[to];
 	TtSlot(to);
 	++gTtGivenTo[to];
 	gTtGivenAt[to] = ai.frame;
@@ -540,12 +717,66 @@ void TeamTechStat()
 		+ " disc=" + gTtDiscN + " mul=" + formatFloat((gTtDiscN > 0) ? (gTtDiscSum / float(gTtDiscN)) : 1.f, "", 0, 2)
 		+ " ownAdv=" + gTtOwnAdv + " anyway=" + gTtAnyway
 		+ " | pay short=" + formatFloat(gTtShort, "", 0, 1) + " inflow=" + formatFloat(gTtInflow, "", 0, 1)
-		+ " paid=" + int(gTtPaid));
+		+ " paid=" + int(gTtPaid)
+		+ " | useWant=" + gTtUseWant + " got=" + gTtGot + " giftRate=" + formatFloat(gTtGiftRate, "", 0, 3)
+		+ " prepaid=" + formatFloat(gTtPrepaid, "", 0, 2) + " made=" + gTtMade
+		+ " | ask paid=" + gTtAskPaid + " open=" + gTtAskOpen + " ordered=" + gTtAskOrdered);
 	gTtDiscN = 0;
 	gTtDiscSum = 0.f;
 	gTtAnyway = 0;
 	gTtBuilt = 0;
 	gTtGiven = 0;
+}
+
+// A HANDED-OVER CONSTRUCTOR WALKS HOME FIRST. Elected where it was handed over, three seats' constructors chased
+// the same four extractors beside the giver's base, and four of seven seats held no advanced extractor at minute 10.
+array<int> gGiftWalkTill(32001, -1);
+int gGiftWalkN = 0;
+int gGiftWalkDone = 0;
+
+void GiftWalkNote(CCircuitUnit@ u)
+{
+	if ((u is null) || !Builder::gHomeSet || !u.circuitDef.IsMobile() || !u.circuitDef.IsBuilder())
+		return;
+	const int id = int(u.id);
+	if ((id < 0) || (id >= int(gGiftWalkTill.length())))
+		return;
+	array<Id>@ mates = ai.GetTeamIds();
+	if (mates is null)
+		return;
+	for (uint i = 0; i < mates.length(); ++i) {
+		const int from = int(mates[i]);
+		if ((from == ai.teamId) || (int(ai.ReadTeamValue(from, "cgift", -1.f) + 0.5f) != id))
+			continue;
+		const int d = int(u.circuitDef.id);
+		const float spd = (Catalog::gSpeed[d] > 1.f) ? Catalog::gSpeed[d] : 1.f;
+		const float walk = u.GetPos(ai.frame).distance2D(Builder::gHomePos) / spd;
+		gGiftWalkTill[id] = ai.frame + int((2.f * walk + 10.f) * SECOND);
+		++gGiftWalkN;
+		AiLog(Factory::T() + "apex: giftwalk start " + u.circuitDef.GetName() + " #" + id + " from=t" + from
+			+ " walk=" + int(walk) + "s");
+		return;
+	}
+}
+
+IUnitTask@ GiftWalk(CCircuitUnit@ u)
+{
+	const int id = int(u.id);
+	if ((id < 0) || (id >= int(gGiftWalkTill.length())) || (gGiftWalkTill[id] < 0))
+		return null;
+	const AIFloat3 here = u.GetPos(ai.frame);
+	const float dd = here.distance2D(Builder::gHomePos);
+	const float reach = 600.f;   // the election's own near-a-site distance
+	if ((dd <= reach) || (ai.frame >= gGiftWalkTill[id])) {
+		AiLog(Factory::T() + "apex: giftwalk end #" + id + " dist=" + int(dd)
+			+ ((dd <= reach) ? " home" : " late") + " (" + (gGiftWalkDone + 1) + "/" + gGiftWalkN + ")");
+		gGiftWalkTill[id] = -1;
+		++gGiftWalkDone;
+		return null;
+	}
+	const int d = int(u.circuitDef.id);
+	const float spd = (Catalog::gSpeed[d] > 1.f) ? Catalog::gSpeed[d] : 1.f;
+	return aiBuilderMgr.Enqueue(TaskB::Move(Task::Priority::HIGH, Builder::gHomePos, int((dd / spd + 10.f) * SECOND)));
 }
 
 }  // namespace Market

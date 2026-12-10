@@ -407,6 +407,7 @@ void WaterSamplesBuild()
 // Enemy ships and yards we know of: what a torpedo can hit. Its own count on a
 // slow clock -- the water census runs only for the naval lead.
 int gWcFoeWet = 0;
+float gWcFoeWetM = 0.f;
 int gWetCountAt = -999999;
 int EnemyWetCount()
 {
@@ -416,6 +417,7 @@ int EnemyWetCount()
 	const AIFloat3 mid(float(AiTerrainWidth()) * 0.5f, 0.f, float(AiTerrainHeight()) * 0.5f);
 	const float r = float(AiTerrainWidth() + AiTerrainHeight());
 	int n = 0;
+	float m = 0.f;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
 		if (!Catalog::gAvailable[d])
 			continue;
@@ -423,12 +425,21 @@ int EnemyWetCount()
 				&& (PlantClass(d) == PC_WATER);
 		if (!yard && !(IsNavyDef(d) && Catalog::gMobile[d]))
 			continue;
-		n += ai.CountEnemyDefNear(d, mid, r);
+		const int c = ai.CountEnemyDefNear(d, mid, r);
+		n += c;
+		m += float(c) * Catalog::gCostM[d];
 	}
+	gWcFoeWetM = m;
 	if (n != gWcFoeWet)
 		AiLog("apex: foewet t=" + ai.teamId + " " + gWcFoeWet + "->" + n);
 	gWcFoeWet = n;
 	return n;
+}
+// Metal of the enemy ships and yards we know of.
+float EnemyWetM()
+{
+	EnemyWetCount();
+	return gWcFoeWetM;
 }
 
 bool WaterControlled()

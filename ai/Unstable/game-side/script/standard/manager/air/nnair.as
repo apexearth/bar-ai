@@ -56,6 +56,11 @@ int gNaBreachLogAt = 0;
 array<AIFloat3> gNaEcoP;        // their economy: where, what, what its death costs them
 array<int> gNaEcoD;
 array<float> gNaEcoV;
+array<AIFloat3> gNaArmP;        // their ground army, as last seen
+array<int> gNaArmD;
+bool gNaCellArmy = false;       // the cell the last decision chose is their army
+int gNaArmyCandN = 0, gNaArmyBestN = 0, gNaArmyGoN = 0;
+float gNaArmySeenM = 0.f;
 array<AIFloat3> gNaAAP;         // their ground and static AA: where, reach, air dps
 array<float> gNaAAR;
 array<float> gNaAAV;
@@ -85,6 +90,7 @@ class NaCand {
 	float aaT = 0.f;      // air dps over the cell
 	float aaR = 0.f;      // the longest air reach among the AA over it
 	float aaH = 0.f;      // the health of the AA over it
+	bool army = false;
 }
 
 class NaPrice {
@@ -92,6 +98,7 @@ class NaPrice {
 	float v = 0.f, hp = 0.f, aaT = 0.f, aaPath = 0.f, aaFtr = 0.f;
 	float flyS = 0.f, killS = 0.f, killF = 0.f, lossN = 0.f, lossM = 0.f, netM = 0.f;
 	int n = 0;
+	bool army = false;
 }
 
 bool IsGunshipDef(int d)
@@ -151,7 +158,7 @@ float NaEscortDps()
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
 		if (fd is null)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(fd, Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(fd, Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		const float per = NaAirDps(int(fd.id));
@@ -231,12 +238,14 @@ void NaSnapEnemy(const AIFloat3& in foe)
 	gNaAAP.resize(0); gNaAAR.resize(0); gNaAAV.resize(0); gNaAAD.resize(0);
 	gNaFtP.resize(0); gNaFtS.resize(0); gNaFtV.resize(0);
 	gNaTurP.resize(0); gNaTurD.resize(0);
+	gNaArmP.resize(0); gNaArmD.resize(0);
 	if (gNaSpotInc < 0.f) {
 		float s = 0.f;
 		for (uint i = 0; i < Market::gAllSpotInc.length(); ++i)
 			s += Market::gAllSpotInc[i];
 		gNaSpotInc = (Market::gAllSpotInc.length() > 0) ? s / float(Market::gAllSpotInc.length()) : 0.f;
 	}
+	const bool armyOn = ai.GetTunable("apex_air_army_cells", TUNE_AIR_ARMY_CELLS) > 0.f;
 	const int total = aiEnemyMgr.GetEnemyUnitTotal();
 	for (int i = 0; i < total; ++i) {
 		const int d = aiEnemyMgr.GetEnemyUnitDefAt(i);
@@ -256,6 +265,13 @@ void NaSnapEnemy(const AIFloat3& in foe)
 				gNaAAR.insertLast(Catalog::gAirRange[d]);
 				gNaAAV.insertLast(aDps);
 				gNaAAD.insertLast(d);
+			}
+		} else if (armyOn && Catalog::gMobile[d] && !Catalog::gFlyer[d] && !Catalog::gBuilder[d]
+			&& (Catalog::gPower[d] > 1.f) && (Catalog::gCostM[d] > 0.f)) {
+			const AIFloat3 p = aiEnemyMgr.GetEnemyUnitPosAt(i);
+			if (!Catalog::gSub[d] && (p.y >= -16.f)) {
+				gNaArmP.insertLast(p);
+				gNaArmD.insertLast(d);
 			}
 		} else if (!Catalog::gMobile[d] && (Catalog::gMaxRange[d] > 0.f) && (Catalog::gSurfT[d] > 0.f)) {
 			gNaTurP.insertLast(aiEnemyMgr.GetEnemyUnitPosAt(i));
@@ -358,6 +374,72 @@ void NaCands(float r, array<NaCand@>& out cs)
 		}
 	}
 	gNaCs = cs;
+}
+
+// THEIR ARMY IS A CELL WHEN THEIR ECONOMY IS OUT OF REACH (todo/air-swarms-slow-push). Every cell was economy, so
+// a wing their anti-air spends before it finishes anything had nothing to price above zero and stood at home.
+// The densest blobs of their ground army, each worth its metal against the AA over it, the same race as any
+// cell. Offered only then: 12-03, offered always, the first wings of a game left an open economy for 130 metal
+// of army (0-2-2 against the same build without it).
+void NaArmyCands(float r, array<NaCand@>& cs)
+{
+	gNaArmySeenM = 0.f;
+	const uint nA = gNaArmP.length();
+	if ((nA == 0) || (r <= 0.f))
+		return;
+	const int gw = int(float(AiTerrainWidth()) / r) + 1, gh = int(float(AiTerrainHeight()) / r) + 1;
+	array<float> m(gw * gh), sx(gw * gh), sz(gw * gh);
+	for (uint i = 0; i < m.length(); ++i) {
+		m[i] = 0.f; sx[i] = 0.f; sz[i] = 0.f;
+	}
+	for (uint e = 0; e < nA; ++e) {
+		int x = int(gNaArmP[e].x / r), z = int(gNaArmP[e].z / r);
+		x = (x < 0) ? 0 : ((x >= gw) ? gw - 1 : x);
+		z = (z < 0) ? 0 : ((z >= gh) ? gh - 1 : z);
+		const float c = Catalog::gCostM[gNaArmD[e]];
+		m[z * gw + x] += c;
+		sx[z * gw + x] += c * gNaArmP[e].x;
+		sz[z * gw + x] += c * gNaArmP[e].z;
+		gNaArmySeenM += c;
+	}
+	array<int> top;
+	const uint want = NA_CANDS / 4;
+	for (uint i = 0; i < m.length(); ++i) {
+		if (m[i] <= 0.f)
+			continue;
+		uint at = top.length();
+		while ((at > 0) && (m[top[at - 1]] < m[i]))
+			--at;
+		if (at >= want)
+			continue;
+		top.insertAt(at, int(i));
+		if (top.length() > want)
+			top.removeLast();
+	}
+	for (uint i = 0; i < top.length(); ++i) {
+		NaCand c;
+		c.army = true;
+		c.at = AIFloat3(sx[top[i]] / m[top[i]], 0.f, sz[top[i]] / m[top[i]]);
+		for (uint e = 0; e < nA; ++e) {
+			if (gNaArmP[e].distance2D(c.at) <= r) {
+				c.v += Catalog::gCostM[gNaArmD[e]];
+				c.hp += Catalog::gHealth[gNaArmD[e]];
+				++c.n;
+			}
+		}
+		for (uint e = 0; e < gNaAAP.length(); ++e) {
+			if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e] + r * 0.5f) {
+				c.aaT += gNaAAV[e];
+				c.aaH += Catalog::gHealth[gNaAAD[e]];
+				if (gNaAAR[e] > c.aaR)
+					c.aaR = gNaAAR[e];
+			}
+		}
+		if (c.n > 0) {
+			cs.insertLast(c);
+			++gNaArmyCandN;
+		}
+	}
 }
 
 // The AA over each cell of the map, so a building's cover is one read.
@@ -682,7 +764,7 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	if ((gNaObsDmg >= 0.f) && (got > gNaObsDmg * N))
 		got = gNaObsDmg * N;
 	if (res !is null) {
-		res.at = c.at; res.v = c.v; res.hp = c.hp; res.n = c.n; res.aaT = c.aaT;
+		res.at = c.at; res.v = c.v; res.hp = c.hp; res.n = c.n; res.aaT = c.aaT; res.army = c.army;
 		res.aaPath = pathAAx; res.aaFtr = ftrA; res.flyS = flyS; res.killS = tk;
 		res.killF = killF; res.lossN = lossN; res.lossM = lossN * cost1;
 		res.netM = got - lossN * cost1;
@@ -705,7 +787,7 @@ void NaSnapGroup(int kind, float& out grpM, float& out hp, float& out dps, float
 			CCircuitDef@ d = StrikeDef(i);
 			if (d is null)
 				continue;
-			array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(d, Builder::gHomePos, 0.f);
+			array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
 			if (us is null)
 				continue;
 			for (uint k = 0; k < us.length(); ++k) {
@@ -766,6 +848,93 @@ AIFloat3 NaFoe()
 	if (!OnMap(foe))
 		foe = aiEnemyMgr.GetEnemyPos();
 	return foe;
+}
+
+array<NaPrice@> gNaAskP;
+array<uint> gNaAskI;
+int gNaAskDec = 0, gNaAskGot = 0, gNaAskMiss = 0;
+float gNaAskWait = 0.f;
+
+// Every candidate a decision priced, so a model can be taught the whole choice, not only the winner. Joined to its
+// "apex: nnair" line by t, f and kind; i is the candidate's index, the army cells after the economy cells.
+void NaLogCand(int kind, uint i, int n, float cost1, NaPrice@ p)
+{
+	gNaAskP.insertLast(p);
+	gNaAskI.insertLast(i);
+	AiLog("apex: nnair-cand t=" + ai.teamId + " f=" + ai.frame + " kind=" + kind + " i=" + i + " at=" + int(p.at.x)
+		+ "," + int(p.at.z) + " v=" + int(p.v) + " hp=" + int(p.hp) + " bld=" + p.n + " army=" + (p.army ? 1 : 0)
+		+ " wing=" + n + " planeM=" + int(cost1) + " aaT=" + int(p.aaT) + " aaPath=" + int(p.aaPath) + " aaFtr="
+		+ int(p.aaFtr) + " flyS=" + int(p.flyS) + " killS=" + int(p.killS) + " killF=" + Market::NnF(p.killF, 3)
+		+ " lossN=" + Market::NnF(p.lossN, 2) + " netM=" + int(p.netM));
+}
+
+// The helper's scores replace the rule's expected kill and loss per candidate (Fable L128). The DLL hands it the list
+// and waits for the answer; no answer (no --air-ask, no helper, a timeout) keeps the rule's numbers, and a score equal
+// to the rule's at its printed precision keeps the rule's exact one, so an echo changes nothing. Returns the index in
+// gNaAskP of the best candidate after the scores, -1 with no answer.
+int NaAsk(int kind, int n, float grpM, float hpSum, float dpsSum, float spd, float cost1, float obs)
+{
+	gNaAskWait = 0.f;
+	const uint nc = gNaAskP.length();
+	if (nc == 0)
+		return -1;
+	++gNaAskDec;
+	const int held = (kind == 0) ? HomeBombers() : n;
+	string q = "Q " + gNaAskDec + " " + ai.frame + " " + kind + " " + nc + " " + held + "\n";
+	array<float> kM(nc), lM(nc);
+	for (uint k = 0; k < nc; ++k) {
+		NaPrice@ p = gNaAskP[k];
+		kM[k] = p.netM + p.lossM;
+		lM[k] = p.lossM;
+		q += "A " + gNaAskDec + " " + gNaAskI[k] + " " + int(p.at.x) + " " + int(p.at.z) + " " + int(p.v) + " "
+			+ int(p.hp) + " " + p.n + " " + (p.army ? 1 : 0) + " " + n + " " + int(grpM) + " " + int(hpSum) + " "
+			+ int(dpsSum) + " " + Market::NnF(spd, 2) + " " + int(cost1) + " " + int(p.aaT) + " " + int(p.aaPath) + " "
+			+ int(p.aaFtr) + " " + Market::NnF(p.flyS, 1) + " " + Market::NnF(p.killS, 1) + " "
+			+ Market::NnF(p.killF, 3) + " " + Market::NnF(p.lossN, 3) + " " + Market::NnF(kM[k], 2) + " "
+			+ Market::NnF(lM[k], 2) + " " + Market::NnF(obs, 3) + "\n";
+	}
+	const string rep = ai.ArmyNetAirAsk(q);
+	if (rep.length() == 0) {
+		++gNaAskMiss;
+		return -1;
+	}
+	++gNaAskGot;
+	int moved = 0, scored = 0;
+	array<string>@ lines = rep.split("\n");
+	for (uint l = 0; l < lines.length(); ++l) {
+		array<string>@ t = lines[l].split(" ");
+		if ((t.length() >= 3) && (t[0] == "W") && (int(parseInt(t[1])) == gNaAskDec)) {
+			const float w = float(parseFloat(t[2]));
+			gNaAskWait = (w > 0.f) ? w : 0.f;
+			continue;
+		}
+		if ((t.length() < 5) || (t[0] != "S") || (int(parseInt(t[1])) != gNaAskDec))
+			continue;
+		const uint ci = uint(parseInt(t[2]));
+		for (uint k = 0; k < nc; ++k) {
+			if (gNaAskI[k] != ci)
+				continue;
+			++scored;
+			const float rk = float(parseFloat(t[3]));
+			const float rl = float(parseFloat(t[4]));
+			if ((abs(rk - kM[k]) > 0.006f) || (abs(rl - lM[k]) > 0.006f)) {
+				NaPrice@ p = gNaAskP[k];
+				p.lossM = rl;
+				p.lossN = (cost1 > 0.f) ? rl / cost1 : p.lossN;
+				p.netM = rk - rl;
+				++moved;
+			}
+			break;
+		}
+	}
+	int bestK = 0;
+	for (uint k = 1; k < nc; ++k)
+		if (gNaAskP[k].netM > gNaAskP[bestK].netM)
+			bestK = int(k);
+	AiLog("apex: nnair-ask t=" + ai.teamId + " f=" + ai.frame + " kind=" + kind + " dec=" + gNaAskDec + " cands=" + nc
+		+ " scored=" + scored + " moved=" + moved + " wait=" + Market::NnF(gNaAskWait, 1) + " best=" + gNaAskI[bestK]
+		+ " net=" + int(gNaAskP[bestK].netM) + " got=" + gNaAskGot + " miss=" + gNaAskMiss);
+	return bestK;
 }
 
 // One decision for one group. Returns the option chosen, -1 when there was no group.
@@ -871,6 +1040,9 @@ int NaDecide(int kind, const string why)
 	bool have = false;
 	uint bestI = 0;
 	const float escD = (kind == 0) ? NaEscortDps() : 0.f;
+	bool ecoReach = false;
+	gNaAskP.resize(0);
+	gNaAskI.resize(0);
 	for (uint i = 0; i < cs.length(); ++i) {
 		const float flyS = ctr.distance2D(cs[i].at) / spd;
 		const float pAA = NaPathAA(ctr, cs[i].at);
@@ -884,15 +1056,41 @@ int NaDecide(int kind, const string why)
 		} else {
 			NaEval(cs[i], pAA, fAA, n, h, dps1, cost1, spd, flyS, kind == 0, obs, p);
 		}
+		NaLogCand(kind, i, n, cost1, p);
+		if ((p.killF > 0.f) || (cs[i].aaT + pAA + fAA <= 0.f))
+			ecoReach = true;
 		if (!have || (p.netM > best.netM)) {
 			@best = p;
 			have = true;
 			bestI = i;
 		}
 	}
+	if (have && !ecoReach && (ai.GetTunable("apex_air_army_cells", TUNE_AIR_ARMY_CELLS) > 0.f)) {
+		array<NaCand@> arm;
+		NaArmyCands(r, arm);
+		for (uint i = 0; i < arm.length(); ++i) {
+			const float flyS = ctr.distance2D(arm[i].at) / spd;
+			NaPrice@ p = NaPrice();
+			NaEval(arm[i], NaPathAA(ctr, arm[i].at), NaEscorted(kind, NaFighterAA(arm[i].at, flyS), escD),
+				n, h, dps1, cost1, spd, flyS, kind == 0, obs, p);
+			NaLogCand(kind, cs.length() + i, n, cost1, p);
+			if (p.netM > best.netM) {
+				@best = p;
+				bestI = cs.length();
+			}
+		}
+	}
+	gNaAskWait = 0.f;
+	if (have) {
+		const int k = NaAsk(kind, n, grpM, hpSum, dpsSum, spd, cost1, obs);
+		if (k >= 0) {
+			@best = gNaAskP[k];
+			bestI = (gNaAskI[k] >= cs.length()) ? cs.length() : gNaAskI[k];
+		}
+	}
 	if (have && (kind == 0) && NaEscortOn()) {
 		EvSnapFoeAir();
-		const float live = NaFighterAA(cs[bestI].at, ctr.distance2D(cs[bestI].at) / spd);
+		const float live = NaFighterAA(best.at, ctr.distance2D(best.at) / spd);
 		gNaFtrNeed = (gEvFoeFtrDps > live) ? gEvFoeFtrDps : live;
 		if (ai.frame >= gNaEscSetLogAt) {
 			gNaEscSetLogAt = ai.frame + 60 * SECOND;
@@ -902,12 +1100,12 @@ int NaDecide(int kind, const string why)
 	}
 	int rule;
 	if (have)
-		rule = (best.netM > 0.f) ? NA_GO : NA_WAIT;
+		rule = (best.netM > gNaAskWait) ? NA_GO : NA_WAIT;
 	else
 		rule = legacy ? NA_GO : NA_WAIT;   // nothing of theirs known: the wing's own clock
 	array<float> st;
 	Market::NnState(null, st);
-	const int held = (kind == 0) ? HeldBombers() : n;
+	const int held = (kind == 0) ? HomeBombers() : n;
 	array<float> f;
 	f.insertLast(float(kind));
 	f.insertLast(float(n));
@@ -989,7 +1187,7 @@ int NaDecide(int kind, const string why)
 		if (gNaWaitFrom < 0)
 			gNaWaitFrom = ai.frame;
 		if (have && (chosen == NA_WAIT) && ((best.netM >= 0.f) || (ai.GetTunable("apex_air_cadence_net", 1.f) <= 0.f)) && (ai.frame - gNaWaitFrom >= AIR_CADENCE)
-			&& (BomberMass() >= DeadlineBombBar()) && (BomberMass() >= NaFinishBar()))
+			&& (CmdBomberMass() >= DeadlineBombBar()) && (CmdBomberMass() >= NaFinishBar()))
 		{
 			chosen = NA_GO;
 			pr[NA_WAIT] = 0.f;
@@ -1018,6 +1216,13 @@ int NaDecide(int kind, const string why)
 		ln += ((o == 0) ? " | " : " ; ") + NaName(o) + "," + Market::NnF(w[o], 4) + "," + Market::NnF(pr[o], 6);
 	ln += " | chosen=" + chosen;
 	AiLog(ln);
+	if (have && best.army) {
+		++gNaArmyBestN;
+		if (chosen == NA_GO)
+			++gNaArmyGoN;
+	}
+	if (kind == 0)
+		gNaCellArmy = have && best.army && (chosen == NA_GO);
 	EvNoteWing(kind, chosen, have, best.netM, n, have && (bestI >= ex0) && (bestI < ex1));
 	NaBind(kind, chosen, best, have, why, r);
 	Perf::Add("air.nnair", _t);
@@ -1323,9 +1528,17 @@ float NaTargetGain(int d, float fillSec, float armyGap)
 		if (held >= gNaNeedN[k])
 			return 0.f;
 		const float fs = (fillSec > 1.f) ? fillSec : 180.f;
-		const float own = gNaNeedV[k] / fs;
+		float needV = gNaNeedV[k];
+		// needV is net of the planes lost; the measured return is gross, so the plane's cost comes off it.
+		const float oneWay = OneWayBlend(d, needV / float(gNaNeedN[k]) + Catalog::gCostM[d], 1);
+		if (oneWay >= 0.f) {
+			needV = (oneWay - Catalog::gCostM[d]) * float(gNaNeedN[k]);
+			if (needV <= 0.f)
+				return 0.f;
+		}
+		const float own = needV / fs;
 		const float spend = float(gNaNeedN[k]) * Catalog::gCostM[d];
-		const float viaGap = ((armyGap > 0.f) && (spend > 0.f)) ? armyGap / fs * gNaNeedV[k] / spend : 0.f;
+		const float viaGap = ((armyGap > 0.f) && (spend > 0.f)) ? armyGap / fs * needV / spend : 0.f;
 		return (viaGap > own) ? viaGap : own;
 	}
 	return 0.f;
@@ -1525,7 +1738,8 @@ void NaUpdate()
 		AiLog(Factory::T() + "apex: nnair-stat t=" + ai.teamId + " dec=" + gNaDecN + " go=" + gNaGoN
 			+ " dev=" + gNaDevN + " goB=" + gNaGoB + " late=" + gNaLateN + " ruleHeld=" + gNaRuleHeldN + " deep=" + gNaDeepN + " goG=" + gNaGoG + " pulled=" + gNaPullN
 			+ " gun=" + gn + " home=" + home + " out=" + away + " gunNow=" + gNaGunNow + " refused=" + gNaRefusedN
-			+ " held=" + HeldBombers() + " need" + need + " flat=" + Market::NnF(gNaFlat, 2));
+			+ " held=" + HeldBombers() + " need" + need + " flat=" + Market::NnF(gNaFlat, 2)
+			+ " armyM=" + int(gNaArmySeenM) + " armyBest=" + gNaArmyBestN + " armyGo=" + gNaArmyGoN);
 	}
 }
 

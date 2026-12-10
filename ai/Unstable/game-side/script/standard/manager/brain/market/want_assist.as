@@ -564,14 +564,27 @@ void AssistEcoList()
 	for (uint i = 0; i < gJobTask.length(); ++i) {
 		IUnitTask@ t = gJobTask[i];
 		if ((t is null) || t.IsDead() || (t.GetType() != Task::Type::BUILDER)
-			|| (t.buildDef is null) || (gJobGain[i] <= 0.f))
+			|| (t.buildDef is null))
 			continue;
+		const bool up = (gJobKind[i] == WK_MEXUP);
+		if (up)
+			++gAuJobs;
+		if (gJobGain[i] <= 0.f) {
+			if (up)
+				++gAuNoGain;
+			continue;
+		}
 		const int d = int(t.buildDef.id);
 		if (!AeEcoKind(gJobKind[i], d))
 			continue;
 		const uint workers = Requests::Workers(t);
-		if ((workers == 0) && (t.target is null))
+		if ((workers == 0) && (t.target is null)) {
+			if (up)
+				++gAuNoFrame;
 			continue;   // nobody there and no frame: nothing to lathe yet
+		}
+		if (up)
+			++gAuListed;
 		const AIFloat3 bp = t.GetBuildPos();
 		if (!OnMap(bp))
 			continue;
@@ -599,6 +612,9 @@ float gAeOfferV = 0.f, gAeTakenV = 0.f, gAeAltV = 0.f;
 array<int> gAeOfferK(WK_REPAIR + 1);
 array<int> gAeTakenK(WK_REPAIR + 1);
 int gAeStatAt = 0;
+// extractor-upgrade frames: jobs seen by the sweep, listed, and why a hand passed one by
+int gAuJobs = 0, gAuNoGain = 0, gAuNoFrame = 0, gAuListed = 0;
+int gAuCap = 0, gAuCeil = 0, gAuCant = 0, gAuWorth = 0, gAuLate = 0, gAuVal = 0, gAuReach = 0;
 
 void AssistEcoStat()
 {
@@ -619,7 +635,12 @@ void AssistEcoStat()
 		+ " vOffer=" + formatFloat((gAeOffered > 0) ? 1000.f * gAeOfferV / gAeOffered : 0.f, "", 0, 2)
 		+ " vTaken=" + formatFloat((gAeTaken > 0) ? 1000.f * gAeTakenV / gAeTaken : 0.f, "", 0, 2)
 		+ " vAlt=" + formatFloat((gAeTaken > 0) ? 1000.f * gAeAltV / gAeTaken : 0.f, "", 0, 2)
-		+ " towersBeat=" + gAeTowersBeat + " |offer" + byOff + " |taken" + byTak);
+		+ " towersBeat=" + gAeTowersBeat + " |offer" + byOff + " |taken" + byTak
+			+ " |up jobs=" + gAuJobs + " noGain=" + gAuNoGain + " noFrame=" + gAuNoFrame + " listed=" + gAuListed
+			+ " cap=" + gAuCap + " field=" + gAuCeil + " cant=" + gAuCant + " worth0=" + gAuWorth + " late=" + gAuLate
+			+ " priced=" + gAuVal);
+	gAuJobs = 0; gAuNoGain = 0; gAuNoFrame = 0; gAuListed = 0;
+	gAuCap = 0; gAuCeil = 0; gAuCant = 0; gAuWorth = 0; gAuLate = 0; gAuVal = 0;
 	gAeOffered = 0; gAeWon = 0; gAeTaken = 0; gAeTowersBeat = 0;
 	gAeOfferV = 0.f; gAeTakenV = 0.f; gAeAltV = 0.f;
 }
@@ -655,17 +676,32 @@ Want@ AssistEcoPick(CCircuitUnit@ unit, Want@ priced)
 	array<float> gn(gAeTask.length());
 	array<float> tc(gAeTask.length());
 	array<float> occ(gAeTask.length());
+	array<float> jnn(gAeTask.length());
 	for (uint i = 0; i < gAeTask.length(); ++i) {
 		val[i] = 0.f;
 		IUnitTask@ t = gAeTask[i];
-		if (t.IsDead() || (t is unit.task) || (gAeHands[i] >= gAeCap[i]))
+		const bool up = (gAeKind[i] == WK_MEXUP);
+		if (t.IsDead() || (t is unit.task))
 			continue;
-		if (homeCrew && gAeField[i])
+		if (gAeHands[i] >= gAeCap[i]) {
+			if (up)
+				++gAuCap;
 			continue;
+		}
+		if (homeCrew && gAeField[i]) {
+			if (up)
+				++gAuCeil;
+			continue;
+		}
 		if (ceil && gAeBasicCan[i])
 			continue;   // a ceiling hand leaves to basic hands what they can do
-		if ((t.target is null) && !unit.circuitDef.CanBuild(t.buildDef))
+		// A hand that cannot start the frame may still walk with the one that can and lathe it once it stands
+		// (passed by 2,248 times on upgrade frames); with nobody on the job there is no one to follow.
+		if ((t.target is null) && !unit.circuitDef.CanBuild(t.buildDef) && (!up || (Requests::Workers(t) == 0))) {
+			if (up)
+				++gAuCant;
 			continue;
+		}
 		if (isComm && ComFar(gAePos[i]))
 			continue;
 		float d = myDrain;
@@ -677,8 +713,13 @@ Want@ AssistEcoPick(CCircuitUnit@ unit, Want@ priced)
 		if (Requests::JoinArriveOn()) {
 			const float worth = Requests::JoinWorth(Requests::JA_ASSIST, unit, gAePos[i], walkSec,
 					gAeR[i], B, d, gAeG[i]);
-			if (worth <= 0.f)
+			if (worth <= 0.f) {
+				if (up)
+					++gAuWorth;
 				continue;
+			}
+			if (up)
+				++gAuVal;
 			occ[i] = Requests::gJaOcc;
 			gn[i] = worth / H;
 			tc[i] = (walkSec + occ[i]) * wage;
@@ -686,13 +727,23 @@ Want@ AssistEcoPick(CCircuitUnit@ unit, Want@ priced)
 			continue;
 		}
 		const float R = gAeR[i] - B * walkSec;
-		if (R <= 0.f)
+		if (R <= 0.f) {
+			if (up)
+				++gAuLate;
 			continue;   // it lands before this hand arrives
+		}
+		if (up)
+			++gAuVal;
 		const float savedSec = R * d / (B * (B + d));
 		occ[i] = R / (B + d);
 		gn[i] = gAeG[i] * savedSec / H;
 		tc[i] = (walkSec + occ[i]) * wage;
 		val[i] = gn[i] / (1.f + tc[i]);
+		// The frame was bought at its job's net multiplier and every start it competes with carries one; without it
+		// help on a first advanced lab was offered 1,216 times and taken 23 (11 labs, median 190 s on 1-5 hands).
+		const float jn = JobNn(gAeTask[i]);
+		jnn[i] = (jn > 0.f) ? jn : 1.f;
+		val[i] *= jnn[i];
 	}
 	for (uint tries = 0; tries < gAeTask.length(); ++tries) {
 		int bi = -1;
@@ -739,6 +790,7 @@ Want@ AssistEcoPick(CCircuitUnit@ unit, Want@ priced)
 		w.mCost = 1.f;
 		w.tCost = tc[b];
 		w.value = v;
+		w.nnMult = jnn[b];
 		// Elections are staged across frames, so the executor resolves the
 		// boss from spotId rather than the shared gAssistTarget.
 		const float walkSec = (speed > 1.f) ? (here.distance2D(bp) / speed) : 60.f;

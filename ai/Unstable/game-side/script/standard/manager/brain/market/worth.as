@@ -99,14 +99,15 @@ void WorthMeans()
 		return;
 	}
 	float dp = 0.f, al = 0.f, hp = 0.f, rr = 0.f, ao = 0.f, cm = 0.f;
+	const bool sr = ScoreReadOn();
 	int n = 0;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
 		if (!Catalog::gAvailable[d] || !WorthScorable(d))
 			continue;
-		dp += Catalog::gSurfDps[d];
-		al += Catalog::gSurfAlpha[d];
+		dp += sr ? Catalog::gScoreSurfDps[d] : Catalog::gSurfDps[d];
+		al += sr ? Catalog::gVolSurf[d] : Catalog::gSurfAlpha[d];
 		hp += Catalog::gHealth[d];
-		rr += Catalog::gLandRange[d];
+		rr += sr ? Catalog::gScoreLandR[d] : Catalog::gLandRange[d];
 		ao += Catalog::gAoe[d];
 		cm += Catalog::gCostM[d];
 		++n;
@@ -121,6 +122,57 @@ void WorthMeans()
 	gWMRng = rr / float(n);
 	gWMAoe = ao / float(n);
 	gWMCost = cm / float(n);
+	ScoreMoveLog();
+}
+
+// Once, when the means latch: each scorable def's core and range term on the old reads (one projectile, any
+// weapon's reach) against the score's reads, so what the 12-08 reading fix moved is listed before any game.
+void ScoreMoveLog()
+{
+	float dp = 0.f, al = 0.f, rr = 0.f;
+	int n = 0;
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::gAvailable[d] || !WorthScorable(d))
+			continue;
+		dp += Catalog::gSurfDps[d];
+		al += Catalog::gSurfAlpha[d];
+		rr += Catalog::gLandRange[d];
+		++n;
+	}
+	if ((n <= 0) || (al <= 0.f) || (rr <= 0.f))
+		return;
+	const float oMA = al / float(n), oMR = rr / float(n), oMD = dp / float(n);
+	const float wD = ai.GetTunable("apex_worth_dps", TUNE_WORTH_DPS);
+	const float wA = ai.GetTunable("apex_worth_alpha", TUNE_WORTH_ALPHA);
+	const float wR = ai.GetTunable("apex_worth_range", TUNE_WORTH_RANGE);
+	const float rw = ai.GetTunable("apex_range_worth", TUNE_RANGE_WORTH);
+	AiLog("apex: score-means on=" + (ScoreReadOn() ? 1 : 0) + " dps=" + formatFloat(oMD, "", 0, 1) + "->" + formatFloat(gWMDps, "", 0, 1)
+		+ " alpha=" + formatFloat(oMA, "", 0, 1) + "->" + formatFloat(gWMAlpha, "", 0, 1)
+		+ " range=" + formatFloat(oMR, "", 0, 0) + "->" + formatFloat(gWMRng, "", 0, 0) + " n=" + n);
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::gAvailable[d] || !WorthScorable(d))
+			continue;
+		const float oA = WorthWetOnly(d) ? Catalog::gAlpha[d] : (WorthVsAir(d) ? Catalog::gAirAlpha[d] : Catalog::gSurfAlpha[d]);
+		const float oR = WorthVsAir(d) ? Catalog::gAirRange[d] : Catalog::gLandRange[d];
+		const float oD = WorthWetOnly(d) ? Catalog::gDps[d] : (WorthVsAir(d) ? Catalog::gAirDps[d] : Catalog::gSurfDps[d]);
+		const float nA = WorthAlpha(d), nR = WorthRange(d), nD = WorthDps(d);
+		float core = 1.f;
+		if ((wD != 0.f) && (oD > 0.f) && (nD > 0.f))
+			core *= pow((nD / gWMDps) / (oD / oMD), wD);
+		if ((wA != 0.f) && (oA > 0.f) && (nA > 0.f))
+			core *= pow((nA / gWMAlpha) / (oA / oMA), wA);
+		if ((wR != 0.f) && (oR > 0.f) && (nR > 0.f))
+			core *= pow((nR / gWMRng) / (oR / oMR), wR);
+		const float rtO = 1.f + oR / oMR * rw, rtN = 1.f + nR / gWMRng * rw;
+		AiLog("apex: score-move def=" + Catalog::Def(d).GetName() + " core=" + formatFloat(core, "", 0, 3)
+			+ " dps=" + formatFloat(oD, "", 0, 1) + "->" + formatFloat(nD, "", 0, 1)
+			+ " alpha=" + formatFloat(oA, "", 0, 0) + "->" + formatFloat(nA, "", 0, 0)
+			+ " range=" + formatFloat(oR, "", 0, 0) + "->" + formatFloat(nR, "", 0, 0)
+			+ " rangeT1=" + formatFloat(rtO, "", 0, 3) + "->" + formatFloat(rtN, "", 0, 3)
+			+ " ppc1=" + formatFloat(core * rtN / rtO, "", 0, 3)
+			+ " role=" + Catalog::gRole[d] + " tier=" + DefTier(d)
+			+ " fly=" + (Catalog::gFlyer[d] ? 1 : 0));
+	}
 }
 
 // REACH YOU CANNOT LAND ON A MOVER IS REACH AGAINST BUILDINGS (apexearth,
@@ -191,7 +243,7 @@ float OutrangeMul(int d)
 	const float oP = (outP > 1.f) ? 1.f : outP;
 	if (oP <= 0.05f)
 		return 1.f;
-	const float rNorm = (Catalog::gLandRange[d] - gWMRng) / gWMRng;
+	const float rNorm = ((ScoreReadOn() ? Catalog::gScoreLandR[d] : Catalog::gLandRange[d]) - gWMRng) / gWMRng;
 	float rMul = 1.f + rNorm * oP * 1.2f;
 	if (rMul < 0.3f)
 		rMul = 0.3f;
@@ -487,9 +539,29 @@ bool WorthVsAir(int d)
 {
 	return Catalog::gSurfDpsOn && (Catalog::gRole[d] == int(Unit::Role::AA.type));
 }
-float WorthDps(int d) { return WorthVsAir(d) ? Catalog::gAirDps[d] : Catalog::gSurfDps[d]; }
-float WorthAlpha(int d) { return WorthVsAir(d) ? Catalog::gAirAlpha[d] : Catalog::gSurfAlpha[d]; }
-float WorthRange(int d) { return WorthVsAir(d) ? Catalog::gAirRange[d] : Catalog::gLandRange[d]; }
+// A weapon that only fires into water reads zero against both surface and air: its damage is the def's whole.
+bool WorthWetOnly(int d) { return (Catalog::gSurfT[d] <= 0.01f) && (Catalog::gAirT[d] <= 0.01f) && (Catalog::gDps[d] > 0.f); }
+// apex_score_read (12-08 test arm): reach from weapons that deal damage, alpha as one volley, an aircraft's sweep
+// beam per pass on one target. Off: the reads before 12-08, exactly.
+bool ScoreReadOn() { return ai.GetTunable("apex_score_read", TUNE_SCORE_READ) > 0.f; }
+float WorthDps(int d)
+{
+	if (ScoreReadOn())
+		return WorthWetOnly(d) ? Catalog::gScoreDps[d] : (WorthVsAir(d) ? Catalog::gScoreAirDps[d] : Catalog::gScoreSurfDps[d]);
+	return WorthWetOnly(d) ? Catalog::gDps[d] : (WorthVsAir(d) ? Catalog::gAirDps[d] : Catalog::gSurfDps[d]);
+}
+float WorthAlpha(int d)
+{
+	if (ScoreReadOn())
+		return WorthWetOnly(d) ? Catalog::gVolAlpha[d] : (WorthVsAir(d) ? Catalog::gVolAir[d] : Catalog::gVolSurf[d]);
+	return WorthWetOnly(d) ? Catalog::gAlpha[d] : (WorthVsAir(d) ? Catalog::gAirAlpha[d] : Catalog::gSurfAlpha[d]);
+}
+float WorthRange(int d)
+{
+	if (ScoreReadOn())
+		return WorthVsAir(d) ? Catalog::gScoreAirR[d] : Catalog::gScoreLandR[d];
+	return WorthVsAir(d) ? Catalog::gAirRange[d] : Catalog::gLandRange[d];
+}
 
 float UnitCoreRaw(int d)
 {
@@ -657,6 +729,189 @@ float UnitCore(int d)
 	return EvidenceShrink(d, UnitCoreRaw(d));
 }
 
+// TIER IS NOT STRENGTH. A type is replaced by a higher tier only where that tier holds something better: with
+// changed unit stats a basic unit can beat every advanced one, and dropping it for its tier buys the worse army.
+array<float> gBestCoreTier;
+int gBestCoreTierAt = -999999;
+bool BeatsHigherTiers(int d)
+{
+	if ((gBestCoreTier.length() == 0) || (ai.frame >= gBestCoreTierAt + 30 * SECOND)) {
+		gBestCoreTierAt = ai.frame;
+		gBestCoreTier.resize(4);
+		for (uint t = 0; t < 4; ++t)
+			gBestCoreTier[t] = 0.f;
+		for (int i = 1; i <= Catalog::gDefCount; ++i) {
+			if (!Catalog::ValidId(i) || !Catalog::gAvailable[i] || Catalog::gFlyer[i] || !WorthScorable(i))
+				continue;
+			const int ti = DefTier(i);
+			if ((ti < 1) || (ti > 3))
+				continue;
+			const float c = UnitCore(i);
+			if (c > gBestCoreTier[ti])
+				gBestCoreTier[ti] = c;
+		}
+	}
+	const int td = DefTier(d);
+	float above = 0.f;
+	for (int t = td + 1; t <= 3; ++t) {
+		if (gBestCoreTier[t] > above)
+			above = gBestCoreTier[t];
+	}
+	return (above > 0.f) && (UnitCore(d) > above);
+}
+
+// CHANGED STATS (tweakdefs / tweakunits set, as the randomizer does): some units come out far above the field, and
+// the game is won by massing those. The index is fight value for the same metal, dps x hp / cost^2: flat across the
+// standard game (every unit within ~11x of the median), 40x to 2000x for a changed game's best.
+int gStatsChanged = -1;
+bool StatsChanged()
+{
+	if (gStatsChanged < 0) {
+		gStatsChanged = 0;
+		dictionary@ mo = aiSetupMgr.GetModOptions();
+		for (int n = 0; (n <= 9) && (gStatsChanged == 0); ++n) {
+			const string sfx = (n == 0) ? "" : ("" + n);
+			if ((string(mo["tweakdefs" + sfx]).length() > 0) || (string(mo["tweakunits" + sfx]).length() > 0))
+				gStatsChanged = 1;
+		}
+		AiLog("apex: stats-changed t=" + ai.teamId + " " + gStatsChanged);
+	}
+	return gStatsChanged > 0;
+}
+
+// Ground and sea army only: the air line and the answer to air are bought on their own needs.
+bool StandoutEligible(int d)
+{
+	return WorthScorable(d) && !Catalog::gFlyer[d]
+		&& (Catalog::gRole[d] != int(Unit::Role::AA.type));
+}
+
+float StandoutRaw(int d)
+{
+	WorthMeans();
+	if ((gWMDps <= 0.f) || (gWMCost <= 0.f) || (Catalog::gCostM[d] <= 0.f))
+		return 0.f;
+	return UnitCoreRaw(d) / (Catalog::gCostM[d] / gWMCost);
+}
+
+float gStandMed = 0.f;
+// Times the field's median, faded by the bill against what income makes in the unit-afford window.
+float StandoutX(int d, float extraBill)
+{
+	if (!StandoutEligible(d))
+		return 0.f;
+	if (gStandMed <= 0.f) {
+		WorthMeans();
+		if (gWMDps <= 0.f)
+			return 0.f;
+		array<float> v;
+		int topD = 0;
+		float topS = 0.f;
+		for (int i = 1; i <= Catalog::gDefCount; ++i) {
+			if (!Catalog::ValidId(i) || !Catalog::gAvailable[i] || !StandoutEligible(i))
+				continue;
+			const float s = StandoutRaw(i);
+			if (s > 0.f)
+				v.insertLast(s);
+			if (s > topS) {
+				topS = s;
+				topD = i;
+			}
+		}
+		if (v.length() < 8)
+			return 0.f;
+		v.sortAsc();
+		gStandMed = v[v.length() / 2];
+		if (gStandMed <= 0.f)
+			return 0.f;
+		AiLog("apex: standout-field t=" + ai.teamId + " n=" + v.length()
+			+ " top=" + Catalog::Def(topD).GetName() + " x=" + formatFloat(topS / gStandMed, "", 0, 1)
+			+ " p90=" + formatFloat(v[v.length() * 9 / 10] / gStandMed, "", 0, 1));
+	}
+	const float reach = EcoPowerM() * ai.GetTunable("apex_unit_afford_s", TUNE_UNIT_AFFORD_S);
+	const float bill = Catalog::gCostM[d] + extraBill;
+	if (reach <= bill)
+		return 0.f;
+	return StandoutRaw(d) / gStandMed * (reach - bill) / reach;
+}
+
+int gStandLiveAt = -999999;
+array<bool> gStandLogged;
+void StandoutNote(int d, float x)
+{
+	gStandLiveAt = ai.frame;
+	if (int(gStandLogged.length()) <= Catalog::gDefCount)
+		gStandLogged.resize(Catalog::gDefCount + 1);
+	if (!gStandLogged[d]) {
+		gStandLogged[d] = true;
+		AiLog("apex: standout t=" + ai.teamId + " " + Catalog::Def(d).GetName()
+			+ " x=" + formatFloat(x, "", 0, 1) + " cost=" + formatFloat(Catalog::gCostM[d], "", 0, 0)
+			+ " hp=" + formatFloat(Catalog::gHealth[d], "", 0, 0));
+	}
+}
+// One of our lines offered a standout within the last 90 seconds.
+bool StandoutLive()
+{
+	return ai.frame < gStandLiveAt + 90 * SECOND;
+}
+
+// The best standout the plants we hold already make, and how far a plant we do not hold would lift it.
+float gStandOwnBest = 0.f;
+int gStandOwnAt = -999999;
+float StandoutOwnBest()
+{
+	if (ai.frame < gStandOwnAt + 10 * SECOND)
+		return gStandOwnBest;
+	gStandOwnAt = ai.frame;
+	float best = 0.f;
+	for (int p = 1; p <= Catalog::gDefCount; ++p) {
+		if (!Catalog::ValidId(p) || Catalog::gMobile[p] || (Catalog::gBuildsList[p].length() == 0) || !ComAnyHeld(p))
+			continue;
+		const array<int>@ prods = Catalog::gBuildsList[p];
+		for (uint i = 0; i < prods.length(); ++i) {
+			if (!Catalog::gAvailable[prods[i]])
+				continue;
+			const float x = StandoutX(prods[i], 0.f);
+			if (x > best)
+				best = x;
+		}
+	}
+	gStandOwnBest = best;
+	return best;
+}
+float StandoutPlantPull(int plant)
+{
+	if (!StatsChanged() || ComAnyHeld(plant))
+		return 1.f;
+	float best = 0.f;
+	int bestD = 0;
+	const array<int>@ prods = Catalog::gBuildsList[plant];
+	for (uint i = 0; i < prods.length(); ++i) {
+		if (!Catalog::gAvailable[prods[i]])
+			continue;
+		const float x = StandoutX(prods[i], Catalog::gCostM[plant]);
+		if (x > best) {
+			best = x;
+			bestD = prods[i];
+		}
+	}
+	if (best < TUNE_STANDOUT_X)
+		return 1.f;
+	const float own = StandoutOwnBest();
+	const float pull = best / ((own > 1.f) ? own : 1.f);
+	if (pull <= 1.f)
+		return 1.f;
+	if (int(gStandLogged.length()) <= Catalog::gDefCount)
+		gStandLogged.resize(Catalog::gDefCount + 1);
+	if (!gStandLogged[plant]) {
+		gStandLogged[plant] = true;
+		AiLog("apex: standout-plant t=" + ai.teamId + " " + Catalog::Def(plant).GetName()
+			+ " for " + Catalog::Def(bestD).GetName() + " x=" + formatFloat(best, "", 0, 1)
+			+ " own=" + formatFloat(own, "", 0, 1) + " pull=" + formatFloat(pull, "", 0, 1));
+	}
+	return pull;
+}
+
 // ...and with the per-election terms the candidate is judged on. The line
 // normalizer uses UnitCore, the candidate uses this, which is what lets the
 // ratio exceed 1 -- the same asymmetry the raw gCombat/linePPC pair had.
@@ -781,13 +1036,19 @@ float HoldModOf(int d)
 
 float UnitPPC(int d)
 {
-	float v = UnitCore(d) * WorthModOf(d) * HoldModOf(d);
+	const float tCore = UnitCore(d);
+	const float tWmod = WorthModOf(d);
+	const float tHold = HoldModOf(d);
+	float v = tCore * tWmod * tHold;
 	// REACH IS ONLY WORTH WHAT SOMETHING ELSE IS ABSORBING (apexearth: "low HP
 	// units with more range... on their own they're garbage"). Scaled by the
 	// share of our line that can stand in front, so reach pays exactly as much
 	// as we have shield to buy it with.
-	v *= 1.f + (WorthRange(d) / gWMRng)
-			* ai.GetTunable("apex_range_worth", TUNE_RANGE_WORTH) * ShieldShare();
+	const float tShield = ShieldShare();
+	const float tRange = 1.f + (WorthRange(d) / gWMRng)
+			* ai.GetTunable("apex_range_worth", TUNE_RANGE_WORTH) * tShield;
+	v *= tRange;
+	float tHpDisc = 1.f, tSafe = 0.f;
 	// STANDOFF SURVIVABILITY: hit points are only worth paying for by a unit
 	// that can actually be shot. apexearth 2026-08-30: "we outrange most of
 	// what can shoot back at us and we have the speed to stay far enough
@@ -835,15 +1096,82 @@ float UnitPPC(int d)
 			// while their RAW power per metal is 0.034 against 0.029, a factor
 			// of 1.2. apexearth: a Fatboy would have beaten them easily, but we
 			// made one Hound and then a Platypus, which is useless here.
-			if ((safe > 0.f) && (relHp > 1.f))
-				v /= pow(relHp, wHp * safe);
+			tSafe = safe;
+			if ((safe > 0.f) && (relHp > 1.f)) {
+				tHpDisc = pow(relHp, wHp * safe);
+				v /= tHpDisc;
+			}
 		}
 	}
-	v *= OutrangeMul(d);
-	v *= FoeTierMul(d);
-	v *= OwnTierMul(d);
-	v *= RecordMul(d);
+	const float tOut = OutrangeMul(d);
+	v *= tOut;
+	const float tFoeT = FoeTierMul(d);
+	v *= tFoeT;
+	const float tOwnT = OwnTierMul(d);
+	v *= tOwnT;
+	const float tRec = RecordMul(d);
+	v *= tRec;
+	WorthTermsLog(d, tCore, tWmod, tHold, tShield, tRange, tSafe, tHpDisc, tOut, tFoeT, tOwnT, tRec, v);
 	return v;
+}
+
+// Every factor of one def's UnitPPC, from the call that just computed them: first call, then every 5 min per def.
+// The core's own factors are re-derived from catalog stats and the latched means only (no cached state is read
+// or refreshed), so the line moves nothing.
+array<int> gWtLogAt;
+void WorthTermsLog(int d, float core, float wmod, float hold, float shield, float rng, float safe, float hpDisc,
+	float outM, float foeT, float ownT, float rec, float ppc)
+{
+	if (int(gWtLogAt.length()) <= Catalog::gDefCount) {
+		gWtLogAt.resize(uint(Catalog::gDefCount + 1));
+		for (uint i = 0; i < gWtLogAt.length(); ++i)
+			gWtLogAt[i] = -999999;
+	}
+	if (ai.frame < gWtLogAt[d] + 300 * SECOND)
+		return;
+	gWtLogAt[d] = ai.frame;
+	string s = Factory::T() + "apex: worth-terms t=" + ai.teamId + " def=" + Catalog::Def(d).GetName()
+		+ " ppc=" + formatFloat(ppc, "", 0, 4) + " core=" + formatFloat(core, "", 0, 4);
+	if (gWMDps > 0.f) {
+		const float raw = (gUcRaw.length() > uint(d)) ? gUcRaw[d] : -1.f;
+		const float wDps = ai.GetTunable("apex_worth_dps", TUNE_WORTH_DPS);
+		const float wAlpha = ai.GetTunable("apex_worth_alpha", TUNE_WORTH_ALPHA);
+		const float wHp = ai.GetTunable("apex_worth_hp", TUNE_WORTH_HP);
+		const float wRng = ai.GetTunable("apex_worth_range", TUNE_WORTH_RANGE);
+		const float wAoe = ai.GetTunable("apex_worth_aoe", TUNE_WORTH_AOE);
+		const float wCost = ai.GetTunable("apex_worth_cost", TUNE_WORTH_COST);
+		const float fD = (wDps != 0.f) ? pow(WorthDps(d) / gWMDps, wDps) : 1.f;
+		const float fA = (wAlpha != 0.f) ? pow(WorthAlpha(d) / gWMAlpha, wAlpha) : 1.f;
+		const float fH = (wHp != 0.f) ? pow(Catalog::gHealth[d] / gWMHp, wHp) : 1.f;
+		const float fR = (wRng != 0.f) ? pow(WorthRange(d) / gWMRng, wRng) : 1.f;
+		const float fO = ((wAoe != 0.f) && (gWMAoe > 0.f)) ? pow(1.f + Catalog::gAoe[d] / gWMAoe, wAoe) : 1.f;
+		const float fC = (wCost != 0.f) ? 1.f / pow(Catalog::gCostM[d] / gWMCost, wCost) : 1.f;
+		s += " raw=" + formatFloat(raw, "", 0, 4) + " evid=" + formatFloat((raw > 0.f) ? core / raw : 0.f, "", 0, 3)
+			+ " | dps=" + formatFloat(WorthDps(d), "", 0, 1) + "/" + formatFloat(gWMDps, "", 0, 1) + "^" + formatFloat(wDps, "", 0, 2)
+			+ "=" + formatFloat(fD, "", 0, 3)
+			+ " alpha=" + formatFloat(WorthAlpha(d), "", 0, 1) + "/" + formatFloat(gWMAlpha, "", 0, 1) + "^" + formatFloat(wAlpha, "", 0, 2)
+			+ "=" + formatFloat(fA, "", 0, 3)
+			+ " hp=" + formatFloat(Catalog::gHealth[d], "", 0, 0) + "/" + formatFloat(gWMHp, "", 0, 0) + "^" + formatFloat(wHp, "", 0, 2)
+			+ "=" + formatFloat(fH, "", 0, 3)
+			+ " range=" + formatFloat(WorthRange(d), "", 0, 0) + "/" + formatFloat(gWMRng, "", 0, 0) + "^" + formatFloat(wRng, "", 0, 2)
+			+ "=" + formatFloat(fR, "", 0, 3)
+			+ " aoe=" + formatFloat(Catalog::gAoe[d], "", 0, 0) + "/" + formatFloat(gWMAoe, "", 0, 0) + "^" + formatFloat(wAoe, "", 0, 2)
+			+ "=" + formatFloat(fO, "", 0, 3)
+			+ " cost=" + formatFloat(Catalog::gCostM[d], "", 0, 0) + "/" + formatFloat(gWMCost, "", 0, 0) + "^" + formatFloat(wCost, "", 0, 2)
+			+ "=" + formatFloat(fC, "", 0, 3)
+			+ " powmod=" + formatFloat(PowerMod(d), "", 0, 3);
+	}
+	s += " | wmod=" + formatFloat(wmod, "", 0, 3) + " hold=" + formatFloat(hold, "", 0, 3)
+		+ " rangeT=" + formatFloat(rng, "", 0, 3) + " shield=" + formatFloat(shield, "", 0, 3)
+		+ " hpdisc=" + formatFloat(hpDisc, "", 0, 3) + " safe=" + formatFloat(safe, "", 0, 3)
+		+ " outr=" + formatFloat(outM, "", 0, 3) + " foeT=" + formatFloat(foeT, "", 0, 3)
+		+ " ownT=" + formatFloat(ownT, "", 0, 3) + " rec=" + formatFloat(rec, "", 0, 3)
+		+ " | vsAir=" + (WorthVsAir(d) ? 1 : 0) + " wet=" + (WorthWetOnly(d) ? 1 : 0)
+		+ " fly=" + (Catalog::gFlyer[d] ? 1 : 0) + " surfDps=" + formatFloat(Catalog::gSurfDps[d], "", 0, 1)
+		+ " allDps=" + formatFloat(Catalog::gDps[d], "", 0, 1) + " airDps=" + formatFloat(Catalog::gAirDps[d], "", 0, 1)
+		+ " surfAlpha=" + formatFloat(Catalog::gSurfAlpha[d], "", 0, 1) + " speed=" + formatFloat(Catalog::gSpeed[d], "", 0, 0)
+		+ " combat=" + formatFloat(Catalog::gCombat[d], "", 0, 2) + " tier=" + DefTier(d);
+	AiLog(s);
 }
 
 // THE TRACK RECORD (apexearth 2026-09-16): a type is bought at what it

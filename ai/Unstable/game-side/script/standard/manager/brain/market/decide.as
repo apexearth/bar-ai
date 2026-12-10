@@ -13,6 +13,7 @@ int gMetalFirstCut = 0;   // wants dropped while the unlock is starved
 //------------------------------------------------------------------------------
 
 int gNextIdleLog = 0;
+int gNextZeroWantLog = 0;
 int gNextAuctionDiag = 0;
 int gNextAaPanicLog = 0;
 int gNextDefPanicLog = 0;
@@ -97,6 +98,7 @@ void DecideIdGone(int id)
 	gIncWalk0[id] = 0.f;
 	gIncGun[id] = false;
 	gLastDecideAt[id] = -30000;
+	gGiftWalkTill[id] = -1;
 	gYoungN[id] = 0;
 	gWkExpoAt[id] = -30000;
 }
@@ -2200,6 +2202,11 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if (safe !is null)
 			return safe;
 	}
+	{
+		IUnitTask@ gw = GiftWalk(unit);
+		if (gw !is null)
+			return gw;
+	}
 	// SEEN THEIR AIR WITH NOTHING THAT SHOOTS UP INTERRUPTS THE JOB
 	// (apexearth: "it should interrupt what we are currently doing as a
 	// builder. AA coverage is cheap and easy"). The panic below only reorders
@@ -3754,6 +3761,15 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 					+ " ff=" + formatFloat(Military::ForwardFraction(ranked[i].pos), "", 0, 2)
 					+ " home=" + (Builder::gHomeSet ? int(ranked[i].pos.distance2D(Builder::gHomePos)) : -1)
 					+ " (sampled 30s)");
+			}
+			refused = true;
+		}
+		// A want priced at nothing is not built (his 12-05): the fall-through took a tech want at v=0.00 once everything
+		// above it was refused, and raised an air plant at minute 2.5.
+		if (!refused && (ranked[i].value * 1000.f < 0.005f)) {
+			if (ai.frame >= gNextZeroWantLog) {
+				gNextZeroWantLog = ai.frame + 30 * SECOND;
+				AiLog("apex: zero-want skip t=" + ai.teamId + " " + KindName(ranked[i].kind) + " by " + unit.circuitDef.GetName());
 			}
 			refused = true;
 		}

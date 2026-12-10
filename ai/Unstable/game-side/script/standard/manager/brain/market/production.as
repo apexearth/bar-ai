@@ -69,6 +69,11 @@ float LookGainNow(int d, float fillS, bool ebOn)
 array<float> gFacPPC;
 array<int>   gFacPPCAt;
 array<int>   gFacPPCDef;
+// The same without units that cannot hit the ground (AirOnlyAA): anti-air output is scored on the ground ruler, so it
+// is not comparable line quality between plants.
+array<float> gFacPPCSurf;
+array<int>   gFacPPCSurfDef;
+array<int>   gFacPPCLogAt;
 string gYieldLog = "";
 float FacBestPPC(int facDef)
 {
@@ -76,14 +81,31 @@ float FacBestPPC(int facDef)
 		gFacPPC.resize(uint(Catalog::gDefCount + 1));
 		gFacPPCAt.resize(uint(Catalog::gDefCount + 1));
 		gFacPPCDef.resize(uint(Catalog::gDefCount + 1));
+		gFacPPCSurf.resize(uint(Catalog::gDefCount + 1));
+		gFacPPCSurfDef.resize(uint(Catalog::gDefCount + 1));
 		for (uint i = 0; i < gFacPPCAt.length(); ++i)
 			gFacPPCAt[i] = -999999;
 	}
 	if (ai.frame - gFacPPCAt[facDef] < 10 * SECOND)
 		return gFacPPC[facDef];
 	gFacPPCAt[facDef] = ai.frame;
-	float best = 0.f;
-	int bd = -1;
+	float best, bestS;
+	int bd, bdS;
+	FacPPCScan(facDef, best, bd, bestS, bdS);
+	gFacPPC[facDef] = best;
+	gFacPPCDef[facDef] = bd;
+	gFacPPCSurf[facDef] = bestS;
+	gFacPPCSurfDef[facDef] = bdS;
+	FacPPCLog(facDef);
+	return best;
+}
+
+void FacPPCScan(int facDef, float& out best, int& out bd, float& out bestS, int& out bdS)
+{
+	best = 0.f;
+	bestS = 0.f;
+	bd = -1;
+	bdS = -1;
 	const array<int>@ pl = Catalog::BuildsOf(facDef);
 	for (uint i = 0; i < pl.length(); ++i) {
 		const int d = pl[i];
@@ -95,10 +117,50 @@ float FacBestPPC(int facDef)
 			best = v;
 			bd = d;
 		}
+		if ((v > bestS) && !AirOnlyAA(d)) {
+			bestS = v;
+			bdS = d;
+		}
 	}
-	gFacPPC[facDef] = best;
-	gFacPPCDef[facDef] = bd;
-	return best;
+}
+
+float FacBestPPCSurf(int facDef)
+{
+	FacBestPPC(facDef);
+	return gFacPPCSurf[facDef];
+}
+
+// The value the better-lines yield compares plants on: under apex_air_yield, land and air plants on their
+// ground-hitting units; a water plant keeps the old number (its budget is NavyShare's).
+float YieldPPC(int facDef, bool yieldAll)
+{
+	if (yieldAll && (PlantClass(facDef) != PC_WATER))
+		return FacBestPPCSurf(facDef);
+	return FacBestPPC(facDef);
+}
+
+bool PlantYieldAll()
+{
+	return ai.GetTunable("apex_air_yield", TUNE_AIR_YIELD) > 0.f;
+}
+
+// At most once a minute per plant def, from the memo's own recompute: no extra pricing calls, so nothing moves.
+void FacPPCLog(int facDef)
+{
+	if (int(gFacPPCLogAt.length()) <= Catalog::gDefCount) {
+		gFacPPCLogAt.resize(uint(Catalog::gDefCount + 1));
+		for (uint i = 0; i < gFacPPCLogAt.length(); ++i)
+			gFacPPCLogAt[i] = -999999;
+	}
+	if (ai.frame < gFacPPCLogAt[facDef] + 60 * SECOND)
+		return;
+	gFacPPCLogAt[facDef] = ai.frame;
+	const int b = gFacPPCDef[facDef];
+	const int bs = gFacPPCSurfDef[facDef];
+	AiLog(Factory::T() + "apex: fac-ppc t=" + ai.teamId + " fac=" + Catalog::Def(facDef).GetName()
+		+ " best=" + ((b > 0) ? Catalog::Def(b).GetName() : "-") + " ppc=" + formatFloat(gFacPPC[facDef], "", 0, 4)
+		+ " bestSurf=" + ((bs > 0) ? Catalog::Def(bs).GetName() : "-")
+		+ " ppcSurf=" + formatFloat(gFacPPCSurf[facDef], "", 0, 4));
 }
 
 // Metal per second a factory turns into its best unit: its own build power
@@ -1821,6 +1883,11 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 {
 	if (fac is null)
 		return null;
+	{
+		CCircuitDef@ askDef = TeamTechAskOrder(fac);
+		if (askDef !is null)
+			return askDef;
+	}
 	const double _tPre = Perf::T0();
 	WorthDiag();      // self-gated, once, and only when asked for
 	LineClassDiag();  // likewise: the class split, once the field is known
@@ -2004,16 +2071,18 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	// (his watch13, 2026-09-28: 677 m/s, one T2 lab building, three idle).
 	// ...AND THE GANTRY IS BETTER THAN EVERY LOWER LAB (apexearth 2026-09-29:
 	// fewer T2 units once T3 stands, the gantry's output first), whatever its
-	// units score per metal. Air plants never yield: T2 and T3 air stay full.
+	// units score per metal. Air plants never yield (apex_air_yield on: they do, and every plant compares on ground-hitting units).
 	const bool wasting = MetalWasting();
 	const bool spill = wasting && (ai.GetTunable("apex_m_realize", TUNE_M_REALIZE) > 0.f);   // the rich seat spends: drops below stand down
 	const bool airLine = AirPlant(fid);
+	// apex_air_yield: one rule for every plant, compared on what hits the ground.
+	const bool yieldAll = PlantYieldAll();
 	if (wasting) {
 		gYieldLog = " yield=off(wasting)";
-	} else if (airLine) {
+	} else if (airLine && !yieldAll) {
 		gYieldLog = " yield=off(air)";
 	} else {
-		const float mine = FacBestPPC(fid);
+		const float mine = YieldPPC(fid, yieldAll);
 		const int myTier = PlantTier(fid);
 		float betterCap = 0.f;
 		float plateMps = 0.f, gotMps = 0.f;
@@ -2023,8 +2092,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			if ((f2 is null) || (f2.circuitDef is null) || (int(f2.id) == int(fac.id)))
 				continue;
 			const int f2d = int(f2.circuitDef.id);
-			const bool gantryOver = (PlantTier(f2d) >= 3) && (PlantTier(f2d) > myTier) && !AirPlant(f2d);
-			if ((FacBestPPC(f2d) <= mine) && !gantryOver)
+			const bool gantryOver = (PlantTier(f2d) >= 3) && (PlantTier(f2d) > myTier) && !AirPlant(f2d) && !airLine;
+			if ((YieldPPC(f2d, yieldAll) <= mine) && !gantryOver)
 				continue;
 			gantryUp = gantryUp || gantryOver;
 			// Only the window its own queue leaves free: a gantry holding
@@ -2061,7 +2130,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			if (richBal < 0.f)
 				richBal = 0.f;
 			gYieldLog = " yield=" + int(armyGap - left) + " betterCap=" + int(betterCap)
-				+ " richLeft=" + int(richBal);
+				+ " richLeft=" + int(richBal) + (airLine ? " kind=air" : "");
 			if (gantryUp && (ai.frame >= gTierMixLogAt)) {
 				gTierMixLogAt = ai.frame + 30 * SECOND;
 				AiLog(Factory::T() + "apex: tiermix t=" + ai.teamId + " fac=" + fac.circuitDef.GetName()
@@ -2072,7 +2141,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 			armyGap = left;
 		} else {
-			gYieldLog = "";
+			gYieldLog = airLine ? " yield=0 betterCap=0 kind=air" : "";
 		}
 	}
 	if (waterGap > armyGap) {
@@ -2247,6 +2316,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	array<float> ebNoV;
 	const bool cmOn = CounterMixOn();
 	array<uint> cmIdx;
+	array<uint> padIdx;
 	const bool ecoRoleOn = EcoRoleActive();
 	const bool ecoQuietOn = EcoQuiet();
 	const bool ecoStrictOn = EcoSeatStrict();
@@ -2754,7 +2824,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				&& !(spill && (TopOwnLandPlantTier() - DefTier(d) <= 1))   // rich at T2 masses T1; at T3 it is only unit count (his 10-19: T1 Janus at T3)
 				&& (RecordRaw(d) < 1.f)
 				&& (ai.RecordCount(Catalog::Def(d), -1) > 0)
-				&& (Military::FoeTierAbove(DefTier(d)) > 0.5f))
+				&& (Military::FoeTierAbove(DefTier(d)) > 0.5f)
+				&& !BeatsHigherTiers(d))
 			{
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":losing";
@@ -2762,7 +2833,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 			// A full bank does not bring the outgrown tier back (his 10-19: "fewer stronger units is what I've always
 			// advocated for"): lifted, his Odderon army at minute 38 was Thugs, Garpikes and Hammers beside a Krow.
-			if (!(spill && (ai.GetTunable("apex_spill_outgrown", TUNE_SPILL_OUTGROWN) > 0.f) && (TopOwnLandPlantTier() - DefTier(d) <= 1)) && Outgrown(d)) {
+			if (!(spill && (ai.GetTunable("apex_spill_outgrown", TUNE_SPILL_OUTGROWN) > 0.f) && (TopOwnLandPlantTier() - DefTier(d) <= 1)) && Outgrown(d) && !BeatsHigherTiers(d)) {
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":outgrown";
 				continue;
@@ -2838,6 +2909,10 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 						if (wetM > floatVal)
 							floatVal = wetM;
 					}
+					// Ships and yards we know of are targets whatever their army ashore weighs.
+					const float knownWet = EnemyWetM() * AnswerShare();
+					if (knownWet > floatVal)
+						floatVal = knownWet;
 				}
 				if (floatVal <= 1.f) {
 					if (prankNow)
@@ -3046,6 +3121,17 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 			if (ebLogNow)
 				ebS += EbF("aff", ppc);
+			// CHANGED STATS: while one of our lines offers a unit far above the field, the rest of the ground army is not ordered.
+			if (StatsChanged() && StandoutEligible(d)) {
+				const float standX = StandoutX(d, 0.f);
+				if (standX >= TUNE_STANDOUT_X)
+					StandoutNote(d, standX);
+				else if (StandoutLive()) {
+					if (prankNow)
+						prank += " " + Catalog::Def(d).GetName() + ":outclassed";
+					continue;
+				}
+			}
 			const float have = float((int(d) < int(gOwnCount.length()))
 					? gOwnCount[d] : 0);
 			// The gap is a STREAM the line fills; clamping the gain to one
@@ -3207,6 +3293,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 					+ " v=" + NnF(vA * 1000.f, 1));
 			if (cmOn && !ebScr && CmGround(d) && !Catalog::gFloater[d] && !Catalog::gSub[d])
 				cmIdx.insertLast(candV.length());
+			padIdx.insertLast(candV.length());
 			candDef.insertLast(d);
 			candV.insertLast(vA);
 			candGain.insertLast(gainA);
@@ -3603,6 +3690,49 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		}
 	}
 	CounterMixApply(candV, candGain, candDef, cmIdx);
+	// Metal nothing spends leaves only as fast as the pad moves it: its share of the line's feed is priced at each
+	// unit's own metal per pad second (lab25-null-s1: armpw held a ringed armlab near 27 m/s under a full bank).
+	float padFree = 0.f, padW = 0.f, padTopS = 0.f;
+	int padTop = -1;
+	if (padIdx.length() > 0) {
+		padFree = FreeMetalFlow();
+		const float pBp = Brain::LineBuildPower(fac);
+		if ((pBp > 0.f) && ((padFree > 0.f) || prankNow)) {
+			const int pLine = Brain::FQIndex(fac.id);
+			if (padFree > 0.f) {
+				const float pEat = Brain::LineQueueMps(pLine, pBp);
+				const float pFeed = pEat + padFree;
+				padW = padFree / pFeed;
+				array<float> pM(padIdx.length(), 1.f);
+				float s0 = 0.f, s1 = 0.f;
+				for (uint pi = 0; pi < padIdx.length(); ++pi) {
+					const float mps = Brain::PadMps(pLine, candDef[padIdx[pi]], pBp);
+					pM[pi] = (1.f - padW) * pEat + padW * ((mps < pFeed) ? mps : pFeed);
+					s0 += candV[padIdx[pi]];
+					s1 += candV[padIdx[pi]] * pM[pi];
+				}
+				// The army's total ticket stays: this reorders it, it does not outbid constructors.
+				if ((s0 > 0.f) && (s1 > 0.f)) {
+					float s2 = 0.f;
+					for (uint pi = 0; pi < padIdx.length(); ++pi) {
+						candV[padIdx[pi]] *= pM[pi] * (s0 / s1);
+						candGain[padIdx[pi]] *= pM[pi] * (s0 / s1);
+						s2 += candV[padIdx[pi]];
+					}
+					sumV += s2 - s0;
+				}
+			}
+			float topV = 0.f;
+			for (uint pi = 0; pi < padIdx.length(); ++pi) {
+				if ((padTop < 0) || (candV[padIdx[pi]] > topV)) {
+					padTop = candDef[padIdx[pi]];
+					topV = candV[padIdx[pi]];
+				}
+			}
+			if (padTop >= 0)
+				padTopS = Catalog::BuildSecondsAt(padTop, pBp) + Brain::PadDeadS(pLine);
+		}
+	}
 	if (rezDef >= 0) {
 		const float pLine = (pLineN > 0) ? (pLineSum / float(pLineN)) : 1.f;
 		const float hM = (fillS > 1.f) ? fillS : 60.f;
@@ -3677,7 +3807,10 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			+ " gap=" + int(armyGap) + " src=" + gapSrc + " wgap=" + int(waterGap) + " aT=" + int(armyT0) + " aV=" + int(armyVal0) + " ll=" + (LandLocked() ? 1 : 0)
 			+ " flight=" + int(armyFlight0)
 			+ " cons=" + ConFleetHave() + "/" + RezFleetCap()
-			+ " n=" + candDef.length() + gYieldLog + prank);
+			+ " n=" + candDef.length() + gYieldLog + prank
+			+ " padflow=" + formatFloat(padFree, "", 0, 1)
+			+ " padtop=" + ((padTop >= 0) ? Catalog::Def(padTop).GetName() : "-")
+			+ " padsec=" + formatFloat(padTopS, "", 0, 1) + " padw=" + formatFloat(padW, "", 0, 2));
 	}
 	if ((candDef.length() == 0) || (sumV <= 0.f)) {
 		gNoOrder = "no-candidate";

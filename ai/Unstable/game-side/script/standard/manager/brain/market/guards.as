@@ -652,7 +652,10 @@ void EscortFieldCensus()
 			+ " spd=" + formatFloat(Catalog::gSpeed[d], "", 0, 1)
 			+ " pow=" + formatFloat(Catalog::gPower[d], "", 0, 1)
 			+ " hp=" + formatFloat(Catalog::gHealth[d], "", 0, 0)
-			+ " worthy=" + (EscortWorthy(d) ? 1 : 0));
+			+ " worthy=" + (EscortWorthy(d) ? 1 : 0)
+			+ " core=" + formatFloat(UnitCore(d), "", 0, 4)
+			+ " tier=" + DefTier(d)
+			+ " lab=" + ((Catalog::gBuiltBy[d].length() > 0) ? Catalog::Def(Catalog::gBuiltBy[d][0]).GetName() : "-"));
 	}
 }
 

@@ -631,7 +631,9 @@ int OwnedWaterPlants()
 // metal of an advanced lab. Returned as the RATIO between the two, so nothing
 // is forbidden -- the second lab wins when the substitute is unavailable.
 int gNextPlantDupLog = 0;
+int gNextPadCopyLog = 0;
 int gNextPlantLiftLog = 0;
+int gNextAdvCopyLog = 0;
 int gNextPlantCandLog = 0;
 int gNextAirPlantDropLog = 0;
 int gPlantHalvesNext = 0, gPlantHalvesAt = -1;
@@ -708,7 +710,15 @@ float PlantChoiceMul(int d)
 	const float x = (float(foot) * 16.f * 0.5f + 16.f) / sp + 1.f;
 	const float tNow = R / (bt / lineBp + x);
 	const float gNano = R / (bt / (lineBp + Catalog::gBuildPower[nd]) + x) - tNow;
-	const float gCopy = R / (bt / Catalog::gBuildPower[d] + x);
+	float gCopy = R / (bt / Catalog::gBuildPower[d] + x);
+	// ...or what spare metal feeds of the copy at the lathe it would get, when that is more than the bare arm
+	// (lab26-null-s1: the copy read 4.24 m/s beside 50 m/s unspent and 1,000 build power not drawn on).
+	float cBp = 0.f;
+	const float cThr = CopyLineMps(d, cBp);
+	const float cSpare = SpareMetalRate();
+	const float cFed = (cThr < cSpare) ? cThr : cSpare;
+	if (cFed > gCopy)
+		gCopy = cFed;
 	const float wage = Wage();
 	const float ePx = ECostSpot();
 	const float bp = EffBP(0.f);
@@ -729,11 +739,52 @@ float PlantChoiceMul(int d)
 			+ " order=" + Catalog::Def(p).GetName() + " B=" + int(lineBp) + " x=" + formatFloat(x, "", 0, 1)
 			+ " gNano=" + formatFloat(gNano, "", 0, 2) + " gCopy=" + formatFloat(gCopy, "", 0, 2)
 			+ " cNano=" + int(cNano) + " cCopy=" + int(cCopy) + " mcs=" + formatFloat(mcs, "", 0, 2)
-			+ " mul=" + formatFloat(gPchVal, "", 0, 2));
+			+ " mul=" + formatFloat(gPchVal, "", 0, 2)
+			+ " thr=" + formatFloat(cThr, "", 0, 2) + " bp=" + int(cBp) + " spare=" + formatFloat(cSpare, "", 0, 1));
 	}
 	return gPchVal;
 }
 int gPchLogAt = 0;
+
+// One more pad of a plant we run [army m/s], and the lathe it is priced at: the standing line's armed orders at the
+// new plant's arm plus the seat's build power that draws no metal, over that line's measured pad time. -1 with no
+// line of it standing.
+float CopyLineMps(int d, float& out bp)
+{
+	bp = 0.f;
+	float best = -1.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (int(f.circuitDef.id) != d))
+			continue;
+		const int line = Brain::FQIndex(f.id);
+		if (line < 0)
+			continue;
+		if (bp <= 0.f) {
+			const float idleM = BPCapacity() - Eco::MPull();
+			bp = Catalog::gBuildPower[d] + ((idleM > 0.f) ? idleM * (80.f / 7.f) : 0.f);
+		}
+		const float t = Brain::LineArmyMixMps(line, bp);
+		if (t > best)
+			best = t;
+	}
+	return best;
+}
+
+// A copy ProposePlant priced by its pad: the executor's copy law does not refuse what the price let through.
+array<int> gPadCopyAt;
+void NotePadCopy(int d)
+{
+	while (int(gPadCopyAt.length()) <= d)
+		gPadCopyAt.insertLast(-1000000);
+	gPadCopyAt[d] = ai.frame;
+}
+bool PadCopyPriced(int d)
+{
+	if ((d < 0) || (d >= int(gPadCopyAt.length())))
+		return false;
+	return (ai.frame - gPadCopyAt[d]) < 30 * SECOND;
+}
 
 float DupBpSubstMul(int d)
 {
@@ -1727,7 +1778,7 @@ int gPlantPaybackCut = 0, gPlantPaybackLogAt = 0;
 dictionary gPlantSkipAt;
 void PlantSkipNote(CCircuitUnit@ unit, int d, const string& in why)
 {
-	if ((unit is null) || !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+	if ((unit is null) || (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && !((d > 0) && AirPlant(d) && (PlantTier(d) >= 2))))
 		return;
 	const string key = why + ":" + d;
 	int at = -100000;
@@ -1786,9 +1837,6 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	// apex_air_every: an air plant carries its own yield, so past the marginal line it is still priced.
 	const bool evOn = Air::EveryOn();
 	const bool navalEx = MapHasWater() && (OwnedWaterPlants() == 0) && NavalLead();
-	if (overLine && !navalEx && !evOn) {
-		{ PlantSkipNote(unit, -1, "overline"); return w; }
-	}
 	const int uid = int(unit.circuitDef.id);
 	const array<int>@ builds = Catalog::BuildsOf(uid);
 	// Expansion stream while ground remains, PLUS the production appetite a
@@ -1829,6 +1877,16 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	// what the line can put on the field whatever tier it is.
 	const float pipeTerm = BPGap() * pipe;
 	const float prodHalf = prodTerm * pipe;
+	// A copy of a line we run is asked what its pad would add: bounded by the metal nothing spends and by the fill
+	// rate the gap still asks beyond what the lines deliver.
+	const float spareFeed = SpareMetalRate();
+	float gapLeft = (aGap > 0.f) ? (aGap / ((fillS0 > 1.f) ? fillS0 : 180.f)) : 0.f;
+	for (uint lf = 0; (gapLeft > 0.f) && (lf < Factory::gFacUnits.length()); ++lf) {
+		if (Factory::gFacUnits[lf] !is null)
+			gapLeft -= Brain::LineOutMps(Factory::gFacUnits[lf].id);
+	}
+	if (gapLeft < 0.f)
+		gapLeft = 0.f;
 	if ((stream + pipeTerm + prodHalf <= 0.05f) && !evOn) {
 		{ PlantSkipNote(unit, -1, "noterm"); return w; }
 	}
@@ -1868,11 +1926,14 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		if (StrikeHoldsPlant(d))
 			continue;   // his 10-24: no air lab in a rush; "stop making factories and just build army from what you have"
 		const bool evAir = evOn && (dClass == PC_AIR);
-		// a line that out-yields our best is not another mouth to feed: it takes the army metal we already spend (his
-		// 10-27 games: the gantry unoffered until 150 m/s with a lab and two air plants standing)
-		if (waterOnly && !evAir && ((dClass != PC_WATER) || !navalEx)) {
-			continue;
-		}
+		// Past the line count a plant we do not run is not priced, and a copy of one we run keeps only its pad's
+		// production half: the spare-flow bound on it is the feed question the count stood in for.
+		float cBp = 0.f;
+		const float cThr = evAir ? -1.f : CopyLineMps(d, cBp);
+		const bool padCopy = cThr >= 0.f;
+		const bool overD = waterOnly && !evAir && ((dClass != PC_WATER) || !navalEx);
+		if (overD && !padCopy)
+			{ PlantSkipNote(unit, d, "overline"); continue; }
 		// A naval lead with no hand that can reach its water buys the plant
 		// that makes one before any other land plant.
 		if ((dClass == PC_LAND) && MapHasWater() && NavalLead()
@@ -1899,7 +1960,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			&& !gEcoRole && !Military::EnemyAfloat()
 			&& (Eco::MInc()
 				< ai.GetTunable("apex_air_mandatory_income", TUNE_AIR_MANDATORY_INCOME)))
-			continue;
+			{ PlantSkipNote(unit, d, "airincome"); continue; }
 		// ...and a FRONT seat of a team with a rear builds ground (apexearth
 		// 2026-10-02: "they're the first to die to enemies and need strong
 		// ground army and defense to survive").
@@ -1907,10 +1968,10 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			AIFloat3 smh;
 			if (!evAir && (dClass == PC_AIR) && !Air::IsAirLead() && !gEcoRole
 				&& (ShelterMate(smh) < 0) && Military::TeamHasSheltered())
-				continue;
+				{ PlantSkipNote(unit, d, "frontseat"); continue; }
 		}
 		if (!evAir && DuelAirTechHeld(d))
-			continue;
+			{ PlantSkipNote(unit, d, "duelheld"); continue; }
 		// ONE ADVANCED PLANT AT A TIME, the tech lane's rule (want_tech.as): AnyPlantInFlight above skips a crewless
 		// frame, so a T2 bot lab whose order was released let a T2 air lab start beside it (11-11 Red Comet watch).
 		if (((Factory::userData[d].attr & (Factory::Attr::T2 | Factory::Attr::T3)) != 0)
@@ -1919,19 +1980,6 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			AdvDeferLog("plant:" + Catalog::Def(d).GetName());
 			{ PlantSkipNote(unit, d, "advheld"); continue; }
 		}
-		// FOCUS: ONE T1 LINE UNTIL T2 (apexearth 2026-10-03: "focusing on the
-		// factories is good. Later on in the game, you can have multiple types"
-		// -- 5-7 plants a seat against BARb's 4-5). Before our first advanced
-		// plant a second T1 plant is not offered, unless it is the water
-		// mandate or the air lead's air line; the spare goes to nanos and eco.
-		// The eco seat spilling metal takes its air line too: air cons are the
-		// hands it lacks, and they reach a site faster (his 2026-10-03).
-		if ((PlantTier(d) < 2) && (TopOwnPlantTier() < 2) && AdvancedPlantAvailable() && (dClass != PC_WATER)
-			&& !((dClass == PC_AIR) && Air::IsAirLead())
-			&& !((dClass == PC_AIR) && gEcoRole && MetalWasting())
-			&& !evAir
-			&& ((Factory::gFacUnits.length() > 0) || AnyPlantInFlight()))
-			{ PlantSkipNote(unit, d, "t1-before-adv"); continue; }
 		// The water mandate is held and ships-only -- see the naval election
 		// above. The commander may place it (the old ban on commanders at
 		// water plants was removed at his call 2026-09-28). The backoff kills
@@ -2025,13 +2073,28 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		if (handKin > 0)
 			pipeT /= float(1 + handKin);
 		const bool dominated = hands && HandsDominated(d, bestCon);
-		const float conHalf = dominated ? 0.f : ((pipeT + expTerm) * rateMul);
+		// The team lab's handouts already bring part of an advanced plant's constructors (teamtech.as): seats
+		// bought their own through this kind at full price.
+		const float conHalf = (dominated || overD) ? 0.f : ((pipeT + expTerm) * rateMul * TeamTechMul(d, true));
+		float cFeed = (cThr < spareFeed) ? cThr : spareFeed;
+		if (cFeed > gapLeft)
+			cFeed = gapLeft;
+		// A copy's pad and hands build only what free metal feeds them: the spare rate averages surpluses and reads
+		// 34 m/s on a seat spending 165 m/s over its income with 374 banked.
+		const float freeM = FreeMetalFlow();
+		if (cFeed > freeM)
+			cFeed = freeM;
+		if (cFeed < 0.f)
+			cFeed = 0.f;
+		const float handDrain = Catalog::gBuildPower[d] * (7.f / 80.f);
+		const float handFeed = (handDrain > 0.1f) ? ((freeM < handDrain) ? (freeM / handDrain) : 1.f) : 1.f;
 		// Only the PRODUCTION half is a tier question against THEM: what this
 		// line would field is worth less while they field a tier above it. Its
 		// constructor half buys mohos and build power, which their tier does
 		// not devalue -- so a T2 lab is still bought for its cons.
 		float prodOwn = evAir ? Air::EvPlantProdYield(d, fillS0)
-				: prodHalf * FoeTierPlantMul(d) * LineTerrainMul(d) * TeamLineMul(d) * RecordLineMul(d) * TeamFrontMul(d);
+				: (padCopy ? cFeed * pipe : prodHalf)
+					* FoeTierPlantMul(d) * LineTerrainMul(d) * TeamLineMul(d) * RecordLineMul(d) * TeamFrontMul(d);
 		// A LINE WE CANNOT FEED ADDS NO THROUGHPUT, air too (his 10-19: "we still build the second T2 plant too
 		// early... I'd never do that until I have multiple fusion alive with energy converters"). The ground
 		// half is already capped at the metal nothing spends (prodTerm above); the air yield was not. Converted
@@ -2193,14 +2256,6 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			}
 		}
 		const bool airLate = isCopy && AirLateCopy(d);
-		if (isCopy && dupUsable && (DupBpSubstMul(d) < 1.f) && !airLate) {
-			if (ai.frame >= gNextPlantDupLog) {
-				gNextPlantDupLog = ai.frame + 30 * SECOND;
-				AiLog(Factory::T() + "apex: plantdup " + Catalog::Def(d).GetName()
-					+ " kin=" + reachKin + " copy=1 dupGain=0 forwarded-to-nano");
-			}
-			{ PlantSkipNote(unit, d, "copy-nano"); continue; }
-		}
 		// (No finished-factory guard: a copy of a lab still in its nanoframe
 		// is the earliest and cheapest moment to refuse the duplicate.)
 		float dupSubst = 1.f;
@@ -2225,19 +2280,30 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// is substituted too -- the cons claim the ground, not the plant, and
 		// nanos on the standing kin deliver the same cons cheaper. A new
 		// capability keeps its expansion at full value.
-		const float conSub = dominated ? 0.f : ((pipeT * subMul * dupSubst
+		const float conSub = (dominated || overD) ? 0.f : ((pipeT * subMul * dupSubst * (isCopy ? handFeed : 1.f)
 				+ expTerm * subMul * (isCopy ? dupSubst : 1.f)) * rateMul);
 		// The seat caution (an air army before the ground army fills, in a duel) holds the PRODUCTION half only:
 		// the air constructors are the hands that raise the turrets (his 10-20: "we don't have nano turrets because
 		// we don't have the air cons building them"). On the whole price it zeroed the plant while no army stood.
 		const float evCaution = evAir ? Air::EvSeatCaution() : 1.f;
-		float dupGain = (conSub + prodOwn * evCaution * ((evAir && !isCopy) ? 1.f : dupSubst)) / float(1 + dupKin);
+		// The pad copy's production half is already the one new line's own addition, so the copies do not share it.
+		const float prodDup = prodOwn * evCaution * ((evAir && !isCopy) ? 1.f : dupSubst);
+		// In the opening the constructor half is held with it: an air plant's hands are metal the ground army has not had.
+		const float conHeld = conSub * (evAir ? Air::EvOpeningCaution() : 1.f);
+		float dupGain = padCopy ? (conHeld / float(1 + dupKin) + prodDup) : ((conHeld + prodDup) / float(1 + dupKin));
 		if (liveOther > 0)
 			dupGain /= float(1 + liveOther);
+		if (padCopy && (dupGain > 0.f))
+			NotePadCopy(d);
 		// The duplicate decision, in one line, so the audit can assert it
 		// rather than infer it from two labs standing.
-		if (((reachKin > 0) || (handKin > 0)) && (ai.frame >= gNextPlantDupLog)) {
-			gNextPlantDupLog = ai.frame + 30 * SECOND;
+		if ((((reachKin > 0) || (handKin > 0)) && (ai.frame >= gNextPlantDupLog))
+			|| (padCopy && (ai.frame >= gNextPadCopyLog)))
+		{
+			if (padCopy)
+				gNextPadCopyLog = ai.frame + 30 * SECOND;
+			else
+				gNextPlantDupLog = ai.frame + 30 * SECOND;
 			AIFloat3 nlp2;
 			AiLog(Factory::T() + "apex: plantdup " + Catalog::Def(d).GetName()
 				+ " kin=" + reachKin + " handKin=" + handKin
@@ -2249,7 +2315,10 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				+ " lineNeed=" + formatFloat(NeediestLine(nlp2), "", 0, 2)
 				+ " prod=" + formatFloat(prodOwn, "", 0, 2)
 				+ " con=" + formatFloat(conHalf, "", 0, 2)
-				+ " dupGain=" + formatFloat(dupGain, "", 0, 2));
+				+ " dupGain=" + formatFloat(dupGain, "", 0, 2)
+				+ " thr=" + formatFloat(cThr, "", 0, 2) + " bp=" + int(cBp)
+				+ " spare=" + formatFloat(spareFeed, "", 0, 1) + " gapLeft=" + formatFloat(gapLeft, "", 0, 1)
+				+ " feed=" + formatFloat(padCopy ? cFeed : -1.f, "", 0, 2) + " over=" + (overD ? 1 : 0));
 		}
 		{
 			const float ceilX = BestExtract();
@@ -2263,6 +2332,16 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// neither one's cons compete for the packed farm's ground.
 		if (EcoQuiet() && (Factory::gFactoryCount >= 1) && (dClass == PC_LAND))
 			{ PlantSkipNote(unit, d, "ecoquiet"); continue; }
+		// Ground first (his 12-05): while the ground army is under one fill, or home cannot hold what can reach it, an
+		// air plant is not a candidate. A price cut alone still won against a builder with weak alternatives.
+		// The advanced plant of an air line the seat already flies stays a candidate once the metal on hand pays for
+		// it: metal the army has left unspent (12-07: basic bombers to minute 29 with 8-10k banked, the plant dropped
+		// here on every ask). Let through with nothing banked it was bought at minute 6 and the army at 10 was 40%
+		// smaller.
+		const bool airUpgrade = evAir && unlockCap && (PlantTier(d) >= 2) && (OwnAirPlants() > 0)
+			&& (Eco::MCur() >= Catalog::gCostM[d]);
+		if (evAir && !airUpgrade && (Air::EvOpeningCaution() < 1.f))
+			{ PlantSkipNote(unit, d, "ground"); continue; }
 		// Plants stand at the base anchor -- the middle of what we own;
 		// a floating one stands at the water it was priced against. Priced
 		// against the walk THERE, not from where the asker happens to stand.
@@ -2280,7 +2359,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		const AIFloat3 askAt = (upAnchorOk && MakesUpgradeHands(d)) ? upAnchor : homeAnchor;
 		const AIFloat3 lands = OnMap(site) ? site : askAt;
 		Want c;
-		float plantG = dupGain * bestMob * PipeLatencyMult(d, Catalog::gBuildPower[uid]);
+		float plantG = dupGain * bestMob * PipeLatencyMult(d, Catalog::gBuildPower[uid]) * StandoutPlantPull(d);
 		if (((Factory::userData[d].attr & (Factory::Attr::T2 | Factory::Attr::T3)) != 0)
 			&& !EcoQuiet())
 			plantG *= RushMul(Catalog::gCostM[d]);
@@ -2294,6 +2373,29 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		ValueOf(d, (plantG + liftG) * AirLineGroundMul(d) * BreachPlantMul(d, Catalog::gBuildPower[uid])
 				* Builder::PlantSiteOdds(d),
 				WalkSecTo(unit, lands), Catalog::gBuildPower[uid], c);
+		if ((isCopy || AirPlant(d)) && (PlantTier(d) >= 2) && (ai.frame >= gNextAdvCopyLog)) {
+			gNextAdvCopyLog = ai.frame + 15 * SECOND;
+			AiLog(Factory::T() + "apex: advcopy " + Catalog::Def(d).GetName() + " v=" + formatFloat(c.value * 1000.f, "", 0, 2)
+				+ " gain=" + formatFloat(c.gain, "", 0, 2) + " m=" + int(c.mCost) + " t=" + int(c.tCost)
+				+ " by=" + unit.circuitDef.GetName() + " copy=" + (isCopy ? 1 : 0)
+				+ " mob=" + formatFloat(bestMob, "", 0, 2) + " lat=" + formatFloat(PipeLatencyMult(d, Catalog::gBuildPower[uid]), "", 0, 2)
+				+ " pull=" + formatFloat(StandoutPlantPull(d), "", 0, 2) + " alg=" + formatFloat(AirLineGroundMul(d), "", 0, 2)
+				+ " breach=" + formatFloat(BreachPlantMul(d, Catalog::gBuildPower[uid]), "", 0, 2)
+				+ " site=" + formatFloat(Builder::PlantSiteOdds(d), "", 0, 2)
+				+ " cau=" + formatFloat(Air::EvOpeningCaution(), "", 0, 2)
+				+ " dr=" + formatFloat(Military::DangerRatio(Military::DangerHorizonS()), "", 0, 2)
+				+ " army=" + int(ArmyValue()) + "/" + int(ArmyTargetFull()) + " pad=" + (padCopy ? 1 : 0)
+				+ " thr=" + formatFloat(cThr, "", 0, 1) + " spare=" + formatFloat(spareFeed, "", 0, 1)
+				+ " gapLeft=" + formatFloat(gapLeft, "", 0, 1) + " feed=" + formatFloat(cFeed, "", 0, 1)
+				+ " prod=" + formatFloat(prodOwn, "", 0, 2) + " con=" + formatFloat(conHeld, "", 0, 2)
+				+ " dup=" + formatFloat(dupGain, "", 0, 2) + " plantG=" + formatFloat(plantG, "", 0, 2)
+				+ " lift=" + formatFloat(liftG, "", 0, 2)
+				+ " bank=" + int(Eco::MCur()) + " inc=" + formatFloat(Eco::MInc(), "", 0, 1)
+				+ " pull=" + formatFloat(Eco::MPull(), "", 0, 1) + " use=" + formatFloat(aiEconomyMgr.metal.usage, "", 0, 1)
+				+ " exc=" + formatFloat(aiEconomyMgr.metal.excess, "", 0, 1) + " sent=" + formatFloat(aiEconomyMgr.metal.sent, "", 0, 1)
+				+ " stor=" + int(Eco::MStor()) + " mfree=" + formatFloat(MetalFreeRate(), "", 0, 1)
+				+ " over=" + formatFloat(OverflowM(), "", 0, 1) + " free=" + formatFloat(freeM, "", 0, 1) + " handFeed=" + formatFloat(handFeed, "", 0, 2));
+		}
 		if (evAir)
 			Air::EvNotePlant(d, c.value, evCaution);
 		if (candLog) {

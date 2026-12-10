@@ -901,7 +901,15 @@ Want@ ProposeTech(CCircuitUnit@ unit)
 		// ruling 2026-09-21: "enough army for a normal defence of ourselves and
 		// then stop making army to focus on the switch", confirmed 2026-10-02):
 		// read against the full target, the opening army is always short.
-		const float aT = ArmyTargetFull() * T2_DEFENCE_SHARE;
+		// ...but only for a seat that has to go up by itself. Where another seat of the team is the one going up
+		// (teamtech.as), this seat's job is army and ground: its own lab waits for the whole target (11-28 hosted
+		// 8-seat games: every seat ordered a lab by minute 5 with 300-1,400 metal of army).
+		const bool teamGoesUp = TeamTechActive() && !TeamTechIsSeat();
+		// With the enemy unseen that target is a few hundred metal; the lab is also army not made, so such a seat holds at
+		// least the lab's own cost in army first.
+		float aT = ArmyTargetFull() * (teamGoesUp ? 1.f : T2_DEFENCE_SHARE);
+		if (teamGoesUp && (Catalog::gCostM[d] > aT))
+			aT = Catalog::gCostM[d];
 		const float funded = (aT > 1.f) ? (ArmyValue() / aT) : 1.f;
 		// The quiet rear is EXEMPT: its follow-through is mohos and
 		// fusions, not an army -- gating its lab on the army it was told
@@ -912,6 +920,16 @@ Want@ ProposeTech(CCircuitUnit@ unit)
 			fundedMul = 1.f;   // no army mandate to fund in the economy-only benchmark
 		else
 			fundedMul *= RushMul(Catalog::gCostM[d]);
+		// ...and that seat's ground comes first: with the enemy unseen the army target is a few hundred metal, any
+		// army funds it, and the lab went up at minute 4 while the team held 7% of the extractor spots. Its lab is
+		// worth the share of our fair ground we hold.
+		float groundMul = 1.f;
+		if (teamGoesUp && !EcoQuiet() && !EcoOnly() && MapShareOn() && (gMsFair > 0.01f) && (gMsSweeps > 0)) {
+			groundMul = gMsShare / gMsFair;
+			if (groundMul > 1.f)
+				groundMul = 1.f;
+			fundedMul *= groundMul;
+		}
 		// BEING OUT-TECHED LIFTS THE FLOOR UNDER THAT DISCOUNT. apexearth: "if we
 		// see the enemy has T2 then we should boost building our own T2. We will
 		// 100% lose if we don't up to T2 to match them."
@@ -1075,6 +1093,10 @@ Want@ ProposeTech(CCircuitUnit@ unit)
 		// starting T2 while our danger is very high"). Defence wants are not
 		// discounted -- their return is loss prevented NOW, the same exemption
 		// decide.as makes for the exposure charge.
+		// Ground first (his 12-05): the tech route offered an air plant at minute 2.5 at a gain near zero and the
+		// election's fall-through took it. Same condition as the plant route (want_plant.as).
+		if ((PlantClass(d) == PC_AIR) && (Air::EvOpeningCaution() < 1.f))
+			continue;
 		techGain *= lineW * AirLineGroundMul(d);
 		techGain *= TechSurvival(d, Catalog::gBuildPower[uid]);
 		if (techGain <= 0.f)
@@ -1101,7 +1123,7 @@ Want@ ProposeTech(CCircuitUnit@ unit)
 				Catalog::Def(int(unit.circuitDef.id)),
 				InteriorSite(here, Catalog::Def(int(unit.circuitDef.id))));
 		Want c;
-		ValueOf(d, techGain * fundedMul * BreachPlantMul(d, Catalog::gBuildPower[uid])
+		ValueOf(d, techGain * fundedMul * StandoutPlantPull(d) * BreachPlantMul(d, Catalog::gBuildPower[uid])
 					* PipeLatencyMult(d, Catalog::gBuildPower[uid]) * Builder::PlantSiteOdds(d),
 				WalkSecTo(unit, lands), Catalog::gBuildPower[uid], c, true, 0.f, LabInheritOn());
 		// the follow-through bill: cheapest constructor this lab produces
@@ -1157,6 +1179,7 @@ Want@ ProposeTech(CCircuitUnit@ unit)
 				+ " armyOurs=" + formatFloat(ArmyValue(), "", 0, 0)
 				+ " armyFoe=" + formatFloat(Military::EnemyArmyCost(), "", 0, 0)
 				+ " funded=" + formatFloat(fundedMul, "", 0, 2)
+				+ " ground=" + formatFloat(groundMul, "", 0, 2) + " teamUp=" + (teamGoesUp ? 1 : 0)
 				+ " theirBest=" + formatFloat(ai.GetEnemyMaxMobileCostM(), "", 0, 0)
 				+ " ourBest=" + formatFloat(OwnedBestMobileCostM(), "", 0, 0));
 		}

@@ -505,6 +505,11 @@ uint SiteWorkerCapFed(const CCircuitDef@ want)
 	// live sites the T2 lab got one hand, the same as a solar.
 	if (IsMetalUnlock(want))
 		return (n > pool) ? n : pool;
+	// An extractor upgrade keeps its cost-derived crew under the pool, like a reactor outside the eco role: the
+	// per-site share read one hand, so a seat's single advanced constructor upgraded alone (help passed an upgrade
+	// frame by at the cap 2,255 times in one 8-seat game, priced 255).
+	if (Catalog::ValidId(int(want.id)) && (Catalog::gExtractsM[int(want.id)] > 0.f))
+		return n;
 	const uint fed = FeedableCrew(want);
 	return (n > fed) ? fed : n;
 }

@@ -188,7 +188,7 @@ void Intercept()
 		return;
 	// The fighters HELD at home are the pool an ally can call on; the ones out
 	// with a strike are not, and a raid on an ally must not recall them.
-	if (HeldFighters() < int(ai.GetTunable("apex_intercept_min_fighters", TUNE_INTERCEPT_MIN_FIGHTERS)))
+	if (HomeFighters() < int(ai.GetTunable("apex_intercept_min_fighters", TUNE_INTERCEPT_MIN_FIGHTERS)))
 		return;
 	// Cached: team composition never changes mid-game, and calling
 	// GetTeamIds thirty times a second is what exposed the binding's
@@ -246,7 +246,7 @@ void Intercept()
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
 		if (fd is null)
 			continue;
-		array<CCircuitUnit@>@ wings = ai.GetOwnUnitsOfDef(fd, to, 0.f);
+		array<CCircuitUnit@>@ wings = Commanded(fd, to, 0.f);
 		if (wings is null)
 			continue;
 		AIFloat3 aim = to;
@@ -331,6 +331,7 @@ void Release(const string& in why)
 	// DLL without the reader still compiles this script.
 	if (gStrikeHas) {
 		ai.PublishTeamValue("strike_f", float(ai.frame));
+		ai.PublishTeamValue("strike_army", gNaCellArmy ? 1.f : 0.f);
 		ai.PublishTeamValue("strike_x", gStrikeAt.x);
 		ai.PublishTeamValue("strike_z", gStrikeAt.z);
 		ai.PublishTeamValue("strike_p", WavePower());
@@ -346,6 +347,7 @@ void Release(const string& in why)
 	AiLog(Factory::T() + "apex: air strike -- " + why
 		+ " bombers=" + Bombers() + " fighters=" + Fighters()
 		+ " enemyAA=" + formatFloat(EnemyAACost(), "", 0, 0)
+		+ " cell=" + (gNaCellArmy ? "army" : "eco")
 		+ " target=" + (gStrikeHas ? (int(gStrikeAt.x) + "," + int(gStrikeAt.z)) : "-")
 		+ " prize=" + int(EcoDensity())
 		+ " structs=" + int(aiEnemyMgr.GetEnemyStructCost())
@@ -604,7 +606,7 @@ void LookWatch()
 		return;
 	CCircuitUnit@ scout = null;
 	if (gLookDef > 0) {
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(gLookDef),
+		array<CCircuitUnit@>@ us = Commanded(Catalog::Def(gLookDef),
 				Builder::gHomePos, 0.f);
 		if (us !is null) {
 			for (uint i = 0; i < us.length(); ++i) {
@@ -694,7 +696,7 @@ void ScoutOverflight()
 				|| !Catalog::gRadar[rd]
 				|| (Catalog::gCostM[rd] <= 100.f))
 				continue;
-			array<CCircuitUnit@>@ rs = ai.GetOwnUnitsOfDef(Catalog::Def(rd),
+			array<CCircuitUnit@>@ rs = Commanded(Catalog::Def(rd),
 					foe, 0.f);
 			if (rs is null)
 				continue;
@@ -735,7 +737,7 @@ void ScoutOverflight()
 			|| (Catalog::gCostM[d] > 100.f)
 			|| Market::IsLiftDef(d))   // a transport is cheap and unarmed but no scout: it was flown over their base (his 10-20)
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(d),
+		array<CCircuitUnit@>@ us = Commanded(Catalog::Def(d),
 				foe, 0.f);
 		if (us is null)
 			continue;
@@ -844,7 +846,7 @@ void Update()
 	// 2026-10-03: "anybody should be able to do this stuff ... what's the use of
 	// piling bombers and then never ever using them"): t11 sat on 39 pooled
 	// bombers for 13 minutes waiting on an escort count.
-	if (!IsAirLead() && !gStrike && (HeldBombers() >= AIR_BOMBERS) && !WingGrowing())
+	if (!IsAirLead() && !gStrike && (HomeBombers() >= AIR_BOMBERS) && !WingGrowing())
 		NaLegacy("pool at its worth");
 
 	if (!IsAirLead() || gStrike)
@@ -914,10 +916,10 @@ void Update()
 	// run's survivors back out the tick they were recalled, six at a time.
 	if (Massed()) {
 		NaLegacy("massed");
-	} else if (Committed() && !WingGrowing() && (HeldBombers() >= AIR_BOMBERS)) {
+	} else if (Committed() && !WingGrowing() && (HomeBombers() >= AIR_BOMBERS)) {
 		NaLegacy("wing at its worth");
 	} else if (Committed() && (ai.frame > gCommitFrame + gDeadlineFrames)
-		&& (BomberMass() >= DeadlineBombBar()))
+		&& (CmdBomberMass() >= DeadlineBombBar()))
 	{
 		NaLegacy("deadline");
 	}

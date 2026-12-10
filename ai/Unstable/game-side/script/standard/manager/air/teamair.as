@@ -565,7 +565,7 @@ void TairSeatScan()
 		if (!strike && !ftr)
 			continue;
 		const bool gun = IsGunshipDef(d);
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(d), Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(Catalog::Def(d), Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint i = 0; i < us.length(); ++i) {
@@ -682,7 +682,7 @@ void TairLaunch(int op)
 		const int d = own[oi];
 		if (!IsGunshipDef(d))
 			continue;
-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(d), Builder::gHomePos, 0.f);
+		array<CCircuitUnit@>@ us = Commanded(Catalog::Def(d), Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
 		for (uint i = 0; i < us.length(); ++i) {
