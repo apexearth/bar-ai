@@ -1,0 +1,56 @@
+{
+  "about": "Equal metal, no AI micro: one armbanth (13,500 m) on a fight order against the other faction's T2 army of about the same metal (todo/central-build-brain.md phase 5). Read lost_m0 / lost_m1: the exchange rate the gantry's price should carry.",
+  "passes": "a measurement; the expect line is only that the T3 unit trades better than even",
+  "map": "Geyser Plains",
+  "seconds": 240,
+  "enemy": "none",
+  "los": "global",
+  "units": [
+    {
+      "side": 0,
+      "def": "armbanth",
+      "n": 1,
+      "at": [
+        "c",
+        -900,
+        0
+      ],
+      "spacing": 0,
+      "order": "fight",
+      "to": [
+        "c",
+        900,
+        0
+      ]
+    },
+    {
+      "side": 1,
+      "def": "corcan",
+      "n": 24,
+      "at": [
+        "c",
+        900,
+        0
+      ],
+      "spacing": 55,
+      "order": "fight",
+      "to": [
+        "c",
+        -900,
+        0
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "lost_m1": [
+        ">=",
+        1
+      ],
+      "lost_m0": [
+        "<=",
+        13499
+      ]
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "about": "Equal metal, no AI micro: one corjugg (20,000 m) on a fight order against a turret line of about the same metal (todo/central-build-brain.md phase 5). Read lost_m0 / lost_m1: the exchange rate the gantry's price should carry.",
+  "passes": "a measurement; the expect line is only that the T3 unit trades better than even",
+  "map": "Geyser Plains",
+  "seconds": 240,
+  "enemy": "none",
+  "los": "global",
+  "units": [
+    {
+      "side": 0,
+      "def": "corjugg",
+      "n": 1,
+      "at": [
+        "c",
+        -900,
+        0
+      ],
+      "spacing": 0,
+      "order": "fight",
+      "to": [
+        "c",
+        900,
+        0
+      ]
+    },
+    {
+      "side": 1,
+      "def": "armanni",
+      "n": 3,
+      "at": [
+        "c",
+        400,
+        0
+      ],
+      "spacing": 300,
+      "order": "hold"
+    },
+    {
+      "side": 1,
+      "def": "armpb",
+      "n": 8,
+      "at": [
+        "c",
+        250,
+        0
+      ],
+      "spacing": 110,
+      "order": "hold"
+    },
+    {
+      "side": 1,
+      "def": "armhlt",
+      "n": 9,
+      "at": [
+        "c",
+        150,
+        0
+      ],
+      "spacing": 100,
+      "order": "hold"
+    }
+  ],
+  "expect": [
+    {
+      "lost_m1": [
+        ">=",
+        1
+      ],
+      "lost_m0": [
+        "<=",
+        19999
+      ]
+    }
+  ]
+}
