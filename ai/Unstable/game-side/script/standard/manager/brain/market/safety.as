@@ -10,6 +10,9 @@ float GroupMobileReach(int gi, bool air)
 		const int d = aiEnemyMgr.GetEnemyGroupUnitDef(gi, k);
 		if (!Catalog::ValidId(d) || !Catalog::gMobile[d] || (Catalog::gFlyer[d] != air))
 			continue;
+		// the members the danger sum counts: a ground gun that cannot hit the surface is no reach on him
+		if (!air && ((Catalog::gSurfT[d] <= 0.f) || (Catalog::gSurfDps[d] <= 0.f)))
+			continue;
 		const float x = air ? Catalog::gMaxRange[d] : Catalog::gLandRange[d];
 		if (x > r)
 			r = x;
@@ -595,7 +598,7 @@ Want@ ComSelfGun(CCircuitUnit@ unit, bool note = true)
 		if (!OnMap(gp))
 			continue;
 		const float dd = gp.distance2D(here);
-		if (dd > GroupMobileReach(gi, false) + r)
+		if ((dd > aiEnemyMgr.GetEnemyGroupRange(gi) + r) || (dd > GroupMobileReach(gi, false) + r))
 			continue;
 		int nMob = 0;
 		const int nU = aiEnemyMgr.GetEnemyGroupUnitCount(gi);
