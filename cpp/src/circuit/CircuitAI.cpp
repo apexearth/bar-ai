@@ -3822,7 +3822,10 @@ bool CCircuitAI::CanPlaceCell(CCircuitDef* def, const springai::AIFloat3& pos, s
 		return false;
 	}
 	CTerrainManager* tm = GetTerrainManager();
-	const AIFloat3 p = tm->FindBuildSite(def, cell, SQUARE_SIZE * 2, facing);
+	// High resolution always: a mask over GRID_RATIO_LOW^2*4 cells (the gantry: 12 x 32 with its apron) otherwise
+	// takes the low-res search, whose answer lands on a coarse grid and so never within a square of the cell -- the
+	// gantry read "no fit" on ground PlaceWhy called ok, and cleared plots were dropped as cleared-no-fit.
+	const AIFloat3 p = tm->FindBuildSite(def, cell, SQUARE_SIZE * 2, facing, false, true);
 	return utils::is_valid(p) && (p.SqDistance2D(cell) <= SQUARE(SQUARE_SIZE));
 }
 
