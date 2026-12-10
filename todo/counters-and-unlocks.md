@@ -132,6 +132,16 @@ on big team maps (his 8v8 shape). The code it replaces is deleted in the same co
    - Shield groups are offered to cannons (overload), air and the ground push at own + cannon and artillery unlock.
    - Scenario: our cannons against a shielded base.
    - Pass: the shield generators fall first and the shots then land.
+   - Status 12-10: built and measured (2dfc4972, then the ledger and spent fixes). shield_unlock (3 Berthas, drain
+     under recharge) passes every run: the battery leaves the domes for the bare mexes. shield_break (5 Berthas, two
+     overlapping domes) is a coin flip, about as often as v0.5.26's plain fire at the fusions (ours 2 of 6 kill the
+     generators, v0.5.26 kills 1-3 fusions every run).
+   - Tried and dropped: synchronized volleys, so the first shells drop a dome and the rest land while it is down
+     (BAR keeps a drained dome down until the killing shot's overkill regenerates). The drain per second is the
+     same either way; 5 runs, 1 pass.
+   - Next: gun spread in the landing arithmetic. A Bertha's accuracy is 300 against a 4x4 generator, and a cluster
+     of fusions catches the misses, so the battery prices the generator too high. The same term applies to every
+     battery target, not only to domes.
 3. **AA on the same machinery.** `NaAACands` folds into the counter map, giving one code path for every counter.
 4. **Air with the push** (from heavy-air-breaks-in):
    - the ground army arriving at the same time counts in the gunship race;
