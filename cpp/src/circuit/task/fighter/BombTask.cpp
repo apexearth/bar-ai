@@ -529,6 +529,8 @@ void CBombTask::FindTarget()
 	}
 	const bool focused = (focusR > 0.f) && isAntiStatic && !spent && inWave;
 	const float focusPower = focused ? circuit->ReadTeamValue(myTeam, "strike_p", 0.f) : 0.f;
+	// the script chose a cell of their ground army (nnair.as NaArmyCands, apex_air_army_cells): its units are the target
+	const bool armyCell = focused && (circuit->ReadTeamValue(myTeam, "strike_army", 0.f) > 0.5f);
 	const float maxPower = focused
 			? std::max(attackPower * scale * powerMod, focusPower)
 			: attackPower * scale * powerMod;
@@ -698,7 +700,8 @@ void CBombTask::FindTarget()
 			// scoring then ranks it against static eco on its own merits.
 			const bool fatMobile = edef->IsRoleHeavy()
 					&& (edef->GetCostM() >= circuit->GetTunable("apex_bomb_fat_mobile", 4000.f));
-			const bool skipMobile = isAntiStatic && edef->IsMobile()
+			const bool inArmyCell = armyCell && (ePos.SqDistance2D(focusPos) <= sqFocusR);
+			const bool skipMobile = isAntiStatic && edef->IsMobile() && !inArmyCell
 					&& !edef->IsRoleBuilder() && !edef->IsRoleComm() && !fatMobile;
 			if ((edef->GetSpeed() > speed)
 				|| skipMobile

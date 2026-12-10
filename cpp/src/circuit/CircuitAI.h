@@ -24,6 +24,7 @@
 #include <chrono>
 #include <mutex>
 #include <cstdio>
+#include <iosfwd>
 
 struct SSkirmishAICallback;
 
@@ -76,6 +77,7 @@ class CScheduler;
 class IModule;
 class CCircuitUnit;
 class CEnemyInfo;
+class CArmyNetPipe;
 class IRefCounter;
 class COOAICallback;
 class CEngine;
@@ -269,6 +271,7 @@ public:
 	void RecordDealt(ICoreUnit::Id attacker, ICoreUnit::Id enemy, float damage);
 	void RecordTaken(ICoreUnit::Id unit, ICoreUnit::Id attacker, float damage);
 	void RecordFold(CCircuitUnit* unit, bool died, CCircuitDef* killer);   // the death log line
+	void RecordLateSweep(int frame, bool all);
 	// A's exchange against the B's of this tier (0 = unknown B, always
 	// counted), or against everything for -1.
 	float RecordRatio(CCircuitDef* cdef, int tier) const;
@@ -625,6 +628,11 @@ public:
 	struct SXch { float dealt = .0f; float taken = .0f; };   // metal, A -> B and B -> A
 private:
 	std::unordered_map<ICoreUnit::Id, float> recDealt;      // per unit this game, for the death line
+	// A unit's hits can land after its death event (a Martyr's bomb drops in its death script, a crawling bomb's
+	// blast, shells in flight); the engine still names it as attacker until it is deleted. Kept for this window.
+	// killer by id: an enemy's def belongs to the ally team's authority AI, which may be released first
+	struct SRecLate { CCircuitDef* cdef; CCircuitDef::Id killer; float dealt; float late; int frame; bool log; };
+	std::unordered_map<ICoreUnit::Id, SRecLate> recLate;
 	std::unordered_map<long long, SXch> recGame;     // this game, (our def, their def)
 	std::unordered_map<long long, SXch> recStored;   // from the file
 	// per our type, ANY target (the matrix keeps armed pairs only): dealt = metal destroyed, taken = metal spent
@@ -958,26 +966,112 @@ private:
 	// host-side, so it runs in a hosted multiplayer game. Writes this side's view, reads the model's orders, and
 	// holds the army off the AI's own control.
 	bool isArmyNet = true;   // apex: his 11-24, on unless the lobby turns it off
+	// who serves the seat (12-02, approved): 1 model = the bot launches the packaged helper; 2 external = it waits for
+	// a server the host runs; 0 off = the rules army. Any mode: no orders for 20 s and the rules army has the units
+	int armyNetMode = 1;
+	std::string armyNetVerDir;       // where armynet-launch.txt is looked for, kept for a relaunch
+	std::string armyNetInstallDir;   // the folder this library was installed in (AIInfo.lua beside it): a package ships its launch file there
+	void* armyNetHelper = nullptr;   // the launched helper's process handle (Windows)
+	CArmyNetPipe* armyNetPipe = nullptr;  // the serve's channel when it named one (armynet_pipe.txt); files otherwise
+	int armyNetPipeNext = 0;
+	int armyNetPipeOpens = 0;
+	bool armyNetPipeCheck = false;
+	int armyNetPipeFileUntil = 0;   // the file is read as well until then (the answer in flight at connect)
+	std::string armyNetPipeStash;   // an answer taken from a channel as it closed
+	void* armyNetJob = nullptr;      // its job object: closing it (or the engine dying) ends the helper
+	int armyNetLaunches = 0;
+	std::string armyNetSize;         // the lobby's model size, passed as --size; empty = the package default
+	bool ArmyNetSeatTaken() const;
+	void ArmyNetStopHelper();
+	void ArmyNetChat(int playerId, const char* message);
+	void ArmyNetChatCmd(int playerId, const std::string& m);
+	void ArmyNetAirSync();
+	bool armyNetZoneLaunch = false;  // the helper's launch line has --zone
 	std::string armyNetDir;
 	std::set<ICoreUnit::Id> armyNetHeld;
-	std::map<ICoreUnit::Id, float> armyNetHp;            // own unit health at the last state write
+	std::map<ICoreUnit::Id, int> armyNetNeverOrdered;  // held unit -> frame it was held, until the model's first order to it
+	std::set<CCircuitDef::Id> armyNetOrderedDefs;  // types the model has ordered on this seat
+	std::map<ICoreUnit::Id, int> armyNetCapOut;  // own unit past the helper's token cap -> frame last listed (its C line)
+	std::map<ICoreUnit::Id, int> armyNetCapSince;  // own unit on every C line since this frame (released after 5 s)
+	int armyNetCapOver = 0;      // held units in the last C line
+	int armyNetCapOverKept = 0;  // units in the last C line the bridge does not hold (kept types, rules air, released)
+	int armyNetAirToGround = 0;  // aircraft given a ground attack task on release, this game (must stay 0)
+	int armyNetAirBack = 0;      // aircraft handed back to the air layer on release, this game
+	int armyNetCapReleased = 0;  // held units handed to the rules army for the cap, this game
+	std::unordered_map<ICoreUnit::Id, float> armyNetHp;            // own unit health at the last state write
 	std::map<ICoreUnit::Id, ICoreUnit::Id> armyNetHitBy;  // own unit -> last attacker since then
+	bool armyNetEnemyHits = false;  // --enemy-hits in armynet-launch.txt: Y lines, health enemies in our sight lost (plane 22)
+	std::unordered_map<ICoreUnit::Id, float> armyNetEnemyHp;  // enemy in sight -> its health at the last state write
+	int armyNetEnemyHpFrame = -1;
+	bool armyNetAirAsk = false;    // --air-ask in armynet-launch.txt: the rules air asks the helper to score its candidates
+	int armyNetAirAsks = 0, armyNetAirTimeouts = 0, armyNetAirNoHelper = 0;
+	double armyNetAirMs = 0., armyNetAirMaxMs = 0.;
+	std::vector<ICoreUnit::Id> armyNetEnemyKilled;  // died in our sight since the last state write
 	int armyNetLastOrders = -1;
 	int armyNetOrdersAt = -1;  // game frame the last new orders file was read: no model running, no units held
-	std::map<ICoreUnit::Id, int> armyNetFoeTeam;  // enemy id -> its team when last in sight (out of sight the engine says -1)
+	bool armyNetParity = false;  // BARAI_ARMYNET_PARITY=1: also keep each 60th-frame state with the cached enemy rows
 	int armyNetEnemyTeam = -1;  // a team of an enemy ally team, for a blip never seen
 	int armyNetApplied = 0;
+	int armyNetRefused = 0;  // orders that named a unit the bridge does not hold
+	bool armyNetScoutAttr = false;  // AI option armynet_scout_attr (default off since 12-08): 1 = IsRoleScout keeps raiders from the army model
+	bool armyNetAirRules = true;    // AI option armynet_air_rules (default on, rc5): aircraft are never held, the rules air layer owns them; 0 = the model holds them (model work)
 	std::map<ICoreUnit::Id, int> armyNetReleasedUntil;  // serve --hybrid: units handed to the AI's fight logic, until frame
+	// AI option armynet_movestate (Fable 12-06): hold position while the model holds a ground unit, so nothing walks or
+	// chases between its orders; the def's own state back on release. 0 off, 1 reach (range above the ground field's
+	// mean, from the live defs), 2 all
+	int armyNetMoveMode = 0;
+	float armyNetMeanRange = -1.f;
+	std::set<ICoreUnit::Id> armyNetMoveHeld;
+	int armyNetMsSet = 0;
+	int armyNetMsRestored = 0;
 	int armyNetReleased = 0;
-	long long armyNetOrdersStamp = -1;  // the orders file's write time and size when last read through
-	long long armyNetOrdersSize = -1;
 	bool armyNetStaticDone = false;
+	// apex: the economy line (Fable 11-29, roadmap 11): one sample a second, the last ARMYNET_ECO_N kept; each is
+	// {frame, metal income, metal pull, energy income, energy pull, army metal put in so far}
+	static constexpr int ARMYNET_ECO_N = 11;
+	std::array<std::array<float, 6>, ARMYNET_ECO_N> armyNetEco{};
+	int armyNetEcoCount = 0;
+	int armyNetEcoAt = -1;
+	float armyNetArmyDone = 0.f;                  // metal of our armed mobile units finished so far
+	std::set<ICoreUnit::Id> armyNetArmyDoneIds;   // the ones counted in armyNetArmyDone
+	float armyNetMinLab = -1.f;                   // our cheapest factory def's metal, for the "gantry" tag
+	double armyNetEcoUs = 0.;                     // time the economy lines took, and the writes they were in
+	int armyNetEcoWrites = 0;
+	std::string armyNetEcoText;                   // the lines as last computed, written with every state
+	// apex: the K line (Fable 11-30, the history inputs): metal totals since the start, and enemies seen to die
+	float armyNetLostMob = 0.f;                   // our armed mobile units lost (finished ones)
+	float armyNetLostBld = 0.f;                   // our buildings lost (finished ones)
+	float armyNetKillMob = 0.f;                   // enemy mobile units seen to die (in our LOS, finished)
+	float armyNetKillBld = 0.f;                   // enemy buildings seen to die
+	float armyNetDmgTaken = 0.f;                  // damage our units took, as metal (damage / health x cost)
+	std::vector<std::pair<int, ICoreUnit::Id>> armyNetSeenDead;  // (frame, id) of those enemies, the last 60 s
+	// apex: wait mode (Fable 11-30, test games only): the read 5 frames after a state blocks, at most 2 s, until the
+	// server's orders for that state are on disk, so test games keep the model in step under any load. Set by the
+	// environment (BARAI_ARMYNET_WAIT=1, test runners only), never by a lobby option
+	bool armyNetWait = false;
+	int armyNetStateFrame = -1;     // the frame of the last state written
+	int armyNetWaits = 0;           // reads that had to wait, and how long in all
+	double armyNetWaitMs = 0.;
+	int armyNetWaitTimeouts = 0;
+	void ArmyNetWaitOrders(int stateFrame);
+	void ArmyNetUnitDestroyed(CCircuitUnit* unit);
+	void ArmyNetEnemyDestroyed(CEnemyInfo* enemy, int frame);
+	void ArmyNetWriteEconomy(int frame, std::ostringstream& out);
 	void ArmyNetUpdate(int frame);
 	void ArmyNetLaunch(const std::string& verDir);
 	void ArmyNetWriteStatic();
-	void ArmyNetWriteState(int frame);
+	void ArmyNetWriteDefs(std::ofstream& fh);
+	void ArmyNetWriteState(int frame, bool served);
+	void ArmyNetPipeTry(int frame);
+	void ArmyNetBuildRows(int frame, long long shift, bool bldStep, CAllyTeam::SArmyNetRows& block);
+	void ArmyNetEnemyRows(int frame, long long shift, bool bldStep, bool live, CAllyTeam::SArmyNetRows& block);
 	void ArmyNetReadOrders();
+public:
+	std::string ArmyNetAirAsk(const std::string& ask);
+private:
 	void ArmyNetHold();
+	void ArmyNetMoveHold(CCircuitUnit* unit);
+	void ArmyNetMoveRestore(CCircuitUnit* unit);
 	void ArmyNetFightHere(std::vector<CCircuitUnit*>& units);
 	bool ArmyNetFocus(CCircuitUnit* unit) const;
 public:

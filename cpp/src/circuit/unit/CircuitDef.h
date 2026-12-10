@@ -275,6 +275,21 @@ public:
 	float GetRawSurfDmg() const { return rawSurfDmg; }
 	float GetRawAirDmg() const { return rawAirDmg; }
 	float GetRawWaterDmg() const { return rawWaterDmg; }
+	// apex: one volley as the weapon fires it (burst x projectiles x per-shot), per domain like rawDmg
+	float GetVolleyDmg() const { return volDmg; }
+	float GetVolleySurfDmg() const { return volSurfDmg; }
+	float GetVolleyAirDmg() const { return volAirDmg; }
+	// apex: rawDps with an aircraft's sweep beam counted per pass on one target (score reads only)
+	float GetScoreDps() const { return scoreDps; }
+	float GetScoreSurfDps() const { return scoreSurfDps; }
+	float GetScoreAirDps() const { return scoreAirDps; }
+	// apex: reach counting only weapons that deal damage (a 0-damage targeting weapon sets none)
+	float GetLandRangeDmg() const { return dmgRange[static_cast<RangeT>(RangeType::LAND)]; }
+	float GetAirRangeDmg() const { return dmgRange[static_cast<RangeT>(RangeType::AIR)]; }
+	float GetMaxRangeDmg() const {
+		return std::max(std::max(dmgRange[static_cast<RangeT>(RangeType::LAND)], dmgRange[static_cast<RangeT>(RangeType::AIR)]),
+				dmgRange[static_cast<RangeT>(RangeType::WATER)]);
+	}
 	// apex: the longest surface weapon of engine type "DGun" (commander D-gun,
 	// Behemoth gauss), manual or not; 0 = none. Its shot is per victim armor.
 	float GetDGunReach() const { return dgunReach; }
@@ -564,6 +579,8 @@ private:
 	float rawDmg;  // per-shot alpha, likewise
 	float rawSurfDps, rawAirDps, rawWaterDps;  // per domain: rawDps is their max
 	float rawSurfDmg, rawAirDmg, rawWaterDmg;
+	float volDmg = 0.f, volSurfDmg = 0.f, volAirDmg = 0.f;
+	float scoreDps = 0.f, scoreSurfDps = 0.f, scoreAirDps = 0.f;
 	float dgunReach = 0.f;
 	float dgunReload = 0.f;
 	std::vector<float> dgunShots;
@@ -576,6 +593,7 @@ private:
 	std::array<float, static_cast<RangeT>(RangeType::_SIZE_)> maxRange;
 	// apex: maxRange counting only weapons that fire at a unit on their own.
 	std::array<float, static_cast<RangeT>(RangeType::_SIZE_)> autoRange;
+	std::array<float, static_cast<RangeT>(RangeType::_SIZE_)> dmgRange;
 	std::array<float, static_cast<RangeT>(RangeType::_SIZE_)> autoShellS;
 	std::array<int, static_cast<ThreatT>(ThreatType::_SIZE_)> threatRange;
 	float shieldRadius;

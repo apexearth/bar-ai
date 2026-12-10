@@ -492,11 +492,27 @@ static CScriptArray* CCircuitAI_GetTeamIds(CCircuitAI* circuit)
 	return arr;
 }
 
+// one owner per unit: a unit in a player task (the army model's bridge, a player's own order) takes no order from
+// the script; a gift still goes through. Counted as held.<kind> in the stock-leak census.
+static bool HeldDropUnit(CCircuitUnit* unit, const char* kind)
+{
+	if ((unit == nullptr) || (unit->GetManager() == nullptr) || (unit->GetTask() == nullptr)
+		|| (unit->GetTask()->GetType() != IUnitTask::Type::PLAYER) || (std::strcmp(kind, "give") == 0))
+	{
+		return false;
+	}
+	unit->GetManager()->GetCircuit()->NoteStockLeak((std::string("held.") + kind).c_str());
+	return true;
+}
+
 // apex_stock_army: a script order to a combat unit, or an override of a fight task, is dropped and counted
 static bool StockDropUnit(CCircuitUnit* unit, const char* kind)
 {
 	if ((unit == nullptr) || (unit->GetManager() == nullptr)) {
 		return false;
+	}
+	if (HeldDropUnit(unit, kind)) {
+		return true;
 	}
 	CCircuitAI* circuit = unit->GetManager()->GetCircuit();
 	if (unit->IsSquadOwned()) {
@@ -546,6 +562,9 @@ static bool CCircuitAI_UnitControl(CCircuitAI* circuit, CCircuitUnit* unit, bool
 
 static void IUnitTask_RemoveUnit(IUnitTask* task, CCircuitUnit* unit)
 {
+	if (HeldDropUnit(unit, "remove")) {
+		return;
+	}
 	if ((task->GetType() != IUnitTask::Type::FIGHTER) || !StockDropUnit(unit, "remove")) {
 		task->RemoveAssignee(unit);
 	}
@@ -605,11 +624,30 @@ static void CCircuitUnit_CmdMoveTo(CCircuitUnit* unit, const AIFloat3& pos)
 	}
 }
 
+// apex: a clearing move (a plant's door or yard, a stuck or penned unit). It passes the held gate, because the army
+// model cannot see that its unit blocks a door, and the unblock test would otherwise read a dropped move as penned and
+// eat a building; counted as pass.clear.
+static void CCircuitUnit_CmdClearMoveTo(CCircuitUnit* unit, const AIFloat3& pos)
+{
+	if ((unit == nullptr) || unit->IsDead() || (unit->GetManager() == nullptr)) {
+		return;
+	}
+	if ((unit->GetTask() != nullptr) && (unit->GetTask()->GetType() == IUnitTask::Type::PLAYER)) {
+		unit->GetManager()->GetCircuit()->NoteStockLeak("pass.clear");
+	} else if (StockDropUnit(unit, "move")) {
+		return;
+	}
+	try {
+		unit->CmdMoveTo(pos, 0, INT_MAX, CCircuitUnit::OrdSrc::SCRIPT);
+	} catch (const std::exception&) {
+	}
+}
+
 // apex: hold position (true) or the def's own move state (false). A held fighter flying home on "maneuver" broke
 // off to chase every plane it met and died in their AA (11-14: 221 idle deaths ~9 s after a fly-home order).
 static void CCircuitUnit_CmdHoldPos(CCircuitUnit* unit, bool hold)
 {
-	if ((unit == nullptr) || unit->IsDead()) {
+	if ((unit == nullptr) || unit->IsDead() || HeldDropUnit(unit, "holdpos")) {
 		return;
 	}
 	try {
@@ -2647,6 +2685,11 @@ static std::string CCircuitAI_CallRules(CCircuitAI* circuit, const std::string& 
 	return circuit->GetLua()->CallRules(data.c_str(), data.size());
 }
 
+static std::string CCircuitAI_ArmyNetAirAsk(CCircuitAI* circuit, const std::string& ask)
+{
+	return circuit->ArmyNetAirAsk(ask);
+}
+
 static std::string CCircuitAI_CallUI(CCircuitAI* circuit, const std::string& data)
 {
 	return circuit->GetLua()->CallUI(data.c_str(), data.size());
@@ -2739,7 +2782,7 @@ static int IUnitTask_GetFightType(IUnitTask* task)
 // apex: attack one enemy by id (the LRPC battery, brain/lrpc.as); out of sight, the ground where it was last known
 static bool CCircuitUnit_CmdAttackEnemy(CCircuitUnit* unit, int id)
 {
-	if ((unit == nullptr) || (unit->GetManager() == nullptr)) {
+	if ((unit == nullptr) || (unit->GetManager() == nullptr) || HeldDropUnit(unit, "attackenemy")) {
 		return false;
 	}
 	CEnemyInfo* e = unit->GetManager()->GetCircuit()->GetEnemyInfo(id);
@@ -3384,6 +3427,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	// Lua<-->AI communications [in Spring 0.83+]
 	r = engine->RegisterObjectMethod("CCircuitAI", "string CallRules(const string& in)", asFUNCTION(CCircuitAI_CallRules), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "string CallUI(const string& in)", asFUNCTION(CCircuitAI_CallUI), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitAI", "string ArmyNetAirAsk(const string& in)", asFUNCTION(CCircuitAI_ArmyNetAirAsk), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	// RulesParams accessors on AI (game/team)
 	r = engine->RegisterObjectMethod("CCircuitAI", "float GetElevationAt(const AIFloat3& in) const", asFUNCTION(CCircuitAI_GetElevationAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool IsPosInLos(const AIFloat3& in) const", asFUNCTION(CCircuitAI_IsPosInLos), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -3481,6 +3525,15 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawAirDps() const", asMETHOD(CCircuitDef, GetRawAirDps), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawWaterDps() const", asMETHOD(CCircuitDef, GetRawWaterDps), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawSurfDmg() const", asMETHOD(CCircuitDef, GetRawSurfDmg), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetVolleyDmg() const", asMETHOD(CCircuitDef, GetVolleyDmg), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetVolleySurfDmg() const", asMETHOD(CCircuitDef, GetVolleySurfDmg), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetVolleyAirDmg() const", asMETHOD(CCircuitDef, GetVolleyAirDmg), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetScoreDps() const", asMETHOD(CCircuitDef, GetScoreDps), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetScoreSurfDps() const", asMETHOD(CCircuitDef, GetScoreSurfDps), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetScoreAirDps() const", asMETHOD(CCircuitDef, GetScoreAirDps), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetLandRangeDmg() const", asMETHOD(CCircuitDef, GetLandRangeDmg), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetAirRangeDmg() const", asMETHOD(CCircuitDef, GetAirRangeDmg), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetMaxRangeDmg() const", asMETHOD(CCircuitDef, GetMaxRangeDmg), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawAirDmg() const", asMETHOD(CCircuitDef, GetRawAirDmg), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawWaterDmg() const", asMETHOD(CCircuitDef, GetRawWaterDmg), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetBlastRadius() const", asMETHOD(CCircuitDef, GetBlastRadius), asCALL_THISCALL); ASSERT(r >= 0);
@@ -3562,6 +3615,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	// retreat task substitutes for everything it would otherwise build. A raw
 	// command moves the unit without consuming its task slot.
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdMoveTo(const AIFloat3& in)", asFUNCTION(CCircuitUnit_CmdMoveTo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdClearMoveTo(const AIFloat3& in)", asFUNCTION(CCircuitUnit_CmdClearMoveTo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdGuard(CCircuitUnit@)", asFUNCTION(CCircuitUnit_CmdGuard), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdHoldPos(bool)", asFUNCTION(CCircuitUnit_CmdHoldPos), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void CmdFightTo(const AIFloat3& in)", asFUNCTION(CCircuitUnit_CmdFightTo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

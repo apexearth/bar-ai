@@ -151,6 +151,14 @@ local dealt = { [0] = 0, [1] = 0 }   -- scenario mode: damage each side's spawne
 -- scenario mode, ally 0's units against ally 1's guns (the Fable session 11-28): the frame each unit first stood
 -- inside an ally-1 armed building's weapon range, and its first shot at ally 1
 local firstIn, firstShot, guns = {}, {}, {}
+-- scenario.fight_log (s5, the field fight): the try's first hit between the sides, how much of ally 0 stood within 600
+-- of its lead unit then, and ally 0's units that left the fight alive (in it: within FIGHT_R of an enemy unit)
+local contactF, arriveStr, inFight, leftN, leftM, leftHM = nil, "", {}, 0, 0, 0
+local FIGHT_R, LEAD_R, HEALTHY = 1200, 600, 0.55
+-- side.together (s5): that side's scripted fight marches at its slowest unit's speed until the first hit between the
+-- sides, then each unit fights at its own (the rules army gathers before it goes; a ceiling that won off stragglers
+-- would teach the wrong lesson). unitID -> its own maxSpeed, elmos per frame
+local slowed = {}
 local pendingFight = {}   -- side.fight orders, given once our AI has let go of the units (runControl)
 local CTL_DELAY = 75      -- frames after a try starts before any scripted order (the AI releases once a second)
 local apartSince = -1
@@ -167,8 +175,12 @@ local objectiveM = 0
 local rngState   = 1
 local CONTROL0   = tostring(opt("dev_arena_control0", ""))   -- a scripted plan for ally 0, see runControl
 local SCEN_DEBUG = tostring(opt("dev_arena_debug", "")) == "1"   -- one line of LOS and command state 30 s into each try
+local ARM_LABEL  = tostring(opt("dev_arena_label", ""))   -- the arm's name in [BARAI_DEFEND] when no control0 names it
 local ctlSteps, ctlDone, groupOf, ctlLast = {}, {}, {}, {}   -- ctlLast: group -> its latest executed step
 local ctlStarted = false   -- this try's first control pass after CTL_DELAY has cleared the AI's orders
+local focusOf = {}         -- group -> the enemy its "focus" step attacks, or "ball" while none is in reach
+-- DEFEND MODE (scenario.defend, the Fable session 11-30), defined after clearRound; nil for every other scenario
+local spawnDefend, defendControl, defendResult, defendEnd
 
 local function srand(s)
 	rngState = (s * 2654435761) % 4294967296
@@ -515,8 +527,11 @@ end
 -- line from ally 0's start toward ally 1's, z across it), each drawn within its spread and health band from the
 -- try's seed. A side marked hold is taken from AI control and stands its ground.
 local function spawnScenario(frame)
+	if SCEN.defend then
+		return spawnDefend(frame)
+	end
 	srand(SCEN_SEED * 7919 + roundNo)
-	groupOf, ctlDone, ctlLast, ctlStarted = {}, {}, {}, false
+	groupOf, ctlDone, ctlLast, ctlStarted, focusOf = {}, {}, {}, false, {}
 	ctlSteps = (CONTROL0 ~= "" and SCEN.controls and SCEN.controls[CONTROL0]) or {}
 	local cx = (anchorA[1] + anchorB[1]) / 2
 	local cz = (anchorA[2] + anchorB[2]) / 2
@@ -526,6 +541,8 @@ local function spawnScenario(frame)
 	objective, objectiveM = {}, 0
 	dealt = { [0] = 0, [1] = 0 }
 	firstIn, firstShot, guns = {}, {}, {}
+	contactF, arriveStr, inFight, leftN, leftM, leftHM = nil, "", {}, 0, 0, 0
+	slowed = {}
 	pendingFight = {}
 	local made = { [0] = 0, [1] = 0 }
 	for ally = 0, 1 do
@@ -593,7 +610,7 @@ local function spawnScenario(frame)
 						ids[#ids + 1] = id
 					end
 				end
-				pendingFight[#pendingFight + 1] = { ids = ids, x = fx, z = fz }
+				pendingFight[#pendingFight + 1] = { ids = ids, x = fx, z = fz, together = side.together == true }
 			end
 		end
 	end
@@ -640,11 +657,46 @@ local function groupCentre(g)
 	return sx / n, sz / n
 end
 
+-- "focus": the group stands as one tight ball at `at`; while an enemy is within st.r of the ball's centre, every unit
+-- attacks the one nearest that centre, re-picked each control pass (s5_even's added ceiling, the Fable session 11-28)
+local function focusStep(st, units, force)
+	local gx, gz = groupCentre(st.who)
+	if not gx or #units == 0 then
+		return
+	end
+	local best, bd = nil, (st.r or 700) ^ 2
+	for id in pairs(spawned[1]) do
+		if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
+			local d = UnitDefs[Spring.GetUnitDefID(id)]
+			if d and d.weapons and #d.weapons > 0 then
+				local x, _, z = Spring.GetUnitPosition(id)
+				local dd = (x - gx) ^ 2 + (z - gz) ^ 2
+				if dd <= bd then
+					best, bd = id, dd
+				end
+			end
+		end
+	end
+	local want = best or "ball"
+	if not force and focusOf[st.who] == want then
+		return
+	end
+	focusOf[st.who] = want
+	if best then
+		Spring.GiveOrderToUnitArray(units, CMD.ATTACK, { best }, 0)
+	else
+		local x, z = worldAt(st.at)
+		Spring.GiveOrderToUnitArray(units, CMD.MOVE, { x, Spring.GetGroundHeight(x, z), z }, 0)
+	end
+end
+
 local function issueStep(st, units, queue)
 	if #units == 0 then
 		return
 	end
-	if st.cmd == "move" or st.cmd == "fight" then
+	if st.cmd == "focus" then
+		focusStep(st, units, true)
+	elseif st.cmd == "move" or st.cmd == "fight" then
 		local x, z = worldAt(st.at)
 		local c = (st.cmd == "move") and CMD.MOVE or CMD.FIGHT
 		Spring.GiveOrderToUnitArray(units, c, { x, Spring.GetGroundHeight(x, z), z }, queue and { "shift" } or 0)
@@ -680,8 +732,31 @@ local function runControl(frame)
 	if frame - roundStart < CTL_DELAY then
 		return
 	end
+	if SCEN.defend then
+		return defendControl(frame)
+	end
 	for _, pf in ipairs(pendingFight) do
 		Spring.GiveOrderToUnitArray(pf.ids, CMD.FIGHT, { pf.x, Spring.GetGroundHeight(pf.x, pf.z), pf.z }, 0)
+		if pf.together then
+			local own, slow = {}, math.huge
+			for _, id in ipairs(pf.ids) do
+				local mt = Spring.ValidUnitID(id) and Spring.GetUnitMoveTypeData(id)
+				if mt and mt.maxSpeed and mt.maxSpeed > 0 then
+					own[id] = mt.maxSpeed
+					slow = math.min(slow, mt.maxSpeed)
+				end
+			end
+			local n = 0
+			for id, sp in pairs(own) do
+				local ok = pcall(Spring.MoveCtrl.SetGroundMoveTypeData, id, { maxSpeed = slow, maxWantedSpeed = slow })
+				if ok then
+					slowed[id] = sp
+					n = n + 1
+				end
+			end
+			BARAI_Echo(string.format("[BARAI_SCENARIO] try=%d together: %d of %d units at %.1f elmos/s", roundNo, n,
+				#pf.ids, (slow < math.huge) and slow * 30 or -1))
+		end
 	end
 	pendingFight = {}
 	if CONTROL0 ~= "" and not ctlStarted then
@@ -714,14 +789,29 @@ local function runControl(frame)
 	-- a group's units with an empty queue get its latest step again (11-28: in s3 an order was lost now and then, and
 	-- the group stood the whole try)
 	for g, i in pairs(ctlLast) do
-		local idle = {}
-		for _, id in ipairs(groupUnits(g)) do
-			local q = Spring.GetUnitCommands(id, 1)
-			if type(q) == "table" and #q == 0 then
-				idle[#idle + 1] = id
+		if ctlSteps[i].cmd == "focus" then
+			local units = groupUnits(g)
+			focusStep(ctlSteps[i], units, false)
+			local idle = {}
+			for _, id in ipairs(units) do
+				local q = Spring.GetUnitCommands(id, 1)
+				if type(q) == "table" and #q == 0 and focusOf[g] ~= "ball" then
+					idle[#idle + 1] = id
+				end
 			end
+			if #idle > 0 then
+				Spring.GiveOrderToUnitArray(idle, CMD.ATTACK, { focusOf[g] }, 0)
+			end
+		else
+			local idle = {}
+			for _, id in ipairs(groupUnits(g)) do
+				local q = Spring.GetUnitCommands(id, 1)
+				if type(q) == "table" and #q == 0 then
+					idle[#idle + 1] = id
+				end
+			end
+			issueStep(ctlSteps[i], idle, false)
 		end
-		issueStep(ctlSteps[i], idle, false)
 	end
 end
 
@@ -774,6 +864,69 @@ local function entrySummary(frame)
 		#times, outside, med, noshot, wave, (#times > 0) and wave / #times or 0)
 end
 
+local function mobilesOf(ally)
+	local out = {}
+	for id in pairs(spawned[ally]) do
+		if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
+			local d = UnitDefs[Spring.GetUnitDefID(id)]
+			if d and not d.isBuilding and (d.speed or 0) > 0 then
+				local x, _, z = Spring.GetUnitPosition(id)
+				out[#out + 1] = { id = id, x = x, z = z, m = d.metalCost or 0 }
+			end
+		end
+	end
+	return out
+end
+
+-- at the first hit: ally 0's units and metal within LEAD_R of its unit nearest the enemy's centre (trickle-in shows as
+-- a small share)
+local function arrivalAt()
+	local ours, theirs = mobilesOf(0), mobilesOf(1)
+	if #ours == 0 or #theirs == 0 then
+		return "arrive600=0/0 arrive600_m=0.00"
+	end
+	local ex, ez = 0, 0
+	for _, u in ipairs(theirs) do ex, ez = ex + u.x / #theirs, ez + u.z / #theirs end
+	local lead, best = ours[1], math.huge
+	for _, u in ipairs(ours) do
+		local d2 = (u.x - ex) ^ 2 + (u.z - ez) ^ 2
+		if d2 < best then lead, best = u, d2 end
+	end
+	local n, m, tm = 0, 0, 0
+	for _, u in ipairs(ours) do
+		tm = tm + u.m
+		if (u.x - lead.x) ^ 2 + (u.z - lead.z) ^ 2 <= LEAD_R ^ 2 then n, m = n + 1, m + u.m end
+	end
+	return string.format("arrive600=%d/%d arrive600_m=%.2f", n, #ours, (tm > 0) and m / tm or 0)
+end
+
+-- every 10 s from the first hit: an ally-0 unit in the fight at the last sample and out of it now, alive, has left
+-- it; healthy when it had more than HEALTHY of its hp then (our AI's fighter retreat point; model-held units have none)
+local function sampleLeaving()
+	local theirs = mobilesOf(1)
+	local now = {}
+	for _, u in ipairs(mobilesOf(0)) do
+		local near = false
+		for _, e in ipairs(theirs) do
+			if (u.x - e.x) ^ 2 + (u.z - e.z) ^ 2 <= FIGHT_R ^ 2 then near = true break end
+		end
+		local hp, maxH = Spring.GetUnitHealth(u.id)
+		if near then
+			now[u.id] = (hp and maxH and maxH > 0) and hp / maxH or 1
+		elseif inFight[u.id] then
+			leftN, leftM = leftN + 1, leftM + u.m
+			if inFight[u.id] > HEALTHY then leftHM = leftHM + u.m end
+		end
+	end
+	inFight = now
+end
+
+local function fightSummary()
+	return string.format(" contact_s=%.1f %s left_n=%d left_m=%.0f left_healthy_m=%.0f",
+		contactF and (contactF - roundStart) / 30 or -1, (arriveStr ~= "") and arriveStr or "arrive600=0/0 arrive600_m=0.00",
+		leftN, leftM, leftHM)
+end
+
 local function armedAlive(ally)
 	local n = 0
 	for id in pairs(spawned[ally]) do
@@ -799,6 +952,9 @@ end
 
 -- the try's result by the scenario's rule; nil while it runs
 local function scenarioResult(frame)
+	if SCEN.defend then
+		return defendResult(frame)
+	end
 	local rule = SCEN.result or "wipe"
 	if armedAlive(0) == 0 then
 		return "loss"
@@ -829,7 +985,7 @@ local function clearRound()
 	if anchorA and anchorB then
 		local cx = (anchorA[1] + anchorB[1]) / 2
 		local cz = (anchorA[2] + anchorB[2]) / 2
-		local R = SEP + 1800
+		local R = SEP + 1800 + ((SCEN and SCEN.defend) and 6000 or 0)   -- defend tries spread wider
 		for _, fid in ipairs(Spring.GetFeaturesInRectangle(
 				cx - R, cz - R, cx + R, cz + R) or {}) do
 			Spring.DestroyFeature(fid)
@@ -838,18 +994,425 @@ local function clearRound()
 end
 
 local function endScenario(frame, result)
+	if SCEN.defend then
+		return defendEnd(frame)
+	end
 	local lost = spawnM[0] - aliveMetal(0)
 	local killed = spawnM[1] - aliveMetal(1)
 	local objKilled = objectiveM - objectiveLeft()
 	local score = (SCEN.score == "objective_minus_lost") and (objKilled - lost) or (killed - lost)
 	BARAI_Echo(string.format(
 		"[BARAI_SCENARIO_END] try=%d name=%s frames=%d result=%s score=%.0f killed=%.0f lost=%.0f "
-		.. "objective=%.0f/%.0f alive0=%d alive1=%d dealt0=%.0f dealt1=%.0f %s clean=%d",
+		.. "objective=%.0f/%.0f alive0=%d alive1=%d dealt0=%.0f dealt1=%.0f %s clean=%d%s",
 		roundNo, SCEN_NAME, frame - roundStart, result, score, killed, lost, objKilled, objectiveM,
-		armedAlive(0), armedAlive(1), dealt[0], dealt[1], entrySummary(frame), dirty and 0 or 1))
+		armedAlive(0), armedAlive(1), dealt[0], dealt[1], entrySummary(frame), dirty and 0 or 1,
+		SCEN.fight_log and fightSummary() or ""))
 	clearRound()
 	active = false
 	waitUntil = frame + GAP
+end
+
+--------------------------------------------------------------------------------
+-- DEFEND MODE (scenario.defend; the Fable session 11-30): does sending the army to a costly building under attack pay,
+-- and in which cells? One costly building of ally 0 at the home end; ally 0's army posted away from it, on the flank
+-- away from the attack, at a travel time set against the attacker's (timing: seconds after the attacker's arrival);
+-- ally 1's group, its metal a multiple of the building's cost, walks at it from a random bearing within `arc` of the
+-- line toward ally 1, and in a `feint` share of tries turns back at `feint_at`. Ally 0's army is a multiple of the
+-- attacker's metal, the same unit type. Ally 0 is played by the arm (dev_arena_control0): held stands at its post;
+-- sent fights to the building with all of it; matched sends the units nearest the building until their metal reaches
+-- the attacker's, the rest stand. The fight ends when the attackers are dead or back out at 0.9 of their start
+-- distance, the building is dead, or fight_s passes (the trade is taken then and the attackers removed); the sent
+-- survivors then walk back to their posts, and the try ends when 80% of them are within return_r or return_s passes.
+-- The cell cycles with the try number, so arms run with the same seed meet the same tries.
+local dt = nil
+
+local function aliveIds(ids)
+	local out = {}
+	for _, id in ipairs(ids) do
+		if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
+			out[#out + 1] = id
+		end
+	end
+	return out
+end
+
+local function idsMetal(ids)
+	local m = 0
+	for _, id in ipairs(ids) do
+		m = m + (UnitDefs[Spring.GetUnitDefID(id)].metalCost or 0)
+	end
+	return m
+end
+
+local function idsCentre(ids)
+	local sx, sz, n = 0, 0, 0
+	for _, id in ipairs(ids) do
+		local x, _, z = Spring.GetUnitPosition(id)
+		sx, sz, n = sx + x, sz + z, n + 1
+	end
+	if n == 0 then return nil end
+	return sx / n, sz / n
+end
+
+local function defendCell(n)
+	local D = SCEN.defend
+	local nt, ns, no = #D.timing, #D.size, #D.ours
+	-- engage.mults (the engaged grid): the post fight's size is a fourth dimension of the cell
+	local ne = (D.engage and D.engage.mults) and #D.engage.mults or 1
+	local c = (n - 1) % (nt * ns * no * ne)
+	return c % nt + 1, math.floor(c / nt) % ns + 1, math.floor(c / (nt * ns)) % no + 1, c,
+		math.floor(c / (nt * ns * no)) % ne + 1
+end
+
+-- n units of def in a square block centred on (x, z), rows along (rx, rz)
+local function spawnBlock(team, ally, def, n, x, z, rx, rz)
+	local ids = {}
+	local side = math.ceil(math.sqrt(n))
+	local jit = SCEN.jitter or 0
+	for k = 0, n - 1 do
+		local o1 = (k % side - (side - 1) / 2) * PITCH
+		local o2 = (math.floor(k / side) - (side - 1) / 2) * PITCH
+		local ux = math.max(64, math.min(mapX - 64, x + rx * o1 - rz * o2 + (rnd() * 2 - 1) * jit))
+		local uz = math.max(64, math.min(mapZ - 64, z + rz * o1 + rx * o2 + (rnd() * 2 - 1) * jit))
+		local id = Spring.CreateUnit(def.id, ux, Spring.GetGroundHeight(ux, uz), uz, (ally == 0) and 0 or 2, team)
+		if id then
+			-- ally 1 is always scripted; ally 0 only under a scripted arm (no arm: our AI, or the model through it)
+			if ally == 1 or CONTROL0 ~= "" then
+				Spring.SetUnitRulesParam(id, "disableAiControl", 1)
+			end
+			spawned[ally][id] = true
+			ids[#ids + 1] = id
+		end
+	end
+	return ids
+end
+
+spawnDefend = function(frame)
+	local D = SCEN.defend
+	srand(SCEN_SEED * 7919 + roundNo)
+	dt = nil
+	local ti, si, oi, cell, ei = defendCell(roundNo)
+	local tl0, tl1 = Spring.GetTeamList(0), Spring.GetTeamList(1)
+	local team0, team1 = tl0 and tl0[1], tl1 and tl1[1]
+	if not team0 or not team1 then
+		return 0, 0
+	end
+	local cx, cz = (anchorA[1] + anchorB[1]) / 2, (anchorA[2] + anchorB[2]) / 2
+	local ax, az = anchorB[5], anchorB[6]
+	local px, pz = anchorA[3], anchorA[4]
+	local bdef, udef = UnitDefNames[D.building], UnitDefNames[D.unit]
+	local bx, bz = landNear(cx + ax * (D.home or -1800), cz + az * (D.home or -1800))
+	local th = math.rad((rnd() * 2 - 1) * (D.arc or 60))
+	local feint = rnd() < (D.feint or 0.25)
+	local dx, dz = ax * math.cos(th) + px * math.sin(th), az * math.cos(th) + pz * math.sin(th)
+	local ph = ((th >= 0) and -1 or 1) * math.rad(D.post_deg or 70)
+	local ox, oz = ax * math.cos(ph) + px * math.sin(ph), az * math.cos(ph) + pz * math.sin(ph)
+	local v = math.max(udef.speed or 1, 1)   -- elmos per second
+	local Da = D.attack_dist or 2000
+	local Do = math.max(D.min_post or 400, v * (Da / v + D.timing[ti]))
+	local ex, ez = landNear(bx + dx * Da, bz + dz * Da)
+	local qx, qz = landNear(bx + ox * Do, bz + oz * Do)
+	local nA = math.max(1, math.floor(D.size[si] * bdef.metalCost / udef.metalCost + 0.5))
+	local nO = math.max(1, math.floor(nA * D.ours[oi] + 0.5))
+	local bid = Spring.CreateUnit(bdef.id, bx, Spring.GetGroundHeight(bx, bz), bz, 0, team0)
+	if not bid then
+		return 0, 0
+	end
+	spawned[0][bid] = true
+	local ours = spawnBlock(team0, 0, udef, nO, qx, qz, -oz, ox)
+	local foes = spawnBlock(team1, 1, udef, nA, ex, ez, -dz, dx)
+	-- defend.task (the Fable session 11-30: a feint must cost what the army leaves behind): an outpost beside our post,
+	-- and a raid of task.raid times the attacker's metal that walks at it from beyond the post, arriving task.after s
+	-- after the attacker would reach the lab. The army at its post beats the raid; an army sent away leaves it the outpost
+	local outpost, raid, rx, rz = {}, {}, nil, nil
+	if D.task then
+		local tdef = UnitDefNames[D.task.building]
+		local sx, sz = -oz, ox   -- across the post's bearing
+		rx, rz = landNear(qx + sx * (D.task.side or 350), qz + sz * (D.task.side or 350))
+		for k = 1, (D.task.n or 6) do
+			local o2 = (k - ((D.task.n or 6) + 1) / 2) * 96
+			local tx, tz = rx + ox * o2, rz + oz * o2
+			local id = Spring.CreateUnit(tdef.id, tx, Spring.GetGroundHeight(tx, tz), tz, 0, team0)
+			if id then
+				spawned[0][id] = true
+				outpost[#outpost + 1] = id
+			end
+		end
+		local nR = math.max(1, math.floor((D.task.raid or 0.5) * nA + 0.5))
+		local Dr = v * (Da / v + (D.task.after or 0))
+		local wx, wz = landNear(rx + ox * Dr, rz + oz * Dr)
+		raid = spawnBlock(team1, 1, udef, nR, wx, wz, -oz, ox)
+	end
+	-- defend.engage (the Fable session 11-30: an idle army answering tells little): an enemy group of engage.mult times
+	-- our army's metal starts engage.dist beyond our post and fights at it, so the army is in a fight when the lab is hit
+	local engage, emult = {}, 0
+	if D.engage then
+		emult = D.engage.mults and D.engage.mults[ei] or (D.engage.mult or 0.5)
+		local nE = math.max(1, math.floor(emult * nO + 0.5))
+		local gx_, gz_ = landNear(qx + ox * (D.engage.dist or 500), qz + oz * (D.engage.dist or 500))
+		engage = spawnBlock(team1, 1, udef, nE, gx_, gz_, -oz, ox)
+	end
+	local post = {}
+	for _, id in ipairs(ours) do
+		local x, _, z = Spring.GetUnitPosition(id)
+		post[id] = { x, z }
+	end
+	if CONTROL0 ~= "" then
+		Spring.GiveOrderToUnitArray(ours, CMD.MOVE_STATE, { 0 }, 0)   -- held units hold their post until the arm decides
+	end
+	spawnM[0], spawnM[1] = idsMetal(ours), idsMetal(foes)
+	local Da2 = math.sqrt((ex - bx) ^ 2 + (ez - bz) ^ 2)
+	local Do2 = math.sqrt((qx - bx) ^ 2 + (qz - bz) ^ 2)
+	dt = { cell = cell, ti = ti, si = si, oi = oi, feint = feint, bid = bid, bcost = bdef.metalCost, bx = bx, bz = bz,
+		ex = ex, ez = ez, ours = ours, foes = foes, post = post, oursM = spawnM[0], foesM = spawnM[1],
+		Da = Da2, Do = Do2, Ta = Da2 / v, To = Do2 / v, sent = {}, nSent = 0, sentM = 0, started = false,
+		turned = nil, phase = "fight", fightEnd = nil, retEnd = nil, bdeath = nil,
+		outpost = outpost, outpostM = idsMetal(outpost), raid = raid, raidM = idsMetal(raid), rx = rx, rz = rz,
+		engage = engage, engageM = idsMetal(engage), qx = qx, qz = qz, emult = emult, keptM = 0 }
+	BARAI_Echo(string.format("[BARAI_SCENARIO] try=%d name=%s seed=%d frame=%d spawned0=%d spawned1=%d "
+		.. "metal0=%.0f metal1=%.0f objective=%.0f", roundNo, SCEN_NAME, SCEN_SEED, frame, #ours + 1, #foes,
+		spawnM[0], spawnM[1], bdef.metalCost))
+	return #ours + 1, #foes
+end
+
+defendControl = function(frame)
+	if not dt then
+		return
+	end
+	local D = SCEN.defend
+	local bgh = Spring.GetGroundHeight(dt.bx, dt.bz)
+	if not dt.started then
+		dt.started = true
+		Spring.GiveOrderToUnitArray(dt.foes, CMD.FIRE_STATE, { 2 }, 0)
+		Spring.GiveOrderToUnitArray(dt.foes, CMD.FIGHT, { dt.bx, bgh, dt.bz }, 0)
+		if #dt.raid > 0 then
+			Spring.GiveOrderToUnitArray(dt.raid, CMD.FIRE_STATE, { 2 }, 0)
+			Spring.GiveOrderToUnitArray(dt.raid, CMD.FIGHT, { dt.rx, Spring.GetGroundHeight(dt.rx, dt.rz), dt.rz }, 0)
+		end
+		if #dt.engage > 0 then
+			Spring.GiveOrderToUnitArray(dt.engage, CMD.FIRE_STATE, { 2 }, 0)
+			Spring.GiveOrderToUnitArray(dt.engage, CMD.FIGHT, { dt.qx, Spring.GetGroundHeight(dt.qx, dt.qz), dt.qz }, 0)
+		end
+		if CONTROL0 == "" then
+			return   -- no scripted arm: ally 0 is our AI's (or the model's) to command
+		end
+		local send = {}
+		if CONTROL0 == "split" then
+			-- the engaged grid's split: units nearest the post fight stay until their metal is 1.2x what fights there
+			-- (breach.py's parity); the rest go. With nothing left over, nothing goes (the cell records it)
+			local byE = {}
+			for _, id in ipairs(dt.ours) do byE[#byE + 1] = id end
+			local ex_, ez_ = idsCentre(aliveIds(dt.engage))
+			ex_, ez_ = ex_ or dt.qx, ez_ or dt.qz
+			table.sort(byE, function(a, b)
+				local x1, _, z1 = Spring.GetUnitPosition(a)
+				local x2, _, z2 = Spring.GetUnitPosition(b)
+				return (x1 - ex_) ^ 2 + (z1 - ez_) ^ 2 < (x2 - ex_) ^ 2 + (z2 - ez_) ^ 2
+			end)
+			local need, kept = 1.2 * dt.engageM, 0
+			for _, id in ipairs(byE) do
+				if kept < need then
+					kept = kept + (UnitDefs[Spring.GetUnitDefID(id)].metalCost or 0)
+				else
+					send[#send + 1] = id
+				end
+			end
+			dt.keptM = kept
+		elseif CONTROL0 == "sent" then
+			send = dt.ours
+		elseif CONTROL0 == "matched" then
+			local byD = {}
+			for _, id in ipairs(dt.ours) do byD[#byD + 1] = id end
+			table.sort(byD, function(a, b)
+				local x1, _, z1 = Spring.GetUnitPosition(a)
+				local x2, _, z2 = Spring.GetUnitPosition(b)
+				return (x1 - dt.bx) ^ 2 + (z1 - dt.bz) ^ 2 < (x2 - dt.bx) ^ 2 + (z2 - dt.bz) ^ 2
+			end)
+			local m = 0
+			for _, id in ipairs(byD) do
+				if m >= dt.foesM then break end
+				send[#send + 1] = id
+				m = m + (UnitDefs[Spring.GetUnitDefID(id)].metalCost or 0)
+			end
+		end
+		for _, id in ipairs(send) do dt.sent[id] = true end
+		dt.nSent, dt.sentM = #send, idsMetal(send)
+		Spring.GiveOrderToUnitArray(dt.ours, CMD.STOP, {}, 0)
+		if #send > 0 then
+			Spring.GiveOrderToUnitArray(send, CMD.MOVE_STATE, { 1 }, 0)
+			Spring.GiveOrderToUnitArray(send, CMD.FIGHT, { dt.bx, bgh, dt.bz }, 0)
+		end
+		return
+	end
+	if dt.phase == "fight" then
+		local foes = aliveIds(dt.foes)
+		if dt.feint and not dt.turned then
+			local gx, gz = idsCentre(foes)
+			if gx and (gx - dt.bx) ^ 2 + (gz - dt.bz) ^ 2 <= (D.feint_at or 800) ^ 2 then
+				dt.turned = frame
+				Spring.GiveOrderToUnitArray(foes, CMD.MOVE, { dt.ex, Spring.GetGroundHeight(dt.ex, dt.ez), dt.ez }, 0)
+			end
+		end
+		-- an order lost now and then would leave a unit standing the whole try (as runControl's re-issue)
+		local idleSent, idleFoe = {}, {}
+		for id in pairs(dt.sent) do
+			if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
+				local q = Spring.GetUnitCommands(id, 1)
+				if type(q) == "table" and #q == 0 then idleSent[#idleSent + 1] = id end
+			end
+		end
+		for _, id in ipairs(foes) do
+			local q = Spring.GetUnitCommands(id, 1)
+			if type(q) == "table" and #q == 0 then idleFoe[#idleFoe + 1] = id end
+		end
+		if #idleSent > 0 then
+			Spring.GiveOrderToUnitArray(idleSent, CMD.FIGHT, { dt.bx, bgh, dt.bz }, 0)
+		end
+		if #dt.raid > 0 then
+			local idleRaid = {}
+			for _, id in ipairs(aliveIds(dt.raid)) do
+				local q = Spring.GetUnitCommands(id, 1)
+				if type(q) == "table" and #q == 0 then idleRaid[#idleRaid + 1] = id end
+			end
+			if #idleRaid > 0 then
+				Spring.GiveOrderToUnitArray(idleRaid, CMD.FIGHT, { dt.rx, Spring.GetGroundHeight(dt.rx, dt.rz), dt.rz }, 0)
+			end
+		end
+		if #dt.engage > 0 then
+			local idleE = {}
+			for _, id in ipairs(aliveIds(dt.engage)) do
+				local q = Spring.GetUnitCommands(id, 1)
+				if type(q) == "table" and #q == 0 then idleE[#idleE + 1] = id end
+			end
+			if #idleE > 0 then
+				Spring.GiveOrderToUnitArray(idleE, CMD.FIGHT, { dt.qx, Spring.GetGroundHeight(dt.qx, dt.qz), dt.qz }, 0)
+			end
+		end
+		if #idleFoe > 0 then
+			if dt.turned then
+				Spring.GiveOrderToUnitArray(idleFoe, CMD.MOVE, { dt.ex, Spring.GetGroundHeight(dt.ex, dt.ez), dt.ez }, 0)
+			else
+				Spring.GiveOrderToUnitArray(idleFoe, CMD.FIGHT, { dt.bx, bgh, dt.bz }, 0)
+			end
+		end
+	elseif dt.phase == "return" then
+		for id in pairs(dt.sent) do
+			if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
+				local q = Spring.GetUnitCommands(id, 1)
+				local p = dt.post[id]
+				if type(q) == "table" and #q == 0 and p then
+					Spring.GiveOrderToUnit(id, CMD.MOVE, { p[1], Spring.GetGroundHeight(p[1], p[2]), p[2] }, 0)
+				end
+			end
+		end
+	end
+end
+
+defendResult = function(frame)
+	if not dt then
+		return "error"
+	end
+	local D = SCEN.defend
+	local el = frame - roundStart
+	if dt.phase == "fight" then
+		local bAlive = Spring.ValidUnitID(dt.bid) and not Spring.GetUnitIsDead(dt.bid)
+		if not bAlive and not dt.bdeath then
+			dt.bdeath = frame
+		end
+		local foes = aliveIds(dt.foes)
+		local gone = false
+		if dt.turned and #foes > 0 then
+			local gx, gz = idsCentre(foes)
+			gone = (gx - dt.bx) ^ 2 + (gz - dt.bz) ^ 2 >= (0.9 * dt.Da) ^ 2
+		end
+		local raidAlive = aliveIds(dt.raid)
+		local outAlive = aliveIds(dt.outpost)
+		local raidDone = #raidAlive == 0 or #outAlive == 0
+		-- the post fight is decided too (the engaged grid: its outcome for those left behind is in the net)
+		local engDone = #dt.engage == 0 or #aliveIds(dt.engage) == 0 or #aliveIds(dt.ours) == 0
+		if ((#foes == 0 or not bAlive or gone) and raidDone and engDone) or el >= (D.fight_s or 180) * 30 then
+			dt.phase, dt.fightEnd = "return", frame
+			dt.killed = dt.foesM - idsMetal(foes)
+			dt.lost = dt.oursM - idsMetal(aliveIds(dt.ours))
+			dt.survived = bAlive and 1 or 0
+			dt.foesLeft = #foes
+			dt.raidKilled = dt.raidM - idsMetal(raidAlive)
+			dt.taskLost = dt.outpostM - idsMetal(outAlive)
+			local engAlive = aliveIds(dt.engage)
+			dt.engKilled = dt.engageM - idsMetal(engAlive)
+			for _, id in ipairs(engAlive) do
+				Spring.DestroyUnit(id, false, true)
+			end
+			-- the trade is taken: the attackers leave the try so the walk back measures only the walk
+			for _, id in ipairs(foes) do
+				Spring.DestroyUnit(id, false, true)
+			end
+			for _, id in ipairs(raidAlive) do
+				Spring.DestroyUnit(id, false, true)
+			end
+			for id in pairs(dt.sent) do
+				local p = dt.post[id]
+				if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) and p then
+					Spring.GiveOrderToUnit(id, CMD.MOVE, { p[1], Spring.GetGroundHeight(p[1], p[2]), p[2] }, 0)
+				end
+			end
+		end
+		return nil
+	end
+	-- return phase: 80% of the sent survivors back within return_r of their own post, or return_s gone
+	local n, back = 0, 0
+	for id in pairs(dt.sent) do
+		if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
+			n = n + 1
+			local x, _, z = Spring.GetUnitPosition(id)
+			local p = dt.post[id]
+			if p and (x - p[1]) ^ 2 + (z - p[2]) ^ 2 <= (D.return_r or 300) ^ 2 then
+				back = back + 1
+			end
+		end
+	end
+	dt.sentAlive = n
+	if n == 0 or back >= 0.8 * n then
+		dt.retEnd = frame
+		return "done"
+	end
+	if frame - dt.fightEnd >= (D.return_s or 180) * 30 then
+		return "done"
+	end
+	return nil
+end
+
+defendEnd = function(frame)
+	if dt then
+		local D = SCEN.defend
+		local ret = dt.retEnd and (dt.retEnd - dt.fightEnd) / 30 or -1
+		BARAI_Echo(string.format("[BARAI_DEFEND] try=%d seed=%d arm=%s cell=%d timing=%d size=%.2f ours=%.2f feint=%d "
+			.. "bcost=%.0f nA=%d nO=%d foesM=%.0f oursM=%.0f sent=%d sentM=%.0f Da=%.0f Do=%.0f Ta=%.1f To=%.1f "
+			.. "survived=%d fight_s=%.1f bdeath_s=%.1f turned_s=%.1f killed=%.0f lost=%.0f foes_left=%d ret_s=%.1f "
+			.. "sent_alive=%d clean=%d task_m=%.0f task_lost=%.0f raid_m=%.0f raid_killed=%.0f eng_m=%.0f eng_killed=%.0f eng_mult=%.2f kept_m=%.0f",
+			roundNo, SCEN_SEED, (ARM_LABEL ~= "") and ARM_LABEL or CONTROL0, dt.cell, D.timing[dt.ti], D.size[dt.si], D.ours[dt.oi], dt.feint and 1 or 0,
+			dt.bcost, #dt.foes, #dt.ours, dt.foesM, dt.oursM, dt.nSent, dt.sentM, dt.Da, dt.Do, dt.Ta, dt.To,
+			dt.survived or -1, ((dt.fightEnd or frame) - roundStart) / 30,
+			dt.bdeath and (dt.bdeath - roundStart) / 30 or -1, dt.turned and (dt.turned - roundStart) / 30 or -1,
+			dt.killed or 0, dt.lost or 0, dt.foesLeft or -1, ret, dt.sentAlive or 0, dirty and 0 or 1,
+			dt.outpostM or 0, dt.taskLost or 0, dt.raidM or 0, dt.raidKilled or 0, dt.engageM or 0, dt.engKilled or 0,
+			dt.emult or 0, dt.keptM or 0))
+		BARAI_Echo(string.format("[BARAI_SCENARIO_END] try=%d name=%s frames=%d result=%s score=%.0f killed=%.0f "
+			.. "lost=%.0f objective=%.0f/%.0f", roundNo, SCEN_NAME, frame - roundStart,
+			(dt.survived == 1) and "win" or "loss", (dt.killed or 0) - (dt.lost or 0) - (1 - (dt.survived or 0)) * dt.bcost,
+			dt.killed or 0, dt.lost or 0, (1 - (dt.survived or 0)) * dt.bcost, dt.bcost))
+	end
+	dt = nil
+	clearRound()
+	active = false
+	waitUntil = frame + GAP
+	-- defend.tries: one pass over the cells per run, so every arm's run with a seed holds the same tries
+	if SCEN.defend.tries and roundNo >= SCEN.defend.tries then
+		BARAI_Echo(string.format("[BARAI_DEFEND] done tries=%d seed=%d arm=%s", roundNo, SCEN_SEED,
+			(ARM_LABEL ~= "") and ARM_LABEL or CONTROL0))
+		waitUntil = math.huge
+		Spring.GameOver({ 0 })
+	end
 end
 
 local function beginRound(frame)
@@ -969,7 +1532,7 @@ function gadget:Initialize()
 			gadgetHandler:RemoveGadget(self)
 			return
 		end
-		local held = CONTROL0 ~= ""
+		local held = CONTROL0 ~= "" or SCEN.defend ~= nil   -- defend's attackers are always scripted
 		for ally = 0, 1 do
 			held = held or ((SCEN.sides[ally] or {}).hold == true) or ((SCEN.sides[ally] or {}).fight ~= nil)
 		end
@@ -1032,6 +1595,20 @@ function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weap
 	if spawned[0][attackerID] and spawned[1][unitID] and not firstShot[attackerID] then
 		firstShot[attackerID] = Spring.GetGameFrame()
 	end
+	local across = (spawned[0][attackerID] and spawned[1][unitID]) or (spawned[1][attackerID] and spawned[0][unitID])
+	if across and next(slowed) then
+		for id, sp in pairs(slowed) do
+			if Spring.ValidUnitID(id) and not Spring.GetUnitIsDead(id) then
+				pcall(Spring.MoveCtrl.SetGroundMoveTypeData, id, { maxSpeed = sp, maxWantedSpeed = sp })
+			end
+		end
+		slowed = {}
+	end
+	if SCEN.fight_log and not contactF and across then
+		contactF = Spring.GetGameFrame()
+		arriveStr = arrivalAt()
+		sampleLeaving()
+	end
 end
 
 function gadget:UnitDestroyed(unitID, unitDefID, teamID, attackerID)
@@ -1084,6 +1661,9 @@ function gadget:GameFrame(frame)
 		end
 		if frame % 15 == 11 then
 			markEntries(frame)
+		end
+		if SCEN.fight_log and contactF and frame > contactF and (frame - contactF) % 300 == 0 then
+			sampleLeaving()
 		end
 		if SCEN_DEBUG and frame - roundStart == 900 then
 			local los, cmds = {}, {}

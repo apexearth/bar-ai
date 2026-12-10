@@ -16,6 +16,8 @@
 #include <map>
 #include <vector>
 #include <unordered_set>
+#include <unordered_map>
+#include <string>
 #include <cstdint>
 
 namespace springai {
@@ -121,6 +123,28 @@ public:
 	// and clear the counters, or seven AIs print zeros over the eighth.
 	void LogMapPerf(CCircuitAI* ai);
 	void EnqueueUpdate();
+
+	// apex: the army-model state rows of the ally team, read from the engine once per write frame by the first of our
+	// bridge seats to write that frame and reused by the others (one writer per ally team, Fable L14/L23)
+	struct SArmyNetMobile {
+		size_t row;
+		size_t prefix;  // the row up to its command fields
+		int team;
+		float vx, vz;  // raw velocity, elmos a frame
+	};
+	struct SArmyNetRows {
+		int frame = -1;
+		std::vector<std::string> rows;  // ally rows, then enemy rows from enemyStart, up to count (the rest are kept for reuse)
+		size_t count = 0;
+		size_t enemyStart = 0;
+		std::unordered_map<int, SArmyNetMobile> mobile;
+		std::unordered_map<int, std::pair<int, float>> hp;  // ally unit -> (team, health) at the write
+		std::map<int, int> foeTeam;  // enemy -> its team when last in sight (out of sight the engine says -1)
+		int zeroPos = 0;  // enemies the callback gave no position this game minute: their cached position stood in
+		int zeroPrev = 0;  // the same over the last full minute (logged)
+		int zeroMin = -1;
+	};
+	SArmyNetRows armyNetRows;
 
 	CEnemyUnit* GetEnemyOrFakeIn(const springai::AIFloat3& startPos, const springai::AIFloat3& dir, float length,
 			const springai::AIFloat3& enemyPos, float radius, const std::set<CCircuitDef::Id>& unitDefIds);

@@ -511,7 +511,7 @@ bool CCircuitUnit::NoteOrder(OrdKind kind, short options, const AIFloat3& pos, i
 		// queues a lookahead waypoint every step -- 1,528 of them in one 20
 		// minute game, which read as contradictions until this was logged.
 		circuit->LOG("apex: ord t=%i u=%i %s f=%i src=%s kind=%s to=%.0f,%.0f"
-				" tgt=%i jump=%.0f gap=%i task=%i/%i dup=%i q=%i",
+				" tgt=%i jump=%.0f gap=%i task=%i/%i dup=%i q=%i at=%.0f,%.0f",
 				circuit->GetTeamId(), (int)GetId(),
 				(circuitDef != nullptr) ? circuitDef->GetDef()->GetName() : "?",
 				frame, OrdSrcName(static_cast<int>(src)),
@@ -519,7 +519,7 @@ bool CCircuitUnit::NoteOrder(OrdKind kind, short options, const AIFloat3& pos, i
 				(s.frame > 0) ? (frame - s.frame) : -1,
 				(task != nullptr) ? static_cast<int>(task->GetType()) : -1,
 				GetTaskFrame(), suppress ? 1 : 0,
-				((options & UNIT_COMMAND_OPTION_SHIFT_KEY) != 0) ? 1 : 0);
+				((options & UNIT_COMMAND_OPTION_SHIFT_KEY) != 0) ? 1 : 0, GetPos(frame).x, GetPos(frame).z);
 	}
 	// Counted whether or not it is dropped, so one run with the switch OFF says
 	// exactly what turning it on would buy. Default off: the engine's own move
@@ -633,7 +633,7 @@ void CCircuitUnit::CmdMoveTo(const AIFloat3& p0, short options, int timeout, Ord
 	if (NoteOrder(OrdKind::MOVE, options, pos, 0, timeout, src)) {
 		return;
 	}
-	NoteAct("mov", timeout);
+	NoteAct("mov", (manager != nullptr) ? manager->GetCircuit()->GetLastFrame() : -30);
 	assert(utils::is_in_map(pos));
 	NoteSniperOrder(CCircuitDef::SniperOrder::MOVE);
 	moveSentPos = pos;
@@ -671,7 +671,7 @@ void CCircuitUnit::CmdFightTo(const AIFloat3& p0, short options, int timeout, Or
 		return;
 	}
 	const AIFloat3 pos = ReachOrder(InFormation(p0, src), src);
-	NoteAct("fgt", timeout);
+	NoteAct("fgt", (manager != nullptr) ? manager->GetCircuit()->GetLastFrame() : -30);
 	assert(utils::is_in_map(pos));
 	NoteSniperOrder(CCircuitDef::SniperOrder::FIGHT);
 	if (NoteOrder(OrdKind::FIGHT, options, pos, 0, timeout, src)) {
@@ -974,7 +974,7 @@ void CCircuitUnit::TrySetMoveState(CCircuitDef::MoveT state)
 
 void CCircuitUnit::Attack(CEnemyInfo* enemy, bool isGround, int timeout)
 {
-	NoteAct("atk", timeout);
+	NoteAct("atk", (manager != nullptr) ? manager->GetCircuit()->GetLastFrame() : -30);
 	target = enemy;
 	// A sniper takes only the hold move and the target: the queued fight
 	// order below would walk it in.
@@ -1018,7 +1018,7 @@ void CCircuitUnit::Attack(CEnemyInfo* enemy, bool isGround, int timeout)
 
 void CCircuitUnit::Attack(const AIFloat3& pos, CEnemyInfo* enemy, bool isGround, bool isStatic, int timeout, bool hold)
 {
-	NoteAct("atkp", timeout);
+	NoteAct("atkp", (manager != nullptr) ? manager->GetCircuit()->GetLastFrame() : -30);
 	if (manager->GetCircuit()->IsStockCtl(this)) {  // apex_stock_army: BARb's move, attack, fight
 		TRY_UNIT(manager->GetCircuit(), this,
 			if (circuitDef->IsAttrMelee() && IsJumpReady()) {

@@ -168,6 +168,8 @@ CCircuitAI::CCircuitAI(OOAICallback* clb)
 		aiVersion = (version != nullptr) ? version : "?";
 		std::unique_ptr<DataDirs> dirs(clb->GetDataDirs());
 		const char* dirRaw = dirs->GetWriteableDir();
+		const char* installRaw = dirs->GetConfigDir();
+		armyNetInstallDir = (installRaw != nullptr) ? std::string(installRaw) : std::string();
 		// THE LOG LIVES UNDER THE VERSION THAT RUNS. A hosted game names no
 		// version, and the engine can hand a bot the folder of an older
 		// version still on disk; the loaded library's own AIInfo is the truth.
@@ -263,6 +265,7 @@ CCircuitAI::~CCircuitAI()
 	if (isInitialized) {
 		Release(0);
 	}
+	ArmyNetStopHelper();
 	if (logFile != nullptr) {
 		fclose(logFile);
 		logFile = nullptr;
@@ -446,6 +449,10 @@ int CCircuitAI::HandleGameEvent(int topic, const void* data)
 			if ((unit != nullptr) && (evt->attacker >= 0)) {
 				RecordTaken(evt->unit, evt->attacker, evt->damage);
 			}
+			if ((unit != nullptr) && (unit->GetCircuitDef()->GetHealth() > 0.f)) {
+				// the K line's damage taken, as metal: damage over the unit type's health times its cost
+				armyNetDmgTaken += evt->damage / unit->GetCircuitDef()->GetHealth() * unit->GetCircuitDef()->GetCostM();
+			}
 			ret = (unit != nullptr)
 					? this->UnitDamaged(unit, evt->attacker, evt->weaponDefId, AIFloat3(evt->dir_posF3))
 					: ERROR_UNIT_DAMAGED;
@@ -457,6 +464,7 @@ int CCircuitAI::HandleGameEvent(int topic, const void* data)
 			CEnemyInfo* attacker = GetEnemyInfo(evt->attacker);
 			CCircuitUnit* unit = GetTeamUnit(evt->unit);
 			if (unit != nullptr) {
+				ArmyNetUnitDestroyed(unit);
 				ret = this->UnitDestroyed(unit, attacker);
 				UnregisterTeamUnit(unit);
 			} else {
@@ -535,6 +543,7 @@ int CCircuitAI::HandleGameEvent(int topic, const void* data)
 			struct SEnemyDestroyedEvent* evt = (struct SEnemyDestroyedEvent*)data;
 			CEnemyInfo* enemy = GetEnemyInfo(evt->enemy);
 			if (enemy != nullptr) {
+				ArmyNetEnemyDestroyed(enemy, lastFrame);
 				// Here, not in the deferred EnemyDestroyed: the attacker id only
 				// exists in this event, and a non-(-1) attacker is by contract
 				// allied with us -- ours iff it is one of our team units.
@@ -925,10 +934,12 @@ int CCircuitAI::Release(int reason)
 		return 0;
 	}
 
+	RecordLateSweep(lastFrame, true);
 	for (auto& kv : teamUnits) {
 		RecordFold(kv.second, false, nullptr);
 	}
 	RecordSave();
+	ArmyNetStopHelper();
 
 	scheduler->ProcessRelease();
 	scheduler = nullptr;
@@ -1032,6 +1043,10 @@ int CCircuitAI::Update(int frame)
 		Release(RELEASE_RESIGN);
 		NotifyResign();
 		return 0;
+	}
+
+	if ((frame % FRAMES_PER_SEC == 7) && !recLate.empty()) {
+		RecordLateSweep(frame, false);
 	}
 
 	if (!garbage.empty()) {
@@ -1432,6 +1447,11 @@ int CCircuitAI::Message(int playerId, const char* message)
 		const char wiDraw[] = "~widraw";
 		const char wtDraw[] = "~wtdraw";
 		const size_t len = strlen(message);
+		if ((len >= 5) && (tolower(message[0]) == '!') && (tolower(message[1]) == 'a') && (tolower(message[2]) == 'p')
+			&& (tolower(message[3]) == 'e') && (tolower(message[4]) == 'x')) {
+			ArmyNetChat(playerId, message);
+			return 0;
+		}
 		if ((len >= 9) && (strncmp(message, wiDraw, 7) == 0)) {
 			if (teamId == atoi(&message[8])) {
 				mapManager->GetInflMap()->ToggleWidgetDraw();
@@ -1754,8 +1774,10 @@ int CCircuitAI::UnitMoveFailed(CCircuitUnit* unit)
 			LOG("apex: move-failed stops=%i last=%s #%d at=%.0f,%.0f",
 					stuckStops, unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(), p.x, p.z);
 		}
-		if (unit->GetCircuitDef()->IsRoleComm()) {
-			return 0;  // signaling: OK
+		if (unit->GetCircuitDef()->IsRoleComm()
+			|| ((unit->GetTask() != nullptr) && (unit->GetTask()->GetType() == IUnitTask::Type::PLAYER)))
+		{
+			return 0;  // signaling: OK (a unit in a player task has one owner, and it is not us)
 		}
 		// ROAM unsticks a fighter; on a builder it was permanent, and a
 		// roaming commander is the one that chases "into the sunset".
@@ -2586,12 +2608,19 @@ void CCircuitAI::RecordDealt(ICoreUnit::Id attacker, ICoreUnit::Id enemy, float 
 		return;
 	}
 	CCircuitUnit* ours = GetTeamUnit(attacker);
-	if (ours == nullptr) {
-		return;
+	CCircuitDef* a = nullptr;
+	if (ours != nullptr) {
+		recDealt[attacker] += damage;
+		a = ours->GetCircuitDef();
+	} else {
+		auto lt = recLate.find(attacker);
+		if (lt == recLate.end()) {
+			return;
+		}
+		lt->second.late += damage;
+		a = lt->second.cdef;
 	}
-	recDealt[attacker] += damage;
 	CEnemyInfo* e = GetEnemyInfo(enemy);
-	CCircuitDef* a = ours->GetCircuitDef();
 	CCircuitDef* b = (e != nullptr) ? e->GetCircuitDef() : nullptr;
 	if ((a != nullptr) && (b != nullptr)) {
 		yldGame[a->GetId()].dealt += MetalOf(b, damage);
@@ -2640,19 +2669,51 @@ void CCircuitAI::RecordFold(CCircuitUnit* unit, bool died, CCircuitDef* killer)
 	if (it != recDealt.end()) {
 		recDealt.erase(it);
 	}
-	if (!RecordCounts(cdef) || !unit->IsFinished() || !cdef->IsMobile()) {
+	const bool log = RecordCounts(cdef) && unit->IsFinished() && cdef->IsMobile() && (cdef->GetHealth() > .0f);
+	if (died && (cdef != nullptr)) {
+		const CCircuitDef::Id kid = (killer != nullptr) ? killer->GetId() : 0;
+		auto lt = recLate.find(unit->GetId());
+		if (lt != recLate.end()) {
+			lt->second.dealt += dealt;
+		} else {
+			recLate[unit->GetId()] = SRecLate{cdef, kid, dealt, .0f, lastFrame, log};
+		}
+		return;
+	}
+	if (!log) {
 		return;
 	}
 	const float hp = cdef->GetHealth();
-	if (hp <= .0f) {
-		return;
-	}
 	const CCircuitDef::Id kid = (killer != nullptr) ? killer->GetId() : 0;
-	LOG("apex: record %s %s dealt=%.0f hp=%.0f r=%.2f avg=%.2f n=%d killed-by=%s t%d vs=%.2f nVs=%d",
+	LOG("apex: record %s %s dealt=%.0f hp=%.0f r=%.2f avg=%.2f n=%d killed-by=%s t%d vs=%.2f nVs=%d late=0",
 			cdef->GetDef()->GetName(), died ? "died" : "alive", dealt, hp, dealt / hp,
 			RecordRatio(cdef, -1), RecordCount(cdef, -1),
 			(killer != nullptr) ? killer->GetDef()->GetName() : "-", RecordTierOf(kid),
 			RecordRatioVs(cdef, killer), RecordCountVs(cdef, killer));
+}
+
+// The death line of a unit that died 120 frames ago (or every one, at release): dealt includes late, the damage that
+// arrived after the death event.
+void CCircuitAI::RecordLateSweep(int frame, bool all)
+{
+	for (auto it = recLate.begin(); it != recLate.end(); ) {
+		const SRecLate& r = it->second;
+		if (!all && (frame - r.frame < 120)) {
+			++it;
+			continue;
+		}
+		if (r.log) {
+			const float dealt = r.dealt + r.late;
+			const float hp = r.cdef->GetHealth();
+			CCircuitDef* killer = (r.killer > 0) ? GetCircuitDefSafe(r.killer) : nullptr;
+			LOG("apex: record %s died dealt=%.0f hp=%.0f r=%.2f avg=%.2f n=%d killed-by=%s t%d vs=%.2f nVs=%d late=%.0f",
+					r.cdef->GetDef()->GetName(), dealt, hp, dealt / hp,
+					RecordRatio(r.cdef, -1), RecordCount(r.cdef, -1),
+					(killer != nullptr) ? killer->GetDef()->GetName() : "-", RecordTierOf(r.killer),
+					RecordRatioVs(r.cdef, killer), RecordCountVs(r.cdef, killer), r.late);
+		}
+		it = recLate.erase(it);
+	}
 }
 
 void CCircuitAI::RecordSum(CCircuitDef::Id a, CCircuitDef::Id b, float& dealt, float& taken) const
@@ -4639,7 +4700,7 @@ CEnemyInfo* CCircuitAI::GetEnemyInfo(ICoreUnit::Id unitId) const
 
 bool CCircuitAI::UnitControl(CCircuitUnit* unit, bool isEnable)
 {
-	if ((unit == nullptr)/* || (unit->GetTask()->GetType() == IUnitTask::Type::NIL)*/) {
+	if ((unit == nullptr) || (unit->GetTask() == nullptr)) {
 		return false;
 	}
 	if (isEnable) {
@@ -4752,9 +4813,29 @@ std::string CCircuitAI::InitOptions()
 		isCommMerge = StringToBool(value);
 	}
 
+	value = options->GetValueByKey("armynet_scout_attr");
+	armyNetScoutAttr = (value != nullptr) && StringToBool(value);
+
+	value = options->GetValueByKey("armynet_air_rules");
+	armyNetAirRules = (value == nullptr) || StringToBool(value);
+
+	value = options->GetValueByKey("armynet_movestate");
+	if (value != nullptr) {
+		const std::string v(value);
+		armyNetMoveMode = (v == "reach") ? 1 : (v == "all") ? 2 : std::max(0, std::min(2, std::atoi(value)));
+	}
+
 	value = options->GetValueByKey("armynet");
 	if (value != nullptr) {
-		isArmyNet = StringToBool(value);
+		const std::string v(value);
+		std::string lv(v);
+		std::transform(lv.begin(), lv.end(), lv.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
+		armyNetMode = (lv == "external") ? 2 : ((lv == "barb") || !StringToBool(lv.c_str())) ? 0 : 1;
+		// any other value names a model from the package's models.txt by its weight count (1.6M, 4M, 8M)
+		if ((armyNetMode == 1) && (lv != "model") && (lv != "1") && (lv != "true") && (lv != "on")) {
+			armyNetSize = v;
+		}
+		isArmyNet = (armyNetMode != 0);
 	}
 
 	value = options->GetValueByKey("ally_base");

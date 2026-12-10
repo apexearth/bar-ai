@@ -95,6 +95,7 @@ local NAMES = {
 	"apex_mex_growth",
 	"apex_range_worth",
 	"apex_auction_diag",
+	"apex_techcand_diag",
 	"apex_efloor_diag",
 	"apex_wanttest",
 	"apex_late_build",
@@ -177,6 +178,7 @@ local NAMES = {
 	"apex_spam_shell",
 	"apex_wing_build",
 	"apex_air_aa_unlock",
+	"apex_air_army_cells",
 	"apex_air_late_copy",
 	"apex_air_full_loss",
 	"apex_wing_rule",
@@ -434,6 +436,8 @@ local NAMES = {
 	"apex_nuke_blind", -- nukes.as: no re-strike on ground hit twice since its last look (1)
 	"apex_lane_reclaim", -- want_reclaim.as: idle plants in a lane priced for reclaim (1)
 	"apex_air_rich",
+	"apex_score_read", -- worth.as: score reads damage-only reach, volley alpha, aircraft sweep per pass (0)
+	"apex_air_yield", -- production.as: air plants yield to better lines, compared on ground-hitting units (0)
 	"apex_lrpc_prize", -- want_super.as: LRPC kills priced like a bomber's (1)
 	"apex_spam_send", -- hooks.as: late fodder sent once at their base, never re-ordered (1)
 	"apex_mex_cover_site", -- execute.as: no interior gun waived for a mex it does not cover (1)

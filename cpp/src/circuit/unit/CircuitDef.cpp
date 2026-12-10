@@ -184,6 +184,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 	thrDmgMod.fill(1.f);
 	maxRange.fill(.0f);
 	autoRange.fill(.0f);
+	dmgRange.fill(.0f);
 	autoShellS.fill(1.0e9f);
 	threatRange.fill(0);
 
@@ -480,6 +481,9 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 	float surfDmg = .0f;
 	float waterDps = .0f;
 	float waterDmg = .0f;
+	float vAir = .0f, vSurf = .0f, vWater = .0f, vFire = .0f, vFireAir = .0f, vFireSurf = .0f;
+	float sweepLossAll = .0f, sweepLossSurf = .0f, sweepLossAir = .0f;
+	float stockShiftAir = .0f, stockShiftSurf = .0f, stockShiftWater = .0f;  // old (frames-as-seconds) minus new dps
 	// apex: the LONGEST land weapon decides whether this unit's reach is real.
 	// isAlwaysHit answers a different question -- it gates air targeting, so its
 	// bar is "can hit an aircraft", which condemns a Tzar and blesses a Luger.
@@ -522,6 +526,9 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 
 		float dps = .0f;
 		float dmg = .0f;
+		const float volMul = (float)wd->GetSalvoSize() * (float)std::max(1, wd->GetProjectilesPerShot());
+		bool wDeals = false;  // extra_damage / statsdamage: every domain
+		bool dAir = false, dLand = false, dWater = false;
 
 		// FIXME: Paralyzer with extra_damage should have more scale than without.
 		// Though extra_damage is Zero-K's feature.
@@ -572,6 +579,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 		// A sweepfire weapon (Bastion's heat ray) fires continuously once locked; BAR's own unit info
 		// reads its rate as damage x sweepfire per second -- the lower of the two it shows (mindps; maxdps
 		// divides by minIntensity). Per reload it read a 12th of that.
+		float sweepKeep = 1.f;
 		it = customParams.find("sweepfire");
 		if (it != customParams.end()) {
 			const float sweep = utils::string_to_float(it->second);
@@ -593,6 +601,13 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 			if ((shots > 0.f) && (cycleS > 0.f)) {
 				reloadTime = cycleS * wd->GetSalvoSize() / shots;
 			}
+			// An aircraft's beam moves with it: one target is inside the AoE for 2 x aoe of flight, not the whole sweep.
+			if (isAbleToFly && (speed > 0.f) && (wd->GetAreaOfEffect() > 0.f) && (fireF > 0)) {
+				const float stepE = speed / FRAMES_PER_SEC * beamF;
+				const float on = std::ceil(2.f * wd->GetAreaOfEffect() / stepE);
+				sweepKeep = std::min(1.f, on * beamF / (float)fireF);  // per projectile
+				circuit->LOG("apex: sweep-pass %s ticks=%.0f of %.1f keep=%.3f", def->GetName(), on, shots, sweepKeep);
+			}
 			circuit->LOG("apex: sweepfire %s fire=%.2fs cycle=%.2fs shots=%.1f reloadEq=%.3fs",
 					def->GetName(), fireS, cycleS, shots, reloadTime);
 		}
@@ -603,6 +618,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 			}
 		}
 		if (extraDmg > 0.1f) {
+			wDeals = true;
 			dmg += extraDmg;
 			dps += extraDmg * wd->GetSalvoSize() / reloadTime * scale;
 		}
@@ -654,13 +670,20 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 		if (it != customParams.end()) {
 			float localDmg = utils::string_to_float(it->second);
 			localDmg *= std::pow(2.0f, (wd->IsDynDamageInverted() ? 1 : -1) * wd->GetDynDamageExp());
+			wDeals |= localDmg > 0.f;
 			dmg += localDmg;
 			dps += localDmg * wd->GetSalvoSize() / reloadTime * scale;
 		} else {
 			Damage* damage = wd->GetDamage();
 			const std::vector<float>& damages = damage->GetTypes();
 			delete damage;
-			auto adjustDamage = [&damages, wd, reloadTime, scale](const std::vector<int>& armorTypes, float& outDmg, float& outDps) {
+			// stockpile time comes in frames: a 1.8 s Mosquito stockpile read as 54 s gave it 0.8 dps
+			// Manual-fire stockpiles (silos, tactical launchers) keep the known-wrong frames-as-seconds on purpose until
+			// their pricing is redone (issues/legion-air-martyrs-not-mosquitos.md).
+			const float stockS = !wd->IsStockpileable() ? 0.f
+					: wd->IsManualFire() ? wd->GetStockpileTime() : wd->GetStockpileTime() / FRAMES_PER_SEC;
+			const float stockOldS = wd->IsStockpileable() ? wd->GetStockpileTime() : 0.f;
+			auto adjustDamage = [&damages, wd, reloadTime, scale, stockS, stockOldS](const std::vector<int>& armorTypes, float& outDmg, float& outDps, float& outShift) {
 				float localDmg = .0f;
 				for (int type : armorTypes) {
 					// if the weapon is paralyzer, limit the damage contribution to 100, eg: armthor missle doesnt actually do 80000 damage
@@ -670,26 +693,35 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 				localDmg *= std::pow(2.0f, (wd->IsDynDamageInverted() ? 1 : -1) * wd->GetDynDamageExp());
 				outDmg += localDmg;
 				// factor in stockpile weapons that take a long time to build, use their build time and assume thats their 'reload' time
-				outDps += localDmg * wd->GetSalvoSize() / (std::max(reloadTime, wd->IsStockpileable() ? wd->GetStockpileTime() : 0)) * scale;
+				const float d = localDmg * wd->GetSalvoSize() * scale;
+				outDps += d / std::max(reloadTime, stockS);
+				outShift += d / std::max(reloadTime, stockOldS) - d / std::max(reloadTime, stockS);
 			};
 			float aD = .0f, aP = .0f, sD = .0f, sP = .0f, wD = .0f, wP = .0f;
 			if ((weaponCat & circuit->GetAirCategory()) && isAirWeapon) {
-				adjustDamage(armor.airTypes, aD, aP);
+				adjustDamage(armor.airTypes, aD, aP, stockShiftAir);
 			}
 			if ((weaponCat & circuit->GetLandCategory()) && isLandWeapon) {
-				adjustDamage(armor.surfTypes, sD, sP);
+				adjustDamage(armor.surfTypes, sD, sP, stockShiftSurf);
 				if (dpsByArmor.size() < damages.size()) {
 					dpsByArmor.resize(damages.size(), 0.f);
 				}
 				for (size_t ty = 0; ty < damages.size(); ++ty) {
 					float one = wd->IsParalyzer() ? std::min(100.0f, damages[ty]) : damages[ty];
 					one *= std::pow(2.0f, (wd->IsDynDamageInverted() ? 1 : -1) * wd->GetDynDamageExp());
-					dpsByArmor[ty] += one * wd->GetSalvoSize()
-						/ (std::max(reloadTime, wd->IsStockpileable() ? wd->GetStockpileTime() : 0)) * scale;
+					dpsByArmor[ty] += one * wd->GetSalvoSize() / std::max(reloadTime, stockS) * scale;
 				}
 			}
 			if ((weaponCat & circuit->GetWaterCategory()) && isWaterWeapon) {
-				adjustDamage(armor.waterTypes, wD, wP);
+				adjustDamage(armor.waterTypes, wD, wP, stockShiftWater);
+			}
+			vAir += aD * volMul; vSurf += sD * volMul; vWater += wD * volMul;
+			dAir = aD > 0.f; dLand = sD > 0.f; dWater = wD > 0.f;
+			sweepLossAll += std::max(std::max(aP, sP), wP) * (1.f - sweepKeep);
+			sweepLossSurf += sP * (1.f - sweepKeep); sweepLossAir += aP * (1.f - sweepKeep);
+			if (!wd->IsManualFire()) {
+				vFire += std::max(std::max(aD, sD), wD) * volMul;
+				vFireAir += aD * volMul; vFireSurf += sD * volMul;
 			}
 			airDmg += aD; airDps += aP;
 			surfDmg += sD; surfDps += sP;
@@ -716,6 +748,11 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 			fireAirDps += dps; fireSurfDps += dps; fireWaterDps += dps;
 			fireAirDmg += dmg; fireSurfDmg += dmg; fireWaterDmg += dmg;
 		}
+		if (!wd->IsManualFire()) {
+			vFire += dmg * volMul; vFireAir += dmg * volMul; vFireSurf += dmg * volMul;
+		}
+		vAir += dmg * volMul; vSurf += dmg * volMul; vWater += dmg * volMul;
+		sweepLossAll += dps * (1.f - sweepKeep); sweepLossSurf += dps * (1.f - sweepKeep); sweepLossAir += dps * (1.f - sweepKeep);
 		airDmg += dmg;
 		airDps += dps;
 		surfDmg += dmg;
@@ -751,6 +788,10 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 		if ((weaponCat & circuit->GetAirCategory()) && isAirWeapon) {
 			float& mr = maxRange[static_cast<RangeT>(RangeType::AIR)];
 			mr = std::max(mr, range);
+			if ((wDeals || dAir) && (wd->GetInterceptor() == 0)) {
+				float& dr = dmgRange[static_cast<RangeT>(RangeType::AIR)];
+				dr = std::max(dr, range);
+			}
 			if (mr > maxRange[static_cast<RangeT>(maxRangeType)]) {
 				maxRangeType = RangeType::AIR;
 			}
@@ -771,6 +812,10 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 			const float landRange = (isAbleToFly && (wt == "Cannon")) ? range * 1.25f : range;  // 1.25 - gunship height hax
 			float& mr = maxRange[static_cast<RangeT>(RangeType::LAND)];
 			mr = std::max(mr, landRange);
+			if ((wDeals || dLand) && (wd->GetInterceptor() == 0)) {
+				float& dr = dmgRange[static_cast<RangeT>(RangeType::LAND)];
+				dr = std::max(dr, landRange);
+			}
 			if (mr > maxRange[static_cast<RangeT>(maxRangeType)]) {
 				maxRangeType = RangeType::LAND;
 			}
@@ -781,6 +826,10 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 		if ((weaponCat & circuit->GetWaterCategory()) && isWaterWeapon) {
 			float& mr = maxRange[static_cast<RangeT>(RangeType::WATER)];
 			mr = std::max(mr, range);
+			if ((wDeals || dWater) && (wd->GetInterceptor() == 0)) {
+				float& dr = dmgRange[static_cast<RangeT>(RangeType::WATER)];
+				dr = std::max(dr, range);
+			}
 			if (mr > maxRange[static_cast<RangeT>(maxRangeType)]) {
 				maxRangeType = RangeType::WATER;
 			}
@@ -833,6 +882,12 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 	}
 
 	circuit->BindUnitToWeaponDefs(GetId(), allWeaponDefs, IsMobile());
+
+	if ((std::fabs(stockShiftAir) > .01f) || (std::fabs(stockShiftSurf) > .01f) || (std::fabs(stockShiftWater) > .01f)) {
+		circuit->LOG("apex: stockpile-dps %s surf=%.2f->%.2f air=%.2f->%.2f water=%.2f->%.2f (weapon sums, before caps)",
+				def->GetName(), surfDps + stockShiftSurf, surfDps, airDps + stockShiftAir, airDps,
+				waterDps + stockShiftWater, waterDps);
+	}
 
 	if (isDynamic) {  // FIXME: Dynamo com workaround
 		airDps /= mounts.size();
@@ -951,6 +1006,13 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 	rawSurfDmg = fired ? std::min(surfDmg, fireSurfDmg) : surfDmg;
 	rawAirDmg = fired ? std::min(airDmg, fireAirDmg) : airDmg;
 	rawWaterDmg = fired ? std::min(waterDmg, fireWaterDmg) : waterDmg;
+	const float vAll = std::max(std::max(vWater, vSurf), vAir);
+	volDmg = fired ? std::min(vAll, vFire) : vAll;
+	volSurfDmg = fired ? std::min(vSurf, vFireSurf) : vSurf;
+	volAirDmg = fired ? std::min(vAir, vFireAir) : vAir;
+	scoreDps = std::max(0.f, rawDps - sweepLossAll);
+	scoreSurfDps = std::max(0.f, rawSurfDps - sweepLossSurf);
+	scoreAirDps = std::max(0.f, rawAirDps - sweepLossAir);
 	defThrDmg = pwrDmg = sqrtf(dps) * std::pow(dmg, 0.25f) * THREAT_MOD;
 	defThreat = power = defThrDmg * sqrtf(health + maxShield * SHIELD_MOD);
 	airThrDmg = sqrtf(airDps) * std::pow(airDmg, 0.25f) * THREAT_MOD;
