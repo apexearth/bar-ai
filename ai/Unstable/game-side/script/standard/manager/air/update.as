@@ -241,7 +241,16 @@ void Intercept()
 	}
 	if (!fixedRoster)
 		gInterceptRoster.resize(0);
-	int sent = 0, held = 0;
+	// issue #9: a roster smaller than the raid takes the fighters freed or built since, and an escort leaves a plane
+	// worth less than the raid; both in metal
+	float rosterM = 0.f;
+	for (uint i = 0; fixedRoster && (i < gInterceptRoster.length()); ++i) {
+		CCircuitUnit@ u = ai.GetTeamUnit(gInterceptRoster[i]);
+		if (u !is null)
+			rosterM += Catalog::gCostM[int(u.circuitDef.id)];
+	}
+	const bool open = fixedRoster && (worstRaid > rosterM);
+	int sent = 0, held = 0, joined = 0, diverted = 0;
 	for (int pass = 0; pass < 2; ++pass) {
 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
 		if (fd is null)
@@ -252,14 +261,27 @@ void Intercept()
 		AIFloat3 aim = to;
 		bool aimed = false;
 		for (uint i = 0; i < wings.length(); ++i) {
-			if ((wings[i] is null) || InWave(wings[i].id) || Covering(wings[i].id))
+			if ((wings[i] is null) || InWave(wings[i].id))
 				continue;
-			if (fixedRoster && !InList(gInterceptRoster, wings[i].id)) {
+			if (Covering(wings[i].id)) {
+				const int k = gCoverUnit.find(wings[i].id);
+				CCircuitUnit@ vip = (k >= 0) ? ai.GetTeamUnit(gCoverVip[uint(k)]) : null;
+				const float vipM = (vip !is null) ? Catalog::gCostM[int(vip.circuitDef.id)] : 0.f;
+				if ((k < 0) || (worstRaid <= vipM))
+					continue;
+				gCoverUnit.removeAt(uint(k));
+				gCoverVip.removeAt(uint(k));
+				++diverted;
+			}
+			if (fixedRoster && !open && !InList(gInterceptRoster, wings[i].id)) {
 				++held;
 				continue;
 			}
-			if (!fixedRoster)
+			if (!fixedRoster || !InList(gInterceptRoster, wings[i].id)) {
 				gInterceptRoster.insertLast(wings[i].id);
+				if (fixedRoster)
+					++joined;
+			}
 			if (!aimed) {
 				aimed = true;
 				aim = FoeAirNow(to, wings[i].GetPos(ai.frame),
@@ -276,6 +298,12 @@ void Intercept()
 		}
 	}
 	Military::JwRefused(int(Task::FightType::AA), held);
+	if (((joined > 0) || (diverted > 0)) && (ai.frame >= gNextJoinLog)) {
+		gNextJoinLog = ai.frame + 20 * SECOND;
+		AiLog(Factory::T() + "apex: intercept-join t=" + ai.teamId + " ally=t" + worst + " raid=" + int(worstRaid)
+			+ " rosterM=" + int(rosterM) + " joined=" + joined + " diverted=" + diverted + " roster="
+			+ gInterceptRoster.length() + " sent=" + sent);
+	}
 	if ((sent > 0) && (gInterceptTarget != worst)) {
 		gInterceptTarget = worst;
 		AiLog(Factory::T() + "apex: intercepting for ally t" + worst

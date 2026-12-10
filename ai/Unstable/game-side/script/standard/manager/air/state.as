@@ -402,6 +402,7 @@ const string TV_AIRRAIDZ = "airraidz";
 int gNextRaidPub = 0;
 int gNextInterceptCmd = 0;
 int gNextAimLog = 0;
+int gNextJoinLog = 0;
 int gInterceptTarget = -1;
 array<Id>@ gMatesCache = null;
 
