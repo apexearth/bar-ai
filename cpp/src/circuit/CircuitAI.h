@@ -467,7 +467,7 @@ public:
 	std::vector<CCircuitUnit*> GetOwnStructsNear(const springai::AIFloat3& pos, float radius);
 	// apex: same sweep, caller-owned buffer -- the by-value form heap-allocates
 	// a vector per call and both military callers run it inside a loop.
-	void GetOwnStructsNear(const springai::AIFloat3& pos, float radius, std::vector<CCircuitUnit*>& out);
+	void GetOwnStructsNear(const springai::AIFloat3& pos, float radius, std::vector<CCircuitUnit*>& out, bool withFrames = false);
 	// apex: the existence question, without building the list to ask it.
 	bool HasOwnStructNear(const springai::AIFloat3& pos, float radius);
 	// Our own damaged MOBILE units near pos, whatever their def. BuilderManager

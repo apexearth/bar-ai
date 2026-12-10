@@ -3649,7 +3649,7 @@ std::vector<CCircuitUnit*> CCircuitAI::GetOwnStructsNear(const springai::AIFloat
 	return out;
 }
 
-void CCircuitAI::GetOwnStructsNear(const springai::AIFloat3& pos, float radius, std::vector<CCircuitUnit*>& out)
+void CCircuitAI::GetOwnStructsNear(const springai::AIFloat3& pos, float radius, std::vector<CCircuitUnit*>& out, bool withFrames)
 {
 	out.clear();
 	const float sqRadius = radius * radius;
@@ -3662,7 +3662,7 @@ void CCircuitAI::GetOwnStructsNear(const springai::AIFloat3& pos, float radius, 
 		if ((radius > 0.f) && (u->GetPos(frame).SqDistance2D(pos) > sqRadius)) {
 			continue;
 		}
-		if (u->GetUnit()->IsBeingBuilt()) {
+		if (!withFrames && u->GetUnit()->IsBeingBuilt()) {
 			continue;
 		}
 		out.push_back(u);

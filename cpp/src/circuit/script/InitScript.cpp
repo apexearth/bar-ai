@@ -2120,8 +2120,16 @@ static CScriptArray* CCircuitAI_PlotBlockers(CCircuitAI* circuit, CCircuitDef* d
 	const int facing = circuit->GetBaseGridFacing(pos);
 	AIFloat3 cell;
 	if (circuit->SnapToBaseGrid(pos, cell, def, facing)) {
-		const std::vector<CCircuitUnit*> nearby = circuit->GetOwnStructsNear(cell, radius);
+		// Frames too: a plant rising on the ground is not something a plot clears (12-09 Ancient Vault: the gantry
+		// was plotted over an advanced lab frame, its turret cleared, then dropped as cleared-no-fit). Null = skip.
+		std::vector<CCircuitUnit*> nearby;
+		circuit->GetOwnStructsNear(cell, radius, nearby, true);
 		found = circuit->GetTerrainManager()->BlockersOf(def, cell, facing, nearby, circuit->GetLastFrame());
+		for (CCircuitUnit* u : found) {
+			if (u->GetUnit()->IsBeingBuilt()) {
+				return nullptr;
+			}
+		}
 	}
 	CScriptArray* arr = CScriptArray::Create(at, found.size());
 	asUINT i = 0;
