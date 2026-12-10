@@ -224,6 +224,8 @@ array<AIFloat3> gWetSiteFor;
 array<int> gWetSiteAt;
 // the last frame a constructor other than the commander had a yard site it can reach
 int gWetOtherAt = 0;
+// ...and the last frame one asked and found none
+int gWetOtherFailAt = 0;
 
 AIFloat3 WetPlantSiteFor(CCircuitDef@ plant, const AIFloat3& in anchor,
 		int askerDef, const AIFloat3& in here)
@@ -298,8 +300,12 @@ AIFloat3 WetPlantSiteFor(CCircuitDef@ plant, const AIFloat3& in anchor,
 			gWetSiteAt[askerDef] = ai.frame + 30 * SECOND;
 	}
 	gWetSiteFor[askerDef] = best;
-	if (other && OnMap(best))
-		gWetOtherAt = ai.frame;
+	if (other) {
+		if (OnMap(best))
+			gWetOtherAt = ai.frame;
+		else
+			gWetOtherFailAt = ai.frame;
+	}
 	return best;
 }
 

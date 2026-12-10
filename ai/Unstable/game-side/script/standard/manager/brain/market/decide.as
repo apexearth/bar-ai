@@ -1376,9 +1376,13 @@ bool YardOnlyCom(Want@ w, const AIFloat3& in at)
 	const int d = int(w.def.id);
 	if (!Catalog::gFloater[d] || !PlantMakesShips(d))
 		return false;
-	if (ai.frame - gWetOtherAt <= 2 * MINUTE)
+	// another constructor asked for a yard site and found none it can reach, and none has found one since
+	if ((gWetOtherFailAt <= 0) || (ai.frame - gWetOtherFailAt > 2 * MINUTE) || (ai.frame - gWetOtherAt <= 2 * MINUTE))
 		return false;
 	if (at.distance2D(Builder::gHomePos) > ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH))
+		return false;
+	// the leash's own rule stands: nothing forward of the base rim once their army has been seen
+	if (Military::FoeArmySeen() && gPfRimOk && (PfCoreRimDist(at) > 0.f) && (Military::ForwardFraction(at) > 0.1f))
 		return false;
 	if (ai.frame >= gYardComLogAt) {
 		gYardComLogAt = ai.frame + 30 * SECOND;
