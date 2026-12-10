@@ -1,0 +1,14 @@
+{
+  "about": "Counters in reverse, phase 6 (todo/counters-and-unlocks.md): their nuke silo is seen (a camera of ours beside it) and our base of 3 fusions and 4 mohos stands uncovered, with two T2 constructors. The anti-nuke is now priced at the metal it covers times the missiles a second their silo fields; read its super line (prevM, foeRate, v) and when the first anti is ordered, against v0.5.26",
+  "passes": "an anti-nuke is ordered; read from the log, no kill expected",
+  "map": "Geyser Plains",
+  "seconds": 180,
+  "units": [
+    {"side": 0, "def": "armacv", "n": 2, "at": ["s0", 0, 300], "spacing": 100, "order": "ai"},
+    {"side": 0, "def": "armfus", "n": 3, "at": ["s0", -250, 0], "spacing": 160, "order": "ai"},
+    {"side": 0, "def": "armmoho", "n": 4, "at": ["s0", 150, 0], "spacing": 120, "order": "ai"},
+    {"side": 0, "def": "armeyes", "n": 1, "at": ["s1", 0, 250], "order": "ai"},
+    {"side": 1, "def": "corsilo", "n": 1, "at": ["s1", 0, 0], "order": "ai"}
+  ],
+  "expect": []
+}

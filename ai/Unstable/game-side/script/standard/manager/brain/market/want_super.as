@@ -454,6 +454,7 @@ AIFloat3 SuperSite(CCircuitUnit@ unit, int sc, CCircuitDef@ def = null)
 }
 
 float gAntiNukeCostM = 0.f;
+float gAntiPrevM = 0.f;
 float AntiNukeCostM()
 {
 	if (gAntiNukeCostM > 0.f)
@@ -512,6 +513,22 @@ float UncoveredClusterScan(AIFloat3& out at, int depth = 1)
 		}
 	}
 	return best;
+}
+
+// The metal of ours an anti-nuke at `at` would cover that no standing one does: what a warhead there would take.
+float AntiPreventsM(const AIFloat3 &in at)
+{
+	const float r = ai.GetTunable("apex_antinuke_r", TUNE_ANTINUKE_R);
+	float m = 0.f;
+	for (uint i = 0; i < gOwnBig.length(); ++i) {
+		if ((gOwnBig[i] is null) || (gOwnBig[i].circuitDef is null))
+			continue;
+		const AIFloat3 p = gOwnBig[i].GetPos(ai.frame);
+		if (!OnMap(p) || (p.distance2D(at) >= r) || ProtCovered(PROT_ANTINUKE, p, r))
+			continue;
+		m += Catalog::gCostM[int(gOwnBig[i].circuitDef.id)];
+	}
+	return m;
 }
 
 // A second anti-nuke belongs over ground the first one does not reach.
@@ -1231,6 +1248,14 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		else if (sc == SC_SILO)
 			gain = ((gain > 0.f) ? gain : 0.f)
 					+ SiloGain(power * share);
+		// THEIR NUKES, SEEN OR LANDED (his 12-10, counters in reverse): the anti is worth the loss it prevents, the
+		// metal it covers that nothing else does times the missiles a second their silos field. Unseen, the
+		// insurance price above stands.
+		else if ((sc == SC_ANTINUKE) && AntiThreatKnown(sc)) {
+			Brain::NukeSalvoMax();
+			gAntiPrevM = AntiPreventsM(at);
+			gain = gAntiPrevM * Brain::gNpFoeRate;
+		}
 		gain *= PlanMul(sc);
 		// the seat's war comes in with its ramp -- but not the team's T3 it builds (EcoSeatT3): at the ramp's square
 		// the gantry lost to the seat's T2 air plant every election (37 vs 44) and none was built in 3 games
@@ -1428,7 +1453,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				: budget)
 			+ " have=" + SuperHave(w.spotId) + "/" + SuperTarget(w.spotId)
 			+ " at=" + int(w.pos.x) + "," + int(w.pos.z)
-			+ " v=" + formatFloat(w.value * 1000.f, "", 0, 2));
+			+ " v=" + formatFloat(w.value * 1000.f, "", 0, 2)
+			+ ((w.spotId == SC_ANTINUKE) ? (" prevM=" + int(gAntiPrevM) + " foeRate=" + formatFloat(Brain::gNpFoeRate * 60.f, "", 0, 2) + "/min") : ""));
 	}
 	return w;
 }
