@@ -153,7 +153,8 @@ on big team maps (his 8v8 shape). The code it replaces is deleted in the same co
 7. **Reverse, shields against their cannons and artillery.** The LrLand arithmetic run over our cells.
    - Status 12-10: built for cannons (0230a059, ShieldStopsCannons); mobile artillery still on the old census
      term. In the scenario the panic now always picks the dome; bought before shells land, the dome still loses the
-     draw (net multiplier 0.15-0.2). Full games: brain-g on the Mac.
+     draw (net multiplier 0.15-0.2). Kept without the horizon pricing of protect streams (a1d305ee): even with its
+     parent where it fires, 3 paired runs (results/counters). A 206 s dome still loses the panic to towers.
 8. **Reverse, T3 answers.** Our answers to their T3 priced on the measured exchange (central build brain step 5).
 
 ## Rules of the work
