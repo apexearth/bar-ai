@@ -2177,6 +2177,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		return null;
 	WantTestOffer(unit);
 	EcoSeatStat();
+	ProdBrainStat();
 	gElecCallUs = 0.0;
 	// A unit whose task keeps dying young re-enters every frame; 2s per
 	// unit caps the global decide rate without touching legit elections
@@ -2388,6 +2389,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	for (uint i = 0; i < wants.length(); ++i) {
 		Want@ c = wants[i];
 		if ((c is null) || (c.value <= 0.f))
+			continue;
+		if (ProdBrainDrops(c))
 			continue;
 		if (esStrict && !EcoSeatKeeps(c)) {
 			EcoSeatRefuse(c);
@@ -3311,6 +3314,11 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			why = "firstT2";
 			break;
 		}
+	}
+	if (!aaPanic && !superPush && !coverPush && !floorPush && !convertPush && (ranked.length() > 0)
+		&& (ProdBrainHand(unit, ranked) == 0)) {
+		floorPush = true;
+		why = "brain";
 	}
 	// THE T2 SWITCH'S OWN PURPOSE, TAKEN AND NOT SAMPLED. The switch names
 	// fusions as what it is for and then only removes army from the target;
