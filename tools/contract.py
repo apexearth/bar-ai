@@ -1393,7 +1393,8 @@ def unit_kind(name: str) -> tuple[bool, bool, bool]:
             blocks = [b for _n, b in WEAPON_BLOCK.findall(wd[1])] if len(wd) > 1 else []
             armed = [b for b in blocks if "damage" in b]
             wet = bool(armed) and all(re.search(r"waterweapon\s*=\s*true", b) for b in armed)
-            _UNIT_KIND[f.stem.lower()] = ("ship" in path or "seaplane" in path, "aircraft" in path or "seaplane" in path, wet)
+            flies = bool(re.search(r"\bcanfly\s*=\s*true", txt, re.I))
+            _UNIT_KIND[f.stem.lower()] = ("ship" in path or "seaplane" in path, flies, wet)
     return _UNIT_KIND.get(name, (False, False, False))
 
 
@@ -1677,6 +1678,40 @@ def heavy_army_idle_minutes(s: Seat):
         if contact or run_start is None or (cx - run_at[0]) ** 2 + (cz - run_at[1]) ** 2 > 300 ** 2:
             run_start, run_at = (None, None) if contact else (f, (cx, cz))
             continue
+        best = max(best, f - run_start)
+    return best / 1800.0 if held else None
+
+
+def armed_air_home_minutes(s: Seat):
+    """12-10: armed aircraft the seat built are used, not kept at home for the game: 18 heavy gunships stood in the base
+    through minute 38. For a seat holding 2,000+ metal of armed aircraft within 2,000 elmos of its start: the longest
+    stretch, in minutes, in which that much stands there with none of it firing and no enemy army unit within 1,500
+    elmos of any of it. None when the seat never held that much at home."""
+    if s.start is None or not s.army_snaps:
+        return None
+    foe_snaps = [o.army_snaps for o in s.foes]
+    best = 0
+    run_start = None
+    held = False
+    for f in sorted(s.army_snaps):
+        home = []
+        for u, x, z, fired in s.army_snaps[f]:
+            name = s.army_def.get(u, "")
+            if not unit_kind(name)[1] or (x - s.start[0]) ** 2 + (z - s.start[1]) ** 2 > 2000 ** 2:
+                continue
+            home.append((x, z, fired, s.cost.get(name, 0.0) or _unit_metal(name)))
+        if sum(m for *_r, m in home) < 2000:
+            run_start = None
+            continue
+        held = True
+        foes = [(x, z) for snaps in foe_snaps for _u, x, z, _fd in snaps.get(f, [])]
+        contact = any(fired for _x, _z, fired, _m in home) or any(
+            (x - fx) ** 2 + (z - fz) ** 2 <= 1500 ** 2 for x, z, _f, _m in home for fx, fz in foes)
+        if contact:
+            run_start = None
+            continue
+        if run_start is None:
+            run_start = f
         best = max(best, f - run_start)
     return best / 1800.0 if held else None
 
@@ -2024,6 +2059,7 @@ CHECKS = [
     ("aircraft stop late", air_stops_late, "mean", 0.15, 0.0),
     ("air idle late, longest min", air_idle_late_minutes, "mean", 2.0, None),
     ("heaviest units standing idle, longest min", heavy_army_idle_minutes, "mean", 2.0, 0.0),
+    ("armed aircraft held at home, longest min", armed_air_home_minutes, "mean", 2.0, 0.0),
     ("own advanced lab before min 8, team game", own_adv_lab_early, "mean", 0.15, None),
     ("air plant before min 8, no enemy air seen", air_plant_early, "mean", 0.15, 0.0),
     ("factories ordered with no metal for them, per seat", plant_while_broke, "mean", 0.25, 0.0),
