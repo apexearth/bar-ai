@@ -102,6 +102,32 @@ replaces deleted in the same commit.
    against a turret line. The exchange rates replace the power-per-metal guess in the gantry's price, including
    walking through defences and splash.
 
+## Progress (12-09 night, branch `brain`)
+
+| Commit | What | State |
+|---|---|---|
+| d0a46902, b4da4143 | contract checks: lab copies before the gantry, first gantry minute, ground cleared then not built on, T1 lab army share (from `[BARAI_PROD]`) | on tonight's four watch games: copies 1.75 vs 0.00 FAIL, gantry 26.4 vs 21.1 min |
+| 0f75855e | `CanPlaceCell` searched the gantry's 384-cell mask at low resolution and almost never fit: the `why=ok` then `plot-nofit` cases | Mac batch brain-site |
+| 373767da | `PlotBlockers` ignored frames: the gantry was plotted over a rising lab copy, its turret cleared, then dropped | Mac batch brain-site |
+| b4d32be9 | phase 2, first cut: `prodbrain.as`, one production pick for the base from every builder type's cached answers; other production wants leave every list; a builder that can start the pick is handed it (`why=brain`) | Mac batch brain-site; compiled clean |
+| b4da4143 | the spam lab yields to a constructor only when no other plant makes one of its tier | not yet in a batch |
+| 74e816e3 | a lab copy is worth the better use of its one pad, not production plus constructors | not yet in a batch |
+| 59f27827 | seven equal-metal T3 fight scenarios (`tools/scenarios/t3_*.json`) | Mac batch t3-fights |
+
+What the prices showed (Ancient Vault, candidate seat):
+
+- **The copy outranked the gantry on gain per cost.** From minute 13 a lab copy priced v 10-12. Its gain was 213 at
+  13.3 min: production 90.7 plus half of a 246.6 constructor term. The gantry's gain was about 150 at 2.85 times the
+  metal, and it rose from v 0.7 to 9.5 by minute 21. The brain alone would have picked the copy.
+- **What fixes that:**
+  - the copy's double count (74e816e3);
+  - the gantry's lift, which is a power-per-metal guess (2.0) until the fights measure it.
+- **T2 constructors were held by hoists, not prices.** In that game 45 of their decisions came from the role hoist
+  (`why=role`), plus `t2fusion` and `upfirst`. The brain's hand-out now sits above role and t2fusion. Role is next to
+  delete in phase 3.
+- **Spam was steady but paused.** It ran at 4-10 units a minute, with pauses of 5-8 minutes while the spam lab built
+  rez bots and constructors.
+
 ## Checks against his rulings
 
 - Everything is priced, nothing is gated (`no-hard-vetoes`).
