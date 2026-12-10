@@ -1833,24 +1833,6 @@ void PlantSkipNote(CCircuitUnit@ unit, int d, const string& in why)
 Want@ ProposePlant(CCircuitUnit@ unit)
 {
 	Want w;
-	// ONE PLANT START AT A TIME, ANY TIER (his watched loss: armlab and
-	// armhp elected 8 frames apart at 16.7m; only T2/T3 were serialized).
-	// Starts only -- standing copies stay governed by wealth, and the
-	// waiver lifts this exactly like the advanced rule.
-	if (AnyPlantInFlight()) {
-		if (!WealthWaiver()) {
-			AdvDeferLog("plant-any");
-			{ PlantSkipNote(unit, -1, "inflight"); return w; }
-		}
-		// Logged so the audit can tell a sanctioned parallel start from the
-		// simultaneous-start bug it hunts (non-copy starts print no 'copy
-		// waived' line).
-		if (ai.frame >= gNextPlantParLog) {
-			gNextPlantParLog = ai.frame + 30 * SECOND;
-			AiLog("apex: plant-par waived t=" + ai.teamId
-				+ " overflow=" + int(OverflowM()));
-		}
-	}
 	// The MARGINAL plant: worth anything only if income supports another
 	// line (~50 m/s each, apexearth's number). Not a cap -- a price of zero
 	// past what the economy can feed, of any lab type.
@@ -1946,7 +1928,6 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	string cand = "";
 	// his 10-13 test of the opening lab: 1 vehicles first, 2 bots first, 3 air first (his 10-20), 0 the market
 	const int firstLab = (Factory::gFactoryCount == 0) ? int(ai.GetTunable("apex_first_lab", TUNE_FIRST_LAB)) : 0;
-	const bool advHeld = AdvPlantInFlight() && !WealthWaiver();   // asked once, not per candidate
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
 		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gSub[d])
@@ -2011,14 +1992,6 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		}
 		if (!evAir && DuelAirTechHeld(d))
 			{ PlantSkipNote(unit, d, "duelheld"); continue; }
-		// ONE ADVANCED PLANT AT A TIME, the tech lane's rule (want_tech.as): AnyPlantInFlight above skips a crewless
-		// frame, so a T2 bot lab whose order was released let a T2 air lab start beside it (11-11 Red Comet watch).
-		if (((Factory::userData[d].attr & (Factory::Attr::T2 | Factory::Attr::T3)) != 0)
-			&& advHeld)
-		{
-			AdvDeferLog("plant:" + Catalog::Def(d).GetName());
-			{ PlantSkipNote(unit, d, "advheld"); continue; }
-		}
 		// The water mandate is held and ships-only -- see the naval election
 		// above. The commander may place it (the old ban on commanders at
 		// water plants was removed at his call 2026-09-28). The backoff kills

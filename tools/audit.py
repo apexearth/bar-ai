@@ -1062,52 +1062,6 @@ def check_lab_timing(text, rep):
             "a gantry request follows team wealth promptly" if glate is None
             else glate)
 
-    # advanced plants serialize per player: a second DIFFERENT adv plant
-    # requested before the first one finished (or within 5 min if it never
-    # did) is the simultaneous-start "no no".
-    PLANTS_ALL = ADV_PLANTS | {
-        "armlab", "armvp", "armap", "armhp", "corlab", "corvp", "corap",
-        "corhp", "leglab", "legvp", "legap"}
-    fins = defaultdict(list)   # (team, unit) -> [finish frames]
-    for m in re.finditer(r"\[BARAI_BUILD\] team=(\d+) ally=\d+ frame=(\d+)"
-                         r" min=[\d.]+ unit=(\S+)", text):
-        if m.group(3) in PLANTS_ALL:
-            fins[(m.group(1), m.group(3))].append(int(m.group(2)))
-    reqs = defaultdict(list)   # team -> [(frame, unit)]
-    for m in re.finditer(r"\[f=(\d+)\][^\n]*\[[\d.]+m t(\d+)\] apex:"
-                         r" request new (\S+)", text):
-        if m.group(3) in PLANTS_ALL and m.group(2) in apex_teams:
-            reqs[m.group(2)].append((int(m.group(1)), m.group(3)))
-    # The wealth waiver (apex: copy waived) deliberately parallelizes
-    # advanced-plant starts while metal overflows; a second start within
-    # 2 min of a waiver on that team is sanctioned, not a "no no".
-    waived = defaultdict(list)   # team -> [frames]
-    for m in re.finditer(r"\[f=(\d+)\][^\n]*apex: (?:copy|plant-par) waived t=(\d+)", text):
-        waived[m.group(2)].append(int(m.group(1)))
-    overlaps = []
-    seen_pairs = set()
-    for t, rl in reqs.items():
-        rl.sort()
-        for (f1, u1), (f2, u2) in zip(rl, rl[1:]):
-            if (u1 == u2) or ((t, u1, u2) in seen_pairs):
-                continue
-            if any(f2 - 3600 <= wf <= f2 for wf in waived.get(t, [])):
-                continue
-                continue
-            fin = min((ff for ff in fins.get((t, u1), []) if ff > f1),
-                      default=None)
-            bound = fin if fin is not None else f1 + 9000
-            if f2 < bound:
-                seen_pairs.add((t, u1, u2))
-                overlaps.append(f"t{t} {u1}@{f1/1800:.1f}m +"
-                                f" {u2}@{f2/1800:.1f}m")
-    rep.add("ECONOMY", not overlaps, "adv-plant-overlap",
-            "advanced plant starts serialized" if not overlaps
-            else (f"{len(overlaps)} pair(s) where the first never finished"
-                  " before the second started -- simultaneous build OR the"
-                  " first order died (cross-check finish-before-founding): "
-                  + "; ".join(overlaps[:4])))
-
 
 def _eframe_episodes(text, min_seconds=10.0):
     """Contiguous runs of 2+ expensive energy buildings under construction on

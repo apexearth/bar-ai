@@ -591,14 +591,8 @@ bool AntiNukeSite(CCircuitUnit@ unit, AIFloat3& out at)
 	return false;
 }
 
-// ONE ADVANCED PLANT AT A TIME, PER PLAYER (apexearth 2026-08-28, watching
-// Purple raise a T2 vehicle plant and a T2 air lab at once: "a huge 'no
-// no'"). The tech lane and the air mandate each checked only their own
-// def, so neither saw the other's commitment. An advanced plant in flight
-// is the tier unlock already coming; a second simultaneous one doubles the
-// drain and delivers nothing sooner -- sequential is strictly faster even
-// rich. Standing copies stay governed by wealth (his adv-air ruling); this
-// serializes STARTS only.
+// An advanced plant under construction, and its ledger row: read by the assist path and the guards' log. Starts are
+// no longer serialized on it (his 12-09 ruling: plant starts are the pricing's to decide, not a one-at-a-time rule).
 int gAdvInFlightRow = -1;   // the ledger row the last true answer stood on
 bool AdvPlantInFlight()
 {
@@ -1277,17 +1271,6 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 	// the same affordability shape as the rest of this market.
 	{
 		CCircuitDef@ ap = StrikeBuilding() ? null : Air::IntelPlantToBuild();
-		// An ADVANCED air plant waits its turn behind any advanced plant
-		// already in flight -- see AdvPlantInFlight above (Purple's
-		// simultaneous T2 vehicle + T2 air, "a huge 'no no'").
-		if ((ap !is null)
-			&& ((Factory::userData[int(ap.id)].attr
-				& (Factory::Attr::T2 | Factory::Attr::T3)) != 0)
-			&& AdvPlantInFlight() && !WealthWaiver())
-		{
-			AdvDeferLog("air:" + ap.GetName());
-			@ap = null;
-		}
 		if ((ap !is null) && DuelAirTechHeld(int(ap.id)))
 			@ap = null;
 		if ((ap !is null) && unit.circuitDef.CanBuild(ap)

@@ -2045,8 +2045,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 				}
 				continue;
 			}
-			if (coming || !unit.circuitDef.CanBuild(Catalog::Def(fd))
-				|| (AnyPlantInFlight() && !WealthWaiver()))
+			if (coming || !unit.circuitDef.CanBuild(Catalog::Def(fd)))
 				continue;
 			// A move that does not buy back its own bill is not a move: a
 			// near-worthless copy still goes up as the last want left after
