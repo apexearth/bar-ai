@@ -4,6 +4,20 @@ The major changes and improvements in each Apex release, newest first. A hosted 
 installed. Each release's full measurements are in its release commit message; the test batches behind them are under
 `results/`.
 
+## v0.5.26 (installed for play, gate not yet run)
+
+Rules only: no army model. The fixes for the open GitHub issues (#3, #5, #6, #7, #8, #9, #10), plus:
+
+- **No one-plant-at-a-time rule.** Factories start when their price wins, not in a queue.
+- **The gantry is priced on what its units are worth.** It is compared with the best unit of the best lab we run,
+  and big units count for more than a swarm of the same total stats. In watch games it is still late, because its
+  ground is hard to find and constructors keep choosing other work; the fix is a base-wide build decision.
+- **T1 labs are no longer reclaimed** when a T2 lab finishes.
+- **Fighters answering an ally's raid** keep their escort duty unless the raid outweighs what they escort, and join
+  only until they match the raid.
+- **Measured so far:** 7 watch games against v0.5.23 on six maps over the evening's builds, 5 won and 2 lost. The 12-game release gate has not
+  been run on this build.
+
 ## v0.5.25 (draft, experimental)
 
 An experimental release. It adds a second army model on top of v0.5.24's, and it has been played far less than a
