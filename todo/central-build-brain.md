@@ -132,8 +132,8 @@ What the prices showed (Ancient Vault, candidate seat):
   - the copy's double count (74e816e3);
   - the gantry's lift, a power-per-metal guess (2.0). The fights (results/economy/2026-12-10-t3-equal-metal-fights-mac.md) say it is not one number: the Juggernaut beat every equal-metal answer untouched, the Korgoth traded even with Marauders, the Titan lost to equal metal of Cans and Goliaths but broke a turret line. The lift becomes per unit against what the enemy fields.
 - **T2 constructors were held by hoists, not prices.** In that game 45 of their decisions came from the role hoist
-  (`why=role`), plus `t2fusion` and `upfirst`. The brain's hand-out now sits above role and t2fusion. Role is next to
-  delete in phase 3.
+  (`why=role`), plus `t2fusion` and `upfirst`. All five hoists are gone (c23d6a6d, measured 13-12-7 vs v0.5.26 as brain-e,
+  same as with them), and their dead code with them (260683b1).
 - **Spam was steady but paused.** It ran at 4-10 units a minute, with pauses of 5-8 minutes while the spam lab built
   rez bots and constructors.
 
