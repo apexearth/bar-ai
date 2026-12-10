@@ -923,27 +923,55 @@ int gGantLiftAt = -1;
 int gGantLiftDef = -1;
 float gGantLift = 1.f;
 float gGantLiftBest = 0.f;
-float GantryLift(int d)
+float gGantConc = 1.f;
+float GantryLift(int d, int allyDef = -1)
 {
 	if ((gGantLiftAt == ai.frame) && (gGantLiftDef == d))
 		return gGantLift;
 	gGantLiftAt = ai.frame;
 	gGantLiftDef = d;
 	float best = 0.f;
+	float bestCost = 0.f;
+	if (Catalog::ValidId(allyDef)) {
+		best = PlantLineWorth(allyDef);
+		bestCost = PlantMeanUnitCost(allyDef);
+	}
 	for (uint ci = 0; ci < ComLen(); ++ci) {
 		if (gComState[ci] != CS_FINISHED)
 			continue;
 		const int pd = gComDef[ci];
-		if (!Catalog::ValidId(pd) || Catalog::gMobile[pd] || (Catalog::gBuildsList[pd].length() == 0)
-			|| (SuperClassOf(pd) == SC_GANTRY))
+		if (!Catalog::ValidId(pd) || Catalog::gMobile[pd] || (Catalog::gBuildsList[pd].length() == 0))
 			continue;
 		const float w = PlantLineWorth(pd);
-		if (w > best)
+		if (w > best) {
 			best = w;
+			bestCost = PlantMeanUnitCost(pd);
+		}
 	}
 	gGantLiftBest = best;
 	gGantLift = (best > 0.f) ? (PlantLineWorth(d) / best) : 1.f;
+	// A big unit keeps its whole damage until it dies; a swarm of the same total stats loses damage as members fall,
+	// so the one unit wins with about half its health left. In power units (sqrt of dps x health) a unit k times the
+	// line's size fights as sqrt(2k/(k+1)) of its stats.
+	const float k = (bestCost > 0.f) ? (PlantMeanUnitCost(d) / bestCost) : 1.f;
+	gGantConc = (k > 1.f) ? sqrt(2.f * k / (k + 1.f)) : 1.f;
+	gGantLift *= gGantConc;
 	return gGantLift;
+}
+
+float PlantMeanUnitCost(int d)
+{
+	const array<int>@ prods = Catalog::gBuildsList[d];
+	float sum = 0.f;
+	int n = 0;
+	for (uint i = 0; i < prods.length(); ++i) {
+		const int pd = prods[i];
+		if (!Catalog::gAvailable[pd] || !LineCombat(pd))
+			continue;
+		sum += Catalog::gCostM[pd];
+		++n;
+	}
+	return (n > 0) ? (sum / float(n)) : 0.f;
 }
 
 // A nuke threat we know of: one of their silos seen, or a warhead that reached us.
@@ -981,6 +1009,7 @@ void GantryWhyLog(CCircuitUnit@ unit, const string &in why, float v, const Want@
 		+ " lift=" + formatFloat(gGantLift, "", 0, 2)
 		+ " gantW=" + formatFloat((gGantLiftDef > 0) ? PlantLineWorth(gGantLiftDef) : 0.f, "", 0, 2)
 		+ " bestLineW=" + formatFloat(gGantLiftBest, "", 0, 2)
+		+ " conc=" + formatFloat(gGantConc, "", 0, 2)
 		+ " unlock=" + formatFloat(gGantUnlock, "", 0, 2)
 		+ " armyFlow=" + formatFloat(ArmySpendFlow(), "", 0, 1)
 		+ " spare=" + formatFloat(SpareMetalRate(), "", 0, 1));
@@ -1199,20 +1228,19 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			if (gapF < 0.f)
 				gapF = 0.f;
 			const float gapStream = gapF / ((fillS > 1.f) ? fillS : 60.f);
-			// The first gantry is an unlock (his 12-09): a line of its own, at full price, plus the better units on
-			// every metal the army spends. Further gantries add only throughput, marked down by what they cost. The
-			// unlock is the team's: an ally's gantry already brings it. The line eats the same unspent metal a copy
-			// of a lab is priced on (SpareMetalRate), not the bank's spill alone.
-			const float lift = GantryLift(d);
+			// A gantry is a line (the unspent metal a lab copy is priced on, SpareMetalRate, plus the army gap) at its
+			// units' worth over the best line the team already runs, plus that difference on every metal the army
+			// spends (his 12-09). With a gantry standing, ours or an ally's, the difference is nil and only the line
+			// is left: a second gantry is throughput.
 			AIFloat3 fgAt;
 			int fgDef = -1;
 			float fgDone = 0.f;
-			const bool firstGant = (SuperHave(SC_GANTRY) == 0)
-					&& ((ComCountOf(d, CS_FINISHED) + ComCountManned(d, CS_FRAMED | CS_ORDERED)) == 0)
-					&& (AllyGantryFor(unit, fgAt, fgDef, fgDone) < 0);
+			if (AllyGantryFor(unit, fgAt, fgDef, fgDone) < 0)
+				fgDef = -1;
+			const float lift = GantryLift(d, fgDef);
 			const float lineM = SpareMetalRate() + gapStream;
-			gGantUnlock = (firstGant && (lift > 1.f)) ? ArmySpendFlow() * (lift - 1.f) : 0.f;
-			gain = firstGant ? (lineM * lift + gGantUnlock) : (lineM * afford * lift);
+			gGantUnlock = (lift > 1.f) ? ArmySpendFlow() * (lift - 1.f) : 0.f;
+			gain = lineM * lift + gGantUnlock;
 			// CAPABILITY INSURANCE (apexearth: "If the enemy comes at us
 			// with a Behemoth and we do not have one we are in big
 			// trouble"): the answer to enemy T3 has to exist BEFORE one is
