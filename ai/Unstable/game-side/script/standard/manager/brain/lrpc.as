@@ -21,6 +21,7 @@ array<int> gLrDmgId;       // targets shot at, and the damage sent at each (zero
 array<float> gLrDmg;
 array<int> gLrDmgDef;      // the def the id had when first listed (ids are reused)
 int gLrWrittenOff = 0;     // ledger targets presumed dead at the last look
+int gLrDomeLogAt = 0;
 
 // out of sight and already sent a kill's worth: presumed gone until seen again
 bool LrPresumedDead(int id, int d, int los)
@@ -60,17 +61,18 @@ void LrLetGo(array<CCircuitUnit@>@ guns, bool stop)
 	gLrTarget.resize(0);
 }
 
-// The share of a cell's hit points our shells land per shell fired, through domes of charge q recharging r per
-// second: (h + q) / (d - r) to break it where it took h / d bare; nothing while the domes recharge as fast as we hit.
-float LrLand(float h, float d, float q, float r)
+// The share of a cell's hit points our shells land per second fired, through domes of charge q recharging r per
+// second: the domes drain at our damage to shields ds (a Bertha shell does half to a shield), then the cell takes d,
+// so h / d bare becomes q / (ds - r) + h / d; nothing while the domes recharge as fast as we drain them.
+float LrLand(float h, float d, float ds, float q, float r)
 {
 	if ((q <= 0.f) && (r <= 0.f))
 		return 1.f;
-	if (d <= r)
+	if ((ds <= r) || (d <= 0.f))
 		return 0.f;
 	if (h < 1.f)
 		h = 1.f;
-	return h * (d - r) / (d * (h + q));
+	return (h / d) / (q / (ds - r) + h / d);
 }
 
 bool LrpcFocusOn()
@@ -85,7 +87,7 @@ void UpdateLrpc()
 	gLrNextAt = ai.frame + 10 * SECOND;
 	// our guns
 	array<CCircuitUnit@> guns;
-	array<float> reach, gdps;
+	array<float> reach, gdps, gsdps;
 	float splash = 0.f;
 	int shotMask = 0;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
@@ -100,6 +102,7 @@ void UpdateLrpc()
 			guns.insertLast(us[k]);
 			reach.insertLast(Catalog::gMaxRange[d]);
 			gdps.insertLast(Catalog::gDps[d]);
+			gsdps.insertLast(Catalog::gShieldDps[d]);
 			shotMask |= Catalog::gShotSh[d];
 			if (Catalog::gAoe[d] * 1.25f > splash)
 				splash = Catalog::gAoe[d] * 1.25f;
@@ -195,11 +198,12 @@ void UpdateLrpc()
 		const int c = used[u];
 		const AIFloat3 at(cx[c] / cm[c], 0.f, cz[c] / cm[c]);
 		uAt[u] = at;
-		float dps = 0.f;
+		float dps = 0.f, sdps = 0.f;
 		for (uint g = 0; g < guns.length(); ++g)
 			if (guns[g].GetPos(ai.frame).distance2D(at) <= reach[g]) {
 				++uN[u];
 				dps += gdps[g];
+				sdps += gsdps[g];
 			}
 		array<int> sg;
 		array<float> sq, sr;
@@ -209,19 +213,24 @@ void UpdateLrpc()
 			if ((gCmK[i] != CK_SHIELD) || ((Catalog::gShieldIT[d] & shotMask) == 0)
 				|| (gCmP[i].SqDistance2D(at) >= Catalog::gShieldR[d] * Catalog::gShieldR[d]))
 				continue;
-			q += Catalog::gShieldP[d];
+			q += gCmQ[i];
 			r += Catalog::gShieldRegen[d];
 			const int k = sg.find(gCmG[i]);
 			if (k < 0) {
 				sg.insertLast(gCmG[i]);
-				sq.insertLast(Catalog::gShieldP[d]);
+				sq.insertLast(gCmQ[i]);
 				sr.insertLast(Catalog::gShieldRegen[d]);
 			} else {
-				sq[uint(k)] += Catalog::gShieldP[d];
+				sq[uint(k)] += gCmQ[i];
 				sr[uint(k)] += Catalog::gShieldRegen[d];
 			}
 		}
-		uF[u] = LrLand(ch[c], dps, q, r);
+		uF[u] = LrLand(ch[c], dps, sdps, q, r);
+		if ((sg.length() > 0) && (uN[u] > 0) && (ai.frame >= gLrDomeLogAt)) {
+			gLrDomeLogAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: lrpc-dome t=" + ai.teamId + " at=" + int(at.x) + "," + int(at.z) + " h=" + int(ch[c]) + " d=" + int(dps)
+				+ " ds=" + int(sdps) + " q=" + int(q) + " r=" + int(r) + " land=" + formatFloat(uF[u], "", 0, 3) + " v=" + int(cm[c]));
+		}
 		if (sg.length() > 0)
 			++domed;
 		// an army is also worth what of ours it reaches before the next look (its reach plus ten seconds' walk), up to
@@ -237,7 +246,7 @@ void UpdateLrpc()
 		if (uN[u] == 0)
 			continue;
 		for (uint k = 0; k < sg.length(); ++k)
-			gUn[uint(sg[k])] += uV[u] * (LrLand(ch[c], dps, q - sq[k], r - sr[k]) - uF[u]);
+			gUn[uint(sg[k])] += uV[u] * (LrLand(ch[c], dps, sdps, q - sq[k], r - sr[k]) - uF[u]);
 	}
 	for (uint i = 0; i < gCmK.length(); ++i) {
 		const int g = gCmG[i];

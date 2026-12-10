@@ -331,7 +331,8 @@ public:
 	float GetMaxShield() const { return maxShield; }
 	float GetShieldRegen() const { return shieldRegen; }
 	int GetShieldIntercept() const { return shieldIntercept; }
-	int GetShotShieldMask() const { return shotShieldMask; }  // OR of every weapon's interceptedByShieldType
+	int GetShotShieldMask() const { return shotShieldMask; }
+	float GetShieldDps() const { return shieldDps; }  // a second off a shield's charge; -1 when no weapon names it  // OR of every weapon's interceptedByShieldType
 	float GetAntiCover() const { return antiCover; }
 	FireT GetFireState() const { return fireState; }
 	MoveT GetMoveState() const { return moveState; }
@@ -701,6 +702,7 @@ private:
 	float shieldRegen = 0.f;
 	int shieldIntercept = 0;
 	int shotShieldMask = 0;
+	float shieldDps = -1.f;
 	bool isStockSpawner = false;
 	int stockLimit = 0;
 	float stockTime = 0.f;

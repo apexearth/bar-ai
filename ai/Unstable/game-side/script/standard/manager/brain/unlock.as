@@ -13,6 +13,7 @@ array<AIFloat3> gCmP;
 array<int> gCmD;
 array<int> gCmK;
 array<int> gCmG;
+array<float> gCmQ;     // each counter's shield charge as last seen
 array<int> gCgK;        // per group: kind
 array<int> gCgN;
 array<AIFloat3> gCgC;   // centre
@@ -57,7 +58,7 @@ int CmRoot(array<int>@ par, int i)
 
 void CounterScan()
 {
-	gCmP.resize(0); gCmD.resize(0); gCmK.resize(0); gCmG.resize(0);
+	gCmP.resize(0); gCmD.resize(0); gCmK.resize(0); gCmG.resize(0); gCmQ.resize(0);
 	gCgK.resize(0); gCgN.resize(0); gCgC.resize(0); gCgOwn.resize(0); gCgHp.resize(0); gCgR.resize(0);
 	gCgNuke.resize(0);
 	const int total = aiEnemyMgr.GetEnemyUnitTotal();
@@ -77,6 +78,8 @@ void CounterScan()
 		gCmP.insertLast(p);
 		gCmD.insertLast(d);
 		gCmK.insertLast(k);
+		const float q = aiEnemyMgr.GetEnemyUnitShieldAt(i);
+		gCmQ.insertLast(((q >= 0.f) && (q <= Catalog::gShieldP[d])) ? q : Catalog::gShieldP[d]);
 	}
 	const int n = int(gCmP.length());
 	array<int> par(n);
@@ -115,7 +118,7 @@ void CounterScan()
 		++gCgN[g];
 		gCgC[g] = gCgC[g] + gCmP[i];
 		gCgOwn[g] += Catalog::gCostM[d];
-		gCgHp[g] += Catalog::gHealth[d] + Catalog::gShieldP[d];
+		gCgHp[g] += Catalog::gHealth[d] + gCmQ[i];
 	}
 	for (uint g = 0; g < gCgC.length(); ++g)
 		gCgC[g] = gCgC[g] * (1.f / float(gCgN[g]));

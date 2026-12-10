@@ -32,9 +32,7 @@ SArmorInfo InitArmordef()
 		"scavboss",
 		"indestructable",
 		"crawlingbombs",
-		"walls",
 		"standard",
-		"space",
 		"mines",
 		"nanos",
 		"vtol",
@@ -42,7 +40,8 @@ SArmorInfo InitArmordef()
 		"lboats",
 		"hvyboats",
 		"subs",
-		"raptor"
+		"raptor",
+		"raptorqueen"
 	};
 	armors.sortAsc();
 	armors.insertAt(0, "default");

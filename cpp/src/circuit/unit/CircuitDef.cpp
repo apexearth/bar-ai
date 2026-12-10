@@ -778,6 +778,15 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 		// so its range is not reach. @see GetAutoRange.
 		intercept |= wd->GetInterceptor();
 		shotShieldMask |= wd->GetInterceptedByShieldType();
+		// BAR zeroes the engine's damage to shields so every shot meets the dome and applies its own, customparam
+		// shield_damage (gamedata/alldefs_post.lua, unit_shield_behaviour.lua)
+		if (wd->GetInterceptedByShieldType() != 0) {
+			auto sit = customParams.find("shield_damage");
+			if (sit != customParams.end()) {
+				shieldDps = std::max(shieldDps, 0.f) + utils::string_to_float(sit->second) * wd->GetSalvoSize()
+						* std::max(1, wd->GetProjectilesPerShot()) / std::max(reloadTime, 1.f / FRAMES_PER_SEC);
+			}
+		}
 		const bool isAutoFire = !wd->IsManualFire() && (wd->GetInterceptor() == 0);
 		const bool wInstant = (wt == "BeamLaser") || (wt == "LightningCannon") || (wt == "Rifle")
 				|| (((wt == "MissileLauncher") || (wt == "StarburstLauncher") || (wt == "TorpedoLauncher")) && wd->IsTracks());

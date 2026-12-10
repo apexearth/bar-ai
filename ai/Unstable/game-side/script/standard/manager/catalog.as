@@ -109,6 +109,7 @@ array<float> gShieldP;   // ...and the hit points it holds
 array<float> gShieldRegen;  // ...and what it recharges per second
 array<int> gShieldIT;       // the shield's interceptType: it stops a shot whose gShotSh shares a bit
 array<int> gShotSh;         // OR of our weapons' interceptedByShieldType
+array<float> gShieldDps;    // what its weapons take off a shield's charge a second (its damage to the shields class)
 array<float> gAntiR;        // a nuke interceptor's cover radius
 array<bool> gRezzer;     // can resurrect wrecks
 array<float> gSurfT;     // threat vs surface targets
@@ -172,7 +173,7 @@ void Init()
 	gAimTrue.resize(n); gDumbFire.resize(n);
 	gSurfT.resize(n); gAirT.resize(n); gWaterT.resize(n); gRole.resize(n); gKamikaze.resize(n);
 	gShield.resize(n); gShieldR.resize(n); gShieldP.resize(n); gRezzer.resize(n);
-	gShieldRegen.resize(n); gShieldIT.resize(n); gShotSh.resize(n); gAntiR.resize(n);
+	gShieldRegen.resize(n); gShieldIT.resize(n); gShotSh.resize(n); gShieldDps.resize(n); gAntiR.resize(n);
 	gAvailable.resize(n);
 	gBuildsList.resize(n); gBuiltBy.resize(n);
 
@@ -267,6 +268,8 @@ void Init()
 		gShieldRegen[i]  = cdef.GetShieldRegen();
 		gShieldIT[i]     = cdef.GetShieldIntercept();
 		gShotSh[i]       = cdef.GetShotShieldMask();
+		gShieldDps[i]    = (cdef.GetShieldDps() >= 0.f) ? cdef.GetShieldDps()
+				: ((ShieldArmor() >= 0) ? cdef.GetDpsVs(ShieldArmor()) : gDps[i]);
 		gAntiR[i]        = cdef.GetAntiCover();
 		gRezzer[i]       = cdef.IsRezAble();
 		gSurfT[i]        = cdef.GetSurfThreat();
@@ -506,6 +509,31 @@ void Init()
 //------------------------------------------------------------------------------
 // Accessors and derived helpers -- pure reads.
 //------------------------------------------------------------------------------
+
+// The engine numbers armour classes in sorted order after "default" (script/common.as InitArmordef, which only the
+// init module compiles); a shield's charge takes the "shields" class's damage.
+int gShieldArmor = -2;
+int ShieldArmor()
+{
+	if (gShieldArmor != -2)
+		return gShieldArmor;
+	array<string> a = {"commanders", "scavboss", "indestructable", "crawlingbombs", "standard",
+		"mines", "nanos", "vtol", "shields", "lboats", "hvyboats", "subs", "raptor", "raptorqueen"};
+	a.sortAsc();
+	const int k = a.find("shields");
+	gShieldArmor = (k >= 0) ? (k + 1) : -1;
+	// self-test: the class exists for shield weapons only, so a unit wearing it means the numbering is off
+	int held = 0;
+	for (int d = 1; d <= gDefCount; ++d) {
+		CCircuitDef@ cd = Def(d);
+		if ((cd !is null) && (cd.GetArmorType() == gShieldArmor))
+			++held;
+	}
+	AiLog("apex: armor shields=" + gShieldArmor + " held=" + held + ((held > 0) ? " MISNUMBERED" : ""));
+	if (held > 0)
+		gShieldArmor = -1;
+	return gShieldArmor;
+}
 
 bool ValidId(int defId)
 {
@@ -782,7 +810,7 @@ void Dump()
 			+ " hp=" + formatFloat(gHealth[i], "", 0, 0)
 			+ " role=" + gRole[i]
 			+ " builds=" + gBuildsList[i].length()
-			+ " shieldIT=" + gShieldIT[i] + " shotSh=" + gShotSh[i] + " antiR=" + int(gAntiR[i])
+			+ " shieldIT=" + gShieldIT[i] + " shotSh=" + gShotSh[i] + " shDps=" + int(gShieldDps[i]) + " antiR=" + int(gAntiR[i])
 			+ " shieldRegen=" + formatFloat(gShieldRegen[i], "", 0, 1));
 	}
 }
