@@ -36,6 +36,7 @@ bool CounterMixOn()
 array<int> gCmIx;                 // def -> compact index + 1
 array<int> gCmIxDef;
 array<array<float>> gCmRow;       // [ia][ib], -1 = not taken
+float gCmScaleM = 0.f;            // the fight size the table is priced at
 
 bool CmGround(int d)
 {
@@ -68,8 +69,9 @@ float CmEff(int x, int y)
 	cov = 1.f + ((cov > 0.f) ? cov / 3.f : 0.f);
 	float e = Catalog::gSurfDps[x] * cov;
 	const float al = Catalog::gSurfAlpha[x];
-	if (al > Catalog::gHealth[y])
-		e *= Catalog::gHealth[y] / al;
+	const float hy = Catalog::gHealth[y];
+	if ((al > 0.f) && (hy > 0.f))
+		e *= hy / (ceil(hy / al - 0.0001f) * al);
 	return e;
 }
 
@@ -98,15 +100,42 @@ float CmPairCalc(int a, int b)
 	const float ra = Catalog::gLandRange[a], rb = Catalog::gLandRange[b];
 	const float fa = CmClose(eba, rb - ra, va, ca, ha, cb);
 	const float fb = CmClose(eab, ra - rb, vb, cb, hb, ca);
-	const float na = (1.f - fa) / ca, nb = (1.f - fb) / cb;
-	const float sB = (eba / ha) * nb * nb;
-	if (sB <= 0.f)
-		return 2.f;
-	const float rs = (eab / hb) * na * na / sB;
-	float v = 2.f * rs / (1.f + rs);
-	if ((rs > 1.f) && (vb > va) && (vb > 0.f))
+	// The fight at their army's scale, each side a pool of health that fires at full strength until a whole unit
+	// is gone (a hurt unit still shoots); steps are whole units, or 1/64 of a side when it fields more.
+	const float m = (gCmScaleM > ca) ? ((gCmScaleM > cb) ? gCmScaleM : cb) : ((ca > cb) ? ca : cb);
+	const float hA0 = m / ca * ha, hB0 = m / cb * hb;
+	float hA = hA0 * (1.f - fa), hB = hB0 * (1.f - fb);
+	const float stA = ha * ceil(hA0 / ha / 64.f), stB = hb * ceil(hB0 / hb / 64.f);
+	for (int it = 0; (it < 300) && (hA > 0.01f) && (hB > 0.01f); ++it) {
+		const float dA = ceil(hA / ha - 0.0001f) * eab, dB = ceil(hB / hb - 0.0001f) * eba;
+		const float tA = (hA - (ceil(hA / stA - 0.0001f) - 1.f) * stA) / dB;
+		const float tB = (hB - (ceil(hB / stB - 0.0001f) - 1.f) * stB) / dA;
+		const float t = (tA < tB) ? tA : tB;
+		hA -= dB * t;
+		hB -= dA * t;
+	}
+	float v = 1.f;
+	if ((hB <= 0.01f) && (hA > 0.01f))
+		v = 1.f + hA / hA0;
+	else if ((hA <= 0.01f) && (hB > 0.01f))
+		v = 1.f - hB / hB0;
+	if ((v > 1.f) && (vb > va) && (vb > 0.f))
 		v = 1.f + (v - 1.f) * va / vb;
 	return v;
+}
+
+// The pair table holds fights at their army's size to the nearest power of two; a new size re-asks every pair.
+void CmRescale(float armyM)
+{
+	float sc = 1.f;
+	while (sc * 1.41421356f < armyM)
+		sc *= 2.f;
+	if (sc == gCmScaleM)
+		return;
+	gCmScaleM = sc;
+	for (uint i = 0; i < gCmRow.length(); ++i)
+		gCmRow[i].resize(0);
+	++gCmStamp;
 }
 
 float CmPair(int a, int b)
@@ -271,6 +300,7 @@ void CmRefresh()
 	gCmSeenM = seen;
 	gCmPriorM = (pN > 0.f) ? prior : 0.f;
 	gCmArmyM = tot;
+	CmRescale(tot);
 	// our metal this model sends round them, at the last refresh's rho
 	float sup = 0.f;
 	const array<int>@ own = OwnedDefs();
