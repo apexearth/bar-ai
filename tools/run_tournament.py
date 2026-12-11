@@ -137,6 +137,8 @@ def worker_dirs(n: int) -> queue.Queue:
 
 
 RANDOM_BOX = 0.0   # --random-box: forwarded to every match
+A_SPEC = ""        # the first --a AI; --a-option goes to its seats on whichever side it starts
+A_OPTIONS: list[str] = []
 
 
 def play(job: Job, minutes: int, engine: str | None, write_dir: Path,
@@ -170,6 +172,10 @@ def play(job: Job, minutes: int, engine: str | None, write_dir: Path,
         cmd += ["--sides", sides]
     for mo in (modoptions or []):
         cmd += ["--modoption", mo]
+    if A_OPTIONS and A_SPEC in (job.first, job.second) and job.first != job.second:
+        flag = "--ai-option" if job.first == A_SPEC else "--ai-option-b"
+        for o in A_OPTIONS:
+            cmd += [flag, o]
     if RECORD_SEED:
         cmd += ["--record-seed"]
     if engine:
@@ -308,6 +314,9 @@ def main() -> int:
                     help="extra start-script modoption, repeatable; passed to "
                          "every match. Used to select an arm of an A/B without "
                          "rebuilding or redeploying (see dev_tunables.lua)")
+    ap.add_argument("--a-option", dest="a_option", action="append", default=[], metavar="K=V",
+                    help="AI option for the first --a AI's seats only (an A/B against a release running "
+                         "the same code); repeatable")
     ap.add_argument("--engine", help="engine version dir")
     ap.add_argument("--name", help="label for this run's output directory")
     ap.add_argument("--seed-base", dest="seed_base", type=int, default=None,
@@ -315,8 +324,10 @@ def main() -> int:
     ap.add_argument("--report", nargs="?", const="", metavar="RUN_DIR",
                     help="summarise a finished run (default: the most recent)")
     args = ap.parse_args()
-    global RANDOM_BOX
+    global RANDOM_BOX, A_SPEC, A_OPTIONS
     RANDOM_BOX = args.random_box
+    A_OPTIONS = args.a_option
+    A_SPEC = args.ais[0] if args.ais else ""
     global SPEED
     SPEED = args.speed
     globals()['RECORD_SEED'] = args.record_seed
@@ -345,6 +356,13 @@ def main() -> int:
               f"({sane}, limited by {why}); matches will slow down\n")
 
     maps = [m.strip() for m in args.maps.split(",") if m.strip()]
+    # resolve every map before the first game: an ambiguous short name ("Comet Catcher" matches two installed
+    # versions) used to fail its games one by one mid-run while the rest played on
+    import bar_env
+    from unitsync import UnitSync, resolve_map
+    with UnitSync(bar_env.load(args.engine)) as us:
+        for m in maps:
+            resolve_map(m, us)
     pairs = list(itertools.combinations(args.ais, 2))
     per_pair = args.games + (args.games % 2)
 
