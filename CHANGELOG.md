@@ -4,11 +4,14 @@ The major changes and improvements in each Apex release, newest first. A hosted 
 installed. Each release's full measurements are in its release commit message; the test batches behind them are under
 `results/`.
 
-## v0.5.28 (candidate, release gate running)
+## v0.5.28 (12-11)
 
-v0.5.27 with two settings changed, both measured against v0.5.23:
+The first version since v0.5.23 that beats it: 37-23-12 over 72 games at +50 across four maps and both factions, and
+13-0-3 against BARb hard (v0.5.23: 12-2-2 on the same games). Since v0.5.23 it also prices nukes' and shields'
+counters by what they protect, fields heavy gunships, and keeps the economy-building changes of v0.5.24-v0.5.27.
+It is v0.5.27 with two settings changed:
 
-- **The army judges enemy strength at full value again.** Since v0.5.26 it counted the enemy at a quarter of its
+- **The army judges enemy strength at full value again.** Since 12-02 it counted the enemy at a quarter of its
   strength when choosing attacks, took fights it could not win, lost its army and then its extractors. Back at full
   value it beat v0.5.23 17-11-4 (Mac, 32 games) and 7-1 (PC, 8 games), where v0.5.27 had lost 2-25-5 and 0-5.
 - **The base plan is off.** It lost its extractors in real fights (5-24-3 against v0.5.23 even with the fix above);
