@@ -40,7 +40,8 @@ array<AIFloat3> gBpdAt;
 array<int> gBpdDef;
 int gBpType = 0, gBpStep = 0;
 int gBpOn = -1;
-int gBpOpened = 0, gBpExpired = 0, gBpGiven = 0, gBpHandOnly = 0, gBpAsked = 0;
+int gBpOpened = 0, gBpExpired = 0, gBpGiven = 0, gBpHandOnly = 0, gBpAsked = 0, gBpAssist = 0, gBpaNone = 0, gBpaLow = 0, gBpaRef = 0, gBpaLogAt = 0;
+float gPlBestS = 0.f;
 
 bool BasePlanOn()
 {
@@ -247,6 +248,7 @@ int PlanBest(CCircuitUnit@ unit)
 			best = int(i);
 		}
 	}
+	gPlBestS = bestS;
 	return best;
 }
 
@@ -265,6 +267,27 @@ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
 	}
 	if (best < 0)
 		return null;
+	{
+		Want@ aw = ProposeStep(13, unit);
+		if ((aw is null) || (aw.value <= 0.f))
+			++gBpaNone;
+		else if (aw.value <= gPlBestS) {
+			++gBpaLow;
+			if (ai.frame >= gBpaLogAt) {
+				gBpaLogAt = ai.frame + 30 * SECOND;
+				AiLog("apex: plan-assist t=" + ai.teamId + " " + unit.circuitDef.GetName() + " assist=" + ((aw.def !is null) ? aw.def.GetName() : "job")
+					+ " v=" + formatFloat(aw.value * 1000.f, "", 0, 2) + " gain=" + formatFloat(aw.gain, "", 0, 2)
+					+ " under " + gBptW[best].def.GetName() + " v=" + formatFloat(gPlBestS * 1000.f, "", 0, 2));
+			}
+		} else {
+			IUnitTask@ at = ExecuteWant(unit, aw);
+			if (at !is null) {
+				++gBpAssist;
+				return at;
+			}
+			++gBpaRef;
+		}
+	}
 	Want@ w = WantCopy(gBptW[best]);
 	IUnitTask@ t = ExecuteWant(unit, w);
 	@gBptW[best] = null;
@@ -363,7 +386,7 @@ void BoardLog()
 	}
 	AiLog("apex: basebrain t=" + ai.teamId + " board=" + gBbW.length() + " income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " pull=" + formatFloat(Eco::MPull(), "", 0, 1) + " bank=" + int(Eco::MCur())
-		+ " plan=" + gBptW.length() + " asked=" + gBpAsked + " answers=" + gBpOpened + " given=" + gBpGiven + " refused=" + gBpExpired + " failed=" + gBpFailed + " handOnly=" + gBpHandOnly + " reask=" + gBpReask + " |started" + did + " |top" + top);
+		+ " plan=" + gBptW.length() + " asked=" + gBpAsked + " answers=" + gBpOpened + " given=" + gBpGiven + " refused=" + gBpExpired + " failed=" + gBpFailed + " handOnly=" + gBpHandOnly + " reask=" + gBpReask + " assist=" + gBpAssist + "/none" + gBpaNone + "/low" + gBpaLow + "/ref" + gBpaRef + " |started" + did + " |top" + top);
 	gBpAsked = 0;
 	gBpOpened = 0;
 	gBpGiven = 0;
