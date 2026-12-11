@@ -181,9 +181,10 @@ def icon_table(sdd: Path):
 
 
 def running_games():
-    """(out, write_dir) of every run_match.py running here with both flags."""
+    """(out, write_dir) of every engine running here: `spring* --write-dir WD ... <out>/script.txt`,
+    whoever launched it."""
     cmd = (["powershell", "-NoProfile", "-Command",
-            "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | ForEach-Object { $_.CommandLine }"]
+            "Get-CimInstance Win32_Process -Filter \"Name like 'spring%'\" | ForEach-Object { $_.CommandLine }"]
            if os.name == "nt" else ["ps", "-axo", "command="])
     try:
         ps = subprocess.run(cmd, capture_output=True, text=True).stdout
@@ -191,13 +192,13 @@ def running_games():
         return []
     games = []
     for line in ps.splitlines():
-        if "run_match.py" not in line or "python" not in line.lower():
+        if "spring" not in line or "--write-dir" not in line:
             continue
         args = [a.strip('"') for a in shlex.split(line, posix=False)]
-        get = lambda k: args[args.index(k) + 1] if k in args else None  # noqa: E731
-        out, wd = get("--out"), get("--write-dir")
-        if out and wd:
-            games.append((Path(out), Path(wd)))
+        if not Path(args[0]).name.lower().startswith("spring") or not args[-1].lower().endswith(".txt"):
+            continue
+        wd = args[args.index("--write-dir") + 1]
+        games.append((Path(args[-1]).parent, Path(wd)))
     return games
 
 
