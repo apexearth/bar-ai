@@ -1236,6 +1236,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		}
 		if (!sited)
 			return null;
+		if (!lineSited)
+			slot = NanoCoreSite(w.def, slot);
 		// Ground the con would let go of on arrival (con-letgo: SiteHot) is
 		// not offered: elect, walk, let go, elect the same slot ran every
 		// three seconds for minutes after a raid killed the frames there.

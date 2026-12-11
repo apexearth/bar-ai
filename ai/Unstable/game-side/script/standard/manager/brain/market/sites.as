@@ -2467,6 +2467,138 @@ bool NanoSinkWorthy(int bd)
 	return (LatheBuildTime() > 1.f) && (bt >= LatheBuildTime());
 }
 
+// TURRETS STAND IN THE MIDDLE OF WHAT WILL BE BUILT (his 12-10: a ring of turrets round a crater with nothing beside
+// them). A turret sent to serve one build stands where it still reaches that build and its circle holds the most open
+// buildable ground, so the buildings after it go up around it on every side; ties go to the side nearer the base.
+int gNcMoved = 0, gNcKept = 0, gNcLogAt = 0;
+// THE TURRETS GROW AS A LINE (his 12-10: build them outwards, buildings above and below, the end left to extend): a
+// new one stands beside a standing turret that still reaches the build, on the side whose circle adds the most open
+// buildable ground no turret covers yet. With none near, the open-ground site below.
+int gNlExtend = 0;
+AIFloat3 NanoLineSite(CCircuitDef@ nano, const AIFloat3& in serve, float reach)
+{
+	AIFloat3 none(-1.f, 0.f, -1.f);
+	array<int> near;
+	for (uint i = 0; i < gOwnNanoPos.length(); ++i) {
+		if (gOwnNanoPos[i].distance2D(serve) <= reach * 3.f)
+			near.insertLast(int(i));
+	}
+	const float pitch = float(Catalog::gFootX[int(nano.id)] * 16);
+	if (pitch < 16.f)
+		return none;
+	const float step = 96.f;
+	AIFloat3 best = none;
+	int bestS = 0;
+	int tried = 0;
+	for (uint ni = 0; (ni < near.length()) && (tried < 12); ++ni) {
+		const AIFloat3 t = gOwnNanoPos[near[ni]];
+		if (t.distance2D(serve) > reach * 0.9f)
+			continue;
+		++tried;
+		for (int dir = 0; dir < 4; ++dir) {
+			AIFloat3 c = t;
+			if (dir == 0) c.x += pitch;
+			else if (dir == 1) c.x -= pitch;
+			else if (dir == 2) c.z += pitch;
+			else c.z -= pitch;
+			if (!OnMap(c) || (c.distance2D(serve) > reach * 0.9f) || !ai.CanBeBuiltAt(nano, c))
+				continue;
+			int gain = 0;
+			for (float dx = -reach; dx <= reach; dx += step) {
+				for (float dz = -reach; dz <= reach; dz += step) {
+					if (dx * dx + dz * dz > reach * reach)
+						continue;
+					AIFloat3 p = c;
+					p.x += dx;
+					p.z += dz;
+					if (!OnMap(p))
+						continue;
+					bool covered = false;
+					for (uint k = 0; k < near.length(); ++k) {
+						if (gOwnNanoPos[near[k]].distance2D(p) <= reach) {
+							covered = true;
+							break;
+						}
+					}
+					if (!covered && ai.CanBeBuiltAt(nano, p))
+						++gain;
+				}
+			}
+			if (gain > bestS) {
+				bestS = gain;
+				best = c;
+			}
+		}
+	}
+	if (OnMap(best))
+		++gNlExtend;
+	return best;
+}
+
+AIFloat3 NanoCoreSite(CCircuitDef@ nano, const AIFloat3& in serve)
+{
+	if ((nano is null) || !OnMap(serve))
+		return serve;
+	const float reach = Catalog::gBuildDist[int(nano.id)];
+	if (reach < 64.f)
+		return serve;
+	{
+		const AIFloat3 ln = NanoLineSite(nano, serve, reach);
+		if (OnMap(ln)) {
+			if (ai.frame >= gNcLogAt) {
+				gNcLogAt = ai.frame + 60 * SECOND;
+				AiLog("apex: nano-core t=" + ai.teamId + " line=" + gNlExtend + " moved=" + gNcMoved + " kept=" + gNcKept
+					+ " last=" + int(serve.x) + "," + int(serve.z) + "->" + int(ln.x) + "," + int(ln.z) + " (line)");
+			}
+			return ln;
+		}
+	}
+	const float step = 96.f;
+	AIFloat3 best = serve;
+	float bestS = -1.f;
+	for (int ring = 0; ring <= 2; ++ring) {
+		const float rr = reach * 0.35f * float(ring);
+		const int n = (ring == 0) ? 1 : 8;
+		for (int k = 0; k < n; ++k) {
+			const float a = 6.2831853f * float(k) / float(n);
+			AIFloat3 c = serve;
+			c.x += rr * cos(a);
+			c.z += rr * sin(a);
+			if (!OnMap(c) || !ai.CanBeBuiltAt(nano, c))
+				continue;
+			int open = 0;
+			for (float dx = -reach; dx <= reach; dx += step) {
+				for (float dz = -reach; dz <= reach; dz += step) {
+					if (dx * dx + dz * dz > reach * reach)
+						continue;
+					AIFloat3 p = c;
+					p.x += dx;
+					p.z += dz;
+					if (OnMap(p) && ai.CanBeBuiltAt(nano, p))
+						++open;
+				}
+			}
+			float s = float(open);
+			if (Base::gAnchorSet)
+				s -= c.distance2D(Base::gAnchor) / 4096.f;
+			if (s > bestS) {
+				bestS = s;
+				best = c;
+			}
+		}
+	}
+	if (best.distance2D(serve) > 1.f)
+		++gNcMoved;
+	else
+		++gNcKept;
+	if (ai.frame >= gNcLogAt) {
+		gNcLogAt = ai.frame + 60 * SECOND;
+		AiLog("apex: nano-core t=" + ai.teamId + " line=" + gNlExtend + " moved=" + gNcMoved + " kept=" + gNcKept + " last=" + int(serve.x)
+			+ "," + int(serve.z) + "->" + int(best.x) + "," + int(best.z) + " open=" + int(bestS));
+	}
+	return best;
+}
+
 // How far this ground sits OUTSIDE the nearest standing nano's circle:
 // negative when a turret already covers it, and NO_NANO when none stands.
 // Signed, so the sentinel cannot be read as "covered".
