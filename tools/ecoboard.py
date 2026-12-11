@@ -1,6 +1,6 @@
 """Run the canon eco-only board, N seeds per arm, and print the income curve.
 
-    python tools/ecoboard.py --lane <spec> [--seeds 4] [--minutes 20]
+    python tools/ecoboard.py --lane <spec> [--seeds 4] [--seed-start 1] [--minutes 20]
                              [--arm NAME=modopt,modopt ...] [--scav]
 
 apexearth's idea, 2026-09-23: measure economic efficiency against an inactive
@@ -79,6 +79,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--lane", required=True)
     ap.add_argument("--seeds", type=int, default=4)
+    ap.add_argument("--seed-start", type=int, default=1, help="first seed, so a later board adds new seeds")
     ap.add_argument("--minutes", type=int, default=20)
     ap.add_argument("--map", default=CANON,
                     help="a low-spot map measures growth with extraction capped")
@@ -98,7 +99,7 @@ def main():
 
     res = collections.defaultdict(lambda: collections.defaultdict(list))
     for name, mods in arms:
-        for s in range(1, a.seeds + 1):
+        for s in range(a.seed_start, a.seed_start + a.seeds):
             # the map goes in the path: two boards sharing one directory
             # silently overwrote the first board's census.
             slug = "".join(c if c.isalnum() else "_" for c in a.map)[:16]
