@@ -95,13 +95,13 @@ class Game:
             tag = line[i + 7:line.index("]", i)]
             body = line[line.index("]", i) + 1:]
             kv = dict(KV.findall(body))
-            if tag == "ARMY":
+            if tag in ("ARMY", "CONS"):
                 units = []
                 for tok in body.rsplit(" ", 1)[-1].split(","):
                     p = tok.split(":")
                     if len(p) >= 6:
                         units.append([int(p[0]), p[1], int(p[2]), int(p[3]), int(p[4]), int(p[5])])
-                out.append(["u", int(kv["frame"]), int(kv["team"]), units])
+                out.append(["u" if tag == "ARMY" else "c", int(kv["frame"]), int(kv["team"]), units])
             elif tag == "BUILD":
                 self.team(kv["team"], ally=int(kv["ally"]))
                 out.append(["b", int(kv["frame"]), int(kv["team"]), int(kv["uid"]), kv["unit"], int(kv["x"]), int(kv["z"])])
