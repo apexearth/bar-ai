@@ -223,7 +223,7 @@ void BasePlanStep()
 	}
 }
 
-IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+int PlanBest(CCircuitUnit@ unit)
 {
 	const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];
 	const AIFloat3 at = unit.GetPos(ai.frame);
@@ -246,6 +246,22 @@ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
 			bestS = s;
 			best = int(i);
 		}
+	}
+	return best;
+}
+
+// Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+// state the stand-in's answers did not see.
+int gBpReask = 0;
+IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+{
+	int best = PlanBest(unit);
+	if (best < 0) {
+		const int ud = int(unit.circuitDef.id);
+		for (uint k = 0; k < BP_STEPS.length(); ++k)
+			BptAsk(ud, BP_STEPS[k], unit);
+		++gBpReask;
+		best = PlanBest(unit);
 	}
 	if (best < 0)
 		return null;
@@ -347,13 +363,14 @@ void BoardLog()
 	}
 	AiLog("apex: basebrain t=" + ai.teamId + " board=" + gBbW.length() + " income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " pull=" + formatFloat(Eco::MPull(), "", 0, 1) + " bank=" + int(Eco::MCur())
-		+ " plan=" + gBptW.length() + " asked=" + gBpAsked + " answers=" + gBpOpened + " given=" + gBpGiven + " refused=" + gBpExpired + " failed=" + gBpFailed + " handOnly=" + gBpHandOnly + " |started" + did + " |top" + top);
+		+ " plan=" + gBptW.length() + " asked=" + gBpAsked + " answers=" + gBpOpened + " given=" + gBpGiven + " refused=" + gBpExpired + " failed=" + gBpFailed + " handOnly=" + gBpHandOnly + " reask=" + gBpReask + " |started" + did + " |top" + top);
 	gBpAsked = 0;
 	gBpOpened = 0;
 	gBpGiven = 0;
 	gBpExpired = 0;
 	gBpFailed = 0;
 	gBpHandOnly = 0;
+	gBpReask = 0;
 }
 
 }  // namespace Market
