@@ -16,7 +16,7 @@ td.batch{color:#999}
 <script>
 let all=[];
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
-function ago(t){const s=Date.now()/1000-t;if(s<90)return Math.round(s)+'s ago';if(s<5400)return Math.round(s/60)+'m ago';if(s<172800)return Math.round(s/3600)+'h ago';return new Date(t*1000).toLocaleDateString()}
+function ago(t){const s=Math.max(0,Date.now()/1000-t);if(s<90)return Math.round(s)+'s ago';if(s<5400)return Math.round(s/60)+'m ago';if(s<172800)return Math.round(s/3600)+'h ago';return new Date(t*1000).toLocaleDateString()}
 function render(){
   const q=document.getElementById('q').value.toLowerCase();
   const rows=all.filter(r=>!q||[r.batch,r.name,r.map,r.a,r.b,r.where].join(' ').toLowerCase().includes(q)).slice(0,1500);
