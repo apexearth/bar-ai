@@ -4,7 +4,17 @@ The major changes and improvements in each Apex release, newest first. A hosted 
 installed. Each release's full measurements are in its release commit message; the test batches behind them are under
 `results/`.
 
-## v0.5.27 (installed for play, gate not yet run)
+## v0.5.28 (candidate, release gate running)
+
+v0.5.27 with two settings changed, both measured against v0.5.23:
+
+- **The army judges enemy strength at full value again.** Since v0.5.26 it counted the enemy at a quarter of its
+  strength when choosing attacks, took fights it could not win, lost its army and then its extractors. Back at full
+  value it beat v0.5.23 17-11-4 (Mac, 32 games) and 7-1 (PC, 8 games), where v0.5.27 had lost 2-25-5 and 0-5.
+- **The base plan is off.** It lost its extractors in real fights (5-24-3 against v0.5.23 even with the fix above);
+  constructors choose their own buildings as in v0.5.26. The plan stays in the code, switched off, while it is fixed.
+
+## v0.5.27 (installed for play, superseded by v0.5.28: lost to v0.5.23 2-25-5)
 
 Rules only, no army model. The base now decides what to build:
 
