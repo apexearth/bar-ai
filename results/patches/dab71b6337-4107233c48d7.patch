@@ -1,0 +1,527 @@
+diff --git a/ai/Unstable/game-side/script/common.as b/ai/Unstable/game-side/script/common.as
+index 563de3eb..abd2898d 100644
+--- a/ai/Unstable/game-side/script/common.as
++++ b/ai/Unstable/game-side/script/common.as
+@@ -32,9 +32,7 @@ SArmorInfo InitArmordef()
+ 		"scavboss",
+ 		"indestructable",
+ 		"crawlingbombs",
+-		"walls",
+ 		"standard",
+-		"space",
+ 		"mines",
+ 		"nanos",
+ 		"vtol",
+@@ -42,7 +40,8 @@ SArmorInfo InitArmordef()
+ 		"lboats",
+ 		"hvyboats",
+ 		"subs",
+-		"raptor"
++		"raptor",
++		"raptorqueen"
+ 	};
+ 	armors.sortAsc();
+ 	armors.insertAt(0, "default");
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+index e10195dd..7cf2fd0b 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+@@ -21,6 +21,7 @@ array<int> gLrDmgId;       // targets shot at, and the damage sent at each (zero
+ array<float> gLrDmg;
+ array<int> gLrDmgDef;      // the def the id had when first listed (ids are reused)
+ int gLrWrittenOff = 0;     // ledger targets presumed dead at the last look
++int gLrDomeLogAt = 0;
+ 
+ // out of sight and already sent a kill's worth: presumed gone until seen again
+ bool LrPresumedDead(int id, int d, int los)
+@@ -60,17 +61,18 @@ void LrLetGo(array<CCircuitUnit@>@ guns, bool stop)
+ 	gLrTarget.resize(0);
+ }
+ 
+-// The share of a cell's hit points our shells land per shell fired, through domes of charge q recharging r per
+-// second: (h + q) / (d - r) to break it where it took h / d bare; nothing while the domes recharge as fast as we hit.
+-float LrLand(float h, float d, float q, float r)
++// The share of a cell's hit points our shells land per second fired, through domes of charge q recharging r per
++// second: the domes drain at our damage to shields ds (a Bertha shell does half to a shield), then the cell takes d,
++// so h / d bare becomes q / (ds - r) + h / d; nothing while the domes recharge as fast as we drain them.
++float LrLand(float h, float d, float ds, float q, float r)
+ {
+ 	if ((q <= 0.f) && (r <= 0.f))
+ 		return 1.f;
+-	if (d <= r)
++	if ((ds <= r) || (d <= 0.f))
+ 		return 0.f;
+ 	if (h < 1.f)
+ 		h = 1.f;
+-	return h * (d - r) / (d * (h + q));
++	return (h / d) / (q / (ds - r) + h / d);
+ }
+ 
+ bool LrpcFocusOn()
+@@ -85,7 +87,7 @@ void UpdateLrpc()
+ 	gLrNextAt = ai.frame + 10 * SECOND;
+ 	// our guns
+ 	array<CCircuitUnit@> guns;
+-	array<float> reach, gdps;
++	array<float> reach, gdps, gsdps;
+ 	float splash = 0.f;
+ 	int shotMask = 0;
+ 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+@@ -100,6 +102,7 @@ void UpdateLrpc()
+ 			guns.insertLast(us[k]);
+ 			reach.insertLast(Catalog::gMaxRange[d]);
+ 			gdps.insertLast(Catalog::gDps[d]);
++			gsdps.insertLast(Catalog::gShieldDps[d]);
+ 			shotMask |= Catalog::gShotSh[d];
+ 			if (Catalog::gAoe[d] * 1.25f > splash)
+ 				splash = Catalog::gAoe[d] * 1.25f;
+@@ -195,11 +198,12 @@ void UpdateLrpc()
+ 		const int c = used[u];
+ 		const AIFloat3 at(cx[c] / cm[c], 0.f, cz[c] / cm[c]);
+ 		uAt[u] = at;
+-		float dps = 0.f;
++		float dps = 0.f, sdps = 0.f;
+ 		for (uint g = 0; g < guns.length(); ++g)
+ 			if (guns[g].GetPos(ai.frame).distance2D(at) <= reach[g]) {
+ 				++uN[u];
+ 				dps += gdps[g];
++				sdps += gsdps[g];
+ 			}
+ 		array<int> sg;
+ 		array<float> sq, sr;
+@@ -209,19 +213,24 @@ void UpdateLrpc()
+ 			if ((gCmK[i] != CK_SHIELD) || ((Catalog::gShieldIT[d] & shotMask) == 0)
+ 				|| (gCmP[i].SqDistance2D(at) >= Catalog::gShieldR[d] * Catalog::gShieldR[d]))
+ 				continue;
+-			q += Catalog::gShieldP[d];
++			q += gCmQ[i];
+ 			r += Catalog::gShieldRegen[d];
+ 			const int k = sg.find(gCmG[i]);
+ 			if (k < 0) {
+ 				sg.insertLast(gCmG[i]);
+-				sq.insertLast(Catalog::gShieldP[d]);
++				sq.insertLast(gCmQ[i]);
+ 				sr.insertLast(Catalog::gShieldRegen[d]);
+ 			} else {
+-				sq[uint(k)] += Catalog::gShieldP[d];
++				sq[uint(k)] += gCmQ[i];
+ 				sr[uint(k)] += Catalog::gShieldRegen[d];
+ 			}
+ 		}
+-		uF[u] = LrLand(ch[c], dps, q, r);
++		uF[u] = LrLand(ch[c], dps, sdps, q, r);
++		if ((sg.length() > 0) && (uN[u] > 0) && (ai.frame >= gLrDomeLogAt)) {
++			gLrDomeLogAt = ai.frame + 60 * SECOND;
++			AiLog(Factory::T() + "apex: lrpc-dome t=" + ai.teamId + " at=" + int(at.x) + "," + int(at.z) + " h=" + int(ch[c]) + " d=" + int(dps)
++				+ " ds=" + int(sdps) + " q=" + int(q) + " r=" + int(r) + " land=" + formatFloat(uF[u], "", 0, 3) + " v=" + int(cm[c]));
++		}
+ 		if (sg.length() > 0)
+ 			++domed;
+ 		// an army is also worth what of ours it reaches before the next look (its reach plus ten seconds' walk), up to
+@@ -237,7 +246,7 @@ void UpdateLrpc()
+ 		if (uN[u] == 0)
+ 			continue;
+ 		for (uint k = 0; k < sg.length(); ++k)
+-			gUn[uint(sg[k])] += uV[u] * (LrLand(ch[c], dps, q - sq[k], r - sr[k]) - uF[u]);
++			gUn[uint(sg[k])] += uV[u] * (LrLand(ch[c], dps, sdps, q - sq[k], r - sr[k]) - uF[u]);
+ 	}
+ 	for (uint i = 0; i < gCmK.length(); ++i) {
+ 		const int g = gCmG[i];
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+index ed34df37..991df915 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+@@ -1185,8 +1185,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
+ 			const float asec = ai.GetTunable("apex_super_afford_s", TUNE_SUPER_AFFORD_S);
+ 			classBudget = (teamInc + TgPayersInc()) * ((asec > 1.f) ? asec : 60.f);
+ 		}
+-		// A cannon's price is its time to afford (ValueOf), not this cut.
+-		if ((sc != SC_LRPC) && (bill >= classBudget))
++		// A cannon's price is its time to afford (ValueOf), not this cut; so is an anti against nukes we know of (its gain is
++		// the loss it prevents).
++		if ((sc != SC_LRPC) && !AntiThreatKnown(sc) && (bill >= classBudget))
+ 			{ GantryWhy(sc, "afford"); continue; }   // cannot afford it; nothing else about it matters
+ 		AIFloat3 at;
+ 		if (sc == SC_ANTINUKE) {
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/unlock.as b/ai/Unstable/game-side/script/standard/manager/brain/unlock.as
+index 532339be..2c8e3fa3 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/unlock.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/unlock.as
+@@ -13,6 +13,7 @@ array<AIFloat3> gCmP;
+ array<int> gCmD;
+ array<int> gCmK;
+ array<int> gCmG;
++array<float> gCmQ;     // each counter's shield charge as last seen
+ array<int> gCgK;        // per group: kind
+ array<int> gCgN;
+ array<AIFloat3> gCgC;   // centre
+@@ -57,7 +58,7 @@ int CmRoot(array<int>@ par, int i)
+ 
+ void CounterScan()
+ {
+-	gCmP.resize(0); gCmD.resize(0); gCmK.resize(0); gCmG.resize(0);
++	gCmP.resize(0); gCmD.resize(0); gCmK.resize(0); gCmG.resize(0); gCmQ.resize(0);
+ 	gCgK.resize(0); gCgN.resize(0); gCgC.resize(0); gCgOwn.resize(0); gCgHp.resize(0); gCgR.resize(0);
+ 	gCgNuke.resize(0);
+ 	const int total = aiEnemyMgr.GetEnemyUnitTotal();
+@@ -77,6 +78,8 @@ void CounterScan()
+ 		gCmP.insertLast(p);
+ 		gCmD.insertLast(d);
+ 		gCmK.insertLast(k);
++		const float q = aiEnemyMgr.GetEnemyUnitShieldAt(i);
++		gCmQ.insertLast(((q >= 0.f) && (q <= Catalog::gShieldP[d])) ? q : Catalog::gShieldP[d]);
+ 	}
+ 	const int n = int(gCmP.length());
+ 	array<int> par(n);
+@@ -115,7 +118,7 @@ void CounterScan()
+ 		++gCgN[g];
+ 		gCgC[g] = gCgC[g] + gCmP[i];
+ 		gCgOwn[g] += Catalog::gCostM[d];
+-		gCgHp[g] += Catalog::gHealth[d] + Catalog::gShieldP[d];
++		gCgHp[g] += Catalog::gHealth[d] + gCmQ[i];
+ 	}
+ 	for (uint g = 0; g < gCgC.length(); ++g)
+ 		gCgC[g] = gCgC[g] * (1.f / float(gCgN[g]));
+diff --git a/ai/Unstable/game-side/script/standard/manager/catalog.as b/ai/Unstable/game-side/script/standard/manager/catalog.as
+index 1344eaf7..aaec5793 100644
+--- a/ai/Unstable/game-side/script/standard/manager/catalog.as
++++ b/ai/Unstable/game-side/script/standard/manager/catalog.as
+@@ -109,6 +109,7 @@ array<float> gShieldP;   // ...and the hit points it holds
+ array<float> gShieldRegen;  // ...and what it recharges per second
+ array<int> gShieldIT;       // the shield's interceptType: it stops a shot whose gShotSh shares a bit
+ array<int> gShotSh;         // OR of our weapons' interceptedByShieldType
++array<float> gShieldDps;    // what its weapons take off a shield's charge a second (its damage to the shields class)
+ array<float> gAntiR;        // a nuke interceptor's cover radius
+ array<bool> gRezzer;     // can resurrect wrecks
+ array<float> gSurfT;     // threat vs surface targets
+@@ -172,7 +173,7 @@ void Init()
+ 	gAimTrue.resize(n); gDumbFire.resize(n);
+ 	gSurfT.resize(n); gAirT.resize(n); gWaterT.resize(n); gRole.resize(n); gKamikaze.resize(n);
+ 	gShield.resize(n); gShieldR.resize(n); gShieldP.resize(n); gRezzer.resize(n);
+-	gShieldRegen.resize(n); gShieldIT.resize(n); gShotSh.resize(n); gAntiR.resize(n);
++	gShieldRegen.resize(n); gShieldIT.resize(n); gShotSh.resize(n); gShieldDps.resize(n); gAntiR.resize(n);
+ 	gAvailable.resize(n);
+ 	gBuildsList.resize(n); gBuiltBy.resize(n);
+ 
+@@ -267,6 +268,8 @@ void Init()
+ 		gShieldRegen[i]  = cdef.GetShieldRegen();
+ 		gShieldIT[i]     = cdef.GetShieldIntercept();
+ 		gShotSh[i]       = cdef.GetShotShieldMask();
++		gShieldDps[i]    = (cdef.GetShieldDps() >= 0.f) ? cdef.GetShieldDps()
++				: ((ShieldArmor() >= 0) ? cdef.GetDpsVs(ShieldArmor()) : gDps[i]);
+ 		gAntiR[i]        = cdef.GetAntiCover();
+ 		gRezzer[i]       = cdef.IsRezAble();
+ 		gSurfT[i]        = cdef.GetSurfThreat();
+@@ -507,6 +510,31 @@ void Init()
+ // Accessors and derived helpers -- pure reads.
+ //------------------------------------------------------------------------------
+ 
++// The engine numbers armour classes in sorted order after "default" (script/common.as InitArmordef, which only the
++// init module compiles); a shield's charge takes the "shields" class's damage.
++int gShieldArmor = -2;
++int ShieldArmor()
++{
++	if (gShieldArmor != -2)
++		return gShieldArmor;
++	array<string> a = {"commanders", "scavboss", "indestructable", "crawlingbombs", "standard",
++		"mines", "nanos", "vtol", "shields", "lboats", "hvyboats", "subs", "raptor", "raptorqueen"};
++	a.sortAsc();
++	const int k = a.find("shields");
++	gShieldArmor = (k >= 0) ? (k + 1) : -1;
++	// self-test: the class exists for shield weapons only, so a unit wearing it means the numbering is off
++	int held = 0;
++	for (int d = 1; d <= gDefCount; ++d) {
++		CCircuitDef@ cd = Def(d);
++		if ((cd !is null) && (cd.GetArmorType() == gShieldArmor))
++			++held;
++	}
++	AiLog("apex: armor shields=" + gShieldArmor + " held=" + held + ((held > 0) ? " MISNUMBERED" : ""));
++	if (held > 0)
++		gShieldArmor = -1;
++	return gShieldArmor;
++}
++
+ bool ValidId(int defId)
+ {
+ 	return (defId >= 1) && (defId <= gDefCount);
+@@ -782,7 +810,7 @@ void Dump()
+ 			+ " hp=" + formatFloat(gHealth[i], "", 0, 0)
+ 			+ " role=" + gRole[i]
+ 			+ " builds=" + gBuildsList[i].length()
+-			+ " shieldIT=" + gShieldIT[i] + " shotSh=" + gShotSh[i] + " antiR=" + int(gAntiR[i])
++			+ " shieldIT=" + gShieldIT[i] + " shotSh=" + gShotSh[i] + " shDps=" + int(gShieldDps[i]) + " antiR=" + int(gAntiR[i])
+ 			+ " shieldRegen=" + formatFloat(gShieldRegen[i], "", 0, 1));
+ 	}
+ }
+diff --git a/cpp/src/circuit/script/InitScript.cpp b/cpp/src/circuit/script/InitScript.cpp
+index 8561a089..ad9b3538 100644
+--- a/cpp/src/circuit/script/InitScript.cpp
++++ b/cpp/src/circuit/script/InitScript.cpp
+@@ -1178,6 +1178,13 @@ static int CEnemyManager_GetEnemyUnitLosAt(CEnemyManager* mgr, int idx)
+ 	return (e != nullptr) ? (int)e->GetData().losStatus : -1;
+ }
+ 
++// the shield charge last seen (a player sees the dome's bar); its full charge before it was ever seen
++static float CEnemyManager_GetEnemyUnitShieldAt(CEnemyManager* mgr, int idx)
++{
++	CEnemyUnit* e = mgr->GetEnemyUnitAt(idx);
++	return (e != nullptr) ? e->GetShieldPower() : -1.f;
++}
++
+ static int CEnemyManager_GetEnemyUnitDefAt(CEnemyManager* mgr, int idx)
+ {
+ 	CEnemyUnit* e = mgr->GetEnemyUnitAt(idx);
+@@ -3537,6 +3544,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
+ 	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsDumbFireDef() const", asMETHOD(CCircuitDef, IsDumbFire), asCALL_THISCALL); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawDps() const", asMETHOD(CCircuitDef, GetRawDps), asCALL_THISCALL); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetDpsVs(int) const", asMETHOD(CCircuitDef, GetDpsVs), asCALL_THISCALL); ASSERT(r >= 0);
++	r = engine->RegisterObjectMethod("CCircuitDef", "float GetShieldDps() const", asMETHOD(CCircuitDef, GetShieldDps), asCALL_THISCALL); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitDef", "int GetArmorType() const", asMETHOD(CCircuitDef, GetArmorType), asCALL_THISCALL); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawDmg() const", asMETHOD(CCircuitDef, GetRawDmg), asCALL_THISCALL); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetRawSurfDps() const", asMETHOD(CCircuitDef, GetRawSurfDps), asCALL_THISCALL); ASSERT(r >= 0);
+@@ -3854,6 +3862,7 @@ void CInitScript::RegisterMgr()
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitTotal() const", asFUNCTION(CEnemyManager_GetEnemyUnitTotal), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitIdAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitIdAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitLosAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitLosAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
++	r = engine->RegisterObjectMethod("CEnemyManager", "float GetEnemyUnitShieldAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitShieldAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitDefAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitDefAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "AIFloat3 GetEnemyUnitPosAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitPosAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "AIFloat3 GetEnemyUnitVelAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitVelAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+diff --git a/cpp/src/circuit/task/fighter/AttackTask.cpp b/cpp/src/circuit/task/fighter/AttackTask.cpp
+index 317074f8..b125263f 100644
+--- a/cpp/src/circuit/task/fighter/AttackTask.cpp
++++ b/cpp/src/circuit/task/fighter/AttackTask.cpp
+@@ -808,6 +808,49 @@ bool CAttackTask::FlankStep(const AIFloat3& tgtPos, int key, int frame, AIFloat3
+ 	return false;
+ }
+ 
++// A COUNTER OF THEIRS IS WORTH A LOSING FIGHT (his 12-10: what does killing it unlock?). A group carrying an offered
++// counter is fought when what dies plus the unlock beats the metal we lose, in a square-law fight read from the
++// strengths the refusal compares: at ours/theirs = r < 1 we lose all, they lose 1 - sqrt(1 - r^2) of theirs, and the
++// counter falls when that much of the group reaches its cost.
++float CAttackTask::UnlockAt(const AIFloat3& p) const
++{
++	float w = 0.f;
++	for (const auto& u : manager->GetCircuit()->GetMilitaryManager()->GetUnlockSpots()) {
++		if (p.SqDistance2D(u.first) < SQUARE(64.f)) {
++			w += u.second;
++		}
++	}
++	return w;
++}
++
++bool CAttackTask::UnlockPays(const std::vector<int>& gUnits, float gCost, float ours, float theirs)
++{
++	CCircuitAI* circuit = manager->GetCircuit();
++	if (circuit->GetMilitaryManager()->GetUnlockSpots().empty() || (theirs <= 0.f)) {
++		return false;
++	}
++	float ourM = 0.f;
++	for (CCircuitUnit* u : units) {
++		ourM += u->GetCircuitDef()->GetCostM();
++	}
++	const float r = std::min(ours / theirs, 1.f);
++	const float killed = gCost * (1.f - std::sqrt(std::max(1.f - r * r, 0.f)));
++	float gain = killed;
++	for (const ICoreUnit::Id eId : gUnits) {
++		CEnemyInfo* e = circuit->GetEnemyInfo(eId);
++		if (e != nullptr) {
++			gain += UnlockAt(e->GetPos()) * std::min(killed / std::max(e->GetCost(), 1.f), 1.f);
++		}
++	}
++	const bool pays = gain > ourM;
++	if ((gain > killed) && (circuit->GetLastFrame() >= unlockLogAt)) {
++		unlockLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 10;
++		circuit->LOG("apex: atk-unlock t=%i lead=%s ourM=%.0f r=%.2f killed=%.0f gain=%.0f pays=%i",
++			circuit->GetTeamId(), leader->GetCircuitDef()->GetDef()->GetName(), ourM, r, killed, gain, pays ? 1 : 0);
++	}
++	return pays;
++}
++
+ void CAttackTask::FindTarget()
+ {
+ 	joinHeld = false;
+@@ -1056,39 +1099,6 @@ void CAttackTask::FindTarget()
+ 			}
+ 		}
+ 	}
+-	// A COUNTER OF THEIRS IS WORTH A LOSING FIGHT (his 12-10: what does killing it unlock?). A group carrying an offered
+-	// counter (unlock.as) is fought when what dies plus the unlock beats the metal we lose, in a square-law fight read
+-	// from the same strengths the refusal uses: at ours/theirs = r < 1 we lose all, they lose 1 - sqrt(1 - r^2) of theirs,
+-	// and the counter falls when that much of the group reaches its cost.
+-	float ourM = 0.f;
+-	for (CCircuitUnit* u : units) {
+-		ourM += u->GetCircuitDef()->GetCostM();
+-	}
+-	auto unlockPays = [&](const CEnemyManager::SEnemyGroup& g, float ours, float theirs) -> bool {
+-		if (unlockSpots.empty() || (theirs <= 0.f)) {
+-			return false;
+-		}
+-		const float r = std::min(ours / theirs, 1.f);
+-		const float killed = g.cost * (1.f - std::sqrt(std::max(1.f - r * r, 0.f)));
+-		float gain = killed;
+-		for (const ICoreUnit::Id eId : g.units) {
+-			CEnemyInfo* e = circuit->GetEnemyInfo(eId);
+-			if (e == nullptr) {
+-				continue;
+-			}
+-			for (const auto& u : unlockSpots) {
+-				if (e->GetPos().SqDistance2D(u.first) < SQUARE(64.f)) {
+-					gain += u.second * std::min(killed / std::max(e->GetCost(), 1.f), 1.f);
+-				}
+-			}
+-		}
+-		const bool pays = gain > ourM;
+-		if (gain > killed) {
+-			circuit->LOG("apex: atk-unlock t=%i lead=%s ourM=%.0f r=%.2f killed=%.0f gain=%.0f pays=%i",
+-				circuit->GetTeamId(), cdef->GetDef()->GetName(), ourM, r, killed, gain, pays ? 1 : 0);
+-		}
+-		return pays;
+-	};
+ 	std::vector<float> nearInfl(groups.size(), 0.f);
+ 	int pooledN = 0;
+ 	for (size_t i = 0; i < groups.size(); ++i) {
+@@ -1156,7 +1166,7 @@ void CAttackTask::FindTarget()
+ 			effPower = std::max(effPower, std::max(sideAt(i), withUsPow()));
+ 		}
+ 		if ((effPower <= groupInfl * scale * odds) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE)
+-			&& !unlockPays(group, effPower, groupInfl * scale * odds))
++			&& !UnlockPays(group.units, group.cost, effPower, groupInfl * scale * odds))
+ 		{
+ 			++refusedStrong;
+ 			const float bd = std::sqrt(sqBEDist);
+diff --git a/cpp/src/circuit/task/fighter/AttackTask.h b/cpp/src/circuit/task/fighter/AttackTask.h
+index 47c33ab1..22b559b4 100644
+--- a/cpp/src/circuit/task/fighter/AttackTask.h
++++ b/cpp/src/circuit/task/fighter/AttackTask.h
+@@ -41,6 +41,10 @@ private:
+ 	bool FlankStep(const springai::AIFloat3& tgtPos, int key, int frame, springai::AIFloat3& via);
+ 	springai::AIFloat3 SideArrivals(const springai::AIFloat3& at, int key, float nearR) const;
+ 	void FindTarget();
++	// a counter of theirs offered on the team board (unlock.as): its worth at p, and whether a fight we would lose pays
++	float UnlockAt(const springai::AIFloat3& p) const;
++	bool UnlockPays(const std::vector<int>& gUnits, float gCost, float ours, float theirs);  // ICoreUnit::Id is int
++	int unlockLogAt = 0;
+ 	void ApplyTargetPath(const CQueryPathSingle* query, bool viaPath = false);
+ 	bool MarchEnemyBox();
+ 	springai::AIFloat3 EnemyBoxPos() const;
+diff --git a/cpp/src/circuit/task/fighter/StockFight.inl b/cpp/src/circuit/task/fighter/StockFight.inl
+index 90324a9b..33370908 100644
+--- a/cpp/src/circuit/task/fighter/StockFight.inl
++++ b/cpp/src/circuit/task/fighter/StockFight.inl
+@@ -279,8 +279,10 @@ void CAttackTask::StockFindTarget()
+ 		}
+ 		const float distBE = group.pos.distance2D(basePos);  // Base to Enemy distance
+ 		const float scale = std::min(distBE / sqOBDist, 1.f);
+-		// seat-local: stock BARb verbatim, the switch's whole point
+-		if (((maxPower <= group.influence * scale) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE))
++		// seat-local: stock BARb verbatim, the switch's whole point -- except a counter of theirs offered on the team
++		// board (his 12-10), which is fought when the fight pays (UnlockPays) and ranks nearer by what it unlocks
++		if (((maxPower <= group.influence * scale) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE)
++				&& !UnlockPays(group.units, group.cost, maxPower, group.influence * scale))
+ 			|| !terrainMgr->CanMobileReachAt(area, group.pos, highestRange))
+ 		{
+ 			continue;
+@@ -329,7 +331,11 @@ void CAttackTask::StockFindTarget()
+ 				}
+ 			}
+ 
+-			const float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale;  // Own to Enemy distance
++			float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale;  // Own to Enemy distance
++			const float unlock = UnlockAt(ePos);
++			if (unlock > 0.f) {
++				sqOEDist /= SQUARE(1.f + unlock / std::max(enemy->GetCost(), 1.f));
++			}
+ 			if (minSqDist > sqOEDist) {
+ 				minSqDist = sqOEDist;
+ 				bestTarget = enemy;
+diff --git a/cpp/src/circuit/unit/CircuitDef.cpp b/cpp/src/circuit/unit/CircuitDef.cpp
+index 56e5502f..ad8ff861 100644
+--- a/cpp/src/circuit/unit/CircuitDef.cpp
++++ b/cpp/src/circuit/unit/CircuitDef.cpp
+@@ -778,6 +778,15 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
+ 		// so its range is not reach. @see GetAutoRange.
+ 		intercept |= wd->GetInterceptor();
+ 		shotShieldMask |= wd->GetInterceptedByShieldType();
++		// BAR zeroes the engine's damage to shields so every shot meets the dome and applies its own, customparam
++		// shield_damage (gamedata/alldefs_post.lua, unit_shield_behaviour.lua)
++		if (wd->GetInterceptedByShieldType() != 0) {
++			auto sit = customParams.find("shield_damage");
++			if (sit != customParams.end()) {
++				shieldDps = std::max(shieldDps, 0.f) + utils::string_to_float(sit->second) * wd->GetSalvoSize()
++						* std::max(1, wd->GetProjectilesPerShot()) / std::max(reloadTime, 1.f / FRAMES_PER_SEC);
++			}
++		}
+ 		const bool isAutoFire = !wd->IsManualFire() && (wd->GetInterceptor() == 0);
+ 		const bool wInstant = (wt == "BeamLaser") || (wt == "LightningCannon") || (wt == "Rifle")
+ 				|| (((wt == "MissileLauncher") || (wt == "StarburstLauncher") || (wt == "TorpedoLauncher")) && wd->IsTracks());
+diff --git a/cpp/src/circuit/unit/CircuitDef.h b/cpp/src/circuit/unit/CircuitDef.h
+index 4021db1a..6740c97d 100644
+--- a/cpp/src/circuit/unit/CircuitDef.h
++++ b/cpp/src/circuit/unit/CircuitDef.h
+@@ -331,7 +331,8 @@ public:
+ 	float GetMaxShield() const { return maxShield; }
+ 	float GetShieldRegen() const { return shieldRegen; }
+ 	int GetShieldIntercept() const { return shieldIntercept; }
+-	int GetShotShieldMask() const { return shotShieldMask; }  // OR of every weapon's interceptedByShieldType
++	int GetShotShieldMask() const { return shotShieldMask; }
++	float GetShieldDps() const { return shieldDps; }  // a second off a shield's charge; -1 when no weapon names it  // OR of every weapon's interceptedByShieldType
+ 	float GetAntiCover() const { return antiCover; }
+ 	FireT GetFireState() const { return fireState; }
+ 	MoveT GetMoveState() const { return moveState; }
+@@ -701,6 +702,7 @@ private:
+ 	float shieldRegen = 0.f;
+ 	int shieldIntercept = 0;
+ 	int shotShieldMask = 0;
++	float shieldDps = -1.f;
+ 	bool isStockSpawner = false;
+ 	int stockLimit = 0;
+ 	float stockTime = 0.f;
+diff --git a/tools/scenarios/shield_unlock.json b/tools/scenarios/shield_unlock.json
+index 782ece43..93c932a6 100644
+--- a/tools/scenarios/shield_unlock.json
++++ b/tools/scenarios/shield_unlock.json
+@@ -1,15 +1,17 @@
+ {
+-  "about": "Counters phase 2 (todo/counters-and-unlocks.md): 3 Big Berthas at our start against 3 fusions at theirs under two plasma shields (each 6175 charge, 130 a second back, 550 radius), and 8 bare mexes near the centre. Three Berthas send about 370 a second, the two domes take back 260 of it while they stand, so shells at the fusions mostly feed the shields. Read through the shields, the generators are worth the fusions they cover and the battery breaks them first",
+-  "passes": "a shield generator dies, and at least two fusions after it",
++  "about": "Counters phase 2 (todo/counters-and-unlocks.md): 3 Big Berthas at our start against 3 fusions at theirs under two plasma shields (each 6175 charge, 130 a second back, 550 radius), and 8 bare mexes near the centre. A Bertha shell does half its damage to a shield (812), so three drain 185 a second against the domes' 260 of recharge: nothing under them can be broken, and every shell sent there is wasted. Both builds fed the domes and killed nothing (12-10)",
++  "passes": "the battery does not feed domes it cannot break (3 Berthas drain 185 a second of shield, the domes recharge 260): it kills the bare mexes instead",
+   "map": "Geyser Plains",
+   "seconds": 300,
+   "units": [
+     {"side": 0, "def": "armbrtha", "n": 3, "at": ["s0", 0, 0], "spacing": 120, "order": "ai"},
++    {"side": 0, "def": "armafus", "n": 2, "at": ["s0", -400, 0], "spacing": 200, "order": "ai"},
++    {"side": 0, "def": "armestor", "n": 2, "at": ["s0", -400, 300], "spacing": 120, "order": "ai"},
+     {"side": 1, "def": "corfus", "n": 3, "at": ["s1", -250, 0], "spacing": 250, "order": "ai"},
+     {"side": 1, "def": "corgate", "n": 2, "at": ["s1", -125, 220], "spacing": 250, "order": "ai"},
+     {"side": 1, "def": "cormex", "n": 8, "at": ["c", -300, 0], "spacing": 260, "order": "ai"}
+   ],
+   "expect": [
+-    {"killed:corgate": [">=", 1], "killed:corfus": [">=", 2]}
++    {"killed:cormex": [">=", 6]}
+   ]
+ }
+diff --git a/tools/scenarios/shield_break.json b/tools/scenarios/shield_break.json
+new file mode 100644
+index 00000000..08ae3b24
+--- /dev/null
++++ b/tools/scenarios/shield_break.json
+@@ -0,0 +1,17 @@
++{
++  "about": "Counters phase 2: shield_unlock with 5 Berthas, enough to break the domes. Read through the shields at their damage to shields, the generators are worth the fusions they cover and the battery breaks them first",
++  "passes": "5 Berthas drain 308 a second of shield against 260 of recharge: a shield generator dies first, then the fusions",
++  "map": "Geyser Plains",
++  "seconds": 300,
++  "units": [
++    {"side": 0, "def": "armbrtha", "n": 5, "at": ["s0", 0, 0], "spacing": 120, "order": "ai"},
++    {"side": 0, "def": "armafus", "n": 2, "at": ["s0", -400, 0], "spacing": 200, "order": "ai"},
++    {"side": 0, "def": "armestor", "n": 2, "at": ["s0", -400, 300], "spacing": 120, "order": "ai"},
++    {"side": 1, "def": "corfus", "n": 3, "at": ["s1", -250, 0], "spacing": 250, "order": "ai"},
++    {"side": 1, "def": "corgate", "n": 2, "at": ["s1", -125, 220], "spacing": 250, "order": "ai"},
++    {"side": 1, "def": "cormex", "n": 8, "at": ["c", -300, 0], "spacing": 260, "order": "ai"}
++  ],
++  "expect": [
++    {"killed:corgate": [">=", 1], "killed:corfus": [">=", 2]}
++  ]
++}

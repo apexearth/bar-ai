@@ -1,0 +1,27 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_nn.as b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_nn.as
+index ba6ade22..f8e93d5e 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_nn.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_nn.as
+@@ -394,8 +394,7 @@ float SmValueAt(Want@ w, CCircuitUnit@ unit, const AIFloat3& in at)
+ 	float gain = w.gain + (rk ? 0.f : ExposeCharge(w, w.pos, air, Catalog::gCostM[ud], lossH, frameK));
+ 	if (rk && (w.rkScale > 0.f))
+ 		gain /= w.rkScale;
+-	ValueOf(int(w.def.id), gain, WalkSecTo(unit, at), Catalog::gBuildPower[ud], c, w.spotId != PROT_DEF, 0.f,
+-			(w.spotId != PROT_DEF) && (EcoHorizonOn() || EcoReturnOn()));
++	ValueOf(int(w.def.id), gain, WalkSecTo(unit, at), Catalog::gBuildPower[ud], c, w.spotId != PROT_DEF);
+ 	if (!(rk && ApplyLearnedRisk(c, unit))) {
+ 		c.gain -= ExposeCharge(c, at, air, Catalog::gCostM[ud], lossH, frameK);
+ 		c.value = (c.gain > 0.f) ? (c.gain / (c.mCost + c.tCost)) : 0.f;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_want.as b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_want.as
+index 550403df..096a5696 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_want.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_want.as
+@@ -944,7 +944,7 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
+ 				? (hUPos.distance2D(at) / hUSpeed) : 60.f;
+ 		const double _tPv = Perf::T0();
+ 		ValueOf(d, gain, walkSec, Catalog::gBuildPower[uid], c,
+-				cls != PROT_DEF, 0.f, (cls != PROT_DEF) && (EcoHorizonOn() || EcoReturnOn()));   // a stream: the horizon share, as the economy
++				cls != PROT_DEF);
+ 		Perf::Add("pw.value", _tPv);
+ 		if (cls == PROT_AA)
+ 			AansNoteAA(d, gain, c.value, c.mCost + c.tCost);

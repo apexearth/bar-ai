@@ -1,0 +1,228 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+index 7cf2fd0b..2b3965fd 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+@@ -11,7 +11,8 @@ namespace Brain {
+ const float LR_CELL = 256.f;
+ AIFloat3 gLrFocus;
+ bool gLrHave = false;
+-float gLrFocusV0 = 0.f;    // the cell's metal when chosen
++float gLrFocusV0 = 0.f;    // the cell's worth when chosen
++float gLrFocusM0 = 0.f;    // its own metal then: spent is judged on this, an unlock comes and goes with the dome's charge
+ int gLrSerial = 0;         // bumped on every switch
+ array<int> gLrOrdered;     // gun ids ordered onto the current focus
+ array<int> gLrTarget;      // ...and the enemy id each was given (parallel)
+@@ -59,11 +60,106 @@ void LrLetGo(array<CCircuitUnit@>@ guns, bool stop)
+ 	}
+ 	gLrOrdered.resize(0);
+ 	gLrTarget.resize(0);
++	LrVolleyEnd(guns);
++}
++
++// VOLLEY THROUGH A DOME. BAR's shield gadget keeps a dome drained to nothing down until the killing shot's overkill
++// regenerates, at least a second: shells fired one by one each meet the dome back up and none reach what it covers.
++// The guns in reach hold fire until every one is loaded, then fire together on one target; the first shells drop
++// the dome and the rest land while it is down (LrLand prices exactly that).
++array<int> gLrHoldFire;
++int gLrVolleyAt = -1, gLrVolleyN = 0, gLrVolleyLogAt = 0, gLrVolleyT = -1;
++void LrVolleyEnd(array<CCircuitUnit@>@ guns)
++{
++	for (uint g = 0; (g < guns.length()) && (gLrHoldFire.length() > 0); ++g)
++		if (gLrHoldFire.find(int(guns[g].id)) >= 0)
++			guns[g].SetFireState(2);
++	gLrHoldFire.resize(0);
++	gLrVolleyAt = -1;
++	gLrVolleyT = -1;
++}
++
++void LrVolley(array<CCircuitUnit@>@ guns, const array<float>& in reach, int t)
++{
++	gLrVolleyT = t;
++	array<uint> inR;
++	int loaded = 0;
++	for (uint g = 0; g < guns.length(); ++g) {
++		const int id = int(guns[g].id);
++		const int have = gLrOrdered.find(id);
++		if (guns[g].GetPos(ai.frame).distance2D(gLrFocus) > reach[g]) {
++			if (have >= 0) {
++				guns[g].CmdStop();
++				guns[g].SetScriptFree(false);
++				gLrOrdered.removeAt(uint(have));
++				gLrTarget.removeAt(uint(have));
++			}
++			continue;
++		}
++		inR.insertLast(g);
++		if (guns[g].GetWeaponReloadFrame() <= ai.frame)
++			++loaded;
++		if (gLrHoldFire.find(id) < 0) {
++			guns[g].SetFireState(0);
++			gLrHoldFire.insertLast(id);
++		}
++		if (have < 0) {
++			guns[g].SetScriptFree(true);
++			guns[g].CmdStop();
++			gLrOrdered.insertLast(id);
++			gLrTarget.insertLast(-1);
++		}
++	}
++	if (inR.length() == 0)
++		return;
++	if (loaded == int(inR.length())) {
++		for (uint i = 0; i < inR.length(); ++i) {
++			CCircuitUnit@ u = guns[inR[i]];
++			const int have = gLrOrdered.find(int(u.id));
++			if (gLrTarget[uint(have)] == t)
++				continue;
++			if (u.CmdAttackEnemy(t))
++				gLrTarget[uint(have)] = t;
++		}
++		if ((gLrVolleyAt < 0) || (ai.frame - gLrVolleyAt > 4 * SECOND)) {
++			gLrVolleyAt = ai.frame;
++			++gLrVolleyN;
++			if (ai.frame >= gLrVolleyLogAt) {
++				gLrVolleyLogAt = ai.frame + 30 * SECOND;
++				AiLog(Factory::T() + "apex: lrpc-volley t=" + ai.teamId + " guns=" + inR.length() + " at=" + int(gLrFocus.x)
++					+ "," + int(gLrFocus.z) + " n=" + gLrVolleyN);
++			}
++		}
++		return;
++	}
++	// a gun that fired stops until the rest are loaded; one still turning to fire the volley keeps its order
++	const bool aiming = (gLrVolleyAt >= 0) && (ai.frame - gLrVolleyAt < 4 * SECOND);
++	for (uint i = 0; i < inR.length(); ++i) {
++		CCircuitUnit@ u = guns[inR[i]];
++		const int have = gLrOrdered.find(int(u.id));
++		if ((gLrTarget[uint(have)] < 0) || (aiming && (u.GetWeaponReloadFrame() <= ai.frame)))
++			continue;
++		u.CmdStop();
++		gLrTarget[uint(have)] = -1;
++	}
++}
++
++// A seen dome over p still holding charge against these shells: what they hit there is the charge, not hp.
++bool LrDomeUp(const AIFloat3 &in p, int shotMask)
++{
++	for (uint i = 0; (i < gCmK.length()) && (shotMask != 0); ++i) {
++		const int d = gCmD[i];
++		if ((gCmK[i] == CK_SHIELD) && (gCmQ[i] > 0.f) && ((Catalog::gShieldIT[d] & shotMask) != 0)
++				&& (gCmP[i].SqDistance2D(p) < Catalog::gShieldR[d] * Catalog::gShieldR[d]))
++			return true;
++	}
++	return false;
+ }
+ 
+ // The share of a cell's hit points our shells land per second fired, through domes of charge q recharging r per
+-// second: the domes drain at our damage to shields ds (a Bertha shell does half to a shield), then the cell takes d,
+-// so h / d bare becomes q / (ds - r) + h / d; nothing while the domes recharge as fast as we drain them.
++// second: the domes drain at our damage to shields ds (a Bertha shell does half to a shield), then each volley
++// (LrVolley) gives r / ds of itself to the charge regained since the last and lands the rest, so h / d bare becomes
++// q / (ds - r) + h ds / (d (ds - r)); nothing while the domes recharge as fast as we drain them.
+ float LrLand(float h, float d, float ds, float q, float r)
+ {
+ 	if ((q <= 0.f) && (r <= 0.f))
+@@ -72,7 +168,7 @@ float LrLand(float h, float d, float ds, float q, float r)
+ 		return 0.f;
+ 	if (h < 1.f)
+ 		h = 1.f;
+-	return (h / d) / (q / (ds - r) + h / d);
++	return (h / d) / (q / (ds - r) + h * ds / (d * (ds - r)));
+ }
+ 
+ bool LrpcFocusOn()
+@@ -82,9 +178,11 @@ bool LrpcFocusOn()
+ 
+ void UpdateLrpc()
+ {
+-	if (!LrpcFocusOn() || (ai.frame < gLrNextAt))
++	if (!LrpcFocusOn())
++		return;
++	const bool look = ai.frame >= gLrNextAt;
++	if (!look && (gLrVolleyT < 0))
+ 		return;
+-	gLrNextAt = ai.frame + 10 * SECOND;
+ 	// our guns
+ 	array<CCircuitUnit@> guns;
+ 	array<float> reach, gdps, gsdps;
+@@ -110,14 +208,22 @@ void UpdateLrpc()
+ 	}
+ 	if (guns.length() == 0)
+ 		return;
++	if (!look) {   // between looks a volley is timed every second
++		LrVolley(guns, reach, gLrVolleyT);
++		return;
++	}
++	gLrNextAt = ai.frame + 10 * SECOND;
+ 	// the damage the held guns sent since the last look, at their targets
+ 	const float dt = (gLrShotAt < 0) ? 0.f : float(ai.frame - gLrShotAt) / float(SECOND);
+ 	gLrShotAt = ai.frame;
+-	for (uint g = 0; (g < guns.length()) && (dt > 0.f); ++g) {
++	const bool domeUp = gLrHave && LrDomeUp(gLrFocus, shotMask);
++	for (uint g = 0; (g < guns.length()) && (dt > 0.f) && !domeUp; ++g) {
+ 		const int have = gLrOrdered.find(int(guns[g].id));
+ 		if (have < 0)
+ 			continue;
+ 		const int t = gLrTarget[uint(have)];
++		if (t < 0)
++			continue;
+ 		const int k = gLrDmgId.find(t);
+ 		if (k < 0) {
+ 			gLrDmgId.insertLast(t);
+@@ -258,7 +364,7 @@ void UpdateLrpc()
+ 		uU[uint(u)] += gUn[uint(g)] / float(gCgN[uint(g)]);
+ 	}
+ 	// the best cell, and the current focus's standing
+-	float bestS = 0.f, bestV = 0.f, bestA = 0.f, curS = 0.f, curV = 0.f, bestF = 1.f, bestU = 0.f;
++	float bestS = 0.f, bestV = 0.f, bestA = 0.f, curS = 0.f, curV = 0.f, curM = 0.f, bestF = 1.f, bestU = 0.f;
+ 	int bestN = 0, curN = 0;
+ 	AIFloat3 bestAt;
+ 	const int curC = gLrHave ? (int(gLrFocus.x / LR_CELL) + cols * int(gLrFocus.z / LR_CELL)) : -1;
+@@ -271,6 +377,7 @@ void UpdateLrpc()
+ 		if (c == curC) {
+ 			curS = s;
+ 			curV = v;
++			curM = uV[u];
+ 			curN = n;
+ 		}
+ 		if (s > bestS) {
+@@ -286,7 +393,7 @@ void UpdateLrpc()
+ 	string why = "";
+ 	if (!gLrHave && (bestS > 0.f))
+ 		why = "first";
+-	else if (gLrHave && ((curN == 0) || (curV < 0.5f * gLrFocusV0)) && (bestS > 0.f))
++	else if (gLrHave && ((curN == 0) || (curM < 0.5f * gLrFocusM0)) && (bestS > 0.f))
+ 		why = (curV <= 0.f) ? "spent" : ((curN == 0) ? "out-of-reach" : "spent");
+ 	else if (gLrHave && (bestS >= 1.5f * curS) && (bestS > 0.f))
+ 		why = "better";
+@@ -296,6 +403,7 @@ void UpdateLrpc()
+ 		gLrFocus.y = ai.GetElevationAt(gLrFocus);
+ 		gLrHave = true;
+ 		gLrFocusV0 = bestV;
++		gLrFocusM0 = bestV - bestU;
+ 		++gLrSerial;
+ 		AiLog(Factory::T() + "apex: lrpc-focus t=" + ai.teamId + " guns=" + bestN + "/" + guns.length()
+ 			+ " at=" + int(bestAt.x) + "," + int(bestAt.z) + " value=" + int(bestV) + " army=" + int(bestA) + " why=" + why
+@@ -349,6 +457,11 @@ void UpdateLrpc()
+ 		LrLetGo(guns, true);   // nothing safe to shoot there: the guns aim themselves until the next look
+ 		return;
+ 	}
++	if (LrDomeUp(gLrFocus, shotMask)) {
++		LrVolley(guns, reach, tid[0]);
++		return;
++	}
++	LrVolleyEnd(guns);
+ 	uint next = 0;
+ 	for (uint g = 0; g < guns.length(); ++g) {
+ 		const int id = int(guns[g].id);
+diff --git a/cpp/src/circuit/script/InitScript.cpp b/cpp/src/circuit/script/InitScript.cpp
+index ad9b3538..d72f29a9 100644
+--- a/cpp/src/circuit/script/InitScript.cpp
++++ b/cpp/src/circuit/script/InitScript.cpp
+@@ -3639,6 +3639,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
+ 	r = engine->RegisterObjectMethod("CCircuitUnit", "void TglAttribute(Type)", asMETHOD(CCircuitUnit, TglAttribute), asCALL_THISCALL); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitUnit", "bool IsAttrAny(Mask) const", asMETHOD(CCircuitUnit, IsAttrAny), asCALL_THISCALL); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitUnit", "void SetFireState(int)", asFUNCTION(CCircuitUnit_SetFireState), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
++	r = engine->RegisterObjectMethod("CCircuitUnit", "int GetWeaponReloadFrame() const", asMETHOD(CCircuitUnit, GetWeaponReloadFrame), asCALL_THISCALL); ASSERT(r >= 0);
+ 	// Issue a move order DIRECTLY, bypassing the task system. Expressing commander
+ 	// retreat as a task returned from AiMakeTask lost 0-20 with metal at 6,631:
+ 	// AiMakeTask is the only place the commander gets work, so substituting a

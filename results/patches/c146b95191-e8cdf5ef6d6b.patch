@@ -1,0 +1,77 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+index 7cf2fd0b..35fa11c4 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+@@ -11,7 +11,8 @@ namespace Brain {
+ const float LR_CELL = 256.f;
+ AIFloat3 gLrFocus;
+ bool gLrHave = false;
+-float gLrFocusV0 = 0.f;    // the cell's metal when chosen
++float gLrFocusV0 = 0.f;    // the cell's worth when chosen
++float gLrFocusM0 = 0.f;    // its own metal then: spent is judged on this, an unlock comes and goes with the dome's charge
+ int gLrSerial = 0;         // bumped on every switch
+ array<int> gLrOrdered;     // gun ids ordered onto the current focus
+ array<int> gLrTarget;      // ...and the enemy id each was given (parallel)
+@@ -61,6 +62,18 @@ void LrLetGo(array<CCircuitUnit@>@ guns, bool stop)
+ 	gLrTarget.resize(0);
+ }
+ 
++// A seen dome over p still holding charge against these shells: what they hit there is the charge, not hp.
++bool LrDomeUp(const AIFloat3 &in p, int shotMask)
++{
++	for (uint i = 0; (i < gCmK.length()) && (shotMask != 0); ++i) {
++		const int d = gCmD[i];
++		if ((gCmK[i] == CK_SHIELD) && (gCmQ[i] > 0.f) && ((Catalog::gShieldIT[d] & shotMask) != 0)
++				&& (gCmP[i].SqDistance2D(p) < Catalog::gShieldR[d] * Catalog::gShieldR[d]))
++			return true;
++	}
++	return false;
++}
++
+ // The share of a cell's hit points our shells land per second fired, through domes of charge q recharging r per
+ // second: the domes drain at our damage to shields ds (a Bertha shell does half to a shield), then the cell takes d,
+ // so h / d bare becomes q / (ds - r) + h / d; nothing while the domes recharge as fast as we drain them.
+@@ -113,7 +126,8 @@ void UpdateLrpc()
+ 	// the damage the held guns sent since the last look, at their targets
+ 	const float dt = (gLrShotAt < 0) ? 0.f : float(ai.frame - gLrShotAt) / float(SECOND);
+ 	gLrShotAt = ai.frame;
+-	for (uint g = 0; (g < guns.length()) && (dt > 0.f); ++g) {
++	const bool domeUp = gLrHave && LrDomeUp(gLrFocus, shotMask);
++	for (uint g = 0; (g < guns.length()) && (dt > 0.f) && !domeUp; ++g) {
+ 		const int have = gLrOrdered.find(int(guns[g].id));
+ 		if (have < 0)
+ 			continue;
+@@ -258,7 +272,7 @@ void UpdateLrpc()
+ 		uU[uint(u)] += gUn[uint(g)] / float(gCgN[uint(g)]);
+ 	}
+ 	// the best cell, and the current focus's standing
+-	float bestS = 0.f, bestV = 0.f, bestA = 0.f, curS = 0.f, curV = 0.f, bestF = 1.f, bestU = 0.f;
++	float bestS = 0.f, bestV = 0.f, bestA = 0.f, curS = 0.f, curV = 0.f, curM = 0.f, bestF = 1.f, bestU = 0.f;
+ 	int bestN = 0, curN = 0;
+ 	AIFloat3 bestAt;
+ 	const int curC = gLrHave ? (int(gLrFocus.x / LR_CELL) + cols * int(gLrFocus.z / LR_CELL)) : -1;
+@@ -271,6 +285,7 @@ void UpdateLrpc()
+ 		if (c == curC) {
+ 			curS = s;
+ 			curV = v;
++			curM = uV[u];
+ 			curN = n;
+ 		}
+ 		if (s > bestS) {
+@@ -286,7 +301,7 @@ void UpdateLrpc()
+ 	string why = "";
+ 	if (!gLrHave && (bestS > 0.f))
+ 		why = "first";
+-	else if (gLrHave && ((curN == 0) || (curV < 0.5f * gLrFocusV0)) && (bestS > 0.f))
++	else if (gLrHave && ((curN == 0) || (curM < 0.5f * gLrFocusM0)) && (bestS > 0.f))
+ 		why = (curV <= 0.f) ? "spent" : ((curN == 0) ? "out-of-reach" : "spent");
+ 	else if (gLrHave && (bestS >= 1.5f * curS) && (bestS > 0.f))
+ 		why = "better";
+@@ -296,6 +311,7 @@ void UpdateLrpc()
+ 		gLrFocus.y = ai.GetElevationAt(gLrFocus);
+ 		gLrHave = true;
+ 		gLrFocusV0 = bestV;
++		gLrFocusM0 = bestV - bestU;
+ 		++gLrSerial;
+ 		AiLog(Factory::T() + "apex: lrpc-focus t=" + ai.teamId + " guns=" + bestN + "/" + guns.length()
+ 			+ " at=" + int(bestAt.x) + "," + int(bestAt.z) + " value=" + int(bestV) + " army=" + int(bestA) + " why=" + why

@@ -1,0 +1,41 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/countermix.as b/ai/Unstable/game-side/script/standard/manager/brain/market/countermix.as
+index fe69c02f..b8ac0dce 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/countermix.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/countermix.as
+@@ -391,8 +391,36 @@ void CounterMixNoteOrder(const CCircuitDef@ o)
+ 	}
+ }
+ 
++bool gCmProbed = false;
++void CmProbe()
++{
++	if (gCmProbed)
++		return;
++	gCmProbed = true;
++	array<string> a = {"armbanth", "armbanth", "corjugg", "corjugg", "corkorg", "armbanth", "corjugg", "corkorg", "armmar", "corcan"};
++	array<string> b = {"corcan", "corgol", "armfboy", "armmar", "armmar", "corkorg", "armbanth", "armbanth", "corgol", "armmar"};
++	for (uint i = 0; i < a.length(); ++i) {
++		CCircuitDef@ da = ai.GetCircuitDef(a[i]);
++		CCircuitDef@ db = ai.GetCircuitDef(b[i]);
++		if ((da is null) || (db is null))
++			continue;
++		const int x = int(da.id), y = int(db.id);
++		AiLog("apex: cmprobe " + a[i] + " vs " + b[i] + " V=" + formatFloat(CmPairCalc(x, y), "", 0, 3)
++			+ " Vrev=" + formatFloat(CmPairCalc(y, x), "", 0, 3)
++			+ " eab=" + formatFloat(CmEff(x, y), "", 0, 1) + " eba=" + formatFloat(CmEff(y, x), "", 0, 1)
++			+ " dpsA=" + formatFloat(Catalog::gSurfDps[x], "", 0, 1) + " dpsB=" + formatFloat(Catalog::gSurfDps[y], "", 0, 1)
++			+ " alA=" + formatFloat(Catalog::gSurfAlpha[x], "", 0, 0) + " alB=" + formatFloat(Catalog::gSurfAlpha[y], "", 0, 0)
++			+ " aoeA=" + formatFloat(Catalog::gAoe[x], "", 0, 0) + " aoeB=" + formatFloat(Catalog::gAoe[y], "", 0, 0)
++			+ " hA=" + formatFloat(Catalog::gHealth[x], "", 0, 0) + " hB=" + formatFloat(Catalog::gHealth[y], "", 0, 0)
++			+ " cA=" + formatFloat(Catalog::gCostM[x], "", 0, 0) + " cB=" + formatFloat(Catalog::gCostM[y], "", 0, 0)
++			+ " rA=" + formatFloat(Catalog::gLandRange[x], "", 0, 0) + " rB=" + formatFloat(Catalog::gLandRange[y], "", 0, 0)
++			+ " vA=" + formatFloat(Catalog::gSpeed[x], "", 0, 1) + " vB=" + formatFloat(Catalog::gSpeed[y], "", 0, 1));
++	}
++}
++
+ void CounterMixUpdate()
+ {
++	CmProbe();
+ 	if (!CounterMixOn())
+ 		return;
+ 	CmEcoStep();

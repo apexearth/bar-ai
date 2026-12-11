@@ -1,0 +1,872 @@
+diff --git a/ai/Unstable/game-side/config/standard/behaviour.json b/ai/Unstable/game-side/config/standard/behaviour.json
+index 3784e8ba..2d551fbd 100644
+--- a/ai/Unstable/game-side/config/standard/behaviour.json
++++ b/ai/Unstable/game-side/config/standard/behaviour.json
+@@ -17,8 +17,8 @@
+ 		"attack": 60.0,
+ 		"thr_mod": {
+ 			"attack": [
+-				0.25,
+-				0.3
++				1.0,
++				1.0
+ 			],
+ 			"defence": [
+ 				1.0,
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/cpp/src/circuit/script/InitScript.cpp b/cpp/src/circuit/script/InitScript.cpp
+index ad9b3538..7ca114b7 100644
+--- a/cpp/src/circuit/script/InitScript.cpp
++++ b/cpp/src/circuit/script/InitScript.cpp
+@@ -45,6 +45,8 @@
+ //#include "asbind20/operators.hpp"  // _this, const_this, param<T>, ->return<T>()
+ 
+ #include "spring/SpringMap.h"
++#include "Feature.h"
++#include "FeatureDef.h"
+ 
+ #include "Log.h"
+ #include "Drawer.h"
+@@ -2432,6 +2434,61 @@ static float CCircuitAI_GetFoeIncomeMultMax(CCircuitAI* circuit)
+ 
+ // Our allies' standing structures near a point, flat [x, z, defId, unitId,
+ // team]: what blocks a door or pens a unit when nothing of ours does.
++// The engine's unload test (MobileCAI::SpotIsClearIgnoreSelf): the cargo's radius rounded up to a square, against
++// each grounded solid's own radius. A spot that fails is moved by the engine to a random free one.
++static bool CCircuitAI_DropClear(CCircuitAI* circuit, CCircuitDef* cargo, const AIFloat3& at)
++{
++	if (cargo == nullptr) {
++		return false;
++	}
++	const float q = std::ceil(cargo->GetRadius() / SQUARE_SIZE) * SQUARE_SIZE;
++	AIFloat3 p = at;
++	p.y = circuit->GetMap()->GetElevationAt(at.x, at.z);
++	const float reach = q + 160.f;
++	circuit->UpdateFriendlyUnits();
++	auto& friends = circuit->GetCallback()->GetFriendlyUnitsIn(p, reach);
++	for (springai::Unit* u : friends) {
++		if (u == nullptr) {
++			continue;
++		}
++		auto [au, isTeam] = circuit->GetTeamOrAllyUnit(u);
++		CCircuitDef* d = (au != nullptr) ? au->GetCircuitDef() : nullptr;
++		if ((d == nullptr) || d->IsAbleToFly()) {
++			continue;
++		}
++		const AIFloat3 up = u->GetPos();
++		const float rr = q + d->GetRadius();
++		const float dx = up.x - p.x, dy = up.y - p.y, dz = up.z - p.z;
++		if (dx * dx + dy * dy + dz * dz < rr * rr) {
++			return false;
++		}
++	}
++	bool clear = true;
++	auto features = circuit->GetCallback()->GetFeaturesIn(p, reach);
++	for (springai::Feature* f : features) {
++		if (!clear || (f == nullptr)) {
++			continue;
++		}
++		springai::FeatureDef* fd = f->GetDef();
++		if (fd == nullptr) {
++			continue;
++		}
++		const bool block = fd->IsBlocking();
++		const float fr = std::max(fd->GetXSize(), fd->GetZSize()) * SQUARE_SIZE * 0.5f;
++		delete fd;
++		if (!block) {
++			continue;
++		}
++		const AIFloat3 fp = f->GetPosition();
++		const float rr = q + fr;
++		if ((fp.x - p.x) * (fp.x - p.x) + (fp.z - p.z) * (fp.z - p.z) < rr * rr) {
++			clear = false;
++		}
++	}
++	utils::free(features);
++	return clear;
++}
++
+ static CScriptArray* CCircuitAI_GetAllyStructsNear(CCircuitAI* circuit, const AIFloat3& at, float r)
+ {
+ 	std::vector<float> out;
+@@ -3426,6 +3483,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
+ 	r = engine->RegisterObjectMethod("CCircuitAI", "array<float>@ GetAllyPlants()", asFUNCTION(CCircuitAI_GetAllyPlants), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitAI", "array<float>@ GetAllyBuilds()", asFUNCTION(CCircuitAI_GetAllyBuilds), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitAI", "array<float>@ GetAllyStructsNear(const AIFloat3& in, float)", asFUNCTION(CCircuitAI_GetAllyStructsNear), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
++	r = engine->RegisterObjectMethod("CCircuitAI", "bool DropClear(const CCircuitDef@, const AIFloat3& in)", asFUNCTION(CCircuitAI_DropClear), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitAI", "float GetTeamIncomeMult(int)", asFUNCTION(CCircuitAI_GetTeamIncomeMult), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitAI", "float GetFoeIncomeMultMax()", asFUNCTION(CCircuitAI_GetFoeIncomeMultMax), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CCircuitAI", "void SetTeamBoard(int, float)", asFUNCTION(CCircuitAI_SetTeamBoard), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+diff --git a/tools/gameview.html b/tools/gameview.html
+new file mode 100644
+index 00000000..9a458a36
+--- /dev/null
++++ b/tools/gameview.html
+@@ -0,0 +1,221 @@
++<!DOCTYPE html>
++<html><head><meta charset="utf-8"><title>gameview</title>
++<style>
++html,body{margin:0;height:100%;background:#111;color:#ddd;font:12px/1.35 -apple-system,Helvetica,sans-serif;overflow:hidden}
++#wrap{display:flex;height:100%}
++#mapbox{flex:1;position:relative}
++canvas{display:block}
++#side{width:420px;display:flex;flex-direction:column;border-left:1px solid #333;background:#181818}
++#hdr{padding:6px 8px;border-bottom:1px solid #333}
++#hdr .t{display:flex;gap:6px;align-items:center;margin:2px 0}
++#hdr .sw{width:10px;height:10px;border-radius:2px;display:inline-block}
++#ctl{padding:6px 8px;border-bottom:1px solid #333;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
++#ctl input[type=range]{width:100%}
++#ctl button,#ctl select,#ctl input[type=text]{background:#222;color:#ddd;border:1px solid #444;border-radius:3px;padding:2px 6px;font:inherit}
++#feed{flex:1;overflow:auto;padding:4px 8px;font:11px/1.35 Menlo,monospace}
++#feed div{padding:1px 0;border-bottom:1px solid #222;cursor:default;white-space:pre-wrap;word-break:break-word}
++#feed div.xy{cursor:pointer}
++#feed div.xy:hover{background:#252525}
++#feed .f{color:#777}
++#tip{position:absolute;pointer-events:none;background:#000c;padding:3px 6px;border-radius:3px;display:none;white-space:nowrap}
++#time{font-size:15px;font-weight:600}
++</style></head><body>
++<div id="wrap">
++ <div id="mapbox"><canvas id="cv"></canvas><div id="tip"></div></div>
++ <div id="side">
++  <div id="hdr"><a href="/" style="color:#8ab;text-decoration:none">← games</a> &nbsp;<span id="time">--:--</span> <span id="mapn" style="color:#888"></span><div id="teams"></div></div>
++  <div id="ctl">
++   <button id="play">▶</button>
++   <select id="speed"><option>1</option><option>2</option><option>5</option><option selected>10</option><option>30</option><option>60</option></select>×
++   <label><input type="checkbox" id="live" checked> live</label>
++   <label><input type="checkbox" id="showT" checked> thoughts on map</label>
++   <label><input type="checkbox" id="showC" checked> constructors</label>
++   <input type="range" id="slider" min="0" max="0" value="0">
++   <input type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
++   <span id="tfilter"></span>
++  </div>
++  <div id="feed"></div>
++ </div>
++</div>
++<script>
++const G=new URLSearchParams(location.search).get('g')||'';
++const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),tip=document.getElementById('tip');
++const ALLY_COL=['#3b7bff','#ff4a3d','#2ecc71','#f1c40f','#b05cff','#ff8c1a'];
++let meta=null,mapImg=null,W=8192,H=8192,icons={},iconImg={},tinted={};
++let N=0,maxF=0,F=0,playing=false,lastT=0;
++const teams={},mob={},bld={},deaths=[],stats={},thoughts=[],latestSnap={};
++let cam={x:0,y:0,z:0.1},teamOn={};
++
++function col(t){const a=(teams[t]&&teams[t].ally!=null)?teams[t].ally:t;return ALLY_COL[a%ALLY_COL.length]}
++function fmt(f){const s=Math.max(0,Math.floor(f/30));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
++
++function decodeDXT1(buf,w,h){
++  const out=new Uint8ClampedArray(w*h*4),dv=new DataView(buf);let o=0;
++  const c=[[0,0,0],[0,0,0],[0,0,0],[0,0,0]];
++  const rgb=v=>[((v>>11)&31)*255/31,((v>>5)&63)*255/63,(v&31)*255/31];
++  for(let by=0;by<h;by+=4)for(let bx=0;bx<w;bx+=4){
++    const a=dv.getUint16(o,true),b=dv.getUint16(o+2,true),bits=dv.getUint32(o+4,true);o+=8;
++    c[0]=rgb(a);c[1]=rgb(b);
++    if(a>b){c[2]=c[0].map((v,i)=>(2*v+c[1][i])/3);c[3]=c[0].map((v,i)=>(v+2*c[1][i])/3)}
++    else{c[2]=c[0].map((v,i)=>(v+c[1][i])/2);c[3]=[0,0,0]}
++    for(let i=0;i<16;i++){const k=(bits>>(2*i))&3,px=((by+(i>>2))*w+bx+(i&3))*4;
++      out[px]=c[k][0];out[px+1]=c[k][1];out[px+2]=c[k][2];out[px+3]=255}
++  }
++  const cnv=document.createElement('canvas');cnv.width=w;cnv.height=h;
++  cnv.getContext('2d').putImageData(new ImageData(out,w,h),0,0);return cnv;
++}
++
++function iconFor(name,team){
++  const ic=icons[name];const key=(ic?ic[0]:'_')+'|'+col(team);
++  if(tinted[key])return tinted[key];
++  if(!ic)return null;
++  let img=iconImg[ic[0]];
++  if(!img){img=new Image();img.src='/'+ic[0];iconImg[ic[0]]=img}
++  if(!img.complete||!img.naturalWidth)return null;
++  const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;
++  const g=c.getContext('2d');g.drawImage(img,0,0);
++  g.globalCompositeOperation='multiply';g.fillStyle=col(team);g.fillRect(0,0,c.width,c.height);
++  g.globalCompositeOperation='destination-in';g.drawImage(img,0,0);
++  tinted[key]=c;return c;
++}
++
++function ingest(ev){
++  const newT=[];
++  for(const e of ev){
++    const k=e[0],f=e[1];if(f>maxF)maxF=f;
++    if(k==='u'||k==='c'){const t=e[2],con=k==='c',sk=con?'c'+t:t;latestSnap[sk]=Math.max(latestSnap[sk]||0,f);
++      for(const u of e[3]){let m=mob[u[0]];if(!m)m=mob[u[0]]={name:u[1],team:t,tr:[],dead:null,con,sk};
++        const tr=m.tr;if(!tr.length||tr[tr.length-1][0]<f)tr.push([f,u[2],u[3],u[4],u[5]])}}
++    else if(k==='b'){bld[e[3]]={name:e[4],team:e[2],x:e[5],z:e[6],f0:f,f1:null}}
++    else if(k==='d'){deaths.push(e);if(bld[e[3]])bld[e[3]].f1=f;if(mob[e[3]])mob[e[3]].dead=f}
++    else if(k==='s'){(stats[e[2]]=stats[e[2]]||[]).push([f,e[3]])}
++    else if(k==='t'){newT.push(e)}
++  }
++  if(newT.length){for(const t of newT)thoughts.push(t);thoughts.sort((a,b)=>a[1]-b[1])}
++}
++
++function bsearchLE(arr,f,key){let lo=0,hi=arr.length-1,r=-1;while(lo<=hi){const m=(lo+hi)>>1;if(key(arr[m])<=f){r=m;lo=m+1}else hi=m-1}return r}
++
++function mobPos(m,f){
++  const tr=m.tr;if(!tr.length||tr[0][0]>f)return null;
++  if(m.dead!=null&&m.dead<=f)return null;
++  const i=bsearchLE(tr,f,p=>p[0]),p=tr[i];
++  if(i===tr.length-1){if(f>p[0]+330&&(latestSnap[m.sk]||0)>p[0])return null;return [p[1],p[2],p[3],p[4]]}
++  const q=tr[i+1];if(q[0]-p[0]>330)return [p[1],p[2],p[3],p[4]];
++  const a=(f-p[0])/(q[0]-p[0]);return [p[1]+(q[1]-p[1])*a,p[2]+(q[2]-p[2])*a,p[3],p[4]];
++}
++
++const toS=(x,z)=>[(x-cam.x)*cam.z,(z-cam.y)*cam.z];
++const toW=(sx,sy)=>[sx/cam.z+cam.x,sy/cam.z+cam.y];
++function fit(){const r=cv.parentElement.getBoundingClientRect();cam.z=Math.min(r.width/W,r.height/H);
++  cam.x=-(r.width/cam.z-W)/2;cam.y=-(r.height/cam.z-H)/2}
++function resize(){const r=cv.parentElement.getBoundingClientRect(),d=devicePixelRatio||1;
++  cv.width=r.width*d;cv.height=r.height*d;cv.style.width=r.width+'px';cv.style.height=r.height+'px';ctx.setTransform(d,0,0,d,0,0)}
++
++let drawn=[];
++function draw(){
++  const r=cv.parentElement.getBoundingClientRect();ctx.clearRect(0,0,r.width,r.height);
++  const [x0,y0]=toS(0,0);
++  if(mapImg)ctx.drawImage(mapImg,x0,y0,W*cam.z,H*cam.z);else{ctx.fillStyle='#223';ctx.fillRect(x0,y0,W*cam.z,H*cam.z)}
++  drawn=[];
++  const isz=Math.max(10,Math.min(28,14*Math.sqrt(cam.z/0.12)));
++  const put=(name,team,x,z,hp,extra,con)=>{
++    if(teamOn[team]===false)return;
++    const [sx,sy]=toS(x,z);if(sx<-40||sy<-40||sx>r.width+40||sy>r.height+40)return;
++    const ic=icons[name],s=isz*(ic?Math.min(2.2,Math.max(0.7,ic[1])):1)*(con?0.8:1),im=iconFor(name,team);
++    if(con){ctx.strokeStyle='#fffc';ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy,s*0.62,0,7);ctx.stroke()}
++    if(im)ctx.drawImage(im,sx-s/2,sy-s/2,s,s);else{ctx.fillStyle=col(team);ctx.beginPath();ctx.arc(sx,sy,s/3,0,7);ctx.fill()}
++    if(hp!=null&&hp<100){ctx.fillStyle='#000a';ctx.fillRect(sx-s/2,sy+s/2,s,3);ctx.fillStyle=hp>50?'#4c4':hp>25?'#dc3':'#e33';ctx.fillRect(sx-s/2,sy+s/2,s*hp/100,3)}
++    if(extra){ctx.strokeStyle='#ff0';ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy,s*0.7,0,7);ctx.stroke()}
++    drawn.push([sx,sy,s,name,team,hp]);
++  };
++  for(const id in bld){const b=bld[id];if(b.f0<=F&&(b.f1==null||b.f1>F))put(b.name,b.team,b.x,b.z,null)}
++  const pos={};
++  const showC=document.getElementById('showC').checked;
++  for(const id in mob){const m=mob[id];if(m.con&&!showC)continue;const p=mobPos(m,F);if(p){pos[id]=p;put(m.name,m.team,p[0],p[1],p[2],p[3],m.con)}}
++  // deaths: flash for 6 game-seconds
++  const di=bsearchLE(deaths,F,d=>d[1]);
++  for(let i=di;i>=0&&deaths[i][1]>F-180;i--){const d=deaths[i];if(teamOn[d[2]]===false)continue;
++    const a=1-(F-d[1])/180,[sx,sy]=toS(d[5],d[6]);ctx.strokeStyle=`rgba(255,${d[7]?60:200},40,${a})`;ctx.lineWidth=2;
++    const k=4+6*(1-a);ctx.beginPath();ctx.moveTo(sx-k,sy-k);ctx.lineTo(sx+k,sy+k);ctx.moveTo(sx+k,sy-k);ctx.lineTo(sx-k,sy+k);ctx.stroke()}
++  // thoughts with a place, last 10 game-seconds
++  if(document.getElementById('showT').checked){
++    const re=filterRe(),ti=bsearchLE(thoughts,F,t=>t[1]);
++    for(let i=ti;i>=0&&thoughts[i][1]>F-300;i--){const t=thoughts[i];if(t[4]<0||teamOn[t[2]]===false||(re&&!re.test(t[3])))continue;
++      const a=1-(F-t[1])/300,[sx,sy]=toS(t[4],t[5]);ctx.globalAlpha=0.35+0.65*a;ctx.strokeStyle=col(t[2]);ctx.lineWidth=1.5;
++      ctx.beginPath();ctx.moveTo(sx,sy-6);ctx.lineTo(sx+6,sy);ctx.lineTo(sx,sy+6);ctx.lineTo(sx-6,sy);ctx.closePath();ctx.stroke();
++      const src=pos[t[6]];if(src){const [ux,uy]=toS(src[0],src[1]);ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(ux,uy);ctx.lineTo(sx,sy);ctx.stroke();ctx.setLineDash([])}
++      if(cam.z>0.15){ctx.fillStyle='#fff';ctx.font='10px Menlo,monospace';ctx.fillText(t[3].split(' ').slice(0,2).join(' '),sx+8,sy+3)}
++      ctx.globalAlpha=1}
++  }
++}
++
++function filterRe(){const v=document.getElementById('filter').value.trim();if(!v)return null;try{return new RegExp(v,'i')}catch(e){return null}}
++
++let lastFeedKey='';
++function side(){
++  document.getElementById('time').textContent=fmt(F)+' / '+fmt(maxF);
++  const sl=document.getElementById('slider');sl.max=maxF;if(document.activeElement!==sl)sl.value=F;
++  let h='';
++  for(const t of Object.keys(teams).sort()){const tm=teams[t],st=stats[t];let s='';
++    if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];s=`army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
++    const live=Object.values(mob).filter(m=>m.team==t&&mobPos(m,F)),n=live.filter(m=>!m.con).length,nc=live.length-n;
++    h+=`<div class="t"><input type="checkbox" data-t="${t}" ${teamOn[t]===false?'':'checked'}><span class="sw" style="background:${col(t)}"></span><b>${(tm.name||'team '+t).replace(/</g,'&lt;')}</b></div><div style="color:#aaa;margin-left:30px">${n} armed units${nc?' · '+nc+' constructors':''} · ${s}</div>`}
++  const te=document.getElementById('teams');if(te.dataset.h!==h){te.innerHTML=h;te.dataset.h=h;
++    te.querySelectorAll('input').forEach(c=>c.onchange=()=>{teamOn[c.dataset.t]=c.checked;lastFeedKey=''})}
++  const re=filterRe(),ti=bsearchLE(thoughts,F,t=>t[1]);const key=ti+'|'+(re?re.source:'')+'|'+JSON.stringify(teamOn);
++  if(key===lastFeedKey)return;lastFeedKey=key;
++  const rows=[];for(let i=ti;i>=0&&rows.length<150;i--){const t=thoughts[i];if(teamOn[t[2]]===false||(re&&!re.test(t[3])))continue;rows.push(t)}
++  const feed=document.getElementById('feed');
++  feed.innerHTML=rows.map(t=>`<div class="${t[4]>=0?'xy':''}" data-x="${t[4]}" data-z="${t[5]}" data-f="${t[1]}"><span class="f">${fmt(t[1])}</span> <span style="color:${col(t[2])}">■</span> ${t[3].replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>`).join('');
++}
++document.getElementById('feed').onclick=e=>{const d=e.target.closest('div.xy');if(!d)return;
++  const r=cv.parentElement.getBoundingClientRect();cam.z=Math.max(cam.z,0.25);cam.x=+d.dataset.x-r.width/2/cam.z;cam.y=+d.dataset.z-r.height/2/cam.z;
++  F=+d.dataset.f;document.getElementById('live').checked=false};
++
++async function poll(){
++  try{const r=await fetch('/ev?g='+G+'&from='+N);const j=await r.json();N=j.n;Object.assign(teams,j.teams);
++    for(const t in j.teams)teams[t]=Object.assign(teams[t]||{},j.teams[t]);ingest(j.ev);
++    if(j.ev.length){tinted={}}}catch(e){}
++  setTimeout(poll,1000);
++}
++
++function loop(ts){
++  const dt=lastT?(ts-lastT)/1000:0;lastT=ts;
++  if(document.getElementById('live').checked)F=maxF;
++  else if(playing){F=Math.min(maxF,F+dt*30*+document.getElementById('speed').value);if(F>=maxF)playing=false}
++  document.getElementById('play').textContent=playing?'❚❚':'▶';
++  draw();side();requestAnimationFrame(loop);
++}
++
++let drag=null;
++cv.onmousedown=e=>drag=[e.clientX,e.clientY,cam.x,cam.y];
++window.onmouseup=()=>drag=null;
++window.onmousemove=e=>{
++  if(drag){cam.x=drag[2]-(e.clientX-drag[0])/cam.z;cam.y=drag[3]-(e.clientY-drag[1])/cam.z;tip.style.display='none';return}
++  const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;let best=null,bd=1e9;
++  for(const d of drawn){const dd=Math.hypot(d[0]-mx,d[1]-my);if(dd<d[2]*0.6&&dd<bd){bd=dd;best=d}}
++  if(best){tip.style.display='block';tip.style.left=(mx+12)+'px';tip.style.top=(my+12)+'px';
++    tip.innerHTML=`<span style="color:${col(best[4])}">■</span> ${best[3]}${best[5]!=null?' · '+best[5]+'% hp':''}`}else tip.style.display='none'};
++cv.onwheel=e=>{e.preventDefault();const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;
++  const [wx,wy]=toW(mx,my);cam.z*=Math.exp(-e.deltaY*0.0015);cam.z=Math.max(0.02,Math.min(3,cam.z));cam.x=wx-mx/cam.z;cam.y=wy-my/cam.z};
++cv.ondblclick=()=>fit();
++document.getElementById('play').onclick=()=>{document.getElementById('live').checked=false;if(F>=maxF)F=0;playing=!playing};
++document.getElementById('slider').oninput=e=>{document.getElementById('live').checked=false;F=+e.target.value};
++window.onkeydown=e=>{if(e.target.tagName==='INPUT'&&e.target.type==='text')return;
++  if(e.code==='Space'){e.preventDefault();document.getElementById('play').click()}
++  if(e.code==='ArrowRight')F=Math.min(maxF,F+300);if(e.code==='ArrowLeft')F=Math.max(0,F-300)};
++window.onresize=()=>{resize()};
++
++(async()=>{
++  meta=await (await fetch('/meta?g='+G)).json();icons=meta.icons;
++  document.getElementById('mapn').textContent=meta.map||'';
++  if(meta.mapW){W=meta.mapW;H=meta.mapH;
++    const buf=await (await fetch('/minimap?g='+G)).arrayBuffer();if(buf.byteLength>=1024*1024/2)mapImg=decodeDXT1(buf,1024,1024)}
++  resize();fit();await poll();
++  const q=new URLSearchParams(location.search);
++  if(q.has('t')){document.getElementById('live').checked=false;F=Math.min(maxF,+q.get('t')*1800)}
++  requestAnimationFrame(loop);
++})();
++</script>
++</body></html>
+diff --git a/tools/gameview.py b/tools/gameview.py
+new file mode 100644
+index 00000000..b6119f41
+--- /dev/null
++++ b/tools/gameview.py
+@@ -0,0 +1,378 @@
++"""A live or after-the-fact map view of one headless game, in the browser.
++
++    python tools/gameview.py                     # the game list: running games first, then past ones
++    python tools/gameview.py <game-dir>          # open one game directly
++    python tools/gameview.py --host tailscale --no-open   # serve the list to the tailnet (the PC, a phone)
++
++Games are found under matches/, vendor/workhorse-outbox/, results/ and every sibling <repo>-*/matches
++(the lane worktrees); --root adds a folder. A running game is one started by run_match.py with --out
++and --write-dir, as the batch scripts do; it is read from its write dir while it plays.
++
++Reads what the dev gadgets already write: [BARAI_ARMY] (armed mobile units every 10 game-seconds),
++[BARAI_BUILD] / [BARAI_DEATH] (structures and deaths as they happen), [BARAI_STATS], and the
++seats' apex-t*.log lines (decisions, orders, nuke volleys...) as the thoughts feed. The minimap
++comes from the map archive, the icons from BAR.sdd/icons. Standard library only.
++"""
++import argparse
++import hashlib
++import json
++import os
++import re
++import shlex
++import shutil
++import struct
++import subprocess
++import sys
++import threading
++import time
++import webbrowser
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from pathlib import Path
++from urllib.parse import parse_qs, urlparse
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import bar_env  # noqa: E402
++
++HERE = Path(__file__).resolve().parent
++NOISY = re.compile(r"^(perf |latency |calib-|record |nnval |nn t=|nnair-cand |deadspot|unit-destroyed |worth-terms |"
++                   r"pricecard |sink-site |reach|threat-blind |exitpath-clear |nopath|request new|packed |dgtrace |"
++                   r"earlyball-ppc |reclaim-def-kept |nnfac |plant-skip |task-die |lathe-site |cmds t=|def-refuse |"
++                   r"calib|squadsize |prot-exec |atgoal |[\w-]+-stat |coverall-gate |def-funnel |shadow-defjoin |"
++                   r"facexit|joinarrive|com-pos )")
++XY = re.compile(r"(?:\bat[= ]|task=|\bto[= ])(\d+),(\d+)")
++UID = re.compile(r"#(\d+)")
++LINE_F = re.compile(r"\[f=(-?\d+)\]")
++KV = re.compile(r"(\w+)=(\S+)")
++
++
++class Tail:
++    def __init__(self, path: Path):
++        self.path, self.off, self.buf = path, 0, b""
++
++    def lines(self):
++        try:
++            with open(self.path, "rb") as f:
++                f.seek(self.off)
++                chunk = f.read()
++        except FileNotFoundError:
++            return []
++        self.off += len(chunk)
++        data = self.buf + chunk
++        parts = data.split(b"\n")
++        self.buf = parts.pop()
++        return [p.decode("utf-8", "replace") for p in parts]
++
++
++class Game:
++    """Parsed events, append-only, so the page can poll /ev?from=N."""
++
++    def __init__(self, infolog: Path, apex_glob, script: Path | None, mapname: str | None, live=False):
++        # live, the gadget lines are still in barai-gadgets.log: run_match folds them into the infolog at the end
++        self.logs = [Tail(infolog)] + ([Tail(infolog.parent / "barai-gadgets.log")] if live else [])
++        self.live, self.apex_glob = live, apex_glob
++        self.apex = {}
++        self.ev, self.lock = [], threading.Lock()
++        self.meta = {"teams": {}, "map": mapname or self._mapname(script), "done": False}
++        self.dirs = [infolog.parent]
++
++    @staticmethod
++    def _mapname(script):
++        if script and script.is_file():
++            m = re.search(r"mapname\s*=\s*([^;]+);", script.read_text(errors="replace"), re.I)
++            if m:
++                return m.group(1).strip()
++        return None
++
++    def team(self, t, **kw):
++        self.meta["teams"].setdefault(str(t), {}).update(kw)
++
++    def poll(self):
++        out = []
++        for line in (ln for t in self.logs for ln in t.lines()):
++            if "[BARAI_" not in line:
++                continue
++            i = line.index("[BARAI_")
++            tag = line[i + 7:line.index("]", i)]
++            body = line[line.index("]", i) + 1:]
++            kv = dict(KV.findall(body))
++            if tag in ("ARMY", "CONS"):
++                units = []
++                for tok in body.rsplit(" ", 1)[-1].split(","):
++                    p = tok.split(":")
++                    if len(p) >= 6:
++                        units.append([int(p[0]), p[1], int(p[2]), int(p[3]), int(p[4]), int(p[5])])
++                out.append(["u" if tag == "ARMY" else "c", int(kv["frame"]), int(kv["team"]), units])
++            elif tag == "BUILD":
++                self.team(kv["team"], ally=int(kv["ally"]))
++                out.append(["b", int(kv["frame"]), int(kv["team"]), int(kv["uid"]), kv["unit"], int(kv["x"]), int(kv["z"])])
++            elif tag == "DEATH":
++                out.append(["d", int(kv["frame"]), int(kv["team"]), int(kv.get("uid", -1)), kv["unit"],
++                            int(float(kv["x"])), int(float(kv["z"])), int(kv.get("built", 1)),
++                            int(float(kv.get("atkx", -1))), int(float(kv.get("atkz", -1))), kv.get("atk", "")])
++            elif tag == "STATS":
++                self.team(kv["team"], ally=int(kv["ally"]))
++                out.append(["s", int(kv["frame"]), int(kv["team"]), {k: kv[k] for k in
++                            ("mArmy", "mEco", "mDefence", "mex", "mKillMobile", "mLostMobile", "mBuiltReal") if k in kv}])
++            elif tag == "NAME":
++                self.team(kv["team"], name=body.split("name=", 1)[1].strip())
++            elif tag == "START":
++                self.team(kv["team"], start=[int(kv["x"]), int(kv["z"])])
++            elif tag == "RESULT":
++                self.meta["done"] = True
++        for p in self.apex_glob():
++            if p not in self.apex:
++                m = re.search(r"apex-t(\d+)\.log$", p.name)
++                self.apex[p] = (Tail(p), int(m.group(1)) if m else -1)
++        for tail, team in self.apex.values():
++            for line in tail.lines():
++                j = line.find("apex: ")
++                mf = LINE_F.search(line)
++                if j < 0 or not mf or int(mf.group(1)) < 0:
++                    continue
++                text = line[j + 6:].strip()
++                if NOISY.match(text):
++                    continue
++                xy = XY.search(text)
++                uid = UID.search(text)
++                out.append(["t", int(mf.group(1)), team, text[:400],
++                            int(xy.group(1)) if xy else -1, int(xy.group(2)) if xy else -1,
++                            int(uid.group(1)) if uid else -1])
++        if out:
++            with self.lock:
++                self.ev.extend(out)
++
++
++def minimap(dd: Path, mapname: str, cache: Path):
++    """(width_elmos, height_elmos, dxt1_bytes) from the map's SMF, cached."""
++    stem = mapname.lower().replace(" ", "_")
++    hit = cache / f"{stem}.bin"
++    if hit.is_file():
++        w, h = struct.unpack("<ii", hit.read_bytes()[:8])
++        return w, h, hit.read_bytes()[8:]
++    arch = dd / "maps" / f"{stem}.sd7"
++    if not arch.is_file():
++        cands = sorted(p for p in (dd / "maps").glob("*.sd7") if p.stem.startswith(stem.rsplit("_", 1)[0]))
++        if not cands:
++            return None
++        arch = cands[0]
++    sz = shutil.which("7z") or shutil.which("7za") or next(
++        (str(p) for p in (Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "7-Zip" / "7z.exe",) if p.is_file()), None)
++    if not sz:
++        return None
++    listing = subprocess.run([sz, "l", "-slt", str(arch)], capture_output=True, text=True).stdout
++    smf = next((l.split(" = ", 1)[1] for l in listing.splitlines()
++                if l.startswith("Path = ") and l.lower().endswith(".smf")), None)
++    if not smf:
++        return None
++    raw = subprocess.run([sz, "e", "-so", str(arch), smf], capture_output=True).stdout
++    mapx, mapy = struct.unpack_from("<ii", raw, 24)
++    minimap_ptr = struct.unpack_from("<i", raw, 16 + 4 * 7 + 4 * 2 + 4 * 3)[0]
++    dxt = raw[minimap_ptr:minimap_ptr + 1024 * 1024 // 2]
++    w, h = mapx * 8, mapy * 8
++    cache.mkdir(parents=True, exist_ok=True)
++    hit.write_bytes(struct.pack("<ii", w, h) + dxt)
++    return w, h, dxt
++
++
++def icon_table(sdd: Path):
++    text = (sdd / "gamedata" / "icontypes.lua").read_text(errors="replace")
++    return {m.group(1): [m.group(2), float(m.group(3))] for m in re.finditer(
++        r"\n\t(\w+) = \{\s*bitmap = \"([^\"]+)\",\s*size = ([\d.]+)", text)}
++
++
++def running_games():
++    """(out, write_dir) of every engine running here: `spring* --write-dir WD ... <out>/script.txt`,
++    whoever launched it."""
++    cmd = (["powershell", "-NoProfile", "-Command",
++            "Get-CimInstance Win32_Process -Filter \"Name like 'spring%'\" | ForEach-Object { $_.CommandLine }"]
++           if os.name == "nt" else ["ps", "-axo", "command="])
++    try:
++        ps = subprocess.run(cmd, capture_output=True, text=True).stdout
++    except OSError:
++        return []
++    games = []
++    for line in ps.splitlines():
++        if "spring" not in line or "--write-dir" not in line:
++            continue
++        args = [a.strip('"') for a in shlex.split(line, posix=False)]
++        if not Path(args[0]).name.lower().startswith("spring") or not args[-1].lower().endswith(".txt"):
++            continue
++        wd = args[args.index("--write-dir") + 1]
++        games.append((Path(args[-1]).parent, Path(wd)))
++    return games
++
++
++def tok(p: Path) -> str:
++    return hashlib.sha1(str(p).encode()).hexdigest()[:12]
++
++
++class Library:
++    """Every game under the roots, finished or running, keyed by a token; Game objects made on first view."""
++
++    def __init__(self, roots, dd, cache):
++        self.roots, self.dd, self.cache = roots, dd, cache
++        self.paths, self.info, self.games, self.mm = {}, {}, {}, {}
++        self.scanned, self.lock = 0.0, threading.Lock()
++
++    def _summary(self, g: Path):
++        r = g / "result.json"
++        st = r.stat().st_mtime
++        hit = self.info.get(g)
++        if hit and hit["_m"] == st:
++            return hit
++        d = json.loads(r.read_text(errors="replace"))
++        res = d.get("result", {})
++        teams = d.get("teams", [])
++        spec = lambda t: f"{t.get('shortName', '?')}:{t.get('version', '?')}"  # noqa: E731
++        win = res.get("winners") or []
++        s = {"_m": st, "map": d.get("map", ""), "a": spec(teams[0]) if teams else "?",
++             "b": spec(teams[1]) if len(teams) > 1 else "?",
++             "winner": "draw" if not win else ("A" if 0 in win else "B"), "reason": res.get("reason", ""),
++             "min": res.get("game_minutes", 0), "seed": d.get("seed"), "sides": d.get("sides"),
++             "valid": res.get("valid", True), "crashed": res.get("crashed", False)}
++        self.info[g] = s
++        return s
++
++    def scan(self):
++        if time.time() - self.scanned < 20:
++            return
++        found = {}
++        for root in dict.fromkeys(default_roots() + self.roots):
++            if not root.is_dir():
++                continue
++            for dirpath, dirnames, filenames in os.walk(root):
++                depth = len(Path(dirpath).relative_to(root).parts)
++                dirnames[:] = [d for d in dirnames if not d.startswith(("_wd", "_engine", "archive", "__"))
++                               and d not in ("AI", "demos", "cache", "temp")] if depth < 4 else []
++                if "infolog.txt" in filenames and "result.json" in filenames:
++                    p = Path(dirpath)
++                    found[tok(p)] = ("past", p, None)
++        for out, wd in running_games():
++            found[tok(out)] = ("live", out, wd)
++        with self.lock:
++            self.paths, self.scanned = found, time.time()
++
++    def listing(self):
++        self.scan()
++        rows = []
++        for t, (kind, p, wd) in self.paths.items():
++            up = p.parent.parent if p.parent.name in ("games", "matches") else p.parent
++            row = {"id": t, "kind": kind, "name": p.name, "batch": up.name, "where": str(p.parent)}
++            try:
++                if kind == "past":
++                    row.update({k: v for k, v in self._summary(p).items() if k != "_m"})
++                    row["when"] = (p / "result.json").stat().st_mtime
++                else:
++                    row["when"] = (wd / "infolog.txt").stat().st_mtime
++                    row["map"] = Game._mapname(p / "script.txt") or ""
++            except (OSError, ValueError):
++                continue
++            rows.append(row)
++        rows.sort(key=lambda r: (r["kind"] != "live", -r["when"]))
++        return rows
++
++    def game(self, t):
++        self.scan()
++        with self.lock:
++            if t in self.games:
++                return self.games[t]
++            if t not in self.paths:
++                self.scanned = 0
++                return None
++            kind, p, wd = self.paths[t]
++        if kind == "live":
++            g = Game(wd / "infolog.txt", lambda: list(wd.glob("AI/Skirmish/*/*/apex-t*.log")), p / "script.txt", None,
++                     live=True)
++        else:
++            mapname = self._summary(p).get("map") or None
++            g = Game(p / "infolog.txt", lambda: list(p.glob("*apex-t*.log")), p / "script.txt", mapname)
++        g.poll()
++        mm = minimap(self.dd, g.meta["map"], self.cache) if g.meta["map"] else None
++        if mm:
++            g.meta["mapW"], g.meta["mapH"] = mm[0], mm[1]
++            self.mm[g.meta["map"]] = mm[2]
++        with self.lock:
++            self.games[t] = g
++        return g
++
++
++def default_roots():
++    repo = HERE.parent
++    roots = [repo / "matches", repo / "vendor" / "workhorse-outbox", repo / "results"]
++    roots += sorted(p / "matches" for p in repo.parent.glob(repo.name + "-*") if (p / "matches").is_dir())
++    return roots
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("game", nargs="?", help="open this game directly (otherwise the game list)")
++    ap.add_argument("--root", action="append", default=[], help="extra folder to look for games in")
++    ap.add_argument("--host", default="127.0.0.1", help="address to listen on; 'tailscale' for this machine's tailnet IP")
++    ap.add_argument("--port", type=int, default=8765)
++    ap.add_argument("--no-open", action="store_true")
++    a = ap.parse_args()
++    env = bar_env.load()
++    sdd = env.game_sdd
++    roots = default_roots() + [Path(r).resolve() for r in a.root]
++    if a.game:
++        roots.append(Path(a.game).resolve().parent)
++    lib = Library(roots, env.data, HERE.parent / "vendor" / "gameview-cache")
++    icons = icon_table(sdd)
++    view_page = (HERE / "gameview.html").read_bytes()
++    index_page = (HERE / "gameview_index.html").read_bytes()
++
++    class H(BaseHTTPRequestHandler):
++        def log_message(self, *args):
++            pass
++
++        def send(self, body, ctype, code=200):
++            self.send_response(code)
++            self.send_header("Content-Type", ctype)
++            self.send_header("Cache-Control", "no-store" if ctype.startswith("application/json") else "max-age=3600")
++            self.end_headers()
++            self.wfile.write(body)
++
++        def do_GET(self):
++            u = urlparse(self.path)
++            q = {k: v[0] for k, v in parse_qs(u.query).items()}
++            p = u.path
++            if p == "/":
++                return self.send(index_page, "text/html")
++            if p == "/view":
++                return self.send(view_page, "text/html")
++            if p == "/games":
++                return self.send(json.dumps(lib.listing()).encode(), "application/json")
++            if p.startswith("/icons/"):
++                f = (sdd / p.lstrip("/")).resolve()
++                if f.is_file() and f.parent == (sdd / "icons").resolve():
++                    return self.send(f.read_bytes(), "image/png")
++                return self.send(b"not found", "text/plain", 404)
++            game = lib.game(q.get("g", ""))
++            if game is None:
++                return self.send(b"no such game", "text/plain", 404)
++            if p == "/meta":
++                return self.send(json.dumps({**game.meta, "icons": icons}).encode(), "application/json")
++            if p == "/ev":
++                game.poll()
++                n = int(q.get("from", 0))
++                with game.lock:
++                    body = {"n": len(game.ev), "ev": game.ev[n:], "teams": game.meta["teams"],
++                            "done": game.meta["done"]}
++                return self.send(json.dumps(body, separators=(",", ":")).encode(), "application/json")
++            if p == "/minimap" and game.meta.get("map") in lib.mm:
++                return self.send(lib.mm[game.meta["map"]], "application/octet-stream")
++            self.send(b"not found", "text/plain", 404)
++
++    host = a.host
++    if host == "tailscale":
++        host = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True).stdout.split()[0]
++    srv = ThreadingHTTPServer((host, a.port), H)
++    url = f"http://{host}:{a.port}/" + (f"view?g={tok(Path(a.game).resolve())}" if a.game else "")
++    print(f"{url}  (looking in {len(roots)} folders)")
++    if not a.no_open:
++        webbrowser.open(url)
++    srv.serve_forever()
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/gameview_index.html b/tools/gameview_index.html
+new file mode 100644
+index 00000000..e3ef9212
+--- /dev/null
++++ b/tools/gameview_index.html
+@@ -0,0 +1,34 @@
++<!DOCTYPE html>
++<html><head><meta charset="utf-8"><title>games</title>
++<style>
++body{margin:0;background:#111;color:#ddd;font:13px/1.4 -apple-system,Helvetica,sans-serif}
++header{padding:10px 14px;border-bottom:1px solid #333;display:flex;gap:10px;align-items:center;position:sticky;top:0;background:#111}
++input{background:#222;color:#ddd;border:1px solid #444;border-radius:3px;padding:4px 8px;font:inherit;width:320px}
++table{border-collapse:collapse;width:100%}
++th,td{text-align:left;padding:4px 10px;border-bottom:1px solid #222;white-space:nowrap}
++th{color:#888;font-weight:500;position:sticky;top:45px;background:#111}
++tr.g{cursor:pointer}tr.g:hover{background:#1d1d1d}
++.live{color:#4c4;font-weight:600}.A{color:#3b7bff}.B{color:#ff4a3d}.draw{color:#aaa}.bad{color:#e33}
++td.batch{color:#999}
++</style></head><body>
++<header><b>Games</b><input id="q" placeholder="filter: batch, map, AI, name…"><span id="n" style="color:#888"></span></header>
++<table><thead><tr><th></th><th>batch</th><th>game</th><th>map</th><th>A</th><th>B</th><th>winner</th><th>min</th><th>end</th><th>when</th></tr></thead><tbody id="rows"></tbody></table>
++<script>
++let all=[];
++const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
++function ago(t){const s=Math.max(0,Date.now()/1000-t);if(s<90)return Math.round(s)+'s ago';if(s<5400)return Math.round(s/60)+'m ago';if(s<172800)return Math.round(s/3600)+'h ago';return new Date(t*1000).toLocaleDateString()}
++function render(){
++  const q=document.getElementById('q').value.toLowerCase();
++  const rows=all.filter(r=>!q||[r.batch,r.name,r.map,r.a,r.b,r.where].join(' ').toLowerCase().includes(q)).slice(0,1500);
++  document.getElementById('n').textContent=rows.length+' of '+all.length;
++  document.getElementById('rows').innerHTML=rows.map(r=>`<tr class="g" data-id="${r.id}">
++    <td>${r.kind==='live'?'<span class="live">● LIVE</span>':''}</td><td class="batch">${esc(r.batch)}</td><td>${esc(r.name)}</td><td>${esc(r.map)}</td>
++    <td>${esc(r.a||'')}</td><td>${esc(r.b||'')}</td>
++    <td class="${r.winner||''}">${r.kind==='live'?'':esc(r.winner)}</td><td>${r.min?(+r.min).toFixed(1):''}</td>
++    <td class="${r.valid===false||r.crashed?'bad':''}">${esc(r.reason||'')}${r.crashed?' CRASH':''}${r.valid===false?' INVALID':''}</td><td>${ago(r.when)}</td></tr>`).join('');
++}
++document.getElementById('rows').onclick=e=>{const tr=e.target.closest('tr.g');if(tr)location.href='/view?g='+tr.dataset.id};
++document.getElementById('q').oninput=render;
++async function load(){try{all=await (await fetch('/games')).json();render()}catch(e){}setTimeout(load,10000)}
++load();
++</script></body></html>

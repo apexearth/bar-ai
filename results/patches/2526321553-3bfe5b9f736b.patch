@@ -1,0 +1,75 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+index 6c7bc137..e8e18df9 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+@@ -916,6 +916,35 @@ string gGantryWhy = "";
+ float gGantryV = 0.f;
+ int gNextGantryWhyLog = 0;
+ 
++// What a metal spent through this gantry fights for, over a metal spent through the best line we already run.
++bool gLineWorthLogged = false;
++int gGantLiftAt = -1;
++int gGantLiftDef = -1;
++float gGantLift = 1.f;
++float gGantLiftBest = 0.f;
++float GantryLift(int d)
++{
++	if ((gGantLiftAt == ai.frame) && (gGantLiftDef == d))
++		return gGantLift;
++	gGantLiftAt = ai.frame;
++	gGantLiftDef = d;
++	float best = 0.f;
++	for (uint ci = 0; ci < ComLen(); ++ci) {
++		if (gComState[ci] != CS_FINISHED)
++			continue;
++		const int pd = gComDef[ci];
++		if (!Catalog::ValidId(pd) || Catalog::gMobile[pd] || (Catalog::gBuildsList[pd].length() == 0)
++			|| (SuperClassOf(pd) == SC_GANTRY))
++			continue;
++		const float w = PlantLineWorth(pd);
++		if (w > best)
++			best = w;
++	}
++	gGantLiftBest = best;
++	gGantLift = (best > 0.f) ? (PlantLineWorth(d) / best) : 1.f;
++	return gGantLift;
++}
++
+ // A nuke threat we know of: one of their silos seen, or a warhead that reached us.
+ bool AntiThreatKnown(int sc)
+ {
+@@ -947,13 +976,24 @@ void GantryWhyLog(CCircuitUnit@ unit, const string &in why, float v, const Want@
+ 		+ " bestV=" + formatFloat(w.value * 1000.f, "", 0, 2)
+ 		+ " inc=" + int((gIncEma > 0.f) ? gIncEma : Eco::MInc())
+ 		+ " over=" + int(OverflowM())
+-		+ " flight=" + gSuperFlight);
++		+ " flight=" + gSuperFlight
++		+ " lift=" + formatFloat(gGantLift, "", 0, 2)
++		+ " gantW=" + formatFloat((gGantLiftDef > 0) ? PlantLineWorth(gGantLiftDef) : 0.f, "", 0, 2)
++		+ " bestLineW=" + formatFloat(gGantLiftBest, "", 0, 2));
+ }
+ 
+ Want@ ProposeSuper(CCircuitUnit@ unit)
+ {
+ 	Want w;
+ 	Want wIns;
++	if (!gLineWorthLogged) {
++		gLineWorthLogged = true;
++		string s = "";
++		for (int d = 1; d <= Catalog::gDefCount; ++d)
++			if (Catalog::gAvailable[d] && !Catalog::gMobile[d] && (Catalog::gBuildsList[d].length() > 0))
++				s += " " + Catalog::Def(d).GetName() + "=" + formatFloat(PlantLineWorth(d), "", 0, 2);
++		AiLog("apex: line-worth t=" + ai.teamId + s);
++	}
+ 	if (ai.GetTunable("apex_super_want", TUNE_SUPER_WANT) <= 0.f)
+ 		return w;
+ 	const float budget = SuperBudget();
+@@ -1155,7 +1195,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
+ 			if (gapF < 0.f)
+ 				gapF = 0.f;
+ 			const float gapStream = gapF / ((fillS > 1.f) ? fillS : 60.f);
+-			gain = (OverflowM() + gapStream) * afford;
++			gain = (OverflowM() + gapStream) * afford * GantryLift(d);
+ 			// CAPABILITY INSURANCE (apexearth: "If the enemy comes at us
+ 			// with a Behemoth and we do not have one we are in big
+ 			// trouble"): the answer to enemy T3 has to exist BEFORE one is

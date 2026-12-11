@@ -1,0 +1,39 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+index e8e18df9..169b65b7 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+@@ -918,6 +918,7 @@ int gNextGantryWhyLog = 0;
+ 
+ // What a metal spent through this gantry fights for, over a metal spent through the best line we already run.
+ bool gLineWorthLogged = false;
++float gGantUnlock = 0.f;
+ int gGantLiftAt = -1;
+ int gGantLiftDef = -1;
+ float gGantLift = 1.f;
+@@ -979,7 +980,9 @@ void GantryWhyLog(CCircuitUnit@ unit, const string &in why, float v, const Want@
+ 		+ " flight=" + gSuperFlight
+ 		+ " lift=" + formatFloat(gGantLift, "", 0, 2)
+ 		+ " gantW=" + formatFloat((gGantLiftDef > 0) ? PlantLineWorth(gGantLiftDef) : 0.f, "", 0, 2)
+-		+ " bestLineW=" + formatFloat(gGantLiftBest, "", 0, 2));
++		+ " bestLineW=" + formatFloat(gGantLiftBest, "", 0, 2)
++		+ " unlock=" + formatFloat(gGantUnlock, "", 0, 2)
++		+ " armyFlow=" + formatFloat(ArmySpendFlow(), "", 0, 1));
+ }
+ 
+ Want@ ProposeSuper(CCircuitUnit@ unit)
+@@ -1195,7 +1198,14 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
+ 			if (gapF < 0.f)
+ 				gapF = 0.f;
+ 			const float gapStream = gapF / ((fillS > 1.f) ? fillS : 60.f);
+-			gain = (OverflowM() + gapStream) * afford * GantryLift(d);
++			// The first gantry is an unlock (his 12-09): a line of its own, at full price, plus the better units on
++			// every metal the army spends. Further gantries add only throughput, marked down by what they cost.
++			const float lift = GantryLift(d);
++			const bool firstGant = (SuperHave(SC_GANTRY) == 0)
++					&& ((ComCountOf(d, CS_FINISHED) + ComCountManned(d, CS_FRAMED | CS_ORDERED)) == 0);
++			gGantUnlock = (firstGant && (lift > 1.f)) ? ArmySpendFlow() * (lift - 1.f) : 0.f;
++			gain = firstGant ? ((OverflowM() + gapStream) * lift + gGantUnlock)
++					: ((OverflowM() + gapStream) * afford * lift);
+ 			// CAPABILITY INSURANCE (apexearth: "If the enemy comes at us
+ 			// with a Behemoth and we do not have one we are in big
+ 			// trouble"): the answer to enemy T3 has to exist BEFORE one is

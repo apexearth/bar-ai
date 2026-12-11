@@ -1,0 +1,155 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/air/nnair.as b/ai/Unstable/game-side/script/standard/manager/air/nnair.as
+index 6a266ed6..941fee2d 100644
+--- a/ai/Unstable/game-side/script/standard/manager/air/nnair.as
++++ b/ai/Unstable/game-side/script/standard/manager/air/nnair.as
+@@ -197,6 +197,59 @@ int NaEscortNeedN()
+ }
+ int gNaEscLogAt = 0, gNaEscSetLogAt = 0;
+ 
++// GO NOW OR GO WITH THE ESCORT (issue #7): the strike now at the escort we have, against the same strike once the
++// fighters it lacks are built, each as net metal per second over its cycle (escort build, flight out and back,
++// rebuilding what it loses). The wait wins only on that rate.
++int gNaEscWaitN = 0, gNaEscWaitLogAt = 0;
++float NaEscortEtaS(float missDps)
++{
++	const bool t2 = (gFighter !is null) && (Have(gPlant2) > 0);
++	CCircuitDef@ fd = t2 ? gFighter : gFighter1;
++	CCircuitDef@ pd = t2 ? gPlant2 : gPlant1;
++	if ((fd is null) || (pd is null) || (Have(pd) <= 0))
++		return -1.f;
++	const float per = NaAirDps(int(fd.id));
++	const float bp = Catalog::gBuildPower[int(pd.id)] * float(Have(pd));
++	const float inc = Eco::MInc();
++	if ((per <= 0.f) || (bp <= 0.f) || (inc <= 0.f))
++		return -1.f;
++	const float n = ceil(missDps / per);
++	const float tB = n * Catalog::gBuildTime[int(fd.id)] / bp;
++	const float tM = n * Catalog::gCostM[int(fd.id)] / inc;
++	return (tB > tM) ? tB : tM;
++}
++
++bool NaEscortWaitPays(const NaCand@ c, NaPrice@ now, float escD, int n, float h, float dps1, float cost1, float spd,
++	float obs)
++{
++	if (!NaEscortOn() || (gNaFtrNeed <= escD) || (now is null))
++		return false;
++	const float tE = NaEscortEtaS(gNaFtrNeed - escD);
++	if (tE <= 0.f)
++		return false;
++	NaPrice@ full = NaPrice();
++	NaEval(c, now.aaPath, NaEscorted(0, NaFighterAA(c.at, now.flyS), gNaFtrNeed), n, h, dps1, cost1, spd, now.flyS,
++		true, obs, full);
++	if (full.netM <= 0.f)
++		return false;
++	const float inc = Eco::MInc();
++	const float cycNow = 2.f * now.flyS + ((inc > 0.f) ? now.lossM / inc : 0.f);
++	const float cycFull = tE + 2.f * now.flyS + ((inc > 0.f) ? full.lossM / inc : 0.f);
++	const float rNow = now.netM / ((cycNow > 1.f) ? cycNow : 1.f);
++	const float rFull = full.netM / ((cycFull > 1.f) ? cycFull : 1.f);
++	const bool wait = rFull > rNow;
++	if (wait)
++		++gNaEscWaitN;
++	if (ai.frame >= gNaEscWaitLogAt) {
++		gNaEscWaitLogAt = ai.frame + 30 * SECOND;
++		AiLog(Factory::T() + "apex: escort-wait t=" + ai.teamId + " wait=" + (wait ? 1 : 0) + " netNow=" + int(now.netM)
++			+ " netFull=" + int(full.netM) + " etaS=" + int(tE) + " cycNow=" + int(cycNow) + " cycFull=" + int(cycFull)
++			+ " lossNow=" + int(now.lossM) + " lossFull=" + int(full.lossM) + " escD=" + int(escD)
++			+ " need=" + int(gNaFtrNeed) + " waits=" + gNaEscWaitN);
++	}
++	return wait;
++}
++
+ // What a dead economy building costs them: its metal, and its output until one
+ // of their constructors walks out from their base and builds it again.
+ float NaPrizeOf(int d, const AIFloat3& in at, const AIFloat3& in foe, float spotInc)
+@@ -1098,9 +1151,11 @@ int NaDecide(int kind, const string why)
+ 				+ " wingBuys=" + (WingBuys() ? 1 : 0) + " lead=" + (IsAirLead() ? 1 : 0) + " held=" + int(StandingHeldMass()));
+ 		}
+ 	}
++	const bool escWait = have && (kind == 0) && (bestI < cs.length())
++		&& NaEscortWaitPays(cs[bestI], best, escD, n, h, dps1, cost1, spd, obs);
+ 	int rule;
+ 	if (have)
+-		rule = (best.netM > gNaAskWait) ? NA_GO : NA_WAIT;
++		rule = ((best.netM > gNaAskWait) && !escWait) ? NA_GO : NA_WAIT;
+ 	else
+ 		rule = legacy ? NA_GO : NA_WAIT;   // nothing of theirs known: the wing's own clock
+ 	array<float> st;
+diff --git a/ai/Unstable/game-side/script/standard/manager/air/state.as b/ai/Unstable/game-side/script/standard/manager/air/state.as
+index a912702e..ef560b32 100644
+--- a/ai/Unstable/game-side/script/standard/manager/air/state.as
++++ b/ai/Unstable/game-side/script/standard/manager/air/state.as
+@@ -402,6 +402,7 @@ const string TV_AIRRAIDZ = "airraidz";
+ int gNextRaidPub = 0;
+ int gNextInterceptCmd = 0;
+ int gNextAimLog = 0;
++int gNextJoinLog = 0;
+ int gInterceptTarget = -1;
+ array<Id>@ gMatesCache = null;
+ 
+diff --git a/ai/Unstable/game-side/script/standard/manager/air/update.as b/ai/Unstable/game-side/script/standard/manager/air/update.as
+index afa224c2..4562f692 100644
+--- a/ai/Unstable/game-side/script/standard/manager/air/update.as
++++ b/ai/Unstable/game-side/script/standard/manager/air/update.as
+@@ -241,7 +241,16 @@ void Intercept()
+ 	}
+ 	if (!fixedRoster)
+ 		gInterceptRoster.resize(0);
+-	int sent = 0, held = 0;
++	// issue #9: a roster smaller than the raid takes the fighters freed or built since, and an escort leaves a plane
++	// worth less than the raid; both in metal
++	float rosterM = 0.f;
++	for (uint i = 0; fixedRoster && (i < gInterceptRoster.length()); ++i) {
++		CCircuitUnit@ u = ai.GetTeamUnit(gInterceptRoster[i]);
++		if (u !is null)
++			rosterM += Catalog::gCostM[int(u.circuitDef.id)];
++	}
++	const bool open = fixedRoster && (worstRaid > rosterM);
++	int sent = 0, held = 0, joined = 0, diverted = 0;
+ 	for (int pass = 0; pass < 2; ++pass) {
+ 		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
+ 		if (fd is null)
+@@ -252,14 +261,27 @@ void Intercept()
+ 		AIFloat3 aim = to;
+ 		bool aimed = false;
+ 		for (uint i = 0; i < wings.length(); ++i) {
+-			if ((wings[i] is null) || InWave(wings[i].id) || Covering(wings[i].id))
++			if ((wings[i] is null) || InWave(wings[i].id))
+ 				continue;
+-			if (fixedRoster && !InList(gInterceptRoster, wings[i].id)) {
++			if (Covering(wings[i].id)) {
++				const int k = gCoverUnit.find(wings[i].id);
++				CCircuitUnit@ vip = (k >= 0) ? ai.GetTeamUnit(gCoverVip[uint(k)]) : null;
++				const float vipM = (vip !is null) ? Catalog::gCostM[int(vip.circuitDef.id)] : 0.f;
++				if ((k < 0) || (worstRaid <= vipM))
++					continue;
++				gCoverUnit.removeAt(uint(k));
++				gCoverVip.removeAt(uint(k));
++				++diverted;
++			}
++			if (fixedRoster && !open && !InList(gInterceptRoster, wings[i].id)) {
+ 				++held;
+ 				continue;
+ 			}
+-			if (!fixedRoster)
++			if (!fixedRoster || !InList(gInterceptRoster, wings[i].id)) {
+ 				gInterceptRoster.insertLast(wings[i].id);
++				if (fixedRoster)
++					++joined;
++			}
+ 			if (!aimed) {
+ 				aimed = true;
+ 				aim = FoeAirNow(to, wings[i].GetPos(ai.frame),
+@@ -276,6 +298,12 @@ void Intercept()
+ 		}
+ 	}
+ 	Military::JwRefused(int(Task::FightType::AA), held);
++	if (((joined > 0) || (diverted > 0)) && (ai.frame >= gNextJoinLog)) {
++		gNextJoinLog = ai.frame + 20 * SECOND;
++		AiLog(Factory::T() + "apex: intercept-join t=" + ai.teamId + " ally=t" + worst + " raid=" + int(worstRaid)
++			+ " rosterM=" + int(rosterM) + " joined=" + joined + " diverted=" + diverted + " roster="
++			+ gInterceptRoster.length() + " sent=" + sent);
++	}
+ 	if ((sent > 0) && (gInterceptTarget != worst)) {
+ 		gInterceptTarget = worst;
+ 		AiLog(Factory::T() + "apex: intercepting for ally t" + worst

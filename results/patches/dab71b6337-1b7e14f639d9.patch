@@ -1,0 +1,185 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+index e10195dd..62ae771d 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+@@ -60,17 +60,18 @@ void LrLetGo(array<CCircuitUnit@>@ guns, bool stop)
+ 	gLrTarget.resize(0);
+ }
+ 
+-// The share of a cell's hit points our shells land per shell fired, through domes of charge q recharging r per
+-// second: (h + q) / (d - r) to break it where it took h / d bare; nothing while the domes recharge as fast as we hit.
+-float LrLand(float h, float d, float q, float r)
++// The share of a cell's hit points our shells land per second fired, through domes of charge q recharging r per
++// second: the domes drain at our damage to shields ds (a Bertha shell does half to a shield), then the cell takes d,
++// so h / d bare becomes q / (ds - r) + h / d; nothing while the domes recharge as fast as we drain them.
++float LrLand(float h, float d, float ds, float q, float r)
+ {
+ 	if ((q <= 0.f) && (r <= 0.f))
+ 		return 1.f;
+-	if (d <= r)
++	if ((ds <= r) || (d <= 0.f))
+ 		return 0.f;
+ 	if (h < 1.f)
+ 		h = 1.f;
+-	return h * (d - r) / (d * (h + q));
++	return (h / d) / (q / (ds - r) + h / d);
+ }
+ 
+ bool LrpcFocusOn()
+@@ -85,7 +86,7 @@ void UpdateLrpc()
+ 	gLrNextAt = ai.frame + 10 * SECOND;
+ 	// our guns
+ 	array<CCircuitUnit@> guns;
+-	array<float> reach, gdps;
++	array<float> reach, gdps, gsdps;
+ 	float splash = 0.f;
+ 	int shotMask = 0;
+ 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+@@ -100,6 +101,7 @@ void UpdateLrpc()
+ 			guns.insertLast(us[k]);
+ 			reach.insertLast(Catalog::gMaxRange[d]);
+ 			gdps.insertLast(Catalog::gDps[d]);
++			gsdps.insertLast(Catalog::gShieldDps[d]);
+ 			shotMask |= Catalog::gShotSh[d];
+ 			if (Catalog::gAoe[d] * 1.25f > splash)
+ 				splash = Catalog::gAoe[d] * 1.25f;
+@@ -195,11 +197,12 @@ void UpdateLrpc()
+ 		const int c = used[u];
+ 		const AIFloat3 at(cx[c] / cm[c], 0.f, cz[c] / cm[c]);
+ 		uAt[u] = at;
+-		float dps = 0.f;
++		float dps = 0.f, sdps = 0.f;
+ 		for (uint g = 0; g < guns.length(); ++g)
+ 			if (guns[g].GetPos(ai.frame).distance2D(at) <= reach[g]) {
+ 				++uN[u];
+ 				dps += gdps[g];
++				sdps += gsdps[g];
+ 			}
+ 		array<int> sg;
+ 		array<float> sq, sr;
+@@ -221,7 +224,7 @@ void UpdateLrpc()
+ 				sr[uint(k)] += Catalog::gShieldRegen[d];
+ 			}
+ 		}
+-		uF[u] = LrLand(ch[c], dps, q, r);
++		uF[u] = LrLand(ch[c], dps, sdps, q, r);
+ 		if (sg.length() > 0)
+ 			++domed;
+ 		// an army is also worth what of ours it reaches before the next look (its reach plus ten seconds' walk), up to
+@@ -237,7 +240,7 @@ void UpdateLrpc()
+ 		if (uN[u] == 0)
+ 			continue;
+ 		for (uint k = 0; k < sg.length(); ++k)
+-			gUn[uint(sg[k])] += uV[u] * (LrLand(ch[c], dps, q - sq[k], r - sr[k]) - uF[u]);
++			gUn[uint(sg[k])] += uV[u] * (LrLand(ch[c], dps, sdps, q - sq[k], r - sr[k]) - uF[u]);
+ 	}
+ 	for (uint i = 0; i < gCmK.length(); ++i) {
+ 		const int g = gCmG[i];
+diff --git a/ai/Unstable/game-side/script/standard/manager/catalog.as b/ai/Unstable/game-side/script/standard/manager/catalog.as
+index 1344eaf7..35abcbbf 100644
+--- a/ai/Unstable/game-side/script/standard/manager/catalog.as
++++ b/ai/Unstable/game-side/script/standard/manager/catalog.as
+@@ -109,6 +109,7 @@ array<float> gShieldP;   // ...and the hit points it holds
+ array<float> gShieldRegen;  // ...and what it recharges per second
+ array<int> gShieldIT;       // the shield's interceptType: it stops a shot whose gShotSh shares a bit
+ array<int> gShotSh;         // OR of our weapons' interceptedByShieldType
++array<float> gShieldDps;    // what its weapons take off a shield's charge a second (its damage to the shields class)
+ array<float> gAntiR;        // a nuke interceptor's cover radius
+ array<bool> gRezzer;     // can resurrect wrecks
+ array<float> gSurfT;     // threat vs surface targets
+@@ -172,7 +173,7 @@ void Init()
+ 	gAimTrue.resize(n); gDumbFire.resize(n);
+ 	gSurfT.resize(n); gAirT.resize(n); gWaterT.resize(n); gRole.resize(n); gKamikaze.resize(n);
+ 	gShield.resize(n); gShieldR.resize(n); gShieldP.resize(n); gRezzer.resize(n);
+-	gShieldRegen.resize(n); gShieldIT.resize(n); gShotSh.resize(n); gAntiR.resize(n);
++	gShieldRegen.resize(n); gShieldIT.resize(n); gShotSh.resize(n); gShieldDps.resize(n); gAntiR.resize(n);
+ 	gAvailable.resize(n);
+ 	gBuildsList.resize(n); gBuiltBy.resize(n);
+ 
+@@ -267,6 +268,7 @@ void Init()
+ 		gShieldRegen[i]  = cdef.GetShieldRegen();
+ 		gShieldIT[i]     = cdef.GetShieldIntercept();
+ 		gShotSh[i]       = cdef.GetShotShieldMask();
++		gShieldDps[i]    = (ShieldArmor() >= 0) ? cdef.GetDpsVs(ShieldArmor()) : gDps[i];
+ 		gAntiR[i]        = cdef.GetAntiCover();
+ 		gRezzer[i]       = cdef.IsRezAble();
+ 		gSurfT[i]        = cdef.GetSurfThreat();
+@@ -507,6 +509,21 @@ void Init()
+ // Accessors and derived helpers -- pure reads.
+ //------------------------------------------------------------------------------
+ 
++// The engine numbers armour classes in sorted order after "default" (script/common.as InitArmordef, which only the
++// init module compiles); a shield's charge takes the "shields" class's damage.
++int gShieldArmor = -2;
++int ShieldArmor()
++{
++	if (gShieldArmor != -2)
++		return gShieldArmor;
++	array<string> a = {"commanders", "scavboss", "indestructable", "crawlingbombs", "walls", "standard", "space",
++		"mines", "nanos", "vtol", "shields", "lboats", "hvyboats", "subs", "raptor"};
++	a.sortAsc();
++	const int k = a.find("shields");
++	gShieldArmor = (k >= 0) ? (k + 1) : -1;
++	return gShieldArmor;
++}
++
+ bool ValidId(int defId)
+ {
+ 	return (defId >= 1) && (defId <= gDefCount);
+@@ -782,7 +799,7 @@ void Dump()
+ 			+ " hp=" + formatFloat(gHealth[i], "", 0, 0)
+ 			+ " role=" + gRole[i]
+ 			+ " builds=" + gBuildsList[i].length()
+-			+ " shieldIT=" + gShieldIT[i] + " shotSh=" + gShotSh[i] + " antiR=" + int(gAntiR[i])
++			+ " shieldIT=" + gShieldIT[i] + " shotSh=" + gShotSh[i] + " shDps=" + int(gShieldDps[i]) + " antiR=" + int(gAntiR[i])
+ 			+ " shieldRegen=" + formatFloat(gShieldRegen[i], "", 0, 1));
+ 	}
+ }
+diff --git a/tools/scenarios/shield_unlock.json b/tools/scenarios/shield_unlock.json
+index 782ece43..93c932a6 100644
+--- a/tools/scenarios/shield_unlock.json
++++ b/tools/scenarios/shield_unlock.json
+@@ -1,15 +1,17 @@
+ {
+-  "about": "Counters phase 2 (todo/counters-and-unlocks.md): 3 Big Berthas at our start against 3 fusions at theirs under two plasma shields (each 6175 charge, 130 a second back, 550 radius), and 8 bare mexes near the centre. Three Berthas send about 370 a second, the two domes take back 260 of it while they stand, so shells at the fusions mostly feed the shields. Read through the shields, the generators are worth the fusions they cover and the battery breaks them first",
+-  "passes": "a shield generator dies, and at least two fusions after it",
++  "about": "Counters phase 2 (todo/counters-and-unlocks.md): 3 Big Berthas at our start against 3 fusions at theirs under two plasma shields (each 6175 charge, 130 a second back, 550 radius), and 8 bare mexes near the centre. A Bertha shell does half its damage to a shield (812), so three drain 185 a second against the domes' 260 of recharge: nothing under them can be broken, and every shell sent there is wasted. Both builds fed the domes and killed nothing (12-10)",
++  "passes": "the battery does not feed domes it cannot break (3 Berthas drain 185 a second of shield, the domes recharge 260): it kills the bare mexes instead",
+   "map": "Geyser Plains",
+   "seconds": 300,
+   "units": [
+     {"side": 0, "def": "armbrtha", "n": 3, "at": ["s0", 0, 0], "spacing": 120, "order": "ai"},
++    {"side": 0, "def": "armafus", "n": 2, "at": ["s0", -400, 0], "spacing": 200, "order": "ai"},
++    {"side": 0, "def": "armestor", "n": 2, "at": ["s0", -400, 300], "spacing": 120, "order": "ai"},
+     {"side": 1, "def": "corfus", "n": 3, "at": ["s1", -250, 0], "spacing": 250, "order": "ai"},
+     {"side": 1, "def": "corgate", "n": 2, "at": ["s1", -125, 220], "spacing": 250, "order": "ai"},
+     {"side": 1, "def": "cormex", "n": 8, "at": ["c", -300, 0], "spacing": 260, "order": "ai"}
+   ],
+   "expect": [
+-    {"killed:corgate": [">=", 1], "killed:corfus": [">=", 2]}
++    {"killed:cormex": [">=", 6]}
+   ]
+ }
+diff --git a/tools/scenarios/shield_break.json b/tools/scenarios/shield_break.json
+new file mode 100644
+index 00000000..08ae3b24
+--- /dev/null
++++ b/tools/scenarios/shield_break.json
+@@ -0,0 +1,17 @@
++{
++  "about": "Counters phase 2: shield_unlock with 5 Berthas, enough to break the domes. Read through the shields at their damage to shields, the generators are worth the fusions they cover and the battery breaks them first",
++  "passes": "5 Berthas drain 308 a second of shield against 260 of recharge: a shield generator dies first, then the fusions",
++  "map": "Geyser Plains",
++  "seconds": 300,
++  "units": [
++    {"side": 0, "def": "armbrtha", "n": 5, "at": ["s0", 0, 0], "spacing": 120, "order": "ai"},
++    {"side": 0, "def": "armafus", "n": 2, "at": ["s0", -400, 0], "spacing": 200, "order": "ai"},
++    {"side": 0, "def": "armestor", "n": 2, "at": ["s0", -400, 300], "spacing": 120, "order": "ai"},
++    {"side": 1, "def": "corfus", "n": 3, "at": ["s1", -250, 0], "spacing": 250, "order": "ai"},
++    {"side": 1, "def": "corgate", "n": 2, "at": ["s1", -125, 220], "spacing": 250, "order": "ai"},
++    {"side": 1, "def": "cormex", "n": 8, "at": ["c", -300, 0], "spacing": 260, "order": "ai"}
++  ],
++  "expect": [
++    {"killed:corgate": [">=", 1], "killed:corfus": [">=", 2]}
++  ]
++}

@@ -1,0 +1,615 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+index 7cf2fd0b..c71549d9 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/lrpc.as
+@@ -64,6 +64,18 @@ void LrLetGo(array<CCircuitUnit@>@ guns, bool stop)
+ // The share of a cell's hit points our shells land per second fired, through domes of charge q recharging r per
+ // second: the domes drain at our damage to shields ds (a Bertha shell does half to a shield), then the cell takes d,
+ // so h / d bare becomes q / (ds - r) + h / d; nothing while the domes recharge as fast as we drain them.
++// A seen dome over p still holding charge against these shells: what they hit there is the charge, not hp.
++bool LrDomeUp(const AIFloat3 &in p, int shotMask)
++{
++	for (uint i = 0; (i < gCmK.length()) && (shotMask != 0); ++i) {
++		const int d = gCmD[i];
++		if ((gCmK[i] == CK_SHIELD) && (gCmQ[i] > 0.f) && ((Catalog::gShieldIT[d] & shotMask) != 0)
++				&& (gCmP[i].SqDistance2D(p) < Catalog::gShieldR[d] * Catalog::gShieldR[d]))
++			return true;
++	}
++	return false;
++}
++
+ float LrLand(float h, float d, float ds, float q, float r)
+ {
+ 	if ((q <= 0.f) && (r <= 0.f))
+@@ -113,7 +125,8 @@ void UpdateLrpc()
+ 	// the damage the held guns sent since the last look, at their targets
+ 	const float dt = (gLrShotAt < 0) ? 0.f : float(ai.frame - gLrShotAt) / float(SECOND);
+ 	gLrShotAt = ai.frame;
+-	for (uint g = 0; (g < guns.length()) && (dt > 0.f); ++g) {
++	const bool domeUp = gLrHave && LrDomeUp(gLrFocus, shotMask);
++	for (uint g = 0; (g < guns.length()) && (dt > 0.f) && !domeUp; ++g) {
+ 		const int have = gLrOrdered.find(int(guns[g].id));
+ 		if (have < 0)
+ 			continue;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/crewelect.as b/ai/Unstable/game-side/script/standard/manager/brain/market/crewelect.as
+index 84a4cfeb..6a1f543c 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/crewelect.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/crewelect.as
+@@ -26,7 +26,7 @@ final class CrewShare {
+ }
+ array<CrewShare@> gCs;   // oldest first
+ int gCsRun = 0, gCsPub = 0, gCsShared = 0;
+-int gCsBrkDanger = 0, gCsBrkRole = 0, gCsBrkSpent = 0;
++int gCsBrkDanger = 0, gCsBrkSpent = 0;
+ int gNextCsLog = 0;
+ void CrewNoteRun() { ++gCsRun; }
+ 
+@@ -135,25 +135,7 @@ IUnitTask@ CrewTake(CCircuitUnit@ unit)
+ 	}
+ 	if (s is null)
+ 		return null;
+-	array<uint> order;
+-	const int role = ConRoleOf(unit);
+-	if ((role >= 0) && (CategoryOf(s.list[0].kind) != role)) {
+-		for (uint i = 0; i < s.list.length(); ++i)
+-			if (CategoryOf(s.list[i].kind) == role)
+-				order.insertLast(i);
+-		if (order.length() == 0) {
+-			++gCsBrkRole;
+-			return null;
+-		}
+-		for (uint i = 0; i < s.list.length(); ++i)
+-			if (CategoryOf(s.list[i].kind) != role)
+-				order.insertLast(i);
+-	} else {
+-		for (uint i = 0; i < s.list.length(); ++i)
+-			order.insertLast(i);
+-	}
+-	for (uint o = 0; o < order.length(); ++o) {
+-		const uint i = order[o];
++	for (uint i = 0; i < s.list.length(); ++i) {
+ 		if (s.cap[i] < 0)
+ 			s.cap[i] = CrewCap(s.list[i]);
+ 		if (s.taken[i] >= s.cap[i])
+@@ -187,8 +169,8 @@ void CrewElectLog()
+ 	gNextCsLog = ai.frame + 60 * SECOND;
+ 	AiLog(Factory::T() + "apex: crew-elect-stat t=" + ai.teamId + " on=" + (CrewElectOn() ? 1 : 0)
+ 		+ " run=" + gCsRun + " shared=" + gCsShared
+-		+ " breakoff=" + (gCsBrkDanger + gCsBrkRole + gCsBrkSpent)
+-		+ " (danger=" + gCsBrkDanger + " role=" + gCsBrkRole + " spent=" + gCsBrkSpent + ")"
++		+ " breakoff=" + (gCsBrkDanger + gCsBrkSpent)
++		+ " (danger=" + gCsBrkDanger + " spent=" + gCsBrkSpent + ")"
+ 		+ " pub=" + gCsPub
+ 		+ " crew=" + formatFloat((gCsPub > 0) ? float(gCsPub + gCsShared) / float(gCsPub) : 0.f, "", 0, 2)
+ 		+ " live=" + gCs.length());
+@@ -196,7 +178,6 @@ void CrewElectLog()
+ 	gCsPub = 0;
+ 	gCsShared = 0;
+ 	gCsBrkDanger = 0;
+-	gCsBrkRole = 0;
+ 	gCsBrkSpent = 0;
+ }
+ 
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+index fe4edcf0..f61272a5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+@@ -2450,14 +2450,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
+ 			+ " mean=" + formatFloat(float(gOfferSum) / float((gOfferN > 0) ? gOfferN : 1), "", 0, 2)
+ 			+ " |" + mix);
+ 	}
+-	// THE SPLIT OF NEED, read off the full list before any hoist or role.
+-	if (ranked.length() > 0) {
+-		array<int> cbC;
+-		array<float> wtC;
+-		ConRoleCensus(wtC, DrawWeights(ranked, cbC, wtC));
+-		ConRoleLog();
++	if (ranked.length() > 0)
+ 		DefRoleLog();
+-	}
+ 	// THE ETA LAYER. Shadow-logs always; re-ranks the economic categories only
+ 	// while apex_eta is on. Above the panics on purpose -- those are safety and
+ 	// keep their hoist; this only decides which economy want represents its
+@@ -3652,7 +3646,6 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
+ 			+ " t=" + formatFloat(top.tCost, "", 0, 0) + ")"
+ 			+ " nn=" + formatFloat(top.nnMult, "", 0, 3)
+ 			+ " why=" + why
+-			+ ((ConRoleOf(unit) >= 0) ? (" role=" + CatName(ConRoleOf(unit))) : "")
+ 			+ ((next is null) ? " over nothing"
+ 				: (" over " + CatName(CategoryOf(next.kind)) + "/" + KindName(next.kind)
+ 					+ " v=" + formatFloat(next.value * 1000.f, "", 0, 2))));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/defrole.as b/ai/Unstable/game-side/script/standard/manager/brain/market/defrole.as
+index cb2242b5..0ab3dacf 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/defrole.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/defrole.as
+@@ -148,7 +148,6 @@ bool DefRoleApply(CCircuitUnit@ unit, array<Want@>@ ranked)
+ 		gDrOf[id] = true;
+ 		++gDrHeld;
+ 		++gDrTaken;
+-		ConRoleForget(id);
+ 		CrewForget(id);
+ 	}
+ 	uint at = 0;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as b/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as
+index 19a6890e..85a43940 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as
+@@ -1144,7 +1144,6 @@ void WorkerGone(Id id)
+ {
+ 	for (uint i = 0; i < gWorkerIds.length(); ++i) {
+ 		if (gWorkerIds[i] == id) {
+-			ConRoleForget(int(id));
+ 			CrewForget(int(id));
+ 			DefRoleForget(int(id));
+ 			gWorkerBorn.removeAt(i);
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_want.as b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_want.as
+index 107912cc..096a5696 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_want.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_want.as
+@@ -224,7 +224,7 @@ bool TeamObsCut(Want@ w)
+ array<string> gTobWhy;
+ array<int> gTobN;
+ array<int> gTobCutN;
+-int gTobFieldLent = 0, gTobRoleLent = 0, gTobBfPriced = 0, gTobCovPriced = 0, gTobRefillCut = 0;
++int gTobFieldLent = 0, gTobBfPriced = 0, gTobCovPriced = 0, gTobRefillCut = 0;
+ int gTobNextLog = 0;
+ void TobPathNote(const string& in why, Want@ top)
+ {
+@@ -249,7 +249,7 @@ void TobPathLog()
+ 		return;
+ 	gTobNextLog = ai.frame + 60 * SECOND;
+ 	string ln = Factory::T() + "apex: t1tower-path t=" + ai.teamId
+-		+ " fieldLent=" + gTobFieldLent + " roleLent=" + gTobRoleLent
++		+ " fieldLent=" + gTobFieldLent
+ 		+ " bfPriced=" + gTobBfPriced + " covPriced=" + gTobCovPriced
+ 		+ " refillCut=" + gTobRefillCut + " |";
+ 	for (uint i = 0; i < gTobWhy.length(); ++i)
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/roles.as b/ai/Unstable/game-side/script/standard/manager/brain/market/roles.as
+index 8ed48376..cfbf45ba 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/roles.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/roles.as
+@@ -1,194 +1,4 @@
+ namespace Market {
+-// CONSTRUCTOR ROLES (apexearth 2026-09-08): "assign roles to our constructors
+-// by a % based on what it sees as a split of our needs... give an engineer a
+-// special role to do only that job until our brain decides it is no longer
+-// needed... leave some cons as open unroled cons."
+-//
+-// The split is the draw's own ticket share per category, smoothed over
+-// apex_role_tau seconds, floored by the unmet share of the category's own
+-// target where it has one (apexearth 2026-09-13: roles from target gaps --
+-// the ticket share alone starves exactly what the draw starves, and a
+-// category's target is the one number that says the hands are missing).
+-// apex_role_share of the hands hold a role; the rest stay open and elect as
+-// before. A roled hand elects inside its category until its
+-// category is over quota or offers it nothing, and the commander is always
+-// open. A role changes which want a hand takes FIRST, never whether: the rest
+-// of its list stays behind the category, so a refused category falls through.
+-array<float> gRoleShare(CAT_N, 0.f);
+-int gRoleCensusAt = -999999;
+-array<int> gRoleOf(32001, -1);      // per unit id, Spring ids cap at 32k
+-array<int> gRoleCount(CAT_N, 0);
+-array<int> gRoleQuota(CAT_N, 0);
+-int gRoleCountAt = -999999;
+-int gNextRolesLog = 0;
+-int gRoleTaken = 0;
+-int gRoleDropped = 0;
+-int gRoleFell = 0;      // released because the category could not be executed
+-// When a category last fell: a role is not handed out again for ground the
+-// executor is refusing (measured: 823 role=sense elections in five minutes
+-// on one seat, each refused at the chokepoint and re-assigned the next tick).
+-array<int> gCatFellAt(CAT_N, -999999);
+-const int CAT_FELL_HOLD = 30 * SECOND;
+-
+-void NoteCategoryFell(int c)
+-{
+-	if ((c >= 0) && (c < CAT_N))
+-		gCatFellAt[c] = ai.frame;
+-}
+-
+-void ConRoleCensus(const array<float>& in wt, float sum)
+-{
+-	if (sum <= 0.f)
+-		return;
+-	const float tau = ai.GetTunable("apex_role_tau", TUNE_ROLE_TAU);
+-	float a = 1.f;
+-	if ((gRoleCensusAt > -999999) && (tau > 1.f)) {
+-		a = float(ai.frame - gRoleCensusAt) / (tau * float(SECOND));
+-		if (a > 1.f)
+-			a = 1.f;
+-	}
+-	gRoleCensusAt = ai.frame;
+-	for (int c = 0; c < CAT_N; ++c)
+-		gRoleShare[c] += (wt[c] / sum - gRoleShare[c]) * a;
+-}
+-
+-// The unmet share of a category's target, 0..1; 0 where no target exists.
+-float CatGapFrac(int c)
+-{
+-	if (c == CAT_DEFENCE) {
+-		const float t = DefenceTarget();
+-		if (t <= 1.f)
+-			return 0.f;
+-		const float g = t - DefenceValue() - DefenceInFlightM();
+-		return (g <= 0.f) ? 0.f : ((g > t) ? 1.f : g / t);
+-	}
+-	if (c == CAT_BP) {
+-		const float g = BPGap();
+-		const float t = BPCapacity() + g;
+-		return ((g <= 0.f) || (t <= 1.f)) ? 0.f : (g / t);
+-	}
+-	if (c == CAT_ENERGY) {
+-		// Energy thrown away is energy work too -- the converters only an
+-		// advanced hand can raise (a safe seat wasted two thirds of 15k E/s
+-		// while its T2 cons were all on the defence role).
+-		const float lack = 1.f - EFeedShare();
+-		const float eInc = Eco::EInc();
+-		float waste = (eInc > 1.f) ? (gEExcessEma / eInc) : 0.f;
+-		if (waste > 1.f)
+-			waste = 1.f;
+-		return (waste > lack) ? waste : lack;
+-	}
+-	return 0.f;
+-}
+-
+-array<float> gRoleNeed(CAT_N, 0.f);
+-
+-void ConRoleRecount()
+-{
+-	if (gRoleCountAt == ai.frame)
+-		return;
+-	gRoleCountAt = ai.frame;
+-	for (int c = 0; c < CAT_N; ++c)
+-		gRoleCount[c] = 0;
+-	for (uint i = 0; i < gWorkerIds.length(); ++i) {
+-		const int id = int(gWorkerIds[i]);
+-		if ((id < 0) || (id >= int(gRoleOf.length())))
+-			continue;
+-		const int r = gRoleOf[id];
+-		if (r >= 0)
+-			++gRoleCount[r];
+-	}
+-	const float shareK = ai.GetTunable("apex_role_share", TUNE_ROLE_SHARE);
+-	const int roled = int(float(gWorkerIds.length()) * shareK);
+-	float sum = 0.f;
+-	for (int c = 0; c < CAT_N; ++c) {
+-		// the economy-only benchmark has no army to produce, so no hand holds the production role (his 10-20 game:
+-		// a production-roled air con bought a vehicle plant and a bot lab after the air labs stood)
+-		const bool noArmy = EcoOnly() && (c == CAT_PRODUCE);
+-		const float gap = noArmy ? 0.f : CatGapFrac(c);
+-		gRoleNeed[c] = noArmy ? 0.f : ((gap > gRoleShare[c]) ? gap : gRoleShare[c]);
+-		sum += gRoleNeed[c];
+-	}
+-	for (int c = 0; c < CAT_N; ++c)
+-		gRoleQuota[c] = (sum > 0.f)
+-				? int(gRoleNeed[c] / sum * float(roled) * ((c == CAT_DEFENCE) ? gGunpMul : 1.f) + 0.5f) : 0;
+-	if (EcoHandOn() && (gWorkerIds.length() >= 2) && (gRoleQuota[CAT_ENERGY] < 1))
+-		gRoleQuota[CAT_ENERGY] = 1;
+-}
+-
+-// THE ECONOMY HAND (his 10-14: "you need to have at least one of them always building something for
+-// the economy... a dedicated role restricts what a con is willing to do"): with two hands or more one
+-// holds the energy role, and the draw's ticket share never releases it -- that share is lowest exactly
+-// when energy is starved.
+-bool EcoHandOn() { return ai.GetTunable("apex_eco_hand", TUNE_ECO_HAND) > 0.f; }
+-int gEcoHandKept = 0, gEcoHandLent = 0;
+-
+-// A ROLE RESERVES A HAND FOR WORK WORTH DOING, NOT FOR ANY WORK. A category
+-// earns one of the R roled hands when the draw itself would hand it at least
+-// one of R elections -- its sharpened ticket share is at least 1/R. Below
+-// that the category's best want is worthless by the market's own arithmetic
+-// (the eco seat's defence-roled hands bought Bulwarks in the safe corner at
+-// v=0.09 over assist at v=52), and the hand is released to the draw.
+-array<int> gRwCatBest;
+-array<float> gRwWt;
+-array<Want@>@ gRwRanked;
+-float gRwSum = 0.f;
+-void RoleWorthPrep(array<Want@>@ ranked)
+-{
+-	@gRwRanked = ranked;
+-	gRwSum = DrawWeights(ranked, gRwCatBest, gRwWt);
+-}
+-
+-// Whether the category's best want is one its TARGET counts: a turret closes
+-// the defence gap, dragon's teeth do not (a T1 hand's only ground-defence
+-// candidate once the turret is routed out, and the role hoisted it 150 times
+-// a game at v=0.06).
+-bool RoleWantClosesGap(int c)
+-{
+-	if ((gRwRanked is null) || (gRwCatBest[c] < 0)
+-		|| (gRwCatBest[c] >= int(gRwRanked.length())))
+-		return false;
+-	const Want@ w = gRwRanked[uint(gRwCatBest[c])];
+-	if (c == CAT_DEFENCE)
+-		return (w.kind == WK_PROTECT) && (w.spotId == PROT_DEF);
+-	return true;
+-}
+-
+-bool RoleWorthDoing(int c)
+-{
+-	if ((gRwSum <= 0.f) || (c < 0) || (c >= int(gRwWt.length())) || (gRwCatBest[c] < 0))
+-		return false;
+-	// A full bank is metal nothing spends: more income is not the seat's need (his 10-18 2v2).
+-	if ((c == CAT_METAL) && MetalWasting() && (ai.GetTunable("apex_m_realize", TUNE_M_REALIZE) > 0.f))
+-		return false;
+-	// A QUOTA THE TARGET GAP SET IS NOT RE-JUDGED BY THE DRAW: the gap floor
+-	// exists because a category the draw starves gets a starved ticket, and
+-	// testing the quota against that same ticket starved it again. Only for
+-	// a want that closes the gap; anything else in the category is judged as
+-	// the draw would.
+-	if ((CatGapFrac(c) > gRoleShare[c]) && RoleWantClosesGap(c))
+-		return true;
+-	const float shareK = ai.GetTunable("apex_role_share", TUNE_ROLE_SHARE);
+-	int roled = int(float(gWorkerIds.length()) * shareK);
+-	if (roled < 1)
+-		roled = 1;
+-	return gRwWt[c] * float(roled) >= gRwSum;
+-}
+-
+-bool RankedHas(array<Want@>@ ranked, int c)
+-{
+-	for (uint i = 0; i < ranked.length(); ++i) {
+-		if (CategoryOf(ranked[i].kind) == c)
+-			return true;
+-	}
+-	return false;
+-}
+-
+-void ConRoleForget(int id)
+-{
+-	if ((id >= 0) && (id < int(gRoleOf.length())))
+-		gRoleOf[id] = -1;
+-}
+ 
+ // The one hand of its tier: not a T1 hand, and no other advanced builder
+ // stands. It takes no role and upgrades a mex first (decide.as).
+@@ -281,118 +91,4 @@ bool UpgradeHandHold(CCircuitUnit@ unit, array<Want@>@ ranked)
+ 	return true;
+ }
+ 
+-int ConRoleOf(CCircuitUnit@ unit)
+-{
+-	const int id = int(unit.id);
+-	return ((id >= 0) && (id < int(gRoleOf.length()))) ? gRoleOf[id] : -1;
+-}
+-
+-// Assign, keep or release this hand's role, then hoist its category to the
+-// front of the list. True when the election is the category's own.
+-bool ConRoleApply(CCircuitUnit@ unit, array<Want@>@ ranked)
+-{
+-	const int id = int(unit.id);
+-	if ((id < 0) || (id >= int(gRoleOf.length())))
+-		return false;
+-	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+-		return false;
+-	// THE ONLY ADVANCED HAND TAKES NO ROLE: a role parks it in one category,
+-	// and the first T2 con was parked in DEFENCE at v=1.3 with a home moho
+-	// at v=8 that no other hand could build (gate: 3 of 3 opened with an
+-	// Ambusher, a radar or an anti-nuke). A category's quota is for hands
+-	// that have peers; the one hand of its tier serves the best job of it.
+-	if (SoleAdvancedHand(unit))
+-		return false;
+-	ConRoleRecount();
+-	RoleWorthPrep(ranked);
+-	int r = gRoleOf[id];
+-	if ((r == CAT_ENERGY) && EcoHandOn() && (gRoleCount[r] <= gRoleQuota[r])) {
+-		// kept whatever the draw thinks; with no energy work on offer it lends itself to this one election
+-		if (!RankedHas(ranked, r)) {
+-			++gEcoHandLent;
+-			return false;
+-		}
+-		++gEcoHandKept;
+-	} else if (r >= 0) {
+-		if ((gRoleCount[r] > gRoleQuota[r]) || !RankedHas(ranked, r)
+-			|| !RoleWorthDoing(r)) {
+-			gRoleOf[id] = -1;
+-			--gRoleCount[r];
+-			++gRoleDropped;
+-			r = -1;
+-		}
+-	}
+-	if (r < 0) {
+-		int best = -1;
+-		int bestGap = 0;
+-		for (int c = 0; c < CAT_N; ++c) {
+-			const int gap = gRoleQuota[c] - gRoleCount[c];
+-			const bool eco = (c == CAT_ENERGY) && EcoHandOn();
+-			if (eco && (gap > 0) && RankedHas(ranked, c)) {
+-				best = c;
+-				break;
+-			}
+-			if (ai.frame < gCatFellAt[c] + CAT_FELL_HOLD)
+-				continue;
+-			if ((gap > bestGap) && RankedHas(ranked, c) && RoleWorthDoing(c)) {
+-				best = c;
+-				bestGap = gap;
+-			}
+-		}
+-		if (best < 0)
+-			return false;
+-		r = best;
+-		gRoleOf[id] = r;
+-		++gRoleCount[r];
+-		++gRoleTaken;
+-	}
+-	// The role keeps the hand; an outdated basic tower is priced in the draw this election.
+-	if (r == CAT_DEFENCE) {
+-		for (uint i = 0; i < ranked.length(); ++i) {
+-			if (CategoryOf(ranked[i].kind) != r)
+-				continue;
+-			if (TeamObsCut(ranked[i])) {
+-				++gTobRoleLent;
+-				return false;
+-			}
+-			break;
+-		}
+-	}
+-	uint at = 0;
+-	for (uint i = 0; i < ranked.length(); ++i) {
+-		if (CategoryOf(ranked[i].kind) != r)
+-			continue;
+-		if (i != at) {
+-			Want@ w = ranked[i];
+-			ranked.removeAt(i);
+-			ranked.insertAt(at, w);
+-		}
+-		++at;
+-	}
+-	return true;
+-}
+-
+-void ConRoleLog()
+-{
+-	if (ai.frame < gNextRolesLog)
+-		return;
+-	gNextRolesLog = ai.frame + 30 * SECOND;
+-	ConRoleRecount();
+-	int roled = 0;
+-	for (int c = 0; c < CAT_N; ++c)
+-		roled += gRoleCount[c];
+-	string ln = Factory::T() + "apex: roles t=" + ai.teamId
+-			+ " workers=" + gWorkerIds.length() + " roled=" + roled
+-			+ " taken=" + gRoleTaken + " dropped=" + gRoleDropped
+-			+ " fell=" + gRoleFell + " ecoHand=" + (EcoHandOn() ? 1 : 0) + " kept=" + gEcoHandKept + " lent=" + gEcoHandLent + " |";
+-	for (int c = 0; c < CAT_N; ++c) {
+-		if ((gRoleNeed[c] < 0.005f) && (gRoleCount[c] == 0))
+-			continue;
+-		ln += " " + CatName(c) + "=" + formatFloat(gRoleShare[c], "", 0, 2)
+-				+ "+" + formatFloat(CatGapFrac(c), "", 0, 2)
+-				+ ":" + gRoleCount[c] + "/" + gRoleQuota[c];
+-	}
+-	AiLog(ln);
+-}
+-
+ }  // namespace Market
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as
+index e7dd0a29..f07d415b 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as
+@@ -277,48 +277,6 @@ bool FoeGroupAtHome()
+ 	}
+ 	return false;
+ }
+-bool UpgradesFirst(CCircuitUnit@ unit, array<Want@>@ ranked)
+-{
+-	if (!ReachesCeiling(int(unit.circuitDef.id)) || unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+-		return false;
+-	if (CrewSplitOn() && !CrewIsField(unit))
+-		return false;   // home crew: the upgrades are the field crew's
+-	// the base never dies (his 10-13): with their army at our base this hoist stripped every
+-	// defence want and sent the T2 hands to mohos while the blob stood at the door
+-	if (Military::BaseContested() || FoeGroupAtHome()) {
+-		++gUpFirstContested;
+-		return false;
+-	}
+-	int upAt = -1;
+-	for (uint i = 0; (i < ranked.length()) && (upAt < 0); ++i)
+-		if (ranked[i].kind == WK_MEXUP)
+-			upAt = int(i);
+-	if (upAt < 0)
+-		return false;
+-	for (uint i = 0; i < ranked.length(); ) {
+-		const int k = ranked[i].kind;
+-		if ((k == WK_MEXUP) || (k == WK_MEX) || (k == WK_RECLAIM) || (k == WK_ENERGY)
+-				|| (k == WK_CONVERT) || (k == WK_ASSIST) || (k == WK_STORE) || (k == WK_NANO)) {
+-			++i;
+-			continue;
+-		}
+-		ranked.removeAt(i);
+-	}
+-	++gUpFirstLifted;
+-	if (!OutForUpgrades(unit))
+-		return false;
+-	for (uint i = 0; i < ranked.length(); ++i) {
+-		if (ranked[i].kind != WK_MEXUP)
+-			continue;
+-		if (i > 0) {
+-			Want@ up = ranked[i];
+-			ranked.removeAt(i);
+-			ranked.insertAt(0, up);
+-		}
+-		break;
+-	}
+-	return true;
+-}
+ 
+ // A ceiling hand with an upgrade on its own list, home crew or field: the super push yields it (his 11-14: the first
+ // T2 con upgrades our extractors; rc2-cm2-C9502 t0 pushed an anti-nuke at v=2.4 over an upgrade at v=52.8).
+diff --git a/ai/Unstable/game-side/script/standard/tunables.as b/ai/Unstable/game-side/script/standard/tunables.as
+index 9d74e76a..683519d8 100644
+--- a/ai/Unstable/game-side/script/standard/tunables.as
++++ b/ai/Unstable/game-side/script/standard/tunables.as
+@@ -127,10 +127,6 @@ const float TUNE_T2_ARMY_HOLD = 1.f;
+ const float TUNE_SIEGE = 0.f;
+ 
+ 
+-// [toggle 0/1] -- The economy hand: with two constructors or more, one always
+-//   holds the energy role (generators, converters) and is never released by the
+-//   draw's ticket share (roles.as EcoHandOn). His 10-14; A/B before default.
+-const float TUNE_ECO_HAND = 0.f;
+ 
+ // [toggle 0/1] -- One election per crew: a hand of the same def and crew side near a hand that
+ //   just ran the market takes its job or the next want of its list (crewelect.as). His 10-15.
+@@ -951,7 +947,6 @@ const float TUNE_STREETS = 2.f;   // [1/2] base/grid.as + C++ (needs the rebuilt
+ const float TUNE_VALUE_PLOT = 0.f;   // [toggle 0/1] plot.as (his 11-22, "if i remove these 9 con turrets I can fit in one more AFUS here"): a big reactor or converter with a legal site also prices clearing core ground for it -- output started sooner under the build power there plus the loss avoided, against the occupants' output until rebuilt -- and plots the best site whose net is positive
+ const float TUNE_T3_SINK = 0.f;   // [toggle 0/1] production.as (his 11-22: "extra income always should be going into more production of T3"): a T3 ground line takes the spare metal flow (gMSpareEma x the fill window) as army gap whether or not the bank is spilling; prodrank src=t3sink
+ const float TUNE_HOME_RADAR = 1.f;   // [toggle 0/1] protect_senseprice.as (his 11-20: "radar should be up before the commander leaves the home base"): a radar mast offered at home while home is not under our radar, priced at what we own over the fill horizon. Unmeasured; bisected for v0.5.18
+-const float TUNE_UPFIRST = 1.f;   // [toggle 0/1] decide.as: UpgradesFirst hoists a moho upgrade over every other want for a T2 hand while another T2 hand works on energy at home (one hand home, the rest out). 11-23: 472 of the T2 hands' metal picks in minutes 12-20; seats with no T2 hand on energy 68% of the time grew x1.77 vs x2.38. Testing off
+ const float TUNE_HOIST_WAITS = 1.f;   // [toggle 0/1] a hoist (floor, role, field, defjoin, metalfirst...) waits while the hand is still walking to a live job; the draw and the emergencies still move it (decide.as; his 2026-10-18: cons walk far, work 2 s, walk back)
+ const float TUNE_UNLOCK_ONCE = 1.f;   // [toggle 0/1] a T2/T3 plant is the metal unlock (metal-first assists, MetalPathStarved) only if its units upgrade extractors and only until such a plant stands -- the extractor rule's sibling (register.as IsMetalUnlock; his 2026-10-18); and the tech market prices the unlock once: a second plant beside a standing or ordered kin gets no unlock value (want_tech.as)
+ const float TUNE_MEMO_REPRICE = 1.f;   // [toggle 0/1] position-keyed memo answers are shared over a region four cells wide and their walk re-priced per asker (decide.as MemoServe; perf, his scav 8v8 at 3.9x the frame budget)
+@@ -1903,14 +1898,9 @@ const float TUNE_NANO_FED_S = 15.f;
+ // how sharply the category draw follows value. See docs/tunables.md.
+ const float TUNE_DRAW_SHARP = 2.903f;
+ 
+-// [ratio] -- share of the constructors that hold a ROLE (elect inside one
+-//   category until the split says otherwise); the rest stay open. 0 is off.
+-//   See docs/tunables.md.
++// [ratio] -- the advanced hands the advanced-defence role may hold (defrole.as). See docs/tunables.md.
+ const float TUNE_ROLE_SHARE = 0.5f;
+ 
+-// [seconds] -- how far back the split of need is averaged. See docs/tunables.md.
+-const float TUNE_ROLE_TAU = 120.f;
+-
+ // [seconds] -- how far back the SPEND budget's realised share is averaged
+ //   (brain/budget.as). Lifetime totals compare a whole game against a
+ //   steady-state target, so the opening reads 100% build power. See docs/tunables.md.
+diff --git a/game-patches/gadgets/dev_tunables.lua b/game-patches/gadgets/dev_tunables.lua
+index 14fc9521..a23f19b0 100644
+--- a/game-patches/gadgets/dev_tunables.lua
++++ b/game-patches/gadgets/dev_tunables.lua
+@@ -470,7 +470,6 @@ local NAMES = {
+ 	"apex_value_plot", -- plot.as: big eco also plots cleared core ground when it beats its legal site (0)
+ 	"apex_t3_sink", -- production.as: the gantry takes spare metal flow even when the bank is not spilling (1)
+ 	"apex_home_radar", -- protect_senseprice.as: a radar mast at home while home is unwatched (1)
+-	"apex_upfirst", -- decide.as: T2 hands hoisted onto moho upgrades while one other works on energy (1)
+ 	"apex_com_escort", -- decide.as: comescort, the commander sent to assist the lab for 60 s while the top job is no mex (1)
+ 	"apex_hoist_waits", -- decide.as: hoists wait for a hand walking to a live job (0)
+ 	"apex_army_one_currency", -- production.as: army products in metal/s, one currency (0)
+@@ -687,7 +686,6 @@ local NAMES = {
+ 	"apex_team_tech",         -- teamtech.as + gift.as: one seat techs and hands out advanced cons; the others price their own first lab down (0)
+ 	"apex_team_pay",          -- teamtech.as: the other seats pay the tech seat's shortfall for its advanced lab and team constructors (1)
+ 	"apex_role_share",
+-	"apex_role_tau",
+ 	"apex_flank_deep_pct",    -- AttackTask: share of flanking squads whose via sits at the MAP EDGE (35)
+ 	"apex_def_setback",
+ 	"apex_gantry_insure",
+diff --git a/tools/dashboard_guide.py b/tools/dashboard_guide.py
+index 16854046..773fd978 100644
+--- a/tools/dashboard_guide.py
++++ b/tools/dashboard_guide.py
+@@ -1570,12 +1570,8 @@ GROUPS = [
+                   "every non-leading want before"),
+                  ("TUNE_COMMIT_SHARP", "how much sharper the draw gets for an "
+                   "expensive commitment"),
+-                 ("TUNE_ROLE_SHARE", "more of the constructors hold a ROLE -- "
+-                  "one category (metal, energy, defence, nanos...) they keep "
+-                  "electing inside until the split of need moves. The rest "
+-                  "stay open. 0 switches roles off; 1 leaves no open hands"),
+-                 ("TUNE_ROLE_TAU", "the split of need looks further back, so "
+-                  "roles change hands more slowly"),
++                 ("TUNE_ROLE_SHARE", "more of the advanced constructors may "
++                  "hold the advanced-defence role while T2 guns are short"),
+              ]},
+             {"title": "Pricing time",
+              "what": "Cost includes time. A build that delivers nothing for "

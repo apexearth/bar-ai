@@ -1,0 +1,77 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+index b35389ab..238e0b2f 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+@@ -933,8 +933,8 @@ float GantryLift(int d, int allyDef = -1)
+ 	float best = 0.f;
+ 	float bestCost = 0.f;
+ 	if (Catalog::ValidId(allyDef)) {
+-		best = PlantLineWorth(allyDef);
+-		bestCost = PlantMeanUnitCost(allyDef);
++		best = PlantTopWorth(allyDef);
++		bestCost = gTopCost;
+ 	}
+ 	for (uint ci = 0; ci < ComLen(); ++ci) {
+ 		if (gComState[ci] != CS_FINISHED)
+@@ -942,23 +942,48 @@ float GantryLift(int d, int allyDef = -1)
+ 		const int pd = gComDef[ci];
+ 		if (!Catalog::ValidId(pd) || Catalog::gMobile[pd] || (Catalog::gBuildsList[pd].length() == 0))
+ 			continue;
+-		const float w = PlantLineWorth(pd);
++		const float w = PlantTopWorth(pd);
+ 		if (w > best) {
+ 			best = w;
+-			bestCost = PlantMeanUnitCost(pd);
++			bestCost = gTopCost;
+ 		}
+ 	}
+ 	gGantLiftBest = best;
+-	gGantLift = (best > 0.f) ? (PlantLineWorth(d) / best) : 1.f;
++	const float own = PlantTopWorth(d);
++	const float ownCost = gTopCost;
++	gGantLift = (best > 0.f) ? (own / best) : 1.f;
+ 	// A big unit keeps its whole damage until it dies; a swarm of the same total stats loses damage as members fall,
+ 	// so the one unit wins with about half its health left. In power units (sqrt of dps x health) a unit k times the
+ 	// line's size fights as sqrt(2k/(k+1)) of its stats.
+-	const float k = (bestCost > 0.f) ? (PlantMeanUnitCost(d) / bestCost) : 1.f;
++	const float k = (bestCost > 0.f) ? (ownCost / bestCost) : 1.f;
+ 	gGantConc = (k > 1.f) ? sqrt(2.f * k / (k + 1.f)) : 1.f;
+ 	gGantLift *= gGantConc;
+ 	return gGantLift;
+ }
+ 
++// A line fields the units we pick from it, so it is worth its best combat unit per metal, not the mean of its list (the
++// gantry's Juggernaut and Behemoth at ~0.12 power per metal were averaged with its 0.03 artillery). gTopCost: that
++// unit's cost.
++float gTopCost = 0.f;
++float PlantTopWorth(int d)
++{
++	const float ref = CombatPerMetalMean();
++	gTopCost = 0.f;
++	float best = 0.f;
++	const array<int>@ prods = Catalog::gBuildsList[d];
++	for (uint i = 0; i < prods.length(); ++i) {
++		const int pd = prods[i];
++		if (!Catalog::gAvailable[pd] || !LineCombat(pd))
++			continue;
++		const float w = Catalog::gPower[pd] / Catalog::gCostM[pd];
++		if (w > best) {
++			best = w;
++			gTopCost = Catalog::gCostM[pd];
++		}
++	}
++	return (ref > 0.f) ? (best / ref) : best;
++}
++
+ float PlantMeanUnitCost(int d)
+ {
+ 	const array<int>@ prods = Catalog::gBuildsList[d];
+@@ -1007,7 +1032,7 @@ void GantryWhyLog(CCircuitUnit@ unit, const string &in why, float v, const Want@
+ 		+ " over=" + int(OverflowM())
+ 		+ " flight=" + gSuperFlight
+ 		+ " lift=" + formatFloat(gGantLift, "", 0, 2)
+-		+ " gantW=" + formatFloat((gGantLiftDef > 0) ? PlantLineWorth(gGantLiftDef) : 0.f, "", 0, 2)
++		+ " gantW=" + formatFloat((gGantLiftDef > 0) ? PlantTopWorth(gGantLiftDef) : 0.f, "", 0, 2)
+ 		+ " bestLineW=" + formatFloat(gGantLiftBest, "", 0, 2)
+ 		+ " conc=" + formatFloat(gGantConc, "", 0, 2)
+ 		+ " unlock=" + formatFloat(gGantUnlock, "", 0, 2)

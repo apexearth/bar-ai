@@ -1,0 +1,76 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+index 7ea17d23..8f4d12a3 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+@@ -923,6 +923,7 @@ int gGantLiftAt = -1;
+ int gGantLiftDef = -1;
+ float gGantLift = 1.f;
+ float gGantLiftBest = 0.f;
++float gGantConc = 1.f;
+ float GantryLift(int d)
+ {
+ 	if ((gGantLiftAt == ai.frame) && (gGantLiftDef == d))
+@@ -930,6 +931,7 @@ float GantryLift(int d)
+ 	gGantLiftAt = ai.frame;
+ 	gGantLiftDef = d;
+ 	float best = 0.f;
++	float bestCost = 0.f;
+ 	for (uint ci = 0; ci < ComLen(); ++ci) {
+ 		if (gComState[ci] != CS_FINISHED)
+ 			continue;
+@@ -938,14 +940,37 @@ float GantryLift(int d)
+ 			|| (SuperClassOf(pd) == SC_GANTRY))
+ 			continue;
+ 		const float w = PlantLineWorth(pd);
+-		if (w > best)
++		if (w > best) {
+ 			best = w;
++			bestCost = PlantMeanUnitCost(pd);
++		}
+ 	}
+ 	gGantLiftBest = best;
+ 	gGantLift = (best > 0.f) ? (PlantLineWorth(d) / best) : 1.f;
++	// A big unit keeps its whole damage until it dies; a swarm of the same total stats loses damage as members fall,
++	// so the one unit wins with about half its health left. In power units (sqrt of dps x health) a unit k times the
++	// line's size fights as sqrt(2k/(k+1)) of its stats.
++	const float k = (bestCost > 0.f) ? (PlantMeanUnitCost(d) / bestCost) : 1.f;
++	gGantConc = (k > 1.f) ? sqrt(2.f * k / (k + 1.f)) : 1.f;
++	gGantLift *= gGantConc;
+ 	return gGantLift;
+ }
+ 
++float PlantMeanUnitCost(int d)
++{
++	const array<int>@ prods = Catalog::gBuildsList[d];
++	float sum = 0.f;
++	int n = 0;
++	for (uint i = 0; i < prods.length(); ++i) {
++		const int pd = prods[i];
++		if (!Catalog::gAvailable[pd] || !LineCombat(pd))
++			continue;
++		sum += Catalog::gCostM[pd];
++		++n;
++	}
++	return (n > 0) ? (sum / float(n)) : 0.f;
++}
++
+ // A nuke threat we know of: one of their silos seen, or a warhead that reached us.
+ bool AntiThreatKnown(int sc)
+ {
+@@ -981,6 +1006,7 @@ void GantryWhyLog(CCircuitUnit@ unit, const string &in why, float v, const Want@
+ 		+ " lift=" + formatFloat(gGantLift, "", 0, 2)
+ 		+ " gantW=" + formatFloat((gGantLiftDef > 0) ? PlantLineWorth(gGantLiftDef) : 0.f, "", 0, 2)
+ 		+ " bestLineW=" + formatFloat(gGantLiftBest, "", 0, 2)
++		+ " conc=" + formatFloat(gGantConc, "", 0, 2)
+ 		+ " unlock=" + formatFloat(gGantUnlock, "", 0, 2)
+ 		+ " armyFlow=" + formatFloat(ArmySpendFlow(), "", 0, 1)
+ 		+ " spare=" + formatFloat(SpareMetalRate(), "", 0, 1));
+@@ -1228,7 +1254,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
+ 			const float insure = ((gIncEma > 0.f)
+ 						? gIncEma : Eco::MInc())
+ 					* ai.GetTunable("apex_gantry_insure", TUNE_GANTRY_INSURE)
+-					* afford;
++					* (firstGant ? 1.f : afford);
+ 			if (insure > gain)
+ 				gain = insure;
+ 			gain *= hostMul;

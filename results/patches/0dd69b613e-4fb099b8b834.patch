@@ -1,0 +1,189 @@
+diff --git a/ai/Unstable/engine-side/AIOptions.lua b/ai/Unstable/engine-side/AIOptions.lua
+index 175cacb4..1786f871 100644
+--- a/ai/Unstable/engine-side/AIOptions.lua
++++ b/ai/Unstable/engine-side/AIOptions.lua
+@@ -52,33 +52,6 @@ local options = {
+ 		section = 'advanced',
+ 		def     = false,
+ 	},
+-	{ -- list
+-		key     = 'armynet',
+-		name    = 'Army',
+-		desc    = 'Who commands this bot\'s army. Its economy and production stay the same.',
+-		type    = 'list',
+-		section = 'play',
+-		def     = '4M',
+-		items   = {
+-			{ key = '4M', name = '4M', desc = 'A trained model with 4 million weights commands the army (default). It plays differently from the rule-based army and is still being improved. Uses about 30% of one CPU core per bot in an eight-bot game.' },
+-			{ key = '1.6M', name = '1.6M', desc = 'A smaller trained model, 1.6 million weights. About two thirds of the 4M\'s CPU.' },
+-			{ key = '8M', name = '8M', desc = 'A larger trained model, 8 million weights. About twice the 4M\'s CPU.' },
+-			{ key = 'barb', name = 'BARb', desc = 'The rule-based army, as BARb commands it: the standard army before v0.5.24. No extra CPU.' },
+-			{ key = 'external', name = 'Own server', desc = 'A model server you run on this PC commands the army. Its cost is that server\'s.' },
+-		},
+-	},
+-	{ -- list
+-		key     = 'armynet_air_rules',
+-		name    = 'Air',
+-		desc    = 'Who flies this bot\'s aircraft when the army is a trained model.',
+-		type    = 'list',
+-		section = 'play',
+-		def     = '1',
+-		items   = {
+-			{ key = '1', name = 'Rules', desc = 'The rule-based air (default).' },
+-			{ key = '0', name = 'Army model (experimental)', desc = 'The 4M army model flies the aircraft too. Untested in recent versions.' },
+-		},
+-	},
+ 	{ -- bool
+ 		key     = 'ally_base',
+ 		name    = 'Keep out of allied bases',
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/nukes.as b/ai/Unstable/game-side/script/standard/manager/brain/nukes.as
+index 3dc7d8fd..3f856235 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/nukes.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/nukes.as
+@@ -387,20 +387,44 @@ float KilledM(int d, float dist)
+ 	return Catalog::gCostM[d] * ((hp > dmg) ? dmg / hp : 1.f);
+ }
+ 
+-// Buildings by where they stand; a group's mobile members have no positions here, so each is priced at the centre,
+-// and only one seen or on radar now: a remembered army has walked on (issue #5)
++// Buildings by where they stand; a group's mobile members only when seen or on radar now, each at its own distance
++// from the aim: a remembered army has walked on (issue #5)
+ float GroupKilledM(int g, const AIFloat3 &in at, float memberDist = 0.f)
+ {
+ 	float m = StructsKilledM(at);
+ 	const int n = aiEnemyMgr.GetEnemyGroupUnitCount(g);
+ 	for (int k = 0; k < n; ++k) {
+ 		const int d = aiEnemyMgr.GetEnemyGroupUnitDef(g, k);
+-		if (Catalog::ValidId(d) && Catalog::gMobile[d] && aiEnemyMgr.GetEnemyGroupUnitSeen(g, k))
+-			m += KilledM(d, memberDist);
++		if (!Catalog::ValidId(d) || !Catalog::gMobile[d] || !aiEnemyMgr.GetEnemyGroupUnitSeen(g, k))
++			continue;
++		const AIFloat3 q = aiEnemyMgr.GetEnemyGroupUnitPos(g, k);
++		m += KilledM(d, OnMap(q) ? q.distance2D(at) : memberDist);
+ 	}
+ 	return m;
+ }
+ 
++// the group's centre over what is still there: its buildings and the members seen or on radar now, by metal
++AIFloat3 GroupSeenAim(int g, const AIFloat3 &in all)
++{
++	float w = 0.f, x = 0.f, z = 0.f;
++	const int n = aiEnemyMgr.GetEnemyGroupUnitCount(g);
++	for (int k = 0; k < n; ++k) {
++		const int d = aiEnemyMgr.GetEnemyGroupUnitDef(g, k);
++		if (!Catalog::ValidId(d) || (Catalog::gMobile[d] && !aiEnemyMgr.GetEnemyGroupUnitSeen(g, k)))
++			continue;
++		const AIFloat3 q = aiEnemyMgr.GetEnemyGroupUnitPos(g, k);
++		if (!OnMap(q))
++			continue;
++		const float m = Catalog::gCostM[d];
++		w += m;
++		x += q.x * m;
++		z += q.z * m;
++	}
++	if (w <= 0.f)
++		return all;
++	return AIFloat3(x / w, ai.GetElevationAt(AIFloat3(x / w, 0.f, z / w)), z / w);
++}
++
+ // his 11-24: on allies, fire only when it kills far more of theirs (apex_nuke_ally_ratio times what it kills of our
+ // side); otherwise the target is out and the missile waits. g: group index, -1 economy, -2 base guess, -3 turret line
+ bool AllyHold(int g, const AIFloat3 &in at, float theirs)
+@@ -712,12 +736,12 @@ void UpdateNukes()
+ 	const double _t = Perf::T0();
+ 	ScanEnemyStructs();
+ 	for (int i = 0; i < nGroups; ++i) {
+-		const AIFloat3 p = aiEnemyMgr.GetEnemyGroupPos(i);
+-		if (!OnMap(p))
++		const AIFloat3 pAll = aiEnemyMgr.GetEnemyGroupPos(i);
++		if (!OnMap(pAll))
+ 			continue;
+-		if (VolleyServes(p))
++		if (VolleyServes(pAll))
+ 			continue;   // a volley already owns this ground
+-		const float fwd = Military::ForwardFraction(p);
++		const float fwd = Military::ForwardFraction(pAll);
+ 		const bool defensive = (fwd < 0.35f);
+ 		if (defensive && (fwd < ai.GetTunable("apex_nuke_def_minfwd", TUNE_NUKE_DEF_MINFWD)))
+ 			continue;
+@@ -726,6 +750,7 @@ void UpdateNukes()
+ 			continue;
+ 		// ...except the army that would end the game (his 08-21, the emergency below): losing ours beats losing the base.
+ 		const bool emergency = defensive && (rawCost >= ai.GetTunable("apex_nuke_emergency", TUNE_NUKE_EMERGENCY));
++		const AIFloat3 p = GroupSeenAim(i, pAll);
+ 		AIFloat3 aim = p;
+ 		float cost = GroupKilledM(i, p) - (emergency ? 0.f : OwnKilledM(p));
+ 		if (!emergency)
+diff --git a/cpp/src/circuit/CircuitAI.h b/cpp/src/circuit/CircuitAI.h
+index 103e9a1e..6848abaf 100644
+--- a/cpp/src/circuit/CircuitAI.h
++++ b/cpp/src/circuit/CircuitAI.h
+@@ -965,10 +965,10 @@ private:
+ 	// apex: the army model bridge inside the AI (ArmyNetBridge.cpp; AI option "armynet"): the dev gadget's job done
+ 	// host-side, so it runs in a hosted multiplayer game. Writes this side's view, reads the model's orders, and
+ 	// holds the army off the AI's own control.
+-	bool isArmyNet = true;   // apex: his 11-24, on unless the lobby turns it off
++	bool isArmyNet = false;  // apex: v0.5.26 is rules only (12-09); the lobby option "armynet" turns the model on
+ 	// who serves the seat (12-02, approved): 1 model = the bot launches the packaged helper; 2 external = it waits for
+ 	// a server the host runs; 0 off = the rules army. Any mode: no orders for 20 s and the rules army has the units
+-	int armyNetMode = 1;
++	int armyNetMode = 0;
+ 	std::string armyNetVerDir;       // where armynet-launch.txt is looked for, kept for a relaunch
+ 	std::string armyNetInstallDir;   // the folder this library was installed in (AIInfo.lua beside it): a package ships its launch file there
+ 	void* armyNetHelper = nullptr;   // the launched helper's process handle (Windows)
+diff --git a/cpp/src/circuit/script/InitScript.cpp b/cpp/src/circuit/script/InitScript.cpp
+index 126ff037..9cd2687f 100644
+--- a/cpp/src/circuit/script/InitScript.cpp
++++ b/cpp/src/circuit/script/InitScript.cpp
+@@ -1153,6 +1153,11 @@ static bool CEnemyManager_GetEnemyGroupUnitSeen(CEnemyManager* mgr, int i, int k
+ 	return mgr->GetEnemyGroupUnitSeen(i, k);
+ }
+ 
++static AIFloat3 CEnemyManager_GetEnemyGroupUnitPos(CEnemyManager* mgr, int i, int k)
++{
++	return mgr->GetEnemyGroupUnitPos(i, k);
++}
++
+ // apex: one registered enemy by registry index (foemem.as). Los is the raw
+ // mask: 1 LOS, 2 radar, 4 hidden (its tile seen empty), 8 neutral/ignored,
+ // 32 dying, 64 dead; -1 when the slot is gone.
+@@ -3833,6 +3838,7 @@ void CInitScript::RegisterMgr()
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyGroupUnitCount(int) const", asFUNCTION(CEnemyManager_GetEnemyGroupUnitCount), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyGroupUnitDef(int, int) const", asFUNCTION(CEnemyManager_GetEnemyGroupUnitDef), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "bool GetEnemyGroupUnitSeen(int, int) const", asFUNCTION(CEnemyManager_GetEnemyGroupUnitSeen), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
++	r = engine->RegisterObjectMethod("CEnemyManager", "AIFloat3 GetEnemyGroupUnitPos(int, int) const", asFUNCTION(CEnemyManager_GetEnemyGroupUnitPos), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitTotal() const", asFUNCTION(CEnemyManager_GetEnemyUnitTotal), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitIdAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitIdAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("CEnemyManager", "int GetEnemyUnitLosAt(int) const", asFUNCTION(CEnemyManager_GetEnemyUnitLosAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+diff --git a/cpp/src/circuit/unit/enemy/EnemyManager.cpp b/cpp/src/circuit/unit/enemy/EnemyManager.cpp
+index c3d186e1..6ab55851 100644
+--- a/cpp/src/circuit/unit/enemy/EnemyManager.cpp
++++ b/cpp/src/circuit/unit/enemy/EnemyManager.cpp
+@@ -645,6 +645,15 @@ bool CEnemyManager::GetEnemyGroupUnitSeen(int i, int k) const
+ 	return (e != nullptr) && e->IsInRadarOrLOS();
+ }
+ 
++AIFloat3 CEnemyManager::GetEnemyGroupUnitPos(int i, int k) const
++{
++	if ((i < 0) || (i >= (int)enemyGroups.size()) || (k < 0) || (k >= (int)enemyGroups[i].units.size())) {
++		return AIFloat3(-RgtVector);
++	}
++	CEnemyInfo* e = circuit->GetEnemyInfo(enemyGroups[i].units[k]);
++	return (e != nullptr) ? e->GetPos() : AIFloat3(-RgtVector);
++}
++
+ float CEnemyManager::GetEnemyGroupRange(int idx) const
+ {
+ 	if ((idx < 0) || (idx >= (int)enemyGroups.size())) {
+diff --git a/cpp/src/circuit/unit/enemy/EnemyManager.h b/cpp/src/circuit/unit/enemy/EnemyManager.h
+index 6a25f303..03ea115a 100644
+--- a/cpp/src/circuit/unit/enemy/EnemyManager.h
++++ b/cpp/src/circuit/unit/enemy/EnemyManager.h
+@@ -96,6 +96,7 @@ public:
+ 	int GetEnemyGroupUnitCount(int i) const;
+ 	CCircuitDef::Id GetEnemyGroupUnitDef(int i, int k) const;  // 0 when unknown
+ 	bool GetEnemyGroupUnitSeen(int i, int k) const;  // in LOS or radar now
++	springai::AIFloat3 GetEnemyGroupUnitPos(int i, int k) const;  // last known position, -RgtVector when gone
+ 	// apex: the registry by index, for the script's army memory; the order
+ 	// shifts as units die, so a sweep across frames may skip or repeat one.
+ 	int GetEnemyUnitTotal() const { return (int)enemyUpdates.size(); }
