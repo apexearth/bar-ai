@@ -84,6 +84,8 @@ void PlFailNote(Want@ w)
 }
 bool PlFailed(Want@ w)
 {
+	if ((w.kind != WK_MEX) && (w.kind != WK_MEXUP))
+		return false;
 	const int d = int(w.def.id);
 	for (uint i = 0; i < gPlfDef.length(); ++i) {
 		if ((gPlfDef[i] == d) && (gPlfPos[i].distance2D(w.pos) < 64.f) && (ai.frame < gPlfUntil[i]))
@@ -201,6 +203,7 @@ void BasePlanStep()
 	const array<int>@ own = OwnedDefs();
 	if (own.length() == 0)
 		return;
+	int skips = 0;
 	for (int a = 0; a < BP_ASKS; ++a) {
 		if (gBpType >= int(own.length())) {
 			gBpType = 0;
@@ -213,6 +216,8 @@ void BasePlanStep()
 		if (rep is null) {
 			++gBpType;
 			gBpStep = 0;
+			if (++skips <= int(own.length()))
+				--a;
 			continue;
 		}
 		BptAsk(ud, BP_STEPS[gBpStep], rep);
@@ -255,11 +260,15 @@ int PlanBest(CCircuitUnit@ unit)
 // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
 // state the stand-in's answers did not see.
 int gBpReask = 0;
+array<int> gBpReaskAt;
 IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
 {
 	int best = PlanBest(unit);
-	if (best < 0) {
-		const int ud = int(unit.circuitDef.id);
+	const int ud = int(unit.circuitDef.id);
+	if (gBpReaskAt.length() <= uint(ud))
+		gBpReaskAt.resize(uint(ud) + 1);
+	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+		gBpReaskAt[ud] = ai.frame;
 		for (uint k = 0; k < BP_STEPS.length(); ++k)
 			BptAsk(ud, BP_STEPS[k], unit);
 		++gBpReask;
@@ -288,14 +297,19 @@ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
 			++gBpaRef;
 		}
 	}
+	if (gBptW[best] is null)
+		return null;
 	Want@ w = WantCopy(gBptW[best]);
 	IUnitTask@ t = ExecuteWant(unit, w);
 	@gBptW[best] = null;
 	if (t is null) {
 		NoteRefused(unit, w);
-		PlFailNote(w);
 		++gBpExpired;
 		return null;
+	}
+	for (uint i = 0; i < gBptW.length(); ++i) {
+		if ((gBptW[i] !is null) && BlSame(gBptW[i], w))
+			@gBptW[i] = null;
 	}
 	gBpdW.insertLast(w);
 	gBpdT.insertLast(t);

@@ -2283,7 +2283,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if (crewJob !is null)
 			return crewJob;
 	}
-	const bool planHand = BasePlanOn() && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
+	const bool planHand = BasePlanOn() && !aaEmerg && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
 	if (planHand && !ElecPending(unit)) {
 		const double _tBp = Perf::T0();
 		BasePlanStep();

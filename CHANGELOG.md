@@ -4,6 +4,24 @@ The major changes and improvements in each Apex release, newest first. A hosted 
 installed. Each release's full measurements are in its release commit message; the test batches behind them are under
 `results/`.
 
+## v0.5.27 (installed for play, gate not yet run)
+
+Rules only, no army model. The base now decides what to build:
+
+- **One base plan.** The base keeps one list of the best next building of each kind for every constructor type it
+  owns. A free constructor takes the item worth most to it after its walk, or helps a started building when that is
+  worth more. Constructors no longer each run their own election for buildings.
+- **Fewer forced priorities.** Five hard-coded "do this first" rules and the constructor roles are gone; their work
+  is priced instead.
+- **Construction turrets grow as a line** outward from the ones already standing, with room for buildings on both
+  sides.
+- **Anti-nukes and shields are priced** by the loss they prevent against what the enemy has been seen to
+  field.
+- **Heavy gunships fly as gunships**, not as bombers.
+- **Measured so far:** economy against an idle opponent on Comet Catcher, 4 games: 1,007 metal/s at minute 16
+  (905-1,158) against 1,037 (944-1,114) for the same build without the plan. Never tested in a fight before this
+  install; the 12-game release gate has not been run.
+
 ## v0.5.26 (installed for play, gate not yet run)
 
 Rules only: no army model. The fixes for the open GitHub issues (#3, #5, #6, #7, #8, #9, #10), plus:
