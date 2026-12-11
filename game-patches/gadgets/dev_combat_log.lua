@@ -505,6 +505,25 @@ local function snapshot(frame)
 				frame, teamID, #out, p, parts,
 				table.concat(out, ",", (p - 1) * SNAP_CHUNK + 1, math.min(p * SNAP_CHUNK, #out))))
 		end
+		-- Unarmed mobile builders, same fields, on their own line so army readers never count them.
+		local cons = {}
+		for _, uid in ipairs(Spring.GetTeamUnits(teamID) or {}) do
+			local udid = Spring.GetUnitDefID(uid)
+			if udid and isConstructor[udid] and not mobileArmed[udid] then
+				local x, _, z = Spring.GetUnitPosition(uid)
+				local hp, maxhp = Spring.GetUnitHealth(uid)
+				if x and hp and maxhp and maxhp > 0 then
+					cons[#cons + 1] = string.format("%d:%s:%d:%d:%d:0",
+						uid, UnitDefs[udid].name, x, z, math.floor(hp / maxhp * 100 + 0.5))
+				end
+			end
+		end
+		local cparts = math.ceil(#cons / SNAP_CHUNK)
+		for p = 1, cparts do
+			BARAI_Echo(string.format("[BARAI_CONS] frame=%d team=%d n=%d part=%d/%d %s",
+				frame, teamID, #cons, p, cparts,
+				table.concat(cons, ",", (p - 1) * SNAP_CHUNK + 1, math.min(p * SNAP_CHUNK, #cons))))
+		end
 	end
 end
 
