@@ -251,6 +251,7 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
 |---|---|---|---|---|---|---|
+| 2026-12-11 | [v0.5.28 vs BARb hard at +0, four maps, both factions](release-gate/2026-12-11-v0-5-28-vs-barb-hard-at-0-four-maps-both-factions.md) | 16 | 8-4 | 2-2 | x1.33 | 8-4-4 over 16. Altored/Ancient Vault 5-1-2; Supreme Isthmus 3-1; Comet Catcher 0-3-2 (raided at home from minute 4, front stayed in our third, BARb took the middle); at +50 the same maps went 13-0-3. |
 | 2026-12-09 | [Watch games: v0.5.26 candidate (71bcb33d) vs v0.5.23, Comet Catcher 1v1, Armada mirror, +50 both, 10x](release-gate/2026-12-09-watch-games-v0-5-26-candidate-71bcb33d-vs-v0-5-23-comet-catc.md) | 2 | 1-1 | 0-0 | x0.97 | 1-1. Game 1 lost at 19.6 min: Pawns raided our constructors, solars and extractors at home from minute 4 (2.3k lost by minute 8), Thunders and kamikaze planes took 1.9k more at 8-12; we held 4-9 extractors against 26 and income 8 against 91 at minute 10. Missile towers ordered from minute 6; fighters wanted from minute 8 with no air plant. Game 2 won at about 30 min: even to minute 12, ahead on extractors from 14, army from 16, income from 24; its army wiped at 26-30. |
 | 2026-12-02 | [Which uncommitted change loses to v0.5.23: five arms of 12 games](release-gate/2026-12-02-which-uncommitted-change-loses-to-v0-5-23-five-arms-of-12-ga.md) | 60 | 27-30 | 1-2 | x0.95 | Release script on the development DLL 6-6 (the DLL is not the cause). Plus water and standout 5-6. Plus water and team lab 6-6. Plus team lab and the extractor-upgrade crew 6-5. Plus the pad pricing group alone (facqueue, want_plant, want_assist, execute, the pad block of production) 4-7; with the full copy's 3-9 that group is 7-16 over 24 games and is left out of the candidate. Arms were staged by overlaying files on the lane's deployed script (scratch bisect_arm.py), not by a deploy. |
 | 2026-12-02 | [Gate control: v0.5.23 against BARb hard](release-gate/2026-12-02-gate-control-v0-5-23-against-barb-hard.md) | 8 | 4-4 | 0-0 | x0.92 | 4-4 over Comet Catcher and Red Comet at +50. |
@@ -306,6 +307,12 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 |---|---|---|---|---|---|---|
 | 2026-12-02 | [Candidate against v0.5.23, 8v8 on Ditched and Special Creek, four games](team-tech/2026-12-02-candidate-against-v0-5-23-8v8-on-ditched-and-special-creek-f.md) | 4 | 0-0 | 1-3 | x1.05 | The lab moved, the army did not. Own lab before minute 8 on 0.41 of seats against 1.00, lab start 8.7 against 4.6 minutes. No winner in any game. Army at minutes 8-12 is level or lower than the release side in three games of four, lost per killed 3.13 against 1.57, and by minute 20 the release side holds more army and far more defence. The metal not spent on labs went to economy and build power, not to army. |
 | 2026-12-02 | [8v8 on Ditched: development copy against v0.5.23, advanced lab timing](team-tech/2026-12-02-8v8-on-ditched-development-copy-against-v0-5-23-advanced-lab.md) | 2 | 0-0 | 1-1 | x1.20 | Two games, no winner at the 20 min cap. Seats ordering their own advanced lab before minute 8: 0.69 against 1.00; lab start 8.5 min against 3.8; more army at minutes 8-12. Kills even over the two games. Median seat income at 20 is half the release's (61 against 124) while the team sum is level or higher. Moved, not shown better. |
+
+## threat-mod
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-11 | [Dynamic attack threat (apex_dyn_mod=1, the 10-24 DynMod) vs v0.5.28, +50](threat-mod/2026-12-11-dynamic-attack-threat-apex-dyn-mod-1-the-10-24-dynmod-vs-v0-.md) | 24 | 11-11 | 0-2 | x0.86 | Even: PC 11-11-2 over 24 (4 maps, both factions), Mac 16-15-1 over 32 on the exact v0.5.28 tree (contract PASS, no row past noise). Stays off. |
 
 ## threat-setting
 

@@ -6,8 +6,11 @@ installed. Each release's full measurements are in its release commit message; t
 
 ## v0.5.28 (12-11)
 
-The first version since v0.5.23 that beats it: 37-23-12 over 72 games at +50 across four maps and both factions, and
-13-0-3 against BARb hard (v0.5.23: 12-2-2 on the same games). Since v0.5.23 it also prices nukes' and shields'
+The first version since v0.5.23 that beats it: 37-23-12 over 72 games at +50 across four maps and both factions.
+Against BARb hard it is strong only with a bonus or room: 13-0-3 with both at +50 (v0.5.23: 12-2-2), but with
+neither bonused 6-1-1 on large maps (Ancient Vault, Supreme Isthmus), 2-4-3 on medium ones (Altored, Comet
+Catcher) and 1-6-1 on small ones (Armada, four maps from 8x8 to 12x12): there BARb's economy reaches twice ours and
+its army is tanks against our bots and bombers. Since v0.5.23 it also prices nukes' and shields'
 counters by what they protect, fields heavy gunships, and keeps the economy-building changes of v0.5.24-v0.5.27.
 It is v0.5.27 with two settings changed:
 
