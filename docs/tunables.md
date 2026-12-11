@@ -311,4 +311,3 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `apex_hold_<unit>`. Live only while losing ground; the Behemoth 2x is his call. Unmeasured.
 - (deleted 11-24) `apex_nuke_ally_blast`: allied units priced by distance and health (`GetAllyBlastM`) and the aim slid off them are the code since v5 passed (scenario 5/5; 16-game 6v6: allied loss per warhead -36%, enemy kill per warhead -2%).
 - `TUNE_NUKE_ALLY_RATIO` = 5 (`apex_nuke_ally_ratio`). His 11-24 ruling: with allies under every aim, fire only when it kills far more of theirs; 5x was the example he picked. Unmeasured.
-- `TUNE_BASE_PICK` = 0. His 12-10: the base decides what to build and how many, not each constructor (todo/central-build-brain.md step 3b). Off until the eco board and paired games measure it.

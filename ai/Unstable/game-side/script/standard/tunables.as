@@ -1713,7 +1713,6 @@ const float TUNE_PLAN_PRICE = 1.f;   // [toggle 0/1] planprice.as: the plan pric
 const float TUNE_VERBOSE = 0.f;   // [toggle 0/1] plannet.as Say: the team's thinking in chat -- HIS LOCAL WATCH GAMES ONLY (never on in a hosted game)
 const float TUNE_PRODUCE_FOCUS = 0.f;   // [toggle 0/1] strike.as: in PRODUCE each lab builds its best-priced unit, not a mix
 const float TUNE_PRODUCE_NOCONS = 0.f;   // [toggle 0/1] strike.as: in PRODUCE no new constructor while 3 stand
-const float TUNE_BASE_PICK = 0.f;   // [0/1/2] basebrain.as: 1 a builder starts only what the base portfolio chose (value order until the metal flow is spoken for), up to its count; 2 only a want at or above the value where the flow ran out (the margin); joining, reclaim and repair stay open (todo/central-build-brain.md step 3b)
 const float TUNE_DYN_MOD = 0.f;   // [toggle 0/1] strike.as DynMod: the attack threat modifier follows the balance -- (theirs/ours)^2 when we outweigh them
 const float TUNE_DOOR_CLEAR = 1.f;   // [toggle 0/1] BuilderTask.cpp SitePredicate: no building in any friendly factory's doorway (ours or an ally's)
 const float TUNE_LRPC_FOCUS = 1.f;   // [toggle 0/1] brain/lrpc.as: every long-range gun in reach fires at one focus cell (buildings, or an army on our half), switched whole

@@ -2473,13 +2473,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	bool aaPanic = false;
 	// What put ranked[0] there -- logged on the decide line, because a hoist
 	// and a draw look identical from outside and were read as a broken draw.
-	BoardNote(unit, ranked);
-	BoardPlan();
+	BoardNote(ranked);
 	BoardLog();
-	for (int bi = int(ranked.length()) - 1; bi >= 0; --bi) {
-		if (BasePickDrops(ranked[bi]))
-			ranked.removeAt(uint(bi));
-	}
 	string why = "draw";
 	array<Want@> bdhSnap;
 	if (Brain::BudgetHoldOn())

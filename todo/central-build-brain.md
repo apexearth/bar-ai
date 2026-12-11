@@ -103,6 +103,15 @@ replaces deleted in the same commit.
      and site, the best price kept. A tick every 2 s sorts it and fills a portfolio: projects in value order until
      the metal flow (income plus bank over the payback horizon) and the build power are spoken for, standing builds
      charged first. Logged per minute next to what the elections actually started, by kind: what and how many.
+   - **Measured 12-10, two base-level gates over the builders' own offers, both deleted (eco board, 4 seeds,
+     minute 16, brain build 1037 m/s):** a per-def count from the board 557 (extractors 72 against 129); a value
+     margin where the flow ran out 162 (25 extractors). A base that spends all it earns is the normal case, so
+     the flow always "ran out" and the gate kept only the board's top entry. The prices already charge for
+     scarce metal; a gate on top charges it twice and starves the cheap fast returns first. The board itself
+     is thin: one answer per proposer per builder cell, so it cannot say how many. What replaces the gates:
+     the base generates its own candidates (every open extractor spot, every site class), opens projects
+     itself, and the builders choose among open projects; how many follows from in-flight accounting in the
+     same prices, never from a budget cut.
    - **3b, elections become assignment.** A free builder takes the portfolio project it adds most to per second
      of its walk: start one it can start, or help one standing. The per-builder draw and the overrides the
      portfolio prices (turret floor, held, extractor cover, base front, the seat plan) are deleted with it.
