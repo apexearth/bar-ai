@@ -29,6 +29,7 @@ canvas{display:block}
    <select id="speed"><option>1</option><option>2</option><option>5</option><option selected>10</option><option>30</option><option>60</option></select>×
    <label><input type="checkbox" id="live" checked> live</label>
    <label><input type="checkbox" id="showT" checked> thoughts on map</label>
+   <label><input type="checkbox" id="showC" checked> constructors</label>
    <input type="range" id="slider" min="0" max="0" value="0">
    <input type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
    <span id="tfilter"></span>
@@ -82,8 +83,8 @@ function ingest(ev){
   const newT=[];
   for(const e of ev){
     const k=e[0],f=e[1];if(f>maxF)maxF=f;
-    if(k==='u'){const t=e[2];latestSnap[t]=Math.max(latestSnap[t]||0,f);
-      for(const u of e[3]){let m=mob[u[0]];if(!m)m=mob[u[0]]={name:u[1],team:t,tr:[],dead:null};
+    if(k==='u'||k==='c'){const t=e[2],con=k==='c',sk=con?'c'+t:t;latestSnap[sk]=Math.max(latestSnap[sk]||0,f);
+      for(const u of e[3]){let m=mob[u[0]];if(!m)m=mob[u[0]]={name:u[1],team:t,tr:[],dead:null,con,sk};
         const tr=m.tr;if(!tr.length||tr[tr.length-1][0]<f)tr.push([f,u[2],u[3],u[4],u[5]])}}
     else if(k==='b'){bld[e[3]]={name:e[4],team:e[2],x:e[5],z:e[6],f0:f,f1:null}}
     else if(k==='d'){deaths.push(e);if(bld[e[3]])bld[e[3]].f1=f;if(mob[e[3]])mob[e[3]].dead=f}
@@ -99,7 +100,7 @@ function mobPos(m,f){
   const tr=m.tr;if(!tr.length||tr[0][0]>f)return null;
   if(m.dead!=null&&m.dead<=f)return null;
   const i=bsearchLE(tr,f,p=>p[0]),p=tr[i];
-  if(i===tr.length-1){if(f>p[0]+330&&(latestSnap[m.team]||0)>p[0])return null;return [p[1],p[2],p[3],p[4]]}
+  if(i===tr.length-1){if(f>p[0]+330&&(latestSnap[m.sk]||0)>p[0])return null;return [p[1],p[2],p[3],p[4]]}
   const q=tr[i+1];if(q[0]-p[0]>330)return [p[1],p[2],p[3],p[4]];
   const a=(f-p[0])/(q[0]-p[0]);return [p[1]+(q[1]-p[1])*a,p[2]+(q[2]-p[2])*a,p[3],p[4]];
 }
@@ -118,10 +119,11 @@ function draw(){
   if(mapImg)ctx.drawImage(mapImg,x0,y0,W*cam.z,H*cam.z);else{ctx.fillStyle='#223';ctx.fillRect(x0,y0,W*cam.z,H*cam.z)}
   drawn=[];
   const isz=Math.max(10,Math.min(28,14*Math.sqrt(cam.z/0.12)));
-  const put=(name,team,x,z,hp,extra)=>{
+  const put=(name,team,x,z,hp,extra,con)=>{
     if(teamOn[team]===false)return;
     const [sx,sy]=toS(x,z);if(sx<-40||sy<-40||sx>r.width+40||sy>r.height+40)return;
-    const ic=icons[name],s=isz*(ic?Math.min(2.2,Math.max(0.7,ic[1])):1),im=iconFor(name,team);
+    const ic=icons[name],s=isz*(ic?Math.min(2.2,Math.max(0.7,ic[1])):1)*(con?0.8:1),im=iconFor(name,team);
+    if(con){ctx.strokeStyle='#fffc';ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy,s*0.62,0,7);ctx.stroke()}
     if(im)ctx.drawImage(im,sx-s/2,sy-s/2,s,s);else{ctx.fillStyle=col(team);ctx.beginPath();ctx.arc(sx,sy,s/3,0,7);ctx.fill()}
     if(hp!=null&&hp<100){ctx.fillStyle='#000a';ctx.fillRect(sx-s/2,sy+s/2,s,3);ctx.fillStyle=hp>50?'#4c4':hp>25?'#dc3':'#e33';ctx.fillRect(sx-s/2,sy+s/2,s*hp/100,3)}
     if(extra){ctx.strokeStyle='#ff0';ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy,s*0.7,0,7);ctx.stroke()}
@@ -129,7 +131,8 @@ function draw(){
   };
   for(const id in bld){const b=bld[id];if(b.f0<=F&&(b.f1==null||b.f1>F))put(b.name,b.team,b.x,b.z,null)}
   const pos={};
-  for(const id in mob){const m=mob[id],p=mobPos(m,F);if(p){pos[id]=p;put(m.name,m.team,p[0],p[1],p[2],p[3])}}
+  const showC=document.getElementById('showC').checked;
+  for(const id in mob){const m=mob[id];if(m.con&&!showC)continue;const p=mobPos(m,F);if(p){pos[id]=p;put(m.name,m.team,p[0],p[1],p[2],p[3],m.con)}}
   // deaths: flash for 6 game-seconds
   const di=bsearchLE(deaths,F,d=>d[1]);
   for(let i=di;i>=0&&deaths[i][1]>F-180;i--){const d=deaths[i];if(teamOn[d[2]]===false)continue;
@@ -156,8 +159,8 @@ function side(){
   let h='';
   for(const t of Object.keys(teams).sort()){const tm=teams[t],st=stats[t];let s='';
     if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];s=`army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
-    const n=Object.values(mob).filter(m=>m.team==t&&mobPos(m,F)).length;
-    h+=`<div class="t"><input type="checkbox" data-t="${t}" ${teamOn[t]===false?'':'checked'}><span class="sw" style="background:${col(t)}"></span><b>${(tm.name||'team '+t).replace(/</g,'&lt;')}</b></div><div style="color:#aaa;margin-left:30px">${n} armed units · ${s}</div>`}
+    const live=Object.values(mob).filter(m=>m.team==t&&mobPos(m,F)),n=live.filter(m=>!m.con).length,nc=live.length-n;
+    h+=`<div class="t"><input type="checkbox" data-t="${t}" ${teamOn[t]===false?'':'checked'}><span class="sw" style="background:${col(t)}"></span><b>${(tm.name||'team '+t).replace(/</g,'&lt;')}</b></div><div style="color:#aaa;margin-left:30px">${n} armed units${nc?' · '+nc+' constructors':''} · ${s}</div>`}
   const te=document.getElementById('teams');if(te.dataset.h!==h){te.innerHTML=h;te.dataset.h=h;
     te.querySelectorAll('input').forEach(c=>c.onchange=()=>{teamOn[c.dataset.t]=c.checked;lastFeedKey=''})}
   const re=filterRe(),ti=bsearchLE(thoughts,F,t=>t[1]);const key=ti+'|'+(re?re.source:'')+'|'+JSON.stringify(teamOn);
