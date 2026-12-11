@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -65,8 +66,10 @@ class Tail:
 class Game:
     """Parsed events, append-only, so the page can poll /ev?from=N."""
 
-    def __init__(self, infolog: Path, apex_glob, script: Path | None, mapname: str | None):
-        self.infolog, self.apex_glob = Tail(infolog), apex_glob
+    def __init__(self, infolog: Path, apex_glob, script: Path | None, mapname: str | None, live=False):
+        # live, the gadget lines are still in barai-gadgets.log: run_match folds them into the infolog at the end
+        self.logs = [Tail(infolog)] + ([Tail(infolog.parent / "barai-gadgets.log")] if live else [])
+        self.live, self.apex_glob = live, apex_glob
         self.apex = {}
         self.ev, self.lock = [], threading.Lock()
         self.meta = {"teams": {}, "map": mapname or self._mapname(script), "done": False}
@@ -85,7 +88,7 @@ class Game:
 
     def poll(self):
         out = []
-        for line in self.infolog.lines():
+        for line in (ln for t in self.logs for ln in t.lines()):
             if "[BARAI_" not in line:
                 continue
             i = line.index("[BARAI_")
@@ -179,15 +182,18 @@ def icon_table(sdd: Path):
 
 def running_games():
     """(out, write_dir) of every run_match.py running here with both flags."""
+    cmd = (["powershell", "-NoProfile", "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | ForEach-Object { $_.CommandLine }"]
+           if os.name == "nt" else ["ps", "-axo", "command="])
     try:
-        ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+        ps = subprocess.run(cmd, capture_output=True, text=True).stdout
     except OSError:
         return []
     games = []
     for line in ps.splitlines():
-        if "run_match.py" not in line or "python" not in line:
+        if "run_match.py" not in line or "python" not in line.lower():
             continue
-        args = line.split()
+        args = [a.strip('"') for a in shlex.split(line, posix=False)]
         get = lambda k: args[args.index(k) + 1] if k in args else None  # noqa: E731
         out, wd = get("--out"), get("--write-dir")
         if out and wd:
@@ -230,7 +236,7 @@ class Library:
         if time.time() - self.scanned < 20:
             return
         found = {}
-        for root in self.roots:
+        for root in dict.fromkeys(default_roots() + self.roots):
             if not root.is_dir():
                 continue
             for dirpath, dirnames, filenames in os.walk(root):
@@ -274,7 +280,8 @@ class Library:
                 return None
             kind, p, wd = self.paths[t]
         if kind == "live":
-            g = Game(wd / "infolog.txt", lambda: list(wd.glob("AI/Skirmish/*/*/apex-t*.log")), p / "script.txt", None)
+            g = Game(wd / "infolog.txt", lambda: list(wd.glob("AI/Skirmish/*/*/apex-t*.log")), p / "script.txt", None,
+                     live=True)
         else:
             mapname = self._summary(p).get("map") or None
             g = Game(p / "infolog.txt", lambda: list(p.glob("*apex-t*.log")), p / "script.txt", mapname)
