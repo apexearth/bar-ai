@@ -2473,6 +2473,13 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	bool aaPanic = false;
 	// What put ranked[0] there -- logged on the decide line, because a hoist
 	// and a draw look identical from outside and were read as a broken draw.
+	BoardNote(unit, ranked);
+	BoardPlan();
+	BoardLog();
+	for (int bi = int(ranked.length()) - 1; bi >= 0; --bi) {
+		if (BasePickDrops(ranked[bi]))
+			ranked.removeAt(uint(bi));
+	}
 	string why = "draw";
 	array<Want@> bdhSnap;
 	if (Brain::BudgetHoldOn())
@@ -3716,6 +3723,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			gExecRunnerV = (ranked.length() > 1) ? ranked[1].value : 0.f;
 			gExecWantV = ranked[i].value;
 			@t = ExecuteWant(unit, ranked[i]);
+			if (t !is null)
+				BoardStarted(ranked[i], t);
 			gExecRunnerV = -1.f;
 			gExecWantV = -1.f;
 			// A CONFIRMATION THAT ANSWERS THE SAME BUILD TYPE KEEPS THE JOB IN HAND. IBuilderTask::Reevaluate

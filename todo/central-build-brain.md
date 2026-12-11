@@ -97,6 +97,21 @@ replaces deleted in the same commit.
    starters and helpers. Constructors stop proposing plants (WK_PLANT, WK_TECH, and the super market's gantry).
 3. **The brain decides the rest.** Energy, conversion, extractors, defence, nanos and storage move into the candidate
    list. The per-builder `Market::Decide` becomes the join-a-project election.
+   His 12-10 order: this step first, then 4 (with the army model choosing unit types), then 5; the counters plan
+   after these. The step, in four parts, each measured before the next:
+   - **3a, the base board (instrument).** Every want any builder is offered lands on one board, keyed by kind, def
+     and site, the best price kept. A tick every 2 s sorts it and fills a portfolio: projects in value order until
+     the metal flow (income plus bank over the payback horizon) and the build power are spoken for, standing builds
+     charged first. Logged per minute next to what the elections actually started, by kind: what and how many.
+   - **3b, elections become assignment.** A free builder takes the portfolio project it adds most to per second
+     of its walk: start one it can start, or help one standing. The per-builder draw and the overrides the
+     portfolio prices (turret floor, held, extractor cover, base front, the seat plan) are deleted with it.
+     Emergencies (no AA under air loss, no defence under loss, a hard energy stall) become portfolio candidates
+     priced by the loss they stop, not jumps.
+   - **3c, how many hands.** Build power wanted is the portfolio's work over its horizon; turrets stand where the
+     portfolio's projects are, and an idle turret flown to a project (lift, with drops only on cells that pass the
+     engine's own unload test) is priced against building a new one. Constructors ordered from the same gap (4).
+   - **3d, cleanup.** Dead proposer paths and their tunables deleted; decide CPU per minute against v0.5.26.
 4. **Factory output under the brain:** continuous spam, and a constructor count derived from project build power.
 5. **Measure T3.** Equal-metal fights in headless games: Juggernaut, Behemoth and Titan against T2 armies, and
    against a turret line. The exchange rates replace the power-per-metal guess in the gantry's price, including
