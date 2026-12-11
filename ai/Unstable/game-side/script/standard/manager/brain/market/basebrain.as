@@ -22,6 +22,255 @@ bool BbFree(int k)
 	return (k == WK_ASSIST) || (k == WK_RECLAIM) || (k == WK_REPAIR) || (k == WK_UNIT) || (k == WK_HAND);
 }
 
+// THE BASE PLAN (todo/central-build-brain.md step 3): planning, then execution.
+// PLANNING: a table of the best next building of every kind for every builder type we own, each answer from that
+// kind's own proposer, kept fresh a few questions per election. EXECUTION: a constructor is handed the entry worth most
+// to it after its walk and only then is the order made; the entry is asked again at once, so the next copy is priced
+// with this one in flight. A constructor with no entry it can take only helps, reclaims or repairs.
+const array<int> BP_STEPS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 16, 17, 18};
+const int BP_ASKS = 3;
+const int BP_STALE = 30 * SECOND;
+array<int> gBptUd;
+array<int> gBptStep;
+array<Want@> gBptW;
+array<int> gBptAt;
+array<Want@> gBpdW;
+array<IUnitTask@> gBpdT;
+array<AIFloat3> gBpdAt;
+array<int> gBpdDef;
+int gBpType = 0, gBpStep = 0;
+int gBpOn = -1;
+int gBpOpened = 0, gBpExpired = 0, gBpGiven = 0, gBpHandOnly = 0, gBpAsked = 0;
+
+bool BasePlanOn()
+{
+	if (gBpOn < 0)
+		gBpOn = (ai.GetTunable("apex_base_plan", TUNE_BASE_PLAN) > 0.f) ? 1 : 0;
+	return gBpOn > 0;
+}
+
+bool BlSame(Want@ a, Want@ b)
+{
+	return (a.kind == b.kind) && (a.def is b.def) && (a.pos.distance2D(b.pos) < 64.f);
+}
+
+// A planned item whose task died with nothing standing: that def at that spot is not planned again for a while,
+// doubling with each failure there.
+array<int> gPlfDef;
+array<AIFloat3> gPlfPos;
+array<int> gPlfUntil;
+array<int> gPlfN;
+int gBpFailed = 0;
+void PlFailNote(Want@ w)
+{
+	if ((w.kind != WK_MEX) && (w.kind != WK_MEXUP))
+		return;
+	const int d = int(w.def.id);
+	for (uint i = 0; i < gPlfDef.length(); ++i) {
+		if ((gPlfDef[i] == d) && (gPlfPos[i].distance2D(w.pos) < 64.f)) {
+			gPlfN[i] = (gPlfN[i] < 6) ? (gPlfN[i] + 1) : 6;
+			gPlfUntil[i] = ai.frame + (15 << gPlfN[i]) * SECOND;
+			return;
+		}
+	}
+	if (gPlfDef.length() >= 256) {
+		gPlfDef.removeAt(0); gPlfPos.removeAt(0); gPlfUntil.removeAt(0); gPlfN.removeAt(0);
+	}
+	gPlfDef.insertLast(d);
+	gPlfPos.insertLast(w.pos);
+	gPlfUntil.insertLast(ai.frame + 15 * SECOND);
+	gPlfN.insertLast(0);
+}
+bool PlFailed(Want@ w)
+{
+	const int d = int(w.def.id);
+	for (uint i = 0; i < gPlfDef.length(); ++i) {
+		if ((gPlfDef[i] == d) && (gPlfPos[i].distance2D(w.pos) < 64.f) && (ai.frame < gPlfUntil[i]))
+			return true;
+	}
+	return false;
+}
+
+bool PlStarted(IUnitTask@ t)
+{
+	return (Requests::Workers(t) > 0) || (Requests::Progress(t) > 0.f);
+}
+CCircuitUnit@ BpRep(int ud)
+{
+	CCircuitUnit@ any = null;
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		CCircuitUnit@ u = gWorkers[i];
+		if ((u is null) || (int(u.circuitDef.id) != ud) || u.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+			continue;
+		if (u.task is null)
+			return u;
+		if (any is null)
+			@any = u;
+	}
+	return any;
+}
+
+
+int BptAt(int ud, int step)
+{
+	for (uint i = 0; i < gBptUd.length(); ++i) {
+		if ((gBptUd[i] == ud) && (gBptStep[i] == step))
+			return int(i);
+	}
+	gBptUd.insertLast(ud);
+	gBptStep.insertLast(step);
+	gBptW.insertLast(null);
+	gBptAt.insertLast(-100000);
+	return int(gBptUd.length()) - 1;
+}
+
+array<int> gBpwNull(20, 0), gBpwZero(20, 0), gBpwHand(20, 0), gBpwFail(20, 0), gBpwOk(20, 0);
+void BptAsk(int ud, int step, CCircuitUnit@ rep)
+{
+	const int i = BptAt(ud, step);
+	++gBpAsked;
+	Want@ w = ProposeStep(step, rep);
+	const int s = (step < 20) ? step : 19;
+	if ((w is null) || (w.def is null) || !OnMap(w.pos)) {
+		++gBpwNull[s];
+		@w = null;
+	} else if (w.value <= 0.f) {
+		++gBpwZero[s];
+		@w = null;
+	} else if (BbFree(w.kind)) {
+		++gBpwHand[s];
+		@w = null;
+	} else if (PlFailed(w)) {
+		++gBpwFail[s];
+		@w = null;
+	} else {
+		++gBpwOk[s];
+		++gBpOpened;
+	}
+	@gBptW[i] = w;
+	gBptAt[i] = ai.frame;
+}
+
+void BpTableLog()
+{
+	string steps = "";
+	for (uint k = 0; k < BP_STEPS.length(); ++k) {
+		const int s = BP_STEPS[k];
+		steps += " s" + s + ":ok" + gBpwOk[s] + "/0v" + gBpwZero[s] + "/nul" + gBpwNull[s] + "/hand" + gBpwHand[s] + "/fail" + gBpwFail[s];
+		gBpwOk[s] = 0; gBpwZero[s] = 0; gBpwNull[s] = 0; gBpwHand[s] = 0; gBpwFail[s] = 0;
+	}
+	string tab = "";
+	for (uint i = 0; i < gBptW.length(); ++i) {
+		Want@ w = gBptW[i];
+		if (w is null)
+			continue;
+		tab += " " + Catalog::Def(gBptUd[i]).GetName() + ">" + w.def.GetName() + "=" + formatFloat(w.value, "", 0, 2);
+	}
+	AiLog("apex: baseplan-steps t=" + ai.teamId + steps);
+	AiLog("apex: baseplan-table t=" + ai.teamId + tab);
+}
+
+// A dispatched item whose task died with nothing standing is a failure at that spot.
+void BpdSweep()
+{
+	for (uint i = 0; i < gBpdT.length(); ) {
+		IUnitTask@ t = gBpdT[i];
+		if ((t !is null) && !t.IsDead()) {
+			++i;
+			continue;
+		}
+		if ((ComNearest(gBpdDef[i], gBpdAt[i], 96.f, CS_ANY) < 0) && (ComNearest(int(gBpdW[i].def.id), gBpdW[i].pos, 96.f, CS_ANY) < 0)) {
+			PlFailNote(gBpdW[i]);
+			++gBpFailed;
+			if (gBpFailed <= 6)
+				AiLog("apex: baseplan-fail t=" + ai.teamId + " want=" + gBpdW[i].def.GetName() + "@" + int(gBpdW[i].pos.x)
+					+ "," + int(gBpdW[i].pos.z) + " task=" + Catalog::Def(gBpdDef[i]).GetName() + "@" + int(gBpdAt[i].x)
+					+ "," + int(gBpdAt[i].z));
+		}
+		gBpdW.removeAt(i);
+		gBpdT.removeAt(i);
+		gBpdAt.removeAt(i);
+		gBpdDef.removeAt(i);
+	}
+}
+
+void BasePlanStep()
+{
+	BpdSweep();
+	const array<int>@ own = OwnedDefs();
+	if (own.length() == 0)
+		return;
+	for (int a = 0; a < BP_ASKS; ++a) {
+		if (gBpType >= int(own.length())) {
+			gBpType = 0;
+			gBpStep = 0;
+		}
+		const int ud = own[gBpType];
+		CCircuitUnit@ rep = null;
+		if ((ud > 0) && (ud <= Catalog::gDefCount) && (gOwnCount[ud] > 0) && Catalog::gMobile[ud] && Catalog::gBuilder[ud])
+			@rep = BpRep(ud);
+		if (rep is null) {
+			++gBpType;
+			gBpStep = 0;
+			continue;
+		}
+		BptAsk(ud, BP_STEPS[gBpStep], rep);
+		++gBpStep;
+		if (gBpStep >= int(BP_STEPS.length())) {
+			gBpStep = 0;
+			++gBpType;
+		}
+	}
+}
+
+IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+{
+	const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	int best = -1;
+	float bestS = 0.f;
+	for (uint i = 0; i < gBptW.length(); ++i) {
+		Want@ w = gBptW[i];
+		if ((w is null) || (ai.frame - gBptAt[i] > BP_STALE))
+			continue;
+		if (!unit.circuitDef.CanBuild(w.def) || RecentlyRefused(unit, w) || PlFailed(w))
+			continue;
+		const float walk = (speed > 1.f) ? (at.distance2D(w.pos) / speed) : 60.f;
+		float t = w.tCost + (walk - w.walkSec) * w.walkSlope;
+		if (t < 0.f)
+			t = 0.f;
+		const float before = w.mCost + w.tCost;
+		const float after = w.mCost + t;
+		const float s = (after > 0.f) ? (w.value * before / after) : w.value;
+		if (s > bestS) {
+			bestS = s;
+			best = int(i);
+		}
+	}
+	if (best < 0)
+		return null;
+	Want@ w = WantCopy(gBptW[best]);
+	IUnitTask@ t = ExecuteWant(unit, w);
+	@gBptW[best] = null;
+	if (t is null) {
+		NoteRefused(unit, w);
+		PlFailNote(w);
+		++gBpExpired;
+		return null;
+	}
+	gBpdW.insertLast(w);
+	gBpdT.insertLast(t);
+	gBpdAt.insertLast(t.GetBuildPos());
+	gBpdDef.insertLast((t.buildDef !is null) ? int(t.buildDef.id) : int(w.def.id));
+	++gBpGiven;
+	BoardStarted(w, t);
+	MemoEvictKind(w.kind, (w.kind == WK_MEX) ? w.spotId : -1);
+	CCircuitUnit@ rep = BpRep(gBptUd[best]);
+	if (rep !is null)
+		BptAsk(gBptUd[best], gBptStep[best], rep);
+	return t;
+}
+
 void BoardNote(const array<Want@>@ ranked)
 {
 	const int now = ai.frame;
@@ -68,6 +317,8 @@ void BoardLog()
 	if (ai.frame < gBbNextLog)
 		return;
 	gBbNextLog = ai.frame + 60 * SECOND;
+	if (BasePlanOn())
+		BpTableLog();
 	const int now = ai.frame;
 	for (int i = int(gBbKey.length()) - 1; i >= 0; --i) {
 		if (now - gBbAt[i] <= BB_TTL)
@@ -96,7 +347,13 @@ void BoardLog()
 	}
 	AiLog("apex: basebrain t=" + ai.teamId + " board=" + gBbW.length() + " income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " pull=" + formatFloat(Eco::MPull(), "", 0, 1) + " bank=" + int(Eco::MCur())
-		+ " |started" + did + " |top" + top);
+		+ " plan=" + gBptW.length() + " asked=" + gBpAsked + " answers=" + gBpOpened + " given=" + gBpGiven + " refused=" + gBpExpired + " failed=" + gBpFailed + " handOnly=" + gBpHandOnly + " |started" + did + " |top" + top);
+	gBpAsked = 0;
+	gBpOpened = 0;
+	gBpGiven = 0;
+	gBpExpired = 0;
+	gBpFailed = 0;
+	gBpHandOnly = 0;
 }
 
 }  // namespace Market

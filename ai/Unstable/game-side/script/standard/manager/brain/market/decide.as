@@ -2283,6 +2283,21 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if (crewJob !is null)
 			return crewJob;
 	}
+	const bool planHand = BasePlanOn() && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
+	if (planHand && !ElecPending(unit)) {
+		const double _tBp = Perf::T0();
+		BasePlanStep();
+		IUnitTask@ curJ = aiBuilderMgr.ReelectTask();
+		if ((curJ !is null) && !curJ.IsDead() && (curJ.GetType() == Task::Type::BUILDER)) {
+			Perf::Add("dec.plan", _tBp);
+			return curJ;
+		}
+		IUnitTask@ pj = PlanDispatch(unit);
+		Perf::Add("dec.plan", _tBp);
+		if (pj !is null)
+			return pj;
+		++gBpHandOnly;
+	}
 
 	// THE SLICED ELECTION -- see the budget header above. The set is assembled a
 	// few proposers at a time and Decide holds the builder at null until it is
@@ -2391,6 +2406,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if ((c is null) || (c.value <= 0.f))
 			continue;
 		if (ProdBrainDrops(c))
+			continue;
+		if (planHand && !BbFree(c.kind))
 			continue;
 		if (esStrict && !EcoSeatKeeps(c)) {
 			EcoSeatRefuse(c);
