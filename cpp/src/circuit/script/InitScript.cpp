@@ -3036,6 +3036,11 @@ static float CCircuitDef_GetMinWaterDepth(CCircuitDef* cdef)
 	return cdef->GetDef()->GetMinWaterDepth();
 }
 
+static float CCircuitDef_GetMaxWaterDepth(CCircuitDef* cdef)
+{
+	return cdef->GetDef()->GetMaxWaterDepth();
+}
+
 // apex: how far the ground under a footprint may rise from its build height (the engine's flatness test)
 static float CCircuitDef_GetMaxHeightDif(CCircuitDef* cdef)
 {
@@ -3622,6 +3627,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetHealth() const", asMETHOD(CCircuitDef, GetHealth), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetAutoHealPerSec() const", asFUNCTION(CCircuitDef_GetAutoHealPerSec), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetMinWaterDepth() const", asFUNCTION(CCircuitDef_GetMinWaterDepth), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetMaxWaterDepth() const", asFUNCTION(CCircuitDef_GetMaxWaterDepth), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetMaxHeightDif() const", asFUNCTION(CCircuitDef_GetMaxHeightDif), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetAoe() const", asMETHOD(CCircuitDef, GetAoe), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsAlwaysHitDef() const", asMETHOD(CCircuitDef, IsAlwaysHit), asCALL_THISCALL); ASSERT(r >= 0);

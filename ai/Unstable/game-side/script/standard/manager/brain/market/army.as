@@ -3029,9 +3029,27 @@ bool StallCrawling(CCircuitUnit@ u, IUnitTask@ t, float done, Want@ e)
 	// extractor trips cancelled in the first five minutes against the release's 3).
 	if ((t.target is null) && (spd > 1.f) && OnMap(tp))
 		return u.GetPos(ai.frame).distance2D(tp) / spd > tripS + ansS;
-	if (rate <= 0.f)
-		return true;
-	return (1.f - done) / rate > tripS + ansS + fullS;
+	// THE FRAME'S OWN BILL AT ITS SHARE OF OUR INCOME: a 3 s window read the stall's low point as the future, and
+	// a 90% extractor (50 E left, 45 E/s coming in) was left for a solar and stood unfinished 3 minutes (Altair 12-15)
+	float paidS = fullS;
+	{
+		const float bt = Catalog::gBuildTime[d];
+		const float share = bpU / ((bt > 1.f) ? bt : 1.f);
+		const float eNeed = Catalog::gCostE[d] * share;
+		const float mNeed = Catalog::gCostM[d] * share;
+		const float eP = Eco::EPull();
+		const float mP = Eco::MPull();
+		const float eIn = Eco::EInc() * ((eP > eNeed) ? (eNeed / eP) : 1.f);
+		const float mIn = Eco::MInc() * ((mP > mNeed) ? (mNeed / mP) : 1.f);
+		const float eS = (1.f - done) * Catalog::gCostE[d] / ((eIn > 0.1f) ? eIn : 0.1f);
+		const float mS = (1.f - done) * Catalog::gCostM[d] / ((mIn > 0.1f) ? mIn : 0.1f);
+		if (eS > paidS)
+			paidS = eS;
+		if (mS > paidS)
+			paidS = mS;
+	}
+	const float seenS = (rate > 0.f) ? ((1.f - done) / rate) : paidS;
+	return ((seenS < paidS) ? seenS : paidS) > tripS + ansS + fullS;
 }
 
 int gStallDiagAt = 0;

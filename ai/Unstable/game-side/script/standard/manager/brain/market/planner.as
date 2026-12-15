@@ -406,6 +406,15 @@ float PnUnlockSv(PnProj@ p, float bought)
 
 float PnEta(PnProj@ p)
 {
+	if (p.w.kind == WK_PLANT) {
+		float left = 1.f;
+		if ((p.t !is null) && !p.t.IsDead())
+			left = 1.f - Requests::Progress(p.t);
+		gEtaHeadLeft = (left > 0.f) ? left : 0.f;
+		const float e = EtaPlantCons(p.w, p.crewP);
+		gEtaHeadLeft = 1.f;
+		return e;
+	}
 	if ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 		return PnEtaUnlockBought(p);
 	if ((p.t !is null) && !p.t.IsDead()) {
@@ -546,7 +555,7 @@ void PnPriceIn(PnProj@ p)
 		if (ag > gPnArmyBestG)
 			gPnArmyBestG = ag;
 	}
-	if (!EtaOn() || !EtaRanks(p.w))
+	if (!EtaOn() || (!EtaRanks(p.w) && (p.w.kind != WK_PLANT)))
 		return;
 	gEtaSnapOn = true;
 	p.etaN = PnEta(p);
@@ -840,9 +849,13 @@ void PnScaleOne(PnProj@ p)
 	if (p.w.value > gPnBest[g])
 		gPnBest[g] = p.w.value;
 	p.rowM = PnRowMultFor(g, gPnRowC[g]);
-	if (g == int(Brain::ARMY))
+	if (g == int(Brain::ARMY)) {
 		p.sv = (p.w.kind == WK_PLANT) ? (p.svA * PnContactShare(p, g)) : p.svA;
-	else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))
+		if ((p.w.kind == WK_PLANT) && (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
+			const int ge = int(Brain::ECONOMY);
+			p.sv += PnRowMultFor(ge, gPnRowC[ge]) * (gPnEtaMin / p.eta);
+		}
+	} else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta) : (p.rowM * (gPnEtaMin / p.eta) + p.svA);
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
@@ -1352,11 +1365,22 @@ void PnMexGuards()
 		return;
 	int mexD = -1;
 	int n = 0, nCov = 0, nG0 = 0, nV0 = 0;
+	string covS = "";
 	float bestG = 0.f, bestHz = 0.f, bestM = 0.f, bestT = 0.f, bestV = 0.f;
 	const array<int>@ rows = MexRows();
 	for (uint q = 0; q < rows.length(); ++q) {
 		const AIFloat3 at = gLPos[uint(rows[q])];
-		if (!MexUnguardedInReach(at, r) && (++nCov > 0))
+		if (!MexUnguardedInReach(at, r) && (++nCov > 0)) {
+			float nd = -1.f;
+			for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t) {
+				const float dd = gProtPos[PROT_DEF][t].distance2D(at);
+				if ((nd < 0.f) || (dd < nd))
+					nd = dd;
+			}
+			covS += " " + int(at.x) + "," + int(at.z) + "@" + int(nd);
+			continue;
+		}
+		if (false)
 			continue;
 		const float g = MexStreamM(at, r) / MexWorthHorizon();
 		if (g <= 0.f)
@@ -1393,7 +1417,7 @@ void PnMexGuards()
 	}
 	if (ai.frame >= gPnGuardLogAt) {
 		gPnGuardLogAt = ai.frame + 30 * SECOND;
-		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + " g0=" + nG0 + " v0=" + nV0
+		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + "[r" + int(MexCoverR(r)) + covS + "]" + " g0=" + nG0 + " v0=" + nV0
 				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1));
 	}
 }
@@ -1446,12 +1470,11 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 			continue;
 		const AIFloat3 pos = gAllSpots[si];
 		const float inc = gAllSpotInc[si] * incMul;
-		const bool wet = ai.GetElevationAt(pos) < 0.f;
 		const bool gun = PnGunInReach(pos, guardR);
 		Want best;
 		for (uint k = 0; k < mexDefs.length(); ++k) {
 			const int d = mexDefs[k];
-			if (wet != (Catalog::gFloater[d] || Catalog::gSub[d]))
+			if (!Catalog::StandsAt(d, pos))
 				continue;
 			const float keep = gun ? 1.f : PnBareKeep(pos, d, nowS, keepH);
 			float conM = 0.f;
@@ -1522,7 +1545,6 @@ void PnUp(const array<int>@ mexDefs, uint from, uint to)
 		const AIFloat3 pos = gLPos[li];
 		if (UpRefused(pos) || NearBlockedDef(pos, topDef))
 			continue;
-		const bool wet = ai.GetElevationAt(pos) < 0.f;
 		float surv = -1.f;
 		float standDrain = -1.f;
 		for (uint k = 0; k < mexDefs.length(); ++k) {
@@ -1537,7 +1559,7 @@ void PnUp(const array<int>@ mexDefs, uint from, uint to)
 		Want best;
 		for (uint k = 0; k < mexDefs.length(); ++k) {
 			const int d = mexDefs[k];
-			if ((Catalog::gExtractsM[d] <= gLExtract[li]) || (wet != (Catalog::gFloater[d] || Catalog::gSub[d])))
+			if ((Catalog::gExtractsM[d] <= gLExtract[li]) || !Catalog::StandsAt(d, pos))
 				continue;
 			float conM = 0.f;
 			const float bp = PnStartBP(d, conM);
@@ -2139,6 +2161,7 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 }
 
 // The best project after the road: a closed road drops that pair for this frame and the next best is taken.
+int gPnRoadDbgAt = 0;
 PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly = false)
 {
 	for (int tries = 0; tries < 4; ++tries) {
@@ -2146,6 +2169,19 @@ PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly
 		if (p is null)
 			return null;
 		const float r = PnRoad(unit, p);
+		if (((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH)) && (ai.frame >= gPnRoadDbgAt)) {
+			gPnRoadDbgAt = ai.frame + 10 * SECOND;
+			Want@ c = WantCopy(p.w);
+			c.tripM = 0.f;
+			const float v0 = c.value;
+			ChargeTrip(c, unit);
+			const float v1 = c.value;
+			AiLog(Factory::T() + "apex: pn-roaddbg t=" + ai.teamId + " " + unit.circuitDef.GetName() + " " + p.w.def.GetName()
+				+ " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " s=" + formatFloat(s, "", 0, 3) + " sv=" + formatFloat(p.sv, "", 0, 2)
+				+ " r=" + formatFloat(r, "", 0, 3) + " hot=" + (unit.HotRoadTo(p.w.pos) ? 1 : 0) + " pulled=" + (PnSitePulled(unit, p) ? 1 : 0)
+				+ " v0=" + formatFloat(v0 * 1000.f, "", 0, 2) + " trip=" + formatFloat(v1 * 1000.f, "", 0, 2) + " tripM=" + int(c.tripM)
+				+ " d=" + int(unit.GetPos(ai.frame).distance2D(p.w.pos)));
+		}
 		if (r > 0.f) {
 			s *= r;
 			return p;
@@ -2264,8 +2300,13 @@ float PnHandV(CCircuitUnit@ unit)
 	Want@ aw = ProposeStep(13, unit);
 	if ((aw is null) || IsAssistEco(aw) || (aw.value <= 0.f))
 		return 0.f;
+	// ...on the projects' own scale, never above what the economy's best buys per metal (PnScaleOne): read against a nano
+	// at 1.7, a lab assist at 39 scored twenty nanos and the commander guarded the lab from minute 1.5 to 4.8 while
+	// every extractor and generator went to constructors (Comet 12-15)
 	const int g = int(Brain::BUILDPOWER);
 	float ref = gPnBest[g];
+	if (gPnBest[int(Brain::ECONOMY)] > ref)
+		ref = gPnBest[int(Brain::ECONOMY)];
 	for (int k = 0; (ref <= 0.f) && (k < PN_GROUPS); ++k)
 		ref = (gPnBest[k] > ref) ? gPnBest[k] : ref;
 	return (ref > 0.f) ? (gPnMult[g] * aw.value / ref) : 0.f;

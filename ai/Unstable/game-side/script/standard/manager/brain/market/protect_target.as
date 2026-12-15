@@ -452,7 +452,9 @@ bool MexUnguardedInReach(const AIFloat3& in pos, float rIn)
 		if (!Catalog::ValidId(cd) || Catalog::gMobile[cd]
 			|| (ProtClassOf(cd) != PROT_DEF) || !OnMap(gComPos[c]))
 			continue;
-		if ((gComState[c] != CS_FINISHED) && (gComPos[c].distance2D(gLPos[near]) < r))
+		// a frame no task builds is not on its way: it guarded extractors 300-665 elmos from any gun while they
+		// died (Great Divide 12-15)
+		if ((gComState[c] != CS_FINISHED) && (gComTask[c] !is null) && (gComPos[c].distance2D(gLPos[near]) < r))
 			++have;   // on its way
 	}
 	return have < wanted;
@@ -471,6 +473,7 @@ bool MexHasCover(const AIFloat3& in at, float rIn)
 		const uint c = uint(gComGrid.hit[q]);
 		const int cd = gComDef[c];
 		if (Catalog::ValidId(cd) && !Catalog::gMobile[cd] && (ProtClassOf(cd) == PROT_DEF)
+			&& ((gComState[c] == CS_FINISHED) || (gComTask[c] !is null))
 			&& OnMap(gComPos[c]) && (gComPos[c].distance2D(at) < r))
 			return true;
 	}

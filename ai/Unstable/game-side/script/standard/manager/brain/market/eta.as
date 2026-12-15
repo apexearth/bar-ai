@@ -618,14 +618,28 @@ float StepSec(int d, float cost, float P, float bank, float bp, float eAvail)
 // energy cost in seconds.
 float EtaEnergyAvail()
 {
+	const float e = EtaEnergyFree(true);
+	return (e > 1.f) ? e : 1.f;
+}
+
+// THE DEMAND ALREADY UNMET STAYS IN THE LADDER: floored at zero, a pull three times the income read the same as an
+// even one, so the next extractor's 500 E was priced as if it drew the whole income alone (29 s; it took 83) and three
+// extractors and a lab went before the first solar (Comet 12-15, minute 1)
+float EtaEnergyNet()
+{
 	// ...less what is drawn now: LineDrainE counts only idle lines (a working one's draw "is in the pull"), and nothing
 	// here took the pull, so a lab lathing constructors left 34 E/s read as free while every frame stalled. The pull
 	// as measured, converters aside (they eat only what is spare); a working line priced at its dearest product read
 	// a stall at 1,300 E banked.
 	// ...THE PULL OVER TIME, not this tick's: it jumps as each frame starts or stops drawing, and a lab's stand time
 	// read 16 s one round and 955 the next, so it was started on one reading and left on the next (Carrot 12-14)
+	return EtaEnergyFree(false);
+}
+
+float EtaEnergyFree(bool floored)
+{
 	float e = Eco::EInc() + EMakeInFlight() - LineDrainE() - EPullSmooth();
-	if (e < 0.f)
+	if (floored && (e < 0.f))
 		e = 0.f;
 	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
 	// the bank less what the standing frames still owe: at minute 0.5 the lab owed 900 E of a 26 E bank, and the
@@ -636,7 +650,7 @@ float EtaEnergyAvail()
 	const float bankFree = Eco::ECur() - gPnOwedE;
 	if (bankFree > 0.f)
 		e += bankFree / ((look > 1.f) ? look : 30.f);
-	return (e > 1.f) ? e : 1.f;
+	return e;
 }
 
 // The share of the fleet's lathe that can walk to a spot. A nano turret adds
@@ -885,8 +899,9 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		// the fleet (gLadderTierBP, set by the tech first move).
 		const bool tierRung = p.mob[c] && !CanBuildEver(p.def[c]) && (gLadderTierBP > 0.f);
 		const float tierMade = gLadderTierRate * t;
+		const float conMade = gLadderConRate * t;
 		const float rbp = p.mob[c]
-				? (tierRung ? (gLadderTierBP + tierMade * gLadderTierConBP) : bpMob)
+				? (tierRung ? (gLadderTierBP + tierMade * gLadderTierConBP) : (bpMob + conMade * gLadderConBP))
 				: bp;
 		// k units are fed one after another but lathed side by side: 127
 		// winds read 1,400 s serial when twenty hands stand them in ~70,
@@ -895,6 +910,8 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		int handsC = p.hands[c];
 		if (tierRung)
 			handsC += int(tierMade);
+		else if (p.mob[c])
+			handsC += int(conMade);
 		const int wide = (k < handsC) ? k : handsC;
 		// ...SIDE BY SIDE THEY SHARE ONE FLEET: each unit lathed at the crew one build has measured (a home solar
 		// crowded by nanos, 700-1,500 BP) times every hand building one read the fleet's lathe many times over -- 16
@@ -952,6 +969,12 @@ float gLadderTierBP = 0.f;
 // plan read the advanced economy slower than T1 at 4x, 8x and 16x targets: Carrot 12-14, lab-first 1,044 s to 858)
 float gLadderTierRate = 0.f;
 float gLadderTierConBP = 0.f;
+// A FIRST PLANT'S CONSTRUCTORS: hands for the rungs we can already build, a second at the plant's lathe or at the
+// feed, whichever is slower. Priced as army alone, the first plant read nothing until income rose; on Supreme
+// Isthmus the commander built alone for 5 minutes beside a full bank (12-15)
+int gEtaPlantConD = -1;
+float gLadderConRate = 0.f;
+float gLadderConBP = 0.f;
 // the last plan's first move: its seconds, and the fleet lathe it ran at (eta-tech-trace)
 float gEtaHeadS = 0.f, gEtaHeadBP = 0.f;   // the last plan's first move: its seconds, and the fleet lathe it ran at
 int gEtaTechTraceAt = 0;
@@ -1055,7 +1078,7 @@ void EtaSnapTake()
 	gSnMInc = Eco::MInc();
 	gSnEL = Eco::EInc() - ConvUseE() - UpkeepDrainE();
 	gSnEI = Eco::EInc();
-	gSnEA = EtaEnergyAvail();
+	gSnEA = EtaEnergyNet();
 	gSnBank = Eco::MCur();
 	gSnBp = EffBP(0.f);
 	gSnMob = MobileBPShare();
@@ -1079,7 +1102,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	float mL = (gEtaSnapOn ? gSnMInc : Eco::MInc()) * armyK;
 	float eL = gEtaSnapOn ? gSnEL : (Eco::EInc() - ConvUseE() - UpkeepDrainE());
 	{
-		const float ef = gEtaSnapOn ? gSnEA : EtaEnergyAvail();
+		const float ef = gEtaSnapOn ? ((gSnEA > 1.f) ? gSnEA : 1.f) : EtaEnergyAvail();
 		if (ef < eL)
 			eL = ef;
 	}
@@ -1110,7 +1133,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	float bpMob = bp * (gEtaSnapOn ? gSnMob : MobileBPShare());
 	if (bpMob < 1.f)
 		bpMob = 1.f;
-	float eAvail = gEtaSnapOn ? gSnEA : EtaEnergyAvail();
+	float eAvail = gEtaSnapOn ? gSnEA : EtaEnergyNet();
 	float t = 0.f;
 	gLadderAddBP = 0.f;
 	gLadderLatS = 0.f;
@@ -1184,12 +1207,22 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			}
 			P += P * ArmyLineGainMul(d, 0.f);
 		}
+		if ((gEtaPlantConD > 0) && !tech) {
+			const int conD = gEtaPlantConD;
+			const float labBP = Catalog::gBuildPower[d];
+			float conS = Catalog::BuildSecondsAt(conD, (labBP > 1.f) ? labBP : 1.f);
+			const float feedS = Catalog::gCostM[conD] / ((mL > 0.5f) ? mL : 0.5f);
+			if (feedS > conS)
+				conS = feedS;
+			gLadderConRate = (conS > 0.1f) ? (1.f / conS) : 0.f;
+			gLadderConBP = Catalog::gBuildPower[conD];
+		}
 	}
 	Perf::Add("et.head", _tE);
 	_tE = Perf::T0();
 	gEtaHeadS = t;
 	gEtaHeadBP = bp;
-	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, target, mL, eL, rS, gLadderTierBP, gLadderAddBP};
+	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate};
 	float tail = -1.f;
 	const int stamp = gEtaSnapOn ? -gSnId : ai.frame;
 	if (gTailAt != stamp) {
@@ -1218,6 +1251,8 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	gLadderTierBP = 0.f;
 	gLadderTierRate = 0.f;
 	gLadderTierConBP = 0.f;
+	gLadderConRate = 0.f;
+	gLadderConBP = 0.f;
 	return eta;
 }
 
@@ -1453,6 +1488,37 @@ float EtaOfWant(Want@ w, float crewBP = 0.f)
 		r = w.walkSec + EtaWith(d, PlanPowerOf(w, d), 0.f, false, crewBP);
 	}
 	gEtaCrewDecided = false;
+	return r;
+}
+
+// a plant's plan read by the constructors it adds; ETA_BIG when it makes none a standing plant does not
+float EtaPlantCons(Want@ w, float crewBP = 0.f)
+{
+	if ((w is null) || (w.def is null) || (w.kind != WK_PLANT))
+		return ETA_BIG;
+	const int d = int(w.def.id);
+	int conD = -1;
+	const array<int>@ fp = Catalog::gBuildsList[d];
+	for (uint pi = 0; pi < fp.length(); ++pi) {
+		const int c = fp[pi];
+		if (!Catalog::gAvailable[c] || !Catalog::gMobile[c] || !Catalog::gBuilder[c] || (Catalog::gBuildPower[c] <= 0.f)
+			|| Catalog::Def(c).IsRoleAny(Unit::Role::COMM.mask))
+			continue;
+		if ((conD < 0) || (Catalog::gCostM[c] < Catalog::gCostM[conD]))
+			conD = c;
+	}
+	if (conD <= 0)
+		return ETA_BIG;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f !is null) && (f.circuitDef !is null) && (Catalog::gBuildsList[int(f.circuitDef.id)].find(conD) >= 0))
+			return ETA_BIG;
+	}
+	gEtaPlantConD = conD;
+	gEtaCrewDecided = crewBP > 1.f;
+	const float r = w.walkSec + EtaWith(d, 0.f, 0.f, false, crewBP);
+	gEtaCrewDecided = false;
+	gEtaPlantConD = -1;
 	return r;
 }
 
