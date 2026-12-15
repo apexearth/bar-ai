@@ -45,7 +45,7 @@ def main():
     ap.add_argument("--dest", default="G:/bar-ai-archive")
     ap.add_argument("--include-nn", action="store_true",
                     help="move -nn- training batches too (11-05: the trainers that read them, nntrain/randsearch, are stopped)")
-    ap.add_argument("--only", choices=("matches", "tournaments"), help="one folder")
+    ap.add_argument("--only", choices=("matches", "tournaments", "runtime"), help="one folder")
     ap.add_argument("--skip", action="append", default=[], help="a folder name to leave in place, repeatable")
     a = ap.parse_args()
     dest = Path(a.dest)
@@ -66,11 +66,13 @@ def archive(days=3.0, dest=Path("G:/bar-ai-archive"), apply=True, include_nn=Fal
     moving first is skipped."""
     cut = time.time() - days * 86400
     total = moved = 0
-    for top in ((only,) if only else ("matches", "tournaments")):
+    for top in ((only,) if only else ("matches", "tournaments", "runtime")):
         src = REPO / top
         if not src.is_dir():
             continue
         for d in sorted(src.iterdir()):
+            if top == "runtime" and not d.name.startswith("engine-w"):
+                continue
             if not d.is_dir() or d.name.startswith("_") or ("-nn-" in d.name and not include_nn) or d.name in skip:
                 continue
             if newest_mtime(d) >= cut:
