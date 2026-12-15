@@ -10,3 +10,7 @@ Against pursuers faster than him the momentary threat 400 away says nothing abou
 nowhere to go and since they had vehicles they had the speed advantage"). Open: what he should do when no safe place is
 reachable is his call (toward our nearest guns or army, hold and fight with the D-gun, or keep the evade but never away
 from our side). Contract: `com lost on their half` counts these deaths.
+
+Seen again 12-15 (matches/gc-1, Altair +0 vs v0.5.28, planner build): at 20.1 min the planner started him on a guard
+tower at fwd 0.37 with 2,500 metal of T1 near; `com-retreat to=528,1744` five times in 20 s while he walked
+1,607 -> 1,937 x (fwd 0.54 -> 0.69), dead at 21.2 to nine units. Still waiting on the open question above.
