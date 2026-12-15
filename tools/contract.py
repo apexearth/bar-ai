@@ -1722,6 +1722,18 @@ def lab_one_kind_run(s: Seat):
     return best if n >= 6 else None
 
 
+def mex_at_4_neg(s: Seat):
+    """12-15 watch game, Red Comet: the commander left the extractors beside its start half-built for solars and the
+    second extractor stood at minute 3 while income sat at 4. Basic extractors standing at minute 4 (the building
+    snapshot), negated so lower is better."""
+    if not s.bld_snaps:
+        return None
+    f = min(s.bld_snaps, key=lambda k: abs(k - 4 * 1800))
+    if abs(f - 4 * 1800) > 900:
+        return None
+    return -float(sum(1 for n, _x, _z in s.bld_snaps[f] if BASIC_MEX.match(n)))
+
+
 def cons_peak(s: Seat):
     """His 11-14 randomizer game: 143-232 constructors a seat and no army. Most constructors standing at once, per the
     seat's best metal income, as a log so the margin is a ratio (his 11-15: a bigger economy with the same army share
@@ -2438,6 +2450,7 @@ CHECKS = [
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
     ("longest one-kind run from a T1 lab by minute 10", lab_one_kind_run, "mean", 1.0, None),
+    ("basic extractors standing at minute 4 (neg)", mex_at_4_neg, "mean", 0.5, None),
     ("army when the advanced lab starts (neg)", army_at_t2_start_neg, "median", 300.0, None),
     ("advanced lab start minute, non-economy seats (neg)", t2_start_minute_neg, "median", 0.75, None),
     ("own extractors reclaimed", own_extractors_reclaimed, "mean", 0.5, 0.0),
