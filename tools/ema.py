@@ -1,7 +1,8 @@
-"""Running record of single games for the self-guided planner work, and its EMA.
+"""Running record of single games for the self-guided planner work, and its moving average.
 
     python tools/ema.py add <match_dir> [--note "..."]   record one finished game
-    python tools/ema.py                                  the table and the EMA, overall and per opponent
+    python tools/ema.py                                  the table and the mean of the last 24 games, overall and
+                                                         per opponent (each opponent's own last 24)
 
 A game scores 1 for a win and 0 for a loss. A game that runs to the time limit
 scores our side's share of the metal standing at the last snapshot (built minus
@@ -16,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "results" / "selfguided" / "games.jsonl"
-ALPHA = 0.3
+WINDOW = 24
 
 
 def ours(spec: str) -> bool:
@@ -96,24 +97,35 @@ def show():
         print("no games recorded")
         return
     rows = [json.loads(l) for l in LOG.read_text(encoding="utf-8").splitlines() if l.strip()]
-    ema, ema_by = None, {}
-    print(f"{'at':16} {'map':26} {'size':4} {'hc':>4} {'opponent':24} {'out':5} {'score':>5} {'ema':>5}  note")
+    last, last_by = [], {}
+    print(f"{'at':16} {'map':26} {'size':4} {'hc':>4} {'opponent':24} {'out':5} {'score':>5} {'sma':>5}  note")
     for x in rows:
         s = None if x.get("excluded") else x.get("score")
         if x.get("excluded"):
             x["note"] = "NOT SCORED (" + x["excluded"] + ") " + x.get("note", "")
         if s is not None:
-            ema = s if ema is None else ALPHA * s + (1 - ALPHA) * ema
+            last = (last + [s])[-WINDOW:]
             o = x.get("opponent", "")
-            ema_by[o] = s if o not in ema_by else ALPHA * s + (1 - ALPHA) * ema_by[o]
+            last_by[o] = (last_by.get(o, []) + [s])[-WINDOW:]
+        ma = (sum(last) / len(last)) if last else None
         hc = x.get("handicap")
         hc = ",".join(str(h) for h in hc) if isinstance(hc, list) else str(hc)
         print(f"{x['at']:16} {str(x.get('map'))[:26]:26} {x.get('size',''):4} {hc[:4]:>4} {x.get('opponent','')[:24]:24} "
-              f"{x['outcome'][:5]:5} {('-' if s is None else f'{s:.2f}'):>5} {('-' if ema is None else f'{ema:.2f}'):>5}  "
+              f"{x['outcome'][:5]:5} {('-' if s is None else f'{s:.2f}'):>5} {('-' if ma is None else f'{ma:.2f}'):>5}  "
               f"{x.get('note','')[:60]}")
-    print(f"\nEMA (alpha {ALPHA}) over {len(rows)} games: {('-' if ema is None else f'{ema:.2f}')}")
-    for o, v in sorted(ema_by.items()):
-        print(f"  vs {o}: {v:.2f}")
+    print(f"\nMean of the last {len(last)} scored games (of {len(rows)} recorded): {_fmt(last)}")
+    for o, v in sorted(last_by.items()):
+        print(f"  vs {o}, last {len(v)}: {_fmt(v)}")
+
+
+def _fmt(xs):
+    if not xs:
+        return "-"
+    m = sum(xs) / len(xs)
+    if len(xs) < 2:
+        return f"{m:.2f}"
+    se = (sum((x - m) ** 2 for x in xs) / (len(xs) - 1) / len(xs)) ** 0.5
+    return f"{m:.2f} (se {se:.2f})"
 
 
 def main():
