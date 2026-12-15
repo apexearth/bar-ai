@@ -225,6 +225,55 @@ float PnBuildFeedE()
 	return (e > 0.f) ? e : 0.f;
 }
 
+// A PLANT COSTS ITS FEED: once it stands, its line draws its average product's energy for as long as it works, and the
+// generators that draw needs beyond today's free income are part of what the plant costs. Priced at its frame alone, a
+// lab went up at 0.5 min on the starting bank, drew ~55 E/s against 30 of income, and the planner walked the
+// commander off both home extractors for solars (Red Comet 12-15: second extractor at minute 3)
+int gPnGenDef = 0, gPnGenAt = -1;
+float PnGenMPerE()
+{
+	if ((gPnGenDef == 0) || (ai.frame >= gPnGenAt)) {
+		gPnGenAt = ai.frame + 30 * SECOND;
+		gPnGenDef = -1;
+		float best = 0.f;
+		for (int d = 1; d <= Catalog::gDefCount; ++d) {
+			if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d] || Catalog::gSub[d]
+				|| Catalog::gNeedGeo[d] || (Catalog::gMakeE[d] <= 1.f) || !CanBuildEver(d))
+				continue;
+			const float r = Catalog::gCostM[d] / Catalog::gMakeE[d];
+			if ((gPnGenDef < 0) || (r < best)) {
+				gPnGenDef = d;
+				best = r;
+			}
+		}
+	}
+	return (gPnGenDef > 0) ? (Catalog::gCostM[gPnGenDef] / Catalog::gMakeE[gPnGenDef]) : 0.f;
+}
+
+float PlantMeanDrainE(int fd)
+{
+	const array<int>@ pr = Catalog::BuildsOf(fd);
+	float s = 0.f;
+	int n = 0;
+	for (uint q = 0; q < pr.length(); ++q) {
+		const int pd = pr[q];
+		if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || !Catalog::gAvailable[pd])
+			continue;
+		s += Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
+		++n;
+	}
+	return (n > 0) ? (Catalog::gBuildPower[fd] * s / float(n)) : 0.f;
+}
+
+float PlantFeedM(int fd)
+{
+	float free = Eco::EInc() + EMakeInFlight() - LineDrainE() - EPullSmooth();
+	if (free < 0.f)
+		free = 0.f;
+	const float unfed = PlantMeanDrainE(fd) - free;
+	return (unfed > 0.f) ? (unfed * PnGenMPerE()) : 0.f;
+}
+
 float LineDrawNowE(CCircuitUnit@ f)
 {
 	if (!LineWorking(f))
@@ -1977,12 +2026,14 @@ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed,
 	// A NEW START WAITS BEHIND THE METAL THE RUNNING FRAMES STILL OWE: they share one income, so a start that finds it
 	// spoken for is no sooner for being started (47 frames stood on 6 hands at minute 11). That wait is walked too.
 	// (One common factor on the plan's horizon instead, 12-12: metal at 24 min 41.0k -> 32.3k, mohos 3.1 -> 0.9.)
-	const float wait = help ? walk : (walk + gPnQueueS);
+	// a plant not yet started also costs the generators its line will draw on (PlantFeedM), bought at the metal feed
+	const float feedM = (!help && (w.kind == WK_PLANT) && ((p.t is null) || p.t.IsDead())) ? PlantFeedM(int(w.def.id)) : 0.f;
+	const float wait = (help ? walk : (walk + gPnQueueS)) + feedM / ((gPnBuildM > 1.f) ? gPnBuildM : 1.f);
 	// THE QUEUE DELAYS EVERY START BY THE SAME SECONDS, so it costs every row the same share of the time the plan
 	// measures against. Charged as metal at the walk rate on a turret's own small bill, a 100-second queue left a
 	// rocket tower at a fifth of its worth while an extractor on the ladder kept two thirds; no hand started anti-air
 	// in 14 minutes and bombers made ten passes before one stood (his 12-14 watch). The hand's own walk stays its cost.
-	float tc = w.tCost + walk * w.walkSlope;
+	float tc = w.tCost + walk * w.walkSlope + feedM;
 	const float baseS = (gPnEtaMin < ETA_BIG) ? gPnEtaMin : 600.f;
 	// an economy project's walk is seconds added to the ladder's time to target, as the election's ETA pick read it
 	const bool onLadder = (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f);

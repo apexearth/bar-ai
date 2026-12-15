@@ -453,6 +453,7 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
 |---|---|---|---|---|---|---|
 | 2026-12-15 | [regression check: planner-2026-12-15 tag vs HEAD acf78509, Carrot vs v0.5.28 and Red Comet vs v0.5.23](selfguided/2026-12-15-regression-check-planner-2026-12-15-tag-vs-head-acf78509-car.md) | 48 | 2-16 | 10-20 | x0.43 | No regression found. Carrot +0 vs v0.5.28: tag 0.27 se 0.07, HEAD 0.20 se 0.07, log2 income@20 -1.21 vs -0.72. Red Comet +0 vs v0.5.23: tag 0.16 se 0.09, HEAD 0.27 se 0.12, log2 income@20 -1.13 vs -0.98. Neither build beats the releases on these scenarios. |
+| 2026-12-15 | [a plant costs the generators its line will draw on](selfguided/2026-12-15-a-plant-costs-the-generators-its-line-will-draw-on.md) | 12 | 2-1 | 4-5 | x0.82 | Kept. Red Comet: score 0.27 -> 0.73 (se 0.18), log2 income@20 -0.98 -> +1.52, extractors at minute 4 3.9 -> 6.2, jobs dropped 0.24 -> 0.19. Carrot: score 0.20 -> 0.34 (se 0.07), income@20 -0.72 -> -0.59, jobs dropped 0.27 -> 0.17, but extractors at minute 4 6.3 -> 4.8. Six games a map; confirmation batch follows. |
 
 ## stuck-push
 
