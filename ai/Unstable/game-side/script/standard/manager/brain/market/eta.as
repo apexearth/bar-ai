@@ -575,12 +575,31 @@ float EnergyShareSec(int d, float bt, float eAvail)
 	return (x > 1.f) ? (bt * x) : bt;
 }
 
+// ENERGY THE BANK IS THROWING AWAY DISPLACES NOTHING: the share of a build's draw the spill covers costs what a converter
+// would have made of it. At the spend mix's 0.35 m per E a converter's 1,150 E read 400 m while 17% of our energy spilled
+// for four minutes and the release converted 68,000 E (Glacier 12-15)
+float EBillM(int d, float bt)
+{
+	const float costE = Catalog::gCostE[d];
+	if (costE <= 0.f)
+		return 0.f;
+	const float draw = costE / ((bt > 0.1f) ? bt : 0.1f);
+	float f = gEExcessEma / draw;
+	if (f > 1.f)
+		f = 1.f;
+	else if (f < 0.f)
+		f = 0.f;
+	const float cr = ConvRate();
+	const float mpe = (gPoolMPerE > cr) ? gPoolMPerE : cr;
+	return costE * (f * cr + (1.f - f) * mpe);
+}
+
 float StepSecWide(int d, float cost, float P, float bank, float bp, float eAvail, int k, int wide)
 {
 	float bt = Catalog::BuildSecondsAt(d, bp) / float(wide);
 	if (bt < 0.1f)
 		bt = 0.1f;
-	float need = cost + Catalog::gCostE[d] * gPoolMPerE - bank / float(k);
+	float need = cost + EBillM(d, bt) - bank / float(k);
 	if (need < 0.f)
 		need = 0.f;
 	float feed = (P > 0.01f) ? (need / P) : ETA_BIG;
@@ -602,7 +621,7 @@ float StepSec(int d, float cost, float P, float bank, float bp, float eAvail)
 	// advanced fusion then you don't have as much energy to do the
 	// conversion, which makes it so you don't have as much metal"). The pool's
 	// own metal-per-energy rate turns the bill into the metal it displaces.
-	float need = cost + Catalog::gCostE[d] * gPoolMPerE - bank;
+	float need = cost + EBillM(d, bt) - bank;
 	if (need < 0.f)
 		need = 0.f;
 	float feed = (P > 0.01f) ? (need / P) : ETA_BIG;

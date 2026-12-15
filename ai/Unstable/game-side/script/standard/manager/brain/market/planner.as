@@ -897,6 +897,7 @@ bool PlannerOn()
 int gPnConAt = -1000;
 int gPnConVal = 0;
 float gPnConNeedH = 0.f, gPnConHaveH = 0.f;
+int gPnConDbgAt = 0;
 int PnConsNeed()
 {
 	if (ai.frame - gPnConAt < 2 * SECOND)
@@ -922,9 +923,17 @@ int PnConsNeed()
 		return 0;
 	const float bpc = Catalog::gBuildPower[con];
 	const float spd = (Catalog::gSpeed[con] > 1.f) ? Catalog::gSpeed[con] : 1.f;
+	// THE WORK THE PLAN BUYS BEFORE ITS TARGET, best first: averaged over every open ask, 20,000 m of plants and labs it
+	// would not reach for minutes diluted the walks of the extractors it ranked first, two hands read as enough, and
+	// the commander took every extractor until minute 10 (Glacier 12-15: 3 extractors to the release's 11)
+	const float budget = (gPnEtaMin < ETA_BIG) ? gPnBuildM * gPnEtaMin : -1.f;
 	float lathe = 0.f, walk = 0.f, m = 0.f, e = 0.f;
-	for (uint i = 0; i < gPn.length(); ++i) {
-		PnProj@ p = gPn[i];
+	for (uint i = 0; i < gPnOrd.length(); ++i) {
+		if ((budget > 0.f) && (m >= budget))
+			break;
+		PnProj@ p = gPnOrd[i];
+		if (p.gone)
+			continue;
 		const int d = int(p.w.def.id);
 		float left = 1.f;
 		if (p.t !is null) {
@@ -989,6 +998,13 @@ int PnConsNeed()
 		have = bodies * wf + bodyBP * (1.f - wf);
 	}
 	gPnConHaveH = have;
+	if (ai.frame >= gPnConDbgAt) {
+		gPnConDbgAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: pn-consdbg t=" + ai.teamId + " budget=" + int(budget) + " rate=" + formatFloat(rate, "", 0, 1) + " m=" + int(m) + " e=" + int(e)
+				+ " lathe=" + int(lathe) + " walk=" + int(walk) + " n=" + gPn.length() + " needL=" + formatFloat(needL, "", 0, 2)
+				+ " needW=" + formatFloat(needW, "", 0, 2) + " nanoH=" + formatFloat(nanoH, "", 0, 1) + " bodies=" + int(bodies)
+				+ " bodyBP=" + formatFloat(bodyBP, "", 0, 1) + " have=" + formatFloat(have, "", 0, 2));
+	}
 	const int gap = int(need - have + 0.999f);
 	gPnConVal = (gap > 0) ? gap : 0;
 	return gPnConVal;
