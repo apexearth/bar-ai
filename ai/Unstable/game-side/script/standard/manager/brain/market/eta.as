@@ -575,17 +575,75 @@ float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f)
 	// ...but a step is taken whole or not at all, so in a stall the small steps fit and a build drawing more than
 	// the working lines gets only what they leave: the commander's extractor stood at 1% for three minutes beside a
 	// lab making fleas on 30 E/s (Red Comet +0, 12-15)
-	const float wl = WorkingLineDrawE();
-	const float handDraw = (handBP > 0.f) ? (costE * handBP / ((Catalog::gBuildTime[d] > 1.f) ? Catalog::gBuildTime[d] : 1.f)) : 0.f;
-	if ((wl > 0.f) && (handDraw > wl)) {
-		// what the working lines leave now: a line standing idle draws nothing yet
-		float left = eAvail + LineDrainE();
+	// ...and not only the lines' steps: every hand on a frame with a smaller step is served first too. Netted of the
+	// pull instead, the commander's extractor read 24 E/s beside a constructor's extractor and a lab making Peewees on
+	// 45 E/s, got 5, and stood 99 s against the 10 expected while a solar needing no energy waited (Comet +50, 12-15)
+	if (handBP > 0.f) {
+		const float handDraw = costE * handBP / ((Catalog::gBuildTime[d] > 1.f) ? Catalog::gBuildTime[d] : 1.f);
+		float left = inc - SmallerStepsE(handDraw);
+		const float bankFree = Eco::ECur() - gPnOwedE;
+		if (bankFree > 0.f) {
+			const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+			left += bankFree / ((look > 1.f) ? look : 30.f);
+		}
 		if (left < 1.f)
 			left = 1.f;
 		return (draw > left) ? (bt * draw / left) : bt;
 	}
 	const float x = 1.f + (draw - eAvail) / inc;
 	return (x > 1.f) ? (bt * x) : bt;
+}
+
+int gSmallStepAt = -1;
+array<float> gSmallStepDraw;
+// The energy per second of every step drawing now that is smaller than `step`: the working lines' products and the
+// hands standing at a frame.
+float SmallerStepsE(float step)
+{
+	if (gSmallStepAt != ai.frame) {
+		gSmallStepAt = ai.frame;
+		gSmallStepDraw.resize(0);
+		for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+			CCircuitUnit@ f = Factory::gFacUnits[fi];
+			if ((f is null) || (f.circuitDef is null) || !LineWorking(f))
+				continue;
+			const int fd = int(f.circuitDef.id);
+			const array<int>@ pr = Catalog::BuildsOf(fd);
+			float lo = -1.f;
+			for (uint q = 0; q < pr.length(); ++q) {
+				const int pd = pr[q];
+				if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (f.CountQueued(Catalog::Def(pd)) <= 0))
+					continue;
+				const float e = Catalog::gBuildPower[fd] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
+				if ((lo < 0.f) || (e < lo))
+					lo = e;
+			}
+			if (lo > 0.f)
+				gSmallStepDraw.insertLast(lo);
+		}
+		for (uint i = 0; i < gWorkers.length(); ++i) {
+			CCircuitUnit@ u = gWorkers[i];
+			if ((u is null) || (u.circuitDef is null))
+				continue;
+			IUnitTask@ t = u.task;
+			if ((t is null) || (t.GetType() != Task::Type::BUILDER) || (t.buildDef is null) || (t.target is null))
+				continue;
+			const int bd = int(t.buildDef.id);
+			const int ud = int(u.circuitDef.id);
+			if ((Catalog::gBuildTime[bd] <= 1.f) || (Catalog::gCostE[bd] <= 0.f))
+				continue;
+			const float half = 8.f * float((Catalog::gFootX[bd] > Catalog::gFootZ[bd]) ? Catalog::gFootX[bd] : Catalog::gFootZ[bd]);
+			if (u.GetPos(ai.frame).distance2D(t.GetBuildPos()) > Catalog::gBuildDist[ud] + half + 32.f)
+				continue;
+			gSmallStepDraw.insertLast(Catalog::gBuildPower[ud] * Catalog::gCostE[bd] / Catalog::gBuildTime[bd]);
+		}
+	}
+	float s = 0.f;
+	for (uint i = 0; i < gSmallStepDraw.length(); ++i) {
+		if (gSmallStepDraw[i] < step)
+			s += gSmallStepDraw[i];
+	}
+	return s;
 }
 
 int gWlDrawAt = -1;

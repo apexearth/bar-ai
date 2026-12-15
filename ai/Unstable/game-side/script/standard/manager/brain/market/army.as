@@ -3109,9 +3109,14 @@ void StallWatch()
 		if ((u is null) || (u.circuitDef is null))
 			continue;
 		const string nm = u.circuitDef.GetName();
+		// the base planner owns its hands, the commander too: it prices the energy wait into every start and stay, and
+		// pulled off while it re-handed the same order one looped 84 times in a game; the commander was pulled off the
+		// first lab at minute 0.4 for a 189 E deficit, sent to an extractor, and the lab stood 0.6 min late (Comet 12-15)
+		if (PlannerOn())
+			continue;
 		if ((nm == "armcom") || (nm == "corcom") || (nm == "legcom"))
 			cand.insertAt(0, u);
-		else if (!PlannerOn())   // the base planner owns its hands: pulling one off while it re-handed the same order looped 84 times in a game
+		else
 			cand.insertLast(u);
 	}
 	// A WALKER FIRST, AND ONLY THEN SOMEBODY MID-BUILD. Abort() ends the
