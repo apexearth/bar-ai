@@ -144,11 +144,9 @@ bool LearnedRisk(Want@ w, CCircuitUnit@ unit, float &out pF, float &out pB)
 	return true;
 }
 
-// What the builder stakes on a job: his metal, or for the commander everything we own (his death is the game).
 float RiskBuilderWorth(CCircuitUnit@ unit)
 {
-	return unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) ? (gAssetsM + ArmyValue())
-			: Catalog::gCostM[int(unit.circuitDef.id)];
+	return HandStakeM(unit);
 }
 
 // The learned price on one want: gain x (1 - pF) x (m + t) / (m + t + pB x worth). Returns false when not covered.

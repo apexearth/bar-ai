@@ -2137,20 +2137,23 @@ float PnMexRoad(CCircuitUnit@ unit, PnProj@ p)
 	// shrank the score, a trip worth 0.002 of a safe one still beat standing still, and the commander walked onto
 	// their side under two towers and died (Red Comet 12-14, five extractor trips at s=0.002-0.05 before the death)
 	const float rHand = (rRoad > rSpot) ? rRoad : rSpot;
-	const float extraM = rHand * PnHandStake(unit);
+	const float extraM = rHand * HandStakeM(unit);
 	const float road = (rRoad > rSpot) ? ((1.f - rRoad) / (1.f - rSpot)) : 1.f;
 	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
 	const float worthM = p.w.gain * ((hRaw > 1.f) ? hRaw : 900.f);
 	const float net = (worthM > 0.f) ? (1.f - extraM / worthM) : 0.f;
+	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && (ai.frame >= gPnComRoadDbgAt)) {
+		gPnComRoadDbgAt = ai.frame + 5 * SECOND;
+		AiLog(Factory::T() + "apex: pn-comroad t=" + ai.teamId + " to=" + int(p.w.pos.x) + "," + int(p.w.pos.z)
+			+ " fwd=" + formatFloat(Military::ForwardFraction(p.w.pos), "", 0, 2) + " rSpot=" + formatFloat(rSpot, "", 0, 3)
+			+ " rRoad=" + formatFloat(rRoad, "", 0, 3) + " share=" + formatFloat(TripShare(), "", 0, 2)
+			+ " stake=" + int(HandStakeM(unit)) + " worth=" + int(worthM) + " pOpen=" + formatFloat(pOpen, "", 0, 2)
+			+ " net=" + formatFloat(net, "", 0, 2) + " sv=" + formatFloat(p.sv, "", 0, 2));
+	}
 	return pOpen * road * ((net > 0.f) ? net : 0.f);
 }
 
-// A commander lost is the game: he is staked at everything we hold.
-float PnHandStake(CCircuitUnit@ unit)
-{
-	return unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) ? (gAssetsM + ArmyValue())
-			: Catalog::gCostM[int(unit.circuitDef.id)];
-}
+int gPnComRoadDbgAt = 0;
 
 // The project this hand adds most to, before its road is priced. null: none.
 int gPnTopSkipAt = 0;

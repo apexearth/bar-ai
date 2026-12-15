@@ -1293,9 +1293,7 @@ Want@ ProposeMex(CCircuitUnit@ unit)
 	}
 	risk *= isCom ? ComRaidF(unit, pos) : 1.f;
 	gMexRiskSum += risk;
-	// What the trip stakes: the hand's price -- or, for the commander,
-	// everything we own, because his death is the game.
-	const float conRiskM = risk * (isCom ? (gAssetsM + ArmyValue()) : Catalog::gCostM[uid]);
+	const float conRiskM = risk * HandStakeM(unit);
 	const float spotIncome = aiEconomyMgr.GetMexSpotIncome(spot) * IncomeMult();
 	const float speed = Catalog::gSpeed[uid];
 	const float dist = here.distance2D(pos);

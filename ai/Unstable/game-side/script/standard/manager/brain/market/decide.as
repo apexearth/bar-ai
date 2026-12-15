@@ -1414,6 +1414,17 @@ bool ComLeashed(CCircuitUnit@ unit, Want@ w, const AIFloat3& in at)
 int gHotRoadHeld = 0;
 int gUnreachHeld = 0;
 int gUnreachLogN = 0;
+// What a hand's death costs. A commander lost is the game: everything we hold, and every second of the economy we
+// would have made over the horizon a job's worth is counted on; staked at holdings alone he was worth 874 metal at
+// minute 2 and walked to a spot priced at 58% death (Altair 12-15: 5 of 15 losses were his trips past mid-map).
+float HandStakeM(CCircuitUnit@ unit)
+{
+	if (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		return Catalog::gCostM[int(unit.circuitDef.id)];
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	return gAssetsM + ArmyValue() + EcoPowerM() * ((hRaw > 1.f) ? hRaw : 900.f);
+}
+
 void ChargeTrip(Want@ w, CCircuitUnit@ unit)
 {
 	if ((w is null) || (w.kind == WK_NONE) || !OnMap(w.pos) || (w.value <= 0.f))
@@ -1461,8 +1472,7 @@ void ChargeTrip(Want@ w, CCircuitUnit@ unit)
 	}
 	if (w.tripM <= 0.f)
 		w.valueRaw = w.value;
-	const float worth = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
-			? (gAssetsM + ArmyValue()) : Catalog::gCostM[int(unit.circuitDef.id)];
+	const float worth = HandStakeM(unit);
 	const AIFloat3 up = unit.GetPos(ai.frame);
 	// The learned risk's builder head is this term for the kinds it covers (risk.as).
 	float riskM = (LearnedRiskOn() && (RiskKindIndex(w.kind) >= 0)) ? 0.f : (TripRiskFrom(up, w.pos) * worth);
