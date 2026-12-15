@@ -206,6 +206,43 @@ float PnLinesLeaveE()
 	return (e > 0.f) ? e : 0.f;
 }
 
+// The energy the constructors may spend: the income less the larger of what the working lines' queued products draw and
+// the army's share, as the metal feed keeps the army's share. Charged at every plant's dearest product, standing or not,
+// a lab and a vehicle plant read more than the income, the feed sat at its 1 E/s floor, and a beamer ranked first for two
+// minutes waited 13,900 s on its own bill while raiders took the extractors it covered; charged at the queued product
+// alone, the constructors took the army's energy and army at minute 10 fell 1,390 -> 970 metal (12 games, Comet 12-15)
+float PnBuildFeedE()
+{
+	const float inc = Eco::EInc() - ConvUseE() - UpkeepDrainE();
+	float lines = 0.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f !is null) && (f.circuitDef !is null))
+			lines += LineDrawNowE(f);
+	}
+	const float army = inc * Brain::TargetShare(Brain::ARMY);
+	const float e = inc - ((lines > army) ? lines : army);
+	return (e > 0.f) ? e : 0.f;
+}
+
+float LineDrawNowE(CCircuitUnit@ f)
+{
+	if (!LineWorking(f))
+		return 0.f;
+	const int fd = int(f.circuitDef.id);
+	const array<int>@ pr = Catalog::BuildsOf(fd);
+	float lo = -1.f;
+	for (uint q = 0; q < pr.length(); ++q) {
+		const int pd = pr[q];
+		if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (f.CountQueued(Catalog::Def(pd)) <= 0))
+			continue;
+		const float d = Catalog::gBuildPower[fd] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
+		if ((lo < 0.f) || (d < lo))
+			lo = d;
+	}
+	return (lo >= 0.f) ? lo : ProductDrainE(fd);
+}
+
 float PnArmyGainAt(int d, float rate)
 {
 	const float own = OwnLineCpm();
@@ -654,7 +691,7 @@ void PnQueue()
 	// THE ENERGY THE LINES DRAW IS NOT THE CONSTRUCTORS' TO SPEND: read as income times their metal share, a start's
 	// 500 E bill read 60 E/s to pay it while the lab drew all but 1, and three frames opened at once each took five
 	// times their time (Carrot 12-14: a radar due in 8 s stood 43, two extractors due in 9 stood 50)
-	gPnBuildE = PnLinesLeaveE();
+	gPnBuildE = PnBuildFeedE();
 	if (gPnBuildE < 1.f)
 		gPnBuildE = 1.f;
 	gPnQueueS = PnQueueSec();
@@ -1985,7 +2022,17 @@ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed,
 		if (onLadder)
 			return p.rowM * gPnEtaMin / (p.eta + wait + hold) + armyS;
 		const float late = baseS / (baseS + gPnQueueS + hold);
-		return ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv) * late;
+		const float sOut = ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv) * late;
+		if (!(sOut > 0.01f) && (p.sv > 0.5f) && (ai.frame >= gPnZeroDbgAt)) {
+			gPnZeroDbgAt = ai.frame + 10 * SECOND;
+			AiLog(Factory::T() + "apex: pn-zerodbg t=" + ai.teamId + " " + w.def.GetName() + " by=" + unit.circuitDef.GetName()
+				+ " sv=" + formatFloat(p.sv, "", 0, 2) + " s=" + formatFloat(sOut, "", 0, 4) + " before=" + int(before)
+				+ " m=" + int(w.mCost) + " tc=" + int(tc) + " walk=" + int(walk) + " slope=" + formatFloat(w.walkSlope, "", 0, 2)
+				+ " hM=" + formatFloat(hM, "", 0, 1) + " hE=" + formatFloat(hE, "", 0, 1) + " hold=" + int(hold)
+				+ " q=" + int(gPnQueueS) + " base=" + int(baseS) + " late=" + formatFloat(late, "", 0, 3)
+				+ " bM=" + formatFloat(gPnBuildM, "", 0, 2) + " bE=" + formatFloat(gPnBuildE, "", 0, 2));
+		}
+		return sOut;
 	}
 	if (p.t.IsDead() || (p.t.GetUnits() is null))
 		return 0.f;
@@ -2153,6 +2200,7 @@ float PnMexRoad(CCircuitUnit@ unit, PnProj@ p)
 }
 
 int gPnComRoadDbgAt = 0;
+int gPnZeroDbgAt = 0;
 
 // The project this hand adds most to, before its road is priced. null: none.
 int gPnTopSkipAt = 0;
