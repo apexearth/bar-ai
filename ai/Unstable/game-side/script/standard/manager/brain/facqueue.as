@@ -34,6 +34,8 @@ array<int> gFQAt;                // ...and the frame we last sent one an order
 array<int> gFQEvt;               // ...and the frame the line last did ANYTHING
 array<float> gFQOutM;            // ...and the army metal it delivered, decaying over the fill window
 array<int> gFQOutAt;             // ...as of this frame
+array<float> gFQConT;            // ...and the build time it spent on constructors and on army, on the same clock
+array<float> gFQArmT;
 array<int> gFQDoneAt;            // ...and the frame its last unit left the pad
 array<float> gFQDeadS;           // ...and its measured pad seconds per unit beyond the lathe's own, -1 unmeasured
 
@@ -275,6 +277,8 @@ void FQForget(Id id)
 	gFQEvt.removeAt(i);
 	gFQOutM.removeAt(i);
 	gFQOutAt.removeAt(i);
+	gFQConT.removeAt(i);
+	gFQArmT.removeAt(i);
 	gFQDoneAt.removeAt(i);
 	gFQDeadS.removeAt(i);
 	PendReindex(i);
@@ -335,6 +339,8 @@ IUnitTask@ FactoryQueueTask(CCircuitUnit@ fac)
 		gFQEvt.insertLast(ai.frame);
 		gFQOutM.insertLast(0.f);
 		gFQOutAt.insertLast(ai.frame);
+		gFQConT.insertLast(0.f);
+		gFQArmT.insertLast(0.f);
 		gFQDoneAt.insertLast(-1);
 		gFQDeadS.insertLast(-1.f);
 		line = int(gFQId.length()) - 1;
@@ -550,8 +556,12 @@ float LineOutTauS()
 void LineOutDecay(int line)
 {
 	const float dt = float(ai.frame - gFQOutAt[line]) / float(SECOND);
-	if (dt > 0.f)
-		gFQOutM[line] *= pow(2.718282f, -dt / LineOutTauS());
+	if (dt > 0.f) {
+		const float k = pow(2.718282f, -dt / LineOutTauS());
+		gFQOutM[line] *= k;
+		gFQConT[line] *= k;
+		gFQArmT[line] *= k;
+	}
 	gFQOutAt[line] = ai.frame;
 }
 
@@ -568,6 +578,29 @@ float LineOutMps(Id facId)
 }
 
 // Pad seconds per unit the lathe does not explain, from two finishes in a row with the second already ordered.
+// The constructors' share of the build time a line delivered over the fill window and has queued: -1 with neither.
+float LineConShare(Id facId)
+{
+	const int line = FQIndex(facId);
+	if ((line < 0) || (line >= int(gFQConT.length())))
+		return -1.f;
+	LineOutDecay(line);
+	float con = gFQConT[line];
+	float army = gFQArmT[line];
+	for (uint i = 0; i < gFQPendLine.length(); ++i) {
+		if ((gFQPendLine[i] != line) || (gFQPendDef[i] is null))
+			continue;
+		const int d = int(gFQPendDef[i].id);
+		if (!Catalog::gMobile[d])
+			continue;
+		if (Catalog::gBuilder[d])
+			con += Catalog::gBuildTime[d];
+		else if ((Catalog::gPower[d] > 1.f) && !Catalog::gKamikaze[d])
+			army += Catalog::gBuildTime[d];
+	}
+	return ((con + army) > 0.f) ? (con / (con + army)) : -1.f;
+}
+
 void PadDeadNote(int line, int ud, int sentAt)
 {
 	if (line >= int(gFQDeadS.length()))
@@ -652,6 +685,10 @@ void NoteProduced(CCircuitUnit@ unit)
 				{
 					LineOutDecay(line);
 					gFQOutM[line] += Catalog::gCostM[ud];
+					gFQArmT[line] += Catalog::gBuildTime[ud];
+				} else if (Catalog::gMobile[ud] && Catalog::gBuilder[ud] && (line < int(gFQConT.length()))) {
+					LineOutDecay(line);
+					gFQConT[line] += Catalog::gBuildTime[ud];
 				}
 			}
 			gFQPendLine.removeAt(i);

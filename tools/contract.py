@@ -1703,6 +1703,25 @@ def t1_lab_army_share_neg(s: Seat):
     return -(army / n) if n >= 10 else None
 
 
+def lab_one_kind_run(s: Seat):
+    """12-15: a lab asked for both constructors and army splits its output between them, rather than making one
+    kind until the other's rule lets go (Comet +50: six army units in a row at minutes 1.7-3.5 while the planner
+    asked for 9-18 constructors and held 2). Longest run of one kind (builder or army) from one T1 land lab in the
+    first 10 minutes ([BARAI_PROD]). None with under 6 such units."""
+    runs: dict[str, tuple[bool, int]] = {}
+    best = n = 0
+    for f, u, fac in sorted(s.built):
+        if f >= 10 * 1800 or fac not in T1_LAB:
+            continue
+        n += 1
+        kind = bool(BUILDER_UNIT.match(u))
+        prev = runs.get(fac)
+        run = prev[1] + 1 if prev and prev[0] == kind else 1
+        runs[fac] = (kind, run)
+        best = max(best, run)
+    return best if n >= 6 else None
+
+
 def cons_peak(s: Seat):
     """His 11-14 randomizer game: 143-232 constructors a seat and no army. Most constructors standing at once, per the
     seat's best metal income, as a log so the margin is a ratio (his 11-15: a bigger economy with the same army share
@@ -2418,6 +2437,7 @@ CHECKS = [
     ("costly building metal lost with the army away", costly_buildings_lost_army_away, "mean", 0.1, 0.0),
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
+    ("longest one-kind run from a T1 lab by minute 10", lab_one_kind_run, "mean", 1.0, None),
     ("army when the advanced lab starts (neg)", army_at_t2_start_neg, "median", 300.0, None),
     ("advanced lab start minute, non-economy seats (neg)", t2_start_minute_neg, "median", 0.75, None),
     ("own extractors reclaimed", own_extractors_reclaimed, "mean", 0.5, 0.0),

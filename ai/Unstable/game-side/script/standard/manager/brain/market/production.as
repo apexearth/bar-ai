@@ -743,6 +743,7 @@ int gSpotHandsAt = -1000;
 int gSpotHandsVal = 0;
 int gSpotHandsBind = 0;   // ConsNeedAny calls the open spots decided
 int gConFloorYieldN = 0;  // con-floor orders that yielded to an army behind its share
+int gProdSplitLogAt = 0;
 int gCfHand = 0;   // floor asks left to a plant with a better hand
 int gCfyFoe = 0, gCfyFtr = 0, gCfyShare = 0, gCfCap = 0, gCfUpk = 0, gCfHold = 0, gEarnMexN = 0, gEarnMexRadar = 0, gCfAsk = 0, gCfNoNeed = 0;
 int gNextSpotHandsLog = 0;
@@ -3408,8 +3409,6 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// the only way to close their lead, and yielding starved the cons for a
 		// whole game (Comet 40 min: 4-11 extractors against their 59).
 		const bool foeOutguns = ArmyShortOfFoe() && WeOutEarnThem();
-		const float yieldMul = (gConFloorMul > 0.01f) ? gConFloorMul : 0.01f;
-		const float yieldCons = (gConFloorMul > 1.f) ? gConFloorMul : 1.f;
 		// A SEAT WITH NO HANDS LEFT NEVER YIELDS ITS FLOOR (his 11-14: "we'll lose our base and we don't really try
 		// to rebuild it even when there's nobody contesting it"). The yield is for a seat with hands to spare; below
 		// his own base floor ("at 12 income we still want 2 or 3 cons") nothing can be rebuilt at all. Measured: 98
@@ -3417,9 +3416,30 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// floor asking 75-77 and firing 3 times, 75 extractors lost and not rebuilt).
 		const bool handsBare = (ai.GetTunable("apex_con_bare_floor", 1.f) > 0.f)
 				&& (float(ConsOwnedAny() + ConsInFlightAny()) < ai.GetTunable("apex_con_base", TUNE_CON_BASE));
-		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || ((Brain::gSpentTotal > 1.f)
-			&& (float(ConsOwnedAny() + ConsInFlightAny()) >= yieldCons)
-			&& (Brain::ShareOf(Brain::ARMY) * yieldMul < Brain::TargetShare(Brain::ARMY))));
+		// BOTH SHORT, THE LINE'S TIME IS SPLIT BY HOW SHORT EACH IS (his 12-15): constructors 10% short of their need and
+		// army 20% short of its share get a third and two thirds of the line. Yielding whole to the army share held 10
+		// constructors by minute 10 against the release's 29 while the planner asked for 11-20 (Comet +50).
+		bool shareBehind = false;
+		if ((Brain::gSpentTotal > 1.f) && (float(ConsOwnedAny() + ConsInFlightAny()) >= 1.f)) {
+			const float tA = Brain::TargetShare(Brain::ARMY);
+			const float sA = Brain::ShareOf(Brain::ARMY);
+			const float armyShort = ((tA > 0.f) && (sA < tA)) ? ((tA - sA) / tA) : 0.f;
+			const float held = float(ConsOwnedAny() + ConsInFlightAny());
+			const float conShort = (consNeedA > 0) ? (float(consNeedA) / (float(consNeedA) + held)) : 0.f;
+			if (armyShort > 0.f) {
+				const float wantCon = conShort / (conShort + armyShort);
+				const float haveCon = Brain::LineConShare(fac.id);
+				shareBehind = (haveCon >= 0.f) && (haveCon >= wantCon);
+				if (ai.frame >= gProdSplitLogAt) {
+					gProdSplitLogAt = ai.frame + 20 * SECOND;
+					AiLog(Factory::T() + "apex: prod-split t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+						+ " conShort=" + formatFloat(conShort, "", 0, 2) + " armyShort=" + formatFloat(armyShort, "", 0, 2)
+						+ " wantCon=" + formatFloat(wantCon, "", 0, 2) + " haveCon=" + formatFloat(haveCon, "", 0, 2)
+						+ " need=" + consNeedA + " held=" + int(held) + " -> " + (shareBehind ? "army" : "con"));
+				}
+			}
+		}
+		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || shareBehind);
 		const bool floorOn = !armyBehind;
 		if (!floorOn && (consNeedA > 0)) {
 			++gConFloorYieldN;
