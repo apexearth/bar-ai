@@ -27,6 +27,7 @@ his core tenet is: always be making economy. The nets decide; balances are their
 
 ## Rules that govern a session
 
+- **Fix the math, never add a rule.** When a decision comes out wrong, name the cost the comparison does not see (in his terms: time, metal, energy, risk, what is lost or delayed), then add that cost to the comparison the decision already makes. Forbidden shapes, however reasonable they look: `return 1e9` or any value that always wins or loses, "X always stays / never leaves", "if inside Y then Z", a cap, floor or minimum count, a special case for one map, unit or phase. If a forced case already sits in the code you touch, replace it with its cost too. Before writing the fix, state the missing cost in one sentence; if you cannot, you do not understand the failure yet.
 - **Instrument first**; "the path fires" is not evidence; two seeds cannot resolve a change. If the instrument shows the decision did not move, say so.
 - **Ask before inventing policy** (caps, exclusivity, switching a behaviour off, thresholds). Derive from the economy or ask him; a tunable is the last resort.
 - **Price the cost before writing code an election calls**, and spread work across frames.
@@ -42,6 +43,7 @@ his core tenet is: always be making economy. The nets decide; balances are their
 | About to… | Read first |
 |---|---|
 | judge any run | `review.py <run>` (gate 1 = compiled, ran, no crash); `bar-benchmark` skill |
+| write the fix for a wrong decision | find the cost the math misses and price it in (session rules: fix the math); grep the diff for `1e9`, `return true/false` short-circuits and new `if` branches that decide the outcome |
 | hear him call a behaviour wrong | add its check to `tools/contract.py` (the behaviour stated plainly in the docstring, never his wording) BEFORE the fix: the contract runs on every results page, and `deploy_ai.py deploy vX` refuses a release without a recorded PASS (`contract.py <12+ games> --record`) |
 | finish or report a test batch | `python tools/ledger.py add --topic ...`: one page per batch under `results/<topic>/`, index `results/README.md` (the code it ran, every game, results from our side) |
 | say why a game was won or lost | `story.py <match> --bucket 120`, then `minutes.py <match>` on a WIN and a LOSS; `mapframe.py` to see it |

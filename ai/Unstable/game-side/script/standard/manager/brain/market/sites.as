@@ -2158,7 +2158,9 @@ void PlantFrames()
 	gPlantFrameDef.resize(0);
 	if (!NanoEarlyOn())
 		return;
-	for (uint i = 0; i < ComLen(); ++i) {
+	const array<int>@ _or = ComOpenRows();
+	for (uint _oi = 0; _oi < _or.length(); ++_oi) {
+		const uint i = uint(_or[_oi]);
 		const int st = gComState[i];
 		if ((st & CS_COMING) == 0)
 			continue;
@@ -2623,6 +2625,31 @@ float RingBPAt(const AIFloat3& in at)
 		const uint i = uint(gNanoGrid.hit[q]);
 		const float r = (i < gOwnNanoReach.length()) ? gOwnNanoReach[i] : 400.f;
 		if (at.distance2D(gOwnNanoPos[i]) < r)
+			bp += (i < gOwnNanoBP.length()) ? gOwnNanoBP[i] : 200.f;
+	}
+	return bp;
+}
+
+// THE RING A BUILDING FRAME GETS: a turret in reach of a working factory takes the factory's product before any
+// building (CreateAssistTask), so its power reaches the frame only when no line beside it is working. Counted whole, a
+// tower beside the lab read 64 s from done while it rose at one constructor's rate, every hand on it left, and 38 of
+// 91 towers decayed (Carrot 12-14).
+float RingFrameBPAt(const AIFloat3& in at)
+{
+	float bp = 0.f;
+	NanoNear(at, NanoMaxReach());
+	array<int> hit = gNanoGrid.hit;
+	for (uint q = 0; q < hit.length(); ++q) {
+		const uint i = uint(hit[q]);
+		const float r = (i < gOwnNanoReach.length()) ? gOwnNanoReach[i] : 400.f;
+		if (at.distance2D(gOwnNanoPos[i]) >= r)
+			continue;
+		bool held = false;
+		for (uint fi = 0; (fi < Factory::gFacUnits.length()) && !held; ++fi) {
+			CCircuitUnit@ f = Factory::gFacUnits[fi];
+			held = (f !is null) && (f.GetPos(ai.frame).distance2D(gOwnNanoPos[i]) < r) && LineWorking(f);
+		}
+		if (!held)
 			bp += (i < gOwnNanoBP.length()) ? gOwnNanoBP[i] : 200.f;
 	}
 	return bp;

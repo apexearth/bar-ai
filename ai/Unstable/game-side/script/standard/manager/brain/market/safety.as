@@ -222,6 +222,7 @@ void ComTaskWatch(CCircuitUnit@ u, const AIFloat3& in p)
 	}
 	if (why.isEmpty())
 		return;
+	AiLog("apex: rm-by safety #" + u.id);
 	t.RemoveUnit(u);
 	gComGuardEnd = why;
 	AiLog(Factory::T() + "apex: com-letgo t=" + ai.teamId + " " + why + " bt=" + bt

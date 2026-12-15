@@ -18,7 +18,7 @@ bool StockArmy()
 
 // HOW HARD THE ARMY PICKS ITS FIGHTS (his 10-24: "high aggression values on army"): the threat
 // multiplier an attack task counts the enemy at when it chooses a target. behaviour.json counts them at face value
-// (1.0); stock BARb ships 0.25-0.3. A plan may set its own for a strike (AttackModSet).
+// (1.0), as BARb hard does (its stable and dev configs, checked 12-11). A plan may set its own for a strike.
 float gAttackModNow = -1.f;
 float gAttackModCfg = -1.f;   // behaviour.json's, read before anything set it
 void AttackModSet(float m)

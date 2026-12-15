@@ -1,0 +1,2999 @@
+namespace Market {
+// THE BASE PLANNER (his design, restated 12-09 and 12-12; todo/central-build-brain.md step 3). The base decides what to
+// build: every project it could start, priced once from the base with no builder's walk in it -- every open extractor
+// spot, every extractor of ours an owned builder can upgrade, and the best site of every other kind for every builder
+// type we own. Free constructors are assigned: each starts the open project, or helps the started one, it adds most
+// to after its walk. A T2 constructor starts what only it can start and moves on; any hand helps a frame (the task
+// lathes it, so T1 hands finish a moho). Constructors elect only hand work: reclaim, repair, guard.
+
+const int PN_TICK = 2 * SECOND;
+const int PN_KEEP = 10 * SECOND;
+const int PN_MEX = 0, PN_UP = 1, PN_ASK = 2;
+const array<int> PN_STEPS = {1, 2, 3, 4, 5, 7, 8, 14, 16, 17, 18};
+
+final class PnProj {
+	Want@ w;
+	IUnitTask@ t;
+	int src = PN_ASK;
+	int seen = 0;
+	int seenRound = 0;  // the census that last offered it
+	bool gone = false;  // off the list
+	int started = -1;
+	int askUd = -1;
+	int askStep = -1;
+	array<int> hands;   // unit ids the planner sent to it
+	float sv = 0.f;     // the project's worth on the base's scale
+	float svA = 0.f;    // the part of it that is army: what its lathe lets the army share buy
+	float rowM = 1.f;   // its row's weight with it bought (PnRowMultFor)
+	float eta = 1.0e9f; // the ladder's time to target with this project first (economy kinds)
+	int etaAt = 0;      // the frame it was priced
+	float etaN = 1.0e9f; // this round's price, published when the round's pricing ends
+	float svAN = 0.f;
+	float crew = 0.f;   // the build power the base dedicates to it (PnPlanBP)
+	float crewP = 0.f;  // the crew it is priced at: what the base's bank and income could feed were it first
+	bool orphan = false; // its task died with its frame standing
+	array<int> excl;    // hands whose road to it is closed this frame
+	int exclAt = -1;
+	int id = 0;          // serial, for the expected-against-real log
+	int expAt = -1;      // frame of its start order
+	float expDoneS = -1.f;
+	int leaveAt = -1;    // the last time a hand left it, and the time to done the planner expected then
+	float leaveOffS = -1.f;
+	AIFloat3 framePos;
+	bool framed = false;   // the frame rose at framePos (a lattice search can put it off w.pos)
+	int ringAt = -1;
+	float ring = 0.f;      // turret build power in reach, memo for ringAt
+	int hotAt = -1;
+	int hot = 0;           // 2 in enemy reach, 1 a live hot site, 0 clear; memo for hotAt
+}
+
+// EACH ROW AT ITS SHARE OF WHAT THE HANDS SPEND (his 11-05: resources go out by the target's share of spend; build
+// priority follows each kind's share, never one kind first while it is short). The hands build four of the budget's
+// rows -- economy, build power, defence, anti-air -- so those four are balanced against each other at their targets'
+// proportions; army is the labs' row and its shortfall is theirs to close. Between rows the share decides: a project is
+// worth its standing inside its row (its price over the row's best; an economy project's place on the ladder) times
+// the row's multiplier, target over recent share. Plants and labs are the economy's (a lab is the ladder's answer to
+// tech); radar and supers are defence's.
+const int PN_GROUPS = 5;
+int PnGroup(int kind)
+{
+	if ((kind == WK_NANO) || (kind == WK_ASSIST))
+		return int(Brain::BUILDPOWER);
+	if ((kind == WK_PROTECT) || (kind == WK_SENSE) || (kind == WK_SUPER))
+		return int(Brain::DEFENCE);
+	if (kind == WK_AIRDEF)
+		return int(Brain::AIRDEF);
+	if (kind == WK_PLANT)
+		return int(Brain::ARMY);
+	return int(Brain::ECONOMY);
+}
+
+// THE ARMY'S SHARE NEEDS A LATHE TO BE SPENT: the plants' row is worth what of that share the standing plants and their
+// nanos cannot turn into units. With no plant the whole share banked (Carrot 12-13: metal full at 1,300 for 14 minutes
+// while the planner ranked the first lab against extractors on their scale); with lines that already absorb it a copy
+// is worth less than its row.
+float gPnArmyCap = 0.f;
+float gPnArmyNeed = 0.f;
+array<int> gPnPlantLateAt(2, 0);
+float gPnArmySpare = 0.f;
+float gPnArmyConShare = 0.f;
+float gPnArmyRun = 0.f;
+float gPnArmyBestV = 0.f;
+float gPnArmyBestG = 0.f;
+float PnArmyRowMult()
+{
+	float cap = 0.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f !is null) && (f.circuitDef !is null))
+			cap += FacMetalRate(f);
+	}
+	// lathe time a lab gives constructors buys no army (Carrot 12-13: three of four early orders were constructors, and
+	// the one lab counted as the whole army share's lathe)
+	gPnArmyConShare = Brain::FQConLatheShare();
+	gPnArmyCap = cap * (1.f - gPnArmyConShare);
+	// WHAT THE LINES TURNED OUT, NOT WHAT THEIR LATHE COULD: every nano in reach counted whole (and again on the frames
+	// beside it) and no energy stall, two plants read 183-238 m/s of army while we spent 99 m/s in all, 250 m/s spilled
+	// and a second plant was priced at nothing (Carrot 12-14: 2 plants against v0.5.28's 8)
+	const float flow = Brain::ArmyFlow();
+	if ((flow > 0.f) && (flow < gPnArmyCap))
+		gPnArmyCap = flow;
+	// ...AND WHAT THE LINES BEING BUILT WILL TURN OUT: they stand before any plant not yet started, so the need a new
+	// plant fills is what is left after them. Uncounted, every round of an advanced lab's six-minute frame priced the
+	// next plant at the whole unmet share (Carrot 12-14: 2.3 advanced labs and 3.1 plants of every tier by minute 14
+	// against the release's 1.1 and 2.4)
+	gPnArmyRun = 0.f;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ q = gPn[i];
+		if ((q.t !is null) && !q.t.IsDead())
+			gPnArmyRun += PnLatheRate(q) * (1.f - gPnArmyConShare);
+	}
+	gPnArmyCap += gPnArmyRun;
+	gPnArmyNeed = Brain::TargetShare(Brain::ARMY) * Eco::MInc();
+	// income a filling bank does not spend is lost when it tops out (Carrot 12-13: 1,300 of 1,300 for 13 minutes on
+	// one lab that mostly made constructors); the lathe rate of a lab is not what it spends
+	const float stor = Eco::MStor();
+	// over time, as the energy pull is read: this tick's surplus swung 1.7 <-> 23.9 m/s between rounds, and a plant
+	// started on the high reading was left on the low one (Carrot 12-14)
+	float spare = MSurplusSmooth();
+	if ((spare < 0.f) || (stor <= 0.f))
+		spare = 0.f;
+	gPnArmySpare = spare * ((Eco::MCur() < stor) ? (Eco::MCur() / stor) : 1.f);
+	gPnArmyBestV = 0.f;
+	gPnArmyBestG = 0.f;
+	return 1.f;
+}
+
+// Metal a second a plant of this def turns into its best line's units on its own lathe.
+float PnPlantRate(int d)
+{
+	FacBestPPC(d);
+	const int bd = gFacPPCDef[d];
+	if ((bd <= 0) || (Catalog::gBuildTime[bd] <= 1.f))
+		return 0.f;
+	return Catalog::gBuildPower[d] * Catalog::gCostM[bd] / Catalog::gBuildTime[bd];
+}
+
+// The army a plant adds, in metal a second at our line's quality: the share our lines cannot spend, filled at its
+// rate times its quality over ours, and the share it takes from our weaker lines at the quality it adds. A T2 line
+// counts by how fast it spends: per metal its best bot fights no better than a flea (0.92 against 1.21, Carrot 12-13).
+float PnArmyGain(int d)
+{
+	if (Catalog::gMobile[d] || (Catalog::gBuildsList[d].length() == 0) || !PlantHasCombat(d))
+		return 0.f;
+	return PnArmyGainAt(d, PnPlantRate(d));
+}
+
+// A turret beside a lab lathes that lab's line: the army it lets the lab spend is its worth, as a new lab's is
+// (his 12-13 watch: 1,500 metal banked for ten minutes, turrets priced 0.06 by the economy they grow alone).
+float PnNanoArmyGain(const Want@ w)
+{
+	int fd = -1;
+	const float rate = PnNanoRate(w, fd);
+	return (fd < 0) ? 0.f : PnArmyGainAt(fd, rate);
+}
+
+// The metal a second of army a frame will lathe once it stands: a plant's own line, a turret's share of its lab's.
+float PnLatheRate(PnProj@ p)
+{
+	const int d = int(p.w.def.id);
+	if (p.w.kind == WK_NANO) {
+		int fd = -1;
+		const float r = PnNanoRate(p.w, fd);
+		return (fd < 0) ? 0.f : r;
+	}
+	if (((p.w.kind != WK_PLANT) && (p.w.kind != WK_TECH)) || Catalog::gMobile[d]
+			|| (Catalog::gBuildsList[d].length() == 0) || !PlantHasCombat(d))
+		return 0.f;
+	return PnPlantRate(d);
+}
+
+float PnNanoRate(const Want@ w, int &out fd)
+{
+	fd = -1;
+	const float reach = Catalog::gBuildDist[int(w.def.id)];
+	float best = 0.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null))
+			continue;
+		const int d = int(f.circuitDef.id);
+		if ((Catalog::gBuildsList[d].length() == 0) || !PlantHasCombat(d))
+			continue;
+		if (f.GetPos(ai.frame).distance2D(w.pos) > reach + 64.f)
+			continue;
+		const float rp = PnPlantRate(d);
+		const float r = (Catalog::gBuildPower[d] > 0.f) ? (rp * LineCpm(d) / Catalog::gBuildPower[d]) : 0.f;
+		if (r > best) {
+			best = r;
+			fd = d;
+		}
+	}
+	if (fd < 0)
+		return 0.f;
+	return PnPlantRate(fd) * Catalog::gBuildPower[int(w.def.id)] / Catalog::gBuildPower[fd];
+}
+
+// Energy income less what the standing lines draw for good (a frame's draw ends when it stands).
+float PnLinesLeaveE()
+{
+	float e = Eco::EInc() - ConvUseE() - UpkeepDrainE();
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f !is null) && (f.circuitDef !is null))
+			e -= ProductDrainE(int(f.circuitDef.id));
+	}
+	return (e > 0.f) ? e : 0.f;
+}
+
+float PnArmyGainAt(int d, float rate)
+{
+	const float own = OwnLineCpm();
+	const float q = (own > 0.f) ? (LineCpm(d) / own) : 1.f;
+	float unmet = gPnArmyNeed - gPnArmyCap;
+	if (unmet < 0.f)
+		unmet = 0.f;
+	unmet += gPnArmySpare;
+	if (unmet < 0.f)
+		unmet = 0.f;
+	// ...AND ONLY AS FAST AS THE ENERGY LEFT CAN FEED IT: metal banked for want of energy is no army a new lab can
+	// make (his 12-13: metal is worth nothing without the energy to spend it; a vehicle plant at 0.9 min and a second
+	// lab at 1.8 on 45 E/s, the frames stalled for most of the first four minutes)
+	FacBestPPC(d);
+	const int bd = gFacPPCDef[d];
+	if ((bd > 0) && (Catalog::gCostM[bd] > 0.f) && (Catalog::gCostE[bd] > 0.f)) {
+		// the lines that stand draw for good; a frame's draw ends when it stands (the first lab's own frame took the
+		// energy that priced it, 2.00 to 0.35, and the commander left it at 12% four times, Carrot 12-13)
+		float eFree = PnLinesLeaveE();
+		const float bankE = Eco::ECur() - gPnOwedE;
+		if (bankE > 0.f)
+			eFree += bankE / 30.f;
+		const float mByE = eFree * Catalog::gCostM[bd] / Catalog::gCostE[bd];
+		if (unmet > mByE)
+			unmet = mByE;
+	}
+	const float fill = (rate < unmet) ? rate : unmet;
+	float shift = ((rate < gPnArmyNeed) ? rate : gPnArmyNeed) - fill;
+	if (shift < 0.f)
+		shift = 0.f;
+	const float lift = (q > 1.f) ? (q - 1.f) : 0.f;
+	return fill * q + shift * lift;
+}
+
+const float PN_MULT_MIN = 0.35f, PN_MULT_MAX = 2.f;   // the budget's own bounds (budget.as)
+array<float> gPnShare(PN_GROUPS, 0.f);
+array<float> gPnTarget(PN_GROUPS, 0.f);
+void PnRowMults()
+{
+	float sh = 0.f, tg = 0.f;
+	for (int g = 0; g < PN_GROUPS; ++g) {
+		gPnShare[g] = 0.f;
+		gPnTarget[g] = 0.f;
+		if (g == int(Brain::ARMY))
+			continue;
+		gPnShare[g] = Brain::ShareOf(Brain::Cat(g));
+		gPnTarget[g] = Brain::TargetShare(Brain::Cat(g));
+		sh += gPnShare[g];
+		tg += gPnTarget[g];
+	}
+	for (int g = 0; g < PN_GROUPS; ++g) {
+		gPnMult[g] = 1.f;
+		if (g == int(Brain::ARMY)) {
+			gPnMult[g] = PnArmyRowMult();
+			continue;
+		}
+		if (tg <= 0.f)
+			continue;
+		const float t = gPnTarget[g] / tg;
+		if (t <= 0.f) {
+			gPnMult[g] = PN_MULT_MIN;
+			continue;
+		}
+		const float h = (sh > 0.f) ? (gPnShare[g] / sh) : 0.f;
+		float m = t / ((h > 0.001f) ? h : 0.001f);
+		if (m > PN_MULT_MAX)
+			m = PN_MULT_MAX;
+		if (m < PN_MULT_MIN)
+			m = PN_MULT_MIN;
+		gPnMult[g] = m;
+	}
+	gPnRowTg = tg;
+	gPnRowSpent = 0.f;
+	for (int g = 0; g < PN_GROUPS; ++g) {
+		if (g != int(Brain::ARMY))
+			gPnRowSpent += Brain::gSpent[g];
+	}
+	float fillS = ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
+	if (fillS <= 1.f)
+		fillS = 180.f;
+	gPnRowPrior = Eco::MInc() * fillS - gPnRowSpent - gPnRowOwedAll;
+	if (gPnRowPrior < 0.f)
+		gPnRowPrior = 0.f;
+}
+
+// A ROW'S WEIGHT IS ITS SHARE WITH ITS NEXT STEP BOUGHT. Read before it, a row nobody has spent on stands at the cap
+// whatever the project costs: at minute 0.5 the radar row weighed 2.00 against the extractors' 0.4 and the commander
+// left a half-built extractor for a radar while energy sat at 26 (his watch game, 12-13). The step is the row's
+// cheapest open project, one weight for the whole row: read with each project's own bill, a fusion weighed 0.78 to a
+// wind's 0.92 for the same energy, as twenty-five winds are charged one at a time (Carrot 12-14, fusion soonest).
+float gPnRowTg = 0.f;
+float gPnRowSpent = 0.f;
+array<float> gPnRowC(PN_GROUPS, 0.f);
+// WHAT A ROW HAS STARTED IS SPENT FOR ITS SHARE: a building's cost reaches the row only when it stands, so while three
+// turrets went up the fourth read the lag of the first, every hand took one, and from minute 3 no hand took an
+// extractor (Carrot 12-14: 7 placed by minute 5 against the release's 11, the 6th onward in only some games)
+array<float> gPnRowOwed(PN_GROUPS, 0.f);
+float gPnRowOwedAll = 0.f;
+// THE SHARES ARE OF THE SPENDING TO COME, not of the few dozen metal spent so far: until one window of income has been
+// spent, the rest of it stands in each row at its target. Read on what was spent, a row nobody had touched stood at the
+// cap at minute 0.5 and the commander left a half-built solar for a radar, then that radar at 80% (his watch, 12-14).
+float gPnRowPrior = 0.f;
+void PnRowSteps()
+{
+	gPnRowOwedAll = 0.f;
+	for (int g = 0; g < PN_GROUPS; ++g) {
+		gPnRowC[g] = -1.f;
+		gPnRowOwed[g] = 0.f;
+	}
+	for (uint i = 0; i < gPn.length(); ++i) {
+		const int g = PnGroup(gPn[i].w.kind);
+		const float c = Catalog::gCostM[int(gPn[i].w.def.id)];
+		if ((g != int(Brain::ARMY)) && (gPn[i].t !is null) && !gPn[i].t.IsDead()) {
+			gPnRowOwed[g] += c;
+			gPnRowOwedAll += c;
+		}
+		if ((gPnRowC[g] < 0.f) || (c < gPnRowC[g]))
+			gPnRowC[g] = c;
+	}
+	for (int g = 0; g < PN_GROUPS; ++g) {
+		if (gPnRowC[g] < 0.f)
+			gPnRowC[g] = 0.f;
+	}
+}
+// A row's share lag: its target over its spend share with this step bought.
+float PnRowLag(int g, float costM)
+{
+	const float t = gPnTarget[g] / gPnRowTg;
+	if (t <= 0.f)
+		return 0.f;
+	const float c = (costM > 0.f) ? costM : 0.f;
+	const float tot = gPnRowSpent + gPnRowOwedAll + c + gPnRowPrior;
+	const float h = (tot > 0.f) ? ((Brain::gSpent[g] + gPnRowOwed[g] + c + t * gPnRowPrior) / tot) : 0.f;
+	return t / ((h > 0.001f) ? h : 0.001f);
+}
+
+// THE OTHER ROWS ARE SHARES OF THE ECONOMY WE BUILD (his doctrine): a row's weight is its lag over the economy's own.
+// Read on its own lag, the economy is nearly all of an opening's spend and every extractor weighed 0.5 against a
+// turret's 2 and a nano's 1.5; from minute 3 no hand took one (Carrot 12-14: 7 placed by minute 5 against the
+// release's 11-13). Held to the budget's bounds: unbounded, the first tower and radar weighed 6 (rowclamp).
+float PnRowMultFor(int g, float costM)
+{
+	if ((g == int(Brain::ARMY)) || (gPnRowTg <= 0.f))
+		return gPnMult[g];
+	const int ge = int(Brain::ECONOMY);
+	if (g == ge)
+		return 1.f;
+	const float r = PnRowLag(g, costM);
+	if (r <= 0.f)
+		return PN_MULT_MIN;
+	const float re = PnRowLag(ge, gPnRowC[ge]);
+	const float m = (re > 0.f) ? (r / re) : r;
+	return (m > PN_MULT_MAX) ? PN_MULT_MAX : ((m < PN_MULT_MIN) ? PN_MULT_MIN : m);
+}
+
+array<float> gPnBest(PN_GROUPS, 0.f);
+float gPnBestAll = 0.f;   // the best value of any kind: the one scale every row is read on
+array<float> gPnMult(PN_GROUPS, 1.f);
+float gPnEtaMin = 0.f;  // the soonest any economy project brings the target
+
+// ONE ECONOMIC QUESTION, ONE ANSWER (eta.as): which economy project is worth most is the ladder's answer, the soonest
+// to the target over this project's.
+array<int> gPnEtaD;
+array<int> gPnEtaG;
+array<float> gPnEtaE;
+// AN UNLOCK ALREADY COMING IS NOT BOUGHT TWICE: a second advanced lab framed while one stands half built was credited
+// the whole advanced economy against a world without it, both read top and split the energy, and the tier came at half
+// the speed (his 12-14 watch). Its economy is the plan's as it stands; it keeps only what its own lathe buys (svA).
+bool PnTechRunning(PnProj@ self)
+{
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ q = gPn[i];
+		if ((q !is self) && (q.w.kind == WK_TECH) && (q.t !is null) && !q.t.IsDead())
+			return true;
+	}
+	return false;
+}
+
+// A second unlock while one is framed: its bill paid first for no gain, then the plan as it stands (read as the plan
+// alone, it scored 0.64 of the row and a second advanced lab was framed in 8 of 8 games, 12-14).
+float PnEtaUnlockBought(PnProj@ p)
+{
+	return p.w.walkSec + EtaWith(int(p.w.def.id), 0.f, 0.f, false, p.crewP);
+}
+
+// ITS ECONOMY IS THE DELAY ITS BILL PUTS ON THE PLAN: read as the best ETA over its own, a twin that buys nothing kept
+// 0.4-0.5 of the best project's worth, and two advanced labs were framed six frames apart at minute 8 on 80 metal a second
+// (his 12-14 watch). Against the plan with no move at all its economy is below zero; its lathe (svA) is what it keeps.
+float PnUnlockSv(PnProj@ p, float bought)
+{
+	const float base = EtaBaseThisFrame();
+	float eco = 0.f;
+	if ((bought > 0.f) && (base > 0.f) && (base < ETA_BIG) && (gPnEtaMin < ETA_BIG))
+		eco = p.rowM * gPnEtaMin * (1.f / bought - 1.f / base);
+	const float sv = p.svA + eco;
+	return (sv > 0.f) ? sv : 0.f;
+}
+
+float PnEta(PnProj@ p)
+{
+	if ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
+		return PnEtaUnlockBought(p);
+	if ((p.t !is null) && !p.t.IsDead()) {
+		float left = 1.f - Requests::Progress(p.t);
+		if (left < 0.f)
+			left = 0.f;
+		gEtaHeadLeft = left;
+		const float e = EtaOfWant(p.w, p.crewP);
+		gEtaHeadLeft = 1.f;
+		return e;
+	}
+	if (p.w.kind == WK_MEX) {
+		const int d = int(p.w.def.id);
+		// keyed on what the plan reads (the spot's yield), not the offer's price, which differs at every spot: one
+		// plan per spot made the pass 500 ms on Carrot Mountains (his watch game, 12-13)
+		const int gk = int(PlanPowerOf(p.w, d) * 20.f);
+		for (uint i = 0; i < gPnEtaD.length(); ++i) {
+			if ((gPnEtaD[i] == d) && (gPnEtaG[i] == gk))
+				return gPnEtaE[i];
+		}
+		const float e = EtaOfWant(p.w, p.crewP);
+		gPnEtaD.insertLast(d);
+		gPnEtaG.insertLast(gk);
+		gPnEtaE.insertLast(e);
+		return e;
+	}
+	return EtaOfWant(p.w, p.crewP);
+}
+
+// A ROUND'S PRICES ARE STAGED and published together, so a hand that asks mid-round reads one consistent plan.
+array<float> gPnBestN(PN_GROUPS, 0.f);
+float gPnBestAllN = 0.f;
+float gPnEtaMinN = 0.f;
+const uint PN_KINDS = uint(CAT_N);
+array<float> gPnBestK(PN_KINDS, 0.f);
+array<float> gPnBestKN(PN_KINDS, 0.f);
+void PnScaleBegin()
+{
+	const float am = gPnMult[int(Brain::ARMY)];
+	PnRowMults();
+	PnRowSteps();
+	gPnMult[int(Brain::ARMY)] = am;
+	for (int g = 0; g < PN_GROUPS; ++g)
+		gPnBestN[g] = 0.f;
+	for (uint k = 0; k < PN_KINDS; ++k)
+		gPnBestKN[k] = 0.f;
+	gPnBestAllN = 0.f;
+	gPnEtaD.resize(0);
+	gPnEtaG.resize(0);
+	gPnEtaE.resize(0);
+	gPnEtaMinN = ETA_BIG;
+	PnCrews();
+	EtaSnapTake();
+}
+
+// A STARTED PROJECT IS PRICED WITHOUT ITS OWN BILL among what is owed: owed, a nano turret's own 3,200 E read as energy its
+// factory could not run on, its army worth fell from 0.80 to 0.035 the round after it started, and its hand left it (38
+// nano frames dropped in 8 games, 12-13). The projects not started still wait behind it.
+void PnPriceOne(PnProj@ p)
+{
+	float ownM = 0.f, ownE = 0.f, ownPullE = 0.f;
+	if ((p.t !is null) && !p.t.IsDead()) {
+		const int d = int(p.w.def.id);
+		const float left = 1.f - Requests::Progress(p.t);
+		if (left > 0.f) {
+			ownM = Catalog::gCostM[d] * left;
+			ownE = Catalog::gCostE[d] * left;
+			// ...and its own draw, which the pull the feed is net of holds while it is lathed (an advanced lab draws
+			// 48 E/s from one hand): every hand left such labs at 2-5% for a solar, 36k metal of advanced lab frames
+			// dropped in 8 games against the release's 15k of every kind (Comet Catcher 12-14)
+			if (Catalog::gBuildTime[d] > 0.f)
+				ownPullE = Catalog::gCostE[d] * (PnCrewBP(p, null, true) + PnRingBP(p)) / Catalog::gBuildTime[d];
+		}
+	}
+	gPnOwedM -= ownM;
+	gPnOwedE -= ownE;
+	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float dEA = ownE / ((look > 1.f) ? look : 30.f) + ownPullE;
+	gSnEA += dEA;
+	PnPriceIn(p);
+	gSnEA -= dEA;
+	gPnOwedM += ownM;
+	gPnOwedE += ownE;
+}
+
+void PnPriceIn(PnProj@ p)
+{
+	const int g = PnGroup(p.w.kind);
+	if ((g != int(Brain::ARMY)) && (p.w.value > gPnBestAllN))
+		gPnBestAllN = p.w.value;
+	if (p.w.value > gPnBestN[g])
+		gPnBestN[g] = p.w.value;
+	const int pc = CategoryOf(p.w.kind);
+	if ((pc >= 0) && (p.w.value > gPnBestKN[pc]))
+		gPnBestKN[pc] = p.w.value;
+	p.etaN = ETA_BIG;
+	p.svAN = 0.f;
+	if ((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH) || (p.w.kind == WK_NANO)) {
+		// a started frame is not its own competition
+		const float ownRun = ((p.t !is null) && !p.t.IsDead()) ? (PnLatheRate(p) * (1.f - gPnArmyConShare)) : 0.f;
+		gPnArmyCap -= ownRun;
+		float ag = (p.w.kind == WK_NANO) ? PnNanoArmyGain(p.w) : PnArmyGain(int(p.w.def.id));
+		gPnArmyCap += ownRun;
+		const float ag0 = ag;
+		float headT = 0.f;
+		// ARMY THAT COMES LATE IS WORTH LESS NOW: a plant makes nothing until the economy has stood it, so its army is
+		// counted over what is left of the payback horizon after that. Counted from its start, an advanced lab that
+		// 10 m/s needed 260 s of metal and thousands of seconds of energy to stand outranked the extractors at minute 2
+		// and starved every other build for minutes (Carrot 12-13; v0.5.28 opens it at 23 m/s, minute 5)
+		if (ag > 0.f) {
+			gEtaSnapOn = true;
+			float head = EtaHeadSec(int(p.w.def.id), p.crewP);
+			gEtaSnapOn = false;
+			if ((p.t !is null) && !p.t.IsDead())
+				head *= 1.f - Requests::Progress(p.t);
+			const float H = PayH();
+			ag *= (H > 1.f) ? ((head < H) ? (1.f - head / H) : 0.f) : 1.f;
+			headT = head;
+		}
+		const float ac = p.w.mCost + p.w.tCost;
+		p.svAN = (ac > 0.f) ? (ag / ac) : 0.f;
+		const bool trLate = (ai.frame >= 12 * 60 * SECOND) && (ai.frame >= gPnPlantLateAt[(p.w.kind == WK_NANO) ? 1 : 0]);
+		if (trLate)
+			gPnPlantLateAt[(p.w.kind == WK_NANO) ? 1 : 0] = ai.frame + 20 * SECOND;
+		if ((p.w.kind != WK_TECH) && (trLate || ((p.w.kind == WK_PLANT) && (ai.frame < 12 * 60 * SECOND) && ((p.t !is null) || (ag0 > 0.f)))))
+			AiLog("apex: pn-plant-trace t=" + ai.teamId + " r=" + gPnRound + " p=" + p.id + " " + p.w.def.GetName()
+				+ " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " sv=" + formatFloat(p.sv, "", 0, 2)
+				+ " waste=" + formatFloat(OverflowM(), "", 0, 1) + " msm=" + formatFloat(MSurplusSmooth(), "", 0, 1)
+				+ " bank=" + int(Eco::MCur()) + "/" + int(Eco::MStor())
+				+ " started=" + ((p.t !is null) ? 1 : 0) + " need=" + formatFloat(gPnArmyNeed, "", 0, 1)
+				+ " cap=" + formatFloat(gPnArmyCap, "", 0, 1) + " run=" + formatFloat(gPnArmyRun, "", 0, 1) + " spare=" + formatFloat(gPnArmySpare, "", 0, 1)
+				+ " con=" + formatFloat(gPnArmyConShare, "", 0, 2) + " ag0=" + formatFloat(ag0, "", 0, 2)
+				+ " head=" + int(headT) + " ag=" + formatFloat(ag, "", 0, 2) + " ac=" + int(ac)
+				+ " eInc=" + int(Eco::EInc()) + " eCur=" + int(Eco::ECur()) + " owedE=" + int(gPnOwedE)
+				+ " mInc=" + formatFloat(Eco::MInc(), "", 0, 1) + " mPull=" + formatFloat(Eco::MPull(), "", 0, 1));
+		if (p.svAN > gPnArmyBestV)
+			gPnArmyBestV = p.svAN;
+		if (ag > gPnArmyBestG)
+			gPnArmyBestG = ag;
+	}
+	if (!EtaOn() || !EtaRanks(p.w))
+		return;
+	gEtaSnapOn = true;
+	p.etaN = PnEta(p);
+	gEtaSnapOn = false;
+	p.etaAt = ai.frame;
+	if (p.etaN < gPnEtaMinN)
+		gPnEtaMinN = p.etaN;
+}
+
+void PnScaleEnd()
+{
+	for (int g = 0; g < PN_GROUPS; ++g)
+		gPnBest[g] = gPnBestN[g];
+	for (uint k = 0; k < PN_KINDS; ++k)
+		gPnBestK[k] = gPnBestKN[k];
+	gPnBestAll = gPnBestAllN;
+	gPnEtaMin = gPnEtaMinN;
+	for (uint i = 0; i < gPn.length(); ++i)
+		gPn[i].eta = gPn[i].etaN;
+	// the army row's weight is how much of the army share its best plant buys
+	{
+		const int ga = int(Brain::ARMY);
+		float m = (gPnArmyNeed > 0.f) ? (PN_MULT_MAX * gPnArmyBestG / gPnArmyNeed) : 0.f;
+		if (m > PN_MULT_MAX)
+			m = PN_MULT_MAX;
+		// no floor: a plant whose line the energy cannot run buys no army, and floored at 0.35 the best of them
+		// outranked the solars the frames were stalled for (a vehicle plant at 1.5 min, 12-13)
+		gPnMult[ga] = m;
+		for (uint i = 0; i < gPn.length(); ++i)
+			gPn[i].svA = (gPnArmyBestV > 0.f) ? (m * gPn[i].svAN / gPnArmyBestV) : 0.f;
+	}
+	for (uint i = 0; i < gPn.length(); ++i)
+		PnScaleOne(gPn[i]);
+	PnQueue();
+	PnOrder();
+}
+
+// THE PROJECTS BY WORTH, best first. A hand's score for a project is never above the project's worth (its walk, its
+// wait and the work already on it only take away), so a hand's search stops at the first project worth less than the
+// best score it has: the same pick, without scoring the whole list for every hand on every check.
+array<PnProj@> gPnOrd;
+void PnOrder()
+{
+	array<int64> key(gPn.length());
+	for (uint i = 0; i < gPn.length(); ++i) {
+		float v = gPn[i].sv;
+		if (v < 0.f)
+			v = 0.f;
+		if (v > 1000.f)
+			v = 1000.f;
+		key[i] = (int64(1000000000) - int64(double(v) * 1.0e6)) * 4096 + int64(i);
+	}
+	key.sortAsc();
+	gPnOrd.resize(gPn.length());
+	for (uint k = 0; k < key.length(); ++k) {
+		const int64 q = key[k];
+		const int i = int(q % 4096);
+		@gPnOrd[k] = gPn[i];
+	}
+}
+
+// Seconds of income the running frames still owe.
+float gPnQueueS = 0.f;
+float gPnOwedM = 0.f;
+float gPnOwedE = 0.f;
+float gPnBuildM = 1.f;   // the income the constructors may spend: all of it less the army's share
+float gPnBuildE = 1.f;
+// What the running frames owe beyond the bank, in seconds of the constructors' income: a bank that covers it is no wait
+// (it read the whole owed bill, so with 1,200 metal banked against 830 owed a start still waited 47 s and the bank filled).
+float PnQueueSec()
+{
+	const float over = gPnOwedM - Eco::MCur();
+	return (over > 0.f) ? (over / gPnBuildM) : 0.f;
+}
+
+void PnQueue()
+{
+	gPnOwedM = 0.f;
+	gPnOwedE = 0.f;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ p = gPn[i];
+		if ((p.t is null) || p.t.IsDead())
+			continue;
+		const float left = 1.f - Requests::Progress(p.t);
+		if (left > 0.f) {
+			gPnOwedM += Catalog::gCostM[int(p.w.def.id)] * left;
+			gPnOwedE += Catalog::gCostE[int(p.w.def.id)] * left;
+		}
+	}
+	// THE ARMY'S SHARE IS NOT THE CONSTRUCTORS' TO SPEND: the factory draws from the same income, and with 3,000 metal
+	// of frames open it built 380 metal of army against a 1,500 target while raiders killed the hands.
+	const float keep = 1.f - Brain::TargetShare(Brain::ARMY);
+	gPnBuildM = Eco::MInc() * keep;
+	if (gPnBuildM < 0.5f)
+		gPnBuildM = 0.5f;
+	// THE ENERGY THE LINES DRAW IS NOT THE CONSTRUCTORS' TO SPEND: read as income times their metal share, a start's
+	// 500 E bill read 60 E/s to pay it while the lab drew all but 1, and three frames opened at once each took five
+	// times their time (Carrot 12-14: a radar due in 8 s stood 43, two extractors due in 9 stood 50)
+	gPnBuildE = PnLinesLeaveE();
+	if (gPnBuildE < 1.f)
+		gPnBuildE = 1.f;
+	gPnQueueS = PnQueueSec();
+}
+
+// A GUARD OR A PLANT STARTED NOW INSTEAD OF LATER BUYS NOTHING UNLESS LATER WOULD BE LATE (his 12-14: a lab at six
+// seconds, then a radar at half a minute, when no enemy could have walked to us; extractors and energy come first). The
+// first enemy arrives once their commander raises a first plant at its own power from the start, then the quickest armed
+// unit it makes is built and walks or flies the distance, so a larger map fades in later and anti-air waits for an air
+// plant's plane. Their plant is not read off ours: ours waits on this, and the mirror would wait on itself. A guard is on
+// time if it starts by contact less the time to get it standing (the queue and its own build); slack beyond that is
+// metal idle while the economy could compound, so its need is the share of that standing time the slack does not cover.
+int gPnContactLogAt = 0;
+bool gPnArmSet = false;
+array<array<float>> gPnArmLab = {array<float>(), array<float>()};   // [land, air] per plant-unit pair: the plant's build
+array<array<float>> gPnArmUnit = {array<float>(), array<float>()};  // the unit's build in that plant
+array<array<float>> gPnArmV = {array<float>(), array<float>()};     // its speed
+array<array<float>> gPnArmDps = {array<float>(), array<float>()};   // its damage against ground
+int gPnComDef = -1;
+void PnArmFill()
+{
+	if (gPnArmSet)
+		return;
+	gPnArmSet = true;
+	float com = 0.f;
+	for (int d = 1; d <= Catalog::gDefCount; ++d)
+		if (Catalog::gAvailable[d] && Catalog::gMobile[d] && Catalog::gBuilder[d] && (Catalog::gBuiltBy[d].length() == 0)
+				&& (Catalog::gBuildPower[d] > com)) {
+			com = Catalog::gBuildPower[d];
+			gPnComDef = d;
+		}
+	if (com <= 1.f)
+		return;
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || (Catalog::gBuildsList[d].length() == 0)
+				|| (PlantTier(d) != 1) || (Catalog::gBuildPower[d] <= 0.f))
+			continue;
+		const int pc = PlantClass(d);
+		if ((pc != PC_LAND) && (pc != PC_AIR))
+			continue;
+		const int c = (pc == PC_AIR) ? 1 : 0;
+		float bestT = -1.f, bestV = 0.f;
+		const array<int>@ bo = Catalog::gBuildsList[d];
+		for (uint k = 0; k < bo.length(); ++k) {
+			const int u = bo[k];
+			if (!Catalog::gAvailable[u] || !Catalog::gMobile[u] || Catalog::gBuilder[u] || (Catalog::gMaxRange[u] <= 0.f)
+					|| !Catalog::gHitsLand[u] || (Catalog::gSpeed[u] <= 1.f))
+				continue;
+			gPnArmLab[c].insertLast(Catalog::gBuildTime[d] / com);
+			gPnArmUnit[c].insertLast(Catalog::gBuildTime[u] / Catalog::gBuildPower[d]);
+			gPnArmV[c].insertLast(Catalog::gSpeed[u]);
+			gPnArmDps[c].insertLast(Catalog::gSurfDps[u]);
+		}
+	}
+}
+// their side's nearest edge from ours, read for itself: the rush estimate refreshes only when its own switch is on
+float gPnFoeDist = -1.f;
+int gPnFoeDistAt = -1;
+float PnFoeDist()
+{
+	if ((gPnFoeDistAt >= 0) && (ai.frame < gPnFoeDistAt + 5 * SECOND))
+		return gPnFoeDist;
+	gPnFoeDistAt = ai.frame;
+	gPnFoeDist = -1.f;
+	if (!Builder::gHomeSet)
+		return gPnFoeDist;
+	const AIFloat3 box = aiSetupMgr.GetEnemyBoxCentre();
+	if (OnMap(box))
+		gPnFoeDist = Military::DgRim(box);
+	const AIFloat3 anc = Front::FoeAnchor();
+	if (OnMap(anc)) {
+		const float da = Military::DgRim(anc);
+		if ((gPnFoeDist < 0.f) || (da < gPnFoeDist))
+			gPnFoeDist = da;
+	}
+	if ((gPnFoeDist < 0.f) && OnMap(box))
+		gPnFoeDist = 0.f;
+	return gPnFoeDist;
+}
+
+float PnContactAt(int c, float now, float dist)
+{
+	float best = -1.f;
+	for (uint e = 0; e < gPnArmV[c].length(); ++e) {
+		const float t = gPnArmLab[c][e] + gPnArmUnit[c][e] + dist / gPnArmV[c][e];
+		if ((best < 0.f) || (t < best))
+			best = t;
+	}
+	return best;
+}
+// A FIGHTER IS NEEDED ONCE THEIR ARMY CAN OUTWEIGH OUR COMMANDER (his 12-14: Centurions and rocket bots in the first
+// minute, worthless until the first fight at minute 9; a light tower guards better). Their army reaches us no sooner
+// than the first raider, and outweighs the commander once one plant's output of that raider matches him (strength as
+// power squared). Raiders, scouts and builders earn from the start and are not scaled. Seen army at or past the
+// commander's worth needs fighters now.
+float gPnComRaiderM = -1.f;
+float gPnFoeRate = 0.f;
+float HeavyNeedShare(int d, float bp)
+{
+	if (Catalog::gBuilder[d] || (Catalog::gRole[d] == int(Unit::Role::RAIDER.type))
+			|| (Catalog::gRole[d] == int(Unit::Role::SCOUT.type)) || Catalog::gFlyer[d])
+		return 1.f;
+	const float dist = PnFoeDist();
+	if (dist < 0.f)
+		return 1.f;
+	PnArmFill();
+	if (gPnComRaiderM < 0.f) {
+		gPnComRaiderM = 0.f;
+		int com = -1;
+		float cbp = 0.f;
+		for (int c = 1; c <= Catalog::gDefCount; ++c)
+			if (Catalog::gAvailable[c] && Catalog::gMobile[c] && Catalog::gBuilder[c] && (Catalog::gBuiltBy[c].length() == 0)
+					&& (Catalog::gBuildPower[c] > cbp)) {
+				cbp = Catalog::gBuildPower[c];
+				com = c;
+			}
+		// the soonest one plant outweighs him: N units match him at N = his power over theirs (power is the square root of
+		// combat strength, the square law), built at the plant's power
+		float bestT = -1.f;
+		for (int p = 1; (com > 0) && (Catalog::gPower[com] > 0.f) && (p <= Catalog::gDefCount); ++p) {
+			if (!Catalog::gAvailable[p] || Catalog::gMobile[p] || (Catalog::gBuildsList[p].length() == 0) || (PlantTier(p) != 1)
+					|| (PlantClass(p) != PC_LAND) || (Catalog::gBuildPower[p] <= 0.f))
+				continue;
+			const array<int>@ bo = Catalog::gBuildsList[p];
+			for (uint k = 0; k < bo.length(); ++k) {
+				const int u = bo[k];
+				if (!Catalog::gAvailable[u] || !Catalog::gMobile[u] || Catalog::gBuilder[u] || (Catalog::gMaxRange[u] <= 0.f)
+						|| !Catalog::gHitsLand[u] || (Catalog::gSpeed[u] <= 1.f) || (Catalog::gPower[u] <= 0.f))
+					continue;
+				const float n = Catalog::gPower[com] / Catalog::gPower[u];
+				const float t = n * Catalog::gBuildTime[u] / Catalog::gBuildPower[p];
+				if ((bestT < 0.f) || (t < bestT)) {
+					bestT = t;
+					gPnComRaiderM = n * Catalog::gCostM[u];
+					gPnFoeRate = Catalog::gBuildPower[p] * Catalog::gCostM[u] / Catalog::gBuildTime[u];
+				}
+			}
+		}
+	}
+	if ((gPnComRaiderM <= 0.f) || (gPnFoeRate <= 0.f))
+		return 1.f;
+	if (Military::EnemyArmyCost() >= gPnComRaiderM)
+		return 1.f;
+	const float now = float(ai.frame) / float(SECOND);
+	const float land = PnContactAt(0, now, dist);
+	if (land < 0.f)
+		return 1.f;
+	const float need = land + gPnComRaiderM / gPnFoeRate;
+	const float ready = Catalog::gBuildTime[d] / ((bp > 1.f) ? bp : 100.f);
+	const float slack = need - now - ready;
+	if ((ai.frame >= gPnHeavyLogAt) && (now < 900.f)) {
+		gPnHeavyLogAt = ai.frame + 60 * SECOND;
+		AiLog("apex: heavy-need t=" + ai.teamId + " need=" + int(need) + " comM=" + int(gPnComRaiderM)
+				+ " rate=" + formatFloat(gPnFoeRate, "", 0, 2) + " seen=" + int(Military::EnemyArmyCost()));
+	}
+	if (slack <= 0.f)
+		return 1.f;
+	return (slack >= ready) ? 0.f : (1.f - slack / ready);
+}
+int gPnHeavyLogAt = 0;
+
+float PnContactShare(PnProj@ p, int g)
+{
+	const float dist = PnFoeDist();
+	if (dist < 0.f)
+		return 1.f;
+	PnArmFill();
+	const float now = float(ai.frame) / float(SECOND);
+	const float land = PnContactAt(0, now, dist);
+	const float air = PnContactAt(1, now, dist);
+	if ((ai.frame >= gPnContactLogAt) && (now < 300.f)) {
+		gPnContactLogAt = ai.frame + 15 * SECOND;
+		AiLog("apex: pn-contact t=" + ai.teamId + " land=" + int(land) + " air=" + int(air)
+				+ " dist=" + int(dist) + " queue=" + int(gPnQueueS));
+	}
+	float contact = (g == int(Brain::AIRDEF)) ? air : land;
+	if ((p.w.kind == WK_SENSE) && (air >= 0.f) && ((contact < 0.f) || (air < contact)))
+		contact = air;
+	if (contact < 0.f)
+		return 1.f;
+	const float bp = (p.crew > 1.f) ? p.crew : 100.f;
+	const float ready = gPnQueueS + Catalog::gBuildTime[int(p.w.def.id)] / bp;
+	const float slack = contact - now - ready;
+	if (slack <= 0.f)
+		return 1.f;
+	return (slack >= ready) ? 0.f : (1.f - slack / ready);
+}
+
+void PnScaleOne(PnProj@ p)
+{
+	const int g = PnGroup(p.w.kind);
+	if (p.w.value > gPnBest[g])
+		gPnBest[g] = p.w.value;
+	p.rowM = PnRowMultFor(g, gPnRowC[g]);
+	if (g == int(Brain::ARMY))
+		p.sv = (p.w.kind == WK_PLANT) ? (p.svA * PnContactShare(p, g)) : p.svA;
+	else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))
+		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
+				? PnUnlockSv(p, p.eta) : (p.rowM * (gPnEtaMin / p.eta) + p.svA);
+	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
+	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
+	// of spend, Carrot 12-14). Read on its own scale alone, the best tower scored the whole row weight whatever it guarded,
+	// 2.00 against an extractor's 1.00, and six light towers and three anti-air stood in the base on 9 income at minute 5
+	// while the outer extractors went bare (his Red Comet watch, 12-14).
+	else {
+		const int pc = CategoryOf(p.w.kind);
+		float bk = (pc >= 0) ? gPnBestK[pc] : gPnBest[g];
+		if (gPnBest[int(Brain::ECONOMY)] > bk)
+			bk = gPnBest[int(Brain::ECONOMY)];
+		const float fade = (((g == int(Brain::DEFENCE)) || (g == int(Brain::AIRDEF))) && (p.askStep != PN_GUARD_STEP))
+				? PnContactShare(p, g) : 1.f;
+		p.sv = ((bk > 0.f) ? (p.rowM * p.w.value / bk) * fade : 0.f) + p.svA;
+	}
+}
+array<PnProj@> gPn;
+int gPnOn = -1;
+int gPnLogAt = 0;
+int gPnTraceAt = 0;
+array<int> gPnUd;          // owned mobile builder types, the commander excluded
+array<float> gPnBP;        // their build power
+int gPnStart = 0, gPnHelp = 0, gPnHand = 0, gPnRefused = 0, gPnDone = 0, gPnFailed = 0, gPnNone = 0, gPnOrphan = 0;
+int gPnRoad = 0;   // pairs refused for a closed or hot road
+
+bool PlannerOn()
+{
+	if (gPnOn < 0)
+		gPnOn = (ai.GetTunable("apex_planner", TUNE_PLANNER) > 0.f) ? 1 : 0;
+	return gPnOn > 0;
+}
+
+// THE HANDS THE INCOME CAN KEEP BUSY. The constructors' share of income buys the base's work at that work's own rate:
+// each frame is a hand's lathe time plus its walk, per metal. More hands than that stand at frames waiting for metal
+// (the floor's income guess, scaled by the constructor net to 4-7x, asked 27 hands on 6.6 m/s and 20 stood by
+// minute 14 while raiders took them). Hands we hold: constructors, the commander and the nano turrets, each at its
+// build power over a constructor's.
+int gPnConAt = -1000;
+int gPnConVal = 0;
+float gPnConNeedH = 0.f, gPnConHaveH = 0.f;
+int PnConsNeed()
+{
+	if (ai.frame - gPnConAt < 2 * SECOND)
+		return gPnConVal;
+	gPnConAt = ai.frame;
+	gPnConVal = 0;
+	int con = -1;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null))
+			continue;
+		const array<int>@ pr = Catalog::BuildsOf(int(f.circuitDef.id));
+		for (uint q = 0; q < pr.length(); ++q) {
+			const int d = pr[q];
+			if (!Catalog::gAvailable[d] || !Catalog::gMobile[d] || !Catalog::gBuilder[d]
+				|| (Catalog::gBuildPower[d] <= 0.f) || Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask))
+				continue;
+			if ((con < 0) || (Catalog::gCostM[d] < Catalog::gCostM[con]))
+				con = d;
+		}
+	}
+	if ((con < 0) || !Builder::gHomeSet)
+		return 0;
+	const float bpc = Catalog::gBuildPower[con];
+	const float spd = (Catalog::gSpeed[con] > 1.f) ? Catalog::gSpeed[con] : 1.f;
+	float lathe = 0.f, walk = 0.f, m = 0.f, e = 0.f;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ p = gPn[i];
+		const int d = int(p.w.def.id);
+		float left = 1.f;
+		if (p.t !is null) {
+			if (p.t.IsDead())
+				continue;
+			left = 1.f - Requests::Progress(p.t);
+		}
+		if (left <= 0.f)
+			continue;
+		lathe += Catalog::gBuildTime[d] * left / bpc;
+		walk += Builder::gHomePos.distance2D(p.w.pos) / spd;
+		m += Catalog::gCostM[d] * left;
+		e += Catalog::gCostE[d] * left;
+	}
+	if (m <= 1.f)
+		return 0;
+	// THE WORK GOES AS FAST AS ITS SLOWER INPUT: metal the energy cannot carry keeps no hand busy. Sized on metal alone,
+	// 108 m/s on an energy-bound base asked 72 hands, the lab gave half its output to constructors, and 42 frames
+	// stood open on 25 hands while the bank held 3,000 metal (Carrot 12-14, minute 11; his 12-13: metal, energy and
+	// build power are worth nothing apart)
+	float rate = gPnBuildM;
+	if (e > 1.f) {
+		// ...THE ENERGY THE HANDS WOULD HAVE, not what the lab leaves: a hand is made instead of army, so sized on the
+		// line's leftover the lab making army read every hand unneeded and made army for three minutes after its
+		// first constructor (Carrot 12-14: 3-6 extractors at minute 5 to the release's 8-13). Their share, as metal.
+		float eB = gPnBuildE;
+		const float eShare = (Eco::EInc() - ConvUseE() - UpkeepDrainE()) * (1.f - Brain::TargetShare(Brain::ARMY));
+		if (eShare > eB)
+			eB = eShare;
+		const float byE = eB * m / e;
+		if (byE < rate)
+			rate = byE;
+	}
+	// per second of the spend: constructor-seconds of lathe, and seconds of a body walking
+	float needL = rate * lathe / m;
+	const float needW = rate * walk / m;
+	float nanoH = 0.f, bodies = 0.f, bodyBP = 0.f;
+	const array<int>@ own = OwnedDefs();
+	for (uint oi = 0; oi < own.length(); ++oi) {
+		const int d = own[oi];
+		if ((gOwnCount[d] <= 0) || (Catalog::gBuildPower[d] <= 0.f))
+			continue;
+		if (Catalog::gMobile[d]) {
+			if (!Catalog::gBuilder[d])
+				continue;
+			bodies += float(gOwnCount[d]);
+			bodyBP += float(gOwnCount[d]) * Catalog::gBuildPower[d] / bpc;
+		} else if (Catalog::gBuildsList[d].length() == 0) {
+			nanoH += float(gOwnCount[d]) * Catalog::gBuildPower[d] / bpc;   // a nano turret: lathe, no walk
+		}
+	}
+	// the nanos lathe what they can; the bodies split their time between walking and the rest of the lathe, at
+	// their own build power while lathing
+	needL -= nanoH;
+	if (needL < 0.f)
+		needL = 0.f;
+	const float need = needL + needW;
+	gPnConNeedH = need;
+	float have = 0.f;
+	if ((bodies > 0.f) && (need > 0.f)) {
+		const float wf = needW / need;
+		have = bodies * wf + bodyBP * (1.f - wf);
+	}
+	gPnConHaveH = have;
+	const int gap = int(need - have + 0.999f);
+	gPnConVal = (gap > 0) ? gap : 0;
+	return gPnConVal;
+}
+
+// An extractor or upgrade project is found by its spot, not by a walk over the list: every census offers every spot
+// again, and the walk was the planner's busiest line (1.4M runs in five minutes of a 14-minute game).
+array<array<PnProj@>> gPnBySpot;   // a spot can carry one project per extractor def (plain and armoured)
+PnProj@ PnSpotFind(Want@ w)
+{
+	const int k = PnSpotKey(w);
+	if ((k < 0) || (uint(k) >= gPnBySpot.length()))
+		return null;
+	array<PnProj@>@ l = gPnBySpot[k];
+	for (uint j = 0; j < l.length(); ++j) {
+		if (!l[j].gone && BlSame(l[j].w, w))
+			return l[j];
+	}
+	return null;
+}
+
+int PnSpotKey(Want@ w)
+{
+	if ((w.spotId < 0) || ((w.kind != WK_MEX) && (w.kind != WK_MEXUP)))
+		return -1;
+	return w.spotId * 2 + ((w.kind == WK_MEXUP) ? 1 : 0);
+}
+
+void PnSpotSet(PnProj@ p)
+{
+	const int k = PnSpotKey(p.w);
+	if (k < 0)
+		return;
+	if (uint(k) >= gPnBySpot.length())
+		gPnBySpot.resize(k + 1);
+	array<PnProj@>@ l = gPnBySpot[k];
+	for (uint j = 0; j < l.length(); ) {
+		if (l[j].gone)
+			l.removeAt(j);
+		else
+			++j;
+	}
+	l.insertLast(p);
+}
+
+void PnDrop(uint i)
+{
+	gPn[i].gone = true;
+	gPn.removeAt(i);
+}
+
+int PnFind(Want@ w)
+{
+	if (PnSpotKey(w) >= 0) {
+		PnProj@ p = PnSpotFind(w);
+		return (p is null) ? -1 : gPn.findByRef(p);
+	}
+	for (uint i = 0; i < gPn.length(); ++i) {
+		if (BlSame(gPn[i].w, w))
+			return int(i);
+	}
+	return -1;
+}
+
+// A project offered again keeps its place; an open one takes the newer price.
+void PnOffer(Want@ w, int src, int ud, int step)
+{
+	PnProj@ found = null;
+	if (PnSpotKey(w) >= 0) {
+		@found = PnSpotFind(w);
+	} else {
+		const int fi = PnFind(w);
+		if (fi >= 0)
+			@found = gPn[fi];
+	}
+	if (found !is null) {
+		PnProj@ p = found;
+		p.seen = ai.frame;
+		p.seenRound = gPnRound;
+		if (p.t is null) {
+			@p.w = w;
+			p.askUd = ud;
+			p.askStep = step;
+		}
+		return;
+	}
+	PnProj p;
+	p.id = ++gPnSerial;
+	@p.w = w;
+	p.src = src;
+	p.seen = ai.frame;
+		p.seenRound = gPnRound;
+	p.askUd = ud;
+	p.askStep = step;
+	gPn.insertLast(p);
+	PnSpotSet(p);
+}
+
+float gPnHandsBP = 0.f;
+
+// THE CREW THE BASE DEDICATES to a project, decided before it is priced and then sent: as many hands as the metal and
+// energy left to it keep busy (bank first, then the build income), never more than our hands, never under the one that
+// starts it. Its time in the plan is lathed by this crew, not by what past builds happened to get. Started projects
+// are served by their worth on the base's scale, best first, each taking its spend out of what is left (in start order the T2
+// lab, opened behind a pile of cheap work, got one hand of a 150-590 crew), so the base never commits
+// more hands than its income feeds; an open project is priced on what the started ones leave.
+float gCrBankM = 0.f, gCrBankE = 0.f, gCrFeedM = 0.f, gCrFeedE = 0.f;
+float PnPlanBP(PnProj@ p, bool take)
+{
+	const int d = int(p.w.def.id);
+	float cm = 0.f;
+	const float one = PnStartBP(d, cm);
+	if (one <= 0.f)
+		return 0.f;
+	float left = 1.f;
+	if ((p.t !is null) && !p.t.IsDead())
+		left = 1.f - Requests::Progress(p.t);
+	if (left <= 0.f)
+		return 0.f;
+	const float bt = Catalog::gBuildTime[d] * left;
+	const float cM = Catalog::gCostM[d] * left;
+	const float cE = Catalog::gCostE[d] * left;
+	const float useM = (gCrBankM < cM) ? gCrBankM : cM;
+	const float useE = (gCrBankE < cE) ? gCrBankE : cE;
+	float t = 0.f;
+	if (cM - useM > 0.f)
+		t = (gCrFeedM > 0.01f) ? ((cM - useM) / gCrFeedM) : 1e6f;
+	if ((cE - useE > 0.f) && (((gCrFeedE > 0.01f) ? ((cE - useE) / gCrFeedE) : 1e6f) > t))
+		t = (gCrFeedE > 0.01f) ? ((cE - useE) / gCrFeedE) : 1e6f;
+	float bp = (t > 0.f) ? (bt / t) : gPnHandsBP;
+	if (bp > gPnHandsBP)
+		bp = gPnHandsBP;
+	// NO MORE HANDS THAN ARRIVE BEFORE IT IS DONE: a hand reaches a site a start latency after its order, so lathe past
+	// the build time over that latency finishes the work before the hand does (a banked bill read every hand we own as
+	// the crew of a 155-metal solar, and twenty constructors walked to a few cheap builds while the bank overflowed).
+	const float arrive = Requests::StartLatencyS();
+	if ((arrive > 1.f) && (bp > bt / arrive))
+		bp = bt / arrive;
+	if (bp < one)
+		bp = one;
+	if (take) {
+		gCrBankM -= useM;
+		gCrBankE -= useE;
+		const float sec = (bt > 0.f) ? (bt / bp) : 1.f;
+		gCrFeedM -= (cM - useM) / sec;
+		gCrFeedE -= (cE - useE) / sec;
+		if (gCrFeedM < 0.f)
+			gCrFeedM = 0.f;
+		if (gCrFeedE < 0.f)
+			gCrFeedE = 0.f;
+	}
+	return bp;
+}
+
+float gPnRunSv = 0.f;
+void PnCrews()
+{
+	gCrBankM = Eco::MCur(); gCrBankE = Eco::ECur(); gCrFeedM = gPnBuildM; gCrFeedE = gPnBuildE;
+	array<int> run;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		if ((gPn[i].t is null) || gPn[i].t.IsDead()) {
+			continue;
+		}
+		uint k = 0;
+		while ((k < run.length()) && (gPn[run[k]].sv >= gPn[i].sv))
+			++k;
+		run.insertAt(k, int(i));
+	}
+	// A PROJECT IS PRICED AT THE CREW THE BASE COULD GIVE IT, THEN SERVED IN THE ORDER THAT PRICE RANKS IT: priced at
+	// the crew the cheaper work left over, the T2 lab read as a one-hand 305 s job, ranked under that work, got the
+	// leftover again, and its lone hand left the fresh frame to decay (57 starts for 3 labs in 24 games).
+	const float bankM = gCrBankM, bankE = gCrBankE, feedM = gCrFeedM, feedE = gCrFeedE;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		gCrBankM = bankM; gCrBankE = bankE; gCrFeedM = feedM; gCrFeedE = feedE;
+		gPn[i].crewP = PnPlanBP(gPn[i], false);
+	}
+	gCrBankM = bankM; gCrBankE = bankE; gCrFeedM = feedM; gCrFeedE = feedE;
+	for (uint k = 0; k < run.length(); ++k)
+		gPn[run[k]].crew = PnPlanBP(gPn[run[k]], true);
+	// the worth of the work running, by the lathe that draws the income
+	float sl = 0.f, l = 0.f;
+	for (uint k = 0; k < run.length(); ++k) {
+		PnProj@ q = gPn[run[k]];
+		const float ql = PnCrewBP(q, null) + PnRingBP(q);
+		sl += q.sv * ql;
+		l += ql;
+	}
+	gPnRunSv = (l > 0.f) ? (sl / l) : 0.f;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		if ((gPn[i].t is null) || gPn[i].t.IsDead())
+			gPn[i].crew = PnPlanBP(gPn[i], false);
+	}
+}
+
+
+void PnBuilders()
+{
+	gPnUd.resize(0);
+	gPnBP.resize(0);
+	gPnHandsBP = 0.f;
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		const int ud = own[i];
+		if ((ud <= 0) || (ud > Catalog::gDefCount) || (gOwnCount[ud] <= 0) || !Catalog::gMobile[ud] || !Catalog::gBuilder[ud])
+			continue;
+		gPnUd.insertLast(ud);
+		gPnBP.insertLast(Catalog::gBuildPower[ud]);
+		gPnHandsBP += float(gOwnCount[ud]) * Catalog::gBuildPower[ud];
+	}
+}
+
+// The best build power among our builder types that can start d; 0 when none can.
+float PnStartBP(int d, float &out costM)
+{
+	float bp = 0.f;
+	costM = 0.f;
+	CCircuitDef@ dd = Catalog::Def(d);
+	for (uint i = 0; i < gPnUd.length(); ++i) {
+		if (!Catalog::Def(gPnUd[i]).CanBuild(dd))
+			continue;
+		if (gPnBP[i] > bp) {
+			bp = gPnBP[i];
+			costM = Catalog::gCostM[gPnUd[i]];
+		}
+	}
+	return bp;
+}
+
+// THE HAND AN OPEN SPOT RISKS is the cheapest that can start it: priced on the dearest, every plain extractor carried
+// the commander's 2,700 metal on its trip (t 2,004 against the cloaked one's 250, which he cannot build) and 15-29
+// cloaked extractors stood by minute 20 against the release's none (Carrot 12-14).
+float PnCheapBP(int d, float &out costM)
+{
+	float bp = 0.f;
+	costM = 0.f;
+	CCircuitDef@ dd = Catalog::Def(d);
+	for (uint i = 0; i < gPnUd.length(); ++i) {
+		if ((gPnBP[i] <= 0.f) || !Catalog::Def(gPnUd[i]).CanBuild(dd))
+			continue;
+		const float c = Catalog::gCostM[gPnUd[i]];
+		if ((bp <= 0.f) || (c < costM)) {
+			bp = gPnBP[i];
+			costM = c;
+		}
+	}
+	return bp;
+}
+
+// Every extractor def an owned builder type can start.
+// EACH BARE EXTRACTOR OFFERS ITS OWN GUARD (his 12-14: the commander built five extractors and two Ticks took them
+// all; a light tower takes him seconds). The guard fill offers one site a round, the best over the whole base, and the
+// front's 655 metal outweighed any one extractor, so a guard beside an extractor was never a project at all and every
+// tower went to the front. Priced as the fill prices a site: the extractor and its stream over the same horizon, at
+// the rate our unguarded extractors at that depth are measured to die, all of it stopped by a gun against the raiders
+// that do it. A gun ordered there counts (MexUnguardedInReach), so the offer ends once one is coming.
+int gPnGuardDef = -2;
+int gPnGuardLogAt = 0;
+int PnGuardDef()
+{
+	if (gPnGuardDef != -2)
+		return gPnGuardDef;
+	gPnGuardDef = -1;
+	float best = 0.f;
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gBuilder[d] || (Catalog::gMaxRange[d] <= 0.f)
+				|| !Catalog::gHitsLand[d] || Catalog::gStock[d] || (Catalog::gCostM[d] <= 0.f))
+			continue;
+		bool t1 = false;
+		for (uint k = 0; k < Catalog::gBuiltBy[d].length(); ++k) {
+			const int b = Catalog::gBuiltBy[d][k];
+			if (!Catalog::gMobile[b] || !Catalog::gBuilder[b] || !Catalog::gAvailable[b])
+				continue;
+			if (Catalog::gBuiltBy[b].length() == 0)
+				t1 = true;
+			for (uint j = 0; !t1 && (j < Catalog::gBuiltBy[b].length()); ++j)
+				t1 = PlantTier(Catalog::gBuiltBy[b][j]) == 1;
+			if (t1)
+				break;
+		}
+		if (!t1)
+			continue;
+		if ((gPnGuardDef < 0) || (Catalog::gCostM[d] < best)) {
+			best = Catalog::gCostM[d];
+			gPnGuardDef = d;
+		}
+	}
+	return gPnGuardDef;
+}
+// A GUARD IS WORTH THE STREAM IT SAVES (his 12-14: an extractor reads worth 1 when planned and about a quarter once it
+// stands bare, and the tower near it is worth itself plus what it gives back). A bare extractor keeps its stream only
+// until their first raiders can reach it; a guarded one keeps it over the horizon. Priced on a measured loss rate
+// alone it was zero until the losses had happened (bestGain 0-5 against an extractor's 6, five extractors lost to two
+// Ticks with no tower built, Red Comet 12-14). The stream is priced as an extractor's is: growth premium included.
+// Its timing is in its gain, so the contact fade is not laid on it: a guard put off is a walk back to the extractor.
+const int PN_GUARD_STEP = 14;
+float PnFoeDistAt(const AIFloat3& in at)
+{
+	float d = -1.f;
+	const AIFloat3 box = aiSetupMgr.GetEnemyBoxCentre();
+	if (OnMap(box))
+		d = at.distance2D(box);
+	const AIFloat3 anc = Front::FoeAnchor();
+	if (OnMap(anc)) {
+		const float da = at.distance2D(anc);
+		if ((d < 0.f) || (da < d))
+			d = da;
+	}
+	return d;
+}
+
+// THE SHARE OF ITS STREAM A BARE EXTRACTOR KEEPS over the horizon: until their first raider can reach it, then its
+// measured life exposed (prior: one loss per the exposure the measure starts from). The commander saves it if he can
+// walk to it from home before that raider kills it. A standing gun of ours in reach keeps all of it.
+int gPnKeepLogAt = 0;
+float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H)
+{
+	PnArmFill();
+	const float dM = PnFoeDistAt(pos);
+	if ((dM < 0.f) || (gPnArmV[0].length() == 0))
+		return 1.f;
+	float arrive = -1.f, dps = 0.f;
+	for (uint e = 0; e < gPnArmV[0].length(); ++e) {
+		const float t = gPnArmLab[0][e] + gPnArmUnit[0][e] + dM / gPnArmV[0][e];
+		if ((arrive < 0.f) || (t < arrive)) {
+			arrive = t;
+			dps = gPnArmDps[0][e];
+		}
+	}
+	float cov = 0.f;
+	if ((gPnComDef > 0) && Builder::gHomeSet && (dps > 0.f) && (Catalog::gSpeed[gPnComDef] > 0.f)) {
+		const float kill = Catalog::gHealth[mexDef] / dps;
+		const float walk = pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[gPnComDef];
+		cov = (walk <= kill) ? 1.f : (kill / walk);
+	}
+	const float hz = BareMexHzAt(pos);
+	const float life = ((arrive > now) ? (arrive - now) : 0.f) + ((hz > 0.f) ? (1.f / hz) : H);
+	const float keep = (life >= H) ? 1.f : (life / H);
+	if (ai.frame >= gPnKeepLogAt) {
+		gPnKeepLogAt = ai.frame + 20 * SECOND;
+		AiLog("apex: pn-keep t=" + ai.teamId + " at=" + int(pos.x) + "," + int(pos.z) + " dM=" + int(dM) + " arrive=" + int(arrive)
+				+ " dps=" + formatFloat(dps, "", 0, 1) + " hp=" + int(Catalog::gHealth[mexDef]) + " cov=" + formatFloat(cov, "", 0, 2)
+				+ " life=" + int(life) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
+	}
+	return cov + (1.f - cov) * keep;
+}
+
+bool PnGunInReach(const AIFloat3& in pos, float r)
+{
+	for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
+		if (gProtPos[PROT_DEF][t].distance2D(pos) < r)
+			return true;
+	return false;
+}
+
+void PnMexGuards()
+{
+	const int d = PnGuardDef();
+	if ((d < 0) || (gPnUd.length() == 0))
+		return;
+	CCircuitDef@ def = ai.GetCircuitDef(Id(d));
+	if (def is null)
+		return;
+	const float r = Brain::LightTowerRange();
+	const float bp = Catalog::gBuildPower[gPnUd[0]];
+	PnArmFill();
+	const float now = float(ai.frame) / float(SECOND);
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float H = (hRaw > 1.f) ? hRaw : 900.f;
+	const float growK = ai.GetTunable("apex_mex_growth", TUNE_MEX_GROWTH);
+	const float P = EcoPowerM();
+	array<int> mexDefs;
+	PnExtractors(mexDefs);
+	if (mexDefs.length() == 0)
+		return;
+	int mexD = -1;
+	int n = 0, nCov = 0, nG0 = 0, nV0 = 0;
+	float bestG = 0.f, bestHz = 0.f, bestM = 0.f, bestT = 0.f, bestV = 0.f;
+	const array<int>@ rows = MexRows();
+	for (uint q = 0; q < rows.length(); ++q) {
+		const AIFloat3 at = gLPos[uint(rows[q])];
+		if (!MexUnguardedInReach(at, r) && (++nCov > 0))
+			continue;
+		const float g = MexStreamM(at, r) / MexWorthHorizon();
+		if (g <= 0.f)
+			continue;
+		float dx = -1.f;
+		for (uint k = 0; k < mexDefs.length(); ++k) {
+			const float e = abs(Catalog::gExtractsM[mexDefs[k]] - gLExtract[uint(rows[q])]);
+			if ((dx < 0.f) || (e < dx) || ((e == dx) && (Catalog::gHealth[mexDefs[k]] < Catalog::gHealth[mexD]))) {
+				dx = e;
+				mexD = mexDefs[k];
+			}
+		}
+		const float lost = 1.f - PnBareKeep(at, mexD, now, H);
+		const float hz = lost;
+		const float gain = g * (1.f + growK * g / ((P > g) ? P : g)) * lost;
+		if ((gain <= 0.f) && (++nG0 > 0))
+			continue;
+		Want c;
+		c.kind = WK_PROTECT;
+		@c.def = def;
+		c.pos = at;
+		ValueOf(d, gain, 0.f, bp, c, false);
+		if ((c.value <= 0.f) && (++nV0 > 0))
+			continue;
+		PnOffer(c, PN_ASK, -1, PN_GUARD_STEP);
+		++n;
+		if (gain > bestG) {
+			bestG = gain;
+			bestHz = hz;
+			bestM = c.mCost;
+			bestT = c.tCost;
+			bestV = c.value;
+		}
+	}
+	if (ai.frame >= gPnGuardLogAt) {
+		gPnGuardLogAt = ai.frame + 30 * SECOND;
+		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + " g0=" + nG0 + " v0=" + nV0
+				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1));
+	}
+}
+
+void PnExtractors(array<int>& out defs)
+{
+	defs.resize(0);
+	for (uint i = 0; i < gPnUd.length(); ++i) {
+		const array<int>@ b = Catalog::BuildsOf(gPnUd[i]);
+		for (uint k = 0; k < b.length(); ++k) {
+			const int d = b[k];
+			if (Catalog::gAvailable[d] && (Catalog::gExtractsM[d] > 0.f) && (defs.find(d) < 0))
+				defs.insertLast(d);
+		}
+	}
+}
+
+// EVERY OPEN SPOT IS A PROJECT, priced from the base: the walk is the assigned hand's, charged at assignment.
+// AN EXTRACTOR DRAWS ENERGY FOR AS LONG AS IT STANDS: its upkeep, and its cloak once the C++ holds it cloaked. Unpriced,
+// a cloaked extractor's 15 E/s (half its metal at our spend ratio) read free, and 25 stood by minute 20 (Carrot 12-14)
+float ExtractDrainM(int d)
+{
+	float e = Catalog::gUpkeepE[d] - Catalog::gConvCapacity[d];
+	if ((Catalog::gCloakE[d] > 0.f) && (Catalog::gCloakE[d] < 0.1f * Eco::EInc()))
+		e += Catalog::gCloakE[d];
+	if (e <= 0.f)
+		return 0.f;
+	const float fl = EPriceFloor();
+	return e * ((gPoolMPerE > fl) ? gPoolMPerE : fl);
+}
+
+int gPnMexDefLogAt = 0;
+string gPnMexDefLogS = "";
+void PnMex(const array<int>@ mexDefs, uint from, uint to)
+{
+	const array<int>@ lidx = LedgerIdx();
+	const int lidxN = int(lidx.length());
+	const float power = EcoPowerM();
+	const float growK = ai.GetTunable("apex_mex_growth", TUNE_MEX_GROWTH);
+	const float incMul = IncomeMult();
+	const float guardR = Brain::LightTowerRange();
+	const float nowS = float(ai.frame) / float(SECOND);
+	const float keepHRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float keepH = (keepHRaw > 1.f) ? keepHRaw : 900.f;
+	for (uint si = from; (si < to) && (si < gAllSpots.length()) && (si < gPtState.length()); ++si) {
+		const int st = gPtState[si];
+		if ((st == PT_NONE) || (st == PT_ALLY) || (st == PT_BLOCKED))
+			continue;
+		if ((int(si) < lidxN) ? (lidx[si] >= 0) : (LedgerFind(int(si)) >= 0))
+			continue;
+		const AIFloat3 pos = gAllSpots[si];
+		const float inc = gAllSpotInc[si] * incMul;
+		const bool wet = ai.GetElevationAt(pos) < 0.f;
+		const bool gun = PnGunInReach(pos, guardR);
+		Want best;
+		for (uint k = 0; k < mexDefs.length(); ++k) {
+			const int d = mexDefs[k];
+			if (wet != (Catalog::gFloater[d] || Catalog::gSub[d]))
+				continue;
+			const float keep = gun ? 1.f : PnBareKeep(pos, d, nowS, keepH);
+			float conM = 0.f;
+			const float bp = PnCheapBP(d, conM);
+			if (bp <= 0.f)
+				continue;
+			const float bSec = Catalog::BuildSecondsAt(d, EffBP(bp));
+			const float raw = inc * Catalog::gExtractsM[d];
+			const float net = raw - ExtractDrainM(d);
+			if (net <= 0.f)
+				continue;
+			float gain = net * (1.f + growK * net / ((power > net) ? power : net));
+			const float surv = StreamSurvivalOver(pos, bSec);
+			const float risk = gPtRisk[si];
+			gain *= surv * (1.f - risk);
+			const float real = MRealizeShare(raw, bSec);
+			gain *= real;
+			gain += IncomeAccelM(raw) * surv * (1.f - risk) * real;
+			gain *= MapShareMul();
+			Want c;
+			ValueOf(d, gain, 0.f, bp, c, true, risk * conM, EcoReturnOn());
+			if ((mexDefs.length() > 1) && (ai.frame >= gPnMexDefLogAt)) {
+				gPnMexDefLogS += " " + Catalog::Def(d).GetName() + "(raw" + formatFloat(raw, "", 0, 2) + ",drain"
+					+ formatFloat(ExtractDrainM(d), "", 0, 2) + ",cloak" + formatFloat(Catalog::gCloakE[d], "", 0, 1)
+					+ ",surv" + formatFloat(surv, "", 0, 2) + ",keep" + formatFloat(keep, "", 0, 2) + ",risk" + formatFloat(risk, "", 0, 2) + ",gain"
+					+ formatFloat(c.gain, "", 0, 2) + ",m" + int(c.mCost) + ",t" + int(c.tCost) + ",v" + formatFloat(c.value * 1000.f, "", 0, 2) + ")";
+				if (k + 1 == mexDefs.length()) {
+					AiLog("apex: pn-mexdef t=" + ai.teamId + " spot=" + si + gPnMexDefLogS);
+					gPnMexDefLogS = "";
+					gPnMexDefLogAt = ai.frame + 30 * SECOND;
+				}
+			}
+			if (c.value > best.value) {
+				best = c;
+				best.kind = WK_MEX;
+				@best.def = Catalog::Def(d);
+				best.pos = pos;
+				best.spotId = int(si);
+			}
+		}
+		if ((best.def !is null) && (best.value > 0.f))
+			PnOffer(WantCopy(best), PN_MEX, -1, -1);
+	}
+}
+
+// EVERY EXTRACTOR OF OURS A BUILDER WE OWN CAN UPGRADE IS A PROJECT. Our own only: an ally upgrades its own (his
+// 12-12 watch: a hand walked into an ally's base to upgrade there).
+void PnUp(const array<int>@ mexDefs, uint from, uint to)
+{
+	float topExt = 0.f;
+	int topDef = -1;
+	for (uint k = 0; k < mexDefs.length(); ++k) {
+		if (Catalog::gExtractsM[mexDefs[k]] > topExt) {
+			topExt = Catalog::gExtractsM[mexDefs[k]];
+			topDef = mexDefs[k];
+		}
+	}
+	if (topDef < 0)
+		return;
+	const bool hzOn = ai.GetTunable("apex_mexup_horizon", TUNE_MEXUP_HORIZON) > 0.f;
+	const float growK = ai.GetTunable("apex_mex_growth", TUNE_MEX_GROWTH);
+	const float incMul = IncomeMult();
+	const float upBoost = ai.GetTunable("apex_mexup_boost", TUNE_MEXUP_BOOST);
+	const float power = EcoPowerM();
+	for (uint li = from; (li < to) && (li < gLSpot.length()); ++li) {
+		if ((gLExtract[li] <= 0.f) || (gLExtract[li] >= topExt))
+			continue;
+		const AIFloat3 pos = gLPos[li];
+		if (UpRefused(pos) || NearBlockedDef(pos, topDef))
+			continue;
+		const bool wet = ai.GetElevationAt(pos) < 0.f;
+		float surv = -1.f;
+		float standDrain = -1.f;
+		for (uint k = 0; k < mexDefs.length(); ++k) {
+			if (Catalog::gExtractsM[mexDefs[k]] != gLExtract[li])
+				continue;
+			const float sd = ExtractDrainM(mexDefs[k]);
+			if ((standDrain < 0.f) || (sd < standDrain))
+				standDrain = sd;
+		}
+		if (standDrain < 0.f)
+			standDrain = 0.f;
+		Want best;
+		for (uint k = 0; k < mexDefs.length(); ++k) {
+			const int d = mexDefs[k];
+			if ((Catalog::gExtractsM[d] <= gLExtract[li]) || (wet != (Catalog::gFloater[d] || Catalog::gSub[d])))
+				continue;
+			float conM = 0.f;
+			const float bp = PnStartBP(d, conM);
+			if (bp <= 0.f)
+				continue;
+			const float raw = gLIncome[li] * incMul * (Catalog::gExtractsM[d] - gLExtract[li]);
+			const float net = raw - (ExtractDrainM(d) - standDrain);
+			if (net <= 0.f)
+				continue;
+			float delta = net * (1.f + growK * net / ((power > net) ? power : net));
+			if (surv < 0.f)
+				surv = StreamSurvival(pos);
+			delta *= surv * upBoost;
+			const float real = MRealizeShare(raw, Catalog::BuildSecondsAt(d, EffBP(bp)));
+			delta *= real;
+			const float accel = IncomeAccelM(raw) * real;
+			delta += accel;
+			Want c;
+			ValueOf(d, delta, 0.f, bp, c, true, 0.f, hzOn);
+			c.accelM = accel;
+			if (c.value > best.value) {
+				best = c;
+				best.kind = WK_MEXUP;
+				@best.def = Catalog::Def(d);
+				best.pos = pos;
+				best.spotId = gLSpot[li];
+			}
+		}
+		if ((best.def !is null) && (best.value > 0.f))
+			PnOffer(WantCopy(best), PN_UP, -1, -1);
+	}
+}
+
+// Every other kind: its proposer's best site, asked with a hand of each builder type we own, the asker's walk taken
+// back out so the base price is the same for every hand.
+Want@ PnAskOne(int ud, int step, CCircuitUnit@ rep)
+{
+	Want@ w = ProposeStep(step, rep);
+	if ((w is null) || (w.def is null) || !OnMap(w.pos) || (w.value <= 0.f) || BbFree(w.kind) || PlFailed(w))
+		return null;
+	// plants are priced here against each other by what their lathe buys (PnArmyGain); the production brain's one pick
+	// dropped every T1 copy while it named the advanced lab, and a second lab stood top-ranked for 10 min unoffered
+	if ((w.kind == WK_MEX) || (w.kind == WK_MEXUP))
+		return null;
+	Want@ c = WantCopy(w);
+	const float tOld = c.tCost;
+	c.tCost -= c.walkSec * c.walkSlope;
+	if (c.tCost < 0.f)
+		c.tCost = 0.f;
+	c.walkSec = 0.f;
+	// the asker's walk and trip come out; every other term of its price stays
+	const float base = ((c.tripM > 0.f) && (c.valueRaw > 0.f)) ? c.valueRaw : c.value;
+	c.tripM = 0.f;
+	c.value = (c.mCost + c.tCost > 0.f) ? (base * (c.mCost + tOld) / (c.mCost + c.tCost)) : base;
+	return (c.value > 0.f) ? c : null;
+}
+
+// One (builder type, kind) question of the census.
+void PnAskItem(uint k)
+{
+	const uint ns = PN_STEPS.length();
+	if (k / ns >= gPnUd.length())
+		return;
+	const int ud = gPnUd[k / ns];
+	CCircuitUnit@ rep = PnRep(ud);
+	if (rep is null)
+		return;
+	Want@ c = PnAskOne(ud, PN_STEPS[k % ns], rep);
+	if ((c !is null) && (c.value > 0.f))
+		PnOffer(c, PN_ASK, ud, PN_STEPS[k % ns]);
+}
+
+// A SITED KIND IS ASKED FROM EVERY HAND, not one per type: its best site is the asker's (towers, radar, anti-air rank
+// sites by the walk from where the asker stands), so asked from one hand at home, a constructor out at a far extractor
+// never saw the tower beside it (his 12-14: the hands that build outlying extractors should guard them; 0.89 of our
+// outlying extractor time had no turret reaching it, the release 0.23).
+const array<int> PN_SITED = {14, 16, 17};
+void PnAskHand(uint k)
+{
+	const uint ns = PN_SITED.length();
+	if (k / ns >= gWorkers.length())
+		return;
+	CCircuitUnit@ u = gWorkers[k / ns];
+	if (u is null)
+		return;
+	const int ud = int(u.circuitDef.id);
+	if ((gPnUd.find(ud) < 0) || (PnRep(ud) is u))
+		return;
+	// ONE QUESTION PER KIND OF HAND PER PLACE PER ROUND: hands in one memo cell get the same sited answer, and the round
+	// reads its answers as one snapshot. Asked hand by hand, 200 constructors in a few clumps priced the same towers 600
+	// times a round, the memo missing on every unit born or lost (pn.ask 6.8 s of a 30-minute game).
+	const AIFloat3 hp = u.GetPos(ai.frame);
+	const float mcK = MemoCellK();
+	const string seenKey = ud + "/" + PN_SITED[k % ns] + "/" + int(hp.x / mcK) + "/" + int(hp.z / mcK);
+	if (gPnAskSeen.exists(seenKey)) {
+		Perf::Note("pn.askdup");
+		return;
+	}
+	gPnAskSeen.set(seenKey, int64(1));
+	Want@ c = PnAskOne(ud, PN_SITED[k % ns], u);
+	if ((PN_SITED[k % ns] == 14) && Builder::gHomeSet && (ai.frame >= gPnHandLogAt)) {
+		const AIFloat3 up = u.GetPos(ai.frame);
+		const float dh = up.distance2D(Builder::gHomePos);
+		if (dh > 1500.f) {
+			gPnHandLogAt = ai.frame + 15 * SECOND;
+			Want@ raw = ProposeStep(14, u);
+			AiLog(Factory::T() + "apex: pn-hand-ask t=" + ai.teamId + " " + u.circuitDef.GetName() + " #" + u.id + " dHome=" + int(dh)
+				+ " raw=" + ((raw is null) ? "none" : (KindName(raw.kind) + ":" + ((raw.def is null) ? "-" : raw.def.GetName())
+					+ " dSite=" + int(raw.pos.distance2D(up)) + " fam=" + DefFamAt(raw.pos) + " v=" + formatFloat(raw.value * 1000.f, "", 0, 1)))
+				+ " offer=" + ((c is null) ? "none" : formatFloat(c.value * 1000.f, "", 0, 1))
+				+ " unguardedNear=" + (MexUnguardedInReach(up, Brain::LightTowerRange()) ? 1 : 0));
+		}
+	}
+	if ((c !is null) && (c.value > 0.f))
+		PnOffer(c, PN_ASK, ud, PN_SITED[k % ns]);
+}
+int gPnHandLogAt = 0;
+dictionary gPnAskSeen;
+
+// Finished projects leave; a dead task with nothing standing is a failure at that spot; an open project the base has
+// stopped offering leaves after PN_KEEP.
+void PnPrune()
+{
+	for (uint i = 0; i < gPn.length(); ) {
+		PnProj@ p = gPn[i];
+		if (p.t !is null) {
+			if (!p.t.IsDead() && (p.t.target !is null)) {
+				p.framePos = p.t.target.GetPos(ai.frame);
+				p.framed = true;
+			}
+			if (!p.t.IsDead()) {
+				// AN ORDER NOBODY CARRIES AND NOTHING STANDS FOR is not a project under way: released, it is open again
+				// (up to 87 of these stood on 10 hands, each read as owed metal ahead of every new start)
+				if ((p.t.target is null) && (ai.frame - p.started > PN_TICK) && (PnCrewBP(p, null) <= 0.f)) {
+					IUnitTask@ t = p.t;
+					@p.t = null;
+					p.hands.resize(0);
+					p.seen = ai.frame;
+		p.seenRound = gPnRound;
+					Requests::gReleasing = true;
+					t.Abort();
+					Requests::gReleasing = false;
+					++gPnBare;
+				}
+				++i;
+				continue;
+			}
+			if ((ComNearest(int(p.w.def.id), p.w.pos, 96.f, CS_FINISHED) >= 0)
+				|| (p.framed && (ComNearest(int(p.w.def.id), p.framePos, 48.f, CS_FINISHED) >= 0))) {
+				++gPnDone;
+				PnRealEnd(p, "done");
+			} else if (ComNearest(int(p.w.def.id), p.w.pos, 96.f, CS_FRAMED) >= 0) {
+				// ITS FRAME STANDS: the project is open again at that spot, and the next start there adopts the frame
+				// (ExecuteWant); left off the list it decayed (3 T2 lab frames in 8 games).
+				++gPnOrphan;
+				PnRealEnd(p, "orphan");
+				@p.t = null;
+				p.hands.resize(0);
+				p.orphan = true;
+				p.seen = ai.frame;
+		p.seenRound = gPnRound;
+				++i;
+				continue;
+			} else {
+				PlFailNote(p.w);
+				++gPnFailed;
+				PnRealEnd(p, "failed");
+			}
+			PnDrop(i);
+			continue;
+		}
+		if (p.orphan && (ComNearest(int(p.w.def.id), p.w.pos, 96.f, CS_FRAMED) >= 0))
+			p.seen = ai.frame;
+		p.seenRound = gPnRound;
+		if (gPnRound - p.seenRound > PN_KEEP / PN_TICK) {
+			PnDrop(i);
+			continue;
+		}
+		++i;
+	}
+}
+
+// THE PLAN IS KEPT, NOT REBUILT EVERY TICK. A round is a census of what could be built, a pricing of each project
+// against one snapshot of the economy, then the free hands matched and the working ones asked whether to leave; it is
+// taken off a fixed slice of each frame, so its cost is flat and a big base makes the round longer, not the frame (his
+// 12-13: the whole plan redone every 2 s in one frame was 80-170 ms spikes). A hand that falls idle is matched at once
+// from the plan as it stands (PlannerAssign); the first round runs whole so the opening has a plan.
+// a slice every PN_SLICE_EVERY frames: the economy's per-frame totals a price reads are taken once per slice and shared by
+// the spots priced in it (one spot a frame paid them for every spot, 0.3 ms each)
+const double PN_SLICE_US = 3000.0;
+const int PN_SLICE_EVERY = 10;
+int gPnRound = 0;
+int gPnRoundAt = -100000;
+int gPnPhase = 0;
+uint gPnCur = 0;
+array<int> gPnMexDefs;
+string PnSrcCount()
+{
+	int m = 0, u = 0, a = 0, r = 0;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		if (gPn[i].t !is null) ++r;
+		else if (gPn[i].src == PN_MEX) ++m;
+		else if (gPn[i].src == PN_UP) ++u;
+		else ++a;
+	}
+	return "mex" + m + "/up" + u + "/ask" + a + "/run" + r;
+}
+void PlannerWork()
+{
+	if ((gPnRound > 0) && ((ai.frame + ai.skirmishAIId) % PN_SLICE_EVERY != 0))
+		return;
+	const double end = ai.ClockUs() + PN_SLICE_US;
+	while (true) {
+		if ((gPnPhase != 0) && (gPnRound > 1) && (ai.ClockUs() > end))
+			return;
+		if (gPnPhase == 0) {
+			if (ai.frame - gPnRoundAt < PN_TICK)
+				return;
+			gPnRoundAt = ai.frame;
+			++gPnRound;
+			gPnAskSeen.deleteAll();
+			double _p = Perf::T0();
+			PnPrune();
+			PnBuilders();
+			PnExtractors(gPnMexDefs);
+			PnMexGuards();
+			SpotTableFill();
+			Perf::Add("pn.prune", _p);
+			gPnPhase = 1;
+			gPnCur = 0;
+			continue;
+		}
+		double _p = Perf::T0();
+		if (gPnPhase == 1) {
+			if (gPnCur < gAllSpots.length()) {
+				PnMex(gPnMexDefs, gPnCur, gPnCur + 1);
+				++gPnCur;
+			} else {
+				gPnPhase = 2;
+				gPnCur = 0;
+			}
+			Perf::Add("pn.mex", _p);
+		} else if (gPnPhase == 2) {
+			if (gPnCur < gLSpot.length()) {
+				PnUp(gPnMexDefs, gPnCur, gPnCur + 1);
+				++gPnCur;
+			} else {
+				gPnPhase = 3;
+				gPnCur = 0;
+			}
+			Perf::Add("pn.mex", _p);
+		} else if (gPnPhase == 3) {
+			const uint nItem = gPnUd.length() * PN_STEPS.length();
+			if (gPnCur < nItem) {
+				PnAskItem(gPnCur);
+				++gPnCur;
+				Perf::Add("pn.askitem", _p);
+			} else if (gPnCur < nItem + gWorkers.length() * PN_SITED.length()) {
+				PnAskHand(gPnCur - nItem);
+				++gPnCur;
+				Perf::Add("pn.askhand", _p);
+			} else {
+				gPnPhase = 4;
+				gPnCur = 0;
+				PnScaleBegin();
+			}
+			Perf::Add("pn.ask", _p);
+		} else if (gPnPhase == 4) {
+			if (gPnCur < gPn.length()) {
+				PnPriceOne(gPn[gPnCur]);
+				const double _ms = (Perf::T0() - _p) / 1000.0;
+				if (_ms > 100.0)
+					AiLog("apex: pn-slow price " + gPn[gPnCur].w.def.GetName() + " kind=" + gPn[gPnCur].w.kind
+						+ " ms=" + int(_ms) + " n=" + gPn.length());
+				++gPnCur;
+			} else {
+				PnScaleEnd();
+				gPnPhase = 5;
+				gPnCur = 0;
+				gMfStage = 0;
+			}
+			Perf::Add("pn.scale", _p);
+		} else if (gPnPhase == 5) {
+			if (gMfStage == 0) {
+				PnMatchBegin();
+			} else if (!PnMatchStep()) {
+				gPnPhase = 6;
+				gPnCur = 0;
+			}
+			const double _ms = (Perf::T0() - _p) / 1000.0;
+			if (_ms > 50.0)
+				AiLog("apex: pn-slow match stage=" + gMfStage + " ms=" + int(_ms) + " hands=" + gMfId.length() + " n=" + gPn.length());
+			Perf::Add("pn.match", _p);
+		} else {
+			if (gPnCur < gPn.length()) {
+				PnReleaseOne(gPnCur);
+				++gPnCur;
+			} else {
+				gPnPhase = 0;
+				gPnCur = 0;
+				if (gPnRound % 15 == 1)
+					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
+						+ " projects=" + gPn.length() + " src=" + PnSrcCount());
+				PnLog();
+			}
+			Perf::Add("pn.release", _p);
+		}
+	}
+}
+
+// The hands on a project: those the planner sent that still hold its task, walking or building, and any other the
+// task lists. The asking hand itself is left out, so its score is what joining adds.
+// here: only hands already in reach of the frame, the ones lathing it now
+float PnCrewBP(PnProj@ p, CCircuitUnit@ me, bool here = false)
+{
+	float bp = 0.f;
+	for (uint i = 0; i < p.hands.length(); ) {
+		CCircuitUnit@ u = ai.GetTeamUnit(Id(p.hands[i]));
+		if ((u is null) || !(u.task is p.t)) {
+			p.hands.removeAt(i);
+			continue;
+		}
+		if ((u !is me) && (!here || PnAtFrame(p, u)))
+			bp += Catalog::gBuildPower[int(u.circuitDef.id)];
+		++i;
+	}
+	array<CCircuitUnit@>@ us = p.t.GetUnits();
+	for (uint i = 0; (us !is null) && (i < us.length()); ++i) {
+		if ((us[i] !is null) && (us[i] !is me) && (p.hands.find(int(us[i].id)) < 0) && (!here || PnAtFrame(p, us[i])))
+			bp += Catalog::gBuildPower[int(us[i].circuitDef.id)];
+	}
+	return bp;
+}
+
+bool PnAtFrame(PnProj@ p, CCircuitUnit@ u)
+{
+	const int ud = int(u.circuitDef.id);
+	const int d = int(p.w.def.id);
+	const float half = 8.f * float((Catalog::gFootX[d] > Catalog::gFootZ[d]) ? Catalog::gFootX[d] : Catalog::gFootZ[d]);
+	return u.GetPos(ai.frame).distance2D(p.w.pos) <= Catalog::gBuildDist[ud] + half + 32.f;
+}
+
+// What a hand adds to a project after its walk, on the base's scale: a start is the project at this hand's road; a
+// help is the project's worth times the share of its remaining time this hand saves, none of it while the metal feed,
+// not the lathe, sets the pace.
+float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart = false)
+{
+	Want@ w = p.w;
+	const float walk = (speed > 1.f) ? (at.distance2D(w.pos) / speed) : 60.f;
+	const float before = w.mCost + w.tCost;
+	help = (p.t !is null) && !asStart;
+	// A NEW START WAITS BEHIND THE METAL THE RUNNING FRAMES STILL OWE: they share one income, so a start that finds it
+	// spoken for is no sooner for being started (47 frames stood on 6 hands at minute 11). That wait is walked too.
+	// (One common factor on the plan's horizon instead, 12-12: metal at 24 min 41.0k -> 32.3k, mohos 3.1 -> 0.9.)
+	const float wait = help ? walk : (walk + gPnQueueS);
+	// THE QUEUE DELAYS EVERY START BY THE SAME SECONDS, so it costs every row the same share of the time the plan
+	// measures against. Charged as metal at the walk rate on a turret's own small bill, a 100-second queue left a
+	// rocket tower at a fifth of its worth while an extractor on the ladder kept two thirds; no hand started anti-air
+	// in 14 minutes and bombers made ten passes before one stood (his 12-14 watch). The hand's own walk stays its cost.
+	float tc = w.tCost + walk * w.walkSlope;
+	const float baseS = (gPnEtaMin < ETA_BIG) ? gPnEtaMin : 600.f;
+	// an economy project's walk is seconds added to the ladder's time to target, as the election's ETA pick read it
+	const bool onLadder = (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f);
+	const float armyS = (PnGroup(w.kind) == int(Brain::ARMY)) ? 0.f
+			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
+	const float s0 = onLadder ? (p.rowM * gPnEtaMin / (p.eta + wait) + armyS)
+			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
+	if (!help) {
+		// A START SLOWS THE WORK ALREADY OPEN by the part of its bill the bank does not cover, over what the
+		// constructors' income brings in: a second moho while metal is short holds the first one back. That delay is
+		// on its time, and an economy start is worth taking only when the plan still arrives sooner than with no start.
+		// With metal to spare nothing is held back and the walk it saves is all gain.
+		const int sd = int(w.def.id);
+		float spareM = Eco::MCur() - gPnOwedM;
+		float spareE = Eco::ECur() - gPnOwedE;
+		float hM = Catalog::gCostM[sd] - ((spareM > 0.f) ? spareM : 0.f);
+		// the metal owed past the bank is already the queue's wait; energy has no such wait, so a build with an energy
+		// bill also waits behind the energy the open frames owe, and one with none does not (a solar finishes in a
+		// stall that holds an extractor's 500 E for a minute: his watch game, 12-13)
+		float hE = (Catalog::gCostE[sd] > 0.f) ? (Catalog::gCostE[sd] - spareE) : 0.f;
+		hM = (hM > 0.f) ? (hM / gPnBuildM) : 0.f;
+		hE = (hE > 0.f) ? (hE / gPnBuildE) : 0.f;
+		const float hold = (hM > hE) ? hM : hE;
+		// (Taken only when sooner than the plan with no start, 12-12: the plan's later rungs cost no walk and no wait,
+		// so real starts rarely beat it -- 1-6 frames open, metal at 24 min 39.3k -> 27.3k, mohos to none.)
+		if (onLadder)
+			return p.rowM * gPnEtaMin / (p.eta + wait + hold) + armyS;
+		const float late = baseS / (baseS + gPnQueueS + hold);
+		return ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv) * late;
+	}
+	if (p.t.IsDead() || (p.t.GetUnits() is null))
+		return 0.f;
+	const float left = 1.f - Requests::Progress(p.t);
+	if (left <= 0.f)
+		return 0.f;
+	const int d = int(w.def.id);
+	const float crew = PnCrewBP(p, unit);
+	const float work = Catalog::gBuildTime[d] * left;
+	const float lathe = crew + PnRingBP(p);   // the turrets in reach lathe it too
+	if (lathe <= 0.f) {
+		const float tWith = work / myBP;
+		return (tWith > 0.f) ? (p.sv * tWith / (tWith + walk)) : 0.f;
+	}
+	// A HELP IS A SHARE OF THE SAME BUILDING: while there it lathes the project at the project's worth, as a start of
+	// it would, and it walks the rest; the more hands already on it, the sooner it is done and the less of the trip is
+	// lathe (a 38 s upgrade does not draw hands across the map). Priced as the share of the job's time it saved, a
+	// help on a fusion read 0.3 against a basic solar's start at 0.6 when a hand's minute on the fusion is twice
+	// the energy (12-14 Carrot: T1 constructors raised solars beside a one-hand fusion).
+	const float tWithout = work / lathe;
+	if (walk >= tWithout)
+		return 0.f;
+	const float tThere = (work - lathe * walk) / (lathe + myBP);
+	const float there = tThere / (walk + tThere);
+	// PAST THE CREW THE INCOME IS SPOKEN FOR: the engine shares it among the frames by their lathe, so the hand moves
+	// its share from the work already running to this one, worth what this project is worth over theirs.
+	if (crew >= p.crew) {
+		const float gain = p.sv - gPnRunSv;
+		return (gain > 0.f) ? (gain * there) : 0.f;
+	}
+	return p.sv * there;
+}
+
+// A hand the planner may (re)assign: idle, waiting, patrolling, or guarding a factory. A hand on one of the planner's
+// projects, building, reclaiming, repairing, retreating or fighting is left alone, and so is one mid-election. The
+// commander keeps his own decisions.
+bool PnFree(CCircuitUnit@ u)
+{
+	if (u is null)
+		return false;
+	const int ud = int(u.circuitDef.id);
+	if (!Catalog::gMobile[ud] || !Catalog::gBuilder[ud] || ElecPending(u))
+		return false;
+	IUnitTask@ t = u.task;
+	if ((t is null) || (t.GetType() == Task::Type::IDLE) || (t.GetType() == Task::Type::NIL))
+		return true;
+	if (t.GetType() != Task::Type::BUILDER)
+		return false;
+	const int bt = int(t.GetBuildType());
+	if ((bt != int(Task::BuildType::PATROL)) && (bt != int(Task::BuildType::GUARD)) && (bt != int(Task::BuildType::WAIT)))
+		return false;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		if (gPn[i].t is t)
+			return false;
+	}
+	return true;
+}
+
+bool PnExcluded(PnProj@ p, int uid)
+{
+	return (p.exclAt == ai.frame) && (p.excl.find(uid) >= 0);
+}
+
+void PnExclude(PnProj@ p, int uid)
+{
+	if (p.exclAt != ai.frame) {
+		p.excl.resize(0);
+		p.exclAt = ai.frame;
+	}
+	p.excl.insertLast(uid);
+}
+
+// The road from this hand to the project, as every election prices it: closed (out of reach, or refused for heat a
+// moment ago) is 0; otherwise the share of the project's worth left after the trip's expected loss and the walk home.
+// A SITE THE SAFETY CODE WILL PULL THE HAND OFF IS WORTH NOTHING TO SEND IT TO: inside the enemy's reach the builder
+// manager drops the job and walks it out (UpdateRezGuard), and on a hot site the job maker lets it go (maketask.as),
+// unless an escort outguns what is there. Priced as a risk, a 1v1 at +50 started 1,044 extractors for 110 built:
+// 386 hands pulled out of reach, 595 let go at hot sites, and each re-sent to the same spot.
+bool PnSitePulled(CCircuitUnit@ unit, PnProj@ p)
+{
+	if (p.hotAt != ai.frame) {
+		p.hotAt = ai.frame;
+		const AIFloat3 at = p.framed ? p.framePos : p.w.pos;
+		p.hot = Builder::InEnemyReach(at) ? 2 : ((!(ExpandFarOn() && (p.w.kind == WK_MEX)) && Builder::SiteLiveHot(at)) ? 1 : 0);
+	}
+	return (p.hot > 0) && !Builder::EscortCovers(unit, p.framed ? p.framePos : p.w.pos);
+}
+
+float PnRoad(CCircuitUnit@ unit, PnProj@ p)
+{
+	if ((ai.GetTunable("apex_hot_road_memo", TUNE_HOT_ROAD_MEMO) > 0.f) && unit.HotRoadTo(p.w.pos))
+		return 0.f;
+	if (PnSitePulled(unit, p))
+		return 0.f;
+	if (p.w.kind == WK_MEX)
+		return PnMexRoad(unit, p);
+	Want@ c = WantCopy(p.w);
+	c.tripM = 0.f;
+	const float v0 = c.value;
+	if (v0 <= 0.f)
+		return 0.f;
+	ChargeTrip(c, unit);
+	if (c.value > 0.f) {
+		if (!(LearnedRiskOn() && ApplyLearnedRisk(c, unit))) {
+			const float charge = ExposeCharge(c, c.pos, unit.circuitDef.IsAbleToFly(), Catalog::gCostM[int(unit.circuitDef.id)],
+					ai.GetTunable("apex_exposed_loss_s", TUNE_EXPOSED_LOSS_S), ai.GetTunable("apex_frame_risk", TUNE_FRAME_RISK));
+			if (charge > 0.f) {
+				c.gain -= charge;
+				c.value = (c.gain > 0.f) ? (c.gain / (c.mCost + c.tCost)) : 0.f;
+			}
+		}
+	}
+	return c.value / v0;
+}
+
+// An extractor is priced from the base, at its spot's risk and as if no one walked. This hand's claim is priced as
+// ProposeMex prices it: the spot is still ours to take at P(open) for this walk (expandfar.as), the road is the worse
+// of the trip risk and the enemy's heat on it, the stream survives at the road's odds and the hand is staked on them.
+float PnMexRoad(CCircuitUnit@ unit, PnProj@ p)
+{
+	const int si = p.w.spotId;
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	const float sp = Catalog::gSpeed[int(unit.circuitDef.id)];
+	const float walk = (sp > 1.f) ? (at.distance2D(p.w.pos) / sp) : 60.f;
+	const float pOpen = (si >= 0) ? ExpandFarPOpen(si, walk) : 1.f;
+	const float rSpot = ((si >= 0) && (uint(si) < gPtRisk.length())) ? gPtRisk[si] : 0.f;
+	const float rRoad = ExpandFarOn() ? XfClaimRisk(at, p.w.pos) : TripRiskFrom(at, p.w.pos);
+	if (rRoad >= 1.f)
+		return 0.f;
+	// THE HAND STANDS WHERE THE EXTRACTOR STANDS: the spot's risk was priced on the stream and never on the builder,
+	// so a spot hot enough to outweigh the road staked the walker at nothing, and the planner sent the commander,
+	// staked at the whole game, to build beside their base at 41% health (Carrot 12-14: all 10 losses of the day
+	// were our commander's death)
+	// THE HAND'S EXPECTED LOSS IS SUBTRACTED FROM WHAT THE TRIP EARNS, never divided into its cost: as a divisor it only
+	// shrank the score, a trip worth 0.002 of a safe one still beat standing still, and the commander walked onto
+	// their side under two towers and died (Red Comet 12-14, five extractor trips at s=0.002-0.05 before the death)
+	const float rHand = (rRoad > rSpot) ? rRoad : rSpot;
+	const float extraM = rHand * PnHandStake(unit);
+	const float road = (rRoad > rSpot) ? ((1.f - rRoad) / (1.f - rSpot)) : 1.f;
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float worthM = p.w.gain * ((hRaw > 1.f) ? hRaw : 900.f);
+	const float net = (worthM > 0.f) ? (1.f - extraM / worthM) : 0.f;
+	return pOpen * road * ((net > 0.f) ? net : 0.f);
+}
+
+// A commander lost is the game: he is staked at everything we hold.
+float PnHandStake(CCircuitUnit@ unit)
+{
+	return unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) ? (gAssetsM + ArmyValue())
+			: Catalog::gCostM[int(unit.circuitDef.id)];
+}
+
+// The project this hand adds most to, before its road is priced. null: none.
+int gPnTopSkipAt = 0;
+int gPnSenseLogAt = 0;
+PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool startsOnly = false)
+{
+	const int ud = int(unit.circuitDef.id);
+	const int uid = int(unit.id);
+	const float speed = Catalog::gSpeed[ud];
+	const float myBP = Catalog::gBuildPower[ud];
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	PnProj@ best = null;
+	bestS = 0.f;
+	bestHelp = false;
+	for (uint i = 0; i < gPnOrd.length(); ++i) {
+		PnProj@ p = gPnOrd[i];
+		if (p.sv <= bestS)
+			break;
+		if (p.gone || PnExcluded(p, uid))
+			continue;
+		const bool can = unit.circuitDef.CanBuild(p.w.def);
+		if (p.t !is null) {
+			if (startsOnly)
+				continue;
+			// a help on a task with no frame yet makes the hand start it, which only a hand that can build it can do
+			if (p.t.IsDead() || (!can && (p.t.target is null)))
+				continue;
+		} else if (!can || RecentlyRefused(unit, p.w) || PlFailed(p.w)) {
+			if ((i == 0) && (ai.frame >= gPnTopSkipAt)) {
+				gPnTopSkipAt = ai.frame + 30 * SECOND;
+				AiLog("apex: pn-topskip t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + unit.circuitDef.GetName()
+					+ " can=" + (can ? 1 : 0) + " refused=" + (RecentlyRefused(unit, p.w) ? 1 : 0) + " failed=" + (PlFailed(p.w) ? 1 : 0)
+					+ " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z));
+			}
+			continue;
+		}
+		bool help = false;
+		const float s = PnScore(p, unit, at, speed, myBP, help);
+		if ((p.w.kind == WK_SENSE) && (ai.frame >= gPnSenseLogAt)) {
+			gPnSenseLogAt = ai.frame + 20 * SECOND;
+			AiLog(Factory::T() + "apex: pn-sense t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + unit.circuitDef.GetName()
+				+ " i=" + i + " s=" + formatFloat(s, "", 0, 3) + " bestS=" + formatFloat(bestS, "", 0, 3)
+				+ " best=" + ((best is null) ? "-" : best.w.def.GetName()) + " sv=" + formatFloat(p.sv, "", 0, 2)
+				+ " m=" + int(p.w.mCost) + " t=" + int(p.w.tCost) + " started=" + ((p.t is null) ? 0 : 1)
+				+ " hands=" + p.hands.length() + " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z));
+		}
+		if ((i == 0) && (s <= 0.f) && (ai.frame >= gPnTopSkipAt)) {
+			gPnTopSkipAt = ai.frame + 30 * SECOND;
+			AiLog("apex: pn-topskip t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + unit.circuitDef.GetName()
+				+ " score=0 sv=" + formatFloat(p.sv, "", 0, 2) + " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z));
+		}
+		if (s > bestS) {
+			bestS = s;
+			@best = p;
+			bestHelp = help;
+		}
+	}
+	return best;
+}
+
+// The best project after the road: a closed road drops that pair for this frame and the next best is taken.
+PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly = false)
+{
+	for (int tries = 0; tries < 4; ++tries) {
+		PnProj@ p = PnBest(unit, s, help, startsOnly);
+		if (p is null)
+			return null;
+		const float r = PnRoad(unit, p);
+		if (r > 0.f) {
+			s *= r;
+			return p;
+		}
+		PnExclude(p, int(unit.id));
+		++gPnRoad;
+	}
+	s = 0.f;
+	return null;
+}
+
+// The order for this hand on project p: the started task to help, or a new start. null when the start was refused
+// (the project leaves the list and the ground is remembered for this hand).
+// The next site of a def just started: the same def reads the same plan, so it takes the started one's price, joins
+// the order, and the hands still choosing this round read it.
+int gPnNextLogN = 0;
+void PnPriceNext(PnProj@ q, PnProj@ from)
+{
+	if ((from.w.kind == WK_ENERGY) || (from.w.kind == WK_NANO)) {
+		if ((gPnNextLogN++ % 4) == 0)
+			AiLog(Factory::T() + "apex: pn-next t=" + ai.teamId + " from=" + from.w.def.GetName()
+				+ " next=" + ((q is null) ? "none" : q.w.def.GetName()) + " same=" + (((q !is null) && (q.w.def is from.w.def)) ? 1 : 0)
+				+ " fromSv=" + formatFloat(from.sv, "", 0, 2) + " live=" + gMfLive.length());
+	}
+	if ((q is null) || (q.t !is null) || !(q.w.def is from.w.def))
+		return;
+	q.eta = from.eta;
+	q.etaN = from.etaN;
+	q.etaAt = from.etaAt;
+	q.rowM = from.rowM;
+	q.svA = from.svA;
+	q.svAN = from.svAN;
+	q.crew = from.crew;
+	q.crewP = from.crewP;
+	PnScaleOne(q);
+	uint at = 0;
+	while ((at < gPnOrd.length()) && (gPnOrd[at].sv >= q.sv))
+		++at;
+	gPnOrd.insertAt(at, q);
+	for (uint k = 0; k < gMfLive.length(); ++k) {
+		if (gMfLive[k])
+			gMfStale[k] = true;
+	}
+}
+
+// The planner priced helping every rising frame against this start before it chose the start; the executor's own
+// fold onto a smaller rising generator re-decided it on another measure (12-14 Carrot: a T2 constructor's fusion turned
+// into help on a basic solar four times in a row, each fusion project then read failed: 19 in 8 games).
+bool gPnExecuting = false;
+
+IUnitTask@ PnGive(CCircuitUnit@ unit, PnProj@ p, bool help, float s)
+{
+	if (help) {
+		++gPnHelp;
+		if (p.hands.find(int(unit.id)) < 0)
+			p.hands.insertLast(int(unit.id));
+		PnNote(unit, p, s, true);
+		PnExpect(unit, p, true);
+		return p.t;
+	}
+	Want@ w = WantCopy(p.w);
+	gPnExecuting = true;
+	IUnitTask@ t = ExecuteWant(unit, w);
+	gPnExecuting = false;
+	if (t is null) {
+		NoteRefused(unit, w);
+		++gPnRefused;
+		const int i = gPn.findByRef(p);
+		if (i >= 0)
+			PnDrop(i);
+		return null;
+	}
+	@p.t = t;
+	p.started = ai.frame;
+	p.hands.resize(0);
+	p.hands.insertLast(int(unit.id));
+	if (OnMap(t.GetBuildPos()))
+		p.w.pos = t.GetBuildPos();
+	++gPnStart;
+	gPnOwedM += Catalog::gCostM[int(p.w.def.id)];
+	gPnOwedE += Catalog::gCostE[int(p.w.def.id)];
+	gPnQueueS = PnQueueSec();
+	BoardStarted(w, t);
+	MemoEvictKind(w.kind, (w.kind == WK_MEX) ? w.spotId : -1);
+	if (p.src == PN_ASK) {
+		// the other open offers of this kind and def were priced before this one started
+		for (uint i = 0; i < gPn.length(); ) {
+			PnProj@ q = gPn[i];
+			if ((q !is p) && (q.t is null) && (q.src == PN_ASK) && (q.w.kind == p.w.kind) && (q.w.def is p.w.def)) {
+				PnDrop(i);
+				continue;
+			}
+			++i;
+		}
+		// the start took that kind's site: its next site is asked now, the one question the start changed
+		const int ui = gPnUd.find(p.askUd);
+		const int si = PN_STEPS.find(p.askStep);
+		const uint nBefore = gPn.length();
+		if ((ui >= 0) && (si >= 0))
+			PnAskItem(uint(ui) * PN_STEPS.length() + uint(si));
+		// ...and priced now, not a round later: unpriced, it waited 8-22 s while the round's other hands took far
+		// extractors, one generator start per round (12-14 Carrot: advanced solar starts a round apart in 8 of 8 games)
+		PnProj@ nextP = null;
+		if (gPn.length() > nBefore)
+			@nextP = gPn[gPn.length() - 1];
+		PnPriceNext(nextP, p);
+	}
+	PnExpect(unit, p, false);
+	PnNote(unit, p, s, false);
+	return t;
+}
+
+// What a hand's own hand work is worth on the same scale: guarding a factory, weighted by the build-power row.
+float PnHandV(CCircuitUnit@ unit)
+{
+	Want@ aw = ProposeStep(13, unit);
+	if ((aw is null) || IsAssistEco(aw) || (aw.value <= 0.f))
+		return 0.f;
+	const int g = int(Brain::BUILDPOWER);
+	float ref = gPnBest[g];
+	for (int k = 0; (ref <= 0.f) && (k < PN_GROUPS); ++k)
+		ref = (gPnBest[k] > ref) ? gPnBest[k] : ref;
+	return (ref > 0.f) ? (gPnMult[g] * aw.value / ref) : 0.f;
+}
+
+// Anti-air while air is over us goes to the hand the election's own emergency claims.
+bool PnAaEmerg()
+{
+	return AatOn() ? AatPanic() : (!ProtAnyComing(PROT_AA) && (Military::AirSeenEver() > 0.f));
+}
+
+// THE PLANNER CHOOSES THE HANDS. Each tick: every free hand's best project; the best pair anywhere is matched first
+// (the T2 hand nearest the best upgrade starts it), then only the hands whose pick that changed are scored again, until
+// no free hand adds more to a project than its own hand work is worth. Orders go out at once.
+int gPnPushN = 0;
+void PlannerPush()
+{
+	if (!PlannerOn())
+		return;
+	PlannerWork();
+}
+
+// Free hands matched to projects best score first, a step per call so a big base never stalls one frame: the picks
+// are taken one hand per step, then one assignment per step. A hand whose pick another took is picked again only
+// when it reaches the top, since a pick only loses score when its project is taken.
+array<int> gMfId;
+array<PnProj@> gMfPick;
+array<float> gMfS;
+array<bool> gMfH;
+array<bool> gMfLive;
+array<bool> gMfStale;
+array<float> gMfHandV;
+int gMfStage = 0;
+
+void PnMatchBegin()
+{
+	PnTrips();
+	gMfId.resize(0);
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		if (PnFree(gWorkers[i]))
+			gMfId.insertLast(int(gWorkers[i].id));
+	}
+	if (PnAaEmerg() && (gMfId.length() > 0))
+		gMfId.removeAt(0);
+	const uint n = gMfId.length();
+	gMfPick.resize(0);
+	gMfPick.resize(n);
+	gMfS.resize(0);
+	gMfS.resize(n);
+	gMfH.resize(0);
+	gMfH.resize(n);
+	gMfLive.resize(0);
+	gMfLive.resize(n);
+	gMfStale.resize(0);
+	gMfStale.resize(n);
+	gMfHandV.resize(0);
+	gMfHandV.resize(n);
+	for (uint k = 0; k < n; ++k) {
+		gMfS[k] = 0.f;
+		gMfH[k] = false;
+		gMfLive[k] = true;
+		gMfStale[k] = false;
+		gMfHandV[k] = -1.f;
+	}
+	gMfStage = 1;
+}
+
+CCircuitUnit@ PnMatchUnit(uint k)
+{
+	CCircuitUnit@ u = ai.GetTeamUnit(Id(gMfId[k]));
+	if ((u is null) || !PnFree(u)) {
+		gMfLive[k] = false;
+		return null;
+	}
+	return u;
+}
+
+// false once every hand is placed or out of projects
+bool PnMatchStep()
+{
+	const uint n = gMfId.length();
+	if (gMfStage == 1) {
+		if (gPnCur < n) {
+			CCircuitUnit@ u = PnMatchUnit(gPnCur);
+			if (u !is null)
+				@gMfPick[gPnCur] = PnPick(u, gMfS[gPnCur], gMfH[gPnCur]);
+			++gPnCur;
+			return true;
+		}
+		gMfStage = 2;
+	}
+	int bu = -1;
+	float bs = 0.f;
+	for (uint k = 0; k < n; ++k) {
+		if (gMfLive[k] && (gMfPick[k] !is null) && (gMfS[k] > bs)) {
+			bs = gMfS[k];
+			bu = int(k);
+		}
+	}
+	if (bu < 0)
+		return false;
+	CCircuitUnit@ u = PnMatchUnit(uint(bu));
+	if (u is null)
+		return true;
+	if (gMfStale[bu] || (gPn.findByRef(gMfPick[bu]) < 0)) {
+		gMfStale[bu] = false;
+		@gMfPick[bu] = PnPick(u, gMfS[bu], gMfH[bu]);
+		return true;
+	}
+	if (gMfHandV[bu] < 0.f)
+		gMfHandV[bu] = PnHandV(u);
+	if (bs <= gMfHandV[bu]) {
+		gMfLive[bu] = false;
+		return true;
+	}
+	PnProj@ taken = gMfPick[bu];
+	// a price from before another unlock was framed is read again: the round's prices are a round old
+	if (!gMfH[bu] && (taken.w.kind == WK_TECH) && PnTechRunning(taken)) {
+		const float bought = PnEtaUnlockBought(taken);
+		if ((bought > taken.eta) && (bought < ETA_BIG) && (gPnEtaMin < ETA_BIG)) {
+			taken.eta = bought;
+			taken.sv = PnUnlockSv(taken, bought);
+			for (uint k = 0; k < n; ++k) {
+				if (gMfLive[k] && (gMfPick[k] is taken))
+					gMfStale[k] = true;
+			}
+			return true;
+		}
+	}
+	IUnitTask@ t = PnGive(u, taken, gMfH[bu], bs);
+	if (t !is null) {
+		gMfLive[bu] = false;
+		if (!(u.task is t)) {
+			aiBuilderMgr.AssignTask(u, t);
+			++gPnPushN;
+		}
+	}
+	for (uint k = 0; k < n; ++k) {
+		if (gMfLive[k] && (gMfPick[k] is taken))
+			gMfStale[k] = true;
+	}
+	return true;
+}
+
+// A HAND ON A STANDING FRAME MAY LEAVE IT FOR A START (his: a few T2 constructors start the T2 buildings, T1 hands
+// finish them). Once the frame stands any hand can lathe it, so what keeps a hand there is only what it adds: its share
+// of the frame's remaining time. When the best open start it could make is worth more, it goes; the frame it leaves is
+// a help every free hand can take. Free hands were matched first, so an open project still open is one none of them
+// took.
+int gPnLeft = 0;
+int gPnBare = 0;
+
+// What this hand adds to its own frame over the crew that stays on it: the frame's worth times the share of its time
+// to done that leaving adds (the release that assumed a replacement was free left 11 T2 lab frames and 55 extractor
+// frames to decay in 8 games).
+float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
+{
+	gStayRelief = 0.f;
+	const float left = 1.f - Requests::Progress(p.t);
+	if (left <= 0.f)
+		return 0.f;
+	const int d = int(p.w.def.id);
+	const float myBP = Catalog::gBuildPower[int(u.circuitDef.id)];
+	const float work = Catalog::gBuildTime[d] * left;
+	const float mInc = Eco::MInc();
+	const float feedS = (mInc > 0.1f) ? (Catalog::gCostM[d] * left / mInc) : 0.f;
+	// WHAT LEAVING COSTS IS HOW MUCH LATER THE FRAME IS DONE. Only the hands at it are lathing; a hand still walking
+	// starts when it arrives, and a frame with nobody at it waits for the next hand (counted as lathing, the walkers let
+	// the one building leave: 137 leaves a game against 71 finished, 15.8 frames decayed against the release's 8.5).
+	// With nobody else coming, no hand is free to send (this one is being offered other work because none is): the
+	// next hand at it is this one, back from the job it leaves for (priced as a few seconds of order latency, lone
+	// hands left 289 times a game and 106 frames decayed).
+	const float ring = PnRingBP(p);   // turrets in reach lathe it whether this hand stays or not
+	const float here = PnCrewBP(p, u, true) + ring;
+	const float all = PnCrewBP(p, u) + ring;
+	const float mySp = Catalog::gSpeed[int(u.circuitDef.id)];
+	const AIFloat3 me = u.GetPos(ai.frame);
+	// arrive: the first walker; cap: the first walker able to raise the frame again should it decay away
+	float arrive = -1.f, cap = -1.f;
+	for (uint h = 0; h < p.hands.length(); ++h) {
+		CCircuitUnit@ w = ai.GetTeamUnit(Id(p.hands[h]));
+		if ((w is null) || (w is u) || PnAtFrame(p, w))
+			continue;
+		const float sp = Catalog::gSpeed[int(w.circuitDef.id)];
+		if (sp <= 1.f)
+			continue;
+		const float s = w.GetPos(ai.frame).distance2D(p.w.pos) / sp;
+		if ((arrive < 0.f) || (s < arrive))
+			arrive = s;
+		if (w.circuitDef.CanBuild(p.w.def) && ((cap < 0.f) || (s < cap)))
+			cap = s;
+	}
+	const float arriveSent = arrive;   // the first hand already sent, before this one's own return stands in
+	float back = -1.f;
+	if ((q !is null) && (mySp > 1.f)) {
+		const int qd = int(q.w.def.id);
+		float qLeft = 1.f;
+		if ((q.t !is null) && !q.t.IsDead())
+			qLeft = 1.f - Requests::Progress(q.t);
+		const float qBP = (q.crew > myBP) ? q.crew : myBP;
+		back = me.distance2D(q.w.pos) / mySp + Catalog::gBuildTime[qd] * qLeft / qBP + q.w.pos.distance2D(p.w.pos) / mySp;
+	}
+	if (arrive < 0.f)
+		arrive = back;
+	const float capSent = cap;   // a hand already sent that can raise it again
+	if ((cap < 0.f) || ((back >= 0.f) && (back < cap)))
+		cap = back;
+	if (arrive < 0.f)
+		arrive = Requests::StartLatencyS();
+	if (cap < 0.f)
+		cap = arrive;
+	float tOff;
+	float offWait = 0.f;
+	float offFeed = feedS;
+	bool lostWhole = false;
+	if (here > 0.f)
+		tOff = work / here;
+	else {
+		// A FRAME NOBODY LATHES DOES NOT WAIT: past the game's decay delay it loses progress at a rate inverse to its
+		// build time (the metal comes back), so what the next hand finds is that much less built. Priced as waiting,
+		// abandoned extractor frames were gone in a median 12-16 s while the planner expected them finished later.
+		const float bpNext = (all > 0.f) ? all : myBP;
+		float lost = 0.f;
+		if (gPnDecayD < -1.5f) {
+			gPnDecayD = ai.GetDecayDelayS();
+			gPnDecayK = ai.GetDecaySpeed();
+		}
+		const float bt = Catalog::gBuildTime[d];
+		if ((gPnDecayD >= 0.f) && (arrive > gPnDecayD) && (bt * gPnDecayK > 0.f))
+			lost = (arrive - gPnDecayD) / (bt * gPnDecayK);
+		if (lost < 1.f - left) {
+			tOff = arrive + (work + lost * bt) / bpNext;
+			offWait = arrive;
+			offFeed = (mInc > 0.1f) ? (Catalog::gCostM[d] * (left + lost) / mInc) : 0.f;
+		} else {
+			// gone before anyone comes: the walkers find nothing to help, and it starts over when a hand that can raise
+			// it arrives (failed extractor upgrades: the one T2 hand left a 1-2% frame, T1 helpers still on the road)
+			tOff = cap + Requests::StartLatencyS() + bt / bpNext;
+			offWait = cap + Requests::StartLatencyS();
+			offFeed = (mInc > 0.1f) ? (Catalog::gCostM[d] / mInc) : 0.f;
+			// ...BUT ONLY A HAND ALREADY SENT IS COMING. This one's return after the other job is a choice the planner
+			// makes again then, with the frame gone and the start to pay again: priced as its return, a lone hand left
+			// the advanced lab it had just walked to for an advanced solar, and 80 of 101 failed advanced labs on
+			// Carrot Mountains followed such a leave, none of them resumed (frames dropped: a third of the metal we
+			// started, the releases 6-7%). With nobody sent, leaving gives up the project.
+			lostWhole = capSent < 0.f;
+		}
+		// The same holds before it is gone: its own return is not a promise either. A lone hand left an advanced lab at
+		// 4% for a wind turbine, priced as back in 17 s, and nobody came (Carrot 12-13: no advanced lab in 16 min).
+		if (capSent < 0.f)
+			lostWhole = true;
+	}
+	float myWalk = 0.f;
+	if (!PnAtFrame(p, u))
+		myWalk = (mySp > 1.f) ? (me.distance2D(p.w.pos) / mySp) : 0.f;
+	float rest = work - here * myWalk;
+	if (rest < 0.f)
+		rest = 0.f;
+	float tOn = myWalk + rest / (here + myBP);
+	// staying does not turn the walkers back: they join when they arrive
+	if ((here <= 0.f) && (all > 0.f) && (arrive > myWalk) && (rest > myBP * (arrive - myWalk)))
+		tOn = arrive + (rest - myBP * (arrive - myWalk)) / (myBP + all);
+	if (tOn > tOff)
+		tOn = tOff;
+	// metal-bound, a frame left alone still waits: it draws nothing until a hand is back (the commander left a lone
+	// first lab three times priced as no later, Carrot 12-13: the lab stood at 4.7 min against the release's 0.8)
+	if (tOff < offWait + offFeed)
+		tOff = offWait + offFeed;
+	if (tOn < feedS)
+		tOn = feedS;
+	gStayOffS = tOff;
+	gStayOnS = tOn;
+	// THE HANDOFF: alone at the frame with a hand on its way, this one can lathe until that hand arrives and then go
+	if ((here <= 0.f) && (arriveSent > 0.f) && (all > 0.f) && PnAtFrame(p, u)) {
+		gStayRelief = arriveSent;
+		float restH = work - myBP * arriveSent;
+		if (restH < 0.f)
+			restH = 0.f;
+		gStayHandS = arriveSent + restH / all;
+		if (gStayHandS < feedS)
+			gStayHandS = feedS;
+	}
+	// a start is priced at its whole bill (PnScore), and staying pays only what is left of it: priced at its bare worth
+	// the commander left an extractor 16% built for a like one 3 s off, 0.118 against 0.126 (his watch game, 12-13)
+	// ...and on the same scale as the start it is weighed against: a running extractor's worth read 0.05 against 0.245
+	// for a like one beside it, so staying is this hand's start of this same project, paid only for what is left
+	if (lostWhole) {
+		bool asHelp = false;
+		float s = PnScore(p, u, me, mySp, myBP, asHelp, true);
+		if (s < p.sv)
+			s = p.sv;
+		return (left > 0.05f) ? (s / left) : (s / 0.05f);
+	}
+	if (tOn >= tOff)
+		return 0.f;
+	return p.sv * (tOff - tOn) / tOff;
+}
+
+// EXPECTED AGAINST REAL: every order logs the walk, the metal wait and the lathe the planner priced; the hand's
+// arrival, the project's end and a left frame's end log what came of it (matches/pn_expect.py compares them).
+float gStayOffS = 0.f, gStayOnS = 0.f;
+float gStayRelief = 0.f, gStayHandS = 0.f;   // PnStay: the sent hand's arrival, the frame's time with a handoff then
+float gLvTStay = 0.f, gLvTLeave = 0.f;   // PnLeaveGain: the other job's done time staying / leaving now
+int gPnHandoff = 0;
+// The game's frame decay (CircuitAI binding, read once): delay seconds (< 0 never), seconds per progress per build time.
+float gPnDecayD = -2.f, gPnDecayK = 0.f;
+int gPnSerial = 0;
+array<int> gTrUid;
+array<int> gTrAt;
+array<float> gTrWalk;
+array<PnProj@> gTrProj;
+
+void PnExpect(CCircuitUnit@ unit, PnProj@ p, bool help)
+{
+	const int ud = int(unit.circuitDef.id);
+	const float sp = Catalog::gSpeed[ud];
+	const float dist = unit.GetPos(ai.frame).distance2D(p.w.pos);
+	const float walk = (sp > 1.f) ? (dist / sp) : -1.f;
+	const int d = int(p.w.def.id);
+	float left = 1.f;
+	if (help && (p.t !is null) && !p.t.IsDead())
+		left = 1.f - Requests::Progress(p.t);
+	const float crew = (p.crew > 1.f) ? p.crew : Catalog::gBuildPower[ud];
+	const float ring = PnRingBP(p);
+	const float build = Catalog::gBuildTime[d] * left / (((crew > 1.f) ? crew : 1.f) + ring);
+	const float queue = help ? 0.f : gPnQueueS;
+	if (!help) {
+		p.expAt = ai.frame;
+		p.expDoneS = ((walk > 0.f) ? walk : 0.f) + queue + build;
+	}
+	AiLog(Factory::T() + "apex: pn-expect t=" + ai.teamId + " p=" + p.id + " u=" + unit.id + (help ? " help " : " start ")
+		+ KindName(p.w.kind) + ":" + p.w.def.GetName() + " dist=" + int(dist) + " walk=" + int(walk)
+		+ " queue=" + int(queue) + " build=" + int(build) + " crew=" + int(crew) + " ring=" + int(ring) + " left=" + formatFloat(left, "", 0, 2));
+	for (uint i = 0; i < gTrUid.length(); ++i) {
+		if (gTrUid[i] == int(unit.id)) {
+			gTrUid.removeAt(i);
+			gTrAt.removeAt(i);
+			gTrWalk.removeAt(i);
+			gTrProj.removeAt(i);
+			break;
+		}
+	}
+	gTrUid.insertLast(int(unit.id));
+	gTrAt.insertLast(ai.frame);
+	gTrWalk.insertLast(walk);
+	gTrProj.insertLast(p);
+}
+
+void PnTrips()
+{
+	for (uint i = 0; i < gTrUid.length(); ) {
+		PnProj@ p = gTrProj[i];
+		CCircuitUnit@ u = ai.GetTeamUnit(Id(gTrUid[i]));
+		const float s = float(ai.frame - gTrAt[i]) / float(SECOND);
+		string how = "";
+		if (u is null)
+			how = "dead";
+		else if ((p.t is null) || p.t.IsDead())
+			how = "ended";
+		else if (!(u.task is p.t)) {
+			how = "diverted";
+			IUnitTask@ nt = u.task;
+			if (nt is null)
+				how += " to=none";
+			else {
+				how += " to=" + int(nt.GetType()) + "/" + ((nt.GetType() == Task::Type::BUILDER) ? int(nt.GetBuildType()) : -1);
+				for (uint k = 0; k < gPn.length(); ++k) {
+					if (gPn[k].t is nt) {
+						how += ":pn" + gPn[k].id;
+						break;
+					}
+				}
+			}
+		} else if (PnAtFrame(p, u))
+			how = "arrived";
+		if (how.isEmpty()) {
+			++i;
+			continue;
+		}
+		AiLog(Factory::T() + "apex: pn-real t=" + ai.teamId + " p=" + p.id + " u=" + gTrUid[i] + " " + how
+			+ " after=" + int(s) + " expWalk=" + int(gTrWalk[i]));
+		gTrUid.removeAt(i);
+		gTrAt.removeAt(i);
+		gTrWalk.removeAt(i);
+		gTrProj.removeAt(i);
+	}
+}
+
+void PnRealEnd(PnProj@ p, const string &in how)
+{
+	if (p.expAt < 0)
+		return;
+	AiLog(Factory::T() + "apex: pn-end t=" + ai.teamId + " p=" + p.id + " " + p.w.def.GetName() + " " + how
+		+ " took=" + int(float(ai.frame - p.expAt) / float(SECOND)) + " exp=" + int(p.expDoneS)
+		+ ((p.leaveAt >= 0) ? (" sinceLeave=" + int(float(ai.frame - p.leaveAt) / float(SECOND))
+			+ " expOff=" + int(p.leaveOffS)) : ""));
+}
+
+// STAYING DELAYS THE OTHER JOB, IT DOES NOT FORFEIT IT: what leaving buys is q done that much sooner than if this hand
+// finishes p first and then goes, the same currency as PnStay's delay to p. Priced at q's whole worth, a lone hand left
+// a 53% extractor for another (Mithril eco game: 142 of 161 failed extractors followed a leave).
+float PnLeaveGain(CCircuitUnit@ u, PnProj@ p, PnProj@ q, float alt)
+{
+	const int ud = int(u.circuitDef.id);
+	const float sp = Catalog::gSpeed[ud];
+	const float myBP = Catalog::gBuildPower[ud];
+	if ((sp <= 1.f) || (myBP <= 0.f))
+		return alt;
+	const int qd = int(q.w.def.id);
+	float qLeft = 1.f;
+	if ((q.t !is null) && !q.t.IsDead())
+		qLeft = 1.f - Requests::Progress(q.t);
+	const float qBuild = Catalog::gBuildTime[qd] * qLeft / myBP;
+	const float tLeave = u.GetPos(ai.frame).distance2D(q.w.pos) / sp + qBuild;
+	const float tStay = gStayOnS + p.w.pos.distance2D(q.w.pos) / sp + qBuild;
+	gLvTStay = tStay;
+	gLvTLeave = tLeave;
+	if (tStay <= tLeave)
+		return 0.f;
+	return alt * (tStay - tLeave) / tStay;
+}
+
+void PnReleaseOne(uint i)
+{
+	{
+		if (i >= gPn.length())
+			return;
+		PnProj@ p = gPn[i];
+		if ((p.t is null) || p.t.IsDead() || (p.t.target is null))
+			return;
+		for (uint h = 0; h < p.hands.length(); ++h) {
+			CCircuitUnit@ u = ai.GetTeamUnit(Id(p.hands[h]));
+			if ((u is null) || !(u.task is p.t))
+				continue;
+			float alt = 0.f;
+			bool ah = false;
+			PnProj@ q = PnPick(u, alt, ah, true);
+			if (q is null)
+				continue;
+			const float stay = PnStay(p, u, q);
+			const float altFull = alt;
+			gLvTStay = 0.f;
+			alt = PnLeaveGain(u, p, q, alt);
+			if (alt <= stay)
+				continue;
+			if ((gStayRelief > 0.f) && (gLvTStay > 0.f) && (gStayOffS > gStayHandS)) {
+				const float tLate = gLvTLeave + gStayRelief;
+				const float altLater = (gLvTStay > tLate) ? (altFull * (gLvTStay - tLate) / gLvTStay) : 0.f;
+				const float frameLoss = p.sv * (gStayOffS - gStayHandS) / gStayOffS;
+				if (alt - altLater <= frameLoss) {
+					++gPnHandoff;
+					continue;
+				}
+			}
+			const float off = gStayOffS, on = gStayOnS, prog = Requests::Progress(p.t);
+			IUnitTask@ t = PnGive(u, q, false, alt);
+			if (t is null)
+				continue;
+			p.leaveAt = ai.frame;
+			p.leaveOffS = off;
+			AiLog(Factory::T() + "apex: pn-leave t=" + ai.teamId + " p=" + p.id + " u=" + u.id + " " + p.w.def.GetName()
+				+ " done=" + formatFloat(prog, "", 0, 2) + " expOff=" + int(off) + " expOn=" + int(on)
+				+ " here=" + int(PnCrewBP(p, u, true)) + " all=" + int(PnCrewBP(p, u)) + " ring=" + int(PnRingBP(p))
+				+ " stay=" + formatFloat(stay, "", 0, 3) + " svP=" + formatFloat(p.sv, "", 0, 3) + " etaP=" + int(p.eta) + " etaQ=" + int(q.eta) + " alt=" + formatFloat(alt, "", 0, 3)
+				+ " altFull=" + formatFloat(altFull, "", 0, 3)
+				+ " to=" + q.id + ":" + q.w.def.GetName());
+			if (ai.frame < 6 * 60 * SECOND) {
+				AiLog("apex: pn-leave-e t=" + ai.teamId + " eInc=" + formatFloat(Eco::EInc(), "", 0, 1)
+					+ " ePull=" + formatFloat(Eco::EPull(), "", 0, 1) + " eCur=" + int(Eco::ECur())
+					+ " owedE=" + int(gPnOwedE) + " owedM=" + int(gPnOwedM) + " idleLineE=" + formatFloat(LineDrainE(), "", 0, 1)
+					+ " conv=" + formatFloat(ConvUseE(), "", 0, 1) + " inflight=" + formatFloat(EMakeInFlight(), "", 0, 1)
+					+ " eAvail=" + formatFloat(EtaEnergyAvail(), "", 0, 1) + " rS=" + formatFloat(SpendRatioE(), "", 0, 2)
+					+ " mInc=" + formatFloat(Eco::MInc(), "", 0, 1) + " mPull=" + formatFloat(Eco::MPull(), "", 0, 1)
+					+ " mCur=" + int(Eco::MCur()) + " P=" + formatFloat(EcoPowerM(), "", 0, 1)
+					+ " etaAt=" + p.etaAt + "/" + q.etaAt);
+				array<PnProj@> tr = {p, q};
+				for (uint ti = 0; ti < tr.length(); ++ti) {
+					gLadderTrace = true;
+					gLadderTraceS = "";
+					if ((tr[ti].t !is null) && !tr[ti].t.IsDead())
+						gEtaHeadLeft = 1.f - Requests::Progress(tr[ti].t);
+					const float et = EtaOfWant(tr[ti].w, tr[ti].crewP);
+					gEtaHeadLeft = 1.f;
+					AiLog("apex: pn-leave-path t=" + ai.teamId + " " + tr[ti].w.def.GetName() + " etaNow=" + int(et)
+						+ " |" + gLadderTraceS);
+					gLadderTrace = false;
+					gLadderTraceS = "";
+				}
+			}
+			p.hands.removeAt(h);
+			if (!(u.task is t))
+				aiBuilderMgr.AssignTask(u, t);
+			++gPnLeft;
+			break;   // the list changed under us: one hand per project per tick
+		}
+	}
+}
+
+// A hand asking for work: the order the planner gave it if it still holds it, else the planner matches it now. null:
+// the planner has nothing it adds more to than its hand work, and its own hand-work election follows.
+// Build power of our nano turrets in reach of the project: they lathe what rises there with or without a hand sent
+// (energy and nano jobs at base finished in 0.2-0.3 of the time priced on mobile hands alone; extractors in the field
+// came in at 1.0).
+float PnRingBP(PnProj@ p)
+{
+	if (p.ringAt != ai.frame) {
+		p.ringAt = ai.frame;
+		p.ring = RingFrameBPAt(p.framed ? p.framePos : p.w.pos);
+	}
+	return p.ring;
+}
+
+// A build the planner runs: its crew is the planner's to size and release (PnScore, PnRelease), not the old peel's.
+bool PnOwnsTask(IUnitTask@ t)
+{
+	if ((t is null) || !PlannerOn())
+		return false;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		if (gPn[i].t is t)
+			return true;
+	}
+	return false;
+}
+
+// The project this hand was sent to, or -1 (instrument: a planner hand reaching another path of the election).
+int PnHandOf(int uid)
+{
+	for (uint i = 0; i < gPn.length(); ++i) {
+		if (gPn[i].hands.find(uid) >= 0)
+			return gPn[i].id;
+	}
+	return -1;
+}
+
+IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
+{
+	if (gPnRound == 0)
+		PlannerWork();
+	const int uid = int(unit.id);
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ p = gPn[i];
+		const int h = p.hands.find(uid);
+		if (h < 0)
+			continue;
+		if ((p.t !is null) && !p.t.IsDead() && (unit.task is p.t))
+			return p.t;
+		// let go of it (a hot site, a failed build): not handed straight back this frame
+		IUnitTask@ ct = unit.task;
+		AiLog(Factory::T() + "apex: pn-letgo t=" + ai.teamId + " p=" + p.id + " u=" + uid
+			+ " pt=" + ((p.t is null) ? "null" : (p.t.IsDead() ? "dead" : "live"))
+			+ " task=" + ((ct is null) ? "none" : (int(ct.GetType()) + "/" + ((ct.GetType() == Task::Type::BUILDER) ? int(ct.GetBuildType()) : -1))));
+		p.hands.removeAt(h);
+		PnExclude(p, uid);
+	}
+	for (int tries = 0; tries < 3; ++tries) {
+		float s = 0.f;
+		bool help = false;
+		PnProj@ p = PnPick(unit, s, help);
+		if (p is null) {
+			++gPnNone;
+			return null;
+		}
+		if (s <= PnHandV(unit)) {
+			++gPnHand;
+			return null;
+		}
+		IUnitTask@ t = PnGive(unit, p, help, s);
+		if (t !is null)
+			return t;
+	}
+	return null;
+}
+
+int gPnNoteAt = 0;
+void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
+{
+	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
+		Military::gComJobPos = p.w.pos;
+		Military::gComJobAt = ai.frame;
+	}
+	// every gun started, with the purpose its site was priced for (his 12-12: guns by a lone extractor, none by an
+	// extractor with two solars)
+	if (!help && (p.w.kind == WK_PROTECT))
+		AiLog(Factory::T() + "apex: pn-def t=" + ai.teamId + " " + p.w.def.GetName()
+			+ " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " fam=" + DefFamAt(p.w.pos)
+			+ " sv=" + formatFloat(p.sv, "", 0, 2) + " gain=" + formatFloat(p.w.gain, "", 0, 2));
+	if (ai.frame < gPnNoteAt)
+		return;
+	gPnNoteAt = ai.frame + 5 * SECOND;
+	AiLog(Factory::T() + "apex: pn-assign t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
+		+ (help ? " helps " : " starts ") + KindName(p.w.kind) + ":" + p.w.def.GetName()
+		+ " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " s=" + formatFloat(s, "", 0, 3)
+		+ " sv=" + formatFloat(p.sv, "", 0, 2) + " v=" + formatFloat(p.w.value * 1000.f, "", 0, 2)
+		+ (help ? (" done=" + formatFloat(Requests::Progress(p.t), "", 0, 2) + " crew=" + Requests::Workers(p.t)) : ""));
+}
+
+void PnLog()
+{
+	if (ai.frame < gPnLogAt)
+		return;
+	gPnLogAt = ai.frame + 30 * SECOND;
+	int nMex = 0, nUp = 0, nAsk = 0, nRun = 0, nBare = 0, nIdle = 0;
+	string tech = "-";
+	float techSv = -1.f;
+	int techD = 0;
+	array<int> order;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ p = gPn[i];
+		if ((p.w.kind == WK_TECH) && (p.sv > techSv)) {
+			techSv = p.sv;
+			techD = int(p.w.def.id);
+			tech = p.w.def.GetName() + ((p.t !is null) ? "*" : "") + " eta=" + int(p.eta) + " v=" + formatFloat(p.w.value, "", 0, 2)
+				+ " sv=" + formatFloat(p.sv, "", 0, 2) + " crew=" + int((p.t !is null) ? PnCrewBP(p, null) : 0.f) + "/" + int(p.crew);
+		}
+		if (p.t !is null) {
+			++nRun;
+			if (p.t.target is null)
+				++nBare;
+			if (PnCrewBP(p, null) <= 0.f)
+				++nIdle;
+		} else if (p.src == PN_MEX)
+			++nMex;
+		else if (p.src == PN_UP)
+			++nUp;
+		else
+			++nAsk;
+		uint k = 0;
+		while ((k < order.length()) && (gPn[order[k]].sv >= p.sv))
+			++k;
+		order.insertAt(k, int(i));
+	}
+	string top = "";
+	for (uint k = 0; (k < order.length()) && (k < 10); ++k) {
+		PnProj@ p = gPn[order[k]];
+		top += " " + KindName(p.w.kind) + ":" + p.w.def.GetName() + ((p.t !is null) ? "*" : "") + "="
+			+ formatFloat(p.sv, "", 0, 2);
+	}
+	for (uint k = 0; k < order.length(); ++k) {
+		PnProj@ p = gPn[order[k]];
+		if ((p.t !is null) || (p.src == PN_MEX) || (p.src == PN_UP))
+			continue;
+		top += " ~" + KindName(p.w.kind) + ":" + p.w.def.GetName() + "=" + formatFloat(p.sv, "", 0, 2)
+			+ ((p.svA > 0.f) ? ("[a" + formatFloat(p.svA, "", 0, 2) + "]") : "")
+			+ "(v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/b" + formatFloat(gPnBest[PnGroup(p.w.kind)] * 1000.f, "", 0, 1) + ")";
+	}
+	string prot = "";
+	for (uint k = 0; k < order.length(); ++k) {
+		PnProj@ p = gPn[order[k]];
+		if (p.w.kind != WK_PROTECT)
+			continue;
+		prot += " " + p.w.def.GetName() + ((p.t !is null) ? "*" : "") + "@" + DefFamAt(p.w.pos) + ":d"
+			+ int(Builder::gHomeSet ? p.w.pos.distance2D(Builder::gHomePos) : -1.f) + "=sv" + formatFloat(p.sv, "", 0, 2)
+			+ "/v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/r" + formatFloat(p.rowM, "", 0, 2) + "/b" + formatFloat(gPnBest[PnGroup(p.w.kind)] * 1000.f, "", 0, 1);
+	}
+	if (prot.length() > 0)
+		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + prot);
+	string types = "";
+	for (uint i = 0; i < gPnUd.length(); ++i)
+		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
+	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
+		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " none=" + gPnNone
+		+ " refused=" + gPnRefused + " road=" + gPnRoad + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
+		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
+		+ " |hands" + types + " |top" + top);
+	if ((techD > 0) && (ai.frame >= gPnTraceAt)) {
+		gPnTraceAt = ai.frame + 60 * SECOND;
+		gLadderTrace = true;
+		gLadderTraceS = "";
+		const float et = EtaWith(techD, 0.f, 0.f, true);
+		AiLog("apex: pn-tech-trace t=" + ai.teamId + " " + Catalog::Def(techD).GetName() + " eta=" + int(et)
+			+ " head=" + int(gEtaHeadS) + " P=" + formatFloat(EcoPowerM(), "", 0, 1) + " |" + gLadderTraceS);
+		gLadderTraceS = "";
+		const float eb = EtaWith(0, 0.f, 0.f, false);
+		AiLog("apex: pn-tech-trace t=" + ai.teamId + " base eta=" + int(eb) + " |" + gLadderTraceS);
+		gLadderTrace = false;
+		gLadderTraceS = "";
+		for (int mi = 0; mi < 2; ++mi) {
+			gEtaTraceMul = (mi == 0) ? 8.f : 16.f;
+			const float et2 = EtaWith(techD, 0.f, 0.f, true);
+			const float eb2 = EtaWith(0, 0.f, 0.f, false);
+			AiLog("apex: pn-tech-far t=" + ai.teamId + " x" + int(gEtaTraceMul) + " " + Catalog::Def(techD).GetName()
+				+ " eta=" + int(et2) + " base=" + int(eb2));
+		}
+		gEtaTraceMul = 0.f;
+	}
+	if (ai.frame >= gPnEnTraceAt) {
+		gPnEnTraceAt = ai.frame + ((ai.frame < 5 * 60 * SECOND) ? 30 : 60) * SECOND;
+		PnProj@ be = null;
+		PnProj@ bm = null;
+		PnProj@ bn = null;
+		PnProj@ bu = null;
+		PnProj@ bf = null;
+		PnProj@ ba = null;
+		for (uint i = 0; i < gPn.length(); ++i) {
+			PnProj@ p = gPn[i];
+			if ((p.w.kind == WK_ENERGY) && ((be is null) || (p.sv > be.sv)))
+				@be = p;
+			if ((p.w.kind == WK_NANO) && (p.t is null) && ((bn is null) || (p.sv > bn.sv)))
+				@bn = p;
+			if ((p.w.kind == WK_MEX) && (p.t is null) && ((bm is null) || (p.sv > bm.sv)))
+				@bm = p;
+			if ((p.w.kind == WK_MEXUP) && (p.t is null) && ((bu is null) || (p.sv > bu.sv)))
+				@bu = p;
+			if ((p.w.kind == WK_ENERGY) && (Catalog::gMakeE[int(p.w.def.id)] >= 50.f) && (Catalog::gMakeE[int(p.w.def.id)] < 500.f) && ((ba is null) || (p.sv > ba.sv)))
+				@ba = p;
+			if ((p.w.kind == WK_ENERGY) && (Catalog::gMakeE[int(p.w.def.id)] >= 500.f) && ((bf is null) || (p.sv > bf.sv)))
+				@bf = p;
+		}
+		array<PnProj@> tr = {be, bm, bn, bu, bf, ba};
+		for (uint i = 0; i < tr.length(); ++i) {
+			if (tr[i] is null)
+				continue;
+			gLadderTrace = true;
+			gLadderTraceS = "";
+			const float et = EtaOfWant(tr[i].w, tr[i].crewP);
+			AiLog("apex: pn-eco-trace t=" + ai.teamId + " " + tr[i].w.def.GetName() + " sv=" + formatFloat(tr[i].sv, "", 0, 2)
+				+ " pEta=" + int(tr[i].eta) + " svA=" + formatFloat(tr[i].svA, "", 0, 2) + " rowM=" + formatFloat(tr[i].rowM, "", 0, 2) + " etaMin=" + int(gPnEtaMin)
+				+ " eta=" + int(et) + " eAvail=" + formatFloat(EtaEnergyAvail(), "", 0, 1) + " owedE=" + int(gPnOwedE)
+				+ " lineE=" + formatFloat(LineDrainE(), "", 0, 1) + " eInc=" + formatFloat(Eco::EInc(), "", 0, 1)
+				+ " P=" + formatFloat(EcoPowerM(), "", 0, 1) + " rS=" + formatFloat(SpendRatioE(), "", 0, 1)
+				+ " lk=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
+				+ " |" + gLadderTraceS);
+			gLadderTrace = false;
+			gLadderTraceS = "";
+		}
+	}
+	gPnStart = 0; gPnHelp = 0; gPnHand = 0; gPnNone = 0; gPnRefused = 0; gPnDone = 0; gPnFailed = 0; gPnOrphan = 0; gPnRoad = 0; gPnPushN = 0; gPnLeft = 0; gPnBare = 0;
+}
+int gPnEnTraceAt = 0;
+
+}  // namespace Market

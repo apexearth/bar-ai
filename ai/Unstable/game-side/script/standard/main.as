@@ -166,6 +166,8 @@ bool gCycleRun = true;
 void AiFrame()
 {
 	gFrameHook = true;
+	// the planner takes its slice of every frame (planner.as PlannerWork)
+	if (gCycleRun) { double _t = Perf::T0(); Market::PlannerPush(); Perf::Add("up.plannerpush", _t); }
 	const int span = 30 / UP_CHUNKS;
 	int ph = (ai.frame - ai.skirmishAIId) % 30;
 	if (ph < 0)
@@ -191,6 +193,7 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Military::UpdateMoveTests(); Perf::Add("up.movetests", _t); }
 		{ double _t = Perf::T0(); Military::UpdateUnstick(); Perf::Add("up.unstick", _t); }
 		{ double _t = Perf::T0(); Brain::YardWatch(); Perf::Add("up.yard", _t); }
+		if (!gFrameHook) { double _t = Perf::T0(); Market::PlannerPush(); Perf::Add("up.plannerpush", _t); }
 		{ double _t = Perf::T0(); Brain::FacExitWatch(); Perf::Add("up.facexit", _t); }
 		{ double _t = Perf::T0(); Brain::ExitPathClear(); Perf::Add("up.exitclear", _t); }
 	}
@@ -472,15 +475,17 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
 	// only enemies it can see, so a spot where a con just died prices as
 	// safe as home and the next con walks the same road. The claim, the
 	// wreck trip and a hand's own site read it for the mark's life.
-	if ((cdef !is null) && cdef.IsMobile() && !cdef.IsBuilder()
+	// (a rez bot has no build list, so it is no builder to the engine: its deaths were read as lost scouts and its
+	// own loss rate stayed 0, pricing every rez bot at the full 15-minute life while ~13 a game died, 12-12)
+	const bool rezzer = (cdef !is null) && cdef.IsMobile() && Catalog::gRezzer[int(cdef.id)];
+	if ((cdef !is null) && cdef.IsMobile() && !cdef.IsBuilder() && !rezzer
 		&& (Catalog::gPower[int(cdef.id)] <= 1.01f) && WasFinished(int(unit.id)))
 		Military::NoteScreenLoss(cdef.costM);
+	if (rezzer)
+		Military::NoteRezLoss(cdef.costM);
 	if ((cdef !is null) && cdef.IsMobile() && cdef.IsBuilder()
-		&& !cdef.IsRoleAny(Unit::Role::COMM.mask) && OnMap(at)) {
+		&& !cdef.IsRoleAny(Unit::Role::COMM.mask) && OnMap(at))
 		Market::NoteConDeath(at);
-		if (Catalog::gRezzer[int(cdef.id)])
-			Military::NoteRezLoss(cdef.costM);
-	}
 	const string hist = Builder::TakeHistFor(int(unit.id));
 	// WHAT THE SAFETY SENSOR SAID WHERE THE UNIT ACTUALLY DIED. Every "is this
 	// position safe" test in the AI reads the threat map, and nothing has ever
@@ -603,6 +608,7 @@ void AiEnemyDestroyed(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 	if (byUs) {
 		Trial::NoteKill(edef.costM);
 		Market::StrikeNoteKill(edef.costM);
+		Brain::NukeNoteKill(pos, edef.costM);
 	}
 	Military::NoteFoeDef(edef.costM, edef);
 	Military::FoeMemNoteDeath(int(edef.id), pos);

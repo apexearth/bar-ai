@@ -230,6 +230,33 @@ bool EscortHolds(CCircuitUnit@ wkr, const AIFloat3& in where)
 array<Id> gEcvSet;
 array<Id> gEcvSeen;
 int gEcvLogAt = 0;
+
+int gPnFallDropN = 0;
+
+// The hand the planner asks for a builder type's wants: BpRep skips the commander, and with him the only hand the
+// planner surveyed nothing and the seat built no factory (smoke game, 12-13).
+CCircuitUnit@ PnRep(int ud)
+{
+	CCircuitUnit@ any = null;
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		CCircuitUnit@ u = gWorkers[i];
+		if ((u is null) || (int(u.circuitDef.id) != ud))
+			continue;
+		if (u.task is null)
+			return u;
+		if (any is null)
+			@any = u;
+	}
+	return any;
+}
+
+// The building kinds the planner surveys and places (PN_STEPS, PnMex, PnUp).
+bool PnSurveys(int kind)
+{
+	return (kind == WK_MEX) || (kind == WK_MEXUP) || (kind == WK_ENERGY) || (kind == WK_GEO) || (kind == WK_PLANT)
+		|| (kind == WK_CONVERT) || (kind == WK_STORE) || (kind == WK_TECH) || (kind == WK_NANO) || (kind == WK_PROTECT)
+		|| (kind == WK_SENSE) || (kind == WK_AIRDEF) || (kind == WK_SUPER);
+}
 void EscortCoverSweep()
 {
 	if (Military::StockQuiet("escort"))
@@ -344,14 +371,17 @@ float EscortOwedM(CCircuitUnit@ wkr, float expo, float unitM, float expoR, bool 
 
 int gEscPooled = 0;
 int gEscSpread = 0;
+int gEscNoCap = 0, gEscNoFar = 0, gEscNoOwed = 0, gEscNoWorker = 0;
 CCircuitUnit@ EscortNeeded(CCircuitUnit@ mil)
 {
 	if (mil is null)
 		return null;
 	// EscortCap (escnet.as): without it a third to half of each army stood on
 	// escort duty in his 8v8 (09-13: "so many escorts in the base it is ludicrous").
-	if (gEscWorker.length() >= EscortCap())
+	if (gEscWorker.length() >= EscortCap()) {
+		++gEscNoCap;
 		return null;
+	}
 	const float expoR = ai.GetTunable("apex_expose_r", TUNE_EXPOSE_R);
 	const float mineM = Catalog::gCostM[int(mil.circuitDef.id)];
 	const bool air = Catalog::gFlyer[int(mil.circuitDef.id)];
@@ -377,8 +407,10 @@ CCircuitUnit@ EscortNeeded(CCircuitUnit@ mil)
 		// A unit takes the duty when at least half of it is still wanted.
 		const float haveM = EscortMetalOn(wkr.id);
 		const float needM = EscortOwedM(wkr, expo, mineM, expoR, air);
-		if (needM - haveM < 0.5f * mineM)
+		if (needM - haveM < 0.5f * mineM) {
+			++gEscNoOwed;
 			continue;
+		}
 		// Only a NEARBY unit takes the duty: a cross-map death march
 		// delivered 16 of 63 army losses as lone escorts (ladder autopsy).
 		// A far worker's escort comes from the next unit produced closer,
@@ -387,8 +419,10 @@ CCircuitUnit@ EscortNeeded(CCircuitUnit@ mil)
 		const bool far = (ms > 1.f)
 			&& (mil.GetPos(ai.frame).distance2D(wkr.GetPos(ai.frame)) / ms > 45.f);
 		if (!pooled) {
-			if (far)
+			if (far) {
+				++gEscNoFar;
 				continue;
+			}
 			@pick = wkr;
 			break;
 		}
@@ -508,6 +542,7 @@ float OwnEscortPowBest()
 		return gOwnEscPow;
 	gOwnEscAt = ai.frame;
 	gOwnEscPow = -1.f;
+	float bestPpm = 0.f;
 	const float conSpd = Military::NrConSpeed();
 	const float capM = ai.GetTunable("apex_escort_max_cost", TUNE_ESCORT_MAX_COST);
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
@@ -524,8 +559,13 @@ float OwnEscortPowBest()
 			CCircuitDef@ cd = Catalog::Def(d);
 			if (cd.IsRoleAny(Unit::Role::SKIRM.mask) || cd.IsRoleAny(Unit::Role::ARTY.mask))
 				continue;
-			if (Catalog::gPower[d] > gOwnEscPow)
+			// THE MOST FIGHT PER METAL sets the bar, not the most fight: the escort is what keeps a constructor alive
+			// cheapest (his 12-14: a Pawn or Grunt, a Flash at twice the cost only if needed)
+			const float ppm = Catalog::gPower[d] / Catalog::gCostM[d];
+			if (ppm > bestPpm) {
+				bestPpm = ppm;
 				gOwnEscPow = Catalog::gPower[d];
+			}
 		}
 	}
 	return gOwnEscPow;
@@ -599,14 +639,18 @@ bool EscortWorthy(int di)
 	float foeMed = FoeGroundPowMedian();
 	if ((bestOwn > 0.f) && ((foeMed <= 0.f) || (foeMed > bestOwn)))
 		foeMed = bestOwn;
-	if ((foeMed > 0.f) ? (Catalog::gPower[di] < foeMed) : Military::IsFodder(cd))
+	// Before any is seen, the bar is the best escort we can field. Cheap raiders are the escorts (his 12-14: one or two
+	// Pawns keep a constructor alive); read as fodder, every T1 bot was refused and none was paired in a whole game.
+	const float bar = (foeMed > 0.f) ? foeMed : bestOwn;
+	if (Catalog::gPower[di] < bar)
 		return false;
 	if (cd.IsRoleAny(Unit::Role::SKIRM.mask)
 		|| cd.IsRoleAny(Unit::Role::ARTY.mask))
 		return false;   // indirect fire cannot answer what kills cons
-	// his 10-13: "rovers are not good escorts" -- a scout passed the median bar
-	// against an enemy that fields scouts itself
-	if (Military::IsFodder(cd) || cd.IsRoleAny(Unit::Role::SCOUT.mask))
+	// his 10-13: rovers are not good escorts -- a scout passed the median bar against an enemy that fields scouts itself.
+	// The main role only: the Pawn carries scout as an extra attribute, and read as any role it refused the best escort
+	// per metal we have; 9,071 of 10,412 asks were refused and 16 constructors ever held one (Carrot 12-14).
+	if (Catalog::gRole[di] == int(Unit::Role::SCOUT.type))
 		return false;
 	EscortMeans();
 	if (gEscMeanSpd <= 0.f)
@@ -774,8 +818,10 @@ void EscortSweep()
 		IUnitTask@ t = u.task;
 		EscortGone(uid);
 		if ((t !is null) && (t.GetType() == Task::Type::FIGHTER)
-			&& (t.GetFightType() == Task::FightType::GUARD))
+			&& (t.GetFightType() == Task::FightType::GUARD)) {
+			AiLog("apex: rm-by guards #" + u.id);
 			t.RemoveUnit(u);
+		}
 		++gEscReleased;
 	}
 }

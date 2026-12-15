@@ -466,7 +466,21 @@ Want@ ProposeAssist(CCircuitUnit@ unit)
 		// ...the guards already sent and the ring reaching the site
 		// included, or the fortieth guard prices like the first.
 		const uint hands = Requests::Workers(gBossJob) + uint(GuardsOnJob(gBossJob));
-		const float B = float((hands > 0) ? hands : 1) * Requests::DRAIN
+		// A HAND ONLY LATHES FROM INSIDE ITS REACH (his 12-14: 125 constructors on one helper, in each other's way). The
+		// ring within build range of the site holds so many hulls, each with room to walk in; a hand past that room
+		// adds no build power, and the hands it stands behind lathe no faster for it.
+		const int jd = int(gBossJob.buildDef.id);
+		const float rT = 8.f * float(Catalog::gFootX[jd]);
+		const float rO = rT + Catalog::gBuildDist[uid];
+		const float hull = 32.f * float((Catalog::gFootX[uid] > 0) ? Catalog::gFootX[uid] : 1);
+		const float room = 3.1416f * (rO * rO - rT * rT) / (hull * hull);
+		const float inRoom = room - float(hands);
+		if (inRoom < 1.f)
+			myDrain *= (inRoom > 0.f) ? inRoom : 0.f;
+		if (myDrain <= 0.05f)
+			return w;
+		const float handsIn = (float(hands) < room) ? float(hands) : room;
+		const float B = ((handsIn > 1.f) ? handsIn : 1.f) * Requests::DRAIN
 				+ HelpRingM(gBossJob);
 		float R = gBossJob.buildDef.costM
 				* (1.f - Requests::Progress(gBossJob));

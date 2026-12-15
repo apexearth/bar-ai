@@ -143,7 +143,7 @@ A_OPTIONS: list[str] = []
 
 def play(job: Job, minutes: int, engine: str | None, write_dir: Path,
          match_root: Path, per_side: int = 1,
-         sides: str | None = None, boxes: str = "lr",
+         sides: str | None = None, boxes: str | None = None,
          box_size: float = 0.0, handicap: str = "0",
          modoptions: list[str] | None = None) -> dict | None:
     """Run one match in its own process and read back its result.json.
@@ -160,7 +160,7 @@ def play(job: Job, minutes: int, engine: str | None, write_dir: Path,
         "--minutes", str(minutes), "--seed", str(job.seed),
         "--out", str(outdir), "--write-dir", str(write_dir),
         "--per-side", str(per_side), "--replay",   # keep .sdfz for review
-        "--boxes", boxes,
+    ] + (["--boxes", boxes] if boxes else []) + [
     ]
     if box_size > 0:
         cmd += ["--box-size", str(box_size)]
@@ -299,8 +299,8 @@ def main() -> int:
     ap.add_argument("--handicap", type=str, default="0",
                     help="percent resource bonus, one for every AI or A,B per side; gets 8v8s to game over. "
                          "rand:LO-HI draws one bonus per game for every AI (even sides)")
-    ap.add_argument("--boxes", choices=["lr", "tb", "trbl", "tlbr"], default="lr",
-                    help="start-box axis; Glitters is tb, Comet Catcher lr")
+    ap.add_argument("--boxes", choices=["lr", "tb", "trbl", "tlbr"], default=None,
+                    help="start-box axis; unset, each map uses its own (run_match MAP_BOXES: Comet Catcher lr at 0.2 for a 1v1), else lr")
     ap.add_argument("--sides", default="Cortex,Cortex",
                     help="faction per side; defaults to the SAME faction on both "
                          "sides so the faction matchup is not confounded with the "

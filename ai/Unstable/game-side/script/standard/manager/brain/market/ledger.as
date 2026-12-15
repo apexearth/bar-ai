@@ -54,8 +54,10 @@ float IncomeMult()
 		return gIncomeMult;
 	gIncomeMultAt = ai.frame;
 	const float m = ai.GetGameRulesParam("ai_handicap_" + ai.teamId, -1.f);
-	if (m > 0.f)
+	if (m > 0.f) {
 		gIncomeMult = m;
+		Catalog::ScaleMake(m);
+	}
 	return gIncomeMult;
 }
 

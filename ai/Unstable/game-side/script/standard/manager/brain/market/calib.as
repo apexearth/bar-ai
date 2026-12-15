@@ -60,7 +60,7 @@ void CbWorthLog(Want@ w)
 		// GetMexSpotIncome is the spot's raw metal; extractsMetal turns it into metal a second
 		real = aiEconomyMgr.GetMexSpotIncome(w.spotId) * IncomeMult() * Catalog::gExtractsM[d];
 	} else if ((w.kind == WK_ENERGY) && (Catalog::gMakeE[d] > 0.f)) {
-		real = Catalog::gMakeE[d] * IncomeMult() * BestConvRatio();
+		real = Catalog::gMakeE[d] * BestConvRatio();
 	}
 	if (real <= 0.f)
 		return;

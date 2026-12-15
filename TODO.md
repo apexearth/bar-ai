@@ -64,6 +64,7 @@ text: `git log -p TODO.md`.
 
 | Play | His date | In one line |
 |---|---|---|
+| [outplayed-turtle-and-rebuild](todo/outplayed-turtle-and-rebuild.md) | 12-11 | far behind: no army brute force; defences, healing turrets, shields, long range, economy, but spam keeps the eyes |
 | [hold-and-let-them-come](todo/hold-and-let-them-come.md) | 09-01 | abuse BARb: the bait, healers, reclaim after a win |
 | [siege-screen-and-deep-raid](todo/siege-screen-and-deep-raid.md) | 09-01 | two squad doctrines |
 | [anchored-range-ladder](todo/anchored-range-ladder.md) | 09-01 | the anchored range ladder: one Mammoth, all guard it |
@@ -77,6 +78,7 @@ text: `git log -p TODO.md`.
 |---|---|---|
 | [glacier-two-lanes](todo/glacier-two-lanes.md) | 11-03 | wall one approach, push down the other |
 | [walls-funnel](todo/walls-funnel.md) | 11-06 | walls that funnel their army into a gap and slow vehicle raiders |
+| [rezbots-reclaim-enemy-walls](todo/rezbots-reclaim-enemy-walls.md) | 12-11 | rezbots take enemy walls when no weapon of theirs covers them |
 | [break-enemy-walls](todo/break-enemy-walls.md) | 11-11 | rez bots reclaim their walls when they can live through it; shoot walls from outside tower range |
 | [take-over-dead-ai-slots](todo/take-over-dead-ai-slots.md) | 11-12 | an AI slot left with nothing running it (a clone on a machine without Apex, or a host who left) gets taken over by our AI; blocked in multiplayer: the server refuses /aicontrol unless it grants /aictrl |
 | [air-routes-through-stale-aa](todo/air-routes-through-stale-aa.md) | 11-11 | bombers avoid the middle because seen-once mobile AA never fades; fade it and scout the route |

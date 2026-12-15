@@ -171,6 +171,7 @@ void EscortRecruit()
 	}
 	if (best is null)
 		return;
+	AiLog("apex: rm-by escnet #" + best.id);
 	best.task.RemoveUnit(best);
 	++gEscRecruitN;
 	if (ai.frame >= gEscRecruitLogAt) {

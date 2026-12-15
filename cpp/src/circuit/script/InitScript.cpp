@@ -27,6 +27,7 @@
 #include "unit/CircuitUnit.h"
 #include "unit/ally/AllyUnit.h"
 #include "spring/SpringCallback.h"
+#include "Mod.h"
 #include "unit/action/DGunAction.h"
 #include "unit/CircuitWDef.h"
 #include "CircuitAI.h"
@@ -45,6 +46,8 @@
 //#include "asbind20/operators.hpp"  // _this, const_this, param<T>, ->return<T>()
 
 #include "spring/SpringMap.h"
+#include "Feature.h"
+#include "FeatureDef.h"
 
 #include "Log.h"
 #include "Drawer.h"
@@ -233,6 +236,26 @@ static CCircuitDef* CCircuitAI_GetCircuitDef(CCircuitAI* circuit, const std::str
 static std::string CCircuitAI_GetMapName(CCircuitAI* circuit)
 {
 	return circuit->GetMap()->GetName();
+}
+
+// apex: the game's rules for an abandoned frame -- seconds before it starts to decay (< 0: frames never decay), and the
+// seconds of decay per unit of progress per unit of build time: the engine takes 1/(buildTime * speed) of progress each
+// slow update (16 frames) and refunds the metal as it goes (CUnit::SlowUpdate)
+static float CCircuitAI_GetDecayDelayS(CCircuitAI* circuit)
+{
+	springai::Mod* mod = circuit->GetCallback()->GetMod();
+	const bool on = mod->GetConstructionDecay();
+	const int frames = mod->GetConstructionDecayTime();
+	delete mod;
+	return on ? (float(frames) / FRAMES_PER_SEC) : -1.f;
+}
+
+static float CCircuitAI_GetDecaySpeed(CCircuitAI* circuit)
+{
+	springai::Mod* mod = circuit->GetCallback()->GetMod();
+	const float sp = mod->GetConstructionDecaySpeed();
+	delete mod;
+	return sp * 16.f / FRAMES_PER_SEC;
 }
 
 static std::string CCircuitAI_GetAiVersion(CCircuitAI* circuit)
@@ -566,7 +589,9 @@ static void IUnitTask_RemoveUnit(IUnitTask* task, CCircuitUnit* unit)
 		return;
 	}
 	if ((task->GetType() != IUnitTask::Type::FIGHTER) || !StockDropUnit(unit, "remove")) {
+		IBuilderTask::sRmWhy = "script";
 		task->RemoveAssignee(unit);
+		IBuilderTask::sRmWhy = nullptr;
 	}
 }
 
@@ -2432,6 +2457,61 @@ static float CCircuitAI_GetFoeIncomeMultMax(CCircuitAI* circuit)
 
 // Our allies' standing structures near a point, flat [x, z, defId, unitId,
 // team]: what blocks a door or pens a unit when nothing of ours does.
+// The engine's unload test (MobileCAI::SpotIsClearIgnoreSelf): the cargo's radius rounded up to a square, against
+// each grounded solid's own radius. A spot that fails is moved by the engine to a random free one.
+static bool CCircuitAI_DropClear(CCircuitAI* circuit, CCircuitDef* cargo, const AIFloat3& at)
+{
+	if (cargo == nullptr) {
+		return false;
+	}
+	const float q = std::ceil(cargo->GetRadius() / SQUARE_SIZE) * SQUARE_SIZE;
+	AIFloat3 p = at;
+	p.y = circuit->GetMap()->GetElevationAt(at.x, at.z);
+	const float reach = q + 160.f;
+	circuit->UpdateFriendlyUnits();
+	auto& friends = circuit->GetCallback()->GetFriendlyUnitsIn(p, reach);
+	for (springai::Unit* u : friends) {
+		if (u == nullptr) {
+			continue;
+		}
+		auto [au, isTeam] = circuit->GetTeamOrAllyUnit(u);
+		CCircuitDef* d = (au != nullptr) ? au->GetCircuitDef() : nullptr;
+		if ((d == nullptr) || d->IsAbleToFly()) {
+			continue;
+		}
+		const AIFloat3 up = u->GetPos();
+		const float rr = q + d->GetRadius();
+		const float dx = up.x - p.x, dy = up.y - p.y, dz = up.z - p.z;
+		if (dx * dx + dy * dy + dz * dz < rr * rr) {
+			return false;
+		}
+	}
+	bool clear = true;
+	auto features = circuit->GetCallback()->GetFeaturesIn(p, reach);
+	for (springai::Feature* f : features) {
+		if (!clear || (f == nullptr)) {
+			continue;
+		}
+		springai::FeatureDef* fd = f->GetDef();
+		if (fd == nullptr) {
+			continue;
+		}
+		const bool block = fd->IsBlocking();
+		const float fr = std::max(fd->GetXSize(), fd->GetZSize()) * SQUARE_SIZE * 0.5f;
+		delete fd;
+		if (!block) {
+			continue;
+		}
+		const AIFloat3 fp = f->GetPosition();
+		const float rr = q + fr;
+		if ((fp.x - p.x) * (fp.x - p.x) + (fp.z - p.z) * (fp.z - p.z) < rr * rr) {
+			clear = false;
+		}
+	}
+	utils::free(features);
+	return clear;
+}
+
 static CScriptArray* CCircuitAI_GetAllyStructsNear(CCircuitAI* circuit, const AIFloat3& at, float r)
 {
 	std::vector<float> out;
@@ -3303,6 +3383,8 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitAI", "int GetDefCount() const", asMETHOD(CCircuitAI, GetDefCount), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "CCircuitUnit@ GetTeamUnit(Id)", asMETHOD(CCircuitAI, GetTeamUnit), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "string GetMapName() const", asFUNCTION(CCircuitAI_GetMapName), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitAI", "float GetDecayDelayS() const", asFUNCTION(CCircuitAI_GetDecayDelayS), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitAI", "float GetDecaySpeed() const", asFUNCTION(CCircuitAI_GetDecaySpeed), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "string GetAiVersion() const", asFUNCTION(CCircuitAI_GetAiVersion), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "string RosterLineOnce()", asFUNCTION(CCircuitAI_RosterLineOnce), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "AIFloat3 SnapBuildPos(CCircuitDef@, const AIFloat3& in) const", asFUNCTION(CCircuitAI_SnapBuildPos), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -3426,6 +3508,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitAI", "array<float>@ GetAllyPlants()", asFUNCTION(CCircuitAI_GetAllyPlants), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "array<float>@ GetAllyBuilds()", asFUNCTION(CCircuitAI_GetAllyBuilds), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "array<float>@ GetAllyStructsNear(const AIFloat3& in, float)", asFUNCTION(CCircuitAI_GetAllyStructsNear), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitAI", "bool DropClear(const CCircuitDef@, const AIFloat3& in)", asFUNCTION(CCircuitAI_DropClear), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "float GetTeamIncomeMult(int)", asFUNCTION(CCircuitAI_GetTeamIncomeMult), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "float GetFoeIncomeMultMax()", asFUNCTION(CCircuitAI_GetFoeIncomeMultMax), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "void SetTeamBoard(int, float)", asFUNCTION(CCircuitAI_SetTeamBoard), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -3527,6 +3610,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetExtractsM() const", asMETHOD(CCircuitDef, GetExtractsM), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetUpkeepM() const", asMETHOD(CCircuitDef, GetUpkeepM), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetUpkeepE() const", asMETHOD(CCircuitDef, GetUpkeepE), asCALL_THISCALL); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitDef", "float GetCloakCost() const", asMETHOD(CCircuitDef, GetCloakCost), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "int GetReloadTime() const", asMETHOD(CCircuitDef, GetReloadTime), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsWind() const", asMETHOD(CCircuitDef, IsWind), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetMakeM() const", asMETHOD(CCircuitDef, GetMakeM), asCALL_THISCALL); ASSERT(r >= 0);

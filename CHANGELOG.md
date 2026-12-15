@@ -4,6 +4,33 @@ The major changes and improvements in each Apex release, newest first. A hosted 
 installed. Each release's full measurements are in its release commit message; the test batches behind them are under
 `results/`.
 
+## v0.6.0 (12-13)
+
+The base now plans its own building. One list for the whole base holds every job worth doing (each open extractor
+spot, each upgrade, the best site of every other kind), and free constructors are sent to the job worth most to them
+after their walk, to start it or to help one already started. Against v0.5.28, 48 games on Glacier Pass, Mithril
+Mountain and Comet Catcher, both factions: **14-5 with both at +50** (30 min; 5 timeouts, 2 ahead) and **5-3 at +0**
+(25 min; 16 timeouts, 13 ahead), with metal income at minute 20 1.3-1.4 times v0.5.28's. Against v0.5.23: 9-10 at
++50 and 10-2 at +0 (12 timeouts, 6 ahead). Not yet measured against BARb or in team games.
+
+- **Ground is counted by whether we can hold it.** The economy plan counted every extractor spot we did not own as
+  ours to take, the enemy's half of the map included, so plain expansion always looked better than teching up.
+  Each spot now counts by the chance we reach it before the enemy and keep it. Failed extractor trips per game fell
+  from 168 to 72.
+- **A building gets the crew the base can feed.** Each job is priced at the crew our metal and income could give it,
+  and constructors go out in that order. The T2 lab had been priced at the one constructor left over by cheaper work,
+  so its lone builder walked off and the frame decayed; twice as many T2 labs now get finished.
+- **Constructors are no longer sent where they will be pulled back.** A site inside enemy reach, or under fire, is
+  worth nothing to walk to; the planner stopped sending builder after builder to the same contested spot.
+- **Leaving a building half-done is priced.** A constructor leaves only when its next job is worth more than the time
+  its leaving adds, counting a fresh frame decaying away (expensive frames decay slower), and it helps a building only
+  by the time it takes off it.
+- **Old code no longer fights the plan.** Two older routines that trimmed builders off sites and pulled energy
+  builders together had been taking up to 6,800 constructors a game off the planner's jobs.
+- **Known worse than v0.5.28** (released on its win rate, fixes to follow): T2 comes later (none by minute 20 in
+  half the games), more unfinished frames are left to decay, more extractors stand without a turret covering them,
+  and fewer of the enemy's extractors are raided.
+
 ## v0.5.28 (12-11)
 
 The first version since v0.5.23 that beats it: 37-23-12 over 72 games at +50 across four maps and both factions.

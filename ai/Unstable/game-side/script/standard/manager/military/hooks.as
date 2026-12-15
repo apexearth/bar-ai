@@ -447,11 +447,21 @@ int SpamSend(CCircuitUnit@ unit, const CCircuitDef@ cdef)
 }
 
 // THE ESCORT DUTY, one test for our layers and the stock army (free: the unit leaves stock control while on it)
+int gEscAsk = 0, gEscUnworthy = 0, gEscNoVip = 0, gEscPaired = 0, gEscDiagAt = 0;
 IUnitTask@ EscortElect(CCircuitUnit@ unit, const CCircuitDef@ cdef, bool free)
 {
+	++gEscAsk;
+	if (ai.frame >= gEscDiagAt) {
+		gEscDiagAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: escort-elect t=" + ai.teamId + " asked=" + gEscAsk + " unworthy=" + gEscUnworthy
+			+ " novip=" + gEscNoVip + " paired=" + gEscPaired + " | cap=" + Market::gEscNoCap + " far=" + Market::gEscNoFar
+			+ " owedmet=" + Market::gEscNoOwed + " last=" + cdef.GetName());
+	}
 	if (!(Market::EscortWorthy(int(cdef.id)) || Market::FighterEscortWorthy(int(cdef.id)))
-		|| (ai.GetTunable("apex_con_escort", TUNE_CON_ESCORT) <= 0.f))
+		|| (ai.GetTunable("apex_con_escort", TUNE_CON_ESCORT) <= 0.f)) {
+		++gEscUnworthy;
 		return null;
+	}
 	// A unit back in the election is no longer guarding anyone (retreat,
 	// aborted task); its pairing dropped only on death, so its worker
 	// read escorted by nobody for the rest of the game.
@@ -468,8 +478,11 @@ IUnitTask@ EscortElect(CCircuitUnit@ unit, const CCircuitDef@ cdef, bool free)
 	}
 	Market::EscortGone(unit.id);
 	CCircuitUnit@ vip = Market::EscortNeeded(unit);
-	if (vip is null)
+	if (vip is null) {
+		++gEscNoVip;
 		return null;
+	}
+	++gEscPaired;
 	if (free)
 		unit.SetScriptFree(true);
 	IUnitTask@ eg = JwJoinable(aiMilitaryMgr.Enqueue(TaskF::Guard(vip)), unit);
@@ -495,6 +508,15 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 
 	if (SqClaim(unit))
 		return NoteElect("squad", null);
+	// THE ESCORT IS THE RAIDER'S OTHER JOB (his 12-14): a constructor owed one takes the nearest worthy unit before
+	// it is sent at the enemy or handed to the stock army. Asked after them, no unit was ever paired (Carrot 12-14:
+	// 32 of 35 constructors owed an escort with 536 metal of free raiders, none escorting).
+	if (StockArmy() && (unit.circuitDef !is null) && StockDef(unit.circuitDef)) {
+		unit.SetScriptFree(false);
+		IUnitTask@ et = JwJoinable(EscortElect(unit, unit.circuitDef, true), unit);
+		if (et !is null)
+			return NoteElect("escort", et);
+	}
 	{
 		const int sp = (unit.circuitDef !is null) ? SpamSend(unit, unit.circuitDef) : 0;
 		if (sp > 0)

@@ -941,8 +941,7 @@ float UnitStrength(int d)
 		v *= pow(WorthRange(d) / gWMRng, wRng);
 	if ((wAoe != 0.f) && (gWMAoe > 0.f))
 		v *= pow(1.f + Catalog::gAoe[d] / gWMAoe, wAoe);
-	v *= 1.f + (Catalog::gSpeed[d] / FoeSpeedCap())
-			* ai.GetTunable("apex_speed_worth", TUNE_SPEED_WORTH);
+	v *= SpeedWorthMul(d);
 	return v * PowerMod(d);
 }
 

@@ -587,6 +587,8 @@ const float TUNE_NUKE_REPEAT_DECAY = 0.5f;
 const float TUNE_LAG_RECLAIM = 1.f;   // [toggle 0/1] want_reclaim.as: an idle turret's reclaim wait falls with the lag ladder (hz / (1 + gLagSev))
 const float TUNE_AIR_FINISH = 1.f;   // [toggle 0/1] nnair.as: the cadence launch waits for the wing that finishes the best cell
 const float TUNE_NUKE_BLIND = 1.f;   // [toggle 0/1] nukes.as: no strike on ground believed spent (cost halved per strike since the last look, under apex_nuke_min_value)
+const float TUNE_NUKE_LANDED_STOP = 1.f;   // [toggle 0/1] nukes.as: a base volley stops once kills by us are seen inside its blast (a missile landed); his 12-11
+const float TUNE_AIR_FORM_FIT = 1.f;   // [toggle 0/1] BombTask.cpp: a bomber grid fits the target cell (2 x apex_air_cluster_r across); his 12-11
 
 const float TUNE_NUKE_RESIGHT_R = 1600.f;
 
@@ -931,6 +933,8 @@ const float TUNE_GATHER = 0.f;   // [toggle 0/1] (also C++ apex_gather) raid pac
 const float TUNE_SAFETY_NET = 1.f;   // [toggle 0/1] (needs the DLL's SetNetMove) safetynet.as: home pools stand on the edge of our ground facing them, and a breach that outweighs what reaches it draws our pools, nearest first
 const float TUNE_JOIN_ARRIVE = 0.f;   // [toggle 0/1] one test for every hand sent into work already under way (defence/unlock joins, priced assists and the idle floor, joins onto a big build, the commander rescue, army gifts to an ally, nano lifts): it counts only the seconds the job lands sooner after the hand arrives, given the hands already on it, times the job's worth, less the trip's risk; nothing joins work that finishes before it gets there or a crew already full; a rez bot goes only to a commander nobody is raising that will not rot first; a gift goes as one wave of units that reach the ally before its fight ends (his 2026-10-16)
 const float TUNE_LAB_NANO = 1.f;   // [toggle 0/1] a nano turret at a lab is priced by the army metal per second it adds there, bounded by income / labs less the turrets already there (the nanos-first ratio as an output), run at the feed share a stalled economy gives it, instead of by spare metal only (his 2026-10-16)
+const float TUNE_ARMY_PRICE = 0.f;   // [toggle 0/1] labnano.as ArmyPriceGain: a lab turret is worth the army it adds, priced at the defence rate (hold) plus their extractors over the army it takes to win them (take), and the army share of income rises while they hold more known spots than we do; 0 = as before
+const float TUNE_STALL_METAL = 0.f;   // [toggle 0/1] want_energy.as: an energy stall picks the generator that closes it soonest counting the metal feed too (cost / metal income), not build time alone
 const float TUNE_UNSTICK = 1.f;  // [toggle 0/1] ordered combat units that do not move are nudged to open ground, pen-tested, their wall self-destructed once the trapped metal's lost service exceeds it; nanos and converters keep ground plants' door lanes and never split open ground (his 2026-10-15)
 const float TUNE_AIR_EVERY = 1.f;   // [toggle 0/1] every seat's air plant is priced by what it yields (air constructors' build power and spilled metal, its bombers' and gunships' net against the AA seen, fighters against their air, the look) instead of income bars on one seat; the held wing flies at the best cell the planes at home beat; fighters are bought against the enemy air seen and hunt it as whole flights (his 2026-10-16)
 const float TUNE_UNIT_LIFE = 1.f;   // [toggle 0/1] a scout or support plane is worth the work over the life it is expected to have, read from our own losses of that def (the window as the prior life), not the whole window (329 scout planes, ~28 a minute dying, in a 1v1, 2026-10-17)
@@ -1714,6 +1718,7 @@ const float TUNE_VERBOSE = 0.f;   // [toggle 0/1] plannet.as Say: the team's thi
 const float TUNE_PRODUCE_FOCUS = 0.f;   // [toggle 0/1] strike.as: in PRODUCE each lab builds its best-priced unit, not a mix
 const float TUNE_PRODUCE_NOCONS = 0.f;   // [toggle 0/1] strike.as: in PRODUCE no new constructor while 3 stand
 const float TUNE_BASE_PLAN = 0.f;   // [toggle 0/1] basebrain.as: one base table holds the best next building of each kind per owned builder type; a constructor takes the entry worth most to it after its walk, or helps a started build when that is worth more; it elects only hand work itself (todo/central-build-brain.md step 3)
+const float TUNE_PLANNER = 1.f;   // [toggle 0/1] planner.as: the base decides every project (every open spot, every upgrade of ours, the best site of each other kind per builder type) and assigns free hands to start or help; hands elect only hand work (his design, 12-12)
 const float TUNE_DYN_MOD = 0.f;   // [toggle 0/1] strike.as DynMod: the attack threat modifier follows the balance -- (theirs/ours)^2 when we outweigh them
 const float TUNE_DOOR_CLEAR = 1.f;   // [toggle 0/1] BuilderTask.cpp SitePredicate: no building in any friendly factory's doorway (ours or an ally's)
 const float TUNE_LRPC_FOCUS = 1.f;   // [toggle 0/1] brain/lrpc.as: every long-range gun in reach fires at one focus cell (buildings, or an army on our half), switched whole

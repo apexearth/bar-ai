@@ -49,6 +49,8 @@ array<float> gArmyUReach;
 float gArmyHomeM = 0.f;
 float gArmyFieldM = 0.f;
 int gNextArmyCoverLog = 0;
+AIFloat3 gComJobPos(-1.f, 0.f, -1.f);   // the planner's last job for the commander
+int gComJobAt = 0;
 
 void ArmyCoverSample()
 {
@@ -78,6 +80,27 @@ void ArmyCoverSample()
 			zs.insertLast(p.z);
 			ms.insertLast(m);
 			rs.insertLast(r);
+		}
+	}
+	// THE COMMANDER GUARDS WHERE HE IS GOING, NOT WHERE HE STANDS: a gun is worth the base he leaves, bought before he
+	// walks (his 12-13: no turret while he stays home; one or two as soon as he is about to leave)
+	if (Builder::gHomeSet && (Builder::gComm !is null)
+			&& (Builder::gComm.circuitDef !is null)) {
+		const int cd = int(Builder::gComm.circuitDef.id);
+		AIFloat3 p = Builder::gComm.GetPos(ai.frame);
+		if ((gComJobAt > 0) && (ai.frame - gComJobAt < 60 * SECOND) && OnMap(gComJobPos))
+			p = gComJobPos;
+		const float m = Catalog::gCostM[cd];
+		const float r = PostReach(cd);
+		const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+		if (OnMap(p) && (p.distance2D(Builder::gHomePos) <= leash + r)) {
+			homeM += m;
+			xs.insertLast(p.x);
+			zs.insertLast(p.z);
+			ms.insertLast(m);
+			rs.insertLast(r);
+		} else {
+			fieldM += m;
 		}
 	}
 	gArmyUX = xs;

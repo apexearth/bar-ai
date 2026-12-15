@@ -410,6 +410,7 @@ void IBuilderTask::AssignTo(CCircuitUnit* unit)
 
 bool IBuilderTask::sInReelect = false;
 IBuilderTask* IBuilderTask::sReelectTask = nullptr;
+const char* IBuilderTask::sRmWhy = nullptr;
 
 void IBuilderTask::RemoveAssignee(CCircuitUnit* unit)
 {
@@ -424,12 +425,20 @@ void IBuilderTask::RemoveAssignee(CCircuitUnit* unit)
 		manager->GetCircuit()->LOG("apex: strand %s at=%.0f,%.0f reelect=%d dead=%d", buildDef->GetDef()->GetName(),
 				buildPos.x, buildPos.z, sInReelect ? 1 : 0, IsDead() ? 1 : 0);
 	}
+	if (!IsDead() && (units.count(unit) > 0)) {
+		manager->GetCircuit()->LOG("apex: rm-hand t=%i #%i %s why=%s reelect=%d framed=%d",
+				manager->GetCircuit()->GetTeamId(), unit->GetId(),
+				(buildDef != nullptr) ? buildDef->GetDef()->GetName() : "-",
+				(sRmWhy != nullptr) ? sRmWhy : "other", sInReelect ? 1 : 0, (target != nullptr) ? 1 : 0);
+	}
+	sRmWhy = nullptr;
 
 	IUnitTask::RemoveAssignee(unit);
 	traveled.erase(unit);
 	executors.erase(unit);
 	ordSilent.erase(unit);
 	reexecN.erase(unit);
+	idleN.erase(unit);
 
 	HideAssignee(unit);
 }
@@ -1034,9 +1043,13 @@ void IBuilderTask::OnUnitIdle(CCircuitUnit* unit)
 		Execute(unit);
 		return;
 	}
-	if (++buildFails <= 2) {  // Workaround due to engine's ability randomly disregard orders
+	// apex: the re-send is per hand. Counted for the whole task, a crew's first two idles used it up and every later
+	// idle of any hand dropped that hand (544 planner hands a 20-min eco game came back taskless from live jobs).
+	++buildFails;
+	if (++idleN[unit] <= 2) {  // Workaround due to engine's ability randomly disregard orders
 		Execute(unit);
 	} else if (buildFails <= TASK_RETRIES) {
+		sRmWhy = "idle-retries";
 		RemoveAssignee(unit);
 	} else if (target == nullptr) {
 		SetDeathNote("retries");
@@ -1056,6 +1069,9 @@ void IBuilderTask::OnUnitIdle(CCircuitUnit* unit)
 		// site search answers on its own.
 		SetDeathNote("build-failed");
 		manager->AbortTask(this);
+	} else {
+		sRmWhy = "idle-retries";
+		RemoveAssignee(unit);
 	}
 }
 
@@ -1169,6 +1185,7 @@ void IBuilderTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 
 void IBuilderTask::OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
+	sRmWhy = "destroyed";
 	RemoveAssignee(unit);
 	// NOTE: AbortTask usually does not call RemoveAssignee for each unit
 	if (((target == nullptr) || units.empty()) && !unit->IsMorphing()) {
@@ -1682,6 +1699,7 @@ void IBuilderTask::ApplyPathUnbounded(const CQueryPathSingle* query)
 				unit->GetCircuitDef()->GetDef()->GetName(), endPos.x, endPos.z,
 				sqrtf(unit->GetPos(circuit->GetLastFrame()).SqDistance2D(endPos)),
 				static_cast<int>(units.size()));
+		sRmWhy = "hot-road";
 		RemoveAssignee(unit);
 		return;
 	}

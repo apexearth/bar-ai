@@ -34,7 +34,7 @@ int gOrcMex = 0;
 int OpenRaceMex()
 {
 	if (gOrcMex <= 0)
-		gOrcMex = ClaimExtractDef(false);
+		gOrcMex = ClaimExtractDef(null);
 	return gOrcMex;
 }
 

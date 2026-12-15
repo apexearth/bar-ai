@@ -95,6 +95,19 @@ float TowerCostEq(int d)
 	return Catalog::gCostM[d] + Catalog::gCostE[d] * BestConvRatio();
 }
 
+// THE HEAVIER GUN'S EXTRA KILL IS WORTH ONLY WHAT OF IT THE WAVE NEEDS. Both discounts below charged the lighter gun
+// its whole kill gap to the heavier one, on top of the share of the wave it stops, which is already in its gain: at
+// minute 2, with nothing in sight to need a Beamer, the LLT was priced at a fifth of its worth and every base turret
+// was a Beamer (Carrot 12-14: 333 metal in home guns by minute 5 against the release's 191, for the same count).
+float DefNeedShare(float myK, float oK)
+{
+	RiskFill();
+	const float w = gRkHost;
+	const float a = (myK < w) ? myK : w;
+	const float o = (oK < w) ? oK : w;
+	return (o > 0.f) ? (a / o) : 1.f;
+}
+
 float DefObsoleteShare(const array<int>@ b, int d, float affordM)
 {
 	if (b is null)
@@ -122,7 +135,7 @@ float DefObsoleteShare(const array<int>@ b, int d, float affordM)
 		if (oK <= myK)
 			continue;
 		const float oC = TowerCostEq(o);
-		const float s = myK / oK;
+		const float s = DefNeedShare(myK, oK);
 		if (s < share)
 			share = s;
 		if (!T1Tower(d) && (ai.frame >= gNextObsoleteLog)) {
@@ -864,6 +877,8 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 			}
 			Perf::Add("pw.slots", _tSl);
 			NoteDefSite(bestIsFront, bestIsRing, bestIsWall, bestIsKnot, bestKappa);
+			DefFamNote(bestAt, (bestIsFront ? 1 : 0) | (bestIsRing ? 2 : 0) | (bestIsWall ? 4 : 0)
+					| (bestIsLine ? 8 : 0) | (bestIsKnot ? 16 : 0) | (bestIsKeep ? 32 : 0));
 			// Is the chosen post in FRONT of the base or behind it? He reports
 			// towers landing behind, which the site list alone cannot show.
 			if (ai.frame >= gNextDefFwdLog) {
@@ -905,7 +920,11 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 		// A gun is re-sited within its own range by the executor's probe and
 		// keeps its worth; it is the unarmed classes whose fallback served
 		// nothing.
-		if ((cls != PROT_DEF) && Gate(GATE_SITE_BLOCKED, NearBlockedDef(at, d)))
+		// ...and a gun's probe that finds no other ground hands back the refused point: offered there, one front tower
+		// was started and killed unreach-safe 8 times in 3 minutes (Carrot 12-14)
+		if (Gate(GATE_SITE_BLOCKED, NearBlockedDef(at, d))
+			&& ((cls != PROT_DEF) || (unit is null)
+				|| NearBlockedDef(ProbedSite(Catalog::Def(d), Catalog::Def(int(unit.circuitDef.id)), at), d)))
 			continue;
 		// ROUTE THE WANT TO A HAND THAT CAN FULFIL IT. apexearth 2026-08-27:
 		// "if our defence want is for T3 we should *not* be routing it through
@@ -924,7 +943,8 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 			const float team = hTeamPow;
 			if ((team > 0.f) && (mine > 0.f) && (team > mine)) {
 				DwEnsure(d);
-				gDwTeam[d] = mine / team;
+				const float myK = PfTowerKill(d);
+				gDwTeam[d] = (myK > 0.f) ? DefNeedShare(myK, myK * team / mine) : (mine / team);
 				gain *= gDwTeam[d];
 			} else if ((hBehind > 1.f) && (mine > 0.f) && (TowerCostEq(d) <= hAffordM)) {
 				// SERIOUSLY BEHIND, THE BEST GUN (his 2026-10-12: lean into T3 defence, the one saving

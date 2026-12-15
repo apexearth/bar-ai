@@ -72,6 +72,16 @@ float LabBuilderFlow()
 	return gLabBuilderSpent / window;
 }
 
+float ArmyFlow()
+{
+	BudgetDecay();
+	const float tau = ai.GetTunable("apex_budget_tau", TUNE_BUDGET_TAU);
+	const float t = float(ai.frame) / float(SECOND);
+	if ((tau <= 1.f) || (t <= 1.f))
+		return 0.f;
+	return gSpent[ARMY] / (tau * (1.f - pow(2.718282f, -t / tau)));
+}
+
 // The target split of METAL SPENT. Deliberately one table in one place, so the
 // question "what are we trying to build" has a single answer. Every entry is
 // tunable.
@@ -92,7 +102,7 @@ float RawTarget(Cat c)
 	// normalisation below then pays for it out of every other category. See
 	// Military::LossArmyMult -- pressure-scaled and bounded, never a switch.
 	if (c == ARMY)
-		w *= Military::LossArmyMult() * Market::PersArmyMul() * Military::ProtectMult();
+		w *= Military::LossArmyMult() * Market::PersArmyMul() * Military::ProtectMult() * Market::TerritoryArmyMul();
 	return w;
 }
 

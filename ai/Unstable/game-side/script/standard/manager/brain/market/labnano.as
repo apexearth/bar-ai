@@ -146,7 +146,63 @@ float LabNanoGain(int d, float need)
 	const float dE = Catalog::gBuildPower[d] * gLnEDens;
 	const float g = (need < dM) ? need : dM;
 	gLnLastGain = g * LabNanoRun(dM, dE);
+	if (ArmyPriceOn())
+		gLnLastGain = ArmyPriceGain(gLnLastGain);
 	return gLnLastGain;
+}
+
+// ARMY PRICED IN THE DEFENCE CURRENCY (apex_army_price; his 12-11: army and defence share one price, but an army
+// also takes ground a tower never can). A metal of army is worth
+//   hold = what the market pays a metal of ground defence (best tower's gain / its cost, recent elections)
+//   take = the extractors they hold, each worth a spot's gain to us and the same denied to them, over the army it
+//          takes to win them (their seen army, or ours while theirs is unseen)
+// A lab turret's army flow over half the payback horizon, never past the army target's gap, at hold + take.
+float gApHold = -1.f, gApMexG = -1.f;
+float gApLastHold = 0.f, gApLastTake = 0.f, gApLastAdd = 0.f, gApGainSum = 0.f;
+int gApN = 0;
+bool gApOn = false, gApOnRead = false;
+
+bool ArmyPriceOn()
+{
+	if (!gApOnRead) {
+		gApOnRead = true;
+		gApOn = ai.GetTunable("apex_army_price", TUNE_ARMY_PRICE) > 0.f;
+	}
+	return gApOn;
+}
+
+float ArmyTakeRate()
+{
+	if ((gMsFoe <= 0) || (gApMexG <= 0.f))
+		return 0.f;
+	float need = Military::FoeArmyM();
+	const float ours = Military::OurArmyM();
+	if (need < ours)
+		need = ours;
+	if (need < 1.f)
+		need = 1.f;
+	return 2.f * float(gMsFoe) * gApMexG / need;
+}
+
+float ArmyPriceGain(float flowM)
+{
+	if (flowM <= 0.f)
+		return 0.f;
+	const float hold = (gApHold > 0.f) ? gApHold : 0.f;
+	const float take = ArmyTakeRate();
+	float gap = ArmyTarget() - ArmyValue();
+	if (gap < 0.f)
+		gap = 0.f;
+	float add = 0.5f * flowM * PayH();
+	if (add > gap)
+		add = gap;
+	gApLastHold = hold;
+	gApLastTake = take;
+	gApLastAdd = add;
+	const float g = add * (hold + take);
+	gApGainSum += g;
+	++gApN;
+	return g;
 }
 
 // After the ranking: what a lab nano was worth against the best ground tower beside it.
@@ -154,7 +210,7 @@ void LabNanoNoteRanked(array<Want@>@ ranked)
 {
 	if (!LabNanoOn() || (ranked is null))
 		return;
-	float nv = -1.f, tv = -1.f, ng = 0.f;
+	float nv = -1.f, tv = -1.f, ng = 0.f, hold = -1.f, mexG = -1.f;
 	for (uint i = 0; i < ranked.length(); ++i) {
 		Want@ r = ranked[i];
 		if (r is null)
@@ -165,7 +221,15 @@ void LabNanoNoteRanked(array<Want@>@ ranked)
 		} else if ((r.kind == WK_PROTECT) && (r.spotId == PROT_DEF) && (r.value > tv)) {
 			tv = r.value;
 		}
+		if ((r.kind == WK_PROTECT) && (r.spotId == PROT_DEF) && (r.mCost > 1.f) && (r.gain / r.mCost > hold))
+			hold = r.gain / r.mCost;
+		else if ((r.kind == WK_MEX) && (r.gain > mexG))
+			mexG = r.gain;
 	}
+	if (hold > 0.f)
+		gApHold = (gApHold < 0.f) ? hold : (gApHold + 0.2f * (hold - gApHold));
+	if (mexG > 0.f)
+		gApMexG = (gApMexG < 0.f) ? mexG : (gApMexG + 0.2f * (mexG - gApMexG));
 	if (nv < 0.f)
 		return;
 	++gLnOffers;
@@ -214,7 +278,14 @@ void LabNanoLog()
 		+ " def=" + formatFloat(Brain::ShareOf(Brain::DEFENCE), "", 0, 2)
 		+ "/" + formatFloat(Brain::TargetShare(Brain::DEFENCE), "", 0, 2)
 		+ " bp=" + formatFloat(Brain::ShareOf(Brain::BUILDPOWER), "", 0, 2)
-		+ "/" + formatFloat(Brain::TargetShare(Brain::BUILDPOWER), "", 0, 2));
+		+ "/" + formatFloat(Brain::TargetShare(Brain::BUILDPOWER), "", 0, 2)
+		+ " ap=" + (ArmyPriceOn() ? 1 : 0)
+		+ " hold=" + formatFloat(gApHold, "", 0, 4) + " take=" + formatFloat(ArmyTakeRate(), "", 0, 4)
+		+ " foeSpots=" + gMsFoe + "/" + gMsFoeBel + " mexG=" + formatFloat(gApMexG, "", 0, 2)
+		+ " gapM=" + int(ArmyTarget() - ArmyValue()) + " add=" + int(gApLastAdd)
+		+ " apGain=" + formatFloat((gApN > 0) ? (gApGainSum / float(gApN)) : 0.f, "", 0, 2));
+	gApGainSum = 0.f;
+	gApN = 0;
 	gLnOffers = 0;
 	gLnBeatTower = 0;
 	gLnWon = 0;

@@ -11,6 +11,23 @@ namespace Catalog {
 int gDefCount = 0;
 int gEdges = 0;          // who-builds-what edges (builder -> buildable def)
 
+// WHAT A GENERATOR MAKES IS WHAT THE ENGINE PAYS: the team's income multiplier scales every stream it makes, and the
+// extractor gains were priced with it while the def table's generation was not, so at +50 every generator, the fusion
+// with it, read two-thirds of its output beside an extractor upgrade (Carrot 12-14: 53 upgrades to 14 fusions by the
+// T2 hands). The raw stats stay for the game's own rules (wind offered only on a map averaging 5).
+array<float> gMakeMRaw, gMakeERaw;
+float gMakeMult = 1.f;
+void ScaleMake(float m)
+{
+	if ((m <= 0.f) || (m == gMakeMult) || (gMakeERaw.length() != gMakeE.length()))
+		return;
+	gMakeMult = m;
+	for (uint i = 0; i < gMakeE.length(); ++i) {
+		gMakeE[i] = gMakeERaw[i] * m;
+		gMakeM[i] = gMakeMRaw[i] * m;
+	}
+}
+
 array<float> gCostM;
 array<float> gCostE;
 array<float> gBuildTime;     // engine build-effort units; seconds = this / buildpower
@@ -21,6 +38,7 @@ array<float> gHealth;
 array<float> gExtractsM;     // mex extraction fraction
 array<float> gUpkeepM;
 array<float> gUpkeepE;       // NOTE: includes converter capacity (CircuitDef.cpp adds it)
+array<float> gCloakE;        // energy per second to hold the cloak (C++ cloaks it once that is under a tenth of income)
 array<float> gMakeM;         // net metal generation (excl. extraction, excl. conversion)
 array<float> gMakeE;         // net energy generation; wind map-averaged, tidal map-scaled
 array<float> gStoreM;
@@ -152,7 +170,7 @@ void Init()
 	gCostM.resize(n); gCostE.resize(n); gBuildTime.resize(n); gBuildPower.resize(n);
 	gSpeed.resize(n); gHealth.resize(n); gExtractsM.resize(n);
 	gLosR.resize(n);
-	gUpkeepM.resize(n); gUpkeepE.resize(n); gMakeM.resize(n); gMakeE.resize(n);
+	gUpkeepM.resize(n); gUpkeepE.resize(n); gCloakE.resize(n); gMakeM.resize(n); gMakeE.resize(n);
 	gStoreM.resize(n); gStoreE.resize(n); gConvCapacity.resize(n); gConvRatio.resize(n);
 	gMobile.resize(n); gFlyer.resize(n); gBuilder.resize(n); gWind.resize(n);
 	gNeedGeo.resize(n); gFloater.resize(n); gSub.resize(n); gNeedWater.resize(n); gHitsLand.resize(n); gAreaCells.resize(n); gAmphib.resize(n); gLimit.resize(n);
@@ -192,6 +210,7 @@ void Init()
 		gExtractsM[i]    = cdef.GetExtractsM();
 		gUpkeepM[i]      = cdef.GetUpkeepM();
 		gUpkeepE[i]      = cdef.GetUpkeepE();
+		gCloakE[i]       = cdef.GetCloakCost();
 		gMakeM[i]        = cdef.GetMakeM();
 		gMakeE[i]        = cdef.GetMakeE();
 		gStoreM[i]       = cdef.GetStoreM();
@@ -301,6 +320,8 @@ void Init()
 			&& (gSurfT[i] + gAirT[i] > 0.01f) && (gLimit[i] > int(TUNE_SCREEN_MAX)))
 			gLimit[i] = int(TUNE_SCREEN_MAX);
 	}
+	gMakeMRaw = gMakeM;
+	gMakeERaw = gMakeE;
 
 	// Who-builds-what, both directions. Outer loop is builders only, so this
 	// is (builders x defs) CanBuild lookups, once.

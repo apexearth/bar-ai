@@ -68,7 +68,7 @@ void PeelSurplus()
 		IUnitTask@ t = gLive[i];
 		if ((t is null) || t.IsDead() || (t.GetType() != Task::Type::BUILDER))
 			continue;
-		if ((t.buildDef is null) || (t.target is null))
+		if ((t.buildDef is null) || (t.target is null) || Market::PnOwnsTask(t))
 			continue;
 		array<CCircuitUnit@>@ crew = t.GetUnits();
 		if ((crew is null) || (crew.length() <= 1))
@@ -136,6 +136,7 @@ void PeelSurplus()
 			}
 			if (top is null)
 				break;
+			AiLog("apex: rm-by peel #" + top.id);
 			t.RemoveUnit(top);
 			++gPeeled;
 			++peeledNow;
@@ -181,7 +182,7 @@ void ConsolidateEnergy()
 		if ((t is null) || t.IsDead() || (t.GetType() != Task::Type::BUILDER))
 			continue;
 		const CCircuitDef@ d = t.buildDef;
-		if ((d is null) || (t.target is null) || (d.costM < minM))
+		if ((d is null) || (t.target is null) || (d.costM < minM) || Market::PnOwnsTask(t))
 			continue;   // walkers re-elect on their own
 		const float makeE = aiEconomyMgr.GetEnergyMake(d);
 		if (makeE <= 1.f)
@@ -231,6 +232,7 @@ void ConsolidateEnergy()
 			}
 			if (top is null)
 				break;
+			AiLog("apex: rm-by consolidate #" + top.id);
 			t.RemoveUnit(top);
 			++gConsolidated;
 			++moved;

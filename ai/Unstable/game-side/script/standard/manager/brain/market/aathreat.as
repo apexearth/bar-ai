@@ -603,7 +603,18 @@ float AatShareRatio()
 float AatShareCalc()
 {
 	float threat = gAatOurAirFrac;
-	if (Military::AirSeenEver() > 0.f) {
+	if (Military::AirSeenEver() <= 0.f) {
+		// their force before it is seen is an army the size of ours; the air a site expects is the prior wave's air
+		// (read as the whole force, the share stood at 12% of spend from minute 2 and the economy fell to x0.56)
+		const float airP = AirPriorM();
+		float whole = ArmyTargetFull();
+		const float seen = airP + Military::EnemyGroundCost();
+		if (seen > whole)
+			whole = seen;
+		const float force = (whole > 1.f) ? airP / whole : 0.f;
+		if (force > threat)
+			threat = force;
+	} else {
 		const float ground = Military::EnemyGroundCost();
 		const float force = (gAatAirMem + ground > 1.f) ? gAatAirMem / (gAatAirMem + ground) : 0.f;
 		const float loss = (gAatLossAll > 1.f) ? gAatLossAir / gAatLossAll : 0.f;

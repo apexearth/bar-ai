@@ -25,6 +25,7 @@ it loses; a number here is his, carried as the default, never as a threshold to 
 - Balances are the nets' to discover; the nets always decide, exploring by small nudges around what they would play.
 - A quantity is a continuous value over a generous range, never a few bins; an integer count is a real value the game rounds up.
 - Only a true impossibility vetoes an option; every judgement is a price, so the option can still be tried and learned.
+- A wrong decision is fixed by finding the cost the math does not see and adding it to the comparison the decision already makes. The fix is better arithmetic, not a new branch.
 - Proportional draws, not argmax, where weights mean ratios.
 - AI work is spread across frames; slower orders beat a hitch.
 
@@ -200,6 +201,7 @@ it loses; a number here is his, carried as the default, never as a threshold to 
 
 **Decisions**
 - A threshold, build order, cap, floor or exclusivity written by hand; a constant wearing a tunable's clothing.
+- A forced case: a value so large or small that it always wins or always loses, an always/never branch, or a special case added so one decision comes out right.
 - Overturning a ruling of his without asking him.
 
 **Economy and base**

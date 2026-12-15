@@ -40,6 +40,31 @@ bool MapShareOn()
 }
 
 float MapShareGap() { return gMsGap; }
+
+// THE ARMY'S SHARE OF INCOME FOLLOWS TERRITORY (apex_army_price; his 12-11: short of the map, spend more on army;
+// holding enough, less). Against what they are known to hold, not against the whole map: no one holds half of every
+// spot by minute 8, so that gap read the same in won and lost games. 1 + (fair - ours/(ours+theirs)) / fair, times the
+// chance the ground can be won back: (our army / theirs)^2, the square law, at most 1. Far outweighed, the lift fades
+// and army keeps only its hold price, where towers and economy outbid it (his 12-11: really losing, defend and rebuild).
+float TerritoryArmyMul()
+{
+	if (!ArmyPriceOn() || (gMsFoeBel <= 0) || (gMsFair <= 0.f))
+		return 1.f;
+	const float held = float(gMsOurs) / float(gMsOurs + gMsFoeBel);
+	if (held >= gMsFair)
+		return 1.f;
+	// ...and their income: the spots are what we know of it, and on a third of their income no split of ours
+	// outspends them (his 12-11). Then the trade has to come from defence that lives, not from army.
+	float can = float(gMsOurs) / float(gMsFoeBel);
+	if (can > 1.f)
+		can = 1.f;
+	const float theirs = Military::FoeArmyM();
+	if (theirs > 1.f) {
+		const float r = Military::OurArmyM() / theirs;
+		can *= (r < 1.f) ? (r * r) : 1.f;
+	}
+	return 1.f + can * (gMsFair - held) / gMsFair;
+}
 float MapShareMul() { return 1.f + gMsGap; }
 
 // A position's spot, nearest within 64 elmo (the cache want_tech's ally upgrade walk keeps).
@@ -226,8 +251,40 @@ void MsFinish()
 		foes = seats;
 	gMsFair = float(seats) / float(seats + foes);
 	gMsGap = (gMsOn && (gMsFair > gMsShare)) ? (gMsFair - gMsShare) : 0.f;   // the sweep also runs for small_hard
+	if (ArmyPriceOn())
+		MsBelieveFoe(foes, seats);
 	MsPickTarget();
 }
+
+// WHAT WE BELIEVE THEY HOLD (his 12-11: a picture of the ground they control and draw income from). Seen extractors,
+// plus what a player infers: they expanded as fast as we did, so the open spots nearest their start that we cannot see
+// now on their side of the map are theirs, up to the most we have held, scaled by seats (losing ours does not shrink theirs). A spot in our sight with nothing on it is not.
+int gMsFoeBel = 0;
+int gMsOursPeak = 0;
+void MsBelieveFoe(int foes, int seats)
+{
+	gMsFoeBel = gMsFoe;
+	const AIFloat3 box = aiSetupMgr.GetEnemyBoxCentre();
+	const uint n = gMsHeld.length();
+	if (!OnMap(box) || (n != gAllSpots.length()))
+		return;
+	if (gMsOurs > gMsOursPeak)
+		gMsOursPeak = gMsOurs;
+	const int want = int(float(gMsOursPeak) * float(foes) / float((seats > 0) ? seats : 1) + 0.5f) - gMsFoe;
+	if (want <= 0)
+		return;
+	const bool home = Builder::gHomeSet;
+	int cand = 0;
+	for (uint s = 0; s < n; ++s) {
+		const AIFloat3 p = gAllSpots[s];
+		if ((gMsHeld[s] != 0) || !OnMap(p) || (home && (p.distance2D(box) >= p.distance2D(Builder::gHomePos)))
+			|| ai.IsPosInLos(p))
+			continue;
+		++cand;
+	}
+	gMsFoeBel += (cand < want) ? cand : want;
+}
+int MapFoeBelieved() { return gMsFoeBel; }
 
 // The team operation's expansion target while we hold less than our share.
 bool MapShareExpansion(AIFloat3 &out at, float &out r)
@@ -293,6 +350,7 @@ void MapShareUpdate()
 		+ " ours=" + gMsOurs + " foe=" + gMsFoe + " spots=" + gMsSpots
 		+ " share=" + formatFloat(gMsShare, "", 0, 2)
 		+ " fair=" + formatFloat(gMsFair, "", 0, 2)
+		+ " terrMul=" + formatFloat(TerritoryArmyMul(), "", 0, 2) + " armyShare=" + formatFloat(Brain::TargetShare(Brain::ARMY), "", 0, 2)
 		+ " gap=" + formatFloat(gMsGap, "", 0, 2)
 		+ " armyTgt=" + formatFloat(before, "", 0, 0) + "->" + formatFloat(ArmyTargetFull(), "", 0, 0)
 		+ " stanceBar=" + formatFloat(MapShareMul(), "", 0, 2)

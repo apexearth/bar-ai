@@ -532,31 +532,13 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		// deepening past parity -- the winrate6 ledger showed thin gates
 		// dying WITH the base (81% of tower metal destroyed, K/D 0.65,
 		// against stock's concentrated 1.04).
-		if (isGate) {
-			const float gateFloor = siteWave
-					* tuneGateDepth;
-			if (gateFloor > threat)
-				threat = gateFloor;
-		}
-		// THE WAVE CAN ARRIVE ON ANY BEARING THEIR GROUND CAN WALK. Threat read
-		// from sightings and our own losses is zero on the flank that has not
-		// bled yet, and that is exactly where they go around (measured: the
-		// three enemy-facing bearings of the team hull empty, 79% of the
-		// team's guns inside it). A wall slot on a walkable bearing faces the
-		// wave prior, so a quiet gap is priced, not gated out.
-		if (isWall && (siteWave > threat) && GapWalkableAt(s))
-			threat = siteWave;
-		if (isKeep) {
+		// ONE PRICE FOR EVERY GUN (his 12-12, seeing three guns by a lone extractor and none by an extractor with two
+		// solars): the reason a site was proposed -- gate, wall gap, keep-out piece, extractor -- no longer sets its own
+		// danger. The gate's depth floor, the full wave at a walkable gap, the keep-out piece's wave and the extractor's
+		// per-depth gun count are gone; every site faces the same wave share and the same raid rates below.
+		if (isKeep)
 			keepA[si] = keepIds[si - keepStart];
-			if (siteWave > threat)
-				threat = siteWave;
-			const float kt = KoThreatM(keepA[si]);
-			if (kt > threat)
-				threat = kt;
-		}
-		// Exposure-scaled both ways -- see MexFloorFactor above.
-		const float mexFloorHere = (mexFloorWave > 0.f)
-				? (mexFloorWave * MexFloorFactor(s)) : 0.f;
+		const float mexFloorHere = 0.f;
 		// PLANTS NO LONGER CARRY A STANDING FLOOR. Giving every plant a
 		// mex-equivalent floor was mine, and it spammed the base: plants
 		// multiply, the floor is permanent, and the global allowance grew with
@@ -573,10 +555,7 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		// The cheap test first: the unguarded walk reads every metal spot,
 		// every standing tower and every ordered one, and only decides
 		// something where the floor would actually beat measured threat.
-		const bool floored = !isFront && (mexFloorHere > threat)
-				&& MexUnguardedInReach(s, reach);
-		if (floored)
-			threat = mexFloorHere;
+		const bool floored = false;
 		if ((siteWave > 0.f) && (gPfTotal > 1.f)) {
 			const float sStake = cached
 					? PfSiteStake(si) : FrontedStakeAt(s, reach);
@@ -630,8 +609,9 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		// is the asker's, applied outside it, so a con never inherits a
 		// commander's courage from a shared fill.
 		// A sheltered seat's rim takes no pull: the ally-front post does.
-		const bool pullBase = (wallPull > 0.f)
-				&& ((isWall && !sheltered && !koOwn) || isMexG || isAllyF || isKeep);
+		// (the demand pull that priced open wall, extractor, ally and keep-out slots apart from their stake, capped by
+		// the per-extractor gun count, is gone with the floors: defence's share of spend balances it in the planner)
+		const bool pullBase = false;
 		float foeHere = -1.f;
 		bool pullHere = false;
 		if (pullBase) {
@@ -674,26 +654,46 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		// sites only: a front site's stake is the fight, not the farm.
 		if (!isFront)
 			stake += MexStreamM(s, reach);
+		float beyondC = 0.f;
 		if (wantShield) {
 			const float dClose = wallOn ? WallAdds(s, reach)
 					: ClosureAdds(s, reach);
-			stake += sBeyond * dClose;
+			beyondC = sBeyond * dClose;
+			stake += beyondC;
 		}
 		// The ally-front post guards the ALLY'S holdings: our own stake
 		// reads ~zero at their door, so the site is staked by what the
 		// teammate published -- see the candidate's comment above.
-		if (isAllyF)
+		if (isAllyF) {
 			stake = allyStake;
-		// A wall slot stands in front of the TEAM's metal an army entering on
-		// its bearing reaches before it meets fire (protect_team.as) -- the
-		// weakest approach is worth what lies behind it, whoever owns it.
-		if (isWall || isKeep) {
-			const float behind = GapBehindAt(s);
-			if (behind > stake)
-				stake = behind;
+			beyondC = 0.f;
 		}
 		if (Gate(GATE_SITE_STAKE, (stake <= 1.f) && !pullHere))
 			continue;
+		// WHAT IT SHIELDS BEHIND IT FACES THE WAVE THAT STAKE INVITES, and what stands in its reach the raid its own stake
+		// invites: two claims, each stopped at its own size. Behind it read against the in-reach threat, a line slot with
+		// nothing in reach claimed the base (1.9k-10.7k) against a threat of 6-111 and stopped all of it with one tower
+		// (Carrot 12-14: hands 2,000 out beside a bare extractor were sent to line slots 4,700 away); with one threat
+		// sized by both, an outlying extractor's guard was priced as if it faced the wave aimed at the base.
+		float threatB = 0.f;
+		if ((beyondC > 0.f) && (siteWave > 0.f) && (gPfTotal > 1.f)) {
+			float shrB = beyondC / gPfTotal;
+			if (shrB > 1.f)
+				shrB = 1.f;
+			threatB = siteWave * shrB;
+			float heavyB = PfHeavyRef();
+			if (heavyB > beyondC)
+				heavyB = beyondC;
+			if (heavyB > threatB)
+				threatB = heavyB;
+			if (tuneWaveConc > 0.f) {
+				float concB = gRkHost;
+				if (concB > beyondC)
+					concB = beyondC;
+				if (concB > threatB)
+					threatB = concB;
+			}
+		}
 		const float cover0 = cached ? PfSiteCover(si)
 				: (isWall ? PfWallCover(si) : CoverAt(s));
 		// THE FRONT ROW IS A SOAK ROW: a def standing there is worth the fire
@@ -717,6 +717,17 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		if (short1 < 0.f)
 			short1 = 0.f;
 		float stopped = short0 - short1;
+		if ((beyondC > 0.f) && (threatB > 1.f) && (stake > beyondC)) {
+			float sb0 = (threatB - cover0) / threatB;
+			float sb1 = (threatB - cover1) / threatB;
+			sb0 = (sb0 > 0.f) ? sb0 : 0.f;
+			sb1 = (sb1 > 0.f) ? sb1 : 0.f;
+			stopped = ((stake - beyondC) * stopped + beyondC * (sb0 - sb1)) / stake;
+		} else if ((beyondC > 0.f) && (threatB > 1.f)) {
+			float sb0 = (threatB - cover0) / threatB;
+			float sb1 = (threatB - cover1) / threatB;
+			stopped = ((sb0 > 0.f) ? sb0 : 0.f) - ((sb1 > 0.f) ? sb1 : 0.f);
+		}
 		if (floored) {
 			const float gained = cover1 - cover0;
 			float gunC = cover0 - Military::UnitCoverAt(s) * ai.GetTunable("apex_unit_cover", TUNE_UNIT_COVER);
@@ -735,34 +746,13 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		const float dmRate = dmOn ? DefMeasuredAt(s) : 0.f;
 		const float sg = dmOn ? dmRate : (cached ? PfSiteSiege(si)
 				: (isWall ? PfWallSiege(si) : SiegeWith(s, cover0, siegeFrac)));
-		// AN UNGUARDED MEX IS EXPECTED TO DIE WITHIN THE EXPOSURE WINDOW --
-		// his prior, watched happen again 2026-08-30: "if we don't guard a
-		// mex then it will 100% die in the early game... a tick... costs us
-		// at least 1000 metal". The measured arrival rate at quiet ground
-		// (~1/180s) is a truth about ATTACKS SEEN, not about what happens
-		// to naked extractors; while NOTHING covers a floored mex slot, the
-		// rate floors at once per exposure window. Any cover at all returns
-		// the slot to the measured rates.
-		// ...and "covers" means a gun, as in MexUnguardedInReach: a squad
-		// passing by is gone before the raid comes.
-		if (floored && ((cover0 <= 0.f)
-				|| (cover0 - Military::UnitCoverAt(s) * ai.GetTunable("apex_unit_cover", TUNE_UNIT_COVER) <= 1.f))) {
-			const float lossS = horizW;   // same tunable, read once above
-			float mexHz = dmOn ? dmRate : ((lossS > 1.f) ? (1.f / lossS) : 0.f);
-			if (BareMexOn() && isMexG) {
-				const float bm = BareMexHzAt(s);
-				if (bm > mexHz)
-					mexHz = bm;
-			}
-			if (hz < mexHz)
-				hz = mexHz;
-		}
-		// ...and an uncovered extractor's guard sees that rate whichever threat priced the site (early the wave prior
-		// beats the floor, and the guard read the quiet measured rate: 0.0029 vs 0.0083; his 11-17, Ticks).
-		else if (isMexG && BareMexOn() && (hz < BareMexHzAt(s))
-			&& (cover0 - Military::UnitCoverAt(s) * ai.GetTunable("apex_unit_cover", TUNE_UNIT_COVER) <= 1.f)
-			&& MexUnguardedInReach(s, reach)) {
-			hz = BareMexHzAt(s);
+		// HOW OFTEN RAIDS REALLY REACH THIS GROUND, the same for every site: where no gun of ours stands, the measured
+		// rate bare ground at this depth is hit at (it was read for extractor sites alone, so a group of extractors and
+		// solars beside one read only the raids already seen there, often none).
+		if (BareMexOn() && (cover0 - Military::UnitCoverAt(s) * ai.GetTunable("apex_unit_cover", TUNE_UNIT_COVER) <= 1.f)) {
+			const float bm = BareMexHzAt(s);
+			if (bm > hz)
+				hz = bm;
 		}
 		const float face = FaceAt(s);
 		if (sg * face > hz)
@@ -788,7 +778,20 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 			if (hz < t3HzHere)
 				hz = t3HzHere;
 		}
-		float prevented = stakeK * hz * stopped;
+		// A BUILDING DIES ONCE: an unguarded one is worth its value times its survival, and the gun is worth the survival
+		// it adds (his 12-13/12-14: what is not protected is as good as lost; the turret brings it back to its worth).
+		// Survival over the stake horizon is the stream's own 1/(1 + rate x T). As a rate with no ceiling, a line slot on
+		// busy ground (8-27 arrivals per 1,000 s) read several times the stake it shields, and an outlying extractor's
+		// own guard (1.5) never outbid it (Carrot 12-14: 85-93% of outlying extractor time with no turret, release 18-27%).
+		float prevented = 0.f;
+		{
+			float sT = ai.GetTunable("apex_stake_horizon_s", TUNE_STAKE_HORIZON_S);
+			if (sT <= 1.f)
+				sT = 300.f;
+			const float s0 = 1.f / (1.f + hz * sT);
+			const float s1 = 1.f / (1.f + hz * (1.f - stopped) * sT);
+			prevented = stakeK * (s1 - s0) / sT;
+		}
 		// THE PULL FACES THE ENEMY. Uniform, it grew the wall by walk
 		// distance -- toward builder convenience, not the war (measured over
 		// four normal-play games: median tower bearing 45-116 degrees off the
@@ -876,6 +879,17 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		faceA[si] = face;
 		supA[si] = supG;
 		prevA[si] = prevented;
+		if (((isMexG && Builder::gHomeSet && (s.distance2D(Builder::gHomePos) > 1500.f)) || (isWall && WallSlotLine(si)))
+			&& (ai.frame >= gNextMexGLog[isMexG ? 0 : 1])) {
+			gNextMexGLog[isMexG ? 0 : 1] = ai.frame + 20 * SECOND;
+			AiLog("apex: defmexg t=" + ai.teamId + " " + Catalog::Def(d).GetName() + (isMexG ? " mexg" : " line")
+				+ " dHome=" + int(Builder::gHomeSet ? s.distance2D(Builder::gHomePos) : -1.f)
+				+ " stake=" + int(stake) + " stakeK=" + int(stakeK) + " inReach=" + int(sInReach) + " beyond=" + int(sBeyond)
+				+ " threat=" + int(threat) + " thrB=" + int(threatB) + " beyondC=" + int(beyondC) + " cov0=" + int(cover0) + " stop=" + formatFloat(stopped, "", 0, 3)
+				+ " hz=" + formatFloat(hz * 1000.f, "", 0, 3) + " sg=" + formatFloat(sg * 1000.f, "", 0, 3)
+				+ " open=" + formatFloat(Military::OpenFraction(s, reach), "", 0, 2) + " kappa=" + formatFloat(kappa, "", 0, 2)
+				+ " prev=" + formatFloat(prevented * 1000.f, "", 0, 2));
+		}
 		if (isAllyF && (ai.frame >= gNextAllyFLog)) {
 			gNextAllyFLog = ai.frame + 60 * SECOND;
 			AiLog("apex: allyfront cand at=" + int(s.x) + "," + int(s.z)

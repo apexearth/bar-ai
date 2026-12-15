@@ -36,7 +36,9 @@ void RehomeUpdate()
 	array<AIFloat3> cand;
 	for (uint s = 0; s < gAllSpots.length(); ++s)
 		cand.insertLast(gAllSpots[s]);
-	for (uint i = 0; i < ComLen(); ++i) {
+	const array<int>@ _or = ComOpenRows();
+	for (uint _oi = 0; _oi < _or.length(); ++_oi) {
+		const uint i = uint(_or[_oi]);
 		if ((gComState[i] & CS_COMING) == 0)
 			cand.insertLast(gComPos[i]);
 	}

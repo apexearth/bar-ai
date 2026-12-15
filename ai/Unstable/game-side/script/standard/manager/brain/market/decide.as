@@ -1465,11 +1465,12 @@ void ChargeTrip(Want@ w, CCircuitUnit@ unit)
 			? (gAssetsM + ArmyValue()) : Catalog::gCostM[int(unit.circuitDef.id)];
 	const AIFloat3 up = unit.GetPos(ai.frame);
 	// The learned risk's builder head is this term for the kinds it covers (risk.as).
-	w.tripM = (LearnedRiskOn() && (RiskKindIndex(w.kind) >= 0)) ? 0.f : (TripRiskFrom(up, w.pos) * worth);
+	float riskM = (LearnedRiskOn() && (RiskKindIndex(w.kind) >= 0)) ? 0.f : (TripRiskFrom(up, w.pos) * worth);
 	// A metal reclaim is a claim: the commander stakes only what there can kill him.
 	if ((w.kind == WK_RECLAIM) && (w.spotId == RCM_SPOT)
 		&& unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
-		w.tripM *= ComRaidF(unit, w.pos);
+		riskM *= ComRaidF(unit, w.pos);
+	w.tripM = riskM;
 	// tCost bills the walk out only; the builder also walks back to base,
 	// so the job pays for however much farther from home it leaves him.
 	const int ud = int(unit.circuitDef.id);
@@ -1480,8 +1481,13 @@ void ChargeTrip(Want@ w, CCircuitUnit@ unit)
 			w.backM = further / Catalog::gSpeed[ud] * WalkRate(Catalog::gBuildPower[ud]);
 		w.tripM += w.backM;
 	}
-	const float denom = FerryReprice(w, unit, c, c + w.tripM);
-	w.value = w.valueRaw * c / denom;
+	// the hand's expected loss comes off what the job earns over the payback horizon: divided into the cost it only
+	// shrank the score, and a trip that risked the commander still beat standing still
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float worthM = w.gain * ((hRaw > 1.f) ? hRaw : 900.f);
+	const float net = (riskM <= 0.f) ? 1.f : ((worthM > riskM) ? (1.f - riskM / worthM) : 0.f);
+	const float denom = FerryReprice(w, unit, c, c + w.backM);
+	w.value = w.valueRaw * c / denom * net;
 }
 
 // ONE WALK, SEVERAL JOBS. A trip out to the water serves the yard, the tube
@@ -2272,6 +2278,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		const double _tDb = Perf::T0();
 		IUnitTask@ debt = StallDebtPay(unit);
 		Perf::Add("dec.stalldebt", _tDb);
+		if ((debt !is null) && (PnHandOf(int(unit.id)) >= 0))
+			AiLog(Factory::T() + "apex: pn-skip t=" + ai.teamId + " p=" + PnHandOf(int(unit.id)) + " u=" + unit.id + " debt=1");
 		if (debt !is null)
 			return debt;
 	}
@@ -2280,11 +2288,25 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		const double _tCe = Perf::T0();
 		IUnitTask@ crewJob = CrewTake(unit);
 		Perf::Add("dec.crew", _tCe);
+		if ((crewJob !is null) && (PnHandOf(int(unit.id)) >= 0))
+			AiLog(Factory::T() + "apex: pn-skip t=" + ai.teamId + " p=" + PnHandOf(int(unit.id)) + " u=" + unit.id + " crew=1");
 		if (crewJob !is null)
 			return crewJob;
 	}
-	const bool planHand = BasePlanOn() && !aaEmerg && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
-	if (planHand && !ElecPending(unit)) {
+	const bool planHand = (BasePlanOn() || PlannerOn()) && !aaEmerg;
+	if (PlannerOn() && !(planHand && !ElecPending(unit))) {
+		const int pnOf = PnHandOf(int(unit.id));
+		if (pnOf >= 0)
+			AiLog(Factory::T() + "apex: pn-skip t=" + ai.teamId + " p=" + pnOf + " u=" + unit.id
+				+ " aa=" + (aaEmerg ? 1 : 0) + " elec=" + (ElecPending(unit) ? 1 : 0));
+	}
+	if (planHand && PlannerOn() && !ElecPending(unit)) {
+		const double _tPn = Perf::T0();
+		IUnitTask@ pj = PlannerAssign(unit);
+		Perf::Add("dec.plan", _tPn);
+		if (pj !is null)
+			return pj;
+	} else if (planHand && !ElecPending(unit)) {
 		const double _tBp = Perf::T0();
 		BasePlanStep();
 		IUnitTask@ curJ = aiBuilderMgr.ReelectTask();
@@ -2334,6 +2356,18 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	}
 	gElecFinishing = true;   // maketask.as charges the finish through ElecSpendRest
 	CrewNoteRun();
+	// FACTORIES HAVE ONE BRAIN: the planner prices every plant by what its lathe buys the army (PnArmyGain), so a hand it
+	// owns and did not place starts none (the commander built four T1 labs ahead of the advanced lab, Carrot 12-13). The
+	// rest of its work still falls through: closed whole, metal income stalled at 24/s against the release's 266.
+	if (planHand && PlannerOn()) {
+		for (int i = int(wants.length()) - 1; i >= 0; --i) {
+			Want@ fw = wants[uint(i)];
+			if ((fw !is null) && PbKind(fw.kind)) {
+				wants.removeAt(uint(i));
+				++gPnFallDropN;
+			}
+		}
+	}
 	// EXPOSURE IS A COST THE ASSET ITSELF PAYS. A want's return is reduced by
 	// the rate at which the thing is expected to be destroyed where it would
 	// stand, so an expensive structure on uninsured ground prices itself down

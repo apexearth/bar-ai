@@ -633,7 +633,7 @@ float HandValue(int d)
 	if ((bp <= 0.f) || (cost <= 1.f))
 		return 0.f;
 	float share = 1.f;
-	const int claimDef = ClaimExtractDef(false);
+	const int claimDef = ClaimExtractDef(null);
 	if ((gSpotStep > 0.f) && (Catalog::gSpeed[d] > 1.f) && (claimDef > 0)) {
 		const float job = Catalog::BuildSecondsAt(claimDef, bp);
 		const float walk = gSpotStep / Catalog::gSpeed[d];
@@ -700,6 +700,36 @@ float HandBest(bool ceiling)
 	return ceiling ? gHandBestCeil : gHandBestAny;
 }
 
+// A BETTER HAND THAT COMES LATER IS NOT BETTER: the plants offering the best hand turn out one each per build, so
+// while this plant lathes its own they deliver only so many; a gap past that is hands they cannot bring in time, and
+// deferring it left one plant making constructors for a gap of 58 (Carrot 12-14: 18 T1 hands to the release's 57).
+bool BestHandsCover(int d, CCircuitUnit@ fac, int gap)
+{
+	HandRefresh();
+	if ((fac is null) || (gHandBestAny <= 0.f))
+		return true;
+	const float ownBP = Brain::LineBuildPower(fac);
+	if ((ownBP <= 0.f) || (Catalog::gBuildTime[d] <= 0.f))
+		return true;
+	const float tOwn = Catalog::gBuildTime[d] / ownBP;
+	float made = 0.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f is fac) || (f.circuitDef is null))
+			continue;
+		const array<int>@ pr = Catalog::BuildsOf(int(f.circuitDef.id));
+		for (uint q = 0; q < pr.length(); ++q) {
+			const int b = pr[q];
+			if ((b <= 0) || (b >= int(gHandVal.length())) || (gHandVal[b] < gHandBestAny * 0.999f)
+				|| (Catalog::gBuildTime[b] <= 0.f))
+				continue;
+			made += tOwn * Brain::LineBuildPower(f) / Catalog::gBuildTime[b];
+			break;
+		}
+	}
+	return float(gap) <= made;
+}
+
 // This plant's hand is the one a floor's gap should take: a hand, scored in the same refresh as the best.
 bool HandIsBest(int d, bool ceiling)
 {
@@ -725,6 +755,10 @@ int ConsNeedAny(bool walkers = false)
 // mul: the constructor net's floor size (econet.as nncon), 1 = the rule's
 int ConsNeedAt(bool walkers, float mul)
 {
+	if (PlannerOn()) {
+		const int g = PnConsNeed() - ConsInFlightAny() - SpareHands(walkers ? 0 : 2);
+		return (g > 0) ? g : 0;
+	}
 	const float per = ai.GetTunable("apex_con_per_m", TUNE_CON_PER_M);
 	float want = ai.GetTunable("apex_con_base", TUNE_CON_BASE)
 			+ ConFloorIncomeTerm(per);
@@ -804,7 +838,7 @@ int SpotHandsOwed()
 				con = d;
 		}
 	}
-	const int claimDef = ClaimExtractDef(false);
+	const int claimDef = ClaimExtractDef(null);
 	if ((con < 0) || (claimDef <= 0) || (Catalog::gSpeed[con] <= 1.f))
 		return 0;
 	CacheSpots();
@@ -1211,6 +1245,7 @@ float RezLifeGain(int d, float eatPs, float medicG, float hFill, float hRez)
 			+ " fleetM=" + int(fleetM)
 			+ " life=" + int(life) + "/" + int(h)
 			+ " eat=" + formatFloat(eatPs, "", 0, 2)
+			+ " wrecks=" + int(gSafeWreckM) + "/" + int(gAllWreckM) + " repair=" + formatFloat(gRezRepairRate, "", 0, 2)
 			+ " wreckNet=" + int(wreck)
 			+ " medic=" + int(medic) + "/" + int(medicG)
 			+ " gain=" + int(g)
@@ -1520,34 +1555,6 @@ bool PatrolFodder(int d)
 	return (cd !is null) && cd.IsRoleAny(Unit::Role::SCOUT.mask);
 }
 
-// THE SCOUT FLEET GROWS WITH THE WAR (his 10-13: "in the late game a swarm is
-// delightfully distracting for enemy fire - early game we definitely don't need
-// a ton of these"; docs/doctrine.md: late, fodder runs at their base for vision and
-// distraction). The screen term buys scouts while their metal is under a share
-// of the army -- two for sight at least -- and stops there.
-const float SCOUT_ARMY_SHARE = 0.05f;
-int gScreenHaveAt = -1;
-bool gScreenRoom = true;
-bool ScreenFleetRoom()
-{
-	if (gScreenHaveAt == ai.frame)
-		return gScreenRoom;
-	gScreenHaveAt = ai.frame;
-	float have = 0.f, cheapest = 1e9f;
-	for (uint d = 1; d < gOwnCount.length(); ++d) {
-		if (!IsLateScout(int(d)))
-			continue;
-		const float c = Catalog::gCostM[int(d)];
-		if (Catalog::gAvailable[int(d)] && (c > 0.f) && (c < cheapest))
-			cheapest = c;
-		have += float(gOwnCount[d] + Brain::PendAnyOf(int(d))) * c;
-	}
-	float capM = SCOUT_ARMY_SHARE * ArmyValue();
-	if ((cheapest < 1e9f) && (capM < 2.f * cheapest))
-		capM = 2.f * cheapest;
-	gScreenRoom = have < capM;
-	return gScreenRoom;
-}
 // Constructors as a share of our mobile units, for the nets.
 float gConShareVal = 0.f;
 int gConShareAt = -100000;
@@ -2345,7 +2352,6 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	const float bestExt = BestExtract();
 	const float incA = Eco::MInc();
 	const float tLineBite = ai.GetTunable("apex_line_bite", TUNE_LINE_BITE);
-	const float tSpeedWorth = ai.GetTunable("apex_speed_worth", TUNE_SPEED_WORTH);
 	const float tCoverWorth = ai.GetTunable("apex_cover_worth", TUNE_COVER_WORTH);
 	const float tLosWorth = ai.GetTunable("apex_los_worth", TUNE_LOS_WORTH);
 	const float tScreenWorth = ai.GetTunable("apex_screen_worth", TUNE_SCREEN_WORTH);
@@ -2805,10 +2811,6 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				float unmet = rezStream - float(rezHave) * rezCap;
 				if (unmet > rezCap)
 					unmet = rezCap;
-				// A fleet losing more than it could ever return is not
-				// short of bots: the wrecks are under the enemy's guns.
-				if (Military::RezLostRateM() >= float(rezHave + 1) * rezCap)
-					unmet = 0.f;
 				rezEat = (unmet > 0.f) ? unmet : 0.f;
 				rezRestore = rezEat * roleMul;
 				continue;
@@ -3024,7 +3026,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// Measured against the fastest ground unit the GAME offers, not a
 			// flat 100 elmos/s: the bar is what may be raiding us, and we
 			// assume they built the fastest thing they could (apexearth).
-			ppc *= 1.f + (Catalog::gSpeed[d] / tFoeSpeed) * tSpeedWorth;
+			ppc *= SpeedWorthMul(d);
 			// Short contact: their income a fast unit can deny before their army answers (smallhard.as).
 			ppc *= 1.f + tShRaidW * Catalog::gSpeed[d] / tFoeSpeed;
 			if (ebLogNow)
@@ -3092,13 +3094,14 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// is actually a better choice than the pawn -- super high speed,
 			// los, and affordability"). Saturates on the same patrol shortfall
 			// the coverage term uses, so the screen stops being bought once the
-			// ground is watched.
+			// ground is watched. That shortfall is the screen's only stop: a share of the army on top held the opening to
+			// two Ticks, the raiders the release's unescorted constructors cannot catch (his 12-14).
 			{
 				WorthMeans();
 				const float mineM = Catalog::gCostM[d];
 				const float kS = tScreenWorth;
 				if ((kS > 0.f) && (mineM > 1.f) && (gWMCost > 1.f)
-					&& !Catalog::gFlyer[d] && ScreenFleetRoom())
+					&& !Catalog::gFlyer[d])
 				{
 					const float dash = 1.f + Catalog::gSpeed[d] / tFoeSpeed;
 					const float screen = kS * (Catalog::gLosR[d] / 1000.f)
@@ -3297,7 +3300,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// ppc, which is value per metal, exactly once. This also makes
 			// candGain comparable with the other kinds' absolute gains, which it
 			// was not before.
-			gainA *= Catalog::gCostM[d];
+			gainA *= Catalog::gCostM[d] * HeavyNeedShare(d, Catalog::gBuildPower[fid]);
 			const float vA = gainA / Catalog::gCostM[d];
 			if (aoeH > 0.f)
 				AoeRecord(d, aoeMul, roleW, roleWNo, vA,
@@ -3444,7 +3447,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				++gCfNoNeed;
 		}
 		if ((consNeedA > 0) && floorOn) {
-			if (!HandIsBest(d, false))
+			if (!HandIsBest(d, false) && BestHandsCover(d, fac, consNeedA))
 				++gCfHand;
 			else if (!FloorUnderCap(d))
 				++gCfCap;

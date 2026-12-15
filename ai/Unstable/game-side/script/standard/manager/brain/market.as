@@ -114,6 +114,7 @@
 #include "market/risk.as"          // the learned job risk (TUNE_LEARNED_RISK)
 #include "market/prodbrain.as"      // the base's production pick: one plant/tech/strategic choice, handed to a starter
 #include "market/basebrain.as"      // the base board: every want offered, one portfolio of what and how many
+#include "market/planner.as"        // the base planner: the base decides every project, free hands are assigned to start or help
 #include "market/decide.as"      // the arbiter: rank the Wants, pick one
 #include "market/execute.as"        // turning a won Want into a task
 #include "market/crewelect.as"      // one election per crew: nearby hands of a def share its answer

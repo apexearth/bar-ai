@@ -982,6 +982,38 @@ const int LC_TANK = 0, LC_MID = 1, LC_REACH = 2, LC_DPS = 3, LC_N = 4;
 // second: new wrecks off the same decaying ledger AirLossRate reads, plus the
 // repair backlog, which our own bots do close and so keeps a clearing horizon.
 float gRezRate = 0.f, gRezRepairRate = 0.f, gRezWreckRate = 0.f;
+// THE WRECKS A ROAD FROM HOME CAN REACH ALIVE: every patch's reclaim-or-rez metal (the field the ally team sees) times
+// the chance a hand walks there and lives. The death rate read 0 all game (a rez bot is no builder to the engine), so
+// the fleet was sized to every wreck born, front ones included, and lost 13 of ~20 bots a game (12-12).
+float gSafeWreckM = 0.f, gAllWreckM = 0.f;
+float SafeWreckWorkM()
+{
+	if (!Builder::gHomeSet)
+		return 0.f;
+	const float cell = 1024.f;
+	const float r = cell * 0.564f;   // a circle of the cell's own area
+	const int nx = int(float(AiTerrainWidth()) / cell) + 1;
+	const int nz = int(float(AiTerrainHeight()) / cell) + 1;
+	float safe = 0.f, all = 0.f;
+	for (int ix = 0; ix < nx; ++ix) {
+		for (int iz = 0; iz < nz; ++iz) {
+			const AIFloat3 c((float(ix) + 0.5f) * cell, 0.f, (float(iz) + 0.5f) * cell);
+			if (!OnMap(c))
+				continue;
+			const float w = ai.GetFieldWorkAt(c, r);
+			if (w <= 0.f)
+				continue;
+			all += w;
+			float risk = TripRiskFrom(Builder::gHomePos, c);
+			if (risk > 1.f)
+				risk = 1.f;
+			safe += w * (1.f - risk);
+		}
+	}
+	gSafeWreckM = safe;
+	gAllWreckM = all;
+	return safe;
+}
 int gRezWorkAt = -999999;
 float RezRateM()
 {
@@ -990,9 +1022,7 @@ float RezRateM()
 	gRezWorkAt = ai.frame;
 	const float h = ai.GetTunable("apex_rez_horizon", TUNE_REZ_HORIZON);
 	gRezRepairRate = ai.GetOwnRepairM() / ((h > 1.f) ? h : 120.f);
-	gRezWreckRate = Military::WreckRateM() - Military::RezLostRateM();
-	if (gRezWreckRate < 0.f)
-		gRezWreckRate = 0.f;
+	gRezWreckRate = SafeWreckWorkM() / ((h > 1.f) ? h : 120.f);
 	gRezRate = gRezRepairRate + gRezWreckRate;
 	return gRezRate;
 }
@@ -1399,6 +1429,47 @@ float FoeSpeedCap()
 	return gFoeSpeedCap;
 }
 
+// THE SPEED OUR GROUND ASKS FOR (his 12-12): the area we answer for is the map split between the sides and shared
+// with our mates; a unit must cross it in the warning a raid gives, the gap between the starts at the fastest
+// raider's speed. An 8v8 on a small map asks little speed, a 1v1 on a big one a lot.
+int gCoverNeedAt = -1000000;
+float gCoverNeed = 0.f;
+float CoverNeedSpeed()
+{
+	if (ai.frame - gCoverNeedAt < 10 * SECOND)
+		return gCoverNeed;
+	gCoverNeedAt = ai.frame;
+	const float w = float(AiTerrainWidth());
+	const float h = float(AiTerrainHeight());
+	const float area = w * h / (2.f * Military::AllyCount());
+	float gap = pow(w * w + h * h, 0.5f) * 0.5f;
+	if (Builder::gHomeSet) {
+		const AIFloat3 home = Builder::gHomePos;
+		const float g = home.distance2D(AIFloat3(w - home.x, 0.f, h - home.z));
+		if (g > 1.f)
+			gap = g;
+	}
+	gCoverNeed = pow(area, 0.5f) * FoeSpeedCap() / gap;
+	return gCoverNeed;
+}
+
+// Speed's worth, one rule for every reader: credit up to the speed our ground asks for, none past it, and only
+// while ground stands uncovered -- secure and covered, a unit is worth what it can fight (his 12-12).
+int gSpeedShortAt = -1;
+float gSpeedShort = 1.f;
+float SpeedWorthMul(int d)
+{
+	const float need = CoverNeedSpeed();
+	float s = (need > 1.f) ? (Catalog::gSpeed[d] / need) : 1.f;
+	if (s > 1.f)
+		s = 1.f;
+	if (gSpeedShortAt != ai.frame) {
+		gSpeedShortAt = ai.frame;
+		gSpeedShort = PatrolShort();
+	}
+	return 1.f + s * gSpeedShort * ai.GetTunable("apex_speed_worth", TUNE_SPEED_WORTH);
+}
+
 // COVERAGE IS QUANTITY TIMES SPEED (apexearth: "security coverage requires
 // quantity and speed"). One expensive unit cannot be in two places, and a
 // spread base is many places. To shadow raiders across the ground we hold
@@ -1429,7 +1500,7 @@ void PatrolCensus()
 		if (Catalog::gMobile[di]) {
 			// a scout patrols nothing (PatrolFodder), so it fills no patrol either
 			if (LineCombat(di) && !Catalog::gFlyer[di] && !(EarlyBallOn() && PatrolFodder(di)))
-				gPatHave += float(gOwnCount[d]) * Catalog::gSpeed[di];
+				gPatHave += float(gOwnCount[d]) * ((Catalog::gSpeed[di] < CoverNeedSpeed()) ? Catalog::gSpeed[di] : CoverNeedSpeed());
 			continue;
 		}
 		if ((Catalog::gMakeE[di] > 1.f) || (Catalog::gBuildsList[di].length() > 0))
@@ -1480,7 +1551,7 @@ float PatrolMiss()
 	if (sites < 1.f)
 		return 0.f;
 	const float have = gPatHave;
-	const float need = sites * FoeSpeedCap();
+	const float need = sites * CoverNeedSpeed();
 	if (need <= 0.f)
 		return 0.f;
 	float miss = 1.f - have / need;
@@ -2953,6 +3024,11 @@ bool StallCrawling(CCircuitUnit@ u, IUnitTask@ t, float done, Want@ e)
 		tripS = 2.f * tp.distance2D(e.pos) / spd;
 	const float ansS = (e.def !is null) ? Catalog::BuildSecondsAt(int(e.def.id), bpU) : 0.f;
 	const float fullS = (1.f - done) * Catalog::gBuildTime[d] / bpU;
+	// A HAND STILL WALKING HAS NO FRAME TO CRAWL: its job is done after the walk left and the build, not never. Read
+	// as a stopped frame, the commander was pulled off every fresh extractor walk the stall saw (12-14 Carrot: 17
+	// extractor trips cancelled in the first five minutes against the release's 3).
+	if ((t.target is null) && (spd > 1.f) && OnMap(tp))
+		return u.GetPos(ai.frame).distance2D(tp) / spd > tripS + ansS;
 	if (rate <= 0.f)
 		return true;
 	return (1.f - done) / rate > tripS + ansS + fullS;
@@ -3017,7 +3093,7 @@ void StallWatch()
 		const string nm = u.circuitDef.GetName();
 		if ((nm == "armcom") || (nm == "corcom") || (nm == "legcom"))
 			cand.insertAt(0, u);
-		else
+		else if (!PlannerOn())   // the base planner owns its hands: pulling one off while it re-handed the same order looped 84 times in a game
 			cand.insertLast(u);
 	}
 	// A WALKER FIRST, AND ONLY THEN SOMEBODY MID-BUILD. Abort() ends the
@@ -3045,6 +3121,13 @@ void StallWatch()
 			continue;
 		IUnitTask@ t = u.task;
 		++seen;
+		// A COMMANDER RUNNING HOME IS NOT A FREE HAND: what the stall gains is a generator, what pulling him back to
+		// build costs is him (12-14 watch: pulled onto a build twice in the 11 s after he chose to retreat from 17
+		// Warriors, and killed)
+		if (u.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && ComRetreating()) {
+			++rjTask;
+			continue;
+		}
 		if ((t is null) || (t.GetType() != Task::Type::BUILDER)) {
 			++rjTask;
 			continue;
@@ -3054,6 +3137,14 @@ void StallWatch()
 		if ((int(t.GetBuildType()) == int(Task::BuildType::ENERGY))
 			|| (int(t.GetBuildType()) == int(Task::BuildType::GEO)))
 			{ ++rjEnergy; continue; }
+		// ...and so is a hand lathing a generator's frame: the election sends a freed hand there when what is ordered
+		// covers the deficit, and freeing it again looped the commander every 4 s (12-14 Carrot: 56 interrupts in the
+		// first five minutes, no generator added)
+		{
+			CCircuitUnit@ tg = t.target;
+			if ((tg !is null) && (Catalog::gMakeE[int(tg.circuitDef.id)] > 1.f))
+				{ ++rjEnergy; continue; }
+		}
 		if ((pass == 0) && (Requests::Progress(t) > 0.01f)) {
 			++rjProg;
 			continue;

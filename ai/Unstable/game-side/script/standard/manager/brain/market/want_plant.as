@@ -1166,6 +1166,63 @@ float OwnedBestUnitWorth()
 	return best;
 }
 
+// The best combat unit a line fields, in the one unit-worth currency; 0 for a line with none.
+float BestLineUnitWorth(int plantId)
+{
+	float best = 0.f;
+	const array<int>@ prods = Catalog::gBuildsList[plantId];
+	for (uint p = 0; p < prods.length(); ++p) {
+		const int pd = prods[p];
+		if (!Catalog::gAvailable[pd] || !LineCombat(pd))
+			continue;
+		const float v = LineUnitWorth(pd);
+		if (v > best)
+			best = v;
+	}
+	return best;
+}
+
+int gLineWorthLogN = 0;
+void LogLineWorth(int plantId)
+{
+	if (gLineWorthLogN >= 12)
+		return;
+	++gLineWorthLogN;
+	string row = "";
+	const array<int>@ prods = Catalog::gBuildsList[plantId];
+	for (uint p = 0; p < prods.length(); ++p) {
+		const int pd = prods[p];
+		if (!Catalog::gAvailable[pd] || !LineCombat(pd))
+			continue;
+		row += " " + Catalog::Def(pd).GetName() + "=" + formatFloat(LineUnitWorth(pd), "", 0, 3)
+			+ "(ppc" + formatFloat(UnitPPC(pd), "", 0, 3) + ",wet" + formatFloat(WaterFightMul(pd), "", 0, 2)
+			+ ",spd" + int(Catalog::gSpeed[pd]) + ",m" + int(Catalog::gCostM[pd]) + ")";
+	}
+	AiLog("apex: line-worth-units t=" + ai.teamId + " " + Catalog::Def(plantId).GetName() + " foeSpd=" + int(FoeSpeedCap()) + " needSpd=" + int(CoverNeedSpeed()) + row);
+}
+
+// One more pad of a land line we run [army m/s] and its lathe: what a new line of another kind is fed like.
+// kin: that line's def.
+float KinPadMps(int dClass, float& out bp, int& out kin)
+{
+	bp = 0.f;
+	kin = -1;
+	float best = -1.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null) || (PlantClass(int(f.circuitDef.id)) != dClass))
+			continue;
+		float kbp = 0.f;
+		const float t = CopyLineMps(int(f.circuitDef.id), kbp);
+		if (t > best) {
+			best = t;
+			bp = kbp;
+			kin = int(f.circuitDef.id);
+		}
+	}
+	return best;
+}
+
 float UnlockWorth(int plantId)
 {
 	const float own = OwnedBestUnitWorth();
@@ -1440,13 +1497,15 @@ float LineUnitWorth(int pd)
 {
 	if (AmphibDead(pd) || ReachDead(pd))
 		return 0.f;
-	const float tFoeSpeed = FoeSpeedCap();
-	float v = UnitPPC(pd) * WaterFightMul(pd);
-	if (tFoeSpeed > 0.f)
-		v *= 1.f + (Catalog::gSpeed[pd] / tFoeSpeed)
-				* ai.GetTunable("apex_speed_worth", TUNE_SPEED_WORTH);
+	float v = UnitPPC(pd) * WaterFightMul(pd) * SpeedWorthMul(pd);
 	v *= 1.f + (Catalog::gLosR[pd] / 1000.f)
 			* ai.GetTunable("apex_los_worth", TUNE_LOS_WORTH);
+	// A STRONG UNIT NEEDS THE ECONOMY BEHIND IT (his 12-12, the Halberd): its worth is held to the share of one
+	// fill of our army spend it leaves for the rest, the form the unlock's bill already takes.
+	const float horA = ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
+	const float fillM = Eco::MInc() * Brain::TargetShare(Brain::ARMY) * ((horA > 1.f) ? horA : 180.f);
+	if ((fillM > 0.f) && (Catalog::gCostM[pd] > 0.f))
+		v *= fillM / (fillM + Catalog::gCostM[pd]);
 	return v;
 }
 
@@ -1928,6 +1987,27 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	string cand = "";
 	// his 10-13 test of the opening lab: 1 vehicles first, 2 bots first, 3 air first (his 10-20), 0 the market
 	const int firstLab = (Factory::gFactoryCount == 0) ? int(ai.GetTunable("apex_first_lab", TUNE_FIRST_LAB)) : 0;
+	// THE FIRST LINE IS PRICED BY WHAT IT FIELDS: every ground lab shared one production half and only the hills
+	// told them apart, so bots won every game (12-12, 48 games: no vehicle plant).
+	// Against the mean of the lines on offer, so a typical line keeps the army half it had.
+	float firstBest = 0.f;
+	if (Factory::gFactoryCount == 0) {
+		int nLines = 0;
+		for (uint i = 0; i < builds.length(); ++i) {
+			const int d = builds[i];
+			if (Catalog::gAvailable[d] && !Catalog::gMobile[d] && (Catalog::gBuildsList[d].length() > 0)
+				&& (PlantClass(d) == PC_LAND)) {
+				const float v = BestLineUnitWorth(d);
+				LogLineWorth(d);
+				if (v > 0.f) {
+					firstBest += v;
+					++nLines;
+				}
+			}
+		}
+		if (nLines > 0)
+			firstBest /= float(nLines);
+	}
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
 		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gSub[d])
@@ -1949,7 +2029,31 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// Past the line count a plant we do not run is not priced, and a copy of one we run keeps only its pad's
 		// production half: the spare-flow bound on it is the feed question the count stood in for.
 		float cBp = 0.f;
-		const float cThr = evAir ? -1.f : CopyLineMps(d, cBp);
+		float cThr = evAir ? -1.f : CopyLineMps(d, cBp);
+		// A NEW LINE OF A KIND WE RUN (vehicles beside bots) adds one pad like a copy does, fed by the same spare
+		// metal, and is worth its units over ours: it beats another copy of the first lab only when they are better.
+		// Better units also take over the army spend the standing line has now: that much metal a second, fielded
+		// at the better worth, needs no spare metal at all.
+		float padWorth = 1.f;
+		float reRoute = 0.f;
+		if (!evAir && (cThr < 0.f) && (dClass == PC_LAND) && (Factory::gFactoryCount > 0)
+			&& (PlantReachOf(d) <= OwnedDomainReach(dClass))) {
+			float kBp = 0.f;
+			int kin = -1;
+			const float kThr = KinPadMps(dClass, kBp, kin);
+			const float own = (kin > 0) ? BestLineUnitWorth(kin) : 0.f;
+			if ((kThr >= 0.f) && (own > 0.f) && UnlocksProduct(d)) {
+				cThr = kThr;
+				cBp = kBp;
+				padWorth = BestLineUnitWorth(d) / own;
+				if (padWorth > 1.f) {
+					float armyPs = Eco::MInc() * Brain::TargetShare(Brain::ARMY);
+					if (armyPs > kThr)
+						armyPs = kThr;
+					reRoute = armyPs * (padWorth - 1.f);
+				}
+			}
+		}
 		const bool padCopy = cThr >= 0.f;
 		const bool overD = waterOnly && !evAir && ((dClass != PC_WATER) || !navalEx);
 		if (overD && !padCopy)
@@ -2105,7 +2209,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// constructor half buys mohos and build power, which their tier does
 		// not devalue -- so a T2 lab is still bought for its cons.
 		float prodOwn = evAir ? Air::EvPlantProdYield(d, fillS0)
-				: (padCopy ? cFeed * pipe : prodHalf)
+				: (padCopy ? (cFeed * padWorth + reRoute) * pipe : prodHalf * ((firstBest > 0.f) ? (BestLineUnitWorth(d) / firstBest) : 1.f))
 					* FoeTierPlantMul(d) * LineTerrainMul(d) * TeamLineMul(d) * RecordLineMul(d) * TeamFrontMul(d);
 		// A LINE WE CANNOT FEED ADDS NO THROUGHPUT, air too (his 10-19: "we still build the second T2 plant too
 		// early... I'd never do that until I have multiple fusion alive with energy converters"). The ground
@@ -2328,7 +2432,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				+ " lineNeed=" + formatFloat(NeediestLine(nlp2), "", 0, 2)
 				+ " prod=" + formatFloat(prodOwn, "", 0, 2)
 				+ " con=" + formatFloat(conHalf, "", 0, 2)
-				+ " dupGain=" + formatFloat(dupGain, "", 0, 2)
+				+ " dupGain=" + formatFloat(dupGain, "", 0, 2) + " worth=" + formatFloat(padWorth, "", 0, 2) + " reroute=" + formatFloat(reRoute, "", 0, 2)
 				+ " thr=" + formatFloat(cThr, "", 0, 2) + " bp=" + int(cBp)
 				+ " spare=" + formatFloat(spareFeed, "", 0, 1) + " gapLeft=" + formatFloat(gapLeft, "", 0, 1)
 				+ " feed=" + formatFloat(padCopy ? cFeed : -1.f, "", 0, 2) + " over=" + (overD ? 1 : 0));
@@ -2417,6 +2521,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				+ "(con" + formatFloat(conHalf, "", 0, 2)
 				+ ",prod" + formatFloat(prodOwn, "", 0, 2)
 				+ ",reach" + formatFloat(gPlantReach[d], "", 0, 2)
+				+ ",worth" + formatFloat((firstBest > 0.f) ? (BestLineUnitWorth(d) / firstBest) : 1.f, "", 0, 2)
 				+ ",terr" + formatFloat(LineTerrainMul(d), "", 0, 2)
 				+ ",rec" + formatFloat(RecordLineMul(d), "", 0, 2)
 				+ ",rate" + formatFloat(rateMul, "", 0, 2)

@@ -666,6 +666,102 @@ int SpareHands(int kind = 2)
 	return n;
 }
 
+// THE NEXT JOB'S DOORSTEP (his 12-14): a hand with nothing it can feed waits beside the planned job nearest to being
+// worth starting, inside its reach, so it is there when that job's turn comes; waiting is a job too. Before this every
+// such hand guarded the one job that mattered most and 125 constructors stood in each other's way. A doorstep holds
+// the hulls that fit in the ring within reach of the site, each with room to walk.
+array<int> gSbU;
+array<int> gSbP;
+array<int> gSbUntil;
+int gSbN = 0, gSbFull = 0, gSbRoad = 0, gSbLogAt = 0;
+
+int StandbyCount(int pid)
+{
+	int n = 0;
+	for (uint i = 0; i < gSbP.length(); ) {
+		if (gSbUntil[i] < ai.frame) {
+			gSbU.removeAt(i);
+			gSbP.removeAt(i);
+			gSbUntil.removeAt(i);
+			continue;
+		}
+		if (gSbP[i] == pid)
+			++n;
+		++i;
+	}
+	return n;
+}
+
+IUnitTask@ StandbyNext(CCircuitUnit@ unit)
+{
+	if (!PlannerOn())
+		return null;
+	const int uid = int(unit.id);
+	for (uint i = 0; i < gSbU.length(); ++i) {
+		if (gSbU[i] == uid) {
+			gSbU.removeAt(i);
+			gSbP.removeAt(i);
+			gSbUntil.removeAt(i);
+			break;
+		}
+	}
+	const int ud = int(unit.circuitDef.id);
+	const float reach = Catalog::gBuildDist[ud];
+	const float hull = 32.f * float((Catalog::gFootX[ud] > 0) ? Catalog::gFootX[ud] : 1);
+	const AIFloat3 me = unit.GetPos(ai.frame);
+	const AIFloat3 home = Builder::gHomeSet ? Builder::gHomePos : me;
+	const int dwell = 20 * SECOND;
+	for (uint i = 0; i < gPnOrd.length(); ++i) {
+		PnProj@ q = gPnOrd[i];
+		if (q.gone || (q.t !is null) || (q.w is null) || (q.w.def is null) || (q.sv <= 0.f) || !OnMap(q.w.pos)
+			|| !unit.circuitDef.CanBuild(q.w.def) || PlFailed(q.w))
+			continue;
+		const float rT = 8.f * float(Catalog::gFootX[int(q.w.def.id)]);
+		const float rO = rT + reach;
+		const float room = 3.1416f * (rO * rO - rT * rT) / (hull * hull);
+		const int n = StandbyCount(q.id);
+		if (float(n) + 1.f > room) {
+			++gSbFull;
+			continue;
+		}
+		if (PnRoad(unit, q) <= 0.f) {
+			++gSbRoad;
+			continue;
+		}
+		float dx = home.x - q.w.pos.x;
+		float dz = home.z - q.w.pos.z;
+		float dl = sqrt(dx * dx + dz * dz);
+		if (dl < 1.f) {
+			dx = 1.f;
+			dz = 0.f;
+			dl = 1.f;
+		}
+		const float a = atan2(dz, dx) + ((n % 2 == 0) ? 1.f : -1.f) * 0.45f * float((n + 1) / 2);
+		const float r = rT + 0.6f * reach;
+		AIFloat3 at = AIFloat3(q.w.pos.x + r * cos(a), q.w.pos.y, q.w.pos.z + r * sin(a));
+		if (!OnMap(at))
+			at = q.w.pos;
+		if (me.distance2D(q.w.pos) <= rO)
+			at = me;
+		IUnitTask@ mt = aiBuilderMgr.Enqueue(TaskB::Move(Task::Priority::LOW, at, dwell));
+		if (mt is null)
+			return null;
+		gSbU.insertLast(uid);
+		gSbP.insertLast(q.id);
+		gSbUntil.insertLast(ai.frame + dwell);
+		++gSbN;
+		if (ai.frame >= gSbLogAt) {
+			gSbLogAt = ai.frame + 30 * SECOND;
+			AiLog(Factory::T() + "apex: standby t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + uid
+				+ " by " + q.w.def.GetName() + " at=" + int(q.w.pos.x) + "," + int(q.w.pos.z)
+				+ " sv=" + formatFloat(q.sv, "", 0, 2) + " here=" + (n + 1) + "/" + int(room)
+				+ " n=" + gSbN + " full=" + gSbFull + " road=" + gSbRoad + " standing=" + gSbU.length());
+		}
+		return mt;
+	}
+	return null;
+}
+
 IUnitTask@ IdleFloor(CCircuitUnit@ unit, const string &in why)
 {
 	if (unit is null)
@@ -709,6 +805,11 @@ IUnitTask@ IdleFloor(CCircuitUnit@ unit, const string &in why)
 	// cross-map assist is exactly the walk that kills him.
 	// Nothing can be fed right now: stand beside the work that matters most,
 	// and fall back to the class order only for work nobody priced.
+	if (!isComm) {
+		IUnitTask@ sb = StandbyNext(unit);
+		if (sb !is null)
+			return sb;
+	}
 	CCircuitUnit@ boss = BestJobBoss(unit);
 	if (boss is null)
 		@boss = FloorBoss(unit, true);

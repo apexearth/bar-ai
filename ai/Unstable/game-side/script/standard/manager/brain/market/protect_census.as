@@ -595,6 +595,42 @@ void LogFrontTowers()
 		+ " wallSlots=" + PfWallSlotCount());
 }
 
+// The purpose each recently proposed gun site was priced for, read back when one is started.
+array<AIFloat3> gDefFamAt(32);
+array<int> gDefFamBits(32, -1);
+int gDefFamI = 0;
+void DefFamNote(const AIFloat3& in at, int bits)
+{
+	for (uint i = 0; i < gDefFamAt.length(); ++i) {
+		if ((gDefFamBits[i] >= 0) && (gDefFamAt[i].distance2D(at) < 8.f)) {
+			gDefFamBits[i] = bits;
+			return;
+		}
+	}
+	gDefFamAt[gDefFamI] = at;
+	gDefFamBits[gDefFamI] = bits;
+	gDefFamI = (gDefFamI + 1) % int(gDefFamAt.length());
+}
+
+string DefFamAt(const AIFloat3& in at)
+{
+	int best = -1;
+	float bd = 64.f;
+	for (uint i = 0; i < gDefFamAt.length(); ++i) {
+		const float dd = gDefFamAt[i].distance2D(at);
+		if ((gDefFamBits[i] >= 0) && (dd < bd)) {
+			bd = dd;
+			best = gDefFamBits[i];
+		}
+	}
+	if (best < 0)
+		return "?";
+	if (best == 0)
+		return SiteIsMex(at) ? "mexguard" : "asset";
+	return ((best & 1) != 0 ? "front" : "") + ((best & 2) != 0 ? "ring" : "") + ((best & 4) != 0 ? "wall" : "")
+		+ ((best & 8) != 0 ? "line" : "") + ((best & 16) != 0 ? "knot" : "") + ((best & 32) != 0 ? "keep" : "");
+}
+
 void NoteDefSite(bool isFront, bool isRing, bool isWall, bool isKnot, float kappa)
 {
 	if (isWall)

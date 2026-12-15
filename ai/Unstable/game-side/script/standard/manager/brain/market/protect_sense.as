@@ -314,6 +314,7 @@ const int CLOSE_RAYS = 16;
 array<bool> gClAllyShield;
 array<Id>@  gShieldMates = null;
 int gNextAllyFLog = 0;
+array<int> gNextMexGLog = {0, 0};
 
 // THE TEAMMATE WHOSE BASE THE ENEMY MUST CROSS TO REACH OURS: a home within
 // 45 degrees of our bearing to them and nearer to them than we are, the one

@@ -166,9 +166,33 @@ final class Volley {
 	bool def = false;
 	int need = 0;
 	int stock0 = 0;       // summed stockpile of the assigned silos at launch
+	array<int> lastStock; // per silo, parallel to siloIds
+	int fired = 0;
+	int landedM = 0;      // metal of theirs seen killed by us inside the blast since launch
 	uint tick = 0;
 }
 array<Volley@> gVolleys;
+
+// A MISSILE THAT LANDED HAS SPENT THE GROUND (his 12-11: once missiles land in an area, the stuff there is likely
+// dead; more missiles there waste time their antis are being built in). The AI sees no missile, only the deaths it
+// can see: one of ours killing their units inside a volley's blast after launch is a landing. One warhead's radius
+// covers the volley's whole spread line, so the first landing ends the volley.
+void NukeNoteKill(const AIFloat3 &in pos, float costM)
+{
+	if (gWarheadR <= 0.f)
+		return;
+	for (uint v = 0; v < gVolleys.length(); ++v) {
+		Volley@ vol = gVolleys[v];
+		if (vol.fired <= 0)
+			continue;
+		for (uint s = 0; s < vol.spots.length(); ++s) {
+			if (vol.spots[s].SqDistance2D(pos) <= gWarheadR * gWarheadR) {
+				vol.landedM += int(costM);
+				break;
+			}
+		}
+	}
+}
 
 // Post-impact forgets, one entry per launched volley (stragglers seen
 // mid-flight get forgotten 30s after launch, volley finished or not).
@@ -856,13 +880,28 @@ void UpdateNukes()
 			CCircuitUnit@ u = ai.GetTeamUnit(Id(vol.siloIds[i]));
 			if (u is null) {
 				vol.siloIds.removeAt(i);
+				if (i < vol.lastStock.length())
+					vol.lastStock.removeAt(i);
 				continue;
 			}
 			mine.insertLast(u);
-			vStock += u.GetStockpile();
+			const int s = u.GetStockpile();
+			vStock += s;
+			if (i < vol.lastStock.length()) {
+				if (s < vol.lastStock[i])
+					vol.fired += vol.lastStock[i] - s;
+				vol.lastStock[i] = s;
+			}
 			++i;
 		}
 		bool done = (ai.frame >= vol.until) || (mine.length() == 0);
+		if (done) {
+			for (uint i = 0; i < mine.length(); ++i)
+				mine[i].CmdStop();
+			if (mine.length() > 0)
+				AiLog(Factory::T() + "apex: volley window closed -- " + vol.fired + " of " + vol.need
+					+ " fired, " + vStock + " left in its silos");
+		}
 		// A DEFENSIVE VOLLEY TRACKS ITS ARMY, and is called off if our own
 		// army has since closed to the ground -- missiles already flying are
 		// spent, but no more follow into our line.
@@ -902,10 +941,17 @@ void UpdateNukes()
 		// THE VOLLEY SPENDS ITS SIZE, NOT ITS SILOS' WHOLE STOCK: fired =
 		// this volley's own stock delta; at the sized count its silos stand
 		// down and go back in the pool for the next target.
-		if (!done && (vol.stock0 - vStock >= vol.need)) {
+		if (!done && (vol.landedM > 0) && !vol.def && ai.GetTunable("apex_nuke_landed_stop", TUNE_NUKE_LANDED_STOP) > 0.f) {
 			for (uint i = 0; i < mine.length(); ++i)
 				mine[i].CmdStop();
-			AiLog(Factory::T() + "apex: volley complete -- " + (vol.stock0 - vStock)
+			AiLog(Factory::T() + "apex: volley landed -- " + vol.fired + " of " + vol.need + " fired, kills seen "
+				+ vol.landedM + "m at " + int(vol.at.x) + "," + int(vol.at.z) + "; " + vStock + " kept in its silos");
+			done = true;
+		}
+		if (!done && (vol.fired >= vol.need)) {
+			for (uint i = 0; i < mine.length(); ++i)
+				mine[i].CmdStop();
+			AiLog(Factory::T() + "apex: volley complete -- " + vol.fired + " of " + vol.need
 				+ " fired, " + vStock + " left in its silos");
 			done = true;
 		}
@@ -1028,6 +1074,7 @@ void UpdateNukes()
 	int assigned = 0;
 	for (uint i = 0; (i < silos.length()) && (assigned < needed); ++i) {
 		vol.siloIds.insertLast(int(silos[i].id));
+		vol.lastStock.insertLast(silos[i].GetStockpile());
 		assigned += silos[i].GetStockpile();
 	}
 	vol.stock0 = assigned;
@@ -1237,11 +1284,8 @@ int NukeSalvoMax()
 // (~TUNE_ANTI_AT_ONCE each, never above an anti's own limit), our restock keeping pace with theirs, and the
 // race to full stock -- the antis over the target, k, holding `stock` now, refill (salvo - stock) at k per
 // restock and must get there before their silos can be full. k <= 0 asks the count alone.
-int AntisForSalvo(int k = -1, int stock = 0)
+float AntiAtOnce()
 {
-	const int s = NukeSalvoMax();
-	if (s <= 0)
-		return 0;
 	float per = ai.GetTunable("apex_anti_at_once", TUNE_ANTI_AT_ONCE);
 	int lim = 0;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
@@ -1253,8 +1297,15 @@ int AntisForSalvo(int k = -1, int stock = 0)
 	}
 	if ((lim > 0) && (float(lim) < per))
 		per = float(lim);
-	if (per < 1.f)
-		per = 1.f;
+	return (per < 1.f) ? 1.f : per;
+}
+
+int AntisForSalvo(int k = -1, int stock = 0)
+{
+	const int s = NukeSalvoMax();
+	if (s <= 0)
+		return 0;
+	const float per = AntiAtOnce();
 	int need = int(ceil(float(s) / per));
 	const float tA = AntiRestockS();
 	const int pace = int(ceil(gNpFoeRate * tA));

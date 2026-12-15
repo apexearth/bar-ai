@@ -114,9 +114,17 @@ float CBombTask::SplashSpacing(int frame)
 // A grid about as deep as it is wide, centred on the path, rows trailing.
 void CBombTask::AssignSlots(int frame)
 {
-	const float d = (manager->GetCircuit()->GetTunable("apex_air_form", 1.f) > 0.f) ? SplashSpacing(frame) : 0.f;
+	float d = (manager->GetCircuit()->GetTunable("apex_air_form", 1.f) > 0.f) ? SplashSpacing(frame) : 0.f;
 	const int n = (int)units.size();
 	const int cols = (int)std::ceil(std::sqrt((float)std::max(n, 1)));
+	// The grid fits the target cell (his 12-11: with a ton of bombers the formation grew too large). A plane outside
+	// the cell drops outside it, and a deep grid arrives in pieces; past that size the splash spacing gives way.
+	if ((cols > 1) && (manager->GetCircuit()->GetTunable("apex_air_form_fit", 1.f) > 0.f)) {
+		const float fit = 2.f * manager->GetCircuit()->GetTunable("apex_air_cluster_r", 900.f) / (float)(cols - 1);
+		if (d > fit) {
+			d = fit;
+		}
+	}
 	int i = 0;
 	for (CCircuitUnit* u : units) {
 		float lat = 0.f, depth = 0.f;

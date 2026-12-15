@@ -40,6 +40,7 @@ class Seat:
         self.lines: dict[str, list[tuple[int, str]]] = collections.defaultdict(list)
         self.deaths: list[tuple[int, str, str]] = []   # (frame, unit, killer) from [BARAI_DEATH]
         self.done_deaths: list[tuple[int, str]] = []   # (frame, unit), finished units only (built=1)
+        self.frames_lost: list[tuple[int, str, float]] = []  # (frame, unit, cost), building frames gone unfinished, no attacker
         self.kills: list[tuple[int, str, str]] = []    # (frame, their unit, our killer)
         self.foe_deaths: set[tuple[int, str]] = set()  # (frame, unit) of ours an enemy killed (not our own reclaim)
         self.building_kills: list[tuple[int, int, float, float]] = []  # (frame, killer uid, killer x, z), our buildings
@@ -60,7 +61,8 @@ KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ",
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
-        "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ")
+        "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
+        "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ")
 
 
 def load(match: Path) -> list[Seat]:
@@ -124,6 +126,9 @@ def load(match: Path) -> list[Seat]:
                     seats[int(d.group(2))].deaths.append((int(d.group(1)), d.group(3), d.group(5)))
                     if " built=1 " in raw:
                         seats[int(d.group(2))].done_deaths.append((int(d.group(1)), d.group(3)))
+                    elif " built=0 mob=0 " in raw and int(d.group(4)) < 0:
+                        seats[int(d.group(2))].frames_lost.append(
+                            (int(d.group(1)), d.group(3), float(c.group(2)) if c else 0.0))
                     at = int(d.group(4))
                     if at >= 0 and ally_of.get(at, at) != ally_of.get(int(d.group(2))):
                         seats[int(d.group(2))].foe_deaths.add((int(d.group(1)), d.group(3)))
@@ -268,11 +273,294 @@ def t2_cons_given_early(s: Seat):
 TICKS = ("armflea", "armfav", "corfav", "legscout")
 
 
+def expansion_denied_by_10(s: Seat):
+    """His 12-14: the fastest raiders are hard to catch, so they block the enemy's expansion unless its constructors
+    are escorted. Enemy extractors and constructors this seat killed before minute 10, in metal."""
+    return float(sum(_unit_metal(u) for f, u, k in s.kills
+                     if f < 10 * 1800 and ("mex" in u or "moho" in u or u.endswith(("ck", "cv", "ca", "cs")))))
+
+
 def mex_lost_to_ticks(s: Seat):
     """His 11-16, watching v0.5.14 vs WRDistilled on Carrot Mountains: we lose extractors to Ticks that one turret
     would stop; one turret can guard up to four extractors and pays for itself in about a minute. Extractors of this
     seat killed by a Tick or a scout car before minute 10."""
     return float(sum(1 for f, u, k in s.deaths if (k in TICKS) and ("mex" in u or "moho" in u) and f < 10 * 1800))
+
+
+def mex_unguarded_share(s: Seat):
+    """His 12-12, watching a base-planner replay against an older release: our extractors kept falling to raids because
+    almost none had a turret beside them, while the release's mostly did. Share of this seat's extractor snapshots,
+    minutes 4-20, with no building of ours whose ground weapon reaches it."""
+    tot = bare = 0
+    for f in sorted(s.bld_snaps):
+        if not (4 * 1800 <= f <= 20 * 1800):
+            continue
+        snap = s.bld_snaps[f]
+        guns = [(x, z, _air(n)[1]) for n, x, z in snap if _air(n)[1] > 0]
+        for n, x, z in snap:
+            if "mex" in n or "moho" in n:
+                tot += 1
+                if not any((gx - x) ** 2 + (gz - z) ** 2 <= r * r for gx, gz, r in guns):
+                    bare += 1
+    return bare / tot if tot else None
+
+
+OUTLYING_R = 1500.0
+
+
+def outlying_mex_unguarded_share(s: Seat):
+    """His 12-14: the constructors that go out to build extractors away from the base should build turrets out there,
+    covering as many extractors as they can. Share of this seat's extractor snapshots, minutes 4-20, standing more than
+    OUTLYING_R from its start, with no building of ours whose ground weapon reaches it."""
+    if s.start is None:
+        return None
+    sx, sz = s.start
+    tot = bare = 0
+    for f in sorted(s.bld_snaps):
+        if not (4 * 1800 <= f <= 20 * 1800):
+            continue
+        snap = s.bld_snaps[f]
+        guns = [(x, z, _air(n)[1]) for n, x, z in snap if _air(n)[1] > 0]
+        for n, x, z in snap:
+            if ("mex" in n or "moho" in n) and (x - sx) ** 2 + (z - sz) ** 2 > OUTLYING_R ** 2:
+                tot += 1
+                if not any((gx - x) ** 2 + (gz - z) ** 2 <= r * r for gx, gz, r in guns):
+                    bare += 1
+    return bare / tot if tot else None
+
+
+def metal_spilled_share(s: Seat):
+    """His 12-14: we cannot spend our metal fast enough; energy lags, and the jump to the advanced tier needs far more
+    energy than we plan for. Share of the metal this seat produced by minute 25 that spilled from a full bank."""
+    rows = [r for r in s.stats if r.get("frame", 0) <= 25 * 1800 and r.get("metalProduced")]
+    if not rows or rows[-1]["metalProduced"] < 1000:
+        return None
+    return rows[-1].get("metalExcess", 0.0) / rows[-1]["metalProduced"]
+
+
+ADV_PLANT = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy|amsub)$")
+LAT_START = re.compile(r"^latency (\S+) start=")
+LAT_DONE = re.compile(r"^latency (\S+) done=")
+
+
+def adv_plants_framed_together(s: Seat):
+    """His 12-14: an advanced plant is one investment at a time; framing a second while the first is unfinished splits
+    the energy and both come late. 1 if a second advanced plant was framed before the first one finished, else 0."""
+    open_ = 0
+    first = None
+    for f, b in sorted(s.lines["latency "]):
+        if (m := LAT_START.match(b)) and ADV_PLANT.match(m.group(1)):
+            if open_ > 0:
+                return 1.0
+            open_ += 1
+            first = first or f
+        elif (m := LAT_DONE.match(b)) and ADV_PLANT.match(m.group(1)):
+            open_ = max(0, open_ - 1)
+    return 0.0 if first is not None else None
+
+
+def no_aa_when_air_came(s: Seat):
+    """His 12-14: anti-air should stand at the base's edge before enemy air shows up, not after the first bombing run.
+    1 if no building of ours could shoot aircraft at the first snapshot after the enemy's first armed aircraft left its
+    plant, 0 if one could; None when the enemy built no armed aircraft."""
+    first = min((f for o in s.foes for f, u, _p in o.built if _air(u)[0] and _air(u)[1] > 0), default=None)
+    if first is None:
+        return None
+    later = sorted(f for f in s.bld_snaps if f >= first)
+    if not later:
+        return None
+    return 0.0 if any(_air(n)[2] > 0 for n, _x, _z in s.bld_snaps[later[0]]) else 1.0
+
+
+NUKEMATH = re.compile(r"antis=(\d+) .*volleyMax=(\d+)")
+
+
+def antis_short_of_volley(s: Seat):
+    """His 12-14: they launched volleys of about seven nukes and we stood one anti-nuke; the anti count follows the
+    missiles they fire at once. 1 if their biggest volley seen ever outgrew what our standing antis over the base stop
+    at once (TUNE_ANTI_AT_ONCE, six each) for a minute or more, else 0; None when no nuke came."""
+    rows = [(f, int(m.group(1)), int(m.group(2))) for f, b in s.lines["nukemath t="] if (m := NUKEMATH.search(b))]
+    rows = [r for r in rows if r[2] > 0]
+    if not rows:
+        return None
+    short = [f for f, a, v in rows if a * 6 < v]
+    return 1.0 if short and short[-1] - short[0] >= 1800 else 0.0
+
+
+def home_guns_at_5(s: Seat):
+    """His 12-14: early on, metal goes to extractors; towers inside the home base before anything threatens it slow the
+    opening. Ground guns standing within OUTLYING_R of the start at minute 5."""
+    if s.start is None or not s.bld_snaps:
+        return None
+    sx, sz = s.start
+    f = min(s.bld_snaps, key=lambda k: abs(k - 5 * 1800))
+    return float(sum(1 for n, x, z in s.bld_snaps[f]
+                     if _air(n)[1] > 0 and not _air(n)[0] and (x - sx) ** 2 + (z - sz) ** 2 <= OUTLYING_R ** 2))
+
+
+def home_gun_metal_at_5(s: Seat):
+    """His 12-14: the base builds the heavier T1 turret right away; the light one would save the early economy. Metal in
+    ground guns standing within OUTLYING_R of the start at minute 5."""
+    if s.start is None or not s.bld_snaps:
+        return None
+    sx, sz = s.start
+    f = min(s.bld_snaps, key=lambda k: abs(k - 5 * 1800))
+    return float(sum(_unit_metal(n) for n, x, z in s.bld_snaps[f]
+                     if _air(n)[1] > 0 and not _air(n)[0] and (x - sx) ** 2 + (z - sz) ** 2 <= OUTLYING_R ** 2))
+
+
+MEX_DROP = re.compile(r"^latency \w*mex\w* dropped=")
+
+
+def mex_trips_dropped_by_5(s: Seat):
+    """His 12-14 watch of the opening: extractor trips are cancelled half-way. Extractor jobs ended with no frame
+    raised by minute 5."""
+    return sum(1 for f, b in s.lines["latency "] if f <= 5 * 1800 and MEX_DROP.search(b))
+
+
+RAD_DONE = re.compile(r"^latency (?:arm|cor|leg)a?rad\w* done=")
+RAD_DEAD = re.compile(r"^unit-destroyed (?:arm|cor|leg)a?rad\w* ")
+
+
+def guards_before_contact(s: Seat):
+    """His 12-14 watch: the opening goes lab, solar, then a radar and light towers long before any enemy could have
+    walked to us. Radars and ground guns finished before minute 2."""
+    n = sum(1 for f, b in s.lines["latency "] if f < 2 * 1800 and RAD_DONE.search(b))
+    if s.bld_snaps:
+        f2 = min(s.bld_snaps, key=lambda k: abs(k - 2 * 1800))
+        n += sum(1 for name, _x, _z in s.bld_snaps[f2] if _air(name)[1] > 0 and not _air(name)[0])
+    return float(n)
+
+
+def no_radar_share(s: Seat):
+    """His 12-14 watch: 18 minutes in we stood no radar, so we could not see where an attack on the base would come
+    from. Share of minutes 3-25 with no radar of ours standing."""
+    ev = [(f, 1) for f, b in s.lines["latency "] if RAD_DONE.search(b)]
+    ev += [(f, -1) for f, b in s.lines["unit-destroyed "] if RAD_DEAD.search(b)]
+    ev.sort()
+    if not s.lines["latency "]:
+        return None
+    end = min(25 * 1800, max(f for f, _ in s.lines["latency "]))
+    if end <= 3 * 1800:
+        return None
+    n, off, i, k = 0, 0, 0, 0
+    for fr in range(3 * 1800, end, 1800):
+        while i < len(ev) and ev[i][0] <= fr:
+            n += ev[i][1]
+            i += 1
+        off += n <= 0
+        k += 1
+    return off / max(1, k)
+
+
+LAB_RECLAIM = re.compile(r"^exec t=\d+ \w+ #\d+ reclaim:(?:arm|cor|leg)(?:lab|vp|alab|avp|hp|ap|aap|sy|asy|fhp|amsub)\b")
+
+
+def plant_reclaims(s: Seat):
+    """His 12-14 watch: our only T1 lab was reclaimed and no T1 army came again. Plants of ours sent for reclaim."""
+    return sum(1 for f, b in s.lines["exec t="] if LAB_RECLAIM.search(b))
+
+
+ESC_DIAG = re.compile(r"escort-diag t=\d+ workers=\d+ short=(\d+) paired=(\d+)")
+
+
+def escorted_share(s: Seat):
+    """His 12-14: one or two Pawns keep a constructor alive; we paired none all game. Share of constructors owed an
+    escort that hold one, over the seat's escort samples."""
+    v = [min(1.0, int(m.group(2)) / int(m.group(1))) for _, b in s.lines["escort-diag "]
+         if (m := ESC_DIAG.search(b)) and int(m.group(1)) > 0]
+    return (sum(v) / len(v)) if v else None
+
+
+def mex_short_of_foe_at_5(s: Seat):
+    """His 12-14: too slow to the extractors at the start. Extractors the opponent stands at minute 5 beyond ours."""
+    if not s.bld_snaps or not s.foes:
+        return None
+
+    def mex_at(seat: Seat):
+        if not seat.bld_snaps:
+            return None
+        f = min(seat.bld_snaps, key=lambda k: abs(k - 5 * 1800))
+        return sum(1 for n, _x, _z in seat.bld_snaps[f] if "mex" in n or "moho" in n)
+    ours = mex_at(s)
+    theirs = [m for o in s.foes if (m := mex_at(o)) is not None]
+    if ours is None or not theirs:
+        return None
+    return float(max(0, max(theirs) - ours))
+
+
+def fus_short_of_foe_at_20(s: Seat):
+    """His 12-14: the opponent stands several fusions and we one; we are not trying to make more. Fusion reactors
+    (any tier) the opponent stands at minute 20 beyond ours."""
+    if not s.bld_snaps or not s.foes:
+        return None
+
+    def fus_at(seat: Seat):
+        if not seat.bld_snaps:
+            return None
+        f = min(seat.bld_snaps, key=lambda k: abs(k - 20 * 1800))
+        if abs(f - 20 * 1800) > 2 * 1800:
+            return None
+        return sum(1 for n, _x, _z in seat.bld_snaps[f] if "fus" in n)
+    ours = fus_at(s)
+    theirs = [m for o in s.foes if (m := fus_at(o)) is not None]
+    if ours is None or not theirs:
+        return None
+    return float(max(0, max(theirs) - ours))
+
+
+FUS_DONE = re.compile(r"^latency \w*fus\w* done=(\d+)")
+
+
+def fus_build_seconds(s: Seat):
+    """His 12-14: the basic constructors raise solars beside a fusion instead of helping it. Mean seconds a fusion
+    reactor (any tier) took from its start to standing, through minute 25."""
+    v = [int(m.group(1)) for f, b in s.lines["latency "] if f <= 25 * 1800 and (m := FUS_DONE.search(b))]
+    return (sum(v) / len(v)) if v else None
+
+
+ECO_PART = ("mex","moho", "solar", "advsol", "wind", "tide", "makr", "mmkr", "fus", "geo", "estor", "mstor", "nanotc")
+
+
+def _eco(n: str) -> bool:
+    return any(k in n for k in ECO_PART)
+
+
+def _guard_snaps(s: Seat):
+    """(eco buildings, ground guns) per building snapshot of this seat, minutes 4-20."""
+    for f in sorted(s.bld_snaps):
+        if 4 * 1800 <= f <= 20 * 1800:
+            snap = s.bld_snaps[f]
+            yield ([(n, x, z) for n, x, z in snap if _eco(n)],
+                   [(n, x, z, _air(n)[1]) for n, x, z in snap if _air(n)[1] > 0 and not _eco(n)])
+
+
+def eco_unguarded_share(s: Seat):
+    """His 12-12, watching a base-planner replay: whether a building got turrets looked arbitrary -- three by a lone
+    extractor, none by an extractor with two solars. Share of this seat's economy metal (extractors, generators,
+    converters, storage, nano turrets), minutes 4-20, with no ground gun of ours reaching it."""
+    tot = bare = 0.0
+    for eco, guns in _guard_snaps(s):
+        for n, x, z in eco:
+            c = _air(n)[3] or s.cost.get(n, 0.0)
+            tot += c
+            if not any((gx - x) ** 2 + (gz - z) ** 2 <= r * r for _g, gx, gz, r in guns):
+                bare += c
+    return bare / tot if tot else None
+
+
+def guns_over_small_stakes(s: Seat):
+    """The other half of the same remark: share of this seat's ground-gun metal, minutes 4-20, standing where the
+    economy metal in its reach is less than the gun's own cost."""
+    tot = over = 0.0
+    for eco, guns in _guard_snaps(s):
+        for g, gx, gz, r in guns:
+            c = _air(g)[3] or s.cost.get(g, 0.0)
+            stake = sum(_air(n)[3] or s.cost.get(n, 0.0) for n, x, z in eco if (gx - x) ** 2 + (gz - z) ** 2 <= r * r)
+            tot += c
+            if stake < c:
+                over += c
+    return over / tot if tot else None
 
 
 def raider_repeat_kills(s: Seat):
@@ -419,6 +707,17 @@ def no_converter_minutes(s: Seat):
 
 
 BASIC_MEX = re.compile(r"^(arm|cor|leg)mex$")
+
+
+def tech_start_income_neg(s: Seat):
+    """12-13: the advanced lab was started again and again on an economy that could not feed it, and every other build
+    starved while its bill stood. Metal income (m/s) at the last stats row before the first advanced plant was started,
+    negated (started on a stronger economy is better). None when no advanced plant was started."""
+    t0 = next((r["techStart"] for r in s.stats if r.get("techStart", -1) > 0), None)
+    if t0 is None:
+        return None
+    rows = [r for r in s.stats if r["frame"] <= t0]
+    return -float(rows[-1].get("mInc", 0.0)) if rows else None
 
 
 def mex_by_3_neg(s: Seat):
@@ -704,6 +1003,65 @@ def own_extractors_reclaimed(s: Seat):
     return float(sum(1 for _f, b in s.lines["exec t="] if MEX_RECLAIM.search(b)))
 
 
+def frames_abandoned(s: Seat):
+    """12-12, a 2v2 watch game: constructors leave unfinished jobs, extractors most, so they are not done and some
+    decay away and have to be started again. Building frames of ours that ended unfinished with no enemy involved
+    (decayed or taken back), per game; the releases lose 4-10, the planner build 15-20."""
+    if not s.deaths:
+        return None
+    return float(len(s.frames_lost))
+
+
+def frames_dropped_share(s: Seat):
+    """12-13, Carrot Mountains 1v1: constructors drop what they start so often that much of it is never finished, and
+    dropping a job should be rare (that day 2,862 planner extractor starts failed against 1,953 done, and 94 advanced
+    lab starts gave 10 labs). Building frames of ours that ended unfinished with no enemy involved, as a share of the
+    buildings the seat started (those plus the ones it finished), by their metal (allBuilt carries metal)."""
+    if not s.deaths or not s.stats:
+        return None
+    done = sum(v for n, v in _built(s.stats[-1]).items() if unit_speed(n) == 0.0)
+    lost = sum(c for _f, _u, c in s.frames_lost)
+    return lost / (done + lost) if done + lost > 0 else None
+
+
+GANTRY = re.compile(r"^(arm|cor|leg)(gant|shltx|gantuw|shltxuw)$")
+ADV_PLANT = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy)$")
+
+
+def _first_seen(s: Seat, pat):
+    """(name, x, z) -> first building-snapshot frame it stood in, for buildings matching pat."""
+    out: dict[tuple[str, int, int], int] = {}
+    for f in sorted(s.bld_snaps):
+        for n, x, z in s.bld_snaps[f]:
+            if pat.match(n):
+                out.setdefault((n, int(x) // 32, int(z) // 32), f)
+    return out
+
+
+def rich_no_gantry_minutes(s: Seat):
+    """12-13, Carrot Mountains 1v1: the enemy fielded Titans on less economy while we had many advanced labs and no
+    gantry. Usually one advanced lab, then economy, then gantries; a seat on 200+ metal a second without one is most
+    likely wrong (his example, a tendency and not a rule). Minutes sampled at 200+ metal income with no gantry standing."""
+    if not s.stats or not s.bld_snaps:
+        return None
+    g = sorted(_first_seen(s, GANTRY).values())
+    first = g[0] if g else None
+    rows = [r for r in s.stats if r.get("mInc", 0) >= 200.0]
+    if not rows:
+        return 0.0
+    step = (s.stats[1]["frame"] - s.stats[0]["frame"]) / 1800.0 if len(s.stats) > 1 else 0.5
+    return step * sum(1 for r in rows if first is None or r["frame"] < first)
+
+
+def adv_plants_before_gantry(s: Seat):
+    """Same report: advanced plants standing before the first gantry (all of them when none came)."""
+    a = list(_first_seen(s, ADV_PLANT).values())
+    if not a:
+        return None
+    g = sorted(_first_seen(s, GANTRY).values())
+    return float(sum(1 for f in a if not g or f < g[0]))
+
+
 def no_constructor_minutes(s: Seat):
     """11-27, Battle Blitz: builders that can make units make none, and the seat runs short of build power (the
     commander and the lab both offer a constructor there; 0 standing for 14 minutes in the 11-26 Blitz games, 3 by
@@ -951,6 +1309,21 @@ def nuke_kills_nothing(s: Seat):
         if not any(f <= kf <= f + 2700 and "silo" in killer for kf, _u, killer in s.kills):
             dry += 1
     return dry / len(vols)
+
+
+VOLLEY_END = re.compile(r"(\d+) of (\d+) fired")
+
+
+def nuke_fired_past_plan(s: Seat):
+    """A nuke volley fires the missiles it planned and stops; once its missiles land, the rest stay in the silos
+    (12-11: about ten missiles landed in one zone and the silos kept firing). Missiles fired beyond the volley's
+    planned count, per finished volley. Builds before 12-12 do not log the count and read as no data."""
+    ends = [b for k in ("volley window closed", "volley landed", "volley complete") for _f, b in s.lines[k]]
+    got = [VOLLEY_END.search(b) for b in ends]
+    got = [(int(m.group(1)), int(m.group(2))) for m in got if m]
+    if not got:
+        return None
+    return sum(max(0, f - n) for f, n in got) / len(got)
 
 
 HEAVY_BOMBERS = ("corcrwh", "armliche", "armblade")
@@ -1353,6 +1726,17 @@ def energy_stalled_share(s: Seat):
     from minute 5 on in which builders asked for more energy than they got (v0.5.23 vs v0.5.18, 12 games: 0.33 and
     0.53 of minutes 10-15, 0.49 and 0.56 of minutes 15-20)."""
     return _stalled_share(s, "eStall")
+
+
+def opening_energy_stalled_share(s: Seat):
+    """12-13, his watch game on Carrot Mountains: the commander set down a lab and two extractors (950 and 500 energy
+    each against a 1,000 bank), ran out of energy, then built a wind turbine that itself costs energy, while a solar
+    needs none to build. Share of the first 4 minutes in which builders asked for more energy than they got (that
+    build: 0.58, v0.5.28 0.03)."""
+    rows = [r for r in s.stats if r["frame"] <= 4 * 1800 and "resSamp" in r]
+    if not rows or rows[-1]["frame"] < 4 * 1800 or rows[-1]["resSamp"] <= 0:
+        return None
+    return rows[-1].get("eStall", 0) / rows[-1]["resSamp"]
 
 
 def metal_stalled_share(s: Seat):
@@ -1973,6 +2357,7 @@ CHECKS = [
     ("t2->1st moho (min)", t2_to_first_moho, "median", 0.5, None),
     ("t2->4th moho (min)", t2_to_four_moho, "median", 1.0, 3.0),     # "1x to 4x ... within three minutes"
     ("lab-job leaves/job", lab_job_leaves, "median", 0.10, 0.0),     # "no good reason it should walk away"
+    ("-income at T2 start", tech_start_income_neg, "median", 3.0, None),
     ("adv plant frame x", adv_plant_frame_x, "median", 0.5, 1.5),    # "4.5 minute T2 lab turned into 7"
     ("near-done /10k built", near_done_stripped, "mean", 0.1, 0.0),  # "we should stop doing that"
     ("t2 cons given early", t2_cons_given_early, "mean", 0.25, 0.0), # "upgrade our metal extractors" first
@@ -1985,6 +2370,25 @@ CHECKS = [
     ("com minutes on their half", com_their_half_minutes, "mean", 0.5, None),  # "the com got caught out in danger"
     ("com lost on their half", com_lost_their_half, "mean", 0.05, 0.0),
     ("mex lost to ticks by 10 min", mex_lost_to_ticks, "mean", 0.5, 0.0),  # one turret guards up to four extractors
+    ("extractors with no turret reaching them", mex_unguarded_share, "mean", 0.10, None),
+    ("outlying extractors with no turret", outlying_mex_unguarded_share, "mean", 0.10, 0.0),
+    ("metal spilled from a full bank", metal_spilled_share, "mean", 0.05, None),
+    ("second advanced plant framed before the first stood", adv_plants_framed_together, "mean", 0.10, 0.0),
+    ("no anti-air standing when enemy air came", no_aa_when_air_came, "mean", 0.25, 0.0),
+    ("ground guns at home by minute 5", home_guns_at_5, "mean", 1.0, None),
+    ("metal in ground guns at home by minute 5", home_gun_metal_at_5, "mean", 60.0, None),
+    ("radars and ground guns standing by minute 2", guards_before_contact, "mean", 0.5, 0.0),
+    ("enemy extractors and constructors killed by minute 10 (metal, neg)", lambda s: -expansion_denied_by_10(s), "mean", 50.0, None),
+    ("anti-nukes short of their volley for a minute", antis_short_of_volley, "mean", 0.25, 0.0),
+    ("extractors short of the opponent at minute 5", mex_short_of_foe_at_5, "mean", 1.0, 0.0),
+    ("extractor trips dropped by minute 5", mex_trips_dropped_by_5, "mean", 1.0, None),
+    ("minutes with no radar standing (share of 3-25)", no_radar_share, "mean", 0.10, 0.0),
+    ("plants of ours sent for reclaim", plant_reclaims, "mean", 0.25, None),
+    ("constructors owed an escort that hold one (neg)", lambda s: (None if (v := escorted_share(s)) is None else -v), "mean", 0.10, None),
+    ("fusions short of the opponent at minute 20", fus_short_of_foe_at_20, "mean", 0.5, 0.0),
+    ("seconds a fusion takes to build", fus_build_seconds, "mean", 30.0, None),
+    ("economy metal with no gun reaching it", eco_unguarded_share, "mean", 0.10, None),
+    ("gun metal guarding less than its cost", guns_over_small_stakes, "mean", 0.10, None),
     ("raider repeat kills /10min", raider_repeat_kills, "mean", 0.5, 0.0),  # "stop chasing after it" out of sight
     ("their mex killed /10min (neg)", their_mex_killed, "mean", 2.0, None),  # choke their economy, not only their base
     ("their army / ours, 8-12 min", outarmied, "mean", 0.25, None),     # react to an opponent who builds a lot of army
@@ -2016,7 +2420,11 @@ CHECKS = [
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
     ("army when the advanced lab starts (neg)", army_at_t2_start_neg, "median", 300.0, None),
     ("advanced lab start minute, non-economy seats (neg)", t2_start_minute_neg, "median", 0.75, None),
-    ("own extractors reclaimed", own_extractors_reclaimed, "mean", 0.5, 0.0),  # a working extractor is not a generator to retire
+    ("own extractors reclaimed", own_extractors_reclaimed, "mean", 0.5, 0.0),
+    ("frames left unfinished to decay", frames_abandoned, "mean", 1.0, 0.0),  # jobs walked off before done  # a working extractor is not a generator to retire
+    ("share of started buildings dropped", frames_dropped_share, "mean", 0.03, 0.0),  # dropping a job should be rare
+    ("minutes at 200+ metal income with no gantry", rich_no_gantry_minutes, "mean", 1.0, 0.0),  # a tendency, his 12-13
+    ("advanced plants standing before the first gantry", adv_plants_before_gantry, "mean", 0.5, None),
     ("defence under half its target while buildings die", defence_short_minutes, "mean", 0.10, 0.0),
     ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
     ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
@@ -2037,6 +2445,7 @@ CHECKS = [
     ("aircraft handed to a ground attack", air_to_ground, "mean", 0.0, 0.0),
     ("commander withdraws from 4,000+ away", com_flees_far, "mean", 0.0, 0.0),
     ("nuke volleys that killed nothing", nuke_kills_nothing, "mean", 0.25, None),
+    ("nuke missiles fired past a volley's plan", nuke_fired_past_plan, "mean", 0.0, 0.0),
     ("heavy bombers zeroed before a run", heavy_bomber_zeroed, "mean", 0.0, 0.0),
     ("bomber strikes at a mobile unit they cannot kill in a pass", bomb_mobile_no_kill, "mean", 0.0, 0.0),
     ("air metal lost, share of air trade", air_trade_share, "mean", 0.05, None),
@@ -2053,6 +2462,7 @@ CHECKS = [
     ("T1 lab army share from minute 10 (neg)", t1_lab_army_share_neg, "mean", 0.05, None),   # mean: a median falls between map clusters
     ("army share (neg)", army_share, "median", 0.03, None),
     ("share of the game stalled on energy", energy_stalled_share, "mean", 0.05, None),
+    ("share of the first 4 minutes stalled on energy", opening_energy_stalled_share, "mean", 0.05, None),
     ("share of the game stalled on metal", metal_stalled_share, "mean", 0.05, None),
     ("-log income at 20", income_at_20, "median", 0.15, None),  # his eco target, minute 20
     ("water-only weapons share against a fleet (neg)", no_water_weapons_vs_ships, "mean", 0.03, None),

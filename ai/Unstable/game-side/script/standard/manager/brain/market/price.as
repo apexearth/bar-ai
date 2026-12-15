@@ -227,7 +227,15 @@ void TrackEPull()
 	const float dem = Eco::EPull() - ConvUseE();
 	const float d0 = (dem > 0.f) ? dem : 0.f;
 	gEDemandPk = (d0 > gEDemandPk) ? d0 : (0.97f * gEDemandPk + 0.03f * d0);
+	gEPullEma = (gEPullEma < 0.f) ? d0 : (0.9f * gEPullEma + 0.1f * d0);
 	ErTrackE();
+}
+// The pull the frames hold over time, converters aside, smoothed like the surplus above.
+float gEPullEma = -1.f;
+float EPullSmooth()
+{
+	TrackEPull();
+	return (gEPullEma >= 0.f) ? gEPullEma : (Eco::EPull() - ConvUseE());
 }
 
 // The metal twin of the block above. Nothing is excluded from the demand here:
@@ -254,6 +262,21 @@ void TrackMPull()
 	const float md0 = (pull > 0.f) ? pull : 0.f;
 	gMDemandPk = (md0 > gMDemandPk) ? md0 : (0.97f * gMDemandPk + 0.03f * md0);
 	gMFullEma = 0.8f * gMFullEma + 0.2f * (aiEconomyMgr.isMetalFull ? 1.f : 0.f);
+	const float msur = Eco::MInc() - pull;
+	gMSurplusEma = 0.9f * gMSurplusEma + 0.1f * ((msur > 0.f) ? msur : 0.f);
+	gMPullEma = (gMPullEma < 0.f) ? md0 : (0.9f * gMPullEma + 0.1f * md0);
+}
+float gMPullEma = -1.f;
+float MPullSmooth()
+{
+	TrackMPull();
+	return (gMPullEma >= 0.f) ? gMPullEma : Eco::MPull();
+}
+float gMSurplusEma = 0.f;
+float MSurplusSmooth()
+{
+	TrackMPull();
+	return gMSurplusEma;
 }
 
 // HOW FULL THE BANK HAS BEEN, not whether it is full this tick (his 10-20: "we have air going
@@ -494,11 +517,15 @@ float EPriceCostAt(float buildSec, float costE)
 	// for the whole build it stalls us, so it is billed as if we were.
 	float k;
 	bool eBill = gPrEBillOn && (costE > 0.f) && (buildSec > 1.f);
+	// The bank is not spare while the frames already standing still owe it (the planner's ledger): at the first frame
+	// a full 1,000 E bank priced a wind turbine's 175 E at nothing while the lab beside it owed most of the bank, and
+	// the commander stalled energy building it (his watch game, 12-13).
+	const float bankFree = Eco::ECur() - gPnOwedE;
 	if (eBill && !HardEStall()) {
 		const float drain = costE / buildSec;
 		const float over = (Eco::EPull() + EDrainInFlight() + drain)
 				- Eco::EInc() - EMakeInFlight();
-		eBill = (over > 0.f) && (over * buildSec > Eco::ECur());
+		eBill = (over > 0.f) && (over * buildSec > bankFree);
 	}
 	// Forgiven only when the build does NOT drain the bank and income also
 	// covers the lines about to run. Forgiven on the full bank alone, three
@@ -512,7 +539,7 @@ float EPriceCostAt(float buildSec, float costE)
 		const float spare = Eco::EInc() + EMakeInFlight()
 				- Eco::EPull() - LineDrainE();
 		const float drain = (buildSec > 1.f) ? (costE / buildSec) : costE;
-		if ((aiEconomyMgr.isEnergyFull && (spare > 0.f)) || (spare >= drain))
+		if ((aiEconomyMgr.isEnergyFull && (spare > 0.f) && (bankFree >= costE)) || (spare >= drain))
 			return 0.f;
 	}
 	if (eBill) {

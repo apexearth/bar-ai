@@ -62,6 +62,7 @@ unproven. `python tools/trial_report.py` after his games.
 | [gunships-held-big-wing](issues/gunships-held-big-wing.md) | 11-13 | 80+ gunships held a whole game: the race prices a big wing as lost to AA that it would kill; launched runs show losses ~2x high from 6 planes up |
 | [army-order-volume](issues/army-order-volume.md) | 10-22 | ~33 commands per army unit a minute; units re-path every ~2 s |
 | [eco-half-his-curve](issues/eco-half-his-curve.md) | 10-22 | energy and build power behind his curve from minute 2; what was measured and removed |
+| [energy-bound-priorities](issues/energy-bound-priorities.md) | 12-14 | energy binds from minute 8; we buy upgrades, labs, Juno and home towers instead of generators |
 | [performance](issues/performance.md) | 10-31 | 16-AI budget fails 1.7x in v0.5.01; his seats 2-3.5 ms; scav 8v8 4x; LatheSiteRaw spikes |
 | [site-moved-after-pricing](issues/site-moved-after-pricing.md) | 10-15 | the defence-site net moves a priced site 4,450 elmos; the commander leash misses it |
 | [commander-flees-forward](issues/commander-flees-forward.md) | 11-16 | with their army in our base the commander's evade steps him toward their side; faster chasers follow |

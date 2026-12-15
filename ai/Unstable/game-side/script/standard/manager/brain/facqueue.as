@@ -468,6 +468,7 @@ IUnitTask@ FactoryQueueTask(CCircuitUnit@ fac)
 		gFQOrders += int(batch.length());
 		for (uint bi = 0; bi < batch.length(); ++bi) {
 			const int bd = int(batch[bi].id);
+			FQNoteLathe(bd);
 			if (Catalog::gBuilder[bd]) {
 				++gFQConN;
 				if (Market::ReachesCeiling(bd))
@@ -661,6 +662,34 @@ void NoteProduced(CCircuitUnit@ unit)
 	}
 }
 
+
+// The share of our labs' lathe time that goes to constructors, decayed over two minutes: a lab making constructors is
+// not spending the army share (the planner's army row reads it, planner.as PnArmyRowMult).
+float gFQLatheAll = 0.f;
+float gFQLatheCon = 0.f;
+int gFQLatheAt = 0;
+void FQLatheDecay()
+{
+	const int dt = ai.frame - gFQLatheAt;
+	if (dt <= 0)
+		return;
+	gFQLatheAt = ai.frame;
+	const float k = pow(0.5f, float(dt) / float(120 * SECOND));
+	gFQLatheAll *= k;
+	gFQLatheCon *= k;
+}
+void FQNoteLathe(int bd)
+{
+	FQLatheDecay();
+	gFQLatheAll += Catalog::gBuildTime[bd];
+	if (Catalog::gBuilder[bd])
+		gFQLatheCon += Catalog::gBuildTime[bd];
+}
+float FQConLatheShare()
+{
+	FQLatheDecay();
+	return (gFQLatheAll > 0.f) ? (gFQLatheCon / gFQLatheAll) : 0.f;
+}
 void NoteMilRequest()
 {
 	++gFQMilReq;

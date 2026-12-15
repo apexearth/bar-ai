@@ -406,6 +406,8 @@ local NAMES = {
 	"apex_team_air",       -- air/teamair.as + plannet.as rule/PlanSet + production.as gunships + air/state.as + air/update.as HoldsUnit + nnair.as: priced team AIR plan, one rally, joint launch (0)
 	"apex_aa_threat",        -- aathreat.as + protect_senseprice.as AA site/gain + decide.as AA panic/exposure + budget.as AIRDEF row + production.as lab AA/AASplit + hooks.as AA guard: AA where their air hurts us (0)
 	"apex_lab_nano",         -- labnano.as + want_nano.as + execute.as NS_LAB: a nano at a lab priced by the army m/s it adds, bounded by income / labs less its ring (0)
+	"apex_army_price",       -- labnano.as ArmyPriceGain: lab turret priced at the defence rate plus the take rate on their extractors (0)
+	"apex_stall_metal",      -- want_energy.as: a stall's closes-soonest pick waits for the metal feed as well as the lathe (0)
 	"apex_unstick",        -- unstick.as + nanopack.as: ordered units that do not move get nudged, pen-tested and their wall priced for self-d; nanos keep door lanes and corridors (0)
 	"apex_air_every",        -- air/every.as + want_plant.as ProposePlant air gates/yield + wing.as IntelPlantToBuild + nnair.as NaCands/NaDecide + state.as Hunts + update.as Intercept + production.as fighters + decide.as: every seat's air plant priced, the wing flies what it has, fighters answer their air (0)
 	"apex_unit_life",        -- air/life.as: scout/support plane gains scaled by the life our losses show
@@ -435,6 +437,9 @@ local NAMES = {
 	"apex_lag_reclaim", -- want_reclaim.as: idle turrets reclaimed sooner while the host lags (1)
 	"apex_air_finish", -- nnair.as: cadence launch waits for a finishing wing (1)
 	"apex_nuke_blind", -- nukes.as: no re-strike on ground hit twice since its last look (1)
+	"apex_nuke_landed_stop", -- nukes.as: a base volley stops at its first seen landing (1)
+	"apex_air_form_fit", -- BombTask.cpp: a bomber grid shrinks its spacing to fit the target cell (1)
+	"apex_planner", -- planner.as: the base planner assigns constructors (1)
 	"apex_lane_reclaim", -- want_reclaim.as: idle plants in a lane priced for reclaim (1)
 	"apex_air_rich",
 	"apex_score_read", -- worth.as: score reads damage-only reach, volley alpha, aircraft sweep per pass (0)

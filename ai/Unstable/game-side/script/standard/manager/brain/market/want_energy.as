@@ -114,6 +114,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 	// a fusion 4:1 while taking four times as long to close the same deficit
 	// (apexearth 2026-09-08: "too early btw, fusion would have been smarter").
 	const float stallDef = HardEStall() ? EnergyDeficitNowE() : 0.f;
+	const bool stallMetal = ai.GetTunable("apex_stall_metal", TUNE_STALL_METAL) > 0.f;
 	float bestClose = 0.f;
 	const bool etaOn = EtaOn();
 	const float etaP = EcoPowerM();
@@ -133,6 +134,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 	string bigLine = "";
 	int etaD = -1;
 	float etaS = 0.f;
+	float etaHead = 0.f, etaK = 0.f, etaCrew = 0.f;
 	Want etaW;
 	AIFloat3 etaSite = eSite;
 	Perf::Add("en.pre", _tPre);
@@ -381,6 +383,14 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			// energy-costing rung builds slower, not never: bSec carries that
 			// (EStretch), and a bill income cannot pay at all is `barred`.
 			float wait = walkSec + ((bSec > c.buildSec) ? bSec : c.buildSec);
+			// ...and metal is shared too (his 12-11: when poor, mind what the money buys). Without the metal feed a
+			// solar out-closed a wind at four times the metal per energy: 316 of 490 small-map energy picks, no wind.
+			if (stallMetal) {
+				const float mInc = Eco::MInc();
+				const float feed = walkSec + Catalog::gCostM[d] / ((mInc > 0.5f) ? mInc : 0.5f);
+				if (feed > wait)
+					wait = feed;
+			}
 			const float closes = (Catalog::gMakeE[d] < stallDef) ? Catalog::gMakeE[d] : stallDef;
 			const float close = closes / ((wait > 1.f) ? wait : 1.f);
 			wins = (close > bestClose);
@@ -412,6 +422,9 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			Perf::Add("en.eta", _tEt);
 			if ((etaD < 0) || (s < etaS)) {
 				etaS = s;
+				etaHead = gEtaHeadS;
+				etaK = float(EtaBatchN(gM, etaP));
+				etaCrew = crewBP;
 				etaD = d;
 				etaW = c;
 				etaSite = site;
@@ -446,7 +459,8 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 	} else if (etaOn && (etaD > 0) && (w.def !is null) && (int(w.def.id) != etaD)) {
 		const float mktS = w.walkSec + EtaWithN(int(w.def.id),
 				Catalog::gMakeE[int(w.def.id)] * ConvRate(), 0.f, false,
-				EtaBatchN(Catalog::gMakeE[int(w.def.id)] * ConvRate(), etaP), 0.f);
+				EtaBatchN(Catalog::gMakeE[int(w.def.id)] * ConvRate(), etaP), GenCrewBP(uid, int(w.def.id), genNanoBP));
+		const float mktHead = gEtaHeadS;
 		// A TIE GOES TO THE MARKET. The ladder's seconds carry a per-order
 		// latency guess on every rung of the plan; a reactor it calls sooner
 		// by less than that guess is not sooner (measured: fusion 7800 s
@@ -479,7 +493,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			AiLog(Factory::T() + "apex: epick t=" + ai.teamId + " " + unit.circuitDef.GetName()
 				+ " mkt=" + w.def.GetName() + " v=" + formatFloat(w.value * 1000.f, "", 0, 2)
 				+ " eta=" + Catalog::Def(etaD).GetName() + " s=" + int(etaS)
-				+ " mktS=" + int(mktS) + " lat=" + int(latBar)
+				+ " mktS=" + int(mktS) + " lat=" + int(latBar) + " head=" + int(etaHead) + "/" + int(mktHead) + " k=" + int(etaK) + "/" + EtaBatchN(Catalog::gMakeE[int(w.def.id)] * ConvRate(), etaP) + " crew=" + int(etaCrew) + "/" + int(GenCrewBP(uid, int(w.def.id), genNanoBP))
 				+ (sooner ? " eta-wins" : " tie-mkt"));
 		}
 		if (sooner) {
@@ -652,7 +666,9 @@ float EMakeInFlight()
 			s = have / need;
 	}
 	float e = 0.f;
-	for (uint i = 0; i < ComLen(); ++i) {
+	const array<int>@ _or = ComOpenRows();
+	for (uint _oi = 0; _oi < _or.length(); ++_oi) {
+		const uint i = uint(_or[_oi]);
 		if (gComState[i] == CS_FINISHED)
 			continue;
 		const int d = gComDef[i];
@@ -671,7 +687,9 @@ float EMakeInFlight()
 float EMakeOrderedE()
 {
 	float e = 0.f;
-	for (uint i = 0; i < ComLen(); ++i) {
+	const array<int>@ _or = ComOpenRows();
+	for (uint _oi = 0; _oi < _or.length(); ++_oi) {
+		const uint i = uint(_or[_oi]);
 		if (gComState[i] == CS_FINISHED)
 			continue;
 		e += Catalog::gMakeE[gComDef[i]];
@@ -734,14 +752,18 @@ float EDrainInFlight()
 	// lathing it alone, so N frames read as N half-fleets (2,658 e/s of "drain"
 	// on 621 e/s of income, 2026-09-08). The fleet is divided among the rows.
 	uint rows = 0;
-	for (uint i = 0; i < ComLen(); ++i) {
+	const array<int>@ _or = ComOpenRows();
+	for (uint _oi = 0; _oi < _or.length(); ++_oi) {
+		const uint i = uint(_or[_oi]);
 		if ((gComState[i] != CS_FINISHED) && (Catalog::gCostE[gComDef[i]] > 1.f)
 			&& (ComProgress(i) < 1.f))
 			++rows;
 	}
 	const float bpEach = EffBP(0.f) / float((rows > 0) ? rows : 1);
 	float e = 0.f;
-	for (uint i = 0; i < ComLen(); ++i) {
+	@_or = ComOpenRows();
+	for (uint _oi = 0; _oi < _or.length(); ++_oi) {
+		const uint i = uint(_or[_oi]);
 		if (gComState[i] == CS_FINISHED)
 			continue;
 		const int d = gComDef[i];
@@ -822,7 +844,9 @@ float LineDrainE()
 	if ((gLineDrainComFrame == ai.frame) && (gLineDrainComStamp == gComStamp))
 		return e + gLineDrainComVal;
 	float c = 0.f;
-	for (uint i = 0; i < ComLen(); ++i) {
+	const array<int>@ _or = ComOpenRows();
+	for (uint _oi = 0; _oi < _or.length(); ++_oi) {
+		const uint i = uint(_or[_oi]);
 		if (gComState[i] == CS_FINISHED)
 			continue;
 		const int d = gComDef[i];
@@ -1244,7 +1268,9 @@ float BacklogM()
 	// backlog too -- it is exactly the committed work gLive forgot.
 	float m = 0.f;
 	int rows = 0;
-	for (uint i = 0; i < ComLen(); ++i) {
+	const array<int>@ _or = ComOpenRows();
+	for (uint _oi = 0; _oi < _or.length(); ++_oi) {
+		const uint i = uint(_or[_oi]);
 		if (gComState[i] == CS_FINISHED)
 			continue;
 		const float left = 1.f - ComProgress(i);

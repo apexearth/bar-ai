@@ -1755,6 +1755,7 @@ void CBuilderManager::UpdateRezGuard()
 		// (EnemyReachSlack, sitesafety.as) and hands it work out of reach.
 		if ((held != nullptr) && (held->GetType() == IUnitTask::Type::BUILDER)) {
 			held->AddRef();
+			IBuilderTask::sRmWhy = "envelope";
 			held->RemoveAssignee(unit);
 			held->Release();
 		}

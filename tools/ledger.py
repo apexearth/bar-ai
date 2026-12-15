@@ -73,7 +73,9 @@ def read_game(d: Path, us: str) -> dict:
     r = json.loads((d / "result.json").read_text(encoding="utf-8"))
     teams = [t for t in r.get("teams", []) if not t.get("extra")]
     mine = [i for i, t in enumerate(teams) if us in t["spec"]]
-    ally = mine[0] if mine else 0
+    # a head-to-head has Apex on both seats: the lane is ours
+    lane = [i for i in mine if "lane-" in teams[i]["spec"]]
+    ally = lane[0] if lane else (mine[0] if mine else 0)
     w = r["result"].get("winners") or []
     i20, iend = income(d)
     if ally == 1:

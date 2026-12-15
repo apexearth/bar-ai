@@ -222,9 +222,13 @@ MAP_BOXES = {
     "comet catcher":        ("lr",   {2: 0.2, 8: 0.47}),
     "red comet":            ("lr",   0.0),
     "glitters":             ("tb",   0.0),
+    "great divide":         ("tb",   0.0),   # his 12-15: the map is top against bottom
     "nine_metal_islands":   ("trbl", 0.45),
     "altair":               ("lr",   0.0),
     "altored divide":       ("lr",   0.25),   # his dashboard boxes
+    # six map starts, x 1047-2451 of 7168: a 0.2 box clamped two into a pocket and three 5v5 seats never left it
+    # (run_tournament always passes --boxes, so this default reaches run_match only when it is run directly)
+    "hide and seek":        ("lr",   0.4),
 }
 
 

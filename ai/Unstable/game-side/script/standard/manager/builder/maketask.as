@@ -419,6 +419,7 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 				letGo = (xh >= 0) ? (xh > 0) : (live && !EscortCovers(unit, at));
 			}
 			if (letGo) {
+				AiLog("apex: rm-by hot-site #" + unit.id);
 				held.RemoveUnit(unit);
 				++gLetGo;
 				if (ai.frame >= gNextLetGoLog) {

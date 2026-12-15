@@ -221,9 +221,18 @@ bool SenseGainOf(CCircuitUnit@ unit, int d, int cls, const AIFloat3& in core,
 			if (Builder::gComm !is null)
 				comM = Catalog::gCostM[int(Builder::gComm.circuitDef.id)];
 			gain = (gAssetsM + comM) / fill + surprise;
+			// A WARNING PAYS FROM THE FIRST ARRIVAL: until anything of theirs can walk here it warns of nothing, and
+			// priced from now the mast took the commander from his second extractor at minute 0.7 with nothing
+			// within 180 s of home (Carrot 12-13; v0.5.28 raises it at 1.5)
+			float wait = Military::NearestFoeEtaS();
+			const float spd = FoeSpeedCap();
+			const float walk = ((Military::FoeBaseDist() > 0.f) && (spd > 1.f)) ? (Military::FoeBaseDist() / spd) : 0.f;
+			if ((wait < 0.f) || (walk < wait))
+				wait = walk;
+			gain *= (wait < fill) ? (1.f - wait / fill) : 0.f;
 			if (ai.frame - gHomeRadarLog > 300) {
 				gHomeRadarLog = ai.frame;
-				AiLog("apex: radar-home t=" + ai.teamId + " g=" + gain + " assets=" + gAssetsM);
+				AiLog("apex: radar-home t=" + ai.teamId + " g=" + gain + " assets=" + gAssetsM + " wait=" + int(wait));
 			}
 			return gain > 0.f;
 		}
@@ -608,10 +617,47 @@ float AACoverFrac()
 // HAS SHOWN (docs/doctrine.md): HeavyAAWant's income floor was only a ceiling, never a
 // purchase; here it is the air those flak saturate against at the cover ratio.
 // x the anti-air head.
+// THEIR AIR BEFORE IT IS SEEN IS NOT NONE: it is the share of the army we expect (the ground towers' prior) that
+// their plants could put in the air, one plant kind among those this map lets them build. Read as zero, no AA stood
+// until the first bombers had already hit the energy (his 12-14 watch).
+float gAaKindShare = 0.f;
+bool gAaKindSet = false;
+float AirKindShare()
+{
+	if (gAaKindSet)
+		return gAaKindShare;
+	array<bool> kind = {false, false, false};
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || (Catalog::gBuildsList[d].length() == 0) || (PlantTier(d) != 1))
+			continue;
+		const int c = PlantClass(d);
+		if ((c < 0) || (c > 2) || ((c == PC_WATER) && !MapHasWater()))
+			continue;
+		kind[c] = true;
+	}
+	const int n = (kind[0] ? 1 : 0) + (kind[1] ? 1 : 0) + (kind[2] ? 1 : 0);
+	if (n == 0)
+		return 0.f;
+	gAaKindShare = kind[PC_AIR] ? (1.f / float(n)) : 0.f;
+	gAaKindSet = true;
+	return gAaKindShare;
+}
+
+// Their air a player assumes before seeing it: our side of the prior wave, the share of it a plant kind the map
+// allows them would field.
+float AirPriorM()
+{
+	return ArmyTargetFull() * ai.GetTunable("apex_def_prior_share", TUNE_DEF_PRIOR_SHARE) * TeamExposure()
+			* AirKindShare();
+}
+
 float StaticAAAirM()
 {
 	const float allies = Military::AllyCount();
 	float air = Military::AirSeenEver() / ((allies > 1.f) ? allies : 1.f);
+	const float prior = AirPriorM();
+	if (prior > air)
+		air = prior;
 	if (EcoRoleActive())
 		air *= ai.GetTunable("apex_eco_aa_mult", TUNE_ECO_AA_MULT);
 	const float floorAir = (Military::gFlak !is null)

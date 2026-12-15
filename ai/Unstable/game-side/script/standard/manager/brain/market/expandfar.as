@@ -64,7 +64,7 @@ void XfRefresh()
 		gXfZone[s] = XfZoneOf(gAllSpots[s]);
 	}
 	const AIFloat3 box = aiSetupMgr.GetEnemyBoxCentre();
-	const int mex = ClaimExtractDef(false);
+	const int mex = ClaimExtractDef(null);
 	if ((n == 0) || !OnMap(box) || (mex <= 0))
 		return;
 	if (gSprSpace < 0.f)

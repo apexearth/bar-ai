@@ -949,6 +949,7 @@ void ComEnforce(CCircuitUnit@ u)
 			return;
 		gComDropAt = ai.frame;
 		++gComDropN;
+		AiLog("apex: rm-by comdecide #" + u.id);
 		t.RemoveUnit(u);
 	} else if ((gComDec == COM_WORK) && (ty == int(Task::Type::RETREAT)) && !gCsThreat && !hurt) {
 		// THE ENGINE'S RETREAT ENDS ONLY ON HEALTH (RetreatTask.cpp). With no threat on him and nothing hurting him

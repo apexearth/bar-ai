@@ -191,9 +191,11 @@ protected:
 	static IBuilderTask* sReelectTask;  // apex: the task Reevaluate is confirming, for the script (ai.ReelectTask)
 public:
 	static IBuilderTask* ReelectTask() { return sReelectTask; }
+	static const char* sRmWhy;  // apex: instrument -- the path removing a hand from a live task
 protected:
 	std::map<CCircuitUnit*, int> ordSilent;  // apex: frame an executor's queue was first seen empty
 	std::map<CCircuitUnit*, int> reexecN;    // apex: orders re-sent to it for this task
+	std::map<CCircuitUnit*, int> idleN;      // apex: idles of this hand on this task (the engine can drop one order)
 
 #ifdef DEBUG_VIS
 	virtual void Log() override;

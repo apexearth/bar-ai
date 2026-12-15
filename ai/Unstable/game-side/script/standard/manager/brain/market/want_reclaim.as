@@ -1813,15 +1813,19 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 						inWay = ai.InAnyBaseLane(pts[q]) || AllyLaneHit(pts[q], AIFloat3(0.f, 0.f, 0.f), true);
 				}
 				if (inWay) {
-					const float lpitch = Lattice::FootPitch(fd);
-					const float ldoor = NanoRange() * 2.f * (lh + lpitch) / 256.f;
+					// ONLY ITS OWN GROUND IS FREED: its doorway in a street is street, open whether it stands or not (read with
+					// the doorway, our own T1 lab's 36 cells read 6,900 metal of room, 14 times the lab)
 					const float lcells = float((Catalog::gAreaCells[fd] > 0) ? Catalog::gAreaCells[fd] : 1);
-					const float lroom = PfMetalPerCell() * (lcells + ldoor) * ai.GetTunable("apex_room_worth", TUNE_ROOM_WORTH);
+					const float lroom = PfMetalPerCell() * lcells * ai.GetTunable("apex_room_worth", TUNE_ROOM_WORTH);
+					// ...AND ITS LINE GOES WITH IT: the army it would make over the horizon, as the planner prices a plant it
+					// adds (the streets widened past our only T1 lab when T2 vehicles came, it read idle for a moment and
+					// was reclaimed, and no T1 army was made again; his 12-14 watch)
+					const float lline = PnArmyGain(fd) * hz;
 					const float lspeed = Catalog::gSpeed[int(unit.circuitDef.id)];
 					const float lwalk = (lspeed > 1.f) ? (unit.GetPos(ai.frame).distance2D(lp) / lspeed) : 60.f;
-					const float lv = (lroom / hz) / (1.f + (lwalk + Catalog::gCostM[fd] / 90.f) * wageR);
+					const float lv = ((lroom - lline) / hz) / (1.f + (lwalk + Catalog::gCostM[fd] / 90.f) * wageR);
 					AiLog("apex: plant-in-lane t=" + ai.teamId + " " + f.circuitDef.GetName()
-						+ " at=" + int(lp.x) + "," + int(lp.z) + " room=" + int(lroom)
+						+ " at=" + int(lp.x) + "," + int(lp.z) + " room=" + int(lroom) + " line=" + int(lline)
 						+ " reclaim v=" + formatFloat(lv, "", 0, 3) + " best=" + formatFloat(bestValue, "", 0, 3));
 					if (lv > bestValue) {
 						bestValue = lv;

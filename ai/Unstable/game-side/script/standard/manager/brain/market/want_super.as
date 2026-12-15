@@ -163,9 +163,13 @@ int SuperClassOf(int d)
 // The whole bill in metal: its own metal plus its energy at the conversion
 // floor. A silo is 7,700 metal and 82,000 energy, and ignoring the second
 // number is how a "cheap" strategic build freezes an economy.
+// ...at what that energy would have built with while energy binds, not the converter floor alone: at 1/70 a silo's
+// 90,000 E read 1,300 m, it was started at minute 16 on 2,500 E/s and left half-built after 351 s while the fusions
+// it delayed were what we lacked (Carrot 12-14; his order: a fusion or two and converters, then a silo)
 float SuperBill(int d)
 {
-	return Catalog::gCostM[d] + Catalog::gCostE[d] * EPriceFloor();
+	const float fl = EPriceFloor();
+	return Catalog::gCostM[d] + Catalog::gCostE[d] * ((gPoolMPerE > fl) ? gPoolMPerE : fl);
 }
 
 // What the economy makes in apex_super_afford_s seconds. Smoothed: a spike in
@@ -515,18 +519,30 @@ float UncoveredClusterScan(AIFloat3& out at, int depth = 1)
 	return best;
 }
 
-// The metal of ours an anti-nuke at `at` would cover that no standing one does: what a warhead there would take.
+// The metal of ours an anti-nuke at `at` keeps from their salvo: under k antis, the missiles past what k stop at once
+// land, so another anti there saves the share of the salvo it stops beyond them.
 float AntiPreventsM(const AIFloat3 &in at)
 {
 	const float r = ai.GetTunable("apex_antinuke_r", TUNE_ANTINUKE_R);
+	const float salvo = float(Brain::NukeSalvoMax());
+	const float per = Brain::AntiAtOnce();
 	float m = 0.f;
 	for (uint i = 0; i < gOwnBig.length(); ++i) {
 		if ((gOwnBig[i] is null) || (gOwnBig[i].circuitDef is null))
 			continue;
 		const AIFloat3 p = gOwnBig[i].GetPos(ai.frame);
-		if (!OnMap(p) || (p.distance2D(at) >= r) || ProtCovered(PROT_ANTINUKE, p, r))
+		if (!OnMap(p) || (p.distance2D(at) >= r))
 			continue;
-		m += Catalog::gCostM[int(gOwnBig[i].circuitDef.id)];
+		float share = 1.f;
+		if (salvo > 0.f) {
+			const float k = float(ProtCoverCount(PROT_ANTINUKE, p, r));
+			const float stopped = (k * per < salvo) ? k * per : salvo;
+			const float more = ((k + 1.f) * per < salvo) ? (k + 1.f) * per : salvo;
+			share = (more - stopped) / salvo;
+		} else if (ProtCovered(PROT_ANTINUKE, p, r)) {
+			continue;
+		}
+		m += Catalog::gCostM[int(gOwnBig[i].circuitDef.id)] * share;
 	}
 	return m;
 }

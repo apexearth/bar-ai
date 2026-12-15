@@ -106,7 +106,9 @@ void ITaskModule::AssignTask(CCircuitUnit* unit, IUnitTask* task)
 	IUnitTask* cur = unit->GetTask();
 	if (cur != nullptr) {
 		cur->AddRef();
+		IBuilderTask::sRmWhy = (task->GetType() == IUnitTask::Type::IDLE) ? "to-idle" : "reassign";
 		cur->RemoveAssignee(unit);
+		IBuilderTask::sRmWhy = nullptr;
 		cur->Release();
 	}
 	task->AssignTo(unit);

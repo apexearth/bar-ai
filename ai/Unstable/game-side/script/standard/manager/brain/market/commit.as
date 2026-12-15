@@ -42,6 +42,23 @@ int gComSummaryNext = 0;
 
 uint ComLen() { return gComDef.length(); }
 
+// THE ROWS STILL UNDER CONSTRUCTION, ascending. The ledger keeps every building we stand, and the walks that ask only
+// about work in progress went over all of it: the energy the open frames still owe took 9 ms a call late in a game.
+array<int> gComOpen;
+const array<int>@ ComOpenRows() { return gComOpen; }
+void ComOpenGone(uint i)
+{
+	for (uint k = 0; k < gComOpen.length(); ) {
+		if (gComOpen[k] == int(i)) {
+			gComOpen.removeAt(k);
+			continue;
+		}
+		if (gComOpen[k] > int(i))
+			--gComOpen[k];
+		++k;
+	}
+}
+
 // THE LEDGER'S ROWS BY DEF, in row order: the per-def queries walked every row of a ledger that runs to thousands
 // (ComNearest alone ~45M lines in 19 late minutes of an 8v8). Rebuilt when a row is added or removed (gComShape);
 // a state or position change keeps the rows where they are. A def id off the catalog takes the full walk.
@@ -263,6 +280,7 @@ int ComFindId(Id id)
 
 void ComDrop(uint i)
 {
+	ComOpenGone(i);
 	gComDef.removeAt(i);
 	++gComShape;
 	gComState.removeAt(i);
@@ -311,6 +329,7 @@ void ComTaskAdded(IUnitTask@ task)
 	AatNoteComOrder(d);
 	gComDef.insertLast(d);
 	++gComShape;
+	gComOpen.insertLast(int(gComDef.length()) - 1);
 	gComState.insertLast(CS_ORDERED);
 	gComId.insertLast(Id(-1));
 	gComPos.insertLast(task.GetBuildPos());
@@ -379,6 +398,11 @@ void ComUnitFinished(CCircuitUnit@ unit)
 		return;
 	}
 	i = ComBindFrame(uint(i), unit.id, at);
+	{
+		const int oi = gComOpen.find(i);
+		if (oi >= 0)
+			gComOpen.removeAt(oi);
+	}
 	gComState[i] = CS_FINISHED;
 	@gComTask[i] = null;
 	gComAt[i] = ai.frame;
