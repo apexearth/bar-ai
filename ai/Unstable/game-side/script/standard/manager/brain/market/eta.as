@@ -563,7 +563,7 @@ float BankAfter(int d, int k, float bank)
 // reactor stood all game while v0.5.28's energy went 3,500 -> 12,000 (Carrot watch 12-14). What it takes from the
 // others is the metal arm's costE x gPoolMPerE.
 float gSnEI = 0.f;
-float EnergyShareSec(int d, float bt, float eAvail)
+float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f)
 {
 	const float costE = Catalog::gCostE[d];
 	if (costE <= 0.f)
@@ -571,8 +571,51 @@ float EnergyShareSec(int d, float bt, float eAvail)
 	float inc = gEtaSnapOn ? gSnEI : Eco::EInc();
 	if (inc < 1.f)
 		inc = 1.f;
-	const float x = 1.f + (costE / bt - eAvail) / inc;
+	const float draw = costE / bt;
+	// ...but a step is taken whole or not at all, so in a stall the small steps fit and a build drawing more than
+	// the working lines gets only what they leave: the commander's extractor stood at 1% for three minutes beside a
+	// lab making fleas on 30 E/s (Red Comet +0, 12-15)
+	const float wl = WorkingLineDrawE();
+	const float handDraw = (handBP > 0.f) ? (costE * handBP / ((Catalog::gBuildTime[d] > 1.f) ? Catalog::gBuildTime[d] : 1.f)) : 0.f;
+	if ((wl > 0.f) && (handDraw > wl)) {
+		// what the working lines leave now: a line standing idle draws nothing yet
+		float left = eAvail + LineDrainE();
+		if (left < 1.f)
+			left = 1.f;
+		return (draw > left) ? (bt * draw / left) : bt;
+	}
+	const float x = 1.f + (draw - eAvail) / inc;
 	return (x > 1.f) ? (bt * x) : bt;
+}
+
+int gWlDrawAt = -1;
+float gWlDraw = 0.f;
+// The draw of the smallest step a working line has queued: the product it builds is one of these.
+float WorkingLineDrawE()
+{
+	if (gWlDrawAt == ai.frame)
+		return gWlDraw;
+	gWlDrawAt = ai.frame;
+	gWlDraw = 0.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null))
+			continue;
+		const int fd = int(f.circuitDef.id);
+		const array<int>@ pr = Catalog::BuildsOf(fd);
+		float lo = -1.f;
+		for (uint q = 0; q < pr.length(); ++q) {
+			const int pd = pr[q];
+			if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (f.CountQueued(Catalog::Def(pd)) <= 0))
+				continue;
+			const float e = Catalog::gBuildPower[fd] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
+			if ((lo < 0.f) || (e < lo))
+				lo = e;
+		}
+		if (lo > gWlDraw)
+			gWlDraw = lo;
+	}
+	return gWlDraw;
 }
 
 // ENERGY THE BANK IS THROWING AWAY DISPLACES NOTHING: the share of a build's draw the spill covers costs what a converter
@@ -609,7 +652,7 @@ float StepSecWide(int d, float cost, float P, float bank, float bp, float eAvail
 	return (feed > bt) ? feed : bt;
 }
 
-float StepSec(int d, float cost, float P, float bank, float bp, float eAvail)
+float StepSec(int d, float cost, float P, float bank, float bp, float eAvail, float handBP = 0.f)
 {
 	float bt = Catalog::BuildSecondsAt(d, bp);
 	if (bt < 0.1f)
@@ -625,7 +668,7 @@ float StepSec(int d, float cost, float P, float bank, float bp, float eAvail)
 	if (need < 0.f)
 		need = 0.f;
 	float feed = (P > 0.01f) ? (need / P) : ETA_BIG;
-	const float feedE = EnergyShareSec(d, bt, eAvail);
+	const float feedE = EnergyShareSec(d, bt, eAvail, handBP);
 	if (feedE > feed)
 		feed = feedE;
 	return (feed > bt) ? feed : bt;
@@ -1233,8 +1276,19 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			const float feedS = Catalog::gCostM[conD] / ((mL > 0.5f) ? mL : 0.5f);
 			if (feedS > conS)
 				conS = feedS;
+			// ...and its energy, taken from the feed the rungs after it share: 1,600 E a constructor is 46 E/s at the
+			// lab's lathe, more than the whole income at minute 1 on +0 (Red Comet 12-15: the lab after one extractor,
+			// and the commander's next extractor stalled three minutes)
+			const float conE = Catalog::gCostE[conD];
+			const float feedES = conE / ((eL > 1.f) ? eL : 1.f);
+			if (feedES > conS)
+				conS = feedES;
 			gLadderConRate = (conS > 0.1f) ? (1.f / conS) : 0.f;
 			gLadderConBP = Catalog::gBuildPower[conD];
+			eAvail -= conE * gLadderConRate;
+			eL -= conE * gLadderConRate;
+			if (eL < 0.f)
+				eL = 0.f;
 		}
 	}
 	Perf::Add("et.head", _tE);

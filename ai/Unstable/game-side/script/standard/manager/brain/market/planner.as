@@ -1921,6 +1921,17 @@ bool PnAtFrame(PnProj@ p, CCircuitUnit@ u)
 // What a hand adds to a project after its walk, on the base's scale: a start is the project at this hand's road; a
 // help is the project's worth times the share of its remaining time this hand saves, none of it while the metal feed,
 // not the lathe, sets the pace.
+int gPnENetAt = -1;
+float gPnENet = 0.f;
+float PnENet()
+{
+	if (gPnENetAt != ai.frame) {
+		gPnENetAt = ai.frame;
+		gPnENet = EtaEnergyNet();
+	}
+	return gPnENet;
+}
+
 float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart = false)
 {
 	Want@ w = p.w;
@@ -1955,10 +1966,21 @@ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed,
 		// the metal owed past the bank is already the queue's wait; energy has no such wait, so a build with an energy
 		// bill also waits behind the energy the open frames owe, and one with none does not (a solar finishes in a
 		// stall that holds an extractor's 500 E for a minute: his watch game, 12-13)
-		float hE = (Catalog::gCostE[sd] > 0.f) ? (Catalog::gCostE[sd] - spareE) : 0.f;
+		// ...but not on the ladder, whose first move already waits for the energy the open frames owe (EtaEnergyNet):
+		// charged twice, three solars went before the extractor beside the lab (Red Comet 12-15, 2 extractors to 2.3 min)
+		float hE = ((Catalog::gCostE[sd] > 0.f) && !onLadder) ? (Catalog::gCostE[sd] - spareE) : 0.f;
 		hM = (hM > 0.f) ? (hM / gPnBuildM) : 0.f;
 		hE = (hE > 0.f) ? (hE / gPnBuildE) : 0.f;
-		const float hold = (hM > hE) ? hM : hE;
+		float hold = (hM > hE) ? hM : hE;
+		// ...and a hand whose step is larger than the working lines' waits for what they leave, past the shared wait
+		// the plan reads (EnergyShareSec): the commander's extractor beside a lab making fleas (Red Comet +0, 12-15)
+		if (Catalog::gCostE[sd] > 0.f) {
+			const float btH = Catalog::gBuildTime[sd] / ((myBP > 1.f) ? myBP : 1.f);
+			const float eNet = PnENet();
+			const float xs = EnergyShareSec(sd, btH, eNet, myBP) - EnergyShareSec(sd, btH, eNet);
+			if (xs > 0.f)
+				hold += xs;
+		}
 		// (Taken only when sooner than the plan with no start, 12-12: the plan's later rungs cost no walk and no wait,
 		// so real starts rarely beat it -- 1-6 frames open, metal at 24 min 39.3k -> 27.3k, mohos to none.)
 		if (onLadder)
@@ -1988,7 +2010,20 @@ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed,
 	if (walk >= tWithout)
 		return 0.f;
 	const float tThere = (work - lathe * walk) / (lathe + myBP);
-	const float there = tThere / (walk + tThere);
+	float there = tThere / (walk + tThere);
+	// a hand saves only the time the energy lets it save: on a frame the energy cannot feed it saves none, and helps
+	// priced at their lathe sent hands back to a beamer the stay had just released, six times in two minutes (12-15)
+	if (Catalog::gCostE[d] > 0.f) {
+		const float eNet = PnENet();
+		const float bt = Catalog::gBuildTime[d];
+		const float eWo = left * EnergyShareSec(d, bt / lathe, eNet);
+		const float eW = walk + left * EnergyShareSec(d, bt / (lathe + myBP), eNet, myBP);
+		const float realWo = (eWo > tWithout) ? eWo : tWithout;
+		const float realW = (eW > walk + tThere) ? eW : (walk + tThere);
+		const float gainL = tWithout - walk - tThere;
+		float r = (gainL > 0.f) ? ((realWo - realW) / gainL) : 0.f;
+		there *= (r < 0.f) ? 0.f : ((r > 1.f) ? 1.f : r);
+	}
 	// PAST THE CREW THE INCOME IS SPOKEN FOR: the engine shares it among the frames by their lathe, so the hand moves
 	// its share from the work already running to this one, worth what this project is worth over theirs.
 	if (crew >= p.crew) {
@@ -2593,6 +2628,20 @@ float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
 		tOff = offWait + offFeed;
 	if (tOn < feedS)
 		tOn = feedS;
+	// ...and energy-bound, it rises at the energy it gets, hand or no hand: priced at its lathe the commander stood 158 s
+	// on an extractor due in 6 beside a lab drawing the income, while solars it could raise on metal alone waited
+	// (Red Comet +0, 12-15)
+	if (Catalog::gCostE[d] > 0.f) {
+		const float eNet = PnENet();
+		const float onS = myWalk + left * EnergyShareSec(d, Catalog::gBuildTime[d] / (here + myBP), eNet, myBP);
+		if (tOn < onS)
+			tOn = onS;
+		if (here > 0.f) {
+			const float offS = left * EnergyShareSec(d, Catalog::gBuildTime[d] / here, eNet);
+			if (tOff < offS)
+				tOff = offS;
+		}
+	}
 	gStayOffS = tOff;
 	gStayOnS = tOn;
 	// THE HANDOFF: alone at the frame with a hand on its way, this one can lathe until that hand arrives and then go
