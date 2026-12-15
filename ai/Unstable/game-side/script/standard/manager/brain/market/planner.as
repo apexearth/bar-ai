@@ -1316,8 +1316,10 @@ float PnFoeDistAt(const AIFloat3& in at)
 }
 
 // THE SHARE OF ITS STREAM A BARE EXTRACTOR KEEPS over the horizon: until their first raider can reach it, then its
-// measured life exposed (prior: one loss per the exposure the measure starts from). The commander saves it if he can
-// walk to it from home before that raider kills it. A standing gun of ours in reach keeps all of it.
+// measured life exposed (prior: one loss per the exposure the measure starts from). The commander saves it only inside
+// his gun's reach of where he stands: he works on and walks to no raid (Altair 12-15: extractors priced covered by his
+// walk from home, four lost by minute 5 with him building 1,600 away, decision WORK; the release had five towers up).
+// A standing gun of ours in reach keeps all of it.
 int gPnKeepLogAt = 0;
 float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H)
 {
@@ -1333,12 +1335,9 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H)
 			dps = gPnArmDps[0][e];
 		}
 	}
-	float cov = 0.f;
-	if ((gPnComDef > 0) && Builder::gHomeSet && (dps > 0.f) && (Catalog::gSpeed[gPnComDef] > 0.f)) {
-		const float kill = Catalog::gHealth[mexDef] / dps;
-		const float walk = pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[gPnComDef];
-		cov = (walk <= kill) ? 1.f : (kill / walk);
-	}
+	CCircuitUnit@ com = Builder::gComm;
+	const float cov = ((gPnComDef > 0) && (com !is null)
+			&& (pos.distance2D(com.GetPos(ai.frame)) <= Catalog::gMaxRange[gPnComDef])) ? 1.f : 0.f;
 	const float hz = BareMexHzAt(pos);
 	const float life = ((arrive > now) ? (arrive - now) : 0.f) + ((hz > 0.f) ? (1.f / hz) : H);
 	const float keep = (life >= H) ? 1.f : (life / H);
@@ -1346,7 +1345,7 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H)
 		gPnKeepLogAt = ai.frame + 20 * SECOND;
 		AiLog("apex: pn-keep t=" + ai.teamId + " at=" + int(pos.x) + "," + int(pos.z) + " dM=" + int(dM) + " arrive=" + int(arrive)
 				+ " dps=" + formatFloat(dps, "", 0, 1) + " hp=" + int(Catalog::gHealth[mexDef]) + " cov=" + formatFloat(cov, "", 0, 2)
-				+ " life=" + int(life) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
+				+ " life=" + int(life) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
 	}
 	return cov + (1.f - cov) * keep;
 }
