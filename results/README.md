@@ -448,6 +448,12 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 | 2026-11-16 | [ra1: raid answer under stock army, on (8 games)](row114/2026-11-16-ra1-raid-answer-under-stock-army-on-8-games.md) | 8 | 0-1 | 5-2 | x1.31 | Not decided by 8 pairs. Lost 1, at time ahead 5 behind 2 (off: 3 of 8 won or ahead, on: 5 of 8; per pair better 3, worse 2, same 3). The answer fired 2-9 times a game. Early home losses worse with it on: 2.43k vs 1.97k by minute 10, on better in 2 of 8 pairs; kill minus lost better by 2.7k a game, in 5 of 8. Army stuck 6.7 vs 5.3 per 10 min per 1k army against the release in the same games (off arm 6.6 vs 6.1). |
 | 2026-11-16 | [ra1: raid answer under stock army, off (8 games)](row114/2026-11-16-ra1-raid-answer-under-stock-army-off-8-games.md) | 8 | 1-1 | 2-4 | x0.84 | Baseline arm. Won 1 lost 1, at time ahead 2 behind 4. Our structures lost on our half by minute 10: 1.97k a game; kill minus lost -10.5k. |
 
+## selfguided
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-15 | [regression check: planner-2026-12-15 tag vs HEAD acf78509, Carrot vs v0.5.28 and Red Comet vs v0.5.23](selfguided/2026-12-15-regression-check-planner-2026-12-15-tag-vs-head-acf78509-car.md) | 48 | 2-16 | 10-20 | x0.43 | No regression found. Carrot +0 vs v0.5.28: tag 0.27 se 0.07, HEAD 0.20 se 0.07, log2 income@20 -1.21 vs -0.72. Red Comet +0 vs v0.5.23: tag 0.16 se 0.09, HEAD 0.27 se 0.12, log2 income@20 -1.13 vs -0.98. Neither build beats the releases on these scenarios. |
+
 ## stuck-push
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
