@@ -337,6 +337,71 @@ int ComTowersK() { return gCsTowersK; }
 AIFloat3 ComFoeAt() { return gCsThreat ? gCsFoeAt : AIFloat3(-1.f, 0.f, -1.f); }
 float ComFoeM() { return gCsFoeM; }
 
+// WHAT LEFT HIS SIGHT HAS NOT LEFT (his 12-16: the commander does not keep himself safe). The engine drops an enemy
+// from its groups once it is out of sight, and a Fatboy outranges what he sees: three of them sent him home at minute
+// 26.9, left his sight, he went back to work, and their shells he could not see took him to 28% and killed him on the
+// walk out (9 of 12 commander deaths in 59 games were at home, to Fatboys, Snipers and heavies). A dangerous group he
+// saw stays in his reckoning at its last position, closing at its own speed, for as long as his walk to safety took
+// when it was last seen; seen again, the sighting replaces it.
+array<AIFloat3> gComMemPos;
+array<int> gComMemAt, gComMemTier, gComMemN, gComMemNc;
+array<float> gComMemHp, gComMemDps, gComMemSpd, gComMemCost, gComMemR, gComMemRg, gComMemLife;
+float gComMemKeepS = 10.f;
+int gComMemLogAt = 0;
+void ComMemKeep(float safeS)
+{
+	gComMemKeepS = (safeS > 10.f) ? safeS : 10.f;
+}
+void ComMemAdd(const AIFloat3& in here, array<int>& gi2, array<AIFloat3>& gP, array<float>& gArr, array<float>& gHp,
+		array<float>& gDps, array<float>& gSpd, array<float>& gD, array<float>& gApp, array<float>& gCost, array<float>& gR,
+		array<float>& gRg, array<int>& gTier, array<int>& gN, array<int>& gNc)
+{
+	// a remembered group a sighting now stands near is that sighting
+	for (int k = int(gComMemPos.length()) - 1; k >= 0; --k) {
+		const float span = gComMemSpd[k] * float(ai.frame - gComMemAt[k]) / float(SECOND) + gComMemRg[k];
+		bool seen = false;
+		for (uint i = 0; (i < gP.length()) && !seen; ++i)
+			seen = gP[i].distance2D(gComMemPos[k]) <= span;
+		const float age = float(ai.frame - gComMemAt[k]) / float(SECOND);
+		if (seen || (age > gComMemLife[k])) {
+			gComMemPos.removeAt(k); gComMemAt.removeAt(k); gComMemTier.removeAt(k); gComMemN.removeAt(k); gComMemNc.removeAt(k);
+			gComMemHp.removeAt(k); gComMemDps.removeAt(k); gComMemSpd.removeAt(k); gComMemCost.removeAt(k); gComMemR.removeAt(k);
+			gComMemRg.removeAt(k); gComMemLife.removeAt(k);
+		}
+	}
+	const uint nSeen = gP.length();
+	for (uint k = 0; k < gComMemPos.length(); ++k) {
+		const float age = float(ai.frame - gComMemAt[k]) / float(SECOND);
+		const float dd = here.distance2D(gComMemPos[k]);
+		const float close = dd - gComMemRg[k] - gComMemSpd[k] * age;
+		gi2.insertLast(-1);
+		gP.insertLast(gComMemPos[k]);
+		gArr.insertLast((close > 0.f) ? (close / gComMemSpd[k]) : 0.f);
+		gHp.insertLast(gComMemHp[k]);
+		gDps.insertLast(gComMemDps[k]);
+		gSpd.insertLast(gComMemSpd[k]);
+		gD.insertLast(dd);
+		gApp.insertLast(gComMemSpd[k]);
+		gCost.insertLast(gComMemCost[k]);
+		gR.insertLast(gComMemR[k]);
+		gRg.insertLast(gComMemRg[k]);
+		gTier.insertLast(gComMemTier[k]);
+		gN.insertLast(gComMemN[k]);
+		gNc.insertLast(gComMemNc[k]);
+	}
+	// what he sees now is remembered from now
+	for (uint i = 0; i < nSeen; ++i) {
+		gComMemPos.insertLast(gP[i]); gComMemAt.insertLast(ai.frame); gComMemTier.insertLast(gTier[i]); gComMemN.insertLast(gN[i]);
+		gComMemNc.insertLast(gNc[i]); gComMemHp.insertLast(gHp[i]); gComMemDps.insertLast(gDps[i]); gComMemSpd.insertLast(gSpd[i]);
+		gComMemCost.insertLast(gCost[i]); gComMemR.insertLast(gR[i]); gComMemRg.insertLast(gRg[i]); gComMemLife.insertLast(gComMemKeepS);
+	}
+	if ((gP.length() > nSeen) && (ai.frame >= gComMemLogAt)) {
+		gComMemLogAt = ai.frame + 5 * SECOND;
+		AiLog("apex: com-mem t=" + ai.teamId + " seen=" + nSeen + " remembered=" + (gP.length() - nSeen)
+			+ " keepS=" + int(gComMemKeepS));
+	}
+}
+
 void ComAssess(CCircuitUnit@ u)
 {
 	if (gCsAt == ai.frame)
@@ -367,6 +432,7 @@ void ComAssess(CCircuitUnit@ u)
 	// safe point.
 	const int nG = aiEnemyMgr.GetEnemyGroupCount();
 	array<int> gi2;
+	array<AIFloat3> gP;
 	array<float> gArr, gHp, gDps, gSpd, gD, gApp, gCost, gR, gRg;
 	array<int> gTier, gN, gNc;
 	float nearAll = -1.f;
@@ -422,6 +488,7 @@ void ComAssess(CCircuitUnit@ u)
 				nCl = nKill;
 		}
 		gi2.insertLast(gi);
+		gP.insertLast(gp);
 		gArr.insertLast(arr);
 		gRg.insertLast(rng);
 		gHp.insertLast(hpS);
@@ -442,8 +509,21 @@ void ComAssess(CCircuitUnit@ u)
 			nearAt = gp;
 		}
 	}
+	ComMemAdd(here, gi2, gP, gArr, gHp, gDps, gSpd, gD, gApp, gCost, gR, gRg, gTier, gN, gNc);
+	for (uint i = 0; i < gP.length(); ++i) {
+		if (gi2[i] >= 0)
+			continue;
+		allDps += gDps[i];
+		allHp += gHp[i];
+		allN += gN[i];
+		if ((nearAll < 0.f) || (gD[i] < nearAll)) {
+			nearAll = gD[i];
+			nearAt = gP[i];
+		}
+	}
 	float walk = 0.f;
 	gCsSafe = ComSafePoint(here, nearAt, nearAll >= 0.f, u, allDps, allHp, allN, walk);
+	ComMemKeep(walk / spd);
 	gCsSafeD = walk;
 	gCsSafeS = walk / spd;
 	gCsHorizon = (gCsSafeS > gCsTowerS) ? gCsSafeS : gCsTowerS;
@@ -459,7 +539,7 @@ void ComAssess(CCircuitUnit@ u)
 	AIFloat3 esc = gCsSafe - here;
 	esc.SafeNormalize2D();
 	for (uint i = 0; i < gi2.length(); ++i) {
-		AIFloat3 away = here - aiEnemyMgr.GetEnemyGroupPos(gi2[i]);
+		AIFloat3 away = here - gP[i];
 		away.SafeNormalize2D();
 		const float gain = gSpd[i] - spd * (esc.x * away.x + esc.z * away.z);
 		const float caught = (gD[i] <= gRg[i]) ? 0.f : ((gain > 1.f) ? (gD[i] - gRg[i]) / gain : 1e6f);
@@ -482,7 +562,7 @@ void ComAssess(CCircuitUnit@ u)
 		if ((gCsNearD < 0.f) || (gD[i] < gCsNearD)) {
 			gCsNearD = gD[i];
 			gCsApp = gApp[i];
-			gCsFoeAt = aiEnemyMgr.GetEnemyGroupPos(gi2[i]);
+			gCsFoeAt = gP[i];
 		}
 	}
 	gCsThreat = gCsN > 0;

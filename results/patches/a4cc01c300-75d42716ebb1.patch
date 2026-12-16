@@ -1,0 +1,222 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+index 270685a1..0fe7e9c6 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+@@ -1414,6 +1414,17 @@ bool ComLeashed(CCircuitUnit@ unit, Want@ w, const AIFloat3& in at)
+ int gHotRoadHeld = 0;
+ int gUnreachHeld = 0;
+ int gUnreachLogN = 0;
++// What a hand's death costs. A commander lost is the game: everything we hold, and every second of the economy we
++// would have made over the horizon a job's worth is counted on; staked at holdings alone he was worth 874 metal at
++// minute 2 and walked to a spot priced at 58% death (Altair 12-15: 5 of 15 losses were his trips past mid-map).
++float HandStakeM(CCircuitUnit@ unit)
++{
++	if (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
++		return Catalog::gCostM[int(unit.circuitDef.id)];
++	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
++	return gAssetsM + ArmyValue() + EcoPowerM() * ((hRaw > 1.f) ? hRaw : 900.f);
++}
++
+ void ChargeTrip(Want@ w, CCircuitUnit@ unit)
+ {
+ 	if ((w is null) || (w.kind == WK_NONE) || !OnMap(w.pos) || (w.value <= 0.f))
+@@ -1461,8 +1472,7 @@ void ChargeTrip(Want@ w, CCircuitUnit@ unit)
+ 	}
+ 	if (w.tripM <= 0.f)
+ 		w.valueRaw = w.value;
+-	const float worth = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
+-			? (gAssetsM + ArmyValue()) : Catalog::gCostM[int(unit.circuitDef.id)];
++	const float worth = HandStakeM(unit);
+ 	const AIFloat3 up = unit.GetPos(ai.frame);
+ 	// The learned risk's builder head is this term for the kinds it covers (risk.as).
+ 	float riskM = (LearnedRiskOn() && (RiskKindIndex(w.kind) >= 0)) ? 0.f : (TripRiskFrom(up, w.pos) * worth);
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index a8a12df8..a0cc8c53 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -2137,20 +2137,23 @@ float PnMexRoad(CCircuitUnit@ unit, PnProj@ p)
+ 	// shrank the score, a trip worth 0.002 of a safe one still beat standing still, and the commander walked onto
+ 	// their side under two towers and died (Red Comet 12-14, five extractor trips at s=0.002-0.05 before the death)
+ 	const float rHand = (rRoad > rSpot) ? rRoad : rSpot;
+-	const float extraM = rHand * PnHandStake(unit);
++	const float extraM = rHand * HandStakeM(unit);
+ 	const float road = (rRoad > rSpot) ? ((1.f - rRoad) / (1.f - rSpot)) : 1.f;
+ 	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+ 	const float worthM = p.w.gain * ((hRaw > 1.f) ? hRaw : 900.f);
+ 	const float net = (worthM > 0.f) ? (1.f - extraM / worthM) : 0.f;
++	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && (ai.frame >= gPnComRoadDbgAt)) {
++		gPnComRoadDbgAt = ai.frame + 5 * SECOND;
++		AiLog(Factory::T() + "apex: pn-comroad t=" + ai.teamId + " to=" + int(p.w.pos.x) + "," + int(p.w.pos.z)
++			+ " fwd=" + formatFloat(Military::ForwardFraction(p.w.pos), "", 0, 2) + " rSpot=" + formatFloat(rSpot, "", 0, 3)
++			+ " rRoad=" + formatFloat(rRoad, "", 0, 3) + " share=" + formatFloat(TripShare(), "", 0, 2)
++			+ " stake=" + int(HandStakeM(unit)) + " worth=" + int(worthM) + " pOpen=" + formatFloat(pOpen, "", 0, 2)
++			+ " net=" + formatFloat(net, "", 0, 2) + " sv=" + formatFloat(p.sv, "", 0, 2));
++	}
+ 	return pOpen * road * ((net > 0.f) ? net : 0.f);
+ }
+ 
+-// A commander lost is the game: he is staked at everything we hold.
+-float PnHandStake(CCircuitUnit@ unit)
+-{
+-	return unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) ? (gAssetsM + ArmyValue())
+-			: Catalog::gCostM[int(unit.circuitDef.id)];
+-}
++int gPnComRoadDbgAt = 0;
+ 
+ // The project this hand adds most to, before its road is priced. null: none.
+ int gPnTopSkipAt = 0;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/risk.as b/ai/Unstable/game-side/script/standard/manager/brain/market/risk.as
+index dc9e2dfa..cb0b0169 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/risk.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/risk.as
+@@ -144,11 +144,9 @@ bool LearnedRisk(Want@ w, CCircuitUnit@ unit, float &out pF, float &out pB)
+ 	return true;
+ }
+ 
+-// What the builder stakes on a job: his metal, or for the commander everything we own (his death is the game).
+ float RiskBuilderWorth(CCircuitUnit@ unit)
+ {
+-	return unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) ? (gAssetsM + ArmyValue())
+-			: Catalog::gCostM[int(unit.circuitDef.id)];
++	return HandStakeM(unit);
+ }
+ 
+ // The learned price on one want: gain x (1 - pF) x (m + t) / (m + t + pB x worth). Returns false when not covered.
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as
+index f07d415b..6e4557d6 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as
+@@ -1293,9 +1293,7 @@ Want@ ProposeMex(CCircuitUnit@ unit)
+ 	}
+ 	risk *= isCom ? ComRaidF(unit, pos) : 1.f;
+ 	gMexRiskSum += risk;
+-	// What the trip stakes: the hand's price -- or, for the commander,
+-	// everything we own, because his death is the game.
+-	const float conRiskM = risk * (isCom ? (gAssetsM + ArmyValue()) : Catalog::gCostM[uid]);
++	const float conRiskM = risk * HandStakeM(unit);
+ 	const float spotIncome = aiEconomyMgr.GetMexSpotIncome(spot) * IncomeMult();
+ 	const float speed = Catalog::gSpeed[uid];
+ 	const float dist = here.distance2D(pos);

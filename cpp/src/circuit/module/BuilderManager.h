@@ -360,6 +360,7 @@ private:
 	// more than a second are unacceptable." This runs on its own short job
 	// instead, off the election path entirely.
 	void UpdateRezGuard();
+	bool TurretOutlasts(CCircuitUnit* unit, IUnitTask* held, const springai::AIFloat3& pos, int frame) const;
 
 	std::set<CCircuitUnit*> rezzers;              // the rez bots, as UseAs::REZZER routes them
 	std::map<ICoreUnit::Id, int> rezEvadeAt;      // last back-away order, per bot
@@ -371,6 +372,7 @@ private:
 	unsigned int conGuardPressed = 0;
 	unsigned int conGuardMoves = 0;
 	unsigned int conGuardCovered = 0;
+	unsigned int conGuardStayed = 0;            // hands kept on a turret that finishes and wins (TurretOutlasts)
 
 	Handlers2 createdHandler;
 	Handlers1 finishedHandler;

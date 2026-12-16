@@ -733,8 +733,20 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 				// against the window -- the exposed forward ground where 94%
 				// of the Agitators we lost died unfinished. A rear slot whose
 				// discount is already near 1 has nothing to gain from it.
-				const float bSec = Catalog::BuildSecondsAt(d,
+				// ...and it stands no sooner than our income pays its metal and energy: a beamer's 1,500 E is over a
+				// minute of energy at minute 2, a light tower's 680 half that. Lathe alone, the beamer was the first
+				// tower started while raiders were already on the extractors (his 12-16 BARb watch)
+				float bSec = Catalog::BuildSecondsAt(d,
 						hEffBP + RingBPAt(bestAt));
+				{
+					const float mI = Eco::MInc(), eI = Eco::EInc();
+					const float fM = (mI > 0.5f) ? (Catalog::gCostM[d] / mI) : 0.f;
+					const float fE = (eI > 1.f) ? (Catalog::gCostE[d] / eI) : 0.f;
+					if (fM > bSec)
+						bSec = fM;
+					if (fE > bSec)
+						bSec = fE;
+				}
 				if ((hTtdH > 1.f) && (bSec > 0.f)) {
 					gDwTtd[d] = hTtdH / (hTtdH + bSec);
 					bestGain *= gDwTtd[d];

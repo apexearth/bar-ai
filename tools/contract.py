@@ -31,6 +31,8 @@ ARMY_LINE = re.compile(r"\[BARAI_ARMY\] frame=(\d+) team=(\d+) n=\d+ part=\S+ (.
 POS_LINE = re.compile(r"\[BARAI_POS\] team=(\d+) ally=\d+ frame=(\d+) n=\d+ part=\S+ (.*)")
 DEATH_POS = re.compile(r" x=(-?\d+) z=(-?\d+) .*? built=1 mob=(\d)")
 DEATH_COST = re.compile(r" unit=(\S+) cost=([\d.]+) .*? uid=(\d+)")
+ESC_ON = re.compile(r"\w+ #(\d+) escorts \w+ #\d+")
+ESC_OFF = re.compile(r"(?:escort-off \w+|rm-by guards) #(\d+)")
 
 
 class Seat:
@@ -55,6 +57,7 @@ class Seat:
         self.cost: dict[str, float] = {}                # unit name -> metal, from this game's death lines
         self.start: tuple[float, float] | None = None   # the commander's first army snapshot
         self.built: list[tuple[int, str, str]] = []      # (frame, unit, plant) from [BARAI_PROD]
+        self.escort_iv: dict[int, list[list[int]]] = {}  # escort uid -> [paired frame, released frame]
 
 
 KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
@@ -81,6 +84,7 @@ def load(match: Path) -> list[Seat]:
         s.stats.sort(key=lambda r: r["frame"])
     ally_of = {int(r["team"]): int(r["ally"]) for r in res.get("stats") or [] if "ally" in r}
     cost_of: dict[str, float] = {}
+    esc_raw: list[tuple[int, str, bool]] = []
     with open(match / "infolog.txt", errors="replace") as fh:
         for raw in fh:
             if raw.startswith("[") and "[BARAI_ARMY]" in raw:
@@ -99,6 +103,8 @@ def load(match: Path) -> list[Seat]:
                 b = PROD_LINE.search(raw)
                 if b and int(b.group(1)) in seats:
                     seats[int(b.group(1))].built.append((int(b.group(2)), b.group(3), b.group(4)))
+                    if (pc := PROD_COST.search(raw)):
+                        seats[int(b.group(1))].cost[b.group(3)] = float(pc.group(1))
                 continue
             if raw.startswith("[") and "[BARAI_POS]" in raw:
                 a = POS_LINE.search(raw)
@@ -150,6 +156,9 @@ def load(match: Path) -> list[Seat]:
             if not m:
                 continue
             body = m.group(4)
+            if (e := ESC_ON.match(body)) or (e := ESC_OFF.match(body)):
+                esc_raw.append((int(m.group(1)), e.group(1), e.re is ESC_ON))
+                continue
             key = next((k for k in KEEP if body.startswith(k)), None)
             if key is None:
                 continue
@@ -160,6 +169,14 @@ def load(match: Path) -> list[Seat]:
             if team is None or int(team) not in seats:
                 continue
             seats[int(team)].lines[key].append((int(m.group(1)), body))
+    apex_seats = [s_ for s_ in seats.values() if "lane-" in str(s_.ai) or "Apex" in str(s_.ai)]
+    if len(apex_seats) == 1:
+        for f, uid, on in esc_raw:
+            iv = apex_seats[0].escort_iv.setdefault(int(uid), [])
+            if on:
+                iv.append([f, 10 ** 9])
+            elif iv and iv[-1][1] == 10 ** 9:
+                iv[-1][1] = f
     for s_ in seats.values():
         s_.cost = cost_of
         s_.foes = [o for o in seats.values() if ally_of.get(o.team, o.team) != ally_of.get(s_.team, s_.team)]
@@ -357,6 +374,110 @@ def adv_plants_framed_together(s: Seat):
         elif (m := LAT_DONE.match(b)) and ADV_PLANT.match(m.group(1)):
             open_ = max(0, open_ - 1)
     return 0.0 if first is not None else None
+
+
+ADV_PLANT_ONLY = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy|amsub)$")
+BASIC_PLANT = re.compile(r"^(arm|cor|leg)(lab|vp|ap|sy)$")
+
+
+def mohos_before_second_adv_plant_neg(s: Seat):
+    """On a map short of metal the first advanced constructor's work is upgrading the extractors, with hands helping;
+    a second advanced plant framed while they stand unupgraded comes before the cheap growth, and its units could have
+    come from a basic plant. Upgraded extractors finished when the second advanced plant is framed, negated (more is
+    better); None without a second."""
+    n_adv, mohos = 0, 0
+    for f, b in sorted(s.lines["latency "]):
+        if MOHO_DONE.search(b):
+            mohos += 1
+        elif (m := LAT_START.match(b)) and ADV_PLANT_ONLY.match(m.group(1)):
+            n_adv += 1
+            if n_adv == 2:
+                return -float(mohos)
+    return None
+
+
+FUSION_ONLY = re.compile(r"^(arm|cor|leg)(fus|ckfus|dfus|uwfus|afus)$")
+
+
+def eco_before_second_adv_plant_neg(s: Seat):
+    """A second advanced plant is built while the economy it needs is not: its metal belongs in upgrading the
+    extractors and in fusion generators first, and against a strong opponent the game turns there. Extractor upgrades
+    plus fusions finished when the second advanced plant is framed, negated (more is better); None without a second."""
+    n_adv, done = 0, 0
+    for f, b in sorted(s.lines["latency "]):
+        if MOHO_DONE.search(b):
+            done += 1
+        elif (m := LAT_DONE.match(b)) and FUSION_ONLY.match(m.group(1)):
+            done += 1
+        elif (m := LAT_START.match(b)) and ADV_PLANT_ONLY.match(m.group(1)):
+            n_adv += 1
+            if n_adv == 2:
+                return -float(done)
+    return None
+
+
+UPGRADE_ONLY = re.compile(r"^\w*(moho|uwmme)\w*$")
+
+
+def upgrades_started_beside_open(s: Seat):
+    """Extractor upgrades are run several at once while metal is what limits them: each one started tears down a working
+    extractor and waits for the same income, where the hands on one would finish it sooner and pay for the next; and a
+    started upgrade is left for another. Upgrades started by minute 25 while another upgrade frame stood unfinished."""
+    open_, n = {}, 0
+    for f, b in sorted(s.lines["latency "]):
+        if f > 25 * 1800:
+            break
+        if (m := LAT_START.match(b)) and UPGRADE_ONLY.match(m.group(1)):
+            if open_:
+                n += 1
+            open_[b.split(" at=")[-1]] = f
+        elif (m := LAT_DONE.match(b)) and UPGRADE_ONLY.match(m.group(1)):
+            open_.pop(b.split(" at=")[-1], None)
+    return float(n)
+
+
+NANO_ONLY = re.compile(r"^\w*nano\w*$")
+
+
+def nanos_started_beside_open(s: Seat):
+    """Nano turrets are framed many at once instead of a few finished at a time: each open frame waits on the same metal
+    and hands, so none adds build power until all are nearly done. Nano turrets started while two or more other nano
+    frames stood unfinished, whole game."""
+    open_, n = {}, 0
+    for f, b in sorted(s.lines["latency "]):
+        if (m := LAT_START.match(b)) and NANO_ONLY.match(m.group(1)):
+            if len(open_) >= 2:
+                n += 1
+            open_[b.split(" at=")[-1]] = f
+        elif (m := LAT_DONE.match(b)) and NANO_ONLY.match(m.group(1)):
+            open_.pop(b.split(" at=")[-1], None)
+    return float(n)
+
+
+def adv_plant_frame_minutes(s: Seat):
+    """An advanced plant is built slowly for many minutes on an income that cannot feed it, its metal sunk and earning
+    nothing, instead of the metal being saved and put in fast when the time is right (and the frame is often dropped).
+    Minutes our advanced plant frames stood unfinished by minute 25, dropped frames included."""
+    open_, last, tot = {}, 0, 0.0
+    for f, b in sorted(s.lines["latency "]):
+        if f > 25 * 1800:
+            break
+        tot += (f - last) * len(open_)
+        last = f
+        if (m := LAT_START.match(b)) and ADV_PLANT_ONLY.match(m.group(1)):
+            open_[(m.group(1), b.split(" at=")[-1])] = f
+        elif (m := LAT_DONE.match(b)) and ADV_PLANT_ONLY.match(m.group(1)):
+            k = (m.group(1), b.split(" at=")[-1])
+            open_.pop(k, None)
+    tot += max(0, 25 * 1800 - last) * len(open_)
+    return tot / 1800.0
+
+
+def basic_plants_by_6(s: Seat):
+    """A second basic plant of another kind by minute 6 while there is no metal to spare: the army is split between bots
+    and vehicles for nothing. Basic plants framed by minute 6."""
+    return float(sum(1 for f, b in s.lines["latency "] if f <= 6 * 1800 and (m := LAT_START.match(b))
+                     and BASIC_PLANT.match(m.group(1))))
 
 
 def no_aa_when_air_came(s: Seat):
@@ -692,6 +813,13 @@ def com_lost_their_half(s: Seat):
     return float(any((m := COM_DIED.search(b)) and float(m.group(2)) > 0.5 for _, b in s.lines["unit-destroyed "]))
 
 
+def com_lost_any(s: Seat):
+    """The commander does not keep himself safe and a game (and a player's evening) ends on it: walking deep onto their
+    ground for a job or a chase, or going back to work at home when long-range units have only left his sight. 1 when
+    the seat's commander died anywhere, else 0."""
+    return float(any(COM_DIED.search(b) for _, b in s.lines["unit-destroyed "]))
+
+
 def frozen_minutes(s: Seat):
     """His 11-14: "when we lose too much of our base we don't rebuild". Minutes after minute 8 with nothing built while
     the seat still stood."""
@@ -728,6 +856,52 @@ def tech_start_income_neg(s: Seat):
         return None
     rows = [r for r in s.stats if r["frame"] <= t0]
     return -float(rows[-1].get("mInc", 0.0)) if rows else None
+
+
+SUPPORT_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:rad|nanotc\w*) ")
+GEN_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:solar|wind|adsol|advsol|tide)\w* ")
+
+
+def support_before_gen4(s: Seat):
+    """The opening spends its little energy on a radar and a construction turret (630 and 3,200 energy) while the
+    generators that would carry them are not built, and the whole economy runs at a third. Radar and construction
+    turret frames placed before our fourth generator."""
+    n, gens = 0, 0
+    for f, b in sorted(s.lines["placed t="]):
+        if GEN_E.match(b):
+            gens += 1
+            if gens >= 4:
+                break
+        elif SUPPORT_E.match(b):
+            n += 1
+    return float(n)
+
+
+LAT_GEN = re.compile(r"^latency ((?:arm|cor|leg)(?:solar|adsol|advsol|wind|fus|afus|tide|geo)\w*) (start|done)=\S* .*?at=(-?\d+),(-?\d+)")
+
+
+def gen_frames_in_parallel(s: Seat):
+    """Generators of one kind are framed several at once and the same hands split across them, so all finish together
+    at the end instead of the first making energy a quarter of the way in. Minutes of same-kind generator frames open
+    beside a first one, by minute 20."""
+    ev = []
+    for f, b in s.lines["latency "]:
+        m = LAT_GEN.match(b)
+        if m and f <= 20 * 1800:
+            ev.append((f, m.group(2) == "start", m.group(1), (m.group(3), m.group(4))))
+    if not ev:
+        return 0.0
+    ev.sort()
+    open_ = {}
+    last, extra = 0, 0.0
+    for f, start, d, at in ev:
+        extra += (f - last) * sum(max(0, len(v) - 1) for v in open_.values())
+        last = f
+        if start:
+            open_.setdefault(d, set()).add(at)
+        else:
+            open_.get(d, set()).discard(at)
+    return extra / 1800.0
 
 
 def mex_by_3_neg(s: Seat):
@@ -800,6 +974,197 @@ def com_away_from_breach(s: Seat):
         n += 1
         away += 0 if any((cx - x) ** 2 + (cz - z) ** 2 <= 1000 ** 2 for _f, cx, cz in near) else 1
     return away / n if n >= 3 else None
+
+
+def escorts_watched_kills(s: Seat):
+    """12-16: an escort on duty does not fight a raider killing our buildings beside it. Share of the building metal
+    an enemy unit killed in which an escort of ours stood within 700 of the killer at the last army snapshot and had
+    not damaged any enemy in the 30 s before the kill. Weighted by metal."""
+    if not s.escort_iv or not s.army_snaps or not s.building_lost:
+        return None
+    fr = sorted(s.army_snaps)
+    tot = idle = 0.0
+    for f, unit, x, z in s.building_lost:
+        cost = s.cost.get(unit, 0.0)
+        if cost <= 0 or x < 0:
+            continue
+        i = bisect.bisect_right(fr, f) - 1
+        if i < 0:
+            continue
+        tot += cost
+        for uid, ux, uz, shot in s.army_snaps[fr[i]]:
+            if (ux - x) ** 2 + (uz - z) ** 2 > 700 ** 2:
+                continue
+            if not any(a <= f <= b for a, b in s.escort_iv.get(uid, [])):
+                continue
+            if shot < f - 900:
+                idle += cost
+                break
+    return idle / tot if tot > 0 else None
+
+
+_RAW_CACHE: dict = {}
+RAW_BUILD = re.compile(r"\[BARAI_BUILD\] team=(\d+) ally=\d+ frame=(\d+) min=[\d.]+ unit=(\w+) cost=[\d.]+ x=(-?\d+) z=(-?\d+)")
+RAW_DEATH = re.compile(r"\[BARAI_DEATH\] frame=(\d+) team=(\d+) unit=(\w+) cost=[\d.]+ x=(-?\d+) z=(-?\d+) .*? built=\d mob=0 "
+                       r"atkteam=(-?\d+)")
+
+
+def _raw(s: Seat):
+    """Building starts and finished-building deaths read straight from the infolog, cached per match."""
+    m = _MATCH_DIRS.get(s.match)
+    if m is None:
+        return None
+    if m not in _RAW_CACHE:
+        builds, deaths = [], []
+        with open(Path(m) / "infolog.txt", errors="replace") as fh:
+            for raw in fh:
+                if "[BARAI_BUILD]" in raw and (b := RAW_BUILD.search(raw)):
+                    builds.append((int(b.group(1)), int(b.group(2)), b.group(3), float(b.group(4)), float(b.group(5))))
+                elif "[BARAI_DEATH]" in raw and (d := RAW_DEATH.search(raw)):
+                    deaths.append((int(d.group(2)), int(d.group(1)), d.group(3), float(d.group(4)), float(d.group(5)),
+                                   int(d.group(6))))
+        _RAW_CACHE[m] = (builds, deaths)
+    return _RAW_CACHE[m]
+
+
+def _is_gen(u: str) -> bool:
+    return any(k in u for k in ("solar", "advsol", "wind", "fus", "geo")) and "makr" not in u
+
+
+def gens_reclaimed_then_rebought(s: Seat):
+    """12-16: a generator we reclaimed is bought again soon after. Generators of ours we took down ourselves that were
+    followed by a new generator of the same kind started within 5 minutes, per 10 game-minutes."""
+    r = _raw(s)
+    if r is None or not s.stats:
+        return None
+    builds, deaths = r
+    mine = [(f, u) for t, f, u, _x, _z, at in deaths if t == s.team and at == s.team and _is_gen(u)]
+    starts = [(f, u) for t, f, u, _x, _z in builds if t == s.team]
+    n = sum(1 for f, u in mine if any(u2 == u and f < f2 <= f + 5 * 1800 for f2, u2 in starts))
+    mins = s.stats[-1]["frame"] / 1800
+    return 10 * n / mins if mins > 0 else None
+
+
+def mex_without_follow_tower(s: Seat):
+    """12-16: an extractor should be followed straight away by a tower beside it, as BARb and aggressive players do.
+    Share of this seat's extractor starts in minutes 1-20, away from any gun of ours already standing or started in
+    reach of it, that get no gun of ours started in reach within 60 s after."""
+    r = _raw(s)
+    if r is None:
+        return None
+    builds, _deaths = r
+    mine = [(f, u, x, z) for t, f, u, x, z in builds if t == s.team]
+    guns = [(f, x, z, _air(u)[1]) for f, u, x, z in mine if _air(u)[1] > 0]
+    tot = bare = 0
+    for f, u, x, z in mine:
+        if not (("mex" in u or "moho" in u) and 1800 <= f <= 20 * 1800):
+            continue
+        if any(gf <= f and (gx - x) ** 2 + (gz - z) ** 2 <= gr * gr for gf, gx, gz, gr in guns):
+            continue
+        tot += 1
+        if not any(f < gf <= f + 60 * 30 and (gx - x) ** 2 + (gz - z) ** 2 <= gr * gr for gf, gx, gz, gr in guns):
+            bare += 1
+    return bare / tot if tot else None
+
+
+def basic_energy_share_late(s: Seat):
+    """12-16: we keep buying basic energy when advanced solars give more energy per metal and per second of building,
+    and our energy supply grows too slowly. Of this seat's solar-type generator starts in minutes 8-20, the share
+    that are basic (solar collectors and wind) rather than advanced solars."""
+    r = _raw(s)
+    if r is None:
+        return None
+    builds, _deaths = r
+    basic = adv = 0
+    for t, f, u, _x, _z in builds:
+        if t != s.team or not (8 * 1800 <= f <= 20 * 1800):
+            continue
+        if u.endswith("advsol"):
+            adv += 1
+        elif u.endswith("solar") or u.endswith("win"):
+            basic += 1
+    return basic / (basic + adv) if basic + adv else None
+
+
+_STATIC: dict = {}
+
+
+def _static(name: str) -> bool:
+    if not _STATIC:
+        d = json.loads((REPO / "runtime" / "armynet" / "defs.json").read_text(encoding="utf-8"))
+        for n, u in d["units"].items():
+            _STATIC[n] = float(u.get("speed", 0) or 0) <= 0.0
+    return _STATIC.get(name, False)
+
+
+RAW_LIFE = re.compile(r"\[BARAI_LIFE\] frame=\d+ team=(\d+) uid=\d+ unit=(\w+) .*?started=(-?\d+) .*?prog=([\d.]+)")
+_LIFE_CACHE: dict = {}
+
+
+def towers_left_unfinished(s: Seat):
+    """12-16: a constructor walks off a tower it could have finished when an attacker comes, so the frame and the
+    things it would have covered both die. Share of this seat's gun frames started in minutes 1-20 that were never
+    finished (killed, reclaimed or still a frame at the end)."""
+    m = _MATCH_DIRS.get(s.match)
+    if m is None:
+        return None
+    if m not in _LIFE_CACHE:
+        rows = []
+        with open(Path(m) / "infolog.txt", errors="replace") as fh:
+            for raw in fh:
+                if "[BARAI_LIFE]" in raw and (g := RAW_LIFE.search(raw)):
+                    rows.append((int(g.group(1)), g.group(2), int(g.group(3)), float(g.group(4))))
+        _LIFE_CACHE[m] = rows
+    guns = [(u, prog) for t, u, st, prog in _LIFE_CACHE[m]
+            if t == s.team and 1800 <= st <= 20 * 1800 and _air(u)[1] > 0 and _static(u)]
+    if not guns:
+        return None
+    return sum(1 for _u, prog in guns if prog < 0.999) / len(guns)
+
+
+def converters_eaten_unreplaced(s: Seat):
+    """12-16: our own converters are reclaimed with no better converter of ours standing to take their load. Converters
+    of ours we took down ourselves before any advanced converter of ours was started, per 10 game-minutes."""
+    r = _raw(s)
+    if r is None or not s.stats:
+        return None
+    builds, deaths = r
+    adv = min([f for t, f, u, _x, _z in builds if t == s.team and u.endswith("mmkr")] or [10 ** 9])
+    n = sum(1 for t, f, u, _x, _z, at in deaths if t == s.team and at == s.team and u.endswith("makr")
+            and not u.endswith("mmkr") and f < adv)
+    mins = s.stats[-1]["frame"] / 1800
+    return 10 * n / mins if mins > 0 else None
+
+
+def mex_spots_left_lost(s: Seat):
+    """12-16: after losing an extractor in the middle and late game, constructors do not go back to rebuild it. For each
+    finished extractor of ours an enemy killed from minute 5, the minutes until an extractor of ours was started on
+    that spot again (the rest of the game when never). Mean over the losses."""
+    r = _raw(s)
+    if r is None or not s.stats:
+        return None
+    builds, deaths = r
+    end = s.stats[-1]["frame"]
+    lost = [(f, x, z) for t, f, u, x, z, at in deaths
+            if t == s.team and at >= 0 and at != s.team and ("mex" in u or "moho" in u) and "amex" not in u and f >= 5 * 1800]
+    if not lost:
+        return None
+    waits = []
+    for f, x, z in lost:
+        nxt = [f2 for t, f2, u, x2, z2 in builds
+               if t == s.team and f2 > f and ("mex" in u or "moho" in u) and (x2 - x) ** 2 + (z2 - z) ** 2 < 80 ** 2]
+        waits.append(((min(nxt) if nxt else end) - f) / 1800)
+    return sum(waits) / len(waits)
+
+
+def adv_con_fallback_share(s: Seat):
+    """12-16: an advanced constructor wanders the map repairing units because nothing better was found for it. Share of
+    the advanced constructors' market elections that went to repair or reclaim."""
+    picks = [b for _f, b in s.lines["decide t="] if re.match(r"decide t=\d+ (arm|cor|leg)ack ", b)]
+    if len(picks) < 3:
+        return None
+    low = sum(1 for b in picks if re.search(r"-> [a-z]+/(repair|reclaim)", b))
+    return low / len(picks)
 
 
 def breach_unanswered(s: Seat):
@@ -1664,6 +2029,7 @@ def supers_before_upgrades(s: Seat):
 GANT_DECIDE = re.compile(r"decide t=\d+ \S+ #\d+ -> super/super:(armshltx|corgant|leggant)\b")
 ADV_COPY_DECIDE = re.compile(r"decide t=\d+ \S+ #\d+ -> produce/plant:(arm|cor|leg)a(lab|vp)\b")
 PROD_LINE = re.compile(r"\[BARAI_PROD\] team=(\d+) .*?frame=(\d+) .*?unit=(\w+) .*?fac=(\w+)")
+PROD_COST = re.compile(r" cost=([\d.]+) ")
 T1_LAB = {"armlab", "armvp", "corlab", "corvp", "leglab", "legvp"}
 BUILDER_UNIT = re.compile(r"^(arm|cor|leg)(ck|cv|ca|ch|cs|necro|rectr|rezbot|beaver|muskrat|otter|mlv)$")
 
@@ -1711,6 +2077,16 @@ def t1_lab_army_share_neg(s: Seat):
         if not BUILDER_UNIT.match(u):
             army += 1
     return -(army / n) if n >= 10 else None
+
+
+def early_army_metal_per_unit(s: Seat):
+    """The first army from the basic lab comes as a few dear units instead of many cheap ones: a 270-metal Centurion
+    second where four or five Pawns or a dozen Ticks would cover more of the base, and its energy cost two
+    extractors. Mean metal per army unit from T1 land labs in the first 8 minutes ([BARAI_PROD]). None with under 4."""
+    c = [s.cost.get(u, 0.0) for f, u, fac in s.built
+         if f < 8 * 1800 and fac in T1_LAB and not BUILDER_UNIT.match(u)]
+    c = [x for x in c if x > 0]
+    return sum(c) / len(c) if len(c) >= 4 else None
 
 
 def lab_one_kind_run(s: Seat):
@@ -2172,6 +2548,14 @@ def large_sites_open_s(s: Seat):
     return statistics.mean(sum(c for a, e, c in sites if a <= r["frame"] <= e) / float(r["mInc"]) for r in rows)
 
 
+def bank_held_2_15(s: Seat):
+    """The guard on pricing a start against keeping its metal: the economy must keep compounding, so metal sitting in
+    the bank while hands could be building is a failure of its own. Mean metal banked, minutes 2 to 15."""
+    bank = [float(m[1]) for f, b in s.lines["metal cur="]
+            if 2 * 1800 <= f <= 15 * 1800 and (m := re.match(r"metal cur=([\d.]+)", b))]
+    return statistics.mean(bank) if len(bank) >= 5 else None
+
+
 def unpaid_duplicate_sites(s: Seat):
     """12-04: a seat with no metal starts several of the same costly building at once, and does it most while its
     base is under attack. Times a new site of a 400+ metal building was opened while another of the same building
@@ -2410,10 +2794,12 @@ CHECKS = [
     ("frozen minutes", frozen_minutes, "mean", 1.0, 0.0),            # "we don't rebuild"
     ("com minutes on their half", com_their_half_minutes, "mean", 0.5, None),  # "the com got caught out in danger"
     ("com lost on their half", com_lost_their_half, "mean", 0.05, 0.0),
+    ("commander lost anywhere", com_lost_any, "mean", 0.05, 0.0),
     ("mex lost to ticks by 10 min", mex_lost_to_ticks, "mean", 0.5, 0.0),  # one turret guards up to four extractors
     ("extractors with no turret reaching them", mex_unguarded_share, "mean", 0.10, None),
     ("outlying extractors with no turret", outlying_mex_unguarded_share, "mean", 0.10, 0.0),
     ("metal spilled from a full bank", metal_spilled_share, "mean", 0.05, None),
+    ("mean metal banked, minutes 2 to 15", bank_held_2_15, "mean", 50.0, None),
     ("second advanced plant framed before the first stood", adv_plants_framed_together, "mean", 0.10, 0.0),
     ("no anti-air standing when enemy air came", no_aa_when_air_came, "mean", 0.25, 0.0),
     ("ground guns at home by minute 5", home_guns_at_5, "mean", 1.0, None),
@@ -2424,6 +2810,14 @@ CHECKS = [
     ("extractors short of the opponent at minute 5", mex_short_of_foe_at_5, "mean", 1.0, 0.0),
     ("extractor trips dropped by minute 5", mex_trips_dropped_by_5, "mean", 1.0, None),
     ("walkers called back before reaching their site by minute 15", walkers_called_back_by_15, "mean", 5.0, None),
+    ("radar and construction turrets placed before the fourth generator", support_before_gen4, "mean", 0.5, None),
+    ("minutes of same-kind generator frames open beside a first by minute 20", gen_frames_in_parallel, "mean", 1.0, None),
+    ("upgraded extractors when the second advanced plant is framed (neg)", mohos_before_second_adv_plant_neg, "mean", 1.0, None),
+    ("extractor upgrades and fusions done when the second advanced plant is framed (neg)", eco_before_second_adv_plant_neg, "mean", 1.0, None),
+    ("extractor upgrades started beside an open upgrade by 25", upgrades_started_beside_open, "mean", 1.0, None),
+    ("nano turrets started beside two open nano frames", nanos_started_beside_open, "mean", 1.0, None),
+    ("minutes advanced plant frames stood unfinished by minute 25", adv_plant_frame_minutes, "mean", 1.0, None),
+    ("basic plants framed by minute 6", basic_plants_by_6, "mean", 0.25, None),
     ("minutes with no radar standing (share of 3-25)", no_radar_share, "mean", 0.10, 0.0),
     ("plants of ours sent for reclaim", plant_reclaims, "mean", 0.25, None),
     ("constructors owed an escort that hold one (neg)", lambda s: (None if (v := escorted_share(s)) is None else -v), "mean", 0.10, None),
@@ -2456,11 +2850,20 @@ CHECKS = [
     ("one-way aircraft share of army metal", one_way_aircraft_share, "mean", 0.02, 0.0),
     ("armed units priced with no power", armed_units_priced_powerless, "mean", 0.25, 0.0),
     ("buildings killed with the commander away", com_away_from_breach, "mean", 0.1, None),  # he hides while the base dies
+    ("building metal killed beside an idle escort", escorts_watched_kills, "mean", 0.05, 0.0),
+    ("generators reclaimed then bought again /10min", gens_reclaimed_then_rebought, "mean", 0.2, 0.0),
+    ("converters reclaimed with no advanced one started /10min", converters_eaten_unreplaced, "mean", 0.2, 0.0),
+    ("unguarded extractors with no tower started beside them in 60 s", mex_without_follow_tower, "mean", 0.10, 0.0),
+    ("tower frames started and never finished", towers_left_unfinished, "mean", 0.10, 0.0),
+    ("basic share of solar-type generator starts, minutes 8-20", basic_energy_share_late, "mean", 0.10, 0.0),
+    ("minutes until a lost extractor spot is retaken", mex_spots_left_lost, "mean", 1.0, None),
+    ("advanced constructor elections to repair or reclaim", adv_con_fallback_share, "mean", 0.1, None),
     ("buildings killed unanswered", breach_unanswered, "mean", 0.1, 0.0),  # they break in and our army does not come
     ("costly building metal lost with the army away", costly_buildings_lost_army_away, "mean", 0.1, 0.0),
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
     ("longest one-kind run from a T1 lab by minute 10", lab_one_kind_run, "mean", 1.0, None),
+    ("mean metal per army unit from T1 labs by minute 8", early_army_metal_per_unit, "mean", 1.0, None),
     ("basic extractors standing at minute 4 (neg)", mex_at_4_neg, "mean", 0.5, None),
     ("army when the advanced lab starts (neg)", army_at_t2_start_neg, "median", 300.0, None),
     ("advanced lab start minute, non-economy seats (neg)", t2_start_minute_neg, "median", 0.75, None),

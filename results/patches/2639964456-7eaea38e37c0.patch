@@ -1,0 +1,303 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/facqueue.as b/ai/Unstable/game-side/script/standard/manager/brain/facqueue.as
+index 664ce374..62724d95 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/facqueue.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/facqueue.as
+@@ -34,6 +34,8 @@ array<int> gFQAt;                // ...and the frame we last sent one an order
+ array<int> gFQEvt;               // ...and the frame the line last did ANYTHING
+ array<float> gFQOutM;            // ...and the army metal it delivered, decaying over the fill window
+ array<int> gFQOutAt;             // ...as of this frame
++array<float> gFQConT;            // ...and the build time it spent on constructors and on army, on the same clock
++array<float> gFQArmT;
+ array<int> gFQDoneAt;            // ...and the frame its last unit left the pad
+ array<float> gFQDeadS;           // ...and its measured pad seconds per unit beyond the lathe's own, -1 unmeasured
+ 
+@@ -275,6 +277,8 @@ void FQForget(Id id)
+ 	gFQEvt.removeAt(i);
+ 	gFQOutM.removeAt(i);
+ 	gFQOutAt.removeAt(i);
++	gFQConT.removeAt(i);
++	gFQArmT.removeAt(i);
+ 	gFQDoneAt.removeAt(i);
+ 	gFQDeadS.removeAt(i);
+ 	PendReindex(i);
+@@ -335,6 +339,8 @@ IUnitTask@ FactoryQueueTask(CCircuitUnit@ fac)
+ 		gFQEvt.insertLast(ai.frame);
+ 		gFQOutM.insertLast(0.f);
+ 		gFQOutAt.insertLast(ai.frame);
++		gFQConT.insertLast(0.f);
++		gFQArmT.insertLast(0.f);
+ 		gFQDoneAt.insertLast(-1);
+ 		gFQDeadS.insertLast(-1.f);
+ 		line = int(gFQId.length()) - 1;
+@@ -550,8 +556,12 @@ float LineOutTauS()
+ void LineOutDecay(int line)
+ {
+ 	const float dt = float(ai.frame - gFQOutAt[line]) / float(SECOND);
+-	if (dt > 0.f)
+-		gFQOutM[line] *= pow(2.718282f, -dt / LineOutTauS());
++	if (dt > 0.f) {
++		const float k = pow(2.718282f, -dt / LineOutTauS());
++		gFQOutM[line] *= k;
++		gFQConT[line] *= k;
++		gFQArmT[line] *= k;
++	}
+ 	gFQOutAt[line] = ai.frame;
+ }
+ 
+@@ -568,6 +578,29 @@ float LineOutMps(Id facId)
+ }
+ 
+ // Pad seconds per unit the lathe does not explain, from two finishes in a row with the second already ordered.
++// The constructors' share of the build time a line delivered over the fill window and has queued: -1 with neither.
++float LineConShare(Id facId)
++{
++	const int line = FQIndex(facId);
++	if ((line < 0) || (line >= int(gFQConT.length())))
++		return -1.f;
++	LineOutDecay(line);
++	float con = gFQConT[line];
++	float army = gFQArmT[line];
++	for (uint i = 0; i < gFQPendLine.length(); ++i) {
++		if ((gFQPendLine[i] != line) || (gFQPendDef[i] is null))
++			continue;
++		const int d = int(gFQPendDef[i].id);
++		if (!Catalog::gMobile[d])
++			continue;
++		if (Catalog::gBuilder[d])
++			con += Catalog::gBuildTime[d];
++		else if ((Catalog::gPower[d] > 1.f) && !Catalog::gKamikaze[d])
++			army += Catalog::gBuildTime[d];
++	}
++	return ((con + army) > 0.f) ? (con / (con + army)) : -1.f;
++}
++
+ void PadDeadNote(int line, int ud, int sentAt)
+ {
+ 	if (line >= int(gFQDeadS.length()))
+@@ -652,6 +685,10 @@ void NoteProduced(CCircuitUnit@ unit)
+ 				{
+ 					LineOutDecay(line);
+ 					gFQOutM[line] += Catalog::gCostM[ud];
++					gFQArmT[line] += Catalog::gBuildTime[ud];
++				} else if (Catalog::gMobile[ud] && Catalog::gBuilder[ud] && (line < int(gFQConT.length()))) {
++					LineOutDecay(line);
++					gFQConT[line] += Catalog::gBuildTime[ud];
+ 				}
+ 			}
+ 			gFQPendLine.removeAt(i);
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/production.as b/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
+index 7b8d341f..76790e22 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
+@@ -743,6 +743,7 @@ int gSpotHandsAt = -1000;
+ int gSpotHandsVal = 0;
+ int gSpotHandsBind = 0;   // ConsNeedAny calls the open spots decided
+ int gConFloorYieldN = 0;  // con-floor orders that yielded to an army behind its share
++int gProdSplitLogAt = 0;
+ int gCfHand = 0;   // floor asks left to a plant with a better hand
+ int gCfyFoe = 0, gCfyFtr = 0, gCfyShare = 0, gCfCap = 0, gCfUpk = 0, gCfHold = 0, gEarnMexN = 0, gEarnMexRadar = 0, gCfAsk = 0, gCfNoNeed = 0;
+ int gNextSpotHandsLog = 0;
+@@ -3408,8 +3409,6 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
+ 		// the only way to close their lead, and yielding starved the cons for a
+ 		// whole game (Comet 40 min: 4-11 extractors against their 59).
+ 		const bool foeOutguns = ArmyShortOfFoe() && WeOutEarnThem();
+-		const float yieldMul = (gConFloorMul > 0.01f) ? gConFloorMul : 0.01f;
+-		const float yieldCons = (gConFloorMul > 1.f) ? gConFloorMul : 1.f;
+ 		// A SEAT WITH NO HANDS LEFT NEVER YIELDS ITS FLOOR (his 11-14: "we'll lose our base and we don't really try
+ 		// to rebuild it even when there's nobody contesting it"). The yield is for a seat with hands to spare; below
+ 		// his own base floor ("at 12 income we still want 2 or 3 cons") nothing can be rebuilt at all. Measured: 98
+@@ -3417,9 +3416,30 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
+ 		// floor asking 75-77 and firing 3 times, 75 extractors lost and not rebuilt).
+ 		const bool handsBare = (ai.GetTunable("apex_con_bare_floor", 1.f) > 0.f)
+ 				&& (float(ConsOwnedAny() + ConsInFlightAny()) < ai.GetTunable("apex_con_base", TUNE_CON_BASE));
+-		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || ((Brain::gSpentTotal > 1.f)
+-			&& (float(ConsOwnedAny() + ConsInFlightAny()) >= yieldCons)
+-			&& (Brain::ShareOf(Brain::ARMY) * yieldMul < Brain::TargetShare(Brain::ARMY))));
++		// BOTH SHORT, THE LINE'S TIME IS SPLIT BY HOW SHORT EACH IS (his 12-15): constructors 10% short of their need and
++		// army 20% short of its share get a third and two thirds of the line. Yielding whole to the army share held 10
++		// constructors by minute 10 against the release's 29 while the planner asked for 11-20 (Comet +50).
++		bool shareBehind = false;
++		if ((Brain::gSpentTotal > 1.f) && (float(ConsOwnedAny() + ConsInFlightAny()) >= 1.f)) {
++			const float tA = Brain::TargetShare(Brain::ARMY);
++			const float sA = Brain::ShareOf(Brain::ARMY);
++			const float armyShort = ((tA > 0.f) && (sA < tA)) ? ((tA - sA) / tA) : 0.f;
++			const float held = float(ConsOwnedAny() + ConsInFlightAny());
++			const float conShort = (consNeedA > 0) ? (float(consNeedA) / (float(consNeedA) + held)) : 0.f;
++			if (armyShort > 0.f) {
++				const float wantCon = conShort / (conShort + armyShort);
++				const float haveCon = Brain::LineConShare(fac.id);
++				shareBehind = (haveCon >= 0.f) && (haveCon >= wantCon);
++				if (ai.frame >= gProdSplitLogAt) {
++					gProdSplitLogAt = ai.frame + 20 * SECOND;
++					AiLog(Factory::T() + "apex: prod-split t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
++						+ " conShort=" + formatFloat(conShort, "", 0, 2) + " armyShort=" + formatFloat(armyShort, "", 0, 2)
++						+ " wantCon=" + formatFloat(wantCon, "", 0, 2) + " haveCon=" + formatFloat(haveCon, "", 0, 2)
++						+ " need=" + consNeedA + " held=" + int(held) + " -> " + (shareBehind ? "army" : "con"));
++				}
++			}
++		}
++		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || shareBehind);
+ 		const bool floorOn = !armyBehind;
+ 		if (!floorOn && (consNeedA > 0)) {
+ 			++gConFloorYieldN;
+diff --git a/tools/contract.py b/tools/contract.py
+index 19eef4a9..9aaa0d9a 100644
+--- a/tools/contract.py
++++ b/tools/contract.py
+@@ -1703,6 +1703,25 @@ def t1_lab_army_share_neg(s: Seat):
+     return -(army / n) if n >= 10 else None
+ 
+ 
++def lab_one_kind_run(s: Seat):
++    """12-15: a lab asked for both constructors and army splits its output between them, rather than making one
++    kind until the other's rule lets go (Comet +50: six army units in a row at minutes 1.7-3.5 while the planner
++    asked for 9-18 constructors and held 2). Longest run of one kind (builder or army) from one T1 land lab in the
++    first 10 minutes ([BARAI_PROD]). None with under 6 such units."""
++    runs: dict[str, tuple[bool, int]] = {}
++    best = n = 0
++    for f, u, fac in sorted(s.built):
++        if f >= 10 * 1800 or fac not in T1_LAB:
++            continue
++        n += 1
++        kind = bool(BUILDER_UNIT.match(u))
++        prev = runs.get(fac)
++        run = prev[1] + 1 if prev and prev[0] == kind else 1
++        runs[fac] = (kind, run)
++        best = max(best, run)
++    return best if n >= 6 else None
++
++
+ def cons_peak(s: Seat):
+     """His 11-14 randomizer game: 143-232 constructors a seat and no army. Most constructors standing at once, per the
+     seat's best metal income, as a log so the margin is a ratio (his 11-15: a bigger economy with the same army share
+@@ -2418,6 +2437,7 @@ CHECKS = [
+     ("costly building metal lost with the army away", costly_buildings_lost_army_away, "mean", 0.1, 0.0),
+     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
+     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
++    ("longest one-kind run from a T1 lab by minute 10", lab_one_kind_run, "mean", 1.0, None),
+     ("army when the advanced lab starts (neg)", army_at_t2_start_neg, "median", 300.0, None),
+     ("advanced lab start minute, non-economy seats (neg)", t2_start_minute_neg, "median", 0.75, None),
+     ("own extractors reclaimed", own_extractors_reclaimed, "mean", 0.5, 0.0),

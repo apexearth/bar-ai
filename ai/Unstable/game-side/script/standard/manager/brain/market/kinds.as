@@ -36,6 +36,8 @@ final class Want {
 	// blocker or penned reclaim eats a thing that is in the way, which says
 	// nothing about wanting the def again elsewhere.
 	bool retire = false;
+	float keptM = 0.f;      // a guard's: the extractor stream it keeps standing, m/s (the plan reads it as power added)
+	float siteM = 0.f;      // the ground rent, crowding and blast a site charges, metal (the plan reads it as time to earn back)
 	bool posted = false;    // a hoist's own distinct post: the executor folds only the same ground
 	int refill = -1;        // a refill's id (protect_refill.as): its def and site skip the nets' picks
 	float gain = 0.f;

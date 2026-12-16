@@ -1,0 +1,229 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/army.as b/ai/Unstable/game-side/script/standard/manager/brain/market/army.as
+index 9098b397..a1513872 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/army.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/army.as
+@@ -3109,9 +3109,14 @@ void StallWatch()
+ 		if ((u is null) || (u.circuitDef is null))
+ 			continue;
+ 		const string nm = u.circuitDef.GetName();
++		// the base planner owns its hands, the commander too: it prices the energy wait into every start and stay, and
++		// pulled off while it re-handed the same order one looped 84 times in a game; the commander was pulled off the
++		// first lab at minute 0.4 for a 189 E deficit, sent to an extractor, and the lab stood 0.6 min late (Comet 12-15)
++		if (PlannerOn())
++			continue;
+ 		if ((nm == "armcom") || (nm == "corcom") || (nm == "legcom"))
+ 			cand.insertAt(0, u);
+-		else if (!PlannerOn())   // the base planner owns its hands: pulling one off while it re-handed the same order looped 84 times in a game
++		else
+ 			cand.insertLast(u);
+ 	}
+ 	// A WALKER FIRST, AND ONLY THEN SOMEBODY MID-BUILD. Abort() ends the
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+index 4bd373d3..f86d2c3c 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+@@ -575,11 +575,17 @@ float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f)
+ 	// ...but a step is taken whole or not at all, so in a stall the small steps fit and a build drawing more than
+ 	// the working lines gets only what they leave: the commander's extractor stood at 1% for three minutes beside a
+ 	// lab making fleas on 30 E/s (Red Comet +0, 12-15)
+-	const float wl = WorkingLineDrawE();
+-	const float handDraw = (handBP > 0.f) ? (costE * handBP / ((Catalog::gBuildTime[d] > 1.f) ? Catalog::gBuildTime[d] : 1.f)) : 0.f;
+-	if ((wl > 0.f) && (handDraw > wl)) {
+-		// what the working lines leave now: a line standing idle draws nothing yet
+-		float left = eAvail + LineDrainE();
++	// ...and not only the lines' steps: every hand on a frame with a smaller step is served first too. Netted of the
++	// pull instead, the commander's extractor read 24 E/s beside a constructor's extractor and a lab making Peewees on
++	// 45 E/s, got 5, and stood 99 s against the 10 expected while a solar needing no energy waited (Comet +50, 12-15)
++	if (handBP > 0.f) {
++		const float handDraw = costE * handBP / ((Catalog::gBuildTime[d] > 1.f) ? Catalog::gBuildTime[d] : 1.f);
++		float left = inc - SmallerStepsE(handDraw);
++		const float bankFree = Eco::ECur() - gPnOwedE;
++		if (bankFree > 0.f) {
++			const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
++			left += bankFree / ((look > 1.f) ? look : 30.f);
++		}
+ 		if (left < 1.f)
+ 			left = 1.f;
+ 		return (draw > left) ? (bt * draw / left) : bt;
+@@ -588,6 +594,58 @@ float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f)
+ 	return (x > 1.f) ? (bt * x) : bt;
+ }
+ 
++int gSmallStepAt = -1;
++array<float> gSmallStepDraw;
++// The energy per second of every step drawing now that is smaller than `step`: the working lines' products and the
++// hands standing at a frame.
++float SmallerStepsE(float step)
++{
++	if (gSmallStepAt != ai.frame) {
++		gSmallStepAt = ai.frame;
++		gSmallStepDraw.resize(0);
++		for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
++			CCircuitUnit@ f = Factory::gFacUnits[fi];
++			if ((f is null) || (f.circuitDef is null) || !LineWorking(f))
++				continue;
++			const int fd = int(f.circuitDef.id);
++			const array<int>@ pr = Catalog::BuildsOf(fd);
++			float lo = -1.f;
++			for (uint q = 0; q < pr.length(); ++q) {
++				const int pd = pr[q];
++				if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (f.CountQueued(Catalog::Def(pd)) <= 0))
++					continue;
++				const float e = Catalog::gBuildPower[fd] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
++				if ((lo < 0.f) || (e < lo))
++					lo = e;
++			}
++			if (lo > 0.f)
++				gSmallStepDraw.insertLast(lo);
++		}
++		for (uint i = 0; i < gWorkers.length(); ++i) {
++			CCircuitUnit@ u = gWorkers[i];
++			if ((u is null) || (u.circuitDef is null))
++				continue;
++			IUnitTask@ t = u.task;
++			if ((t is null) || (t.GetType() != Task::Type::BUILDER) || (t.buildDef is null) || (t.target is null))
++				continue;
++			const int bd = int(t.buildDef.id);
++			const int ud = int(u.circuitDef.id);
++			if ((Catalog::gBuildTime[bd] <= 1.f) || (Catalog::gCostE[bd] <= 0.f))
++				continue;
++			const float half = 8.f * float((Catalog::gFootX[bd] > Catalog::gFootZ[bd]) ? Catalog::gFootX[bd] : Catalog::gFootZ[bd]);
++			if (u.GetPos(ai.frame).distance2D(t.GetBuildPos()) > Catalog::gBuildDist[ud] + half + 32.f)
++				continue;
++			gSmallStepDraw.insertLast(Catalog::gBuildPower[ud] * Catalog::gCostE[bd] / Catalog::gBuildTime[bd]);
++		}
++	}
++	float s = 0.f;
++	for (uint i = 0; i < gSmallStepDraw.length(); ++i) {
++		if (gSmallStepDraw[i] < step)
++			s += gSmallStepDraw[i];
++	}
++	return s;
++}
++
+ int gWlDrawAt = -1;
+ float gWlDraw = 0.f;
+ // The draw of the smallest step a working line has queued: the product it builds is one of these.
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;

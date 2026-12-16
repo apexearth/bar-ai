@@ -316,6 +316,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 						? (genRentCell * float(Catalog::gAreaCells[d])) : 0.f)
 					+ genCrowdCell * cellsE
 					+ blast;
+			c.siteM = rent;
 			if (rent > 0.f) {
 				fRent = rent;
 				c.mCost += rent;
@@ -760,7 +761,7 @@ float EDrainInFlight()
 			++rows;
 	}
 	const float bpEach = EffBP(0.f) / float((rows > 0) ? rows : 1);
-	float e = 0.f;
+	float e = 0.f, mDraw = 0.f;
 	@_or = ComOpenRows();
 	for (uint _oi = 0; _oi < _or.length(); ++_oi) {
 		const uint i = uint(_or[_oi]);
@@ -775,9 +776,17 @@ float EDrainInFlight()
 		if (left > 1.f)
 			left = 1.f;
 		const float sec = Catalog::BuildSecondsAt(d, bpEach);
-		if (sec > 1.f)
+		if (sec > 1.f) {
 			e += Catalog::gCostE[d] * left / sec;
+			mDraw += Catalog::gCostM[d] * left / sec;
+		}
 	}
+	// THE FRAMES DRAW ENERGY ONLY AS FAST AS METAL LETS THEM BUILD: the game slows every build to the scarcer of the
+	// two. Read at the lathe's pace, 40-60k E owed on 42 m/s read as a coming drain past 1,400 E/s, converters were
+	// refused while 621 E/s spilled from a full bank, and hands built solars beside a moho on one hand (his 12-16 watch)
+	const float mFeed = Eco::MInc();
+	if ((mDraw > mFeed) && (mDraw > 0.f))
+		e *= ((mFeed > 0.f) ? mFeed : 0.f) / mDraw;
 	gEDrainFrame = ai.frame;
 	gEDrainStamp = gComStamp;
 	gEDrainVal = e;
@@ -880,6 +889,28 @@ float BestConvRatio()
 	return gBestConvRatio;
 }
 
+// THE METAL WE EARN, NOT WHAT WE PICK UP: extractors, converters and makers. Reclaim lands in the reported income in
+// bursts and is a bank, not a rate (it is in the bank once collected): read as income, 16 m/s of extractors read 42 and
+// an advanced lab was started at minute 7 on 31 m/s where 20 was earned (his 12-16 question; Red Comet vs BARb)
+int gSusAt = -1;
+float gSusM = 0.f;
+float SustainedMInc()
+{
+	if (gSusAt == ai.frame)
+		return gSusM;
+	gSusAt = ai.frame;
+	float m = 0.f;
+	const array<int>@ rows = MexRows();
+	for (uint q = 0; q < rows.length(); ++q)
+		m += gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])];
+	m += ConvUseE() * ConvRate();
+	if (gPnComDef > 0)
+		m += Catalog::gMakeM[gPnComDef];
+	const float rep = Eco::MInc();
+	gSusM = (rep < m) ? rep : m;
+	return gSusM;
+}
+
 float EcoPowerM()
 {
 	TrackEPull();
@@ -893,7 +924,7 @@ float EcoPowerM()
 	// inside metal.income; the rest is carried at the conversion anchor, the
 	// game's own exchange rate and the floor price of energy everywhere else
 	// in this market.
-	float p = Eco::MInc();
+	float p = SustainedMInc();
 	// Subtract what converters ACTUALLY chew, not their nameplate capacity.
 	// Converters run on surplus and idle when energy is tight, so subtracting
 	// full capacity erased real energy income -- with capacity above income it
@@ -1577,7 +1608,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	float eIdleConv = ConvCapE() - ConvUseE();
 	if (eIdleConv < 0.f)
 		eIdleConv = 0.f;
-	const float eAhead = Eco::EInc() + EMakeInFlight() - Eco::EPull() - EDrainInFlight() - ConvCapInFlight() - eIdleConv;
+	const float eAhead = Eco::EInc() + EMakeInFlight() - (Eco::EPull() - ConvUseE()) * PaceK() - ConvUseE() - EDrainInFlight() - ConvCapInFlight() - eIdleConv;
 	// WHY THERE IS NO CONVERTER. Measured 2026-08-31 on Red Comet 1v1 +100%:
 	// 46-56% of all energy thrown away, the bank pinned at 87-99% of storage
 	// for the whole game, and `energy/convert` winning ZERO elections while
@@ -1829,6 +1860,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 						? (cvRentCell * float(Catalog::gAreaCells[d])) : 0.f)
 					+ cvCrowdCell * cellsC
 					+ BlastCollateralM(cSite, d);   // its fuse, and its neighbours'
+			c.siteM = rent;
 			if (rent > 0.f) {
 				c.mCost += rent;
 				c.value = (c.gain > 0.f) ? (c.gain / (c.mCost + c.tCost)) : 0.f;

@@ -15,6 +15,7 @@ comes from the map archive, the icons from BAR.sdd/icons. Standard library only.
 """
 import argparse
 import hashlib
+import math
 import json
 import os
 import re
@@ -32,6 +33,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bar_env  # noqa: E402
+import ledger  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 NOISY = re.compile(r"^(perf |latency |calib-|record |nnval |nn t=|nnair-cand |deadspot|unit-destroyed |worth-terms |"
@@ -230,8 +232,54 @@ class Library:
              "winner": "draw" if not win else ("A" if 0 in win else "B"), "reason": res.get("reason", ""),
              "min": res.get("game_minutes", 0), "seed": d.get("seed"), "sides": d.get("sides"),
              "valid": res.get("valid", True), "crashed": res.get("crashed", False)}
+        if not win:
+            s.update(self._soft(g, st))
         self.info[g] = s
         return s
+
+    def _soft(self, g: Path, st: float) -> dict:
+        """A game with no winner is called for the side with more metal income at the end (ledger.py's w/l); the
+        infolog read is cached on disk by result.json's mtime."""
+        if not hasattr(self, "_softc"):
+            self._softf = self.cache / "soft.json"
+            try:
+                self._softc = json.loads(self._softf.read_text())
+            except (OSError, ValueError):
+                self._softc = {}
+            self._softn = 0
+        key = str(g)
+        hit = self._softc.get(key)
+        if hit and hit.get("m") == st:
+            return {k: v for k, v in hit.items() if k != "m"}
+        iend = None
+        try:
+            with open(g / "infolog.txt", "rb") as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - (1 << 20)))
+                last = {}
+                for ln in fh.read().decode("utf-8", "replace").splitlines():
+                    h = ledger.STATS.search(ln)
+                    if h:
+                        last[h.group(1)] = (int(h.group(2)), float(h.group(4)))
+            side = [0.0, 0.0]
+            for a, v in last.values():
+                if a in (0, 1):
+                    side[a] += v
+            if side[0] > 0 and side[1] > 0:
+                iend = math.log(side[0] / side[1])
+        except OSError:
+            pass
+        out = {"soft": "" if iend is None else ("A" if iend > 0 else "B"),
+               "softx": None if iend is None else round(math.exp(abs(iend)), 2)}
+        self._softc[key] = dict(out, m=st)
+        self._softn += 1
+        if self._softn % 50 == 1:
+            try:
+                self.cache.mkdir(parents=True, exist_ok=True)
+                self._softf.write_text(json.dumps(self._softc))
+            except OSError:
+                pass
+        return out
 
     def scan(self):
         if time.time() - self.scanned < 20:
@@ -268,6 +316,13 @@ class Library:
             except (OSError, ValueError):
                 continue
             rows.append(row)
+        if getattr(self, "_softn", 0):
+            try:
+                self.cache.mkdir(parents=True, exist_ok=True)
+                self._softf.write_text(json.dumps(self._softc))
+            except OSError:
+                pass
+            self._softn = 0
         rows.sort(key=lambda r: (r["kind"] != "live", -r["when"]))
         return rows
 

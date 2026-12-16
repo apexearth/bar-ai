@@ -979,7 +979,7 @@ const float TUNE_WORTH_RANGE = 0.f;
 const float TUNE_WORTH_AOE = 0.f;
 
 // COST IS A CHOICE OF LANCHESTER LAW. See docs/tunables.md.
-const float TUNE_WORTH_COST = 1.f;
+const float TUNE_WORTH_COST = 2.f;
 
 // 1 = print the exponents and field means once; 2 = also dump the ranked
 //   field. See docs/tunables.md.
@@ -1726,6 +1726,7 @@ const float TUNE_AA_DWELL = 1.f;   // [toggle 0/1] nnair.as NaEval: a strike pay
 const float TUNE_GUN_REFUSE = 1.f;   // [toggle 0/1] RaidTask.cpp + nnair.as: a gunship wing that takes nothing at its goal for 3 s is recalled and the cell remembered (pain point); the unseen-base cell from the enemy start box
 const float TUNE_MEX_BASIC = 1.f;   // [toggle 0/1] protect_target.as: mex cover is tower reach less raider reach, guard sites cover several mexes, a mex's first gun not scaled by the gunp head
 const float TUNE_HOT_ROAD_MEMO = 1.f;   // [toggle 0/1] decide.as ChargeTrip: a want on a road C++ refused for heat, still hot, is worth 0 to that hand
+const float TUNE_COM_FOE_HAZ = 0.0018f;   // decide.as ComTripCharge: our commander's measured death rate a second on their half (docs/tunables.md)
 const float TUNE_AIR_OBS_EVIDENCE = 1.f;   // [toggle 0/1] state.as SettleStrike: a strike run weighs by bombers sent over the wing planned
 const float TUNE_FAC_LANES = 1.f;   // [toggle 0/1] FactoryTask.cpp: the lab site test refuses lanes and other factories' doors
 const float TUNE_LANE_RECLAIM = 1.f;   // [toggle 0/1] want_reclaim.as: an idle plant on a street or in an ally's factory door is priced for reclaim

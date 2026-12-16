@@ -335,6 +335,8 @@ Want@ WantCopy(Want@ s)
 	c.spotId = s.spotId;
 	@c.target = s.target;
 	c.retire = s.retire;
+	c.keptM = s.keptM;
+	c.siteM = s.siteM;
 	c.posted = s.posted;
 	c.refill = s.refill;
 	c.gain = s.gain;
@@ -1366,6 +1368,54 @@ float ExposeCharge(Want@ c, const AIFloat3& in at, bool airBuilder, float unitM,
 	return charge;
 }
 
+// THE COMMANDER'S TRIP IS PRICED AT WHAT LOSING HIM COSTS (his 12-16: he does not keep himself safe; at some point he
+// stays home for his build power). A ground builder pays nothing for its own exposure here (the C++ road sees only known
+// enemies), and on their half nothing is known: a reclaim at fwd 0.6 read risk 0, he walked to fwd 0.74 and an LLT no
+// one had seen killed him (Red Comet 12-16). His time past the middle, there and back plus the job, at the rate our
+// commanders measured dying there (3 in 27.5 commander-minutes, 55 games 12-14..16), times his stake: where losing him
+// ends the game, everything we own, so the same trip grows dearer as the game does.
+int gComStakeAt = -1;
+float gComStake = 0.f;
+float ComStakeM(int comDef)
+{
+	if ((gComStakeAt >= 0) && (ai.frame < gComStakeAt + 5 * SECOND))
+		return gComStake;
+	gComStakeAt = ai.frame;
+	gComStake = Catalog::gCostM[comDef];
+	const string dm = string(aiSetupMgr.GetModOptions()["deathmode"]);
+	if (!dm.isEmpty() && (dm != "com"))
+		return gComStake;
+	float worth = Eco::MCur();
+	const array<int>@ owned = OwnedDefs();
+	for (uint k = 0; k < owned.length(); ++k) {
+		const int o = owned[k];
+		if (gOwnCount[o] > 0)
+			worth += float(gOwnCount[o]) * Catalog::gCostM[o];
+	}
+	if (worth > gComStake)
+		gComStake = worth;
+	return gComStake;
+}
+
+float ComTripCharge(CCircuitUnit@ unit, const AIFloat3& in at, float jobS)
+{
+	if ((unit is null) || (unit.circuitDef is null) || !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
+			|| unit.circuitDef.IsAbleToFly() || !Builder::gHomeSet)
+		return 0.f;
+	const float f = Military::ForwardFraction(at);
+	if (f <= 0.5f)
+		return 0.f;
+	const int cd = int(unit.circuitDef.id);
+	const float sp = (Catalog::gSpeed[cd] > 1.f) ? Catalog::gSpeed[cd] : 1.f;
+	const float past = at.distance2D(Builder::gHomePos) * (f - 0.5f) / f;
+	const float t = 2.f * past / sp + ((jobS > 0.f) ? jobS : 0.f);
+	const float h = ai.GetTunable("apex_com_foe_haz", TUNE_COM_FOE_HAZ);
+	float p = h * t;
+	if (p > 1.f)
+		p = 1.f;
+	return p * ComStakeM(cd);
+}
+
 // A shipyard whose shore no other constructor of ours has reached for two minutes is the commander's to
 // build, inside the eco leash from home (GitHub #4: yards 20-30 minutes late on Isthmus).
 int gYardComLogAt = 0;
@@ -1839,19 +1889,14 @@ int gOfferSum = 0;
 int gNextOfferLog = 0;
 array<int> gOffer1Kind(16, 0);
 
-// The market's categories onto the budget's five rows. Only the four with an
-// honest counterpart are steered: produce, sense, super and reclaim have no row
-// of their own and stay at 1 rather than borrow someone else's shortfall.
+// The market's categories onto the budget's economy rows. Towers and anti-air are worth the loss they prevent, priced
+// in their own value, and are not pushed again for standing under a share (planner.as PnLossPriced).
 float BudgetCatMult(int c)
 {
 	if ((c == CAT_METAL) || (c == CAT_ENERGY))
 		return Brain::BudgetMult(Brain::ECONOMY);
 	if (c == CAT_BP)
 		return Brain::BudgetMult(Brain::BUILDPOWER);
-	if (c == CAT_DEFENCE)
-		return Brain::BudgetMult(Brain::DEFENCE);
-	if (c == CAT_AIRDEF)
-		return Brain::BudgetMult(Brain::AIRDEF);
 	return 1.f;
 }
 
@@ -2431,7 +2476,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if (LearnedRiskOn() && ApplyLearnedRisk(c, unit))
 			continue;
 		const float charge = ExposeCharge(c, c.pos, airBuilder,
-				Catalog::gCostM[int(unit.circuitDef.id)], lossH, frameK);
+				Catalog::gCostM[int(unit.circuitDef.id)], lossH, frameK) + ComTripCharge(unit, c.pos, c.buildSec);
 		if (charge <= 0.f)
 			continue;
 		c.gain -= charge;

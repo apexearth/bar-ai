@@ -1,0 +1,728 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/comdecide.as b/ai/Unstable/game-side/script/standard/manager/brain/market/comdecide.as
+index 2378f393..5d11ea8c 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/comdecide.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/comdecide.as
+@@ -337,6 +337,71 @@ int ComTowersK() { return gCsTowersK; }
+ AIFloat3 ComFoeAt() { return gCsThreat ? gCsFoeAt : AIFloat3(-1.f, 0.f, -1.f); }
+ float ComFoeM() { return gCsFoeM; }
+ 
++// WHAT LEFT HIS SIGHT HAS NOT LEFT (his 12-16: the commander does not keep himself safe). The engine drops an enemy
++// from its groups once it is out of sight, and a Fatboy outranges what he sees: three of them sent him home at minute
++// 26.9, left his sight, he went back to work, and their shells he could not see took him to 28% and killed him on the
++// walk out (9 of 12 commander deaths in 59 games were at home, to Fatboys, Snipers and heavies). A dangerous group he
++// saw stays in his reckoning at its last position, closing at its own speed, for as long as his walk to safety took
++// when it was last seen; seen again, the sighting replaces it.
++array<AIFloat3> gComMemPos;
++array<int> gComMemAt, gComMemTier, gComMemN, gComMemNc;
++array<float> gComMemHp, gComMemDps, gComMemSpd, gComMemCost, gComMemR, gComMemRg, gComMemLife;
++float gComMemKeepS = 10.f;
++int gComMemLogAt = 0;
++void ComMemKeep(float safeS)
++{
++	gComMemKeepS = (safeS > 10.f) ? safeS : 10.f;
++}
++void ComMemAdd(const AIFloat3& in here, array<int>& gi2, array<AIFloat3>& gP, array<float>& gArr, array<float>& gHp,
++		array<float>& gDps, array<float>& gSpd, array<float>& gD, array<float>& gApp, array<float>& gCost, array<float>& gR,
++		array<float>& gRg, array<int>& gTier, array<int>& gN, array<int>& gNc)
++{
++	// a remembered group a sighting now stands near is that sighting
++	for (int k = int(gComMemPos.length()) - 1; k >= 0; --k) {
++		const float span = gComMemSpd[k] * float(ai.frame - gComMemAt[k]) / float(SECOND) + gComMemRg[k];
++		bool seen = false;
++		for (uint i = 0; (i < gP.length()) && !seen; ++i)
++			seen = gP[i].distance2D(gComMemPos[k]) <= span;
++		const float age = float(ai.frame - gComMemAt[k]) / float(SECOND);
++		if (seen || (age > gComMemLife[k])) {
++			gComMemPos.removeAt(k); gComMemAt.removeAt(k); gComMemTier.removeAt(k); gComMemN.removeAt(k); gComMemNc.removeAt(k);
++			gComMemHp.removeAt(k); gComMemDps.removeAt(k); gComMemSpd.removeAt(k); gComMemCost.removeAt(k); gComMemR.removeAt(k);
++			gComMemRg.removeAt(k); gComMemLife.removeAt(k);
++		}
++	}
++	const uint nSeen = gP.length();
++	for (uint k = 0; k < gComMemPos.length(); ++k) {
++		const float age = float(ai.frame - gComMemAt[k]) / float(SECOND);
++		const float dd = here.distance2D(gComMemPos[k]);
++		const float close = dd - gComMemRg[k] - gComMemSpd[k] * age;
++		gi2.insertLast(-1);
++		gP.insertLast(gComMemPos[k]);
++		gArr.insertLast((close > 0.f) ? (close / gComMemSpd[k]) : 0.f);
++		gHp.insertLast(gComMemHp[k]);
++		gDps.insertLast(gComMemDps[k]);
++		gSpd.insertLast(gComMemSpd[k]);
++		gD.insertLast(dd);
++		gApp.insertLast(gComMemSpd[k]);
++		gCost.insertLast(gComMemCost[k]);
++		gR.insertLast(gComMemR[k]);
++		gRg.insertLast(gComMemRg[k]);
++		gTier.insertLast(gComMemTier[k]);
++		gN.insertLast(gComMemN[k]);
++		gNc.insertLast(gComMemNc[k]);
++	}
++	// what he sees now is remembered from now
++	for (uint i = 0; i < nSeen; ++i) {
++		gComMemPos.insertLast(gP[i]); gComMemAt.insertLast(ai.frame); gComMemTier.insertLast(gTier[i]); gComMemN.insertLast(gN[i]);
++		gComMemNc.insertLast(gNc[i]); gComMemHp.insertLast(gHp[i]); gComMemDps.insertLast(gDps[i]); gComMemSpd.insertLast(gSpd[i]);
++		gComMemCost.insertLast(gCost[i]); gComMemR.insertLast(gR[i]); gComMemRg.insertLast(gRg[i]); gComMemLife.insertLast(gComMemKeepS);
++	}
++	if ((gP.length() > nSeen) && (ai.frame >= gComMemLogAt)) {
++		gComMemLogAt = ai.frame + 5 * SECOND;
++		AiLog("apex: com-mem t=" + ai.teamId + " seen=" + nSeen + " remembered=" + (gP.length() - nSeen)
++			+ " keepS=" + int(gComMemKeepS));
++	}
++}
++
+ void ComAssess(CCircuitUnit@ u)
+ {
+ 	if (gCsAt == ai.frame)
+@@ -367,6 +432,7 @@ void ComAssess(CCircuitUnit@ u)
+ 	// safe point.
+ 	const int nG = aiEnemyMgr.GetEnemyGroupCount();
+ 	array<int> gi2;
++	array<AIFloat3> gP;
+ 	array<float> gArr, gHp, gDps, gSpd, gD, gApp, gCost, gR, gRg;
+ 	array<int> gTier, gN, gNc;
+ 	float nearAll = -1.f;
+@@ -422,6 +488,7 @@ void ComAssess(CCircuitUnit@ u)
+ 				nCl = nKill;
+ 		}
+ 		gi2.insertLast(gi);
++		gP.insertLast(gp);
+ 		gArr.insertLast(arr);
+ 		gRg.insertLast(rng);
+ 		gHp.insertLast(hpS);
+@@ -442,8 +509,21 @@ void ComAssess(CCircuitUnit@ u)
+ 			nearAt = gp;
+ 		}
+ 	}
++	ComMemAdd(here, gi2, gP, gArr, gHp, gDps, gSpd, gD, gApp, gCost, gR, gRg, gTier, gN, gNc);
++	for (uint i = 0; i < gP.length(); ++i) {
++		if (gi2[i] >= 0)
++			continue;
++		allDps += gDps[i];
++		allHp += gHp[i];
++		allN += gN[i];
++		if ((nearAll < 0.f) || (gD[i] < nearAll)) {
++			nearAll = gD[i];
++			nearAt = gP[i];
++		}
++	}
+ 	float walk = 0.f;
+ 	gCsSafe = ComSafePoint(here, nearAt, nearAll >= 0.f, u, allDps, allHp, allN, walk);
++	ComMemKeep(walk / spd);
+ 	gCsSafeD = walk;
+ 	gCsSafeS = walk / spd;
+ 	gCsHorizon = (gCsSafeS > gCsTowerS) ? gCsSafeS : gCsTowerS;
+@@ -459,7 +539,7 @@ void ComAssess(CCircuitUnit@ u)
+ 	AIFloat3 esc = gCsSafe - here;
+ 	esc.SafeNormalize2D();
+ 	for (uint i = 0; i < gi2.length(); ++i) {
+-		AIFloat3 away = here - aiEnemyMgr.GetEnemyGroupPos(gi2[i]);
++		AIFloat3 away = here - gP[i];
+ 		away.SafeNormalize2D();
+ 		const float gain = gSpd[i] - spd * (esc.x * away.x + esc.z * away.z);
+ 		const float caught = (gD[i] <= gRg[i]) ? 0.f : ((gain > 1.f) ? (gD[i] - gRg[i]) / gain : 1e6f);
+@@ -482,7 +562,7 @@ void ComAssess(CCircuitUnit@ u)
+ 		if ((gCsNearD < 0.f) || (gD[i] < gCsNearD)) {
+ 			gCsNearD = gD[i];
+ 			gCsApp = gApp[i];
+-			gCsFoeAt = aiEnemyMgr.GetEnemyGroupPos(gi2[i]);
++			gCsFoeAt = gP[i];
+ 		}
+ 	}
+ 	gCsThreat = gCsN > 0;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+index 0fe7e9c6..e7bee36d 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+@@ -1366,6 +1366,54 @@ float ExposeCharge(Want@ c, const AIFloat3& in at, bool airBuilder, float unitM,
+ 	return charge;
+ }
+ 
++// THE COMMANDER'S TRIP IS PRICED AT WHAT LOSING HIM COSTS (his 12-16: he does not keep himself safe; at some point he
++// stays home for his build power). A ground builder pays nothing for its own exposure here (the C++ road sees only known
++// enemies), and on their half nothing is known: a reclaim at fwd 0.6 read risk 0, he walked to fwd 0.74 and an LLT no
++// one had seen killed him (Red Comet 12-16). His time past the middle, there and back plus the job, at the rate our
++// commanders measured dying there (3 in 27.5 commander-minutes, 55 games 12-14..16), times his stake: where losing him
++// ends the game, everything we own, so the same trip grows dearer as the game does.
++int gComStakeAt = -1;
++float gComStake = 0.f;
++float ComStakeM(int comDef)
++{
++	if ((gComStakeAt >= 0) && (ai.frame < gComStakeAt + 5 * SECOND))
++		return gComStake;
++	gComStakeAt = ai.frame;
++	gComStake = Catalog::gCostM[comDef];
++	const string dm = string(aiSetupMgr.GetModOptions()["deathmode"]);
++	if (!dm.isEmpty() && (dm != "com"))
++		return gComStake;
++	float worth = Eco::MCur();
++	const array<int>@ owned = OwnedDefs();
++	for (uint k = 0; k < owned.length(); ++k) {
++		const int o = owned[k];
++		if (gOwnCount[o] > 0)
++			worth += float(gOwnCount[o]) * Catalog::gCostM[o];
++	}
++	if (worth > gComStake)
++		gComStake = worth;
++	return gComStake;
++}
++
++float ComTripCharge(CCircuitUnit@ unit, const AIFloat3& in at, float jobS)
++{
++	if ((unit is null) || (unit.circuitDef is null) || !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
++			|| unit.circuitDef.IsAbleToFly() || !Builder::gHomeSet)
++		return 0.f;
++	const float f = Military::ForwardFraction(at);
++	if (f <= 0.5f)
++		return 0.f;
++	const int cd = int(unit.circuitDef.id);
++	const float sp = (Catalog::gSpeed[cd] > 1.f) ? Catalog::gSpeed[cd] : 1.f;
++	const float past = at.distance2D(Builder::gHomePos) * (f - 0.5f) / f;
++	const float t = 2.f * past / sp + ((jobS > 0.f) ? jobS : 0.f);
++	const float h = ai.GetTunable("apex_com_foe_haz", TUNE_COM_FOE_HAZ);
++	float p = h * t;
++	if (p > 1.f)
++		p = 1.f;
++	return p * ComStakeM(cd);
++}
++
+ // A shipyard whose shore no other constructor of ours has reached for two minutes is the commander's to
+ // build, inside the eco leash from home (GitHub #4: yards 20-30 minutes late on Isthmus).
+ int gYardComLogAt = 0;
+@@ -2431,7 +2479,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
+ 		if (LearnedRiskOn() && ApplyLearnedRisk(c, unit))
+ 			continue;
+ 		const float charge = ExposeCharge(c, c.pos, airBuilder,
+-				Catalog::gCostM[int(unit.circuitDef.id)], lossH, frameK);
++				Catalog::gCostM[int(unit.circuitDef.id)], lossH, frameK) + ComTripCharge(unit, c.pos, c.buildSec);
+ 		if (charge <= 0.f)
+ 			continue;
+ 		c.gain -= charge;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index 775c64c3..ad023bbe 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -709,6 +709,48 @@ float gPnOwedM = 0.f;
+ float gPnOwedE = 0.f;
+ float gPnBuildM = 1.f;   // the income the constructors may spend: all of it less the army's share
+ float gPnBuildE = 1.f;
++float gPnOwedT = 0.f;   // build time the running frames still owe
++float gPnOwedHands = 0.f;   // hands the planner has on them
++
++// BUILD POWER IS WORTH WHAT THE INCOME FEEDS OF IT (his 12-16 watch): metal, energy and hands are spent together, so a
++// hand added while the income is already all drawn finishes nothing sooner. A construction turret's 3,200 E went up at
++// minute 2 on 97 E/s while four extractors were building on an empty bank, and its row's empty share weighed it double.
++// What it would draw is the open frames' own mix at its power; what can feed it is the income and the bank over the
++// lookahead less what the frames and lines already draw. (Read against every hand's power instead, the walking hands
++// counted as drawing, the base read three times over-handed all game and no turret was built in 17 minutes.)
++int gPnFedLogAt = 0;
++float PnBPFedShare(int d)
++{
++	const float add = Catalog::gBuildPower[d];
++	if ((add <= 0.f) || (gPnOwedT <= 1.f))
++		return 1.f;
++	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
++	const float lk = (look > 1.f) ? look : 30.f;
++	const float slackM = Eco::MInc() + Eco::MCur() / lk - MPullSmooth();
++	const float slackE = Eco::EInc() - ConvUseE() + Eco::ECur() / lk - EPullSmooth();
++	float f = 1.f;
++	if (gPnOwedM > 1.f) {
++		const float fm = slackM / (add * gPnOwedM / gPnOwedT);
++		if (fm < f)
++			f = fm;
++	}
++	if (gPnOwedE > 1.f) {
++		const float fe = slackE / (add * gPnOwedE / gPnOwedT);
++		if (fe < f)
++			f = fe;
++	}
++	if (f < 0.f)
++		f = 0.f;
++	if (ai.frame >= gPnFedLogAt) {
++		gPnFedLogAt = ai.frame + 15 * SECOND;
++		AiLog(Factory::T() + "apex: pn-bpfed t=" + ai.teamId + " add=" + int(add) + " share=" + formatFloat(f, "", 0, 2)
++			+ " slackM=" + formatFloat(slackM, "", 0, 1) + " slackE=" + formatFloat(slackE, "", 0, 1)
++			+ " drawM=" + formatFloat(add * gPnOwedM / gPnOwedT, "", 0, 1) + " drawE=" + formatFloat(add * gPnOwedE / gPnOwedT, "", 0, 1)
++			+ " owedM=" + int(gPnOwedM) + " owedE=" + int(gPnOwedE));
++	}
++	return f;
++}
++
+ // What the running frames owe beyond the bank, in seconds of the constructors' income: a bank that covers it is no wait
+ // (it read the whole owed bill, so with 1,200 metal banked against 830 owed a start still waited 47 s and the bank filled).
+ float PnQueueSec()
+@@ -721,6 +763,8 @@ void PnQueue()
+ {
+ 	gPnOwedM = 0.f;
+ 	gPnOwedE = 0.f;
++	gPnOwedT = 0.f;
++	gPnOwedHands = 0.f;
+ 	for (uint i = 0; i < gPn.length(); ++i) {
+ 		PnProj@ p = gPn[i];
+ 		if ((p.t is null) || p.t.IsDead())
+@@ -729,6 +773,8 @@ void PnQueue()
+ 		if (left > 0.f) {
+ 			gPnOwedM += Catalog::gCostM[int(p.w.def.id)] * left;
+ 			gPnOwedE += Catalog::gCostE[int(p.w.def.id)] * left;
++			gPnOwedT += Catalog::gBuildTime[int(p.w.def.id)] * left;
++			gPnOwedHands += float(p.hands.length());
+ 		}
+ 	}
+ 	// THE ARMY'S SHARE IS NOT THE CONSTRUCTORS' TO SPEND: the factory draws from the same income, and with 3,000 metal
+@@ -760,18 +806,27 @@ array<array<float>> gPnArmUnit = {array<float>(), array<float>()};  // the unit'
+ array<array<float>> gPnArmV = {array<float>(), array<float>()};     // its speed
+ array<array<float>> gPnArmDps = {array<float>(), array<float>()};   // its damage against ground
+ int gPnComDef = -1;
++// THEIR COMMANDER IS A STARTING ONE: read as the strongest builder nothing builds, it was the level-10 commander at 1,800
++// build power, their lab stood in 4 s, their first unit reached us at 37 s, and every guard and radar read late from the
++// first minute (his 12-16 watch: a radar on three solars). Ours is the one the game started us with.
++int PnStartComDef()
++{
++	if ((Builder::gComm !is null) && (Builder::gComm.circuitDef !is null))
++		return int(Builder::gComm.circuitDef.id);
++	int best = -1;
++	for (int d = 1; d <= Catalog::gDefCount; ++d)
++		if (Catalog::gAvailable[d] && Catalog::gMobile[d] && Catalog::gBuilder[d] && (Catalog::gBuiltBy[d].length() == 0)
++				&& (Catalog::gBuildPower[d] > 1.f) && ((best < 0) || (Catalog::gBuildPower[d] < Catalog::gBuildPower[best])))
++			best = d;
++	return best;
++}
+ void PnArmFill()
+ {
+ 	if (gPnArmSet)
+ 		return;
+ 	gPnArmSet = true;
+-	float com = 0.f;
+-	for (int d = 1; d <= Catalog::gDefCount; ++d)
+-		if (Catalog::gAvailable[d] && Catalog::gMobile[d] && Catalog::gBuilder[d] && (Catalog::gBuiltBy[d].length() == 0)
+-				&& (Catalog::gBuildPower[d] > com)) {
+-			com = Catalog::gBuildPower[d];
+-			gPnComDef = d;
+-		}
++	gPnComDef = PnStartComDef();
++	const float com = (gPnComDef > 0) ? Catalog::gBuildPower[gPnComDef] : 0.f;
+ 	if (com <= 1.f)
+ 		return;
+ 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+@@ -849,14 +904,7 @@ float HeavyNeedShare(int d, float bp)
+ 	PnArmFill();
+ 	if (gPnComRaiderM < 0.f) {
+ 		gPnComRaiderM = 0.f;
+-		int com = -1;
+-		float cbp = 0.f;
+-		for (int c = 1; c <= Catalog::gDefCount; ++c)
+-			if (Catalog::gAvailable[c] && Catalog::gMobile[c] && Catalog::gBuilder[c] && (Catalog::gBuiltBy[c].length() == 0)
+-					&& (Catalog::gBuildPower[c] > cbp)) {
+-				cbp = Catalog::gBuildPower[c];
+-				com = c;
+-			}
++		const int com = PnStartComDef();
+ 		// the soonest one plant outweighs him: N units match him at N = his power over theirs (power is the square root of
+ 		// combat strength, the square law), built at the plant's power
+ 		float bestT = -1.f;
+@@ -914,7 +962,9 @@ float PnContactShare(PnProj@ p, int g)
+ 	if ((ai.frame >= gPnContactLogAt) && (now < 300.f)) {
+ 		gPnContactLogAt = ai.frame + 15 * SECOND;
+ 		AiLog("apex: pn-contact t=" + ai.teamId + " land=" + int(land) + " air=" + int(air)
+-				+ " dist=" + int(dist) + " queue=" + int(gPnQueueS));
++				+ " dist=" + int(dist) + " queue=" + int(gPnQueueS) + " com=" + ((gPnComDef > 0) ? Catalog::Def(gPnComDef).GetName() : "-")
++				+ " comBP=" + ((gPnComDef > 0) ? int(Catalog::gBuildPower[gPnComDef]) : 0) + " lab0=" + ((gPnArmLab[0].length() > 0) ? int(gPnArmLab[0][0]) : -1)
++				+ " unit0=" + ((gPnArmUnit[0].length() > 0) ? int(gPnArmUnit[0][0]) : -1) + " v0=" + ((gPnArmV[0].length() > 0) ? int(gPnArmV[0][0]) : -1));
+ 	}
+ 	float contact = (g == int(Brain::AIRDEF)) ? air : land;
+ 	if ((p.w.kind == WK_SENSE) && (air >= 0.f) && ((contact < 0.f) || (air < contact)))
+@@ -2018,6 +2068,14 @@ float PnENet()
+ }
+ 
+ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart = false)
++{
++	float s = PnScoreRaw(p, unit, at, speed, myBP, help, asStart);
++	if ((s > 0.f) && (PnGroup(p.w.kind) == int(Brain::BUILDPOWER)))
++		s *= PnBPFedShare(int(p.w.def.id));
++	return s;
++}
++
++float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart)
+ {
+ 	Want@ w = p.w;
+ 	const float walk = (speed > 1.f) ? (at.distance2D(w.pos) / speed) : 60.f;
+@@ -2070,6 +2128,27 @@ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed,
+ 		}
+ 		// (Taken only when sooner than the plan with no start, 12-12: the plan's later rungs cost no walk and no wait,
+ 		// so real starts rarely beat it -- 1-6 frames open, metal at 24 min 39.3k -> 27.3k, mohos to none.)
++		if ((((w.kind == WK_SENSE) || (w.kind == WK_NANO) || (w.kind == WK_ENERGY) || (w.kind == WK_MEX)) && (ai.frame < 6 * 60 * SECOND)) || (w.kind == WK_TECH)
++			&& (ai.frame >= gPnSupDbgAt)) {
++			gPnSupDbgAt = ai.frame + 3 * SECOND;
++			AiLog(Factory::T() + "apex: pn-supdbg t=" + ai.teamId + " " + w.def.GetName() + " lad=" + (onLadder ? 1 : 0)
++				+ " sv=" + formatFloat(p.sv, "", 0, 2) + " rowM=" + formatFloat(p.rowM, "", 0, 2) + " eta=" + int(p.eta)
++				+ " etaMin=" + int(gPnEtaMin) + " m=" + int(w.mCost) + " tc=" + int(tc) + " wait=" + int(wait)
++				+ " hM=" + formatFloat(hM, "", 0, 1) + " hE=" + formatFloat(hE, "", 0, 1) + " hold=" + int(hold)
++				+ " q=" + int(gPnQueueS) + " eCur=" + int(Eco::ECur()) + " owedE=" + int(gPnOwedE) + " bE=" + formatFloat(gPnBuildE, "", 0, 1)
++				+ " eNet=" + formatFloat(PnENet(), "", 0, 1) + " eInc=" + formatFloat(Eco::EInc(), "", 0, 1)
++				+ " mInc=" + formatFloat(Eco::MInc(), "", 0, 1) + " crew=" + int(p.crew) + " crewP=" + int(p.crewP)
++				+ " bt=" + int(Catalog::gBuildTime[int(w.def.id)]) + " cM=" + int(Catalog::gCostM[int(w.def.id)]) + " cE=" + int(Catalog::gCostE[int(w.def.id)]));
++		}
++		// IT DRAWS BESIDE THE OPEN FRAMES, NOT AFTER THEM (his 12-16 watch): the engine shares the energy, so the hands on
++		// frames that owe energy stand idle for the part of its bill the bank does not cover, over the energy the builds
++		// may spend. Charged only its own wait, a radar on 13 E/s waited 78 s and the commander's third extractor, due in
++		// 25 s, took 67. Their idle time is priced as a hand's walk is.
++		if (!onLadder && (Catalog::gCostE[sd] > 0.f) && (gPnOwedE > 0.f) && (gPnOwedHands > 0.f)) {
++			const float dOpen = (Catalog::gCostE[sd] - ((spareE > 0.f) ? spareE : 0.f)) / gPnBuildE;
++			if (dOpen > 0.f)
++				tc += dOpen * gPnOwedHands * w.walkSlope;
++		}
+ 		if (onLadder)
+ 			return p.rowM * gPnEtaMin / (p.eta + wait + hold) + armyS;
+ 		const float late = baseS / (baseS + gPnQueueS + hold);
+@@ -2191,8 +2270,11 @@ float PnRoad(CCircuitUnit@ unit, PnProj@ p)
+ 		return 0.f;
+ 	if (PnSitePulled(unit, p))
+ 		return 0.f;
+-	if (p.w.kind == WK_MEX)
+-		return PnMexRoad(unit, p);
++	if (p.w.kind == WK_MEX) {
++		const float rm = PnMexRoad(unit, p);
++		const float cm = ComTripCharge(unit, p.w.pos, p.w.buildSec);
++		return ((cm > 0.f) && (p.w.gain > 0.f)) ? (rm * ((p.w.gain > cm) ? ((p.w.gain - cm) / p.w.gain) : 0.f)) : rm;
++	}
+ 	Want@ c = WantCopy(p.w);
+ 	c.tripM = 0.f;
+ 	const float v0 = c.value;
+@@ -2202,7 +2284,8 @@ float PnRoad(CCircuitUnit@ unit, PnProj@ p)
+ 	if (c.value > 0.f) {
+ 		if (!(LearnedRiskOn() && ApplyLearnedRisk(c, unit))) {
+ 			const float charge = ExposeCharge(c, c.pos, unit.circuitDef.IsAbleToFly(), Catalog::gCostM[int(unit.circuitDef.id)],
+-					ai.GetTunable("apex_exposed_loss_s", TUNE_EXPOSED_LOSS_S), ai.GetTunable("apex_frame_risk", TUNE_FRAME_RISK));
++					ai.GetTunable("apex_exposed_loss_s", TUNE_EXPOSED_LOSS_S), ai.GetTunable("apex_frame_risk", TUNE_FRAME_RISK))
++					+ ComTripCharge(unit, c.pos, c.buildSec);
+ 			if (charge > 0.f) {
+ 				c.gain -= charge;
+ 				c.value = (c.gain > 0.f) ? (c.gain / (c.mCost + c.tCost)) : 0.f;
+@@ -2314,6 +2397,7 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
+ 
+ // The best project after the road: a closed road drops that pair for this frame and the next best is taken.
+ int gPnRoadDbgAt = 0;
++int gPnSupDbgAt = 0;
+ PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly = false)
+ {
+ 	for (int tries = 0; tries < 4; ++tries) {
+@@ -2415,6 +2499,7 @@ IUnitTask@ PnGive(CCircuitUnit@ unit, PnProj@ p, bool help, float s)
+ 	++gPnStart;
+ 	gPnOwedM += Catalog::gCostM[int(p.w.def.id)];
+ 	gPnOwedE += Catalog::gCostE[int(p.w.def.id)];
++	gPnOwedT += Catalog::gBuildTime[int(p.w.def.id)];
+ 	gPnQueueS = PnQueueSec();
+ 	BoardStarted(w, t);
+ 	MemoEvictKind(w.kind, (w.kind == WK_MEX) ? w.spotId : -1);
+@@ -3021,6 +3106,12 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
+ 			return p.t;
+ 		// let go of it (a hot site, a failed build): not handed straight back this frame
+ 		IUnitTask@ ct = unit.task;
++		const AIFloat3 upos = unit.GetPos(ai.frame);
++		AiLog("apex: pn-letgo-foe t=" + ai.teamId + " p=" + p.id + " u=" + uid + " " + p.w.def.GetName()
++			+ " foeM300=" + int(ai.GetEnemyCostAt(upos, 300.f)) + " foeM600=" + int(ai.GetEnemyCostAt(upos, 600.f))
++			+ " slack=" + int(Builder::ReachSlack(upos)) + " home=" + int(upos.distance2D(aiSetupMgr.GetBasePos()))
++			+ " site=" + int(upos.distance2D(p.w.pos)) + " inflE=" + formatFloat(ai.GetEnemyInflAt(upos), "", 0, 1)
++			+ " inflA=" + formatFloat(ai.GetAllyInflAt(upos), "", 0, 1));
+ 		AiLog(Factory::T() + "apex: pn-letgo t=" + ai.teamId + " p=" + p.id + " u=" + uid
+ 			+ " pt=" + ((p.t is null) ? "null" : (p.t.IsDead() ? "dead" : "live"))
+ 			+ " task=" + ((ct is null) ? "none" : (int(ct.GetType()) + "/" + ((ct.GetType() == Task::Type::BUILDER) ? int(ct.GetBuildType()) : -1))));
+diff --git a/ai/Unstable/game-side/script/standard/tunables.as b/ai/Unstable/game-side/script/standard/tunables.as
+index d04ffb77..c9d62206 100644
+--- a/ai/Unstable/game-side/script/standard/tunables.as
++++ b/ai/Unstable/game-side/script/standard/tunables.as
+@@ -1726,6 +1726,7 @@ const float TUNE_AA_DWELL = 1.f;   // [toggle 0/1] nnair.as NaEval: a strike pay
+ const float TUNE_GUN_REFUSE = 1.f;   // [toggle 0/1] RaidTask.cpp + nnair.as: a gunship wing that takes nothing at its goal for 3 s is recalled and the cell remembered (pain point); the unseen-base cell from the enemy start box
+ const float TUNE_MEX_BASIC = 1.f;   // [toggle 0/1] protect_target.as: mex cover is tower reach less raider reach, guard sites cover several mexes, a mex's first gun not scaled by the gunp head
+ const float TUNE_HOT_ROAD_MEMO = 1.f;   // [toggle 0/1] decide.as ChargeTrip: a want on a road C++ refused for heat, still hot, is worth 0 to that hand
++const float TUNE_COM_FOE_HAZ = 0.0018f;   // decide.as ComTripCharge: our commander's measured death rate a second on their half (docs/tunables.md)
+ const float TUNE_AIR_OBS_EVIDENCE = 1.f;   // [toggle 0/1] state.as SettleStrike: a strike run weighs by bombers sent over the wing planned
+ const float TUNE_FAC_LANES = 1.f;   // [toggle 0/1] FactoryTask.cpp: the lab site test refuses lanes and other factories' doors
+ const float TUNE_LANE_RECLAIM = 1.f;   // [toggle 0/1] want_reclaim.as: an idle plant on a street or in an ally's factory door is priced for reclaim
+diff --git a/tools/contract.py b/tools/contract.py
+index 9c34e419..fb9eaba1 100644
+--- a/tools/contract.py
++++ b/tools/contract.py
+@@ -359,6 +359,52 @@ def adv_plants_framed_together(s: Seat):
+     return 0.0 if first is not None else None
+ 
+ 
++ADV_PLANT_ONLY = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy|amsub)$")
++BASIC_PLANT = re.compile(r"^(arm|cor|leg)(lab|vp|ap|sy)$")
++
++
++def mohos_before_second_adv_plant_neg(s: Seat):
++    """On a map short of metal the first advanced constructor's work is upgrading the extractors, with hands helping;
++    a second advanced plant framed while they stand unupgraded comes before the cheap growth, and its units could have
++    come from a basic plant. Upgraded extractors finished when the second advanced plant is framed, negated (more is
++    better); None without a second."""
++    n_adv, mohos = 0, 0
++    for f, b in sorted(s.lines["latency "]):
++        if MOHO_DONE.search(b):
++            mohos += 1
++        elif (m := LAT_START.match(b)) and ADV_PLANT_ONLY.match(m.group(1)):
++            n_adv += 1
++            if n_adv == 2:
++                return -float(mohos)
++    return None
++
++
++def adv_plant_frame_minutes(s: Seat):
++    """An advanced plant is built slowly for many minutes on an income that cannot feed it, its metal sunk and earning
++    nothing, instead of the metal being saved and put in fast when the time is right (and the frame is often dropped).
++    Minutes our advanced plant frames stood unfinished by minute 25, dropped frames included."""
++    open_, last, tot = {}, 0, 0.0
++    for f, b in sorted(s.lines["latency "]):
++        if f > 25 * 1800:
++            break
++        tot += (f - last) * len(open_)
++        last = f
++        if (m := LAT_START.match(b)) and ADV_PLANT_ONLY.match(m.group(1)):
++            open_[(m.group(1), b.split(" at=")[-1])] = f
++        elif (m := LAT_DONE.match(b)) and ADV_PLANT_ONLY.match(m.group(1)):
++            k = (m.group(1), b.split(" at=")[-1])
++            open_.pop(k, None)
++    tot += max(0, 25 * 1800 - last) * len(open_)
++    return tot / 1800.0
++
++
++def basic_plants_by_6(s: Seat):
++    """A second basic plant of another kind by minute 6 while there is no metal to spare: the army is split between bots
++    and vehicles for nothing. Basic plants framed by minute 6."""
++    return float(sum(1 for f, b in s.lines["latency "] if f <= 6 * 1800 and (m := LAT_START.match(b))
++                     and BASIC_PLANT.match(m.group(1))))
++
++
+ def no_aa_when_air_came(s: Seat):
+     """His 12-14: anti-air should stand at the base's edge before enemy air shows up, not after the first bombing run.
+     1 if no building of ours could shoot aircraft at the first snapshot after the enemy's first armed aircraft left its
+@@ -692,6 +738,13 @@ def com_lost_their_half(s: Seat):
+     return float(any((m := COM_DIED.search(b)) and float(m.group(2)) > 0.5 for _, b in s.lines["unit-destroyed "]))
+ 
+ 
++def com_lost_any(s: Seat):
++    """The commander does not keep himself safe and a game (and a player's evening) ends on it: walking deep onto their
++    ground for a job or a chase, or going back to work at home when long-range units have only left his sight. 1 when
++    the seat's commander died anywhere, else 0."""
++    return float(any(COM_DIED.search(b) for _, b in s.lines["unit-destroyed "]))
++
++
+ def frozen_minutes(s: Seat):
+     """His 11-14: "when we lose too much of our base we don't rebuild". Minutes after minute 8 with nothing built while
+     the seat still stood."""
+@@ -730,6 +783,52 @@ def tech_start_income_neg(s: Seat):
+     return -float(rows[-1].get("mInc", 0.0)) if rows else None
+ 
+ 
++SUPPORT_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:rad|nanotc\w*) ")
++GEN_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:solar|wind|adsol|advsol|tide)\w* ")
++
++
++def support_before_gen4(s: Seat):
++    """The opening spends its little energy on a radar and a construction turret (630 and 3,200 energy) while the
++    generators that would carry them are not built, and the whole economy runs at a third. Radar and construction
++    turret frames placed before our fourth generator."""
++    n, gens = 0, 0
++    for f, b in sorted(s.lines["placed t="]):
++        if GEN_E.match(b):
++            gens += 1
++            if gens >= 4:
++                break
++        elif SUPPORT_E.match(b):
++            n += 1
++    return float(n)
++
++
++LAT_GEN = re.compile(r"^latency ((?:arm|cor|leg)(?:solar|adsol|advsol|wind|fus|afus|tide|geo)\w*) (start|done)=\S* .*?at=(-?\d+),(-?\d+)")
++
++
++def gen_frames_in_parallel(s: Seat):
++    """Generators of one kind are framed several at once and the same hands split across them, so all finish together
++    at the end instead of the first making energy a quarter of the way in. Minutes of same-kind generator frames open
++    beside a first one, by minute 20."""
++    ev = []
++    for f, b in s.lines["latency "]:
++        m = LAT_GEN.match(b)
++        if m and f <= 20 * 1800:
++            ev.append((f, m.group(2) == "start", m.group(1), (m.group(3), m.group(4))))
++    if not ev:
++        return 0.0
++    ev.sort()
++    open_ = {}
++    last, extra = 0, 0.0
++    for f, start, d, at in ev:
++        extra += (f - last) * sum(max(0, len(v) - 1) for v in open_.values())
++        last = f
++        if start:
++            open_.setdefault(d, set()).add(at)
++        else:
++            open_.get(d, set()).discard(at)
++    return extra / 1800.0
++
++
+ def mex_by_3_neg(s: Seat):
+     """11-25: a slow opening, AA and radar before the third extractor, nearby spots left untaken. Extractors finished by
+     minute 3, negated (more is better)."""
+@@ -2172,6 +2271,14 @@ def large_sites_open_s(s: Seat):
+     return statistics.mean(sum(c for a, e, c in sites if a <= r["frame"] <= e) / float(r["mInc"]) for r in rows)
+ 
+ 
++def bank_held_2_15(s: Seat):
++    """The guard on pricing a start against keeping its metal: the economy must keep compounding, so metal sitting in
++    the bank while hands could be building is a failure of its own. Mean metal banked, minutes 2 to 15."""
++    bank = [float(m[1]) for f, b in s.lines["metal cur="]
++            if 2 * 1800 <= f <= 15 * 1800 and (m := re.match(r"metal cur=([\d.]+)", b))]
++    return statistics.mean(bank) if len(bank) >= 5 else None
++
++
+ def unpaid_duplicate_sites(s: Seat):
+     """12-04: a seat with no metal starts several of the same costly building at once, and does it most while its
+     base is under attack. Times a new site of a 400+ metal building was opened while another of the same building
+@@ -2410,10 +2517,12 @@ CHECKS = [
+     ("frozen minutes", frozen_minutes, "mean", 1.0, 0.0),            # "we don't rebuild"
+     ("com minutes on their half", com_their_half_minutes, "mean", 0.5, None),  # "the com got caught out in danger"
+     ("com lost on their half", com_lost_their_half, "mean", 0.05, 0.0),
++    ("commander lost anywhere", com_lost_any, "mean", 0.05, 0.0),
+     ("mex lost to ticks by 10 min", mex_lost_to_ticks, "mean", 0.5, 0.0),  # one turret guards up to four extractors
+     ("extractors with no turret reaching them", mex_unguarded_share, "mean", 0.10, None),
+     ("outlying extractors with no turret", outlying_mex_unguarded_share, "mean", 0.10, 0.0),
+     ("metal spilled from a full bank", metal_spilled_share, "mean", 0.05, None),
++    ("mean metal banked, minutes 2 to 15", bank_held_2_15, "mean", 50.0, None),
+     ("second advanced plant framed before the first stood", adv_plants_framed_together, "mean", 0.10, 0.0),
+     ("no anti-air standing when enemy air came", no_aa_when_air_came, "mean", 0.25, 0.0),
+     ("ground guns at home by minute 5", home_guns_at_5, "mean", 1.0, None),
+@@ -2424,6 +2533,11 @@ CHECKS = [
+     ("extractors short of the opponent at minute 5", mex_short_of_foe_at_5, "mean", 1.0, 0.0),
+     ("extractor trips dropped by minute 5", mex_trips_dropped_by_5, "mean", 1.0, None),
+     ("walkers called back before reaching their site by minute 15", walkers_called_back_by_15, "mean", 5.0, None),
++    ("radar and construction turrets placed before the fourth generator", support_before_gen4, "mean", 0.5, None),
++    ("minutes of same-kind generator frames open beside a first by minute 20", gen_frames_in_parallel, "mean", 1.0, None),
++    ("upgraded extractors when the second advanced plant is framed (neg)", mohos_before_second_adv_plant_neg, "mean", 1.0, None),
++    ("minutes advanced plant frames stood unfinished by minute 25", adv_plant_frame_minutes, "mean", 1.0, None),
++    ("basic plants framed by minute 6", basic_plants_by_6, "mean", 0.25, None),
+     ("minutes with no radar standing (share of 3-25)", no_radar_share, "mean", 0.10, 0.0),
+     ("plants of ours sent for reclaim", plant_reclaims, "mean", 0.25, None),
+     ("constructors owed an escort that hold one (neg)", lambda s: (None if (v := escorted_share(s)) is None else -v), "mean", 0.10, None),

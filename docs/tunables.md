@@ -45,6 +45,8 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 
 ## Military -- stance, engagement, squads
 
+- `TUNE_WORTH_COST` = 2 (`apex_worth_cost`, worth.as UnitCoreRaw): a unit's fight per metal is damage x health over cost SQUARED, because both its damage and its health are bought per metal: M metal of it fields M/c units, so the army's damage and health each scale by 1/c. At 1 the price was not split-invariant (one unit of cost c beat two of cost c/2 with the same total damage and health), and the basic lab made a 270-metal Centurion second where Pawns cover more ground (his 12-16 BARb watch). Was 1, which reproduced the old gCombat/cost ranking. Unmeasured at 2.
+
 - `TUNE_LRPC_FOCUS` = 1 (`apex_lrpc_focus`, brain/lrpc.as): the long-range cannons fire as one battery at the cell worth most (metal x guns in reach), which since 11-15 counts an armed ground army seen or on radar on our half beside their buildings. On for his 11-15 "if the enemy is encroaching, sick the lrpc on them": off, the engine aims, and every LRPC's unit file marks MOBILE a bad target, so it never chooses an army while a building is in reach. Off from 10-23 because the scenario (4 Berthas vs fusions + mexes) showed it only equal to the engine's picks against buildings. Against an army (lrpc_army, 11-16): with it on, C++ SuperTask now leaves the cannons to it, and an army cell also counts our stake within its reach + 10 s walk; 5 and 12 of 16 Hammers killed vs 0 and 0 off.
 
 - `TUNE_PROTECT` = 1 (`apex_protect`, military/deathledger.as ProtectMult, brain/budget.as ARMY row): the army row of the budget is multiplied by the enemy's ground force we know of (fresh at 1, ghosts at `apex_ghost_weight`) over the team's army plus guns, never below 1. His 11-14: the AI must know whether its army protects it; a randomizer game held every seat at 10-20% of its army target. TEST switch until the prot1 A/B reads.
@@ -100,6 +102,7 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 
 - `TUNE_COMM_FWD_CAP` = 0.25. Minutes forward per 6 games 10-11 -> 0. The election bound is `ComFar` now.
 - `TUNE_COMM_FLEE_INFLUENCE` = 0.01. Reads the influence map, never GetBuilderThreatAt (S9).
+- `TUNE_COM_FOE_HAZ` = 0.0018. Our commanders died on their half 3 times in 27.5 commander-minutes there (55 games, 12-14..16): per second. Prices his trips past the middle at that rate times his stake (everything we own where his death ends the game).
 
 ## Air
 

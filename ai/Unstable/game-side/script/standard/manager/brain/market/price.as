@@ -238,6 +238,56 @@ float EPullSmooth()
 	return (gEPullEma >= 0.f) ? gEPullEma : (Eco::EPull() - ConvUseE());
 }
 
+// THE PACE THE GAME LETS EVERY BUILD RUN AT: the scarcer of metal and energy, each supply its income plus what its bank
+// pays over the lookahead, against the demand. Every build slows to it, so each draws energy and metal only at that pace:
+// metal pulled at five times its supply and energy at twice leaves energy spare, and a generator then buys nothing (his
+// 12-16 ruling; solars beside a moho on one hand, converters refused with 621 E/s spilling from a full bank).
+int gPaceAt = -1;
+float gPaceK = 1.f;
+float PaceK()
+{
+	if (gPaceAt == ai.frame)
+		return gPaceK;
+	gPaceAt = ai.frame;
+	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float look = (lk > 1.f) ? lk : 30.f;
+	const float supM = SustainedMInc() + ((Eco::MCur() > 0.f) ? Eco::MCur() : 0.f) / look;
+	const float supE = Eco::EInc() + ((Eco::ECur() > 0.f) ? Eco::ECur() : 0.f) / look;
+	const float dM = Eco::MPull();
+	const float dE = EPullSmooth();
+	float k = 1.f;
+	if ((dM > supM) && (dM > 0.f))
+		k = supM / dM;
+	if ((dE > supE) && (dE > 0.f) && (supE / dE < k))
+		k = supE / dE;
+	gPaceK = (k > 0.f) ? k : 0.f;
+	return gPaceK;
+}
+// THE WORK A NEW GENERATOR'S ENERGY SETS FREE: while the frames draw more energy than comes in, every build runs at the
+// pace, so energy added raises the pace for all of them until metal is the scarcer, and the metal they draw is then
+// spent that much faster. Its own output alone said a generator was worth least exactly while every build stalled for
+// it (40 games, minute 10: 379 E/s drawn on 348 made, bank 49%; BARb 540 on 647, 75%)
+float PaceLiftM(float addE)
+{
+	if (addE <= 0.f)
+		return 0.f;
+	const float k0 = PaceK();
+	if (k0 >= 1.f)
+		return 0.f;
+	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float look = (lk > 1.f) ? lk : 30.f;
+	const float dM = Eco::MPull();
+	const float dE = EPullSmooth();
+	if (dE <= 0.f)
+		return 0.f;
+	const float supM = SustainedMInc() + ((Eco::MCur() > 0.f) ? Eco::MCur() : 0.f) / look;
+	const float supE = Eco::EInc() + ((Eco::ECur() > 0.f) ? Eco::ECur() : 0.f) / look + addE;
+	float k = (supE / dE < 1.f) ? (supE / dE) : 1.f;
+	if ((dM > supM) && (dM > 0.f) && (supM / dM < k))
+		k = supM / dM;
+	return (k > k0) ? (k - k0) * MPullSmooth() : 0.f;
+}
+
 // The metal twin of the block above. Nothing is excluded from the demand here:
 // a converter is a metal SOURCE, not a draw on it.
 float gMPullPrev = -1.f;

@@ -1,0 +1,318 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+index fc1e1ffa..4bd373d3 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+@@ -563,7 +563,7 @@ float BankAfter(int d, int k, float bank)
+ // reactor stood all game while v0.5.28's energy went 3,500 -> 12,000 (Carrot watch 12-14). What it takes from the
+ // others is the metal arm's costE x gPoolMPerE.
+ float gSnEI = 0.f;
+-float EnergyShareSec(int d, float bt, float eAvail)
++float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f)
+ {
+ 	const float costE = Catalog::gCostE[d];
+ 	if (costE <= 0.f)
+@@ -571,10 +571,53 @@ float EnergyShareSec(int d, float bt, float eAvail)
+ 	float inc = gEtaSnapOn ? gSnEI : Eco::EInc();
+ 	if (inc < 1.f)
+ 		inc = 1.f;
+-	const float x = 1.f + (costE / bt - eAvail) / inc;
++	const float draw = costE / bt;
++	// ...but a step is taken whole or not at all, so in a stall the small steps fit and a build drawing more than
++	// the working lines gets only what they leave: the commander's extractor stood at 1% for three minutes beside a
++	// lab making fleas on 30 E/s (Red Comet +0, 12-15)
++	const float wl = WorkingLineDrawE();
++	const float handDraw = (handBP > 0.f) ? (costE * handBP / ((Catalog::gBuildTime[d] > 1.f) ? Catalog::gBuildTime[d] : 1.f)) : 0.f;
++	if ((wl > 0.f) && (handDraw > wl)) {
++		// what the working lines leave now: a line standing idle draws nothing yet
++		float left = eAvail + LineDrainE();
++		if (left < 1.f)
++			left = 1.f;
++		return (draw > left) ? (bt * draw / left) : bt;
++	}
++	const float x = 1.f + (draw - eAvail) / inc;
+ 	return (x > 1.f) ? (bt * x) : bt;
+ }
+ 
++int gWlDrawAt = -1;
++float gWlDraw = 0.f;
++// The draw of the smallest step a working line has queued: the product it builds is one of these.
++float WorkingLineDrawE()
++{
++	if (gWlDrawAt == ai.frame)
++		return gWlDraw;
++	gWlDrawAt = ai.frame;
++	gWlDraw = 0.f;
++	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
++		CCircuitUnit@ f = Factory::gFacUnits[fi];
++		if ((f is null) || (f.circuitDef is null))
++			continue;
++		const int fd = int(f.circuitDef.id);
++		const array<int>@ pr = Catalog::BuildsOf(fd);
++		float lo = -1.f;
++		for (uint q = 0; q < pr.length(); ++q) {
++			const int pd = pr[q];
++			if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (f.CountQueued(Catalog::Def(pd)) <= 0))
++				continue;
++			const float e = Catalog::gBuildPower[fd] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
++			if ((lo < 0.f) || (e < lo))
++				lo = e;
++		}
++		if (lo > gWlDraw)
++			gWlDraw = lo;
++	}
++	return gWlDraw;
++}
++
+ // ENERGY THE BANK IS THROWING AWAY DISPLACES NOTHING: the share of a build's draw the spill covers costs what a converter
+ // would have made of it. At the spend mix's 0.35 m per E a converter's 1,150 E read 400 m while 17% of our energy spilled
+ // for four minutes and the release converted 68,000 E (Glacier 12-15)
+@@ -609,7 +652,7 @@ float StepSecWide(int d, float cost, float P, float bank, float bp, float eAvail
+ 	return (feed > bt) ? feed : bt;
+ }
+ 
+-float StepSec(int d, float cost, float P, float bank, float bp, float eAvail)
++float StepSec(int d, float cost, float P, float bank, float bp, float eAvail, float handBP = 0.f)
+ {
+ 	float bt = Catalog::BuildSecondsAt(d, bp);
+ 	if (bt < 0.1f)
+@@ -625,7 +668,7 @@ float StepSec(int d, float cost, float P, float bank, float bp, float eAvail)
+ 	if (need < 0.f)
+ 		need = 0.f;
+ 	float feed = (P > 0.01f) ? (need / P) : ETA_BIG;
+-	const float feedE = EnergyShareSec(d, bt, eAvail);
++	const float feedE = EnergyShareSec(d, bt, eAvail, handBP);
+ 	if (feedE > feed)
+ 		feed = feedE;
+ 	return (feed > bt) ? feed : bt;
+@@ -1233,8 +1276,19 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
+ 			const float feedS = Catalog::gCostM[conD] / ((mL > 0.5f) ? mL : 0.5f);
+ 			if (feedS > conS)
+ 				conS = feedS;
++			// ...and its energy, taken from the feed the rungs after it share: 1,600 E a constructor is 46 E/s at the
++			// lab's lathe, more than the whole income at minute 1 on +0 (Red Comet 12-15: the lab after one extractor,
++			// and the commander's next extractor stalled three minutes)
++			const float conE = Catalog::gCostE[conD];
++			const float feedES = conE / ((eL > 1.f) ? eL : 1.f);
++			if (feedES > conS)
++				conS = feedES;
+ 			gLadderConRate = (conS > 0.1f) ? (1.f / conS) : 0.f;
+ 			gLadderConBP = Catalog::gBuildPower[conD];
++			eAvail -= conE * gLadderConRate;
++			eL -= conE * gLadderConRate;
++			if (eL < 0.f)
++				eL = 0.f;
+ 		}
+ 	}
+ 	Perf::Add("et.head", _tE);
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index d4def98b..a8a12df8 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -1921,6 +1921,17 @@ bool PnAtFrame(PnProj@ p, CCircuitUnit@ u)
+ // What a hand adds to a project after its walk, on the base's scale: a start is the project at this hand's road; a
+ // help is the project's worth times the share of its remaining time this hand saves, none of it while the metal feed,
+ // not the lathe, sets the pace.
++int gPnENetAt = -1;
++float gPnENet = 0.f;
++float PnENet()
++{
++	if (gPnENetAt != ai.frame) {
++		gPnENetAt = ai.frame;
++		gPnENet = EtaEnergyNet();
++	}
++	return gPnENet;
++}
++
+ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart = false)
+ {
+ 	Want@ w = p.w;
+@@ -1955,10 +1966,21 @@ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed,
+ 		// the metal owed past the bank is already the queue's wait; energy has no such wait, so a build with an energy
+ 		// bill also waits behind the energy the open frames owe, and one with none does not (a solar finishes in a
+ 		// stall that holds an extractor's 500 E for a minute: his watch game, 12-13)
+-		float hE = (Catalog::gCostE[sd] > 0.f) ? (Catalog::gCostE[sd] - spareE) : 0.f;
++		// ...but not on the ladder, whose first move already waits for the energy the open frames owe (EtaEnergyNet):
++		// charged twice, three solars went before the extractor beside the lab (Red Comet 12-15, 2 extractors to 2.3 min)
++		float hE = ((Catalog::gCostE[sd] > 0.f) && !onLadder) ? (Catalog::gCostE[sd] - spareE) : 0.f;
+ 		hM = (hM > 0.f) ? (hM / gPnBuildM) : 0.f;
+ 		hE = (hE > 0.f) ? (hE / gPnBuildE) : 0.f;
+-		const float hold = (hM > hE) ? hM : hE;
++		float hold = (hM > hE) ? hM : hE;
++		// ...and a hand whose step is larger than the working lines' waits for what they leave, past the shared wait
++		// the plan reads (EnergyShareSec): the commander's extractor beside a lab making fleas (Red Comet +0, 12-15)
++		if (Catalog::gCostE[sd] > 0.f) {
++			const float btH = Catalog::gBuildTime[sd] / ((myBP > 1.f) ? myBP : 1.f);
++			const float eNet = PnENet();
++			const float xs = EnergyShareSec(sd, btH, eNet, myBP) - EnergyShareSec(sd, btH, eNet);
++			if (xs > 0.f)
++				hold += xs;
++		}
+ 		// (Taken only when sooner than the plan with no start, 12-12: the plan's later rungs cost no walk and no wait,
+ 		// so real starts rarely beat it -- 1-6 frames open, metal at 24 min 39.3k -> 27.3k, mohos to none.)
+ 		if (onLadder)
+@@ -1988,7 +2010,20 @@ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed,
+ 	if (walk >= tWithout)
+ 		return 0.f;
+ 	const float tThere = (work - lathe * walk) / (lathe + myBP);
+-	const float there = tThere / (walk + tThere);
++	float there = tThere / (walk + tThere);
++	// a hand saves only the time the energy lets it save: on a frame the energy cannot feed it saves none, and helps
++	// priced at their lathe sent hands back to a beamer the stay had just released, six times in two minutes (12-15)
++	if (Catalog::gCostE[d] > 0.f) {
++		const float eNet = PnENet();
++		const float bt = Catalog::gBuildTime[d];
++		const float eWo = left * EnergyShareSec(d, bt / lathe, eNet);
++		const float eW = walk + left * EnergyShareSec(d, bt / (lathe + myBP), eNet, myBP);
++		const float realWo = (eWo > tWithout) ? eWo : tWithout;
++		const float realW = (eW > walk + tThere) ? eW : (walk + tThere);
++		const float gainL = tWithout - walk - tThere;
++		float r = (gainL > 0.f) ? ((realWo - realW) / gainL) : 0.f;
++		there *= (r < 0.f) ? 0.f : ((r > 1.f) ? 1.f : r);
++	}
+ 	// PAST THE CREW THE INCOME IS SPOKEN FOR: the engine shares it among the frames by their lathe, so the hand moves
+ 	// its share from the work already running to this one, worth what this project is worth over theirs.
+ 	if (crew >= p.crew) {
+@@ -2593,6 +2628,20 @@ float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
+ 		tOff = offWait + offFeed;
+ 	if (tOn < feedS)
+ 		tOn = feedS;
++	// ...and energy-bound, it rises at the energy it gets, hand or no hand: priced at its lathe the commander stood 158 s
++	// on an extractor due in 6 beside a lab drawing the income, while solars it could raise on metal alone waited
++	// (Red Comet +0, 12-15)
++	if (Catalog::gCostE[d] > 0.f) {
++		const float eNet = PnENet();
++		const float onS = myWalk + left * EnergyShareSec(d, Catalog::gBuildTime[d] / (here + myBP), eNet, myBP);
++		if (tOn < onS)
++			tOn = onS;
++		if (here > 0.f) {
++			const float offS = left * EnergyShareSec(d, Catalog::gBuildTime[d] / here, eNet);
++			if (tOff < offS)
++				tOff = offS;
++		}
++	}
+ 	gStayOffS = tOff;
+ 	gStayOnS = tOn;
+ 	// THE HANDOFF: alone at the frame with a hand on its way, this one can lathe until that hand arrives and then go

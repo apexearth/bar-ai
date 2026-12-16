@@ -11,6 +11,7 @@
 #include "module/FactoryManager.h"
 #include "map/InfluenceMap.h"
 #include "map/ThreatMap.h"
+#include "unit/enemy/EnemyUnit.h"
 #include "resource/MetalManager.h"
 #include "scheduler/Scheduler.h"
 #include "script/BuilderScript.h"
@@ -1655,6 +1656,84 @@ void CBuilderManager::RemoveBuildList(CCircuitUnit* unit, int hiddenDefs)
 	}
 }
 
+bool CBuilderManager::TurretOutlasts(CCircuitUnit* unit, IUnitTask* held, const AIFloat3& pos, int frame) const
+{
+	if ((held == nullptr) || (held->GetType() != IUnitTask::Type::BUILDER)) {
+		return false;
+	}
+	IBuilderTask* bt = static_cast<IBuilderTask*>(held);
+	CCircuitDef* tdef = bt->GetBuildDef();
+	CCircuitDef* cdef = unit->GetCircuitDef();
+	if ((tdef == nullptr) || (cdef == nullptr) || tdef->IsMobile() || (tdef->GetDpsVs(-1) <= 0.f)) {
+		return false;
+	}
+	const float tRange = tdef->GetAutoRange(CCircuitDef::RangeType::LAND);
+	const AIFloat3& bpos = bt->GetBuildPos();
+	const float atR = cdef->GetBuildDistance() + 64.f;
+	if ((tRange <= 0.f) || (pos.SqDistance2D(bpos) > atR * atR)) {
+		return false;
+	}
+	CCircuitUnit* tgt = bt->GetTarget();
+	const float prog = ((tgt != nullptr) && (tgt->GetUnit() != nullptr)) ? tgt->GetUnit()->GetBuildProgress() : 0.f;
+	float bp = 0.f;
+	for (CCircuitUnit* a : bt->GetAssignees()) {
+		if ((a != nullptr) && !a->IsDead() && (a->GetCircuitDef() != nullptr)
+			&& (a->GetPos(frame).SqDistance2D(bpos) <= atR * atR))
+		{
+			bp += a->GetCircuitDef()->GetBuildSpeed();
+		}
+	}
+	if (bp <= 0.f) {
+		bp = cdef->GetBuildSpeed();
+	}
+	if (bp <= 0.f) {
+		return false;
+	}
+	const float finishS = (1.f - prog) * tdef->GetBuildTime() / bp;
+	const int conArmor = cdef->GetArmorType();
+	const int turArmor = tdef->GetArmorType();
+	float dpsCon = 0.f, dpsTur = 0.f, killS = 0.f;
+	float arrive = std::numeric_limits<float>::max();
+	for (const auto& kv : circuit->GetEnemyInfos()) {
+		CEnemyInfo* e = kv.second;
+		if ((e == nullptr) || e->IsHidden()) {
+			continue;
+		}
+		CCircuitDef* ed = e->GetCircuitDef();
+		if ((ed == nullptr) || ed->IsAbleToFly()) {
+			continue;
+		}
+		const float eRange = ed->GetAutoRange(CCircuitDef::RangeType::LAND);
+		if (eRange <= 0.f) {
+			continue;
+		}
+		const float gap = std::max(0.f, sqrtf(pos.SqDistance2D(e->GetPos())) - eRange);
+		const float spd = ed->GetSpeed();
+		const float inS = (gap <= 0.f) ? 0.f : ((spd > 0.f) ? gap / spd : std::numeric_limits<float>::max());
+		if (inS > finishS) {
+			continue;  // reaches a finished gun, not this hand
+		}
+		const float tDps = tdef->GetDpsVs(ed->GetArmorType());
+		if ((tDps <= 0.f) || (eRange > tRange)) {
+			return false;  // the gun cannot answer it
+		}
+		const float hp = (e->GetHealth() > 0.f) ? e->GetHealth() : ed->GetHealth();
+		killS += hp / tDps;
+		dpsCon += ed->GetDpsVs(conArmor);
+		dpsTur += ed->GetDpsVs(turArmor);
+		arrive = std::min(arrive, inS);
+	}
+	if (arrive == std::numeric_limits<float>::max()) {
+		return false;
+	}
+	const float conHp = (unit->GetUnit() != nullptr) ? unit->GetUnit()->GetHealth() : cdef->GetHealth();
+	const float conDiesS = arrive + ((dpsCon > 0.f) ? conHp / dpsCon : std::numeric_limits<float>::max());
+	if (finishS >= conDiesS) {
+		return false;
+	}
+	return (dpsTur <= 0.f) || (killS < tdef->GetHealth() / dpsTur);
+}
+
 // THE REZ BOTS' REFLEX. Off the election path on purpose: AiMakeTask is only
 // called for a bot the idle task owns, so a bot carrying a reclaim was never
 // asked anything again and its flee rule could not see an enemy walking up to
@@ -1694,6 +1773,13 @@ void CBuilderManager::UpdateRezGuard()
 		// The script's escort cover (guards.as EscortCoverSweep): its escort outguns what is here.
 		if (unit->IsAttrAny(CCircuitDef::AttrMask::RET_FIGHT)) {
 			++conGuardCovered;
+			return r;
+		}
+		// Walking off a turret leaves the frame and what it would cover to the same attackers, and both die. A hand
+		// stays on one it finishes before the attackers reach and kill it, when the finished gun kills them before
+		// they kill it (his 12-16 ruling).
+		if (TurretOutlasts(unit, held, pos, frame)) {
+			++conGuardStayed;
 			return r;
 		}
 		r = 1;
@@ -1806,13 +1892,14 @@ void CBuilderManager::UpdateRezGuard()
 
 	if (frame >= rezGuardLogAt) {
 		rezGuardLogAt = frame + FRAMES_PER_SEC * 60;
-		circuit->LOG("apex: rez-guard t=%i bots=%u pressed=%u moves=%u worst=%.0f cons=%u cpressed=%u cmoves=%u ccovered=%u",
+		circuit->LOG("apex: rez-guard t=%i bots=%u pressed=%u moves=%u worst=%.0f cons=%u cpressed=%u cmoves=%u ccovered=%u cstayed=%u",
 				circuit->GetTeamId(), (unsigned)rezzers.size(),
 				rezGuardPressed, rezGuardMoves, rezGuardWorst,
-				(unsigned)workers.size(), conGuardPressed, conGuardMoves, conGuardCovered);
+				(unsigned)workers.size(), conGuardPressed, conGuardMoves, conGuardCovered, conGuardStayed);
 		conGuardPressed = 0;
 		conGuardMoves = 0;
 		conGuardCovered = 0;
+		conGuardStayed = 0;
 		rezGuardPressed = 0;
 		rezGuardMoves = 0;
 		rezGuardWorst = 0.f;

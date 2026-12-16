@@ -105,7 +105,8 @@ void CFGuardTask::Update()
 	// A flying VIP's guards are fighters: what threatens it is air, and a
 	// ground target would pull the escort off it for nothing.
 	const bool airOnly = vip->GetCircuitDef()->IsAbleToFly();
-	const std::vector<ICoreUnit::Id>& enemyIds = circuit->GetCallback()->GetEnemyUnitIdsIn(pos, vip->GetCircuitDef()->GetLosRadius() + 500.f);
+	// a copy: the friendly query below reuses the callback's id buffer
+	const std::vector<ICoreUnit::Id> enemyIds = circuit->GetCallback()->GetEnemyUnitIdsIn(pos, vip->GetCircuitDef()->GetLosRadius() + 500.f);
 	// apex_open_race: the guards' slowest speed, their reach and whether any can shoot up
 	const bool catchOn = (circuit->GetTunable("apex_open_race", 0.f) > 0.f) && !IsStockTask();
 	SChaseStat& chase = ChaseStat(circuit);
@@ -120,10 +121,14 @@ void CFGuardTask::Update()
 		gAir = gAir || ud->HasSurfToAir() || ud->HasSubToAir();
 		gPos = u->GetPos(frame);
 	}
-	// The guard answers what can reach the one it guards, nearest first: the
-	// first enemy in sight pulled the escort up to a kilometre off its worker
-	// for a minute (apexearth 2026-10-01: "they stopped guarding him").
-	float bestD = std::numeric_limits<float>::max();
+	// The guard answers the metal under fire inside its leash, over the time to get there. What can reach the one it
+	// guards stakes the worker; a raider already hitting our units or buildings stakes what it hits, if the guards
+	// can catch it (12-16: escorts stood beside raiders killing the solars next to their worker). The leash is the
+	// search radius: chasing the first enemy in sight took escorts a kilometre off (10-01).
+	const float vipM = vip->GetCircuitDef()->GetCostM();
+	const bool fielded = !units.empty() && (gSpeed > 0.f) && (gSpeed < std::numeric_limits<float>::max());
+	float bestV = 0.f;
+	float bestStake = 0.f;
 	for (ICoreUnit::Id enemyId : enemyIds) {
 		CEnemyInfo* ei = circuit->GetEnemyInfo(enemyId);
 		if (ei == nullptr) {
@@ -134,8 +139,25 @@ void CFGuardTask::Update()
 			continue;
 		}
 		const float d = pos.distance2D(ei->GetPos());
-		const float reach = ((ed != nullptr) ? circuit->RangeVs(ed, airOnly) : 0.f) + 200.f;
-		if ((d > reach) || (d >= bestD)) {
+		const float eRange = (ed != nullptr) ? circuit->RangeVs(ed, airOnly) : 0.f;
+		float stakeM = (d <= eRange + 200.f) ? vipM : 0.f;
+		if ((stakeM <= 0.f) && fielded && (ed != nullptr) && ed->IsMobile() && ed->IsAttacker()
+			&& (!ed->IsAbleToFly() || gAir) && (CatchP(gPos, gSpeed, gReach, ei) > 0.f))
+		{
+			for (int fid : circuit->GetCallback()->GetFriendlyUnitIdsIn(ei->GetPos(), eRange + 50.f, false)) {
+				CCircuitUnit* f = circuit->GetTeamUnit(fid);
+				if ((f != nullptr) && (f != vip) && (f->GetDamagedFrame() >= 0)
+					&& (frame - f->GetDamagedFrame() <= FRAMES_PER_SEC * 3))
+				{
+					stakeM += f->GetCircuitDef()->GetCostM();
+				}
+			}
+		}
+		if (stakeM <= 0.f) {
+			continue;
+		}
+		const float v = stakeM / (1.f + (fielded ? gPos.distance2D(ei->GetPos()) / gSpeed : 0.f));
+		if (v <= bestV) {
 			continue;
 		}
 		if (!units.empty()) {
@@ -152,7 +174,8 @@ void CFGuardTask::Update()
 				}
 			}
 		}
-		bestD = d;
+		bestV = v;
+		bestStake = stakeM;
 		target = ei;
 	}
 
@@ -189,12 +212,12 @@ void CFGuardTask::Update()
 					vb = bd->GetDef()->GetName();
 				}
 			}
-			circuit->LOG("apex: guard-engage vip=%s #%i job=%s guards=%u tgt=%s mobile=%i armed=%i dVip=%.0f",
+			circuit->LOG("apex: guard-engage vip=%s #%i job=%s guards=%u tgt=%s mobile=%i armed=%i dVip=%.0f stake=%.0f vipM=%.0f",
 					vip->GetCircuitDef()->GetDef()->GetName(), vip->GetId(), vb, (unsigned)units.size(),
 					(td != nullptr) ? td->GetDef()->GetName() : "?",
 					(td != nullptr) ? (int)td->IsMobile() : -1,
 					(td != nullptr) ? (int)td->IsAttacker() : -1,
-					pos.distance2D(target->GetPos()));
+					pos.distance2D(target->GetPos()), bestStake, vipM);
 		}
 		const bool isGroundAttack = target->GetUnit()->IsCloaked();
 		for (CCircuitUnit* unit : units) {

@@ -279,9 +279,14 @@ void NanoReclaimAssist()
 			// capacity until minute 25): its output is lost until a denser one stands, priced as the market prices it
 			float lostM = 0.f;
 			if (capD > idle) {
-				const float swapS = DenserHandsSecs(d, ClaimedConvE() + capD);
+				float swapS = DenserHandsSecs(d, ClaimedConvE() + capD);
 				if (swapS < 0.f)
 					continue;
+				// ...and with no denser converter standing or ordered to take the load, nothing follows the swap: the
+				// output is lost over the whole horizon (12-16 BARb watch: four basics eaten by our turrets at minutes
+				// 20-25 with energy full and no advanced converter ever ordered)
+				if (DenserConvCapE(d) < ConvUseE() + capD)
+					swapS = hz;
 				lostM = (capD - ((idle > 0.f) ? idle : 0.f)) * Catalog::gConvRatio[d] * swapS;
 			}
 			if (RetireGain(cv, d, ePM, hz, lostM) <= 0.f)
@@ -464,9 +469,11 @@ float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.
 	// its refund held a solar at zero for the whole game once an advanced
 	// fusion stood; the same per-cell dwarf test that refuses to build it
 	// says its output is had cheaper on the same ground.
-	const bool dwarfed = (Catalog::gMakeE[d] > 0.f) ? GenDwarfedByStanding(d)
+	// ...but not while the plan is buying the same def: its output is then bought again at the build's own time (12-16
+	// 20-minute batch: 2.9 solars a game eaten beside a first advanced solar, 2.6 of them bought again within 5 minutes)
+	const bool dwarfed = !PnBuysDef(d) && ((Catalog::gMakeE[d] > 0.f) ? GenDwarfedByStanding(d)
 			: ((Catalog::gConvCapacity[d] > 0.f) ? ConvObsoleteOnArrival(d)
-				: LatheObsoleteOnArrival(d));
+				: LatheObsoleteOnArrival(d)));
 	const float trickle = dwarfed ? 0.f
 			: (Catalog::gMakeE[d] * ePM
 				+ Catalog::gConvCapacity[d] * Catalog::gConvRatio[d]   // the metal it converts
@@ -1543,7 +1550,9 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 		if (idle < 0.f)
 			idle = 0.f;
 		if ((idle < capD) && (DenserConvStandingE(d) < ConvUseE() + capD)) {
-			const float swapS = DenserHandsSecs(d, ClaimedConvE() + capD);
+			float swapS = DenserHandsSecs(d, ClaimedConvE() + capD);
+			if ((swapS >= 0.f) && (DenserConvCapE(d) < ConvUseE() + capD))
+				swapS = hz;   // nothing ordered takes its load: lost for the horizon, as the turret path
 			logSwapS = swapS;
 			if ((swapS < 0.f) || (swapS > DenserHandsWindow()))
 				continue;

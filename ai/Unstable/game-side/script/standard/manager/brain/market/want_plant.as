@@ -161,6 +161,70 @@ float PipeRateMul(int plantId, int askerDef)
 	return (m > 1.f) ? 1.f : m;
 }
 
+// HOW FAST A LINE'S CONSTRUCTOR CLAIMS A SPOT: the walk at its speed plus the cheapest extractor at its build
+// power. Every plant's expansion was credited the same stream, so a vehicle constructor's 54 speed and 90 build
+// power bought nothing over a bot's 36 and 80 (his 12-16: Red Comet is flat, vehicles near equal or better).
+array<float> gConMexSec;
+float ConClaimSec(int con)
+{
+	if (int(gConMexSec.length()) <= Catalog::gDefCount) {
+		gConMexSec.resize(Catalog::gDefCount + 1);
+		for (uint i = 0; i < gConMexSec.length(); ++i)
+			gConMexSec[i] = -1.f;
+	}
+	if (gConMexSec[con] < 0.f) {
+		float best = 0.f;
+		const array<int>@ b = Catalog::BuildsOf(con);
+		for (uint i = 0; i < b.length(); ++i) {
+			const int md = b[i];
+			if (!Catalog::gAvailable[md] || (Catalog::gExtractsM[md] <= 0.f))
+				continue;
+			const float s = Catalog::BuildSecondsAt(md, Catalog::gBuildPower[con]);
+			if ((best <= 0.f) || (s < best))
+				best = s;
+		}
+		gConMexSec[con] = best;
+	}
+	const float sp = Catalog::gSpeed[con];
+	float dist = gAvgWalkDist;
+	if (Catalog::gFlyer[con])
+		dist *= ai.GetTunable("apex_fly_short", TUNE_FLY_SHORT);
+	return ((sp > 1.f) ? dist / sp : 0.f) + gConMexSec[con];
+}
+float LineClaimSec(int plantId)
+{
+	float best = 0.f;
+	const array<int>@ prods = Catalog::gBuildsList[plantId];
+	for (uint p = 0; p < prods.length(); ++p) {
+		const int pd = prods[p];
+		if (!Catalog::gAvailable[pd] || !Catalog::gMobile[pd] || !Catalog::gBuilder[pd])
+			continue;
+		const float s = ConClaimSec(pd);
+		if ((s > 0.f) && ((best <= 0.f) || (s < best)))
+			best = s;
+	}
+	return best;
+}
+// Against the fastest claimer among the plants the asker could start, as PipeRateMul reads its pipe.
+float ClaimRateMul(int plantId, int askerDef)
+{
+	const float own = LineClaimSec(plantId);
+	if (own <= 0.f)
+		return 1.f;
+	float best = own;
+	const array<int>@ builds = Catalog::BuildsOf(askerDef);
+	for (uint i = 0; i < builds.length(); ++i) {
+		const int d = builds[i];
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d] || Catalog::gSub[d]
+			|| (Catalog::gBuildsList[d].length() == 0))
+			continue;
+		const float s = LineClaimSec(d);
+		if ((s > 0.f) && (s < best))
+			best = s;
+	}
+	return best / own;
+}
+
 // Real water share, the same bar amphib capability is priced against: the
 // engine's water flag trips on a pond, which must not buy a shipyard.
 bool MapHasWater()
@@ -1175,7 +1239,9 @@ float BestLineUnitWorth(int plantId)
 		const int pd = prods[p];
 		if (!Catalog::gAvailable[pd] || !LineCombat(pd))
 			continue;
-		const float v = LineUnitWorth(pd);
+		// the line's record is RecordLineMul's, taken once: each unit's own record left in counted it twice
+		const float rec = RecordMul(pd);
+		const float v = LineUnitWorth(pd) / ((rec > 0.f) ? rec : 1.f);
 		if (v > best)
 			best = v;
 	}
@@ -2191,7 +2257,8 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		const bool dominated = hands && HandsDominated(d, bestCon);
 		// The team lab's handouts already bring part of an advanced plant's constructors (teamtech.as): seats
 		// bought their own through this kind at full price.
-		const float conHalf = (dominated || overD) ? 0.f : ((pipeT + expTerm) * rateMul * TeamTechMul(d, true));
+		const float claimMul = hands ? ClaimRateMul(d, uid) : 1.f;
+		const float conHalf = (dominated || overD) ? 0.f : ((pipeT + expTerm) * rateMul * claimMul * TeamTechMul(d, true));
 		float cFeed = (cThr < spareFeed) ? cThr : spareFeed;
 		if (cFeed > gapLeft)
 			cFeed = gapLeft;
@@ -2248,7 +2315,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			if (gPlantHalvesAt == ai.frame)
 				AiLog(Factory::T() + "apex: plant-halves t=" + ai.teamId + " " + Catalog::Def(d).GetName()
 					+ " con=" + NnF(conHalf, 3) + " (pipe=" + NnF(pipeT, 3) + " exp=" + NnF(expTerm, 3) + " rate="
-					+ NnF(rateMul, 2) + ") prod=" + NnF(prodOwn, 3) + " (half=" + NnF(prodHalf, 3) + " foe=" + NnF(FoeTierPlantMul(d), 2)
+					+ NnF(rateMul, 2) + " claim=" + NnF(claimMul, 2) + ") prod=" + NnF(prodOwn, 3) + " (half=" + NnF(prodHalf, 3) + " foe=" + NnF(FoeTierPlantMul(d), 2)
 				+ " terr=" + NnF(LineTerrainMul(d), 2) + " team=" + NnF(TeamLineMul(d), 2) + " rec=" + NnF(RecordLineMul(d), 2)
 				+ " air=" + (evAir ? 1 : 0) + ") front=" + NnF(TeamFrontMul(d), 2) + " gain=" + NnF(gain, 3)
 				+ " aGap=" + int(aGap));

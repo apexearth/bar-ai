@@ -1,0 +1,320 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index f930958a..7c1b2752 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -1352,11 +1352,22 @@ void PnMexGuards()
+ 		return;
+ 	int mexD = -1;
+ 	int n = 0, nCov = 0, nG0 = 0, nV0 = 0;
++	string covS = "";
+ 	float bestG = 0.f, bestHz = 0.f, bestM = 0.f, bestT = 0.f, bestV = 0.f;
+ 	const array<int>@ rows = MexRows();
+ 	for (uint q = 0; q < rows.length(); ++q) {
+ 		const AIFloat3 at = gLPos[uint(rows[q])];
+-		if (!MexUnguardedInReach(at, r) && (++nCov > 0))
++		if (!MexUnguardedInReach(at, r) && (++nCov > 0)) {
++			float nd = -1.f;
++			for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t) {
++				const float dd = gProtPos[PROT_DEF][t].distance2D(at);
++				if ((nd < 0.f) || (dd < nd))
++					nd = dd;
++			}
++			covS += " " + int(at.x) + "," + int(at.z) + "@" + int(nd);
++			continue;
++		}
++		if (false)
+ 			continue;
+ 		const float g = MexStreamM(at, r) / MexWorthHorizon();
+ 		if (g <= 0.f)
+@@ -1393,7 +1404,7 @@ void PnMexGuards()
+ 	}
+ 	if (ai.frame >= gPnGuardLogAt) {
+ 		gPnGuardLogAt = ai.frame + 30 * SECOND;
+-		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + " g0=" + nG0 + " v0=" + nV0
++		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + "[r" + int(MexCoverR(r)) + covS + "]" + " g0=" + nG0 + " v0=" + nV0
+ 				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1));
+ 	}
+ }
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_target.as b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_target.as
+index f547d896..3878eda4 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_target.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_target.as
+@@ -452,7 +452,9 @@ bool MexUnguardedInReach(const AIFloat3& in pos, float rIn)
+ 		if (!Catalog::ValidId(cd) || Catalog::gMobile[cd]
+ 			|| (ProtClassOf(cd) != PROT_DEF) || !OnMap(gComPos[c]))
+ 			continue;
+-		if ((gComState[c] != CS_FINISHED) && (gComPos[c].distance2D(gLPos[near]) < r))
++		// a frame no task builds is not on its way: it guarded extractors 300-665 elmos from any gun while they
++		// died (Great Divide 12-15)
++		if ((gComState[c] != CS_FINISHED) && (gComTask[c] !is null) && (gComPos[c].distance2D(gLPos[near]) < r))
+ 			++have;   // on its way
+ 	}
+ 	return have < wanted;
+@@ -471,6 +473,7 @@ bool MexHasCover(const AIFloat3& in at, float rIn)
+ 		const uint c = uint(gComGrid.hit[q]);
+ 		const int cd = gComDef[c];
+ 		if (Catalog::ValidId(cd) && !Catalog::gMobile[cd] && (ProtClassOf(cd) == PROT_DEF)
++			&& ((gComState[c] == CS_FINISHED) || (gComTask[c] !is null))
+ 			&& OnMap(gComPos[c]) && (gComPos[c].distance2D(at) < r))
+ 			return true;
+ 	}
+diff --git a/tools/ema.py b/tools/ema.py
+new file mode 100644
+index 00000000..9c93b398
+--- /dev/null
++++ b/tools/ema.py
+@@ -0,0 +1,131 @@
++"""Running record of single games for the self-guided planner work, and its EMA.
++
++    python tools/ema.py add <match_dir> [--note "..."]   record one finished game
++    python tools/ema.py                                  the table and the EMA, overall and per opponent
++
++A game scores 1 for a win and 0 for a loss. A game that runs to the time limit
++scores our side's share of the metal standing at the last snapshot (built minus
++lost), so a draw where we hold twice their value reads 0.67, not 0.5.
++"""
++import argparse
++import json
++import subprocess
++import sys
++from datetime import datetime
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parent.parent
++LOG = ROOT / "results" / "selfguided" / "games.jsonl"
++ALPHA = 0.3
++
++
++def ours(spec: str) -> bool:
++    return any(k in spec for k in (":lane-", "-lane-", ":Unstable", "-Unstable"))
++
++
++def score_game(r: dict):
++    teams = r.get("teams") or []
++    our_teams = {int(t["team"]) for t in teams if ours(t.get("spec", ""))}
++    if not our_teams:
++        raise SystemExit("no lane AI in this game: nothing of ours to score")
++    opp = sorted({t.get("spec", "") for t in teams if not ours(t.get("spec", ""))})
++    res = r.get("result") or {}
++    last = {}
++    for s in r.get("stats") or []:
++        t = int(s.get("team", -1))
++        if t < 0:
++            continue
++        if (t not in last) or (s.get("frame", 0) >= last[t].get("frame", 0)):
++            last[t] = s
++    ally_of = {t: int(s.get("ally", -1)) for t, s in last.items()}
++    our_ally = {ally_of.get(t) for t in our_teams}
++    standing = {"us": 0.0, "them": 0.0}
++    for t, s in last.items():
++        v = float(s.get("mBuiltReal", 0.0)) - float(s.get("mLostReal", 0.0))
++        standing["us" if ally_of[t] in our_ally else "them"] += max(v, 0.0)
++    winners = res.get("winner_specs") or []
++    if res.get("crashed") or not res.get("valid", True):
++        outcome, score = "invalid", None
++    elif winners:
++        won = any(ours(w) for w in winners)
++        outcome, score = ("win" if won else "loss"), (1.0 if won else 0.0)
++    else:
++        tot = standing["us"] + standing["them"]
++        outcome, score = "time", (standing["us"] / tot if tot > 0 else 0.5)
++    return outcome, score, opp, standing
++
++
++def git_head() -> str:
++    try:
++        h = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
++        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "--", "ai/Unstable", "cpp"],
++                               cwd=ROOT, capture_output=True, text=True).stdout.strip()
++        return h + ("+wip" if dirty else "")
++    except OSError:
++        return "?"
++
++
++def add(match_dir: str, note: str):
++    d = Path(match_dir)
++    r = json.loads((d / "result.json").read_text(encoding="utf-8"))
++    outcome, score, opp, standing = score_game(r)
++    per_side = max(1, len({int(s.get("team", -1)) for s in (r.get("stats") or []) if s.get("team", -1) >= 0}) // 2)
++    rec = {
++        "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
++        "match": d.name,
++        "map": r.get("map"),
++        "size": f"{per_side}v{per_side}",
++        "handicap": r.get("handicap"),
++        "opponent": ",".join(opp),
++        "code": git_head(),
++        "minutes": (r.get("result") or {}).get("game_minutes"),
++        "outcome": outcome,
++        "score": None if score is None else round(score, 3),
++        "standing_us": round(standing["us"]),
++        "standing_them": round(standing["them"]),
++        "note": note,
++    }
++    LOG.parent.mkdir(parents=True, exist_ok=True)
++    with LOG.open("a", encoding="utf-8") as f:
++        f.write(json.dumps(rec) + "\n")
++    print(json.dumps(rec))
++
++
++def show():
++    if not LOG.exists():
++        print("no games recorded")
++        return
++    rows = [json.loads(l) for l in LOG.read_text(encoding="utf-8").splitlines() if l.strip()]
++    ema, ema_by = None, {}
++    print(f"{'at':16} {'map':26} {'size':4} {'hc':>4} {'opponent':24} {'out':5} {'score':>5} {'ema':>5}  note")
++    for x in rows:
++        s = x.get("score")
++        if s is not None:
++            ema = s if ema is None else ALPHA * s + (1 - ALPHA) * ema
++            o = x.get("opponent", "")
++            ema_by[o] = s if o not in ema_by else ALPHA * s + (1 - ALPHA) * ema_by[o]
++        hc = x.get("handicap")
++        hc = ",".join(str(h) for h in hc) if isinstance(hc, list) else str(hc)
++        print(f"{x['at']:16} {str(x.get('map'))[:26]:26} {x.get('size',''):4} {hc[:4]:>4} {x.get('opponent','')[:24]:24} "
++              f"{x['outcome'][:5]:5} {('-' if s is None else f'{s:.2f}'):>5} {('-' if ema is None else f'{ema:.2f}'):>5}  "
++              f"{x.get('note','')[:60]}")
++    print(f"\nEMA (alpha {ALPHA}) over {len(rows)} games: {('-' if ema is None else f'{ema:.2f}')}")
++    for o, v in sorted(ema_by.items()):
++        print(f"  vs {o}: {v:.2f}")
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    sub = ap.add_subparsers(dest="cmd")
++    a = sub.add_parser("add")
++    a.add_argument("match_dir")
++    a.add_argument("--note", default="")
++    args = ap.parse_args()
++    if args.cmd == "add":
++        add(args.match_dir, args.note)
++    else:
++        show()
++
++
++if __name__ == "__main__":
++    sys.exit(main())
