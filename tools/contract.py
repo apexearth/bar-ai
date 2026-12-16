@@ -58,7 +58,7 @@ class Seat:
 
 
 KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
-        "facqueue takes ", "facqueue lines=", "placed t=", "latency ",
+        "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
@@ -410,6 +410,16 @@ def home_gun_metal_at_5(s: Seat):
 
 
 MEX_DROP = re.compile(r"^latency \w*mex\w* dropped=")
+
+
+LETGO_TOTAL = re.compile(r"^con-letgo \w+ #\d+ site=-?\d+,-?\d+ total=(\d+)")
+
+
+def walkers_called_back_by_15(s: Seat):
+    """Constructors sent out to build are pulled off their job before they reach it, and the far extractors are never
+    taken. Walkers let go on the way to a site by minute 15 (the let-go log is sampled; its running total is read)."""
+    tot = [int(m.group(1)) for f, b in s.lines["con-letgo "] if f <= 15 * 1800 for m in [LETGO_TOTAL.search(b)] if m]
+    return float(max(tot)) if tot else 0.0
 
 
 def mex_trips_dropped_by_5(s: Seat):
@@ -2413,6 +2423,7 @@ CHECKS = [
     ("anti-nukes short of their volley for a minute", antis_short_of_volley, "mean", 0.25, 0.0),
     ("extractors short of the opponent at minute 5", mex_short_of_foe_at_5, "mean", 1.0, 0.0),
     ("extractor trips dropped by minute 5", mex_trips_dropped_by_5, "mean", 1.0, None),
+    ("walkers called back before reaching their site by minute 15", walkers_called_back_by_15, "mean", 5.0, None),
     ("minutes with no radar standing (share of 3-25)", no_radar_share, "mean", 0.10, 0.0),
     ("plants of ours sent for reclaim", plant_reclaims, "mean", 0.25, None),
     ("constructors owed an escort that hold one (neg)", lambda s: (None if (v := escorted_share(s)) is None else -v), "mean", 0.10, None),
