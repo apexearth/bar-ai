@@ -601,9 +601,6 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		if (ct !is null)
 			return NoteElect("comfight.eco", ct);
 	}
-	IUnitTask@ flank = JwJoinable(FlankTaskFor(unit), unit);
-	if (flank !is null)
-		return NoteElect("flank", flank);
 	// A UNIT THE RAID DIRECTOR PULLED goes to the pack, ahead of every duty
 	// below -- it was taken off one of them on purpose. See raid.as.
 	if (RaidClaimed(int(unit.id))) {
@@ -712,11 +709,6 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		AiLog(Factory::T() + "apex: " + cdef.GetName() + " charges the enemy base");
 		return NoteElect("charger", aiMilitaryMgr.Enqueue(TaskF::Common(Task::FightType::ATTACK)));
 	}
-	// Before the massing pool: a super that reaches WantsMassing is excluded
-	// there by role and falls through to DefaultMakeTask, which sends it out
-	// alone. See superguard.as.
-	if (WantsSuperGuard(cdef) && !SuperReleased())
-		return NoteElect("superguard", SuperGuardTask(unit));
 	if (WantsMassing(cdef))
 		return MassPoolTask(unit, cdef);
 	return NoteElect("stock", aiMilitaryMgr.DefaultMakeTask(unit));

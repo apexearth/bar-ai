@@ -148,7 +148,6 @@ const float TUNE_PN_LOG_RATE = 0.02f;   // policy.as: share of auction/productio
 // [toggle 0/1] -- Flank guards (flankguard.as): groups from the home pools stand
 //   on stock GUARD tasks at the economy's approaches no tower covers. His 10-14;
 //   A/B before default.
-const float TUNE_FLANK_GUARD = 1.f;
 
 // [toggle 0/1] -- Tower refill (protect_refill.as): a finished gun an enemy killed
 //   is offered back on its gap, priced by the stake behind the breach at the
@@ -351,11 +350,9 @@ const float TUNE_SUPER_COST = 7000.f;
 
 // [toggle 0/1] -- Supers travel with an escort instead of stock's one solo
 //   attack task each; 0 is the control arm.
-const float TUNE_SUPER_GUARD = 1.f;
 
 // [ratio] -- Held supers stop waiting for an army once they ARE this share of
 //   our whole army value -- two titans by a hill are the army.
-const float TUNE_SUPER_SELF_FRAC = 0.4f;
 
 // [ratio] -- Kill/loss ratio below which we are trading badly enough to change
 //   posture.

@@ -125,4 +125,12 @@ void StockArmyStat()
 		+ " " + aiMilitaryMgr.StockArmyStat() + " quiet=[" + q + "]");
 }
 
+
+// C++ CCircuitDef::IsCharger is the same test; keep the two identical.
+bool IsChargerDef(const CCircuitDef@ cdef)
+{
+	return (cdef !is null)
+		&& cdef.IsRoleAny(Unit::Role::HEAVY.mask | Unit::Role::SUPER.mask)
+		&& cdef.IsAttrAny(Unit::Attr::MELEE.mask);
+}
 }  // namespace Military

@@ -280,7 +280,6 @@ void UpdateChunk(int c)
 		// one line a game-minute, so the last one is the game-end census.
 		if (UpEvery(4, 3)) { double _t = Perf::T0(); Requests::GateCensus(); Perf::Add("up.gatecensus", _t); }
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateRaidAsk(); Perf::Add("up.raidask", _t); }
-		{ double _t = Perf::T0(); Military::UpdateFlankGuard(); Perf::Add("up.flank", _t); }
 		{ double _t = Perf::T0(); Military::UpdateNnRaid(); Perf::Add("up.nnraid", _t); }
 		{ double _t = Perf::T0(); Military::UpdateGather(); Perf::Add("up.gather", _t); }
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::FightCensus(); Military::ElectCensus(); Military::StockArmyStat(); Military::SafetyNetStat(); Perf::Add("up.fightcensus", _t); }
@@ -564,7 +563,6 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 	if (!cdef.IsMobile() && WasFinished(int(unit.id))) {
 		const AIFloat3 at = unit.GetPos(ai.frame);
 		Military::NoteStructureLoss(at, cdef.costM);
-		Military::FlankNoteLoss(at, int(cdef.id));
 		// the same death kept by PLACE, with no home-ground filter: outlying mexes
 		Market::NoteEcoLoss(at, cdef.costM);
 		Market::CalibNoteGone(unit, true);
@@ -618,7 +616,6 @@ void AiEnemyDestroyed(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 	Military::CfNoteEnemyDeath(edef, pos, byUs);
 	Military::SqNoteEnemyDeath(edef, pos, byUs);
 	Military::HuntNoteDeath(pos, edef.costM, false, byUs);
-	Military::FlankNoteKill(pos, edef.costM, byUs);
 	if (edef.IsMobile() && Catalog::ValidId(int(edef.id)) && !Catalog::gFlyer[int(edef.id)])
 		Market::DefSiteNoteKill(pos, edef.costM);
 	if (byUs)

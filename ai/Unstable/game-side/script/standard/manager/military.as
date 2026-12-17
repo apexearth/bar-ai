@@ -16,7 +16,6 @@
 #include "military/looks.as"        // wanted looks: what a decision would pay to see, and the scouts sent for it
 #include "military/jamsight.as"     // apex_jam_sight: the force we suspect where radar goes dark, and what seeing it is worth
 #include "military/posture.as"      // raid caution, team push, corridors
-#include "military/superguard.as"   // T3 heavies hold the defence line
 #include "military/unblock.as"      // units walled in by our own buildings
 #include "military/unstick.as"      // units with an order that do not move: nudge, pen test, priced self-d
 #include "military/joinfight.as"    // march to a fight already on only if we arrive in time
@@ -27,7 +26,6 @@
 #include "military/guardposts.as"   // idle home units posted where building cover is missing
 #include "military/raid.as"        // ask for a raid and pull the units to make one
 #include "military/nnraid.as"      // the raid priced and decided: GO at the best target or WAIT
-#include "military/flankguard.as"  // groups stand at the economy's untowered approaches
 #include "military/withdraw.as"   // pull a losing squad back under our guns
 #include "military/comfight.as"   // one fight estimate per group: engage what it beats, else fall back and pool
 #include "military/army/assess.as"  // apex_squads: the one assessment, on comfight's calibrated paper
