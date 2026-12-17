@@ -67,7 +67,7 @@ KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air ru
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
-        "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ")
+        "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ")
 
 
 def load(match: Path) -> list[Seat]:
@@ -1521,6 +1521,40 @@ def silo_without_anti_minutes(s: Seat):
     return bare * step / 1800.0
 
 
+def anti_absent_late_minutes(s: Seat):
+    """12-17: nuke risk rises with game length, seen silo or not. Minutes past 30 with no
+    anti-nuke of ours standing; None when the game ended before minute 30."""
+    rows = [r for r in s.stats if r["frame"] >= 30 * 1800]
+    if not rows:
+        return None
+    step = (s.stats[1]["frame"] - s.stats[0]["frame"]) if len(s.stats) > 1 else 1800
+    return sum(1 for r in rows if not _has(r, ANTI)) * step / 1800.0
+
+
+RAID_UNITS = re.compile(r" raid=\d+/(\d+)/")
+
+
+def minutes_without_a_raid(s: Seat):
+    """12-17: enough fast raiders are built to guard the constructors and raid at once; before this every raider was
+    on guard duty and none raided. Minutes 4-12 with no unit of ours on a raid."""
+    smp = [(f, int(m.group(1))) for f, b in s.lines["fightcensus "] if 4 * 1800 <= f < 12 * 1800
+           and (m := RAID_UNITS.search(b))]
+    if not smp:
+        return None
+    return 8.0 * sum(1 for _f, n in smp if n == 0) / len(smp)
+
+
+def early_advsol_nano_metal(s: Seat):
+    """12-17: advanced solars and nano turrets are started a little too early, ahead of the extractors and the guns that
+    keep them. Metal of advanced solars and nano turrets this seat started before minute 5."""
+    r = _raw(s)
+    if r is None:
+        return None
+    builds, _deaths = r
+    return float(sum(_unit_metal(u) for t, f, u, _x, _z in builds
+                     if t == s.team and f < 5 * 1800 and (u.endswith("advsol") or "nanotc" in u)))
+
+
 def energy_spilled_share_late(s: Seat):
     """12-17, his Cortex game: 12,000 energy a second and 14 basic converters with one advanced; energy is not turned
     into metal. Share of the energy produced after minute 10 that spilled from a full bank."""
@@ -2956,6 +2990,9 @@ CHECKS = [
     ("radars and ground guns standing by minute 2", guards_before_contact, "mean", 0.5, 0.0),
     ("enemy extractors and constructors killed by minute 10 (metal, neg)", lambda s: -expansion_denied_by_10(s), "mean", 50.0, None),
     ("anti-nukes short of their volley for a minute", antis_short_of_volley, "mean", 0.25, 0.0),
+    ("minutes past 30 with no anti-nuke", anti_absent_late_minutes, "mean", 1.0, 0.0),
+    ("minutes 4-12 with nothing raiding", minutes_without_a_raid, "mean", 1.0, 0.0),
+    ("advanced solar and nano metal started by minute 5", early_advsol_nano_metal, "mean", 50.0, None),
     ("extractors short of the opponent at minute 5", mex_short_of_foe_at_5, "mean", 1.0, 0.0),
     ("extractor trips dropped by minute 5", mex_trips_dropped_by_5, "mean", 1.0, None),
     ("walkers called back before reaching their site by minute 15", walkers_called_back_by_15, "mean", 5.0, None),
