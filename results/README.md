@@ -19,6 +19,8 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
 |---|---|---|---|---|---|---|
+| 2026-12-17 | [Six maps vs v0.5.28: army cover and tracked army metal live again](army/2026-12-17-six-maps-vs-v0-5-28-army-cover-and-tracked-army-metal-live-a.md) | 18 | 7-4 | 4-3 | x1.05 |  |
+| 2026-12-17 | [Six maps vs BARb hard at +0: army cover and tracked army metal live again](army/2026-12-17-six-maps-vs-barb-hard-at-0-army-cover-and-tracked-army-metal.md) | 18 | 5-1 | 7-5 | x1.39 |  |
 | 2026-12-17 | [Hide and Seek 4v4 vs BARb hard: threat read per seat (enemy nearest our own home), not pooled across the team](army/2026-12-17-hide-and-seek-4v4-vs-barb-hard-threat-read-per-seat-enemy-ne.md) | 4 | 0-0 | 1-3 | x0.88 | inert: mult above 1 in 2-6 of ~100 readings a game; lost metal 17.4k vs 13.4k mean and income at 12 min 76 vs 84, both inside 4-game noise; BARb does not rush one seat, so this test cannot show the case it was built for |
 | 2026-11-14 | [Am I protected: army row scaled by their force over ours (apex_protect 1 vs 0)](army/2026-11-14-am-i-protected-army-row-scaled-by-their-force-over-ours-apex.md) | 8 | 2-0 | 5-1 | x1.86 | Inconclusive: an A/A. The multiplier rose above 1 on 2 of 480 log lines; in these games we always out-held what we saw (ratio 0.03-0.9). Needs games where we are outgunned, or a reading of their force we are not seeing. |
 
@@ -374,8 +376,8 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
 |---|---|---|---|---|---|---|
-| 2026-12-17 | [Six maps vs v0.5.28: extractor walkers keep a claim until it scores worse](economy/2026-12-17-six-maps-vs-v0-5-28-extractor-walkers-keep-a-claim-until-it-.md) | 18 | 8-1 | 4-5 | x0.95 |  |
-| 2026-12-17 | [Six maps vs BARb hard at +0: extractor walkers keep a claim until it scores worse](economy/2026-12-17-six-maps-vs-barb-hard-at-0-extractor-walkers-keep-a-claim-un.md) | 18 | 5-3 | 4-6 | x1.25 |  |
+| 2026-12-17 | [Six maps vs v0.5.28: extractor walkers keep a claim until it scores worse](economy/2026-12-17-six-maps-vs-v0-5-28-extractor-walkers-keep-a-claim-until-it-.md) | 18 | 8-1 | 4-5 | x0.95 | kept: 12/18 ahead (won 8, lost 1) vs ~56% standing |
+| 2026-12-17 | [Six maps vs BARb hard at +0: extractor walkers keep a claim until it scores worse](economy/2026-12-17-six-maps-vs-barb-hard-at-0-extractor-walkers-keep-a-claim-un.md) | 18 | 5-3 | 4-6 | x1.25 | kept: 9/18 ahead vs 6/18 for the build before (12-17 page), income at 20 x1.25 vs x0.97; extractors at minute 8 up on all six maps (+0.6 to +4.7) |
 | 2026-12-17 | [Six maps 1v1 +0 vs v0.5.28: wind at the game's expected average](economy/2026-12-17-six-maps-1v1-0-vs-v0-5-28-wind-at-the-game-s-expected-averag.md) | 18 | 4-6 | 5-3 | x0.72 | kept (f33dcc25): our metal income at 20 min 80 -> 87; overall 9/9 ahead/behind (was 10/7), within noise |
 | 2026-12-17 | [Six maps 1v1 +0 vs v0.5.28: escort booking, energy share, rising nuke risk](economy/2026-12-17-six-maps-1v1-0-vs-v0-5-28-escort-booking-energy-share-rising.md) | 18 | 9-0 | 6-3 | x1.69 | inert and reverted: 15 ahead / 3 behind (9-0 decisive) but the targeted decisions did not move -- army metal at minute 8 4674 -> 4706, minutes 4-12 with nothing raiding 5.7 -> 5.5, advanced solar and nano metal by minute 5 316 -> 283, minutes past 30 without an anti 3.5 -> 4.0; the score is noise |
 | 2026-12-17 | [Six maps 1v1 +0 vs BARb hard: wind at the game's expected average](economy/2026-12-17-six-maps-1v1-0-vs-barb-hard-wind-at-the-game-s-expected-aver.md) | 18 | 6-4 | 3-5 | x1.07 | kept (f33dcc25): Great Divide 3-0 after 0-3 twice; our metal income at 20 min 58 -> 65; Glacier 0-3 after 3-0 (middle extractors lost in fights); overall 9/9 ahead/behind (was 10/8) |

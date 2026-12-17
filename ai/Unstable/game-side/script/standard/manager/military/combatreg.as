@@ -25,4 +25,17 @@ void DropCombatUnit(int id)
 		gCombatId.removeAt(i);
 }
 
+// the army's metal and where it stands, for every reader of OurArmyNow and of unit cover
+void UpdateArmyRoll()
+{
+	float m = 0.f;
+	for (uint i = 0; i < gCombatId.length(); ++i) {
+		CCircuitUnit@ u = ai.GetTeamUnit(Id(gCombatId[i]));
+		if ((u !is null) && (u.circuitDef !is null))
+			m += Catalog::gCostM[int(u.circuitDef.id)];
+	}
+	gTrackedCost = m;
+	ArmyCoverSample();
+}
+
 }  // namespace Military
