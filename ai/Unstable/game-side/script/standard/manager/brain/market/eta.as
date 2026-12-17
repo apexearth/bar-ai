@@ -1781,7 +1781,10 @@ float EtaOfWant(Want@ w, float crewBP = 0.f)
 	gEtaCrewDecided = crewBP > 1.f;
 	float r;
 	if (w.kind == WK_NANO) {
-		r = w.walkSec + EtaWith(d, 0.f, Catalog::gBuildPower[d], false, crewBP);
+		// a turret assists the builds in its reach as any other hand does: on EffBP's scale it adds its lathe times the
+		// assist share; whole, one turret read as tripling the fleet and was started at minute 2 (12-17)
+		PrTuneFill();
+		r = w.walkSec + EtaWith(d, 0.f, Catalog::gBuildPower[d] * gPrAssistShare, false, crewBP);
 	} else if (w.kind == WK_TECH) {
 		// TUNE_TEAM_TECH: handouts already bring part of what the lab saves; it keeps the rest.
 		const float m = TeamTechMul(d, false);

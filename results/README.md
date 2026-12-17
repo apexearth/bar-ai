@@ -376,8 +376,10 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
 |---|---|---|---|---|---|---|
+| 2026-12-17 | [Six maps vs v0.5.28: nano turret build power on the fleet's assist scale](economy/2026-12-17-six-maps-vs-v0-5-28-nano-turret-build-power-on-the-fleet-s-a.md) | 18 | 11-3 | 1-3 | x0.58 |  |
 | 2026-12-17 | [Six maps vs v0.5.28: ground defence back under the share pull (reverted)](economy/2026-12-17-six-maps-vs-v0-5-28-ground-defence-back-under-the-share-pull.md) | 18 | 5-5 | 3-5 | x0.80 | reverted: 8/18 ahead vs 11/18 for a283f17d, income x0.80 |
 | 2026-12-17 | [Six maps vs v0.5.28: extractor walkers keep a claim until it scores worse](economy/2026-12-17-six-maps-vs-v0-5-28-extractor-walkers-keep-a-claim-until-it-.md) | 18 | 8-1 | 4-5 | x0.95 | kept: 12/18 ahead (won 8, lost 1) vs ~56% standing |
+| 2026-12-17 | [Six maps vs BARb hard at +0: nano turret build power on the fleet's assist scale](economy/2026-12-17-six-maps-vs-barb-hard-at-0-nano-turret-build-power-on-the-fl.md) | 18 | 6-3 | 7-2 | x1.62 |  |
 | 2026-12-17 | [Six maps vs BARb hard at +0: ground defence back under the share pull (reverted)](economy/2026-12-17-six-maps-vs-barb-hard-at-0-ground-defence-back-under-the-sha.md) | 18 | 3-4 | 6-5 | x0.90 | reverted: 9/18 ahead vs 12/18 for a283f17d, income at 20 x0.90 vs x1.39; extractors at minute 8 down on all six maps (Carrot 16.3 -> 10.7); defence share only 0.12 -> 0.15 |
 | 2026-12-17 | [Six maps vs BARb hard at +0: extractor walkers keep a claim until it scores worse](economy/2026-12-17-six-maps-vs-barb-hard-at-0-extractor-walkers-keep-a-claim-un.md) | 18 | 5-3 | 4-6 | x1.25 | kept: 9/18 ahead vs 6/18 for the build before (12-17 page), income at 20 x1.25 vs x0.97; extractors at minute 8 up on all six maps (+0.6 to +4.7) |
 | 2026-12-17 | [Six maps 1v1 +0 vs v0.5.28: wind at the game's expected average](economy/2026-12-17-six-maps-1v1-0-vs-v0-5-28-wind-at-the-game-s-expected-averag.md) | 18 | 4-6 | 5-3 | x0.72 | kept (f33dcc25): our metal income at 20 min 80 -> 87; overall 9/9 ahead/behind (was 10/7), within noise |
@@ -487,8 +489,8 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
 |---|---|---|---|---|---|---|
-| 2026-12-17 | [Six maps vs v0.5.28 at +50: a283f17d](release-gate/2026-12-17-six-maps-vs-v0-5-28-at-50-a283f17d.md) | 18 | 6-5 | 4-3 | x1.25 |  |
-| 2026-12-17 | [Six maps vs BARb hard at +50: a283f17d](release-gate/2026-12-17-six-maps-vs-barb-hard-at-50-a283f17d.md) | 18 | 7-3 | 6-2 | x1.05 |  |
+| 2026-12-17 | [Six maps vs v0.5.28 at +50: a283f17d](release-gate/2026-12-17-six-maps-vs-v0-5-28-at-50-a283f17d.md) | 18 | 6-5 | 4-3 | x1.25 | 10/18 ahead (won 6, lost 5): not clearly better at +50 |
+| 2026-12-17 | [Six maps vs BARb hard at +50: a283f17d](release-gate/2026-12-17-six-maps-vs-barb-hard-at-50-a283f17d.md) | 18 | 7-3 | 6-2 | x1.05 | 13/18 ahead (won 7, lost 3) |
 | 2026-12-17 | [Six maps vs BARb hard at +0, clean wind DLL (rez survival trial inert)](release-gate/2026-12-17-six-maps-vs-barb-hard-at-0-clean-wind-dll-rez-survival-trial.md) | 18 | 3-3 | 3-9 | x0.97 | Standing read: 6 ahead, 12 behind (3 won, 3 lost, 3 ahead and 9 behind at the limit); earlier same-code batches read 9/9 and 10/8, so this is inside the noise seen today. |
 | 2026-12-17 | [Six maps 1v1 +50 vs v0.5.28: checkpoint f33dcc25](release-gate/2026-12-17-six-maps-1v1-50-vs-v0-5-28-checkpoint-f33dcc25.md) | 18 | 7-5 | 3-3 | x1.24 | 10 ahead / 8 behind (7-5 decisive): slightly ahead, as at +0 (40/31 over 71 games); Altair 3/0, the Comets and Carrot 1/2 |
 | 2026-12-17 | [Six maps 1v1 +50 vs BARb hard: checkpoint f33dcc25](release-gate/2026-12-17-six-maps-1v1-50-vs-barb-hard-checkpoint-f33dcc25.md) | 18 | 8-3 | 4-3 | x1.09 | 12 ahead / 6 behind (8-3 decisive); Red Comet and Glacier 1/2, the rest ahead. +50 flatters us against BARb (memory: judge BARb at +0), where the same code is even over 72 games |
