@@ -498,7 +498,6 @@ void NrPriceSpot(uint s)
 			t.prior = occ * mexV * Market::MapShareMul();
 			hp += occ * Catalog::gHealth[md];
 			// a look moves this spot's price by 2*occ*(1-occ)*prize, on average
-			NoteLook(LOOK_RAID, sp, 2.f * occ * (1.f - occ) * mexV, 45);
 		}
 	}
 	if (t.v + t.prior <= 0.f)

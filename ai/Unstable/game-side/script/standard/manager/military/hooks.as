@@ -539,8 +539,6 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	}
 	if (Air::HoldsUnit(unit))
 		return null;
-	if (LookHolds(unit))
-		return null;
 	if (Factory::HoldsLateFighter(unit))
 		return null;
 	if (Market::AatOn() && Market::AatGroundAADef(int(cdef.id))) {

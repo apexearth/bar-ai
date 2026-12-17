@@ -568,7 +568,6 @@ bool LookDispatch(CCircuitUnit@ unit)
 	gLookTarget = over;
 	gLookSeen0 = aiEnemyMgr.GetEnemyStructCost();
 	++gLookFlown;
-	Military::LookDrop(Military::LOOK_WING);
 	AiLog(Factory::T() + "apex: air look " + unit.circuitDef.GetName()
 		+ " #" + unit.id + " -> " + int(over.x) + "," + int(over.z)
 		+ ((gLookLeg == 0) ? (" via " + int(gLookWay.x) + "," + int(gLookWay.z)) : "")
@@ -751,8 +750,6 @@ void ScoutOverflight()
 	AIFloat3 base = Front::FoeAnchor();
 	if (!OnMap(base))
 		base = foe;
-	// The first scouts fly the wanted looks (Military::LookTake), best first.
-	int looked = 0;
 	int sent = 0;
 	string firstName = "";
 	const array<int>@ ownedS = Market::OwnedDefs();
@@ -772,28 +769,22 @@ void ScoutOverflight()
 			if ((us[i] is null) || (us[i].CmdQueueSize() > 0)
 				|| (int(us[i].id) == gLookScout))
 				continue;
-			AIFloat3 over;
-			const bool trip = IsLookDef(d) && Military::LookTake(us[i], Military::LOOK_AIR, over);
-			if (trip) {
-				++looked;
-			} else {
-				const int k = sent - looked;
-				const AIFloat3 at = ((k % 2) == 0) ? foe : base;
-				const float ang = (float((ai.frame / SECOND) % 8) + float(k) * 2.4f) * 0.785398f;
-				over = at + AIFloat3(cos(ang), 0.f, sin(ang)) * (500.f * float(1 + (k / 2) % 3));
-				if (!OnMap(over))
-					over = at;
-			}
+			const int k = sent;
+			const AIFloat3 at = ((k % 2) == 0) ? foe : base;
+			const float ang = (float((ai.frame / SECOND) % 8) + float(k) * 2.4f) * 0.785398f;
+			AIFloat3 over = at + AIFloat3(cos(ang), 0.f, sin(ang)) * (500.f * float(1 + (k / 2) % 3));
+			if (!OnMap(over))
+				over = at;
 			us[i].CmdMoveTo(over);
-			if (trip || (sent == 0))
-				Cover(us[i], over, trip ? "look-trip" : "overflight");
+			if (sent == 0)
+				Cover(us[i], over, "overflight");
 			if (sent == 0)
 				firstName = Catalog::Def(d).GetName();
 			++sent;
 		}
 	}
 	if (sent > 0)
-		AiLog("apex: overflight " + firstName + " sent=" + sent + " look=" + looked
+		AiLog("apex: overflight " + firstName + " sent=" + sent
 			+ " army=" + int(foe.x) + "," + int(foe.z) + " base=" + int(base.x) + "," + int(base.z));
 }
 

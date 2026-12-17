@@ -305,7 +305,6 @@ void HuntWantsLook()
 	AIFloat3 at = aiEnemyMgr.GetEnemyPos();
 	if (!OnMap(at) || (at.SqLength2D() <= 1.f))
 		at = Front::FoeAnchor();
-	NoteLook(LOOK_HUNT, at, unseen, 40);
 }
 
 void HuntDecide(bool intr, const AIFloat3& in ip, float im, float isl)

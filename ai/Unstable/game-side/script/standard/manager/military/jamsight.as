@@ -429,15 +429,6 @@ bool JsWatched(const AIFloat3& in c)
 	return false;
 }
 
-bool JsLookClaimed(const AIFloat3& in c)
-{
-	for (uint i = 0; i < gLkKind.length(); ++i) {
-		if ((gLkKind[i] == LOOK_JAM) && (gLkBy[i] >= 0) && (gLkPos[i].distance2D(c) < LOOK_MERGE_R))
-			return true;
-	}
-	return false;
-}
-
 // The force near p that could reach a disc of radius r around it.
 float JsSuspectM(const AIFloat3& in p, float r)
 {
@@ -547,7 +538,7 @@ void JsUpdate()
 			gJpDone[i] = false;
 			++gJsLookN;
 			++gJsLookNT;
-			if ((gJpOrder[i] >= 0) || JsLookClaimed(c))
+			if (gJpOrder[i] >= 0)
 				++gJsLookOrd;
 		}
 		gJpDecay[i] = pow(2.718282f, -float(ai.frame - gJpEv[i]) / tau) * (1.f - seen[i]);
@@ -674,8 +665,6 @@ void JsPrice()
 		const float hz = Market::gRkAnchor * m / (m + army + cover);
 		gJpW[i] = stake * hz * Market::ShortWith(c, cover, m)
 				+ gJpHit[i] * gJpDecay[i] / ((tau > 1.f) ? tau : 180.f);
-		if (JamSightOn() && !gJpCovered[i] && !StockArmy() && (gJpW[i] > 0.f))
-			NoteLook(LOOK_JAM, c, gJpW[i] * ((fill > 1.f) ? fill : 180.f), 12);
 	}
 }
 
@@ -724,7 +713,6 @@ void JsLog()
 		+ " vanish=" + gJsVanN + "/" + int(gJsVanM) + " vanishOut=" + gJsVanOut
 		+ " hit=" + gJsHitN + "/" + int(gJsHitM) + " hitT=" + gJsHitNT + "/" + int(gJsHitMT)
 		+ " orders=" + gJsOrdN + " ordersT=" + gJsOrdNT
-		+ " looks=" + gLkNoted[LOOK_JAM] + "/s" + gLkSettled[LOOK_JAM]
 		+ " looked=" + gJsLookN + "/ord" + gJsLookOrd + " lookedT=" + gJsLookNT
 		+ " revealed=" + gJsRevN + "/" + int(gJsRevM) + " revealedT=" + gJsRevNT + "/" + int(gJsRevMT)
 		+ " top=" + ((top == "") ? "-" : top)

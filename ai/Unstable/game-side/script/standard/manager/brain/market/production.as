@@ -59,9 +59,7 @@ float LookGainNow(int d, float fillS, bool ebOn)
 {
 	const float gainLk = Air::LookGainFor(d, fillS);
 	const float gainW = ebOn ? EarlyBallScoutGain(d, fillS) : Air::WatchGainFor(d, fillS);
-	const float gainTrip = Military::LookBuyGain(d, fillS);
-	float g = (gainLk > gainW) ? gainLk : gainW;
-	return (gainTrip > g) ? gainTrip : g;
+	return (gainLk > gainW) ? gainLk : gainW;
 }
 
 // The best power-per-metal a factory can field, tier fades included -- the
@@ -2496,13 +2494,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// wing's look are themselves registered as looks.
 			const float gainLk = Air::LookGainFor(d, fillS);
 			const float gainW = ebOn ? EarlyBallScoutGain(d, fillS) : Air::WatchGainFor(d, fillS);
-			const float gainTrip = Military::LookBuyGain(d, fillS);
 			float gainL = (gainLk > gainW) ? gainLk : gainW;
 			string why = (gainW > gainLk) ? ":watch(v" : ":look(v";
-			if (gainTrip > gainL) {
-				gainL = gainTrip;
-				why = ":trip(v";
-			}
 			if (int(gLookRaw.length()) <= d)
 				gLookRaw.resize(d + 1);
 			gLookRaw[d] = gainL;
@@ -2515,21 +2508,6 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				sumV += vL;
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + why + formatFloat(vL, "", 0, 3) + ")";
-			}
-		}
-		// THE WANTED LOOKS, on the ground: a scout bought for the trip no
-		// scout we have can fly (Military::LookBuyGain), under the fleet cap.
-		if (!Catalog::gBuilder[d] && (Military::LookScoutOf(d) == 2)
-			&& (ScoutFleetHave() < RezFleetCap())) {
-			const float gainG = Military::LookBuyGain(d, fillS) * roleMul;
-			if (gainG > 0.f) {
-				const float vG = gainG / Catalog::gCostM[d];
-				candDef.insertLast(d);
-				candV.insertLast(vG);
-				candGain.insertLast(gainG);
-				sumV += vG;
-				if (prankNow)
-					prank += " " + Catalog::Def(d).GetName() + ":trip(v" + formatFloat(vG, "", 0, 3) + ")";
 			}
 		}
 		// THE SCOUT FLIGHT: planes massed to see their base (Air::FlightGainFor).
