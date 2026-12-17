@@ -10,6 +10,7 @@ text: `git log -p TODO.md`.
 | Play | His date | In one line |
 |---|---|---|
 | [central-build-brain](todo/central-build-brain.md) | 12-09 | one base-wide build decision on one price; builders are hands (T2 starts, T1 finishes); plan of record |
+| [front-line-at-the-middle](todo/front-line-at-the-middle.md) | 12-16 | hold our half with one line of towers across the middle, thickened over time; the army is the reserve behind it |
 
 ## Team strategies and personalities
 

@@ -1231,9 +1231,27 @@ float OwnedBestUnitWorth()
 }
 
 // The best combat unit a line fields, in the one unit-worth currency; 0 for a line with none.
+// THE INCOME A PLANT'S LINE IS FED AT OVER ITS LIFE: our seats' share of the map's spots at our extractor's
+// yield, or what we make now if more. Priced at the minute-1 income, every unit over ~100 metal read unaffordable
+// and the first plant was chosen for its cheapest unit (his 12-16: holding half the map, is the vehicle plant fine?)
+float PlantLifeMInc()
+{
+	CacheSpots();
+	array<Id>@ mates = ai.GetTeamIds();
+	const int seats = ((mates is null) || (mates.length() < 1)) ? 1 : int(mates.length());
+	int foes = int(ai.GetEnemyTeamSize());
+	if (foes < 1)
+		foes = seats;
+	const float fair = float(gAllSpots.length()) * float(seats) / float(seats + foes) / float(seats);
+	const float held = fair * SpotM();
+	const float now = Eco::MInc();
+	return (held > now) ? held : now;
+}
+
 float BestLineUnitWorth(int plantId)
 {
 	float best = 0.f;
+	const float life = PlantLifeMInc();
 	const array<int>@ prods = Catalog::gBuildsList[plantId];
 	for (uint p = 0; p < prods.length(); ++p) {
 		const int pd = prods[p];
@@ -1241,7 +1259,7 @@ float BestLineUnitWorth(int plantId)
 			continue;
 		// the line's record is RecordLineMul's, taken once: each unit's own record left in counted it twice
 		const float rec = RecordMul(pd);
-		const float v = LineUnitWorth(pd) / ((rec > 0.f) ? rec : 1.f);
+		const float v = LineUnitWorthAt(pd, life) / ((rec > 0.f) ? rec : 1.f);
 		if (v > best)
 			best = v;
 	}
@@ -1561,6 +1579,10 @@ bool LandLocked()
 
 float LineUnitWorth(int pd)
 {
+	return LineUnitWorthAt(pd, Eco::MInc());
+}
+float LineUnitWorthAt(int pd, float mInc)
+{
 	if (AmphibDead(pd) || ReachDead(pd))
 		return 0.f;
 	float v = UnitPPC(pd) * WaterFightMul(pd) * SpeedWorthMul(pd);
@@ -1569,7 +1591,7 @@ float LineUnitWorth(int pd)
 	// A STRONG UNIT NEEDS THE ECONOMY BEHIND IT (his 12-12, the Halberd): its worth is held to the share of one
 	// fill of our army spend it leaves for the rest, the form the unlock's bill already takes.
 	const float horA = ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
-	const float fillM = Eco::MInc() * Brain::TargetShare(Brain::ARMY) * ((horA > 1.f) ? horA : 180.f);
+	const float fillM = mInc * Brain::TargetShare(Brain::ARMY) * ((horA > 1.f) ? horA : 180.f);
 	if ((fillM > 0.f) && (Catalog::gCostM[pd] > 0.f))
 		v *= fillM / (fillM + Catalog::gCostM[pd]);
 	return v;
@@ -2318,7 +2340,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 					+ NnF(rateMul, 2) + " claim=" + NnF(claimMul, 2) + ") prod=" + NnF(prodOwn, 3) + " (half=" + NnF(prodHalf, 3) + " foe=" + NnF(FoeTierPlantMul(d), 2)
 				+ " terr=" + NnF(LineTerrainMul(d), 2) + " team=" + NnF(TeamLineMul(d), 2) + " rec=" + NnF(RecordLineMul(d), 2)
 				+ " air=" + (evAir ? 1 : 0) + ") front=" + NnF(TeamFrontMul(d), 2) + " gain=" + NnF(gain, 3)
-				+ " aGap=" + int(aGap));
+				+ " aGap=" + int(aGap) + " lifeM=" + NnF(PlantLifeMInc(), 1));
 		}
 		if (gain <= 0.05f)
 			{ PlantSkipNote(unit, d, "s2060"); continue; }
@@ -2584,7 +2606,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			Air::EvNotePlant(d, c.value, evCaution);
 		if (candLog) {
 			cand += " " + Catalog::Def(d).GetName()
-				+ "=" + formatFloat(c.value, "", 0, 2)
+				+ "=" + formatFloat(c.value * 1000.f, "", 0, 2) + "(g" + formatFloat(c.gain, "", 0, 2) + ",m" + int(c.mCost) + ",t" + int(c.tCost) + ",pg" + formatFloat(plantG, "", 0, 2) + ",pull" + formatFloat(StandoutPlantPull(d), "", 0, 2) + ",alg" + formatFloat(AirLineGroundMul(d), "", 0, 2) + ",br" + formatFloat(BreachPlantMul(d, Catalog::gBuildPower[uid]), "", 0, 2) + ",so" + formatFloat(Builder::PlantSiteOdds(d), "", 0, 2) + ",walkS" + int(c.walkSec) + ",bS" + int(c.buildSec) + ",wkC" + int(gPrLastWalkC) + ",bdC" + int(gPrLastBuildC) + ",dS" + int(gPrLastDispS) + ",dH" + int(gPrLastDispH) + ",late" + int(gPrLastLateC) + ")"
 				+ "(con" + formatFloat(conHalf, "", 0, 2)
 				+ ",prod" + formatFloat(prodOwn, "", 0, 2)
 				+ ",reach" + formatFloat(gPlantReach[d], "", 0, 2)

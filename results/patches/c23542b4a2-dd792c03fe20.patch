@@ -1,0 +1,254 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as
+index 8c1868ad..65c83b8f 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as
+@@ -1231,9 +1231,27 @@ float OwnedBestUnitWorth()
+ }
+ 
+ // The best combat unit a line fields, in the one unit-worth currency; 0 for a line with none.
++// THE INCOME A PLANT'S LINE IS FED AT OVER ITS LIFE: our seats' share of the map's spots at our extractor's
++// yield, or what we make now if more. Priced at the minute-1 income, every unit over ~100 metal read unaffordable
++// and the first plant was chosen for its cheapest unit (his 12-16: holding half the map, is the vehicle plant fine?)
++float PlantLifeMInc()
++{
++	CacheSpots();
++	array<Id>@ mates = ai.GetTeamIds();
++	const int seats = ((mates is null) || (mates.length() < 1)) ? 1 : int(mates.length());
++	int foes = int(ai.GetEnemyTeamSize());
++	if (foes < 1)
++		foes = seats;
++	const float fair = float(gAllSpots.length()) * float(seats) / float(seats + foes) / float(seats);
++	const float held = fair * SpotM();
++	const float now = Eco::MInc();
++	return (held > now) ? held : now;
++}
++
+ float BestLineUnitWorth(int plantId)
+ {
+ 	float best = 0.f;
++	const float life = PlantLifeMInc();
+ 	const array<int>@ prods = Catalog::gBuildsList[plantId];
+ 	for (uint p = 0; p < prods.length(); ++p) {
+ 		const int pd = prods[p];
+@@ -1241,7 +1259,7 @@ float BestLineUnitWorth(int plantId)
+ 			continue;
+ 		// the line's record is RecordLineMul's, taken once: each unit's own record left in counted it twice
+ 		const float rec = RecordMul(pd);
+-		const float v = LineUnitWorth(pd) / ((rec > 0.f) ? rec : 1.f);
++		const float v = LineUnitWorthAt(pd, life) / ((rec > 0.f) ? rec : 1.f);
+ 		if (v > best)
+ 			best = v;
+ 	}
+@@ -1560,6 +1578,10 @@ bool LandLocked()
+ }
+ 
+ float LineUnitWorth(int pd)
++{
++	return LineUnitWorthAt(pd, Eco::MInc());
++}
++float LineUnitWorthAt(int pd, float mInc)
+ {
+ 	if (AmphibDead(pd) || ReachDead(pd))
+ 		return 0.f;
+@@ -1569,7 +1591,7 @@ float LineUnitWorth(int pd)
+ 	// A STRONG UNIT NEEDS THE ECONOMY BEHIND IT (his 12-12, the Halberd): its worth is held to the share of one
+ 	// fill of our army spend it leaves for the rest, the form the unlock's bill already takes.
+ 	const float horA = ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
+-	const float fillM = Eco::MInc() * Brain::TargetShare(Brain::ARMY) * ((horA > 1.f) ? horA : 180.f);
++	const float fillM = mInc * Brain::TargetShare(Brain::ARMY) * ((horA > 1.f) ? horA : 180.f);
+ 	if ((fillM > 0.f) && (Catalog::gCostM[pd] > 0.f))
+ 		v *= fillM / (fillM + Catalog::gCostM[pd]);
+ 	return v;
+@@ -2318,7 +2340,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
+ 					+ NnF(rateMul, 2) + " claim=" + NnF(claimMul, 2) + ") prod=" + NnF(prodOwn, 3) + " (half=" + NnF(prodHalf, 3) + " foe=" + NnF(FoeTierPlantMul(d), 2)
+ 				+ " terr=" + NnF(LineTerrainMul(d), 2) + " team=" + NnF(TeamLineMul(d), 2) + " rec=" + NnF(RecordLineMul(d), 2)
+ 				+ " air=" + (evAir ? 1 : 0) + ") front=" + NnF(TeamFrontMul(d), 2) + " gain=" + NnF(gain, 3)
+-				+ " aGap=" + int(aGap));
++				+ " aGap=" + int(aGap) + " lifeM=" + NnF(PlantLifeMInc(), 1));
+ 		}
+ 		if (gain <= 0.05f)
+ 			{ PlantSkipNote(unit, d, "s2060"); continue; }
+@@ -2584,7 +2606,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
+ 			Air::EvNotePlant(d, c.value, evCaution);
+ 		if (candLog) {
+ 			cand += " " + Catalog::Def(d).GetName()
+-				+ "=" + formatFloat(c.value, "", 0, 2)
++				+ "=" + formatFloat(c.value * 1000.f, "", 0, 2) + "(g" + formatFloat(c.gain, "", 0, 2) + ",m" + int(c.mCost) + ",t" + int(c.tCost) + ",pg" + formatFloat(plantG, "", 0, 2) + ",pull" + formatFloat(StandoutPlantPull(d), "", 0, 2) + ",alg" + formatFloat(AirLineGroundMul(d), "", 0, 2) + ",br" + formatFloat(BreachPlantMul(d, Catalog::gBuildPower[uid]), "", 0, 2) + ",so" + formatFloat(Builder::PlantSiteOdds(d), "", 0, 2) + ")"
+ 				+ "(con" + formatFloat(conHalf, "", 0, 2)
+ 				+ ",prod" + formatFloat(prodOwn, "", 0, 2)
+ 				+ ",reach" + formatFloat(gPlantReach[d], "", 0, 2)
+diff --git a/tools/gameview.html b/tools/gameview.html
+index 9b066d2c..51de2273 100644
+--- a/tools/gameview.html
++++ b/tools/gameview.html
+@@ -43,7 +43,13 @@ const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),tip=document.getE
+ const ALLY_COL=['#3b7bff','#ff4a3d','#2ecc71','#f1c40f','#b05cff','#ff8c1a'];
+ let meta=null,mapImg=null,W=8192,H=8192,icons={},iconImg={},tinted={};
+ let N=0,maxF=0,F=0,playing=false,lastT=0;
+-const teams={},mob={},bld={},deaths=[],stats={},thoughts=[],latestSnap={};
++const teams={},mob={},bld={},deaths=[],stats={},made={},thoughts=[],latestSnap={};
++function pushMade(t,f,m,e){const a=(made[t]=made[t]||[]);if(a.length&&a[a.length-1][0]===f)a[a.length-1]=[f,m,e];else a.push([f,m,e])}
++// income over the window that holds F (the last window once F passes the last sample), from the per-minute totals
++function incomeAt(t,F){let a=made[t];if(!a||a.length<2){a=[];for(const [f,o] of stats[t]||[])if(o.metalProduced!==undefined){const r=[f,+o.metalProduced,+o.energyProduced];if(a.length&&a[a.length-1][0]===f)a[a.length-1]=r;else a.push(r)}}
++  if(a.length<2)return '';let i=bsearchLE(a,F,x=>x[0]);if(i<0)return '';if(i>=a.length-1)i=a.length-2;
++  const p=a[i],q=a[i+1],dt=(q[0]-p[0])/30;if(dt<=0)return '';
++  return `<span style="color:#ddd">income ${Math.round((q[1]-p[1])/dt)} m/s · ${Math.round((q[2]-p[2])/dt)} E/s <span style="color:#888">(mean, ${fmt(p[0])}-${fmt(q[0])})</span></span><br>`}
+ let cam={x:0,y:0,z:0.1},teamOn={};
+ 
+ function col(t){const a=(teams[t]&&teams[t].ally!=null)?teams[t].ally:t;return ALLY_COL[a%ALLY_COL.length]}
+@@ -89,6 +95,7 @@ function ingest(ev){
+     else if(k==='b'){bld[e[3]]={name:e[4],team:e[2],x:e[5],z:e[6],f0:f,f1:null}}
+     else if(k==='d'){deaths.push(e);if(bld[e[3]])bld[e[3]].f1=f;if(mob[e[3]])mob[e[3]].dead=f}
+     else if(k==='s'){(stats[e[2]]=stats[e[2]]||[]).push([f,e[3]])}
++    else if(k==='w'){pushMade(e[2],f,e[3],e[4])}
+     else if(k==='t'){newT.push(e)}
+   }
+   if(newT.length){for(const t of newT)thoughts.push(t);thoughts.sort((a,b)=>a[1]-b[1])}
+@@ -158,7 +165,8 @@ function side(){
+   const sl=document.getElementById('slider');sl.max=maxF;if(document.activeElement!==sl)sl.value=F;
+   let h='';
+   for(const t of Object.keys(teams).sort()){const tm=teams[t],st=stats[t];let s='';
+-    if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];let inc='';if(i>0&&o.metalProduced!==undefined){const p=st[i-1],dt=(st[i][0]-p[0])/30;if(dt>0)inc=`<span style="color:#ddd">income ${Math.round((o.metalProduced-p[1].metalProduced)/dt)} m/s · ${Math.round((o.energyProduced-p[1].energyProduced)/dt)} E/s <span style="color:#888">(mean, ${fmt(p[0])}-${fmt(st[i][0])})</span></span><br>`}s=`${inc}army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
++    const inc=incomeAt(t,F);s=inc;
++    if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];s=`${inc}army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
+     const live=Object.values(mob).filter(m=>m.team==t&&mobPos(m,F)),n=live.filter(m=>!m.con).length,nc=live.length-n;
+     h+=`<div class="t"><input type="checkbox" data-t="${t}" ${teamOn[t]===false?'':'checked'}><span class="sw" style="background:${col(t)}"></span><b>${(tm.name||'team '+t).replace(/</g,'&lt;')}</b></div><div style="color:#aaa;margin-left:30px">${n} armed units${nc?' · '+nc+' constructors':''} · ${s}</div>`}
+   const te=document.getElementById('teams');if(te.dataset.h!==h){te.innerHTML=h;te.dataset.h=h;
+diff --git a/tools/gameview.py b/tools/gameview.py
+index a49621c8..75e05189 100644
+--- a/tools/gameview.py
++++ b/tools/gameview.py
+@@ -115,6 +115,10 @@ class Game:
+                 self.team(kv["team"], ally=int(kv["ally"]))
+                 out.append(["s", int(kv["frame"]), int(kv["team"]), {k: kv[k] for k in
+                             ("mArmy", "mEco", "mDefence", "mex", "mKillMobile", "mLostMobile", "mBuiltReal", "metalProduced", "energyProduced") if k in kv}])
++            elif tag == "WASTE" and "mMade" in kv:
++                # income summed each second by dev_team_income, every minute, the same clock for every team; the
++                # STATS totals read the engine's 15 s team history, each team stale by a different amount
++                out.append(["w", int(kv["frame"]), int(kv["team"]), float(kv["mMade"]), float(kv.get("eMade", 0))])
+             elif tag == "NAME":
+                 self.team(kv["team"], name=body.split("name=", 1)[1].strip())
+             elif tag == "START":

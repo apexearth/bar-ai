@@ -43,7 +43,13 @@ const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),tip=document.getE
 const ALLY_COL=['#3b7bff','#ff4a3d','#2ecc71','#f1c40f','#b05cff','#ff8c1a'];
 let meta=null,mapImg=null,W=8192,H=8192,icons={},iconImg={},tinted={};
 let N=0,maxF=0,F=0,playing=false,lastT=0;
-const teams={},mob={},bld={},deaths=[],stats={},thoughts=[],latestSnap={};
+const teams={},mob={},bld={},deaths=[],stats={},made={},thoughts=[],latestSnap={};
+function pushMade(t,f,m,e){const a=(made[t]=made[t]||[]);if(a.length&&a[a.length-1][0]===f)a[a.length-1]=[f,m,e];else a.push([f,m,e])}
+// income over the window that holds F (the last window once F passes the last sample), from the per-minute totals
+function incomeAt(t,F){let a=made[t];if(!a||a.length<2){a=[];for(const [f,o] of stats[t]||[])if(o.metalProduced!==undefined){const r=[f,+o.metalProduced,+o.energyProduced];if(a.length&&a[a.length-1][0]===f)a[a.length-1]=r;else a.push(r)}}
+  if(a.length<2)return '';let i=bsearchLE(a,F,x=>x[0]);if(i<0)return '';if(i>=a.length-1)i=a.length-2;
+  const p=a[i],q=a[i+1],dt=(q[0]-p[0])/30;if(dt<=0)return '';
+  return `<span style="color:#ddd">income ${Math.round((q[1]-p[1])/dt)} m/s · ${Math.round((q[2]-p[2])/dt)} E/s <span style="color:#888">(mean, ${fmt(p[0])}-${fmt(q[0])})</span></span><br>`}
 let cam={x:0,y:0,z:0.1},teamOn={};
 
 function col(t){const a=(teams[t]&&teams[t].ally!=null)?teams[t].ally:t;return ALLY_COL[a%ALLY_COL.length]}
@@ -89,6 +95,7 @@ function ingest(ev){
     else if(k==='b'){bld[e[3]]={name:e[4],team:e[2],x:e[5],z:e[6],f0:f,f1:null}}
     else if(k==='d'){deaths.push(e);if(bld[e[3]])bld[e[3]].f1=f;if(mob[e[3]])mob[e[3]].dead=f}
     else if(k==='s'){(stats[e[2]]=stats[e[2]]||[]).push([f,e[3]])}
+    else if(k==='w'){pushMade(e[2],f,e[3],e[4])}
     else if(k==='t'){newT.push(e)}
   }
   if(newT.length){for(const t of newT)thoughts.push(t);thoughts.sort((a,b)=>a[1]-b[1])}
@@ -158,7 +165,8 @@ function side(){
   const sl=document.getElementById('slider');sl.max=maxF;if(document.activeElement!==sl)sl.value=F;
   let h='';
   for(const t of Object.keys(teams).sort()){const tm=teams[t],st=stats[t];let s='';
-    if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];let inc='';if(i>0&&o.metalProduced!==undefined){const p=st[i-1],dt=(st[i][0]-p[0])/30;if(dt>0)inc=`<span style="color:#ddd">income ${Math.round((o.metalProduced-p[1].metalProduced)/dt)} m/s · ${Math.round((o.energyProduced-p[1].energyProduced)/dt)} E/s <span style="color:#888">(mean, ${fmt(p[0])}-${fmt(st[i][0])})</span></span><br>`}s=`${inc}army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
+    const inc=incomeAt(t,F);s=inc;
+    if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];s=`${inc}army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
     const live=Object.values(mob).filter(m=>m.team==t&&mobPos(m,F)),n=live.filter(m=>!m.con).length,nc=live.length-n;
     h+=`<div class="t"><input type="checkbox" data-t="${t}" ${teamOn[t]===false?'':'checked'}><span class="sw" style="background:${col(t)}"></span><b>${(tm.name||'team '+t).replace(/</g,'&lt;')}</b></div><div style="color:#aaa;margin-left:30px">${n} armed units${nc?' · '+nc+' constructors':''} · ${s}</div>`}
   const te=document.getElementById('teams');if(te.dataset.h!==h){te.innerHTML=h;te.dataset.h=h;

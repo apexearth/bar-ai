@@ -2034,6 +2034,7 @@ void PnMexGuards()
 				lost *= (coverM < wave) ? (1.f - coverM / wave) : 0.f;
 			}
 		}
+		lost *= PnLineLets(at);
 		const float hz = lost;
 		float gain = g * (1.f + growK * g / ((P > g) ? P : g)) * lost;
 		if ((gain <= 0.f) && (++nG0 > 0))
@@ -2076,6 +2077,142 @@ void PnMexGuards()
 		gPnGuardLogAt = ai.frame + 30 * SECOND;
 		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + "[r" + int(MexCoverR(r)) + covS + "]" + " g0=" + nG0 + " v0=" + nV0
 				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " dispS=" + int(bestDs) + " dispH=" + int(bestDh) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1));
+	}
+}
+
+// A LINE ACROSS THE MIDDLE KEEPS OUR HALF (his 12-16): slots across the map halfway to their start, a light tower's
+// reach and a half apart; each keeps its share of every spot on our side, for what the guns already there cannot hold
+// against their wave. Spread beside each extractor, our tower metal was a fifth of BARb's and our army bled pushing
+// into their defended middle (80 games: 7,140 army metal lost in minutes 10-20 to their 3,910).
+int gPnFrontLogAt = 0;
+bool gPnFrontOk = false;
+array<AIFloat3> gPnFrontSlots;
+bool PnFrontSlotAt(const AIFloat3& in p)
+{
+	for (uint i = 0; i < gPnFrontSlots.length(); ++i)
+		if (gPnFrontSlots[i].distance2D(p) < 128.f)
+			return true;
+	return false;
+}
+AIFloat3 gPnFrontMid, gPnFrontAx;
+float gPnFrontHold = 0.f;
+// The share of an extractor's loss the line lets through: a raid passes at its weakest slot, so what stands behind
+// it is held by that slot's chance; in front of the line, or with no line, all of it (his 12-16: covered once the line
+// stands, and still some guns behind it as insurance).
+float PnLineLets(const AIFloat3& in p)
+{
+	if (!gPnFrontOk)
+		return 1.f;
+	const AIFloat3 v = p - gPnFrontMid;
+	return (v.x * gPnFrontAx.x + v.z * gPnFrontAx.z < 0.f) ? (1.f - gPnFrontHold) : 1.f;
+}
+void PnFrontLine()
+{
+	gPnFrontOk = false;
+	const int d = PnGuardDef();
+	if ((d < 0) || (gPnUd.length() == 0) || !Builder::gHomeSet)
+		return;
+	AIFloat3 foe = aiSetupMgr.GetEnemyBoxCentre();
+	if (!OnMap(foe))
+		foe = Front::FoeAnchor();
+	if (!OnMap(foe))
+		return;
+	CCircuitDef@ def = ai.GetCircuitDef(Id(d));
+	const AIFloat3 home = Builder::gHomePos;
+	AIFloat3 ax = foe - home;
+	if ((def is null) || (ax.SqLength2D() < 1.f))
+		return;
+	ax.SafeNormalize2D();
+	const AIFloat3 across(-ax.z, 0.f, ax.x);
+	const AIFloat3 mid = (home + foe) * 0.5f;
+	const float r = Brain::LightTowerRange();
+	const float pitch = 1.5f * ((r > 64.f) ? r : 64.f);
+	// what stands behind it, not the ground it could take: valued for every spot on our half, built or not, the line
+	// outbid the extractors that make the income it keeps (20 games: metal at minute 20 58 -> 14)
+	int nOur = 0;
+	float behind = 0.f;
+	const array<int>@ rows = MexRows();
+	for (uint q = 0; q < rows.length(); ++q) {
+		const AIFloat3 mp = gLPos[uint(rows[q])];
+		if (mp.distance2D(home) < mp.distance2D(foe)) {
+			behind += gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])];
+			++nOur;
+		}
+	}
+	if (behind <= 0.f)
+		return;
+	CCircuitDef@ con = Catalog::Def(gPnUd[0]);
+	array<AIFloat3> slots;
+	for (int side = -1; side <= 1; side += 2) {
+		for (int k = (side < 0) ? 0 : 1; k < 64; ++k) {
+			const AIFloat3 p = mid + across * (float(side * k) * pitch);
+			if (!OnMap(p))
+				break;
+			if ((con !is null) && ai.CanDefReach(con, home, p))
+				slots.insertLast(p);
+		}
+	}
+	if (slots.length() == 0)
+		return;
+	PnArmFill();
+	const float now = float(ai.frame) / float(SECOND);
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float H = (hRaw > 1.f) ? hRaw : 900.f;
+	const int mexD = (gPnMexDefs.length() > 0) ? gPnMexDefs[0] : d;
+	const float share = behind / float(slots.length());
+	const float cr = MexCoverR(r);
+	const float wave = KnotWave(Catalog::gCostM[d]);
+	const float bp = Catalog::gBuildPower[gPnUd[0]];
+	int n = 0;
+	float bestG = 0.f, bestCov = 0.f, minHold = -1.f;
+	for (uint s = 0; s < slots.length(); ++s) {
+		const AIFloat3 at = slots[s];
+		float lost = 1.f - PnBareKeep(at, mexD, now, H);
+		float standM = 0.f;
+		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
+			if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
+				standM += Catalog::gCostM[d];
+		float coverM = standM;
+		for (uint k = 0; k < gPn.length(); ++k) {
+			PnProj@ g2 = gPn[k];
+			if ((g2.w.kind == WK_PROTECT) && (g2.t !is null) && !g2.t.IsDead() && (g2.t.GetBuildPos().distance2D(at) < cr))
+				coverM += g2.w.mCost;
+		}
+		// a slot holds against their wave by its guns' share of the two: never certain, a bigger push can come
+		if (wave > 0.f) {
+			lost *= wave / (coverM + wave);
+			const float hold = standM / (standM + wave);
+			if ((minHold < 0.f) || (hold < minHold))
+				minHold = hold;
+		}
+		const float gain = share * lost;
+		if (gain <= 0.f)
+			continue;
+		Want c;
+		c.kind = WK_PROTECT;
+		@c.def = def;
+		c.pos = at;
+		ValueOf(d, gain, 0.f, bp, c, false);
+		if (c.value <= 0.f)
+			continue;
+		c.keptM = gain;
+		PnOffer(c, PN_ASK, -1, PN_GUARD_STEP);
+		++n;
+		if (gain > bestG) {
+			bestG = gain;
+			bestCov = coverM;
+		}
+	}
+	gPnFrontOk = true;
+	gPnFrontMid = mid;
+	gPnFrontSlots = slots;
+	gPnFrontAx = ax;
+	gPnFrontHold = (minHold > 0.f) ? minHold : 0.f;
+	if (ai.frame >= gPnFrontLogAt) {
+		gPnFrontLogAt = ai.frame + 30 * SECOND;
+		AiLog("apex: pn-front t=" + ai.teamId + " slots=" + slots.length() + " offered=" + n + " our=" + nOur
+				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(wave)
+				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCov=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
 	}
 }
 
@@ -2502,6 +2639,7 @@ void PlannerWork()
 			PnBuilders();
 			PnExtractors(gPnMexDefs);
 			PnMexGuards();
+			PnFrontLine();
 			SpotTableFill();
 			Perf::Add("pn.prune", _p);
 			gPnPhase = 1;
@@ -2946,7 +3084,7 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 		}
 		bool help = false;
 		const float s = PnScore(p, unit, at, speed, myBP, help);
-		if ((p.w.kind == WK_PROTECT) && (ai.frame >= gPnProtLogAt) && PnPairOwed(p.w.pos)) {
+		if ((p.w.kind == WK_PROTECT) && (ai.frame >= gPnProtLogAt) && (PnPairOwed(p.w.pos) || PnFrontSlotAt(p.w.pos))) {
 			gPnProtLogAt = ai.frame + 3 * SECOND;
 			AiLog(Factory::T() + "apex: pn-protdbg t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + unit.circuitDef.GetName()
 				+ " i=" + i + " s=" + formatFloat(s, "", 0, 3) + " bestS=" + formatFloat(bestS, "", 0, 3)
@@ -2957,7 +3095,7 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 				+ " fM=" + formatFloat(PnFedShare(Catalog::gCostM[int(p.w.def.id)], Catalog::BuildSecondsAt(int(p.w.def.id), myBP), gPnFeedLeftM, gPnBankLeftM), "", 0, 2)
 				+ " fE=" + formatFloat(PnFedShare(Catalog::gCostE[int(p.w.def.id)], Catalog::BuildSecondsAt(int(p.w.def.id), myBP), gPnFeedLeftE, gPnBankLeftE), "", 0, 2)
 				+ " owed=" + (PnPairOwed(p.w.pos) ? 1 : 0) + " runSv=" + formatFloat(gPnRunSv, "", 0, 2) + " eta=" + int(p.eta) + " etaMin=" + int(gPnEtaMin) + " dep=" + formatFloat(p.dep, "", 0, 2) + " kept=" + formatFloat(p.w.keptM, "", 0, 2) + " feedE=" + formatFloat(gPnFeedLeftE, "", 0, 1) + " bankE=" + int(gPnBankLeftE)
-				+ " owedE=" + int(gPnOwedE) + " eInc=" + int(Eco::EInc()));
+				+ " owedE=" + int(gPnOwedE) + " eInc=" + int(Eco::EInc()) + " front=" + (PnFrontSlotAt(p.w.pos) ? 1 : 0));
 		}
 		if ((p.w.kind == WK_SENSE) && (ai.frame >= gPnSenseLogAt)) {
 			gPnSenseLogAt = ai.frame + 20 * SECOND;

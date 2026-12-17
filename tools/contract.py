@@ -56,6 +56,8 @@ class Seat:
         self.foes: list["Seat"] = []                    # the other side's seats in this game
         self.cost: dict[str, float] = {}                # unit name -> metal, from this game's death lines
         self.start: tuple[float, float] | None = None   # the commander's first army snapshot
+        self.com_track: list[tuple[int, float, float]] = []  # (frame, x, z) of the first commander, every army snapshot
+        self.com_uid = -1
         self.built: list[tuple[int, str, str]] = []      # (frame, unit, plant) from [BARAI_PROD]
         self.escort_iv: dict[int, list[list[int]]] = {}  # escort uid -> [paired frame, released frame]
 
@@ -96,8 +98,13 @@ def load(match: Path) -> list[Seat]:
                         if len(p) >= 6 and not p[1].endswith("com"):
                             snap.append((int(p[0]), float(p[2]), float(p[3]), int(p[5])))
                             seats[int(a.group(2))].army_def[int(p[0])] = p[1]
-                        elif len(p) >= 6 and seats[int(a.group(2))].start is None:
-                            seats[int(a.group(2))].start = (float(p[2]), float(p[3]))
+                        elif len(p) >= 6:
+                            st = seats[int(a.group(2))]
+                            if st.start is None:
+                                st.start = (float(p[2]), float(p[3]))
+                                st.com_uid = int(p[0])
+                            if int(p[0]) == st.com_uid:
+                                st.com_track.append((int(a.group(1)), float(p[2]), float(p[3])))
                 continue
             if raw.startswith("[") and "[BARAI_PROD]" in raw:
                 b = PROD_LINE.search(raw)
@@ -1120,6 +1127,53 @@ def towers_left_unfinished(s: Seat):
     if not guns:
         return None
     return sum(1 for _u, prog in guns if prog < 0.999) / len(guns)
+
+
+def com_about_turns(s: Seat):
+    """12-16 replay: the commander wanders, sent to extractors far up the flank, then flipping between fleeing,
+    fighting and working, so he walks one way and back. Times in minutes 0-10 his 10-second leg (each over 150
+    elmos) heads more than 120 degrees away from the leg before it."""
+    pts = [(x, z) for f, x, z in s.com_track if f <= 10 * 1800]
+    if len(pts) < 2:
+        return None
+    n, prev = 0, None
+    for a, b in zip(pts, pts[1:]):
+        dx, dz = b[0] - a[0], b[1] - a[1]
+        if math.hypot(dx, dz) < 150:
+            continue
+        h = math.atan2(dz, dx)
+        if prev is not None:
+            d = abs(h - prev) % (2 * math.pi)
+            if min(d, 2 * math.pi - d) > 2 * math.pi / 3:
+                n += 1
+        prev = h
+    return n
+
+
+def guns_on_the_middle_neg(s: Seat):
+    """12-16: we spread towers beside each extractor and lose half an army pushing into their defences, where a line
+    of towers held across the middle of the map keeps them off our half. Negated share of this seat's gun metal
+    started in minutes 10-20 that stands 40-60% of the way from its own start to the enemy start (BARb hard on Red
+    Comet: about 0.35; us about 0.21)."""
+    r = _raw(s)
+    starts = [o.start for o in s.foes if o.start is not None]
+    if r is None or s.start is None or not starts:
+        return None
+    ex, ez = sum(p[0] for p in starts) / len(starts), sum(p[1] for p in starts) / len(starts)
+    ax, az = ex - s.start[0], ez - s.start[1]
+    L2 = ax * ax + az * az
+    if L2 <= 0:
+        return None
+    tot = mid = 0.0
+    for t, f, u, x, z in r[0]:
+        if t != s.team or not (10 * 1800 <= f < 20 * 1800) or not _static(u) or _air(u)[1] <= 0:
+            continue
+        m = _air(u)[3]
+        k = ((x - s.start[0]) * ax + (z - s.start[1]) * az) / L2
+        tot += m
+        if 0.4 <= k < 0.6:
+            mid += m
+    return -(mid / tot) if tot > 0 else None
 
 
 def converters_eaten_unreplaced(s: Seat):
@@ -2795,6 +2849,7 @@ CHECKS = [
     ("com minutes on their half", com_their_half_minutes, "mean", 0.5, None),  # "the com got caught out in danger"
     ("com lost on their half", com_lost_their_half, "mean", 0.05, 0.0),
     ("commander lost anywhere", com_lost_any, "mean", 0.05, 0.0),
+    ("commander about-turns, minutes 0-10", com_about_turns, "mean", 1.0, None),
     ("mex lost to ticks by 10 min", mex_lost_to_ticks, "mean", 0.5, 0.0),  # one turret guards up to four extractors
     ("extractors with no turret reaching them", mex_unguarded_share, "mean", 0.10, None),
     ("outlying extractors with no turret", outlying_mex_unguarded_share, "mean", 0.10, 0.0),
@@ -2855,6 +2910,7 @@ CHECKS = [
     ("converters reclaimed with no advanced one started /10min", converters_eaten_unreplaced, "mean", 0.2, 0.0),
     ("unguarded extractors with no tower started beside them in 60 s", mex_without_follow_tower, "mean", 0.10, 0.0),
     ("tower frames started and never finished", towers_left_unfinished, "mean", 0.10, 0.0),
+    ("share of gun metal started in the middle of the map, minutes 10-20 (neg)", guns_on_the_middle_neg, "mean", 0.10, None),
     ("basic share of solar-type generator starts, minutes 8-20", basic_energy_share_late, "mean", 0.10, 0.0),
     ("minutes until a lost extractor spot is retaken", mex_spots_left_lost, "mean", 1.0, None),
     ("advanced constructor elections to repair or reclaim", adv_con_fallback_share, "mean", 0.1, None),
