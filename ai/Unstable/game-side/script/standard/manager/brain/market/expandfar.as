@@ -200,8 +200,8 @@ bool ExpandFarAdoptOrphan(CCircuitUnit@ unit, Want@ w, IUnitTask@ orph)
 	return false;
 }
 
-// The walker's hold asks the price that sent it: a claim is let go when its road reads
-// riskier than the risk it was taken at, not when a reach envelope touches the site.
+// The walker's hold asks the price that sent it: a claim is let go when it scores below
+// what it was taken at, not when a reach envelope touches the site.
 array<float> gXfHoldR(32001, -1.f);
 array<int> gXfHoldX(32001, -1);
 array<int> gXfHoldZ(32001, -1);
@@ -214,7 +214,7 @@ void ExpandFarHoldNote(CCircuitUnit@ unit, const AIFloat3& in at)
 		return;
 	gXfHoldX[u] = int(at.x);
 	gXfHoldZ[u] = int(at.z);
-	gXfHoldR[u] = XfClaimRisk(unit.GetPos(ai.frame), at);
+	gXfHoldR[u] = XfClaimRate(unit, at);
 }
 
 // -1 not this switch's call, 0 keep, 1 let go.
@@ -233,7 +233,8 @@ int ExpandFarHold(CCircuitUnit@ unit, IUnitTask@ held, bool liveHot)
 			++gXfKeepHot;
 		return 0;
 	}
-	if (XfClaimRisk(unit.GetPos(ai.frame), at) > gXfHoldR[u]) {
+	// the claim as the spot picker scores it from here: the walk done shortens what is left of the road
+	if (XfClaimRate(unit, at) < gXfHoldR[u]) {
 		gXfHoldR[u] = -1.f;
 		++gXfLetGo;
 		return 1;
