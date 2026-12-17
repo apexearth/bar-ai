@@ -771,10 +771,7 @@ void MexDiag()
 		+ " riskAvg=" + formatFloat((gMexPriced > 0) ? (gMexRiskSum / float(gMexPriced)) : 0.f, "", 0, 2)
 		+ " share=" + formatFloat(TripShare(), "", 0, 2)
 		+ " | sweep " + gSwPast + "risky+" + gSwHot + "hot+" + gSwLedger + "own+" + gSwAlly + "ally/" + gSwTotal
-		+ " cand=" + gSwCand + " span=" + int(gSwSpan)
-		+ " | supCall=" + gSupCalls + " supDone=" + gSupDone + " supOpen=" + gSupWorker.length()
-		+ " supWorth=" + int(SupportWorth()));
-	gSupCalls = 0; gSupDone = 0;
+		+ " cand=" + gSwCand + " span=" + int(gSwSpan));
 	gMexNoOpen = 0; gMexDeathWalk = 0; gMexEcoFar = 0; gMexComFar = 0;
 	gMexEcoQuiet = 0; gMexClaimed = 0; gMexPriced = 0;
 	gMexDeep = 0; gMexRiskSum = 0.f;
@@ -1012,13 +1009,10 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 	gSwSpan = sqrt(fex * fex + fez * fez);
 	const array<int>@ lidx = LedgerIdx();
 	const int lidxN = int(lidx.length());
-	const bool supFree = SupportFree();
 	const bool dsOn = gDeadSpotPos.length() > 0;
 	if (dsOn)
 		DeadSpotPrep();
 	const bool xf = ExpandFarOn();
-	float bestHotScore = 0.f;
-	int bestHot = -1;
 	for (uint si = 0; si < gAllSpots.length(); ++si) {
 		++gSwTotal;
 		const AIFloat3 sp = gAllSpots[si];
@@ -1063,17 +1057,6 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 			++gSwHot;
 			++gXfHot;
 			DeadSpotSay(dw, sp, "hot");
-			if (supFree) {
-				const float hw = (speed > 1.f) ? (here.distance2D(sp) / speed) : 60.f;
-				const float raw = inc / (hw + 1.f);
-				if (raw > bestHotScore) {
-					const float hs = raw * (1.f - gPtRisk[si]);
-					if (hs > bestHotScore) {
-						bestHotScore = hs;
-						bestHot = int(si);
-					}
-				}
-			}
 			continue;
 		}
 		// The rear-specialist leash is geometry and applied here so a refused
@@ -1124,13 +1107,6 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 				/ (walk + 1.f));
 	}
 	gSwCand = int(gPsCand.length());
-	float bestCand = 0.f;
-	for (uint i = 0; i < gPsScore.length(); ++i) {
-		if (gPsScore[i] > bestCand)
-			bestCand = gPsScore[i];
-	}
-	if ((bestHot >= 0) && (bestHotScore > bestCand))
-		CallSupport(unit, bestHot, gAllSpotInc[bestHot] * incMul * MexWorthHorizon());
 	Perf::Add("mx.scan", _tScan);
 	const int tries = MexTries();
 	for (int k = 0; k < tries; ++k) {

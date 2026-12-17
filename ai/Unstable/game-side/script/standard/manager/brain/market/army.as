@@ -3092,7 +3092,7 @@ void StallWatch()
 	if (ai.frame >= gNextStallSweep) {
 		gNextStallSweep = ai.frame + 5 * SECOND;
 		{ double _t = Perf::T0(); RetreatRefresh(); Perf::Add("think.retreat", _t); }
-		{ double _t = Perf::T0(); GuardSweep(); SupportSweep(); Perf::Add("think.guard", _t); }
+		{ double _t = Perf::T0(); GuardSweep(); Perf::Add("think.guard", _t); }
 	}
 	if (ai.frame < gNextStallDry)
 		return;
