@@ -1484,6 +1484,69 @@ def upgrades_lost_share(s: Seat):
     return lost / built if built > 0 else None
 
 
+SILO = re.compile(r"^(arm|cor|leg)silo$")
+ANTI = re.compile(r"^(armamd|corfmd|legabm|armscab|cormabm)$")
+SHIELD = re.compile(r"^(armgate|corgate|legdeflector)$")
+LONG_GUN = re.compile(r"^(armbrtha|corint|leglrpc|armvulc|corbuzz|legstarfall)$")
+
+
+def _counts(r: dict) -> dict[str, int]:
+    out = {}
+    for kv in str(r.get("unitCount", "")).split(","):
+        if ":" in kv:
+            k, v = kv.split(":", 1)
+            try:
+                out[k] = int(v)
+            except ValueError:
+                pass
+    return out
+
+
+def _has(r: dict, pat) -> bool:
+    return any(v > 0 for k, v in _counts(r).items() if pat.match(k))
+
+
+def silo_without_anti_minutes(s: Seat):
+    """12-17, his Cortex game on Red Comet: past minute 30 with their nuke silo standing and no anti-nuke of ours.
+    Minutes an enemy silo stood while we had no anti-nuke; None when they never built one."""
+    if not s.stats or not s.foes:
+        return None
+    foe_rows = [r for f in s.foes for r in f.stats if _has(r, SILO)]
+    if not foe_rows:
+        return None
+    silo_frames = sorted({r["frame"] for r in foe_rows})
+    ours = {r["frame"]: _has(r, ANTI) for r in s.stats}
+    bare = sum(1 for f in silo_frames if not ours.get(f, False))
+    step = (s.stats[1]["frame"] - s.stats[0]["frame"]) if len(s.stats) > 1 else 1800
+    return bare * step / 1800.0
+
+
+def energy_spilled_share_late(s: Seat):
+    """12-17, his Cortex game: 12,000 energy a second and 14 basic converters with one advanced; energy is not turned
+    into metal. Share of the energy produced after minute 10 that spilled from a full bank."""
+    rows = [r for r in s.stats if r["frame"] >= 10 * 1800]
+    if len(rows) < 2:
+        return None
+    made = rows[-1].get("energyProduced", 0.0) - rows[0].get("energyProduced", 0.0)
+    spilt = rows[-1].get("energyExcess", 0.0) - rows[0].get("energyExcess", 0.0)
+    return spilt / made if made > 0 else None
+
+
+def shelled_without_shield_metal(s: Seat):
+    """12-17, his Cortex game: their long-range plasma cannon shelled our advanced solars and we built no shield.
+    Metal of our buildings their long-range guns killed while we had no shield standing, per game; None when no
+    long-range gun killed anything of ours."""
+    kills = [(f, u) for f, u, k in s.deaths if LONG_GUN.match(k or "") and unit_speed(u) == 0.0]
+    if not kills or not s.stats:
+        return None
+    total = 0.0
+    for f, u in kills:
+        r = min(s.stats, key=lambda r: abs(r["frame"] - f))
+        if not _has(r, SHIELD):
+            total += s.cost.get(u, 0.0)
+    return total
+
+
 GANTRY = re.compile(r"^(arm|cor|leg)(gant|shltx|gantuw|shltxuw)$")
 ADV_PLANT = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy)$")
 
@@ -2943,6 +3006,9 @@ CHECKS = [
     ("tower frames started and never finished", towers_left_unfinished, "mean", 0.10, 0.0),
     ("half-built frames left with nobody building", half_built_left, "mean", 0.5, 0.0),
     ("share of advanced extractors the enemy killed", upgrades_lost_share, "mean", 0.05, 0.0),
+    ("minutes their nuke silo stood with no anti-nuke of ours", silo_without_anti_minutes, "mean", 1.0, 0.0),
+    ("share of energy spilled after minute 10", energy_spilled_share_late, "mean", 0.05, 0.0),
+    ("building metal killed by long-range guns with no shield standing", shelled_without_shield_metal, "mean", 500.0, 0.0),
     ("share of gun metal started in the middle of the map, minutes 10-20 (neg)", guns_on_the_middle_neg, "mean", 0.10, None),
     ("basic share of solar-type generator starts, minutes 8-20", basic_energy_share_late, "mean", 0.10, 0.0),
     ("minutes until a lost extractor spot is retaken", mex_spots_left_lost, "mean", 1.0, None),

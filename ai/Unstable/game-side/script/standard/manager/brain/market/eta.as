@@ -102,6 +102,14 @@ const array<bool>@ TechReach(int lab)
 	return r;
 }
 
+int gPoolConvLogAt = 0;
+// A converter's bill is its metal and its energy at the conversion rate: the basic one costs 1 metal and 1,150 energy,
+// and filtered on metal alone it was never a rung, so the plan never saw converting a spilling bank (his Cortex game
+// 12-17: 11,750 E/s spilled at minute 37 beside one advanced converter)
+float ConvRungCost(int d)
+{
+	return Catalog::gCostM[d] + Catalog::gCostE[d] * ConvRate();
+}
 bool PoolAdmits(int d, const array<bool>@ reach)
 {
 	return CanBuildEver(d) || ((reach !is null) && (d < int(reach.length())) && reach[d]);
@@ -447,7 +455,7 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
 		for (int d = 1; (spill > 1.f) && (d <= Catalog::gDefCount); ++d) {
 			if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d]
 				|| Catalog::gSub[d] || (Catalog::gConvCapacity[d] <= 0.f)
-				|| (Catalog::gConvRatio[d] <= 0.f) || (Catalog::gCostM[d] <= 1.f))
+				|| (Catalog::gConvRatio[d] <= 0.f))
 				continue;
 			if (!PoolAdmits(d, reach))
 				continue;
@@ -455,17 +463,23 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
 				continue;
 			const float cap = Catalog::gConvCapacity[d];
 			const float chew = (spill < cap) ? spill : cap;
-			const float pb = chew * Catalog::gConvRatio[d] / Catalog::gCostM[d];
+			const float pb = chew * Catalog::gConvRatio[d] / ConvRungCost(d);
 			if (pb > bestPb) {
 				bestPb = pb;
 				bestC = d;
 			}
 		}
+		if (ai.frame >= gPoolConvLogAt) {
+			gPoolConvLogAt = ai.frame + 60 * SECOND;
+			AiLog("apex: pool-conv t=" + ai.teamId + " exc=" + int(gEExcessEma) + " sur=" + int(gESurplusEma)
+				+ " inFlight=" + int(ConvCapInFlight()) + " spill=" + int(spill)
+				+ " best=" + ((bestC > 0) ? Catalog::Def(bestC).GetName() : "-") + " reach=" + ((reach !is null) ? 1 : 0));
+		}
 		if (bestC > 0) {
 			const float cap = Catalog::gConvCapacity[bestC];
 			const int n = int(spill / cap) + 1;
 			const float chew = (spill < cap) ? spill : cap;
-			PoolInsert(p, bestC, Catalog::gCostM[bestC],
+			PoolInsert(p, bestC, ConvRungCost(bestC),
 					chew * Catalog::gConvRatio[bestC], n, false);
 		}
 	}
