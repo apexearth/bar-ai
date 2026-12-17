@@ -23,7 +23,7 @@
 #include "manager/brain/yard.as"      // units that cannot leave their factory
 #include "manager/brain/market.as"    // the Want market: proposers + pricing (prototype 1)
 #include "manager/military/nnpost.as" // the army's posture as a recorded draw; reads Market's net state
-#include "manager/military/nnhunt.as" // hunt their biggest army, or not: a recorded draw
+#include "manager/military/groundread.as" // ground and their groups, as the army and commander read them
 #include "manager/economy.as"
 #include "manager/air.as"
 #include "manager/frontline.as"
@@ -256,7 +256,6 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Market::DefMeasuredStep(); Perf::Add("up.defmeas", _t); }
 		if (UpEvery(4, 1)) { double _t = Perf::T0(); Military::UpdatePosture(); Perf::Add("up.posture", _t); }
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateNnPost(); Perf::Add("up.nnpost", _t); }
-		if (UpEvery(2, 0)) { double _t = Perf::T0(); Military::UpdateHunt(); Perf::Add("up.hunt", _t); }
 	} else if (c == 7) {
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::UpdateDefNet(); Perf::Add("up.defnet", _t); }
 		{ double _t = Perf::T0(); Market::KeepOutUpdate(); Perf::Add("up.keepout", _t); }
@@ -545,7 +544,6 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 		return;
 	if (WasFinished(int(unit.id))) {
 		Market::AatNoteLoss(unit.GetPos(ai.frame), cdef, attackerDef);
-		Military::HuntNoteDeath(unit.GetPos(ai.frame), cdef.costM, true, true);
 	}
 	if ((Catalog::gExtractsM[int(cdef.id)] > 0.f) && WasFinished(int(unit.id))) {
 		Market::NoteMexKilled();
@@ -609,7 +607,6 @@ void AiEnemyDestroyed(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 	Military::NrNoteEnemyDeath(edef, pos, byUs);
 	Military::CfNoteEnemyDeath(edef, pos, byUs);
 	Military::SqNoteEnemyDeath(edef, pos, byUs);
-	Military::HuntNoteDeath(pos, edef.costM, false, byUs);
 	if (edef.IsMobile() && Catalog::ValidId(int(edef.id)) && !Catalog::gFlyer[int(edef.id)])
 		Market::DefSiteNoteKill(pos, edef.costM);
 	if (byUs)

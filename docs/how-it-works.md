@@ -136,7 +136,7 @@ the bomber formation. The script side (`manager/military/`) decides **use**, not
 `hooks.as` elects a fight task per unit (massing pool, raid pack, escort, cover, fodder,
 charger); `massing.as` sets the pool's leave bar; `posture.as`/`stance.as` hold, defend or
 attack; `raid.as` scores enemy spots for raids; `combatreg.as` is the roll call of our fighting
-units; `nnhunt.as` decides to hunt their army. Under `TUNE_COM_FIGHT` (off) `comfight.as` fights every ground squad
+units; `groundread.as` reads ground and their groups. Under `TUNE_COM_FIGHT` (off) `comfight.as` fights every ground squad
 in reach of an armed enemy out on paper each second and overrides its task through
 `SetScriptMove`. The estimate is scaled by the team's running real/predicted metal (lost and killed
 apart, team board; a prediction covers one engaged segment, retaken when the group or the enemy in
@@ -181,7 +181,7 @@ task takes its side from its first member (`IFighterTask::IsStockTask`), and gro
 |---|---|---|---|
 | Election | `military/hooks.as` `MakeTaskInner` (air hunt/hold/strike/cover, late fighters, AA guard, rolling bomb, comfight eco, escort, cover pool, fodder/spam, charger, massing pool) | stock `DefaultMakeTask` | first line: `DefaultMakeTask` (`stock.army`) |
 | Posture, massing, holds | `posture.as`, `massing.as`, `nnpost.as`, `market/earlyball.as` bar | `quota.attack`/`raid.min`, hold pools, def retreat values, held supers | `UpdatePosture` returns after its analysis and publishes; `UpdateSpamPosture`, `UpdateNnPost`, `ReleaseHeldSupers` return; hold-pool bindings drop |
-| Decisions that move the army | `nnhunt.as`, `market/armynet.as` | `SetFocus`, siege tasks, board odds/mass/flank/split/commit/stage/retreat/one-army | update returns; C++ board multipliers 1, focus bindings drop |
+| Decisions that move the army | `market/armynet.as` | `SetFocus`, siege tasks, board odds/mass/flank/split/commit/stage/retreat/one-army | update returns; C++ board multipliers 1, focus bindings drop |
 | Raids | `joinwin.as` | join window | `SetRaidGoal`/`Join*` drop; `apex_gather` 0 |
 | Fights | `comfight.as`, `joinfight.as`, `guardposts.as`, `gift.as` | script moves, keep-out rings, aborts, flank guards, army gifts | updates return; `SetScriptMove`/`SetKeepOut`/`RemoveUnit`/`Abort`/`GiveUnits` drop |
 | Utilities on units | `unblock.as`, `unstick.as`, `brain/yard.as`, `market/execute.as` reclaim move | per-unit moves, unit control | per-unit `StockQuietUnit` |
