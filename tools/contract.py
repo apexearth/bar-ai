@@ -775,6 +775,24 @@ def early_board_share_neg(s: Seat):
     return -statistics.mean(out) if out else None
 
 
+def foe_buildings_our_half(s: Seat):
+    """12-17, his team games: people take ground fast and wall it with light turrets; the enemy standing on our half
+    means we are behind and losing more every minute, so it is pushed back hard. Mean count of enemy buildings nearer
+    this seat's start than their own, over the building snapshots from minute 5 to 20."""
+    if s.start is None or not s.foes:
+        return None
+    vals = []
+    for o in s.foes:
+        if o.start is None:
+            continue
+        for f, snap in o.bld_snaps.items():
+            if not 5 * 1800 <= f <= 20 * 1800:
+                continue
+            vals.append(sum(1 for _n, x, z in snap
+                            if (x - s.start[0]) ** 2 + (z - s.start[1]) ** 2 < (x - o.start[0]) ** 2 + (z - o.start[1]) ** 2))
+    return statistics.mean(vals) if vals else None
+
+
 BASIC_TOWERS = ("armllt", "corllt", "leglht", "armbeamer", "corhllt", "armhlt", "corhlt", "legmg", "leghive", "armrl",
                 "corrl", "legrl")
 
@@ -3137,6 +3155,7 @@ CHECKS = [
     ("same costly building started again unpaid /10min", unpaid_duplicate_sites, "mean", 0.25, 0.0),
     ("extractor share, team game, min 8-20 (neg)", extractor_share_neg, "mean", 0.03, None),
     ("extractor share of the board, min 4-12 (neg)", early_board_share_neg, "mean", 0.03, None),
+    ("enemy buildings on our half, min 5-20", foe_buildings_our_half, "mean", 1.0, 0.0),
     ("their basic towers killed /10min (neg)", basic_towers_killed_neg, "mean", 0.5, None),
     ("largest unit type, share of army metal", one_type_army_share, "mean", 0.05, None),
     ("standout share of army (neg)", standout_share_neg, "mean", 0.10, None),
