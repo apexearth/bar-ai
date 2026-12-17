@@ -34,6 +34,7 @@
 #include "FeatureDef.h"
 #include "Team.h"
 #include "Log.h"
+#include "util/Wind.h"
 
 namespace circuit {
 
@@ -279,7 +280,8 @@ void CEconomyManager::InitHandlers()
 	ReadConfig(minEInc);
 
 	float maxAreaDivCost = .0f;
-	const float avgWind = (circuit->GetMap()->GetMaxWind() + circuit->GetMap()->GetMinWind()) * 0.5f;
+	const float avgWind = utils::AverageWind(circuit->GetMap()->GetMinWind(), circuit->GetMap()->GetMaxWind());
+	circuit->LOG("apex: wind min=%.1f max=%.1f avg=%.1f mid=%.1f", circuit->GetMap()->GetMinWind(), circuit->GetMap()->GetMaxWind(), avgWind, (circuit->GetMap()->GetMinWind() + circuit->GetMap()->GetMaxWind()) * 0.5f);
 
 	for (CCircuitDef& cdef : circuit->GetCircuitDefs()) {
 		const std::map<std::string, std::string>& customParams = cdef.GetDef()->GetCustomParams();
@@ -540,7 +542,7 @@ void CEconomyManager::InitEconomyScores()
 			if (data.make < 1) {
 				data.make = cdef->GetDef()->GetTidalResourceGenerator(energyRes) * circuit->GetMap()->GetTidalStrength();
 			} else {
-				float avgWind = (circuit->GetMap()->GetMaxWind() + circuit->GetMap()->GetMinWind()) * 0.5f;
+				const float avgWind = utils::AverageWind(circuit->GetMap()->GetMinWind(), circuit->GetMap()->GetMaxWind());
 				data.make = std::min(avgWind, data.make);
 			}
 		}

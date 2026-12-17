@@ -362,6 +362,7 @@ float LossArmyMult()
 // power (gPower), not metal; commanders count on both sides. While theirs is the stronger the ARMY row grows by the
 // ratio and the other rows pay in the normalisation, so the economy keeps a share (his 11-05 and 11-10 rulings).
 const string TV_PROTPOW = "protpow";
+const string TV_HOMEX = "homex", TV_HOMEZ = "homez";
 int gProtAt = -999999;
 int gProtLogAt = 0;
 float gProtMult = 1.f;
@@ -394,6 +395,10 @@ float ProtectMult()
 			guns += float(n) * Catalog::gPower[d];
 	}
 	ai.PublishTeamValue(TV_PROTPOW, own + guns);
+	if (Builder::gHomeSet) {
+		ai.PublishTeamValue(TV_HOMEX, Builder::gHomePos.x);
+		ai.PublishTeamValue(TV_HOMEZ, Builder::gHomePos.z);
+	}
 	float team = own + guns;
 	// Only our AI seats publish their power; a human ally reads 0. Their army is shared over every ally, so the AI
 	// seats answer their share of it: with 6 humans beside 2 of ours the whole enemy over our two read 3x+ all game.
@@ -411,6 +416,22 @@ float ProtectMult()
 		team = (t > team) ? t : team;
 		share = float(pubN) / float(mates.length());
 	}
+	// A PUSH IS ANSWERED BY THE SEAT IT REACHES FIRST: the team's army on the far side of the map cannot get there
+	// in time, so each of our seats weighs the enemy nearest its own base against its own guns and army. Weighed as the
+	// team's total against theirs, a seat lost its commander and base to 39 units at minute 9 while the ratio read 0.99
+	// and its army row never grew (his Hide and Seek team game, 12-16). With one seat this is the team reading.
+	array<float> hx, hz;
+	if ((mates !is null) && (mates.length() > 1)) {
+		for (uint i = 0; i < mates.length(); ++i) {
+			const float x = ai.ReadTeamValue(int(mates[i]), TV_HOMEX, -1.f);
+			const float z = ai.ReadTeamValue(int(mates[i]), TV_HOMEZ, -1.f);
+			if ((x >= 0.f) && (z >= 0.f) && (int(mates[i]) != ai.teamId)) {
+				hx.insertLast(x);
+				hz.insertLast(z);
+			}
+		}
+	}
+	const bool local = Builder::gHomeSet && (hx.length() > 0);
 	const float ghost = ai.GetTunable("apex_ghost_weight", TUNE_GHOST_WEIGHT);
 	float thr = 0.f;
 	const int total = aiEnemyMgr.GetEnemyUnitTotal();
@@ -418,16 +439,31 @@ float ProtectMult()
 		const int d = aiEnemyMgr.GetEnemyUnitDefAt(i);
 		if (!ProtectCounts(d) || !Catalog::gMobile[d] || (aiEnemyMgr.GetEnemyUnitLosAt(i) < 0))
 			continue;
+		if (local) {
+			const AIFloat3 ep = aiEnemyMgr.GetEnemyUnitPosAt(i);
+			const float dx0 = ep.x - Builder::gHomePos.x, dz0 = ep.z - Builder::gHomePos.z;
+			const float mine = dx0 * dx0 + dz0 * dz0;
+			bool nearer = false;
+			for (uint k = 0; (k < hx.length()) && !nearer; ++k) {
+				const float dx = ep.x - hx[k], dz = ep.z - hz[k];
+				nearer = (dx * dx + dz * dz) < mine;
+			}
+			if (nearer)
+				continue;
+		}
 		const bool fresh = (ai.frame - aiEnemyMgr.GetEnemyUnitSeenAt(i)) <= 60 * SECOND;
 		thr += Catalog::gPower[d] * (fresh ? 1.f : ghost);
 	}
-	thr *= share;
+	if (local)
+		team = own + guns;
+	else
+		thr *= share;
 	const float ratio = thr / ((team > 1.f) ? team : 1.f);
 	const float cap = ai.GetTunable("apex_protect_cap", TUNE_PROTECT_CAP);
 	gProtMult = (ratio > 1.f) ? ((ratio < cap) ? ratio : cap) : 1.f;
 	if (ai.frame >= gProtLogAt) {
 		gProtLogAt = ai.frame + 30 * SECOND;
-		AiLog("apex: protect t=" + ai.teamId + " theirs=" + int(thr) + " share=" + formatFloat(share, "", 0, 2) + " team=" + int(team) + " army=" + int(own)
+		AiLog("apex: protect t=" + ai.teamId + " local=" + (local ? 1 : 0) + " theirs=" + int(thr) + " share=" + formatFloat(share, "", 0, 2) + " team=" + int(team) + " army=" + int(own)
 			+ " guns=" + int(guns) + " ratio=" + formatFloat(ratio, "", 0, 2) + " mult=" + formatFloat(gProtMult, "", 0, 2));
 	}
 	return gProtMult;

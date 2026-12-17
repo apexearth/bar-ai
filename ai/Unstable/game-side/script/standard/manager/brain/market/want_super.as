@@ -519,6 +519,20 @@ float UncoveredClusterScan(AIFloat3& out at, int depth = 1)
 	return best;
 }
 
+// Seconds one of their silos takes to stock a missile, from the game's silos.
+float SiloStockS()
+{
+	float t = 0.f;
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (SuperClassOf(d) != SC_SILO)
+			continue;
+		CCircuitDef@ cd = Catalog::Def(d);
+		if ((cd !is null) && (cd.GetStockTime() > t))
+			t = cd.GetStockTime();
+	}
+	return (t > 1.f) ? t : 120.f;
+}
+
 // The metal of ours an anti-nuke at `at` keeps from their salvo: under k antis, the missiles past what k stop at once
 // land, so another anti there saves the share of the salvo it stops beyond them.
 float AntiPreventsM(const AIFloat3 &in at)
@@ -527,10 +541,11 @@ float AntiPreventsM(const AIFloat3 &in at)
 	const float salvo = float(Brain::NukeSalvoMax());
 	const float per = Brain::AntiAtOnce();
 	float m = 0.f;
-	for (uint i = 0; i < gOwnBig.length(); ++i) {
-		if ((gOwnBig[i] is null) || (gOwnBig[i].circuitDef is null))
-			continue;
-		const AIFloat3 p = gOwnBig[i].GetPos(ai.frame);
+	// every building a missile takes, not only the dear ones: counted over buildings of 1,200 metal and up, the base an
+	// anti would cover read 13,400 metal at minute 25 beside the nanos, converters and labs around them (12-17)
+	PfRebuild();
+	for (uint i = 0; i < gPfPos.length(); ++i) {
+		const AIFloat3 p = gPfPos[i];
 		if (!OnMap(p) || (p.distance2D(at) >= r))
 			continue;
 		float share = 1.f;
@@ -542,7 +557,7 @@ float AntiPreventsM(const AIFloat3 &in at)
 		} else if (ProtCovered(PROT_ANTINUKE, p, r)) {
 			continue;
 		}
-		m += Catalog::gCostM[int(gOwnBig[i].circuitDef.id)] * share;
+		m += gPfWorth[i] * share;
 	}
 	return m;
 }
@@ -1273,6 +1288,19 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			Brain::NukeSalvoMax();
 			gAntiPrevM = AntiPreventsM(at);
 			gain = gAntiPrevM * Brain::gNpFoeRate;
+		} else if (sc == SC_ANTINUKE) {
+			// UNSEEN IS NOT ABSENT: their silo stands deep in their base where nobody scouts, so it is assumed as our
+			// own nukes assume their anti (apex_nuke_assume_from, his), coming in over the half before. Priced as
+			// insurance only, BARb's silo stood 10 minutes over a base with no anti (his Carrot watch, 12-16)
+			const float T = ai.GetTunable("apex_nuke_assume_from", TUNE_NUKE_ASSUME_FROM) * 60.f;
+			const float t = float(ai.frame) / float(SECOND);
+			const float pSilo = (t <= 0.5f * T) ? 0.f : ((t >= T) ? 1.f : ((t - 0.5f * T) / (0.5f * T)));
+			if (pSilo > 0.f) {
+				gAntiPrevM = AntiPreventsM(at);
+				const float g2 = pSilo * gAntiPrevM / SiloStockS();
+				if (g2 > gain)
+					gain = g2;
+			}
 		}
 		gain *= PlanMul(sc);
 		// the seat's war comes in with its ramp -- but not the team's T3 it builds (EcoSeatT3): at the ramp's square

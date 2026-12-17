@@ -20,6 +20,7 @@
 #include "MoveData.h"
 #include "Map.h"
 #include "Log.h"
+#include "util/Wind.h"
 
 #include <regex>
 //#undef NDEBUG
@@ -329,7 +330,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 	if (makeE < 1.f) {
 		const float windGen = def->GetWindResourceGenerator(resE);
 		if (windGen >= 1.f) {
-			const float avgWind = (circuit->GetMap()->GetMaxWind() + circuit->GetMap()->GetMinWind()) * 0.5f;
+			const float avgWind = utils::AverageWind(circuit->GetMap()->GetMinWind(), circuit->GetMap()->GetMaxWind());
 			makeE = std::min(avgWind, windGen);
 		} else {
 			const float tidalGen = def->GetTidalResourceGenerator(resE);
