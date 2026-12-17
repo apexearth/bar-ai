@@ -1,11 +1,11 @@
-<!-- meta {"date": "2026-12-17", "topic": "economy", "title": "Six maps 1v1 +0 vs BARb hard: wind at the game's expected average", "games": 18, "W": 6, "L": 4, "w": 3, "l": 5, "inc20": 1.07, "verdict": "pending read"} -->
+<!-- meta {"date": "2026-12-17", "topic": "economy", "title": "Six maps 1v1 +0 vs BARb hard: wind at the game's expected average", "games": 18, "W": 6, "L": 4, "w": 3, "l": 5, "inc20": 1.07, "verdict": "kept (f33dcc25): Great Divide 3-0 after 0-3 twice; our metal income at 20 min 58 -> 65; Glacier 0-3 after 3-0 (middle extractors lost in fights); overall 9/9 ahead/behind (was 10/8)"} -->
 # Six maps 1v1 +0 vs BARb hard: wind at the game's expected average
 
 - **Date:** 2026-12-17
 - **Topic:** economy
 - **Purpose:** Wind turbines priced at the game's own expected wind (BAR's Monte Carlo table) instead of the midpoint of the map's range (DLL: CircuitDef makeE and the economy manager). Great Divide 0-20: 14.9 E for 10; Glacier 13.5 for 11; Carrot 9.7 for 9; Altair 20.8 for 19.5; the Comets 3 for 2.5. Same scripts as the head-of-plan batches.
 - **Result:** 18 games: won 6, lost 4, timeouts ahead 3, behind 5; income at 20 min x1.07 ours/theirs
-- **Verdict:** pending read
+- **Verdict:** kept (f33dcc25): Great Divide 3-0 after 0-3 twice; our metal income at 20 min 58 -> 65; Glacier 0-3 after 3-0 (middle extractors lost in fights); overall 9/9 ahead/behind (was 10/8)
 - **Game build tested:** test-32189-2da8472 (18 games) | **his lobby's build:** test-32279-1d0dc3b
 - **Ours:** Apexunlock-lane-unlock-standard
 - **Opponents:** BARb-stable-hard

@@ -1,11 +1,11 @@
-<!-- meta {"date": "2026-12-17", "topic": "economy", "title": "Six maps 1v1 +0 vs v0.5.28: wind at the game's expected average", "games": 18, "W": 4, "L": 6, "w": 5, "l": 3, "inc20": 0.72, "verdict": "pending read"} -->
+<!-- meta {"date": "2026-12-17", "topic": "economy", "title": "Six maps 1v1 +0 vs v0.5.28: wind at the game's expected average", "games": 18, "W": 4, "L": 6, "w": 5, "l": 3, "inc20": 0.72, "verdict": "kept (f33dcc25): our metal income at 20 min 80 -> 87; overall 9/9 ahead/behind (was 10/7), within noise"} -->
 # Six maps 1v1 +0 vs v0.5.28: wind at the game's expected average
 
 - **Date:** 2026-12-17
 - **Topic:** economy
 - **Purpose:** Wind turbines priced at the game's own expected wind (BAR's Monte Carlo table) instead of the midpoint of the map's range (DLL: CircuitDef makeE and the economy manager). Great Divide 0-20: 14.9 E for 10; Glacier 13.5 for 11; Carrot 9.7 for 9; Altair 20.8 for 19.5; the Comets 3 for 2.5. Same scripts as the head-of-plan batches.
 - **Result:** 18 games: won 4, lost 6, timeouts ahead 5, behind 3; income at 20 min x0.72 ours/theirs
-- **Verdict:** pending read
+- **Verdict:** kept (f33dcc25): our metal income at 20 min 80 -> 87; overall 9/9 ahead/behind (was 10/7), within noise
 - **Game build tested:** test-32189-2da8472 (18 games) | **his lobby's build:** test-32279-1d0dc3b
 - **Ours:** Apexnano-lane-nano-standard
 - **Opponents:** Apex-v0.5.28-standard
