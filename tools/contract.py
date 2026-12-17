@@ -755,6 +755,26 @@ def extractor_share_neg(s: Seat):
     return -statistics.mean(out) if out else None
 
 
+def early_board_share_neg(s: Seat):
+    """12-17, his two online team games: the other side walked in and took about two thirds of the map, so a bonus
+    cannot make up for it. Ground is taken fast and kept. This seat's extractors over its own plus the mean opposing
+    seat's, mean of the samples from minute 4 to 12, any game size (negated)."""
+    if not s.stats or not s.foes:
+        return None
+    out = []
+    for r in s.stats:
+        if not 4 * 1800 <= r["frame"] <= 12 * 1800:
+            continue
+        theirs = []
+        for o in s.foes:
+            rows = [x for x in o.stats if x["frame"] <= r["frame"]]
+            theirs.append(float(rows[-1].get("mex", 0) or 0) if rows else 0.0)
+        mine, foe = float(r.get("mex", 0) or 0), statistics.mean(theirs)
+        if mine + foe > 0:
+            out.append(mine / (mine + foe))
+    return -statistics.mean(out) if out else None
+
+
 BASIC_TOWERS = ("armllt", "corllt", "leglht", "armbeamer", "corhllt", "armhlt", "corhlt", "legmg", "leghive", "armrl",
                 "corrl", "legrl")
 
@@ -3116,6 +3136,7 @@ CHECKS = [
     ("large sites open, seconds of income", large_sites_open_s, "mean", 10.0, None),
     ("same costly building started again unpaid /10min", unpaid_duplicate_sites, "mean", 0.25, 0.0),
     ("extractor share, team game, min 8-20 (neg)", extractor_share_neg, "mean", 0.03, None),
+    ("extractor share of the board, min 4-12 (neg)", early_board_share_neg, "mean", 0.03, None),
     ("their basic towers killed /10min (neg)", basic_towers_killed_neg, "mean", 0.5, None),
     ("largest unit type, share of army metal", one_type_army_share, "mean", 0.05, None),
     ("standout share of army (neg)", standout_share_neg, "mean", 0.10, None),
