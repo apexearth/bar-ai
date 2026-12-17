@@ -79,8 +79,6 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `TUNE_STANCE_AGGRO_DEF` = 1.0. See TUNE_STANCE_AGGRO_ARMY.
 - `TUNE_STANCE_UNHELD` = 1 (2026-11-23). His definition: aggressive is an army that outclasses ours, not a few raiders in sight (the stance exists so we strengthen before a superior army kills us). AGGRESSIVE only when the live seen army beats our side's ground army past ANSWER_PARITY, a group at home outweighs the guns reaching it plus our side's army, or raid pressure; contact, contested ground and a raid alone read nothing. Radar kept every raider at home on the influence map, so the old reads went AGGRESSIVE 54% of minutes 10-12 vs 27% without it and gave up the passive greed. With it (plus the walking-cloak and mast fixes) radar on vs off, 18 pairs: won/ahead 0.72 vs 0.56, income at 20 137 vs 128 (results/home-radar). 0 = the old reads.
 - `TUNE_HOME_RADAR` = 1. His 11-20 "radar up before the commander leaves home". Lost to off (0.31 vs 0.67, 72 games) until the stance fix and two fixes on its path: the comship cloak priced the standing 100 e/s while the commander walked (1,000 e/s), and comescort pulled him off a top-ranked mast to the lab at 1.4 min. With them on it beats off (above).
-- `TUNE_RECALL_HOME_FWD` = 0.5. Matches sentinel's CONCERN threshold.
-- `TUNE_HOLD_MEX_GROUND` = 0. His "we decided to retreat and then they kept those mexes". On 0-5-3 vs off 0-3-1: their army is 2.5-3x ours at min 2-4. Off until the opening is fixed.
 - `TUNE_SEEN_HALFLIFE` = 300. 180 s lost win rate and trade in two paired runs.
 - `TUNE_STATIC_DEFENSE_WEIGHT` = 0.5. Half, so a porc base cannot pin the massing quota forever. Unmeasured.
 
@@ -89,7 +87,6 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `TUNE_DEF_MEASURED` = 1. His 10-15. In a 4v4 the measured attack rate was 1-8% of the assumed one. Needs the gadget (S8). On since v0.3.2; `apex: defmeasured-stat`.
 - `TUNE_LEAK_SCREEN_M` = 800. An estimate (~8 Ticks), not measured. Live only in `MexTiltCap`: the `MexFloorFactor` term (`1 - army/screen`, at most 1) never beats the gun floor (`MexGunsWanted` >= 1), so it changes no price (found 11-18; issues/ticks-flank-extractors.md).
 - `TUNE_DEF_SITE_WALK` = 1. His complaint: a con should cover the mex it just built; 0 is the distance-blind arm.
-- `TUNE_DEFEND_LEASH` = 0.55. 0.35 lost more (ceded the corridor's mexes).
 - `TUNE_SHIELD_COVER_FRAC` = 0.5. His "too many shields while there's still no threat". First A/B owed.
 ## Air eco-assassination (manager/air/state.as)
 

@@ -356,17 +356,6 @@ const float TUNE_TRADE_BAD = 0.6f;
 //   the trade ratio is trusted at all.
 const float TUNE_TRADE_VOL = 20.f;
 
-// [toggle 0/1] -- ATTACK/RAID squads reform on the chokepoint behind our front
-//   while the base is under attack and no killing blow is committed, instead of
-//   continuing to roam; 0 disables the recall (they keep fighting wherever their
-//   task sends them).
-const float TUNE_RECALL_HOME = 1.f;
-
-// [fraction 0-1] -- Only squads this far past our own territory
-//   (ForwardFraction) are recalled -- units already fighting near home need no
-//   order, they are already where they are needed. See docs/tunables.md.
-const float TUNE_RECALL_HOME_FWD = 0.5f;
-
 // [toggle 0/1] -- ForwardFraction takes its bearing from the REMEMBERED enemy
 //   centre and its scale from the deepest separation seen, so enemies inside our
 //   base cannot move the axis they are measured on; 0 restores the live-centroid
@@ -377,50 +366,13 @@ const float TUNE_FWD_STABLE = 1.f;
 //   genuinely moves is eventually re-normalised.
 const float TUNE_FWD_SPAN_HALFLIFE = 300.f;
 
-// [toggle 0/1] -- Units on clearly-lost ground pull back behind the nearest
-//   fence tower; 0 disables the withdraw system.
-const float TUNE_WITHDRAW = 1.f;
-
 // [elmos] -- Radius in which allied power counts toward a unit's local odds
 //   when judging whether to withdraw.
 const float TUNE_WITHDRAW_ALLY_R = 600.f;
 
-// [elmos] -- How far behind the sheltering tower (toward home) a withdrawing
-//   unit stands.
-const float TUNE_WITHDRAW_BEHIND = 220.f;
-
-// [influence] -- Ground counts as clearly losing when net influence (ally
-//   minus enemy) is below minus this.
-const float TUNE_WITHDRAW_INFL = 1.f;
-
-// Already behind the guns: nothing to do but fight.
-const float TUNE_WITHDRAW_NEAR = 300.f;
-
 // [ratio] -- Withdraw when local enemy threat exceeds our local strength times
 //   this.
 const float TUNE_WITHDRAW_ODDS = 1.5f;
-
-// [flag] -- A unit standing within its own range of a mex spot we hold or could
-//   claim ignores the influence and incoming-group withdrawals while the odds
-//   are not against it; the outgunned, losing-trade, leash and base-attacked
-//   pull-backs still apply. 0 restores the withdrawals. See docs/tunables.md.
-const float TUNE_HOLD_MEX_GROUND = 0.f;
-
-// [seconds] -- A withdrawing unit's pull-back order is re-issued at most once
-//   per this interval.
-const float TUNE_WITHDRAW_REISSUE = 6.f;
-
-// [seconds] -- How far back the local-trade ledger looks: combat deaths older
-//   than this no longer say who is winning the spot.
-const float TUNE_TRADE_WINDOW = 15.f;
-
-// [ratio] -- The trade trigger: pull back when our combat metal dead nearby
-//   exceeds theirs times this (0 disables via the floor).
-const float TUNE_LOSING_TRADE = 3.f;
-
-// [metal] -- Ignore the trade trigger until at least this much of OUR combat
-//   metal died nearby -- one cheap death is noise, not a verdict.
-const float TUNE_LOSING_FLOOR = 250.f;
 
 
 // [ratio] -- metal-vs-metal army ratio (ours/theirs) at which the massed pool
@@ -498,16 +450,6 @@ const float TUNE_BOMB_DEFEND_AA = 1000.f;
 // [toggle 0/1] -- Chargers (beeline supers) defend home instead of striking
 //   while the base is being hit; 0 lets them keep charging.
 const float TUNE_DEFEND_HOME = 1.f;
-
-// [fraction 0-1] -- A DEFEND-task unit farther forward than this (on losing
-//   ground) is recalled first -- it is in the wrong place by the task's own
-//   meaning. See docs/tunables.md.
-const float TUNE_DEFEND_LEASH = 0.55f;
-
-// apex_hold_committed: units standing on ground the enemy's guns cover are
-//   never given solo pull-out orders -- the split (half fights, half runs) loses
-//   the fight twice. See docs/tunables.md.
-const float TUNE_HOLD_COMMITTED = 1.f;
 
 // [ratio] -- A tower's counted reach is capped at the light tower's range
 //   times this, so one big gun cannot claim the whole line is covered.
@@ -880,16 +822,6 @@ const float TUNE_MEX_GUARD_FAR = 3.f;
 //   regardless of the threat read (the sensor is the documented liar); working
 //   rezzers are untouched.
 const float TUNE_REZZER_FWD = 0.25f;
-
-// [elmos] -- Pre-contact consolidation: a DEFEND unit within this of a tracked
-//   incoming group compares local ally metal against the pack and falls back to
-//   the rally BEFORE contact.
-const float TUNE_CONSOLIDATE_R = 2000.f;
-
-// [ratio] -- Local ally metal times this must meet the tracked pack's metal or
-//   the defender consolidates; 1 = meet them at even strength or from behind the
-//   guns.
-const float TUNE_CONSOLIDATE_EDGE = 1.f;
 
 // [0/1] -- A fighter tasked while armed enemies engage where it stands defends that spot
 //   until they are gone (C++ MakeTask), and a defender beside our structures does not

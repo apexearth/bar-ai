@@ -23,7 +23,7 @@ Two gadgets emit everything (installed by `deploy_ai.py gadgets`, enabled by
 - The apex AI itself logs `apex: unit-destroyed ... curTask=... fwd=...
   fhist=[f2@1234;W@5678]` — the task at death, forward fraction, and the fight
   history: `fN` = elected to fight type N (index into deaths.py's FIGHT list),
-  `W` = withdraw.as ordered it back behind our guns.
+  `W` = a script pull-back (the withdraw layer, deleted 12-17; old games only).
 
 ## The workflow
 

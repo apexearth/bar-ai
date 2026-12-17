@@ -135,9 +135,8 @@ BARb on 2026-09-07, with additions since: the team push and focus (`AttackTask`,
 the bomber formation. The script side (`manager/military/`) decides **use**, not micro:
 `hooks.as` elects a fight task per unit (massing pool, raid pack, escort, cover, fodder,
 charger); `massing.as` sets the pool's leave bar; `posture.as`/`stance.as` hold, defend or
-attack; `raid.as` asks for raids on scored enemy spots; `withdraw.as` recalls; `nnhunt.as`,
-`nnstrike.as`, `nnsiege.as`, `nnraid.as` are the decisions to hunt their army, strike a timing
-window, siege a fort, raid. Under `TUNE_COM_FIGHT` (off) `comfight.as` fights every ground squad
+attack; `raid.as` scores enemy spots for raids; `combatreg.as` is the roll call of our fighting
+units; `nnhunt.as` decides to hunt their army. Under `TUNE_COM_FIGHT` (off) `comfight.as` fights every ground squad
 in reach of an armed enemy out on paper each second and overrides its task through
 `SetScriptMove`. The estimate is scaled by the team's running real/predicted metal (lost and killed
 apart, team board; a prediction covers one engaged segment, retaken when the group or the enemy in
@@ -146,12 +145,7 @@ abandons (our metal and open spots in the threat's reach, times the share of the
 destroys) plus the walk out and back, and a verdict moves only past the measured error band. Else
 it falls back to the nearest friendly strength where the pooled estimate pays, onto one shared
 point against their largest group; attack groups out of contact walk onto the enemy group they beat
-by more than the band (defeat in detail); `nnraid.as` packs and split-off packs price their loss
-with the same calibrated fight. A raid GO pulls every raider in the home pools and spare escorts
-onto the one live pack, wherever it is; under `TUNE_GATHER` (off, `gather.as`) the pack in the
-field and the raiders at home are priced as two groups, a GO launches the home group whole as a new
-pack whose members never change, and their army counts at the target if it can arrive while the
-pack walks and works. The same switch closes every squad's join window (`joinwin.as`, C++
+by more than the band (defeat in detail). `TUNE_GATHER` (off) closes every squad's join window (`joinwin.as`, C++
 `IFighterTask::JoinOpen`): a fighter task is OPEN while it forms and COMMITTED from its launch (the
 pool's promotion, a detach, ATTACK/RAID/BOMB tasks on their first update, a script launch with its
 claimed roster admitted for 10 s, a siege when the script calls it ready) until it is home again;
@@ -185,11 +179,11 @@ task takes its side from its first member (`IFighterTask::IsStockTask`), and gro
 
 | Layer | Files | What it overrides | Under the switch |
 |---|---|---|---|
-| Election | `military/hooks.as` `MakeTaskInner` (air hunt/hold/strike/cover, looks, late fighters, AA guard, rolling bomb, comfight eco, flank, raid pull, siege, escort, cover pool, fodder/spam, charger, superguard, massing pool) | stock `DefaultMakeTask` | first line: `DefaultMakeTask` (`stock.army`) |
-| Posture, massing, holds | `posture.as`, `massing.as`, `nnpost.as`, `superguard.as`, `market/earlyball.as` bar | `quota.attack`/`raid.min`, hold pools, def retreat values, held supers | `UpdatePosture` returns after its analysis and publishes; `UpdateSpamPosture`, `UpdateNnPost`, `ReleaseHeldSupers` return; hold-pool bindings drop |
-| Decisions that move the army | `nnhunt.as`, `nnstrike.as`, `nnsiege.as`, `nnmassodds.as`, `nnarmy.as`, `market/armynet.as`, `market/plannet.as` `TeamPush` | `SetFocus`, siege tasks, board odds/mass/flank/split/commit/stage/retreat/one-army | update returns; C++ board multipliers 1, focus bindings drop |
-| Raids | `raid.as`, `nnraid.as`, `gather.as`, `joinwin.as` | raid tasks, goals, pulls, packs, join window | updates return; `SetRaidGoal`/`Join*` drop; `apex_gather` 0 |
-| Fights and pull-backs | `comfight.as`, `withdraw.as`, `joinfight.as`, `flankguard.as`, `guardposts.as`, `gift.as` | script moves, keep-out rings, aborts, flank guards, army gifts | updates return; `SetScriptMove`/`SetKeepOut`/`RemoveUnit`/`Abort`/`GiveUnits` drop |
+| Election | `military/hooks.as` `MakeTaskInner` (air hunt/hold/strike/cover, late fighters, AA guard, rolling bomb, comfight eco, escort, cover pool, fodder/spam, charger, massing pool) | stock `DefaultMakeTask` | first line: `DefaultMakeTask` (`stock.army`) |
+| Posture, massing, holds | `posture.as`, `massing.as`, `nnpost.as`, `market/earlyball.as` bar | `quota.attack`/`raid.min`, hold pools, def retreat values, held supers | `UpdatePosture` returns after its analysis and publishes; `UpdateSpamPosture`, `UpdateNnPost`, `ReleaseHeldSupers` return; hold-pool bindings drop |
+| Decisions that move the army | `nnhunt.as`, `market/armynet.as` | `SetFocus`, siege tasks, board odds/mass/flank/split/commit/stage/retreat/one-army | update returns; C++ board multipliers 1, focus bindings drop |
+| Raids | `joinwin.as` | join window | `SetRaidGoal`/`Join*` drop; `apex_gather` 0 |
+| Fights | `comfight.as`, `joinfight.as`, `guardposts.as`, `gift.as` | script moves, keep-out rings, aborts, flank guards, army gifts | updates return; `SetScriptMove`/`SetKeepOut`/`RemoveUnit`/`Abort`/`GiveUnits` drop |
 | Utilities on units | `unblock.as`, `unstick.as`, `brain/yard.as`, `market/execute.as` reclaim move | per-unit moves, unit control | per-unit `StockQuietUnit` |
 | Escorts and support | `market/guards.as`, `market/escnet.as` | guard elections, escort recruit, support spots | sweeps return; support bindings drop |
 | Retreat tables | `catalog.as` curve, `market/army.as` `RetreatRefresh` | per-def retreat thresholds | skipped (JSON values stand) |

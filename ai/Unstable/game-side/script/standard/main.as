@@ -215,7 +215,7 @@ void UpdateChunk(int c)
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Military::UpdateDeathLedger(); Perf::Add("up.deathledger", _t); }
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::AatUpdate(); Perf::Add("up.aathreat", _t); }
 	} else if (c == 2) {
-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateWithdraw(); Military::AttackModTick(); Military::SpamWatch(); Perf::Add("up.withdraw", _t); }
+		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::AttackModTick(); Military::SpamWatch(); Perf::Add("up.attackmod", _t); }
 		{ double _t = Perf::T0(); Military::UpdateComFight(); Perf::Add("up.comfight", _t); }
 		{ double _t = Perf::T0(); Military::UpdateSquads(); Perf::Add("up.squads", _t); }
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::EscortSweep(); Perf::Add("up.escortsweep", _t); }
@@ -388,6 +388,7 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
 	Market::LiftNoteDead(unit);
 	if (unit is null)
 		return;
+	Military::DropCombatUnit(int(unit.id));
 	Military::SpamNoteDeath(unit);
 	Market::CalibNoteGone(unit, false);
 	Market::ComUnitDead(unit);
@@ -437,7 +438,6 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
 				ai.GetElevationAt(at) < 0.f);
 		if (Market::PersOn())
 			Market::PersNoteLoss(int(cdef.id), cdef.costM);
-		Military::NoteLocalDeath(at, cdef.costM, true);
 		Builder::NoteWreckField(at, cdef.costM);
 	}
 	// OUR COMMANDER'S CORPSE IS A RESURRECTION JOB, not food (apexearth:
@@ -601,7 +601,6 @@ void AiEnemyDestroyed(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 	double hkT = Perf::T0();
 	Military::NoteEnemyKill(edef.costM, Military::ForwardFraction(pos), byUs,
 			ai.GetElevationAt(pos) < 0.f);
-	Military::NoteLocalDeath(pos, edef.costM, false);
 	if (edef.IsMobile())
 		Builder::NoteWreckField(pos, edef.costM);
 	Air::NoteEnemyDeath(edef, pos, byUs);

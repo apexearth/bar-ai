@@ -25,7 +25,7 @@
 #include "military/guardposts.as"   // idle home units posted where building cover is missing
 #include "military/raid.as"        // ask for a raid and pull the units to make one
 #include "military/raidmath.as"    // what the deleted raid director left that pricing reads
-#include "military/withdraw.as"   // pull a losing squad back under our guns
+#include "military/combatreg.as"  // our fighting units, the only roll call of the army
 #include "military/comfight.as"   // one fight estimate per group: engage what it beats, else fall back and pool
 #include "military/army/assess.as"  // apex_squads: the one assessment, on comfight's calibrated paper
 #include "military/army/squad.as"   // a squad's state machine and the one order path to an owned unit

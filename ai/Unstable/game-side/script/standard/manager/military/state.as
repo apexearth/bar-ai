@@ -15,11 +15,8 @@ namespace Military {
 // the army has rebuilt. The aim is to stop donating metal and make the enemy
 // feed us instead.
 //------------------------------------------------------------------------------
-// Metal standing in our own tracked combat units, refreshed each withdraw.as
-// pass. aiMilitaryMgr.armyCost read ~40% of what the field telemetry showed
-// (2026-08-20: 2054 against armyReal 5500), and every aggression gate that
-// trusted it held forever; this is the count of units we can actually walk.
-// Declared here because massing.as loads before withdraw.as in the shim.
+// Metal standing in our registered combat units (combatreg.as). aiMilitaryMgr.armyCost read ~40% of the
+// field telemetry (2026-08-20: 2054 against armyReal 5500).
 float gTrackedCost = 0.f;
 // Farthest FINISHED rear structure from home, in elmos -- the built base's
 // real extent, fed to the C++ base-defence ring (main.as AiUnitFinished

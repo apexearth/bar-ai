@@ -988,30 +988,14 @@ GROUPS = [
                      "positioning decision, not a retreat toggle.",
              "reads": "manager/military/withdraw.as",
              "knobs": [
-                 ("TUNE_WITHDRAW", "OFF leaves units fighting on lost ground"),
                  ("TUNE_WITHDRAW_ODDS", "tolerates worse local odds before "
                   "pulling a unit back"),
-                 ("TUNE_WITHDRAW_BEHIND", "pulls back further behind the "
-                  "sheltering tower"),
-                 ("TUNE_RECALL_HOME", "squads reform on the chokepoint behind "
-                  "our front while a hold is on"),
-                 ("TUNE_DEFEND_LEASH", "lets a defending unit chase further "
-                  "forward before it is recalled"),
-                 ("TUNE_HOLD_MEX_GROUND", "a unit within its own range of a mex "
-                  "spot we hold or could claim stands through the influence and "
-                  "incoming-group withdrawals while the odds are not against it "
-                  "— the contested middle mexes are held, not handed over. OFF "
-                  "restores the withdrawals"),
                  ("TUNE_BIRTH_DEFEND", "ON: a unit that comes out of a lab (or "
                   "is re-tasked) while enemies are attacking where it stands "
                   "defends that spot until they are gone, unless the odds there "
                   "are hopeless; and a defender next to our buildings counts "
                   "their guns and what the lab will finish, and regroups at "
                   "them instead of walking off to a rally point"),
-                 ("TUNE_HOLD_COMMITTED", "units already under enemy fire are "
-                  "never given solo pull-out orders — the force stands or was "
-                  "never engaged. OFF restores per-unit withdrawal everywhere, "
-                  "the split (half fights, half runs) that loses both halves"),
                  ("TUNE_RETREAT_FLOOR", "units start fleeing at a higher HP "
                   "fraction — the cheapest unit's threshold; each unit adds "
                   "cost/apex_retreat_cost_scale on top. Stock's 0.6 lost 93% "
@@ -1019,15 +1003,6 @@ GROUPS = [
                   "flee dies anyway"),
                  ("TUNE_RETREAT_COST_SCALE", "lower = expensive units flee "
                   "earlier (threshold adds cost divided by this)"),
-                 ("TUNE_LOSING_TRADE", "the casualty-scoreboard pull-back: "
-                  "lower = leave a fight sooner once our dead outweigh "
-                  "theirs nearby; the map sensors both lag, dead units "
-                  "don't"),
-                 ("TUNE_LOSING_FLOOR", "our combat metal that must die "
-                  "nearby before the scoreboard speaks — lower = more "
-                  "trigger-happy on the first losses"),
-                 ("TUNE_TRADE_WINDOW", "seconds the casualty scoreboard "
-                  "remembers — longer = slower to forgive a bad spot"),
              ]},
             {"title": "Where the army stands",
              "what": "The staging anchor: the point the army gathers on and "
