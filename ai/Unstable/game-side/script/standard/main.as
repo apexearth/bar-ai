@@ -24,10 +24,6 @@
 #include "manager/brain/market.as"    // the Want market: proposers + pricing (prototype 1)
 #include "manager/military/nnpost.as" // the army's posture as a recorded draw; reads Market's net state
 #include "manager/military/nnhunt.as" // hunt their biggest army, or not: a recorded draw
-#include "manager/military/nnstrike.as" // timing windows, and strike their economy in one or not: a recorded draw
-#include "manager/military/nnsiege.as" // siege a fortification with units that outrange it, or not: a recorded draw
-#include "manager/military/nnmassodds.as" // pool size and squad odds: recorded draws on today's numbers
-#include "manager/military/nnarmy.as"     // split, commit, stage, stand, retreat: the army's shape on the net
 #include "manager/economy.as"
 #include "manager/air.as"
 #include "manager/frontline.as"
@@ -228,7 +224,7 @@ void UpdateChunk(int c)
 	} else if (c == 3) {
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::EscNetDecide(); Market::EcoNetDecide(); Market::ArmyNetDecide(); Perf::Add("up.escecontnets", _t); }
 	} else if (c == 4) {
-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::PlanNetDecide(); Market::PlanPriceTick(); Market::StrikeTick(); Market::ThinkTick(); Market::TeamPush(); Market::AirPlantNetDecide(); Market::VersionBanner(); Military::AllyAskWatch(); Military::JoinFightWatch(); Perf::Add("up.planpush", _t); }
+		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::PlanNetDecide(); Market::PlanPriceTick(); Market::StrikeTick(); Market::ThinkTick(); Market::AirPlantNetDecide(); Market::VersionBanner(); Military::AllyAskWatch(); Military::JoinFightWatch(); Perf::Add("up.planpush", _t); }
 		if (Market::PersOn()) { double _t = Perf::T0(); Market::PersTick(); Perf::Add("up.persona", _t); }
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::UpkeepTick(); Perf::Add("up.upkeep", _t); }
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::RushUpdate(); Perf::Add("up.rush", _t); }
@@ -261,10 +257,6 @@ void UpdateChunk(int c)
 		if (UpEvery(4, 1)) { double _t = Perf::T0(); Military::UpdatePosture(); Perf::Add("up.posture", _t); }
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateNnPost(); Perf::Add("up.nnpost", _t); }
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Military::UpdateHunt(); Perf::Add("up.hunt", _t); }
-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateStrike(); Perf::Add("up.strike", _t); }
-		if (UpEvery(2, 0)) { double _t = Perf::T0(); Military::UpdateSiege(); Perf::Add("up.siege", _t); }
-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateMassOdds(); Perf::Add("up.massodds", _t); }
-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateArmyHeads(); Perf::Add("up.armyheads", _t); }
 	} else if (c == 7) {
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateLooks(); Perf::Add("up.looks", _t); }
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::UpdateDefNet(); Perf::Add("up.defnet", _t); }
@@ -560,8 +552,6 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 	if (WasFinished(int(unit.id))) {
 		Market::AatNoteLoss(unit.GetPos(ai.frame), cdef, attackerDef);
 		Military::HuntNoteDeath(unit.GetPos(ai.frame), cdef.costM, true, true);
-		Military::WindowNoteDeath(int(cdef.id), unit.GetPos(ai.frame), cdef.costM, true, true);
-		Military::SiegeNoteDeath(unit.GetPos(ai.frame), cdef.costM, true, true);
 	}
 	if ((Catalog::gExtractsM[int(cdef.id)] > 0.f) && WasFinished(int(unit.id))) {
 		Market::NoteMexKilled();
@@ -628,8 +618,6 @@ void AiEnemyDestroyed(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 	Military::CfNoteEnemyDeath(edef, pos, byUs);
 	Military::SqNoteEnemyDeath(edef, pos, byUs);
 	Military::HuntNoteDeath(pos, edef.costM, false, byUs);
-	Military::WindowNoteDeath(int(edef.id), pos, edef.costM, false, byUs);
-	Military::SiegeNoteDeath(pos, edef.costM, false, byUs);
 	Military::FlankNoteKill(pos, edef.costM, byUs);
 	if (edef.IsMobile() && Catalog::ValidId(int(edef.id)) && !Catalog::gFlyer[int(edef.id)])
 		Market::DefSiteNoteKill(pos, edef.costM);

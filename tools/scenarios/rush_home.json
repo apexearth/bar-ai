@@ -1,0 +1,22 @@
+{
+  "about": "the Valley rush (his 12-17 online game): their commander with 4 Hammers and 3 Thuds walks into our base while our army of 10 Pawns and 4 Rockos stands 1500 out on the map; our commander works at home beside two light turrets",
+  "passes": "the army comes home and fights as one: most of the attackers die and little of the base is lost",
+  "map": "Geyser Plains",
+  "seconds": 150,
+  "enemy": "none",
+  "units": [
+    {"side": 0, "def": "armlab", "n": 1, "at": ["s0", 0, 0], "order": "ai"},
+    {"side": 0, "def": "armmex", "n": 4, "at": ["s0", -200, 150], "spacing": 120, "order": "ai"},
+    {"side": 0, "def": "armsolar", "n": 6, "at": ["s0", 0, -250], "spacing": 90, "order": "ai"},
+    {"side": 0, "def": "armllt", "n": 2, "at": ["s0", 250, 0], "spacing": 200, "order": "ai"},
+    {"side": 0, "def": "armpw", "n": 10, "at": ["s0", -1500, 0], "spacing": 50, "order": "ai"},
+    {"side": 0, "def": "armrock", "n": 4, "at": ["s0", -1500, 200], "spacing": 50, "order": "ai"},
+    {"side": 1, "def": "armlab", "n": 1, "at": ["s1", 0, 0], "order": "ai"},
+    {"side": 1, "def": "corcom", "n": 1, "at": ["s0", 1100, 0], "order": "fight", "to": ["s0", 0, 0]},
+    {"side": 1, "def": "armham", "n": 4, "at": ["s0", 1150, 120], "spacing": 40, "order": "fight", "to": ["s0", 0, 0]},
+    {"side": 1, "def": "corthud", "n": 3, "at": ["s0", 1150, -120], "spacing": 40, "order": "fight", "to": ["s0", 0, 0]}
+  ],
+  "expect": [
+    {"killed:armham": [">=", 3], "killed:corthud": [">=", 2]}
+  ]
+}

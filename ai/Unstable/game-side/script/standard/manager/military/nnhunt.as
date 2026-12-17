@@ -576,7 +576,7 @@ void UpdateHunt()
 	}
 	// An army newly on our ground is decided now, not on the clock; one unseen
 	// for as long as the hunt takes to call a group gone is new.
-	if (!StrikeHoldsFocus() && !(gHtOn && gHtIc)) {
+	if (!(gHtOn && gHtIc)) {
 		AIFloat3 ip;
 		float im = 0.f, isl = 0.f;
 		const bool intr = InterceptTarget(ip, im, isl);

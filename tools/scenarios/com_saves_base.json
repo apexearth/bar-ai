@@ -1,0 +1,17 @@
+{
+  "about": "raiders shoot our solar field 650 from our commander while he works at home (the Valley game: the commanders built while the base died)",
+  "passes": "the commander goes to the field and kills them: the field mostly stands",
+  "map": "Geyser Plains",
+  "seconds": 120,
+  "enemy": "none",
+  "commanders": "keep",
+  "units": [
+    {"side": 0, "def": "armlab", "n": 1, "at": ["s0", 250, 150], "order": "ai"},
+    {"side": 0, "def": "armmex", "n": 2, "at": ["s0", -250, 150], "spacing": 120, "order": "ai"},
+    {"side": 0, "def": "armsolar", "n": 8, "at": ["s0", 0, -650], "spacing": 90, "order": "ai"},
+    {"side": 1, "def": "armpw", "n": 6, "at": ["s0", 0, -1700], "spacing": 40, "order": "fight", "to": ["s0", 0, -650]}
+  ],
+  "expect": [
+    {"killed:armpw": [">=", 5], "lost:armsolar": ["<=", 3]}
+  ]
+}
