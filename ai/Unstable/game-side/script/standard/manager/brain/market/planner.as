@@ -2974,7 +2974,28 @@ bool PnSitePulled(CCircuitUnit@ unit, PnProj@ p)
 	return (p.hot > 0) && !Builder::EscortCovers(unit, p.framed ? p.framePos : p.w.pos);
 }
 
+// A JOB FAR FROM HIS START IS ONE RAIDERS CHASE THE COMMANDER OFF, and then the walk and the job are lost: on our half
+// that, not his death, is what a trip risks (80 games, 12-16: 156 forced retreats there, none fatal; past the middle
+// ComTripCharge prices his death). The rate rises with distance from his start, at half of it on average while he walks out.
+float PnComChaseKeep(CCircuitUnit@ unit, const AIFloat3& in at, float jobS)
+{
+	if ((unit is null) || (unit.circuitDef is null) || !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
+			|| unit.circuitDef.IsAbleToFly() || !Builder::gHomeSet)
+		return 1.f;
+	const int cd = int(unit.circuitDef.id);
+	const float sp = (Catalog::gSpeed[cd] > 1.f) ? Catalog::gSpeed[cd] : 1.f;
+	const float walk = unit.GetPos(ai.frame).distance2D(at) / sp;
+	const float p = ai.GetTunable("apex_com_chase", TUNE_COM_CHASE) * at.distance2D(Builder::gHomePos)
+			* (0.5f * walk + ((jobS > 0.f) ? jobS : 0.f));
+	return (p >= 1.f) ? 0.f : (1.f - p);
+}
+
 float PnRoad(CCircuitUnit@ unit, PnProj@ p)
+{
+	return PnRoadRaw(unit, p) * PnComChaseKeep(unit, p.w.pos, p.w.buildSec);
+}
+
+float PnRoadRaw(CCircuitUnit@ unit, PnProj@ p)
 {
 	if ((ai.GetTunable("apex_hot_road_memo", TUNE_HOT_ROAD_MEMO) > 0.f) && unit.HotRoadTo(p.w.pos))
 		return 0.f;

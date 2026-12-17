@@ -103,6 +103,7 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `TUNE_COMM_FWD_CAP` = 0.25. Minutes forward per 6 games 10-11 -> 0. The election bound is `ComFar` now.
 - `TUNE_COMM_FLEE_INFLUENCE` = 0.01. Reads the influence map, never GetBuilderThreatAt (S9).
 - `TUNE_COM_FOE_HAZ` = 0.0018. Our commanders died on their half 3 times in 27.5 commander-minutes there (55 games, 12-14..16): per second. Prices his trips past the middle at that rate times his stake (everything we own where his death ends the game).
+- `TUNE_COM_CHASE` = 1.5e-6. Raids that chase our commander off a job on our own half, per second, per elmo his job stands from his start: 156 forced retreats in 25 commander-hours on our half (80 games, Red Comet +0 vs BARb hard, 12-16), 0.00075/s within 800, 0.0016 at 800-1600, 0.0037 at 1600-2400, no deaths. The live raid hazard reads the same at every distance until it has data. A trip loses its job with that chance over his walk (at half the rate, rising as he goes) and the job; his 12-16 replay: sent to extractors 2,000 and 2,900 out, then 2 minutes flipping between fleeing and fighting.
 
 ## Air
 
