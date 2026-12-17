@@ -290,12 +290,6 @@ const float TUNE_INCOMING_DANGER_PAD = 500.f;
 //   a possible incoming push.
 const float TUNE_INCOMING_NOTICE_R = 4500.f;
 
-// RAID_ASK [0/1] -- 1 = the raid director ASKS for a raid: it finds enemy
-//   ground nothing is holding, sizes a pack against what does hold it, and
-//   pulls units out of their current tasks to make it. 0 = the stock pool
-//   only, which waits for raiders to trickle in and merge. See docs/tunables.md.
-const float TUNE_RAID_ASK = 1.f;
-
 // [seconds] -- EXPERIMENT, default off. A no-retreat bar at units cheaper
 //   than this many seconds of income measured army K/D 0.33 to 0.11 (retreat is
 //   also disengage-and-repair).

@@ -57,6 +57,9 @@ bool StockQuietAir(const string &in tag)
 	return !OurAir() && StockQuiet(tag);
 }
 
+// the C++ squad gathering (apex_gather), 0 under the stock army
+bool GthOn() { return ai.GetTunable("apex_gather", TUNE_GATHER) > 0.f; }
+
 // the join window as the air wing reads it: under our air its own value, not the stock army's 0
 bool AirGthOn()
 {

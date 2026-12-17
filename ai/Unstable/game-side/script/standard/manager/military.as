@@ -24,13 +24,12 @@
 #include "military/fightcensus.as"  // live fighter pools by fight type, once a game-minute
 #include "military/guardposts.as"   // idle home units posted where building cover is missing
 #include "military/raid.as"        // ask for a raid and pull the units to make one
-#include "military/nnraid.as"      // the raid priced and decided: GO at the best target or WAIT
+#include "military/raidmath.as"    // what the deleted raid director left that pricing reads
 #include "military/withdraw.as"   // pull a losing squad back under our guns
 #include "military/comfight.as"   // one fight estimate per group: engage what it beats, else fall back and pool
 #include "military/army/assess.as"  // apex_squads: the one assessment, on comfight's calibrated paper
 #include "military/army/squad.as"   // a squad's state machine and the one order path to an owned unit
 #include "military/army/army.as"    // owns the ground army, hands squads their intent
-#include "military/gather.as"     // raid packs launch whole from the gathered raiders and keep their members
 #include "military/territory.as"    // what we hold, where the border and front are
 #include "military/defenceline.as"  // the front gun and AiMakeDefence
 #include "military/airthreat.as"    // enemy air scaling and heavy AA caps

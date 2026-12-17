@@ -585,12 +585,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			return null;   // it left its wave's cover: held for the next one
 		}
 	}
-	// A ROLLING BOMB IS NEVER PACKED. It is roled `raider`, so the director
-	// would pull it into a pack and the pack would walk it in formation: one
-	// blast then takes the whole group, and the walk spends the surprise that
-	// is the only thing it carries. It keeps stock raider routing, alone.
+	// a rolling bomb walks alone on stock raider routing: in a group one blast takes them all
 	if (IsRollingBomb(cdef)) {
-		DropRaidClaim(int(unit.id));
 		return NoteElect("bomb.solo", aiMilitaryMgr.DefaultMakeTask(unit));
 	}
 	// split off a group by a threat that counters it: round it, to their economy (comfight.as)
@@ -598,14 +594,6 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		IUnitTask@ ct = JwJoinable(CfEcoTaskFor(int(unit.id)), unit);
 		if (ct !is null)
 			return NoteElect("comfight.eco", ct);
-	}
-	// A UNIT THE RAID DIRECTOR PULLED goes to the pack, ahead of every duty
-	// below -- it was taken off one of them on purpose. See raid.as.
-	if (RaidClaimed(int(unit.id))) {
-		DropRaidClaim(int(unit.id));
-		IUnitTask@ pack = JwJoinable(RaidTaskFor(unit), unit);
-		if (pack !is null)
-			return NoteElect("raid.pull", pack);
 	}
 	// ESCORT DUTY outranks the pools for cheap ground army: an exposed
 	// constructor without an escort claims one guard (Market keeps the

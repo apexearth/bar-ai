@@ -1,68 +1,6 @@
 namespace Military {
 
-//------------------------------------------------------------------------------
-// THE RAID IS ASKED FOR, NOT WAITED FOR.
-//
-// apexearth 2026-09-05: "I don't see why higher level knowledge can't choose to
-// do a raid. If we know that there are some pretty undefended areas we should
-// be able to ask for a raid, and pull units from wherever seems appropriate in
-// order to make a raid happen."
-//
-// The C++ pool is the opposite shape. DefaultMakeTask drops each raider into
-// its own one-unit CDefendTask and a pack exists only if enough of them happen
-// to merge before quota.raid.min; measured, thirteen raiders reached that pool
-// in one 16-minute game and no raid ever formed. Here the decision comes first:
-// find ground of theirs worth taking that nothing is holding, size the pack
-// against what IS holding it, then take the units out of whatever they are
-// doing and hand them to a raid task.
-//
-// What this does NOT do is choose where the pack goes. CRaidTask::FindTarget
-// owns that and is already economy-first; nothing in the bindings can hand a
-// fighter task a target. So the ground found here decides WHETHER to raid and
-// HOW BIG, and the task picks the door.
-//------------------------------------------------------------------------------
-
-IUnitTask@ gAskTask;         // the pack being assembled, if one is
-array<int> gAskClaim;        // pulled units, waiting to re-elect onto it
-int   gAskAt = -999999;
-float gAskNeed = 0.f;        // power the pack is being built to
-AIFloat3 gAskTarget;
-bool  gAskHas = false;
-int   gAskLogAt = -999999;
-int   gAskPulled = 0;        // cumulative, for the log
-
-bool RaidClaimed(int id)
-{
-	for (uint i = 0; i < gAskClaim.length(); ++i) {
-		if (gAskClaim[i] == id)
-			return true;
-	}
-	return false;
-}
-
-void DropRaidClaim(int id)
-{
-	for (uint i = 0; i < gAskClaim.length(); ++i) {
-		if (gAskClaim[i] == id) {
-			gAskClaim.removeAt(i);
-			return;
-		}
-	}
-}
-
-// The pack, created on the first claimed unit's re-election rather than up
-// front: an empty fighter task is a task the manager may reap before anything
-// reaches it.
-IUnitTask@ RaidTaskFor(CCircuitUnit@ unit)
-{
-	if ((gAskTask !is null) && !gAskTask.IsDead())
-		return gAskTask;
-	@gAskTask = aiMilitaryMgr.Enqueue(TaskF::Common(Task::FightType::RAID));
-	NrApplyGoal(gAskTask);
-	// born at the GO: its roster is what that GO claimed
-	JwCommit(gAskTask, gAskClaim, int(unit.id));
-	return gAskTask;
-}
+// Raid ground and power: what the army layer and pricing read about raiding.
 
 float TaskPower(IUnitTask@ t)
 {
@@ -88,65 +26,6 @@ float TaskPower(IUnitTask@ t)
 // that would shoot at us there; the best spot is the most metal per unit of
 // guard. Returns false when nothing of theirs has been seen at any of them,
 // which is the honest reading before contact.
-// METAL MAPS HAVE NO SPOTS, so the spot loop has nothing to score. A grid at
-// the threat pitch stands in for the spot list there, a few cells per update,
-// and the best of the last sweep is what RaidTarget answers with.
-array<AIFloat3> gRaidCells;
-uint  gRaidCellI = 0;
-bool  gRaidGridHas = false;
-AIFloat3 gRaidGridAt;
-float gRaidGridGuard = 0.f;
-float gRaidCurScore = 0.f;
-bool  gRaidCurHas = false;
-AIFloat3 gRaidCurAt;
-float gRaidCurGuard = 0.f;
-
-void RaidGridStep()
-{
-	if (!Builder::gHomeSet || !Market::gSpotsCached || (Market::gAllSpots.length() > 0))
-		return;
-	const float r = ai.GetTunable("apex_threat_r", TUNE_THREAT_R);
-	if (r <= 1.f)
-		return;
-	if (gRaidCells.length() == 0) {
-		const float w = float(AiTerrainWidth());
-		const float h = float(AiTerrainHeight());
-		for (float z = r * 0.5f; z < h; z += r) {
-			for (float x = r * 0.5f; x < w; x += r)
-				gRaidCells.insertLast(AIFloat3(x, 0.f, z));
-		}
-		if (gRaidCells.length() == 0)
-			return;
-	}
-	const AIFloat3 foe = Front::FoeAnchor();
-	// Four cells per one-second update: a sweep of the whole map in ~20 s,
-	// the ask's own cadence.
-	for (int step = 0; step < 4; ++step) {
-		const AIFloat3 sp = gRaidCells[gRaidCellI];
-		if (!OnMap(foe) || (sp.distance2D(foe) < sp.distance2D(Builder::gHomePos))) {
-			const float prize = aiEnemyMgr.GetEnemyStructCostAt(sp, r);
-			if (prize > 1.f) {
-				const float g = ai.GetEnemyInflAt(sp);
-				const float score = prize / (1.f + g);
-				if (!gRaidCurHas || (score > gRaidCurScore)) {
-					gRaidCurHas = true;
-					gRaidCurScore = score;
-					gRaidCurAt = sp;
-					gRaidCurGuard = g;
-				}
-			}
-		}
-		if (++gRaidCellI >= gRaidCells.length()) {
-			gRaidCellI = 0;
-			gRaidGridHas = gRaidCurHas;
-			gRaidGridAt = gRaidCurAt;
-			gRaidGridGuard = gRaidCurGuard;
-			gRaidCurHas = false;
-			gRaidCurScore = 0.f;
-		}
-	}
-}
-
 bool gRaidPrizeLogged = false;
 bool gRaidBlindLogged = false;
 // HOW MUCH GROUND WE HAVE NOT LOOKED AT: the spots on their half that hold
@@ -165,13 +44,8 @@ bool RaidTarget(AIFloat3& out at, float& out guard)
 	// else. Read the list its owner has already built, or wait.
 	if (!Builder::gHomeSet)
 		return false;
-	if (Market::gAllSpots.length() == 0) {
-		if (!gRaidGridHas)
-			return false;
-		at = gRaidGridAt;
-		guard = gRaidGridGuard;
-		return true;
-	}
+	if (Market::gAllSpots.length() == 0)
+		return false;
 	AIFloat3 foe = Front::FoeAnchor();
 	if (!OnMap(foe)) {
 		foe = aiEnemyMgr.GetEnemyPos();
@@ -273,53 +147,6 @@ float RaidPackNeed(const AIFloat3& in at)
 	return (need > floorNow) ? need : floorNow;
 }
 
-// May we take units off what they are doing? Only with the base actually
-// covered and quiet. CoverShort is the share of our own worth no turret or
-// guard reaches, and 0.05 is VirtualPost's own definition of "covered" -- the
-// same bar that decides when to stop buying light units, reused rather than
-// invented.
-bool RaidMayPull()
-{
-	if (StockArmy())
-		return false;
-	if (Builder::BaseUnderAttack() || BaseContested() || BaseRaided())
-		return false;
-	return CoverShort() <= 0.05f;
-}
-
-// Worth pulling for a raid: it can fight, it is not a flyer or a builder, and
-// it is not the one thing holding a post. Raiders first -- the class is built
-// for this -- then whatever else is cheapest, because a raid that costs the
-// line its heavy units is not a raid we wanted.
-bool RaidWorthPulling(CCircuitUnit@ u)
-{
-	if ((u is null) || (u.circuitDef is null))
-		return false;
-	const CCircuitDef@ d = u.circuitDef;
-	if (d.IsAbleToFly() || !d.IsMobile())
-		return false;
-	if (!Market::LineCombat(int(d.id)))
-		return false;
-	return d.power > 1.f;
-}
-
-// Army metal over their seen army at the match ratio, less what is already
-// raiding: what a raid may take without the main body falling short.
-float RaidSurplusM()
-{
-	float raiding = 0.f;
-	for (uint i = 0; i < gCombatId.length(); ++i) {
-		CCircuitUnit@ u = ai.GetTeamUnit(Id(gCombatId[i]));
-		if ((u is null) || (u.circuitDef is null) || (u.task is null))
-			continue;
-		if ((u.task.GetType() == int(Task::Type::FIGHTER))
-			&& (u.task.GetFightType() == int(Task::FightType::RAID)))
-			raiding += u.circuitDef.costM;
-	}
-	const float need = EnemyArmyCost() * ai.GetTunable("apex_match_ratio", TUNE_MATCH_RATIO);
-	return Market::ArmyValue() - raiding - need;
-}
-
 // Power standing in every live RAID task, whoever assembled it.
 float RaidPowerLive()
 {
@@ -332,130 +159,6 @@ float RaidPowerLive()
 			p += TaskPower(t);
 	}
 	return p;
-}
-
-// Is this escort surplus? The exact inverse of the test that assigned it
-// (EscortNeeded): the worker is no longer exposed, or what guards it still
-// meets what it is owed without this unit. Taking escorts regardless cost
-// metal built 10,732 -> 7,963 over three seeds; taking none at all leaves
-// raids short on a side whose spare army IS the escorts.
-// The worker comes from the escort registry: a fighter task's target handle
-// reads null. "Cover meets the threat seen" was true wherever no enemy was in
-// sight, so a raid GO took the escort a median 17 s after it was assigned.
-bool EscortSpare(Id uid)
-{
-	const int vid = Market::EscortOf(uid);
-	if (vid < 0)
-		return true;   // guarding nobody in the registry: no worker to expose
-	CCircuitUnit@ vip = ai.GetTeamUnit(vid);
-	CCircuitUnit@ me = ai.GetTeamUnit(uid);
-	if ((vip is null) || (me is null) || (me.circuitDef is null))
-		return true;
-	const float expo = Market::WorkerExposure(vip);
-	if (expo <= 0.f)
-		return true;
-	const int d = int(me.circuitDef.id);
-	const float mineM = Catalog::gCostM[d];
-	const float owedM = Market::EscortOwedM(vip, expo, mineM,
-		ai.GetTunable("apex_expose_r", TUNE_EXPOSE_R), Catalog::gFlyer[d]);
-	return Market::EscortMetalOn(vip.id) - mineM >= owedM;
-}
-
-void UpdateRaidAsk()
-{
-	if (StockQuiet("raid"))
-		return;
-	if (ai.GetTunable("apex_raid_ask", TUNE_RAID_ASK) <= 0.f)
-		return;
-	RaidGridStep();
-	if (NrOn())
-		return;   // nnraid.as prices and pulls instead
-	if ((ai.frame - gAskAt) < 5 * SECOND)
-		return;
-	gAskAt = ai.frame;
-
-	// Forget claims whose unit never came back (died between the pull and the
-	// re-election), or the list grows for the whole match.
-	if (gAskClaim.length() > 32)
-		gAskClaim.removeRange(0, gAskClaim.length() - 32);
-
-	AIFloat3 at;
-	float guard = 0.f;
-	gAskHas = RaidTarget(at, guard);
-	if (!gAskHas) {
-		if (ai.frame >= gAskLogAt + 30 * SECOND) {
-			gAskLogAt = ai.frame;
-			AiLog(Factory::T() + "apex: raid ask -- no enemy ground seen"
-				+ " (spots=" + Market::gAllSpots.length()
-				+ " home=" + (Builder::gHomeSet ? "y" : "n") + ")");
-		}
-		return;
-	}
-	gAskTarget = at;
-	gAskNeed = RaidPackNeed(at);
-
-	// The pack we already have is every LIVE raid task, not the one handle we
-	// happen to hold: the handle goes dead when the task completes or merges,
-	// and reading 0 through it meant the "big enough, stop pulling" test never
-	// fired. This also counts packs the C++ pool formed on its own, so the
-	// director tops up rather than duplicating them.
-	const float have = RaidPowerLive() + float(gAskClaim.length());
-	if (have >= gAskNeed)
-		return;   // the pack is already the size the ground asks for
-	if (!RaidMayPull())
-		return;
-
-	// Take them out of whatever they are doing. RemoveUnit drops the unit to
-	// idle and CIdleTask re-asks AiMakeTask, where the claim routes it onto the
-	// pack -- the only way the script layer can move a unit between tasks.
-	int pulled = 0;
-	const int cap = 4;   // per pass, so one sweep cannot strip the line at once
-	for (uint pass = 0; pass < 2; ++pass) {
-		for (uint i = 0; (i < gSquads.length()) && (pulled < cap); ++i) {
-			IUnitTask@ t = gSquads[i];
-			if ((t is null) || t.IsDead() || (t is gAskTask))
-				continue;
-			const int ft = t.GetFightType();
-			// An escort is free to take when its worker is standing somewhere
-			// already answered -- cover at the worker meets the wave that
-			// reaches it -- and expensive to take when it is not.
-			const bool escort = ft == int(Task::FightType::GUARD);
-			if (!escort && (ft != int(Task::FightType::DEFEND)))
-				continue;
-			array<CCircuitUnit@>@ on = t.GetUnits();
-			if ((on is null) || (on.length() == 0))
-				continue;
-			for (uint j = 0; (j < on.length()) && (pulled < cap); ++j) {
-				CCircuitUnit@ u = on[j];
-				if (!RaidWorthPulling(u) || (escort && !EscortSpare(u.id)))
-					continue;
-				// First pass takes only raiders; second takes anything, so a
-				// raid still happens on a side whose lab makes none.
-				const bool isRaider = u.circuitDef.IsRoleAny(Unit::Role::RAIDER.mask);
-				if ((pass == 0) && !isRaider)
-					continue;
-				if (RaidClaimed(int(u.id)))
-					continue;
-				t.RemoveUnit(u);
-				gAskClaim.insertLast(int(u.id));
-				++pulled;
-				++gAskPulled;
-			}
-		}
-		if (pulled > 0)
-			break;
-	}
-
-	if (ai.frame >= gAskLogAt + 30 * SECOND) {
-		gAskLogAt = ai.frame;
-		AiLog(Factory::T() + "apex: raid ask at=" + int(gAskTarget.x) + "," + int(gAskTarget.z)
-			+ " guard=" + formatFloat(guard, "", 0, 1)
-			+ " need=" + formatFloat(gAskNeed, "", 0, 1)
-			+ " have=" + formatFloat(RaidPowerLive(), "", 0, 1)
-			+ " claimed=" + gAskClaim.length()
-			+ " pulled=" + gAskPulled
-			+ (RaidMayPull() ? "" : " (base busy, not pulling)"));
-	}
 }
 
 }  // namespace Military
