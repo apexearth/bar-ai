@@ -32,3 +32,17 @@ other (build power, radar, storage and the like) 0.16 / 0.43. Our AI starts defe
 - Where the other two thirds goes, by class, against players: economy, defence, build power, banked.
 - No change of behaviour. The army target is a share of spend by his 11-10 ruling; this says the share played is
   far under what players play, not what it should be.
+
+## 12-17: the budget's own targets are missed the same way, vs BARb hard at +0
+
+18 games, six maps, 3b65388e. Cumulative spend share at minute 10 against `Brain::TargetShare` (`apex: budget`):
+army 0.24 against 0.26-0.32, defence 0.13 against 0.21 (about 60% of its target in every game), economy 0.40
+against 0.33, build power 0.23 against 0.15. BARb in the same games, per 2-min bucket (`story.py`): at minute 12
+it stands 3,039 metal of army to our 2,436 and spends 460 on defence to our 206, while we out-earn it (36 to 28
+m/s). Two of the three losses were bases overrun at minutes 15-17.
+
+Where the miss comes from: `PnRowMultFor` (planner.as) returns 1 for the economy row and for every loss-priced
+row, so defence spending is set by the risk model alone and its share lag never reaches it; constructors count
+as build power but are bought by the lab's constructor need (`prod-split`), not the share. The army-cover fix
+(home army and the commander's trips counted as tower cover, dead under the stock army until 12-17) moves the
+same defence pricing and is measured first.
