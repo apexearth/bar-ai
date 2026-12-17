@@ -377,8 +377,6 @@ def main():
         roots.append(Path(a.game).resolve().parent)
     lib = Library(roots, env.data, HERE.parent / "vendor" / "gameview-cache")
     icons = icon_table(sdd)
-    view_page = (HERE / "gameview.html").read_bytes()
-    index_page = (HERE / "gameview_index.html").read_bytes()
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -396,9 +394,9 @@ def main():
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             p = u.path
             if p == "/":
-                return self.send(index_page, "text/html")
+                return self.send((HERE / "gameview_index.html").read_bytes(), "text/html")
             if p == "/view":
-                return self.send(view_page, "text/html")
+                return self.send((HERE / "gameview.html").read_bytes(), "text/html")
             if p == "/games":
                 return self.send(json.dumps(lib.listing()).encode(), "application/json")
             if p.startswith("/icons/"):

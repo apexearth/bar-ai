@@ -2022,7 +2022,7 @@ void PnMexGuards()
 			float coverM = 0.f;
 			for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t) {
 				if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
-					coverM += Catalog::gCostM[d];
+					coverM += Catalog::gCostM[gProtDefId[PROT_DEF][t]];
 			}
 			for (uint k = 0; k < gPn.length(); ++k) {
 				PnProj@ g2 = gPn[k];
@@ -2085,6 +2085,12 @@ void PnMexGuards()
 // against their wave. Spread beside each extractor, our tower metal was a fifth of BARb's and our army bled pushing
 // into their defended middle (80 games: 7,140 army metal lost in minutes 10-20 to their 3,910).
 int gPnFrontLogAt = 0;
+const string TV_FL_HX = "flhx";
+const string TV_FL_HZ = "flhz";
+const string TV_FL_AT = "flat";
+const string TV_FL_IN = "flin";
+const string TV_FL_HOLD = "flhold";
+array<Id>@ gFlMates = null;
 bool gPnFrontOk = false;
 array<AIFloat3> gPnFrontSlots;
 bool PnFrontSlotAt(const AIFloat3& in p)
@@ -2119,26 +2125,55 @@ void PnFrontLine()
 		return;
 	CCircuitDef@ def = ai.GetCircuitDef(Id(d));
 	const AIFloat3 home = Builder::gHomePos;
-	AIFloat3 ax = foe - home;
+	// ONE LINE FOR THE TEAM (his 8v8 watch, 12-17): drawn by each seat alone, every seat spread its own extractors over a
+	// line the width of the map, 18-23 slots at 0.1-1.4 m/s each, and none was built while they took 30 spots on our half.
+	// The team's starts set the line, each seat builds the slots nearest its own start, and every slot is worth its share
+	// of what the whole team has behind it.
+	ai.PublishTeamValue(TV_FL_HX, home.x);
+	ai.PublishTeamValue(TV_FL_HZ, home.z);
+	ai.PublishTeamValue(TV_FL_AT, float(ai.frame));
+	array<float> seatX = {home.x}, seatZ = {home.z};
+	array<int> seatT = {ai.teamId};
+	if (gFlMates is null)
+		@gFlMates = ai.GetTeamIds();
+	for (uint m = 0; (gFlMates !is null) && (m < gFlMates.length()); ++m) {
+		const int t = int(gFlMates[m]);
+		const float at = ai.ReadTeamValue(t, TV_FL_AT, -1.f);
+		if ((t == ai.teamId) || (at < 0.f) || (float(ai.frame) - at > 60.f * float(SECOND)))
+			continue;
+		seatT.insertLast(t);
+		seatX.insertLast(ai.ReadTeamValue(t, TV_FL_HX, home.x));
+		seatZ.insertLast(ai.ReadTeamValue(t, TV_FL_HZ, home.z));
+	}
+	AIFloat3 base(0.f, 0.f, 0.f);
+	for (uint m = 0; m < seatX.length(); ++m) {
+		base.x += seatX[m] / float(seatX.length());
+		base.z += seatZ[m] / float(seatX.length());
+	}
+	AIFloat3 ax = foe - base;
 	if ((def is null) || (ax.SqLength2D() < 1.f))
 		return;
 	ax.SafeNormalize2D();
 	const AIFloat3 across(-ax.z, 0.f, ax.x);
-	const AIFloat3 mid = (home + foe) * 0.5f;
+	const AIFloat3 mid = (base + foe) * 0.5f;
 	const float r = Brain::LightTowerRange();
 	const float pitch = 1.5f * ((r > 64.f) ? r : 64.f);
 	// what stands behind it, not the ground it could take: valued for every spot on our half, built or not, the line
 	// outbid the extractors that make the income it keeps (20 games: metal at minute 20 58 -> 14)
 	int nOur = 0;
-	float behind = 0.f;
+	float own = 0.f;
 	const array<int>@ rows = MexRows();
 	for (uint q = 0; q < rows.length(); ++q) {
 		const AIFloat3 mp = gLPos[uint(rows[q])];
-		if (mp.distance2D(home) < mp.distance2D(foe)) {
-			behind += gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])];
+		if ((mp.x - mid.x) * ax.x + (mp.z - mid.z) * ax.z < 0.f) {
+			own += gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])];
 			++nOur;
 		}
 	}
+	ai.PublishTeamValue(TV_FL_IN, own);
+	float behind = own;
+	for (uint m = 1; m < seatT.length(); ++m)
+		behind += ai.ReadTeamValue(seatT[m], TV_FL_IN, 0.f);
 	if (behind <= 0.f)
 		return;
 	CCircuitDef@ con = Catalog::Def(gPnUd[0]);
@@ -2165,13 +2200,24 @@ void PnFrontLine()
 	const float bp = Catalog::gBuildPower[gPnUd[0]];
 	int n = 0;
 	float bestG = 0.f, bestCov = 0.f, minHold = -1.f;
+	int nMine = 0;
 	for (uint s = 0; s < slots.length(); ++s) {
 		const AIFloat3 at = slots[s];
+		uint near = 0;
+		for (uint m = 1; m < seatX.length(); ++m) {
+			const float dm = (seatX[m] - at.x) * (seatX[m] - at.x) + (seatZ[m] - at.z) * (seatZ[m] - at.z);
+			const float dn = (seatX[near] - at.x) * (seatX[near] - at.x) + (seatZ[near] - at.z) * (seatZ[near] - at.z);
+			if (dm < dn)
+				near = m;
+		}
+		if (near != 0)
+			continue;
+		++nMine;
 		float lost = 1.f - PnBareKeep(at, mexD, now, H);
 		float standM = 0.f;
 		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
 			if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
-				standM += Catalog::gCostM[d];
+				standM += Catalog::gCostM[gProtDefId[PROT_DEF][t]];
 		float coverM = standM;
 		for (uint k = 0; k < gPn.length(); ++k) {
 			PnProj@ g2 = gPn[k];
@@ -2203,14 +2249,22 @@ void PnFrontLine()
 			bestCov = coverM;
 		}
 	}
+	// the line lets through at its weakest slot, whoever owns it; a seat with no slot of its own holds nothing back
+	float hold = (nMine > 0) ? ((minHold > 0.f) ? minHold : 0.f) : 1.f;
+	ai.PublishTeamValue(TV_FL_HOLD, hold);
+	for (uint m = 1; m < seatT.length(); ++m) {
+		const float h2 = ai.ReadTeamValue(seatT[m], TV_FL_HOLD, 0.f);
+		if (h2 < hold)
+			hold = h2;
+	}
 	gPnFrontOk = true;
 	gPnFrontMid = mid;
 	gPnFrontSlots = slots;
 	gPnFrontAx = ax;
-	gPnFrontHold = (minHold > 0.f) ? minHold : 0.f;
+	gPnFrontHold = hold;
 	if (ai.frame >= gPnFrontLogAt) {
 		gPnFrontLogAt = ai.frame + 30 * SECOND;
-		AiLog("apex: pn-front t=" + ai.teamId + " slots=" + slots.length() + " offered=" + n + " our=" + nOur
+		AiLog("apex: pn-front t=" + ai.teamId + " seats=" + seatX.length() + " slots=" + slots.length() + " mine=" + nMine + " offered=" + n + " our=" + nOur
 				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(wave)
 				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCov=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
 	}
