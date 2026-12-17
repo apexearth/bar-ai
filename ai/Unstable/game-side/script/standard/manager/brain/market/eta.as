@@ -1736,10 +1736,20 @@ float DPowerOf(Want@ w, int d)
 // half built for extractors (his watch games, 12-13). DPowerOf keeps the offer's read for the nets trained on it.
 float PlanPowerOf(Want@ w, int d)
 {
-	if (w.kind == WK_MEX) {
-		if ((w.spotId >= 0) && (uint(w.spotId) < gAllSpotInc.length()) && (gAllSpotInc[w.spotId] > 0.f))
-			return gAllSpotInc[w.spotId] * IncomeMult() * Catalog::gExtractsM[d];
-		return SpotM();
+	if ((w.kind == WK_MEX) || (w.kind == WK_MEXUP)) {
+		// an upgrade's added stream stands no longer than the spot does: read as kept for good, the advanced
+		// constructors upgraded the raided field extractors while three in the core stood untouched (his Great Divide
+		// watch, 12-17)
+		const float y = (w.kind == WK_MEXUP) ? DPowerOf(w, d)
+				: (((w.spotId >= 0) && (uint(w.spotId) < gAllSpotInc.length()) && (gAllSpotInc[w.spotId] > 0.f))
+				? (gAllSpotInc[w.spotId] * IncomeMult() * Catalog::gExtractsM[d]) : SpotM());
+		// ...AND ONLY WHAT IT KEEPS STANDING BARE, as the pair price reads it: its guard is credited the rest, so the
+		// two add up to the stream. Read as standing for good, the next extractor outranked every guard (12 games vs
+		// BARb: 36% of forward extractors got a gun within 60 s, BARb's 71%; 48% died before one started, BARb 18%)
+		if (PnGunInReach(w.pos, Brain::LightTowerRange()))
+			return y;
+		const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+		return y * PnBareKeep(w.pos, d, float(ai.frame) / float(SECOND), (hRaw > 1.f) ? hRaw : 900.f);
 	}
 	if (((w.kind == WK_ENERGY) || (w.kind == WK_GEO)) && (Catalog::gMakeE[d] > 0.f))
 		return DPowerOf(w, d) + PaceLiftM(Catalog::gMakeE[d]);

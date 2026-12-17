@@ -785,11 +785,28 @@ float RoomBPAt(int did, int nanoDef, int due, const AIFloat3& in s)
 // factories in the back"), measured from the middle of what we own -- the first lab stands in the
 // spawn corner, so everything is in front of it. Both still take the richest lathe on their side.
 // Depth is toward the enemy (ForwardFraction): the doorway axis is flipped on some layouts.
+// THE MIDDLE OF THE BASE IS WHERE ITS LATHE STANDS: the worth centroid of everything we own counts every extractor on
+// the map, and holding most of Great Divide it sat in the field, so the advanced lab was sited out there and every site
+// among the nanos read as the back of the base; raiders killed it twice (his watch, 12-17)
+bool LatheCentroid(AIFloat3& out c)
+{
+	if (gOwnNanoPos.length() == 0) {
+		float extent;
+		return BaseCentroid(c, extent);
+	}
+	float cx = 0.f, cz = 0.f;
+	for (uint i = 0; i < gOwnNanoPos.length(); ++i) {
+		cx += gOwnNanoPos[i].x;
+		cz += gOwnNanoPos[i].z;
+	}
+	c = AIFloat3(cx / float(gOwnNanoPos.length()), 0.f, cz / float(gOwnNanoPos.length()));
+	return OnMap(c);
+}
+
 bool LatheDepthOk(int did, bool plant, const AIFloat3& in s)
 {
 	AIFloat3 c;
-	float extent;
-	if ((!plant && !BigEcoDef(did)) || !BaseCentroid(c, extent))
+	if ((!plant && !BigEcoDef(did)) || !LatheCentroid(c))
 		return true;
 	const float d = Military::ForwardFraction(s) - Military::ForwardFraction(c);
 	return plant ? (d >= 0.f) : (d <= 0.f);
@@ -1461,8 +1478,7 @@ AIFloat3 InteriorSite(const AIFloat3& in fallback, CCircuitDef@ mover)
 		// flank keeps them off the attack path)
 		const AIFloat3 lat = Base::gAcross * (FarmRowW() * 0.5f + 300.f);
 		AIFloat3 mid = Base::gAnchor, cen;
-		float ext;
-		if (BaseCentroid(cen, ext))   // an out param is written back even on false
+		if (LatheCentroid(cen))   // an out param is written back even on false
 			mid = cen;
 		AIFloat3 pA = mid + lat * side;
 		AIFloat3 pB = mid - lat * side;

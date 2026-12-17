@@ -271,21 +271,30 @@ float PaceLiftM(float addE)
 {
 	if (addE <= 0.f)
 		return 0.f;
+	float lift = 0.f;
 	const float k0 = PaceK();
-	if (k0 >= 1.f)
-		return 0.f;
-	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
-	const float look = (lk > 1.f) ? lk : 30.f;
-	const float dM = Eco::MPull();
 	const float dE = EPullSmooth();
-	if (dE <= 0.f)
-		return 0.f;
-	const float supM = SustainedMInc() + ((Eco::MCur() > 0.f) ? Eco::MCur() : 0.f) / look;
-	const float supE = Eco::EInc() + ((Eco::ECur() > 0.f) ? Eco::ECur() : 0.f) / look + addE;
-	float k = (supE / dE < 1.f) ? (supE / dE) : 1.f;
-	if ((dM > supM) && (dM > 0.f) && (supM / dM < k))
-		k = supM / dM;
-	return (k > k0) ? (k - k0) * MPullSmooth() : 0.f;
+	if ((k0 < 1.f) && (dE > 0.f)) {
+		const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+		const float look = (lk > 1.f) ? lk : 30.f;
+		const float dM = Eco::MPull();
+		const float supM = SustainedMInc() + ((Eco::MCur() > 0.f) ? Eco::MCur() : 0.f) / look;
+		const float supE = Eco::EInc() + ((Eco::ECur() > 0.f) ? Eco::ECur() : 0.f) / look + addE;
+		float k = (supE / dE < 1.f) ? (supE / dE) : 1.f;
+		if ((dM > supM) && (dM > 0.f) && (supM / dM < k))
+			k = supM / dM;
+		lift = (k > k0) ? (k - k0) * MPullSmooth() : 0.f;
+	}
+	// ...AND THE SPILL IT LETS THE WAITING WORK SPEND: metal thrown from a full bank while the plan owes energy is
+	// demand the pull never shows, since nothing starts that the energy cannot feed. Read off the pull alone, a fusion
+	// was worth the frames it sped up and nothing for the plants and army the spill would have bought (his 12-16
+	// watch: 800 m/s spilled, 570k energy owed, fusions dropped, no gantry)
+	const float spill = (SustainedMInc() - Eco::MPull()) * MFullW();
+	if ((spill > 0.f) && (gPnOwedE > Eco::ECur()) && (gPnOwedE > 1.f)) {
+		const float byE = addE * gPnOwedM / gPnOwedE;
+		lift += (byE < spill) ? byE : spill;
+	}
+	return lift;
 }
 
 // The metal twin of the block above. Nothing is excluded from the demand here:

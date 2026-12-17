@@ -1108,8 +1108,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		const int sc = SuperClassOf(d);
 		if (sc < 0)
 			continue;
-		if ((sc == SC_GANTRY) && StrikeBuilding())
-			continue;   // a tier-up waits for the strike (strike.as)
+		// A gantry is a plant: the plant lane prices it on the army it fields
+		if (sc == SC_GANTRY)
+			{ GantryWhy(sc, "plant-lane"); continue; }
 		// ...and no big gun or heavy turret either: they are the military
 		// ("makes no military, focusing on economy"). The anti-nuke stays,
 		// priced on the enemy's silos as before -- and the SILO comes in with
@@ -1456,7 +1457,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		}
 	}
 	GantryWhyLog(unit, gGantryWhy, gGantryV, w);
-	if ((w.def is null) && (wIns.def !is null))
+	// THE BETTER OF THE TWO, not the one the push can jump: the unpushed slot was offered only when nothing pushable
+	// priced, so a geothermal antinuke at 7.4 kept a gantry at 10.5 from the plan to minute 40 (his 12-16 watch)
+	if ((wIns.def !is null) && ((w.def is null) || (wIns.value > w.value)))
 		w = wIns;
 	if ((w.def !is null) && (ai.frame >= gNextSuperLog)) {
 		gNextSuperLog = ai.frame + 30 * SECOND;

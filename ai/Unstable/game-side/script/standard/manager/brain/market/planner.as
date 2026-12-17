@@ -56,8 +56,12 @@ final class PnProj {
 // the row's multiplier, target over recent share. Plants and labs are the economy's (a lab is the ladder's answer to
 // tech); radar and supers are defence's.
 const int PN_GROUPS = 5;
-int PnGroup(int kind)
+// A gantry or air plant offered as a super is a plant: in defence's row a tower's price set its scale and the army
+// share it spends went unread (his 12-16 watch: army row short 220 m/s, no gantry at minute 40)
+int PnGroup(int kind, int sc = -1)
 {
+	if ((kind == WK_SUPER) && ((sc == SC_GANTRY) || (sc == SC_AIRPLANT)))
+		return int(Brain::ARMY);
 	if ((kind == WK_NANO) || (kind == WK_ASSIST))
 		return int(Brain::BUILDPOWER);
 	if ((kind == WK_PROTECT) || (kind == WK_SENSE) || (kind == WK_SUPER))
@@ -237,7 +241,7 @@ float PnLatheRate(PnProj@ p)
 		const float r = PnNanoRate(p.w, fd);
 		return (fd < 0) ? 0.f : r;
 	}
-	if (((p.w.kind != WK_PLANT) && (p.w.kind != WK_TECH)) || Catalog::gMobile[d]
+	if (((p.w.kind != WK_PLANT) && (p.w.kind != WK_TECH) && (PnGroup(p.w.kind, p.w.spotId) != int(Brain::ARMY))) || Catalog::gMobile[d]
 			|| (Catalog::gBuildsList[d].length() == 0) || !PlantHasCombat(d))
 		return 0.f;
 	return PnPlantRate(d);
@@ -381,7 +385,14 @@ float LineDrawNowE(CCircuitUnit@ f)
 float PnArmyGainAt(int d, float rate)
 {
 	const float own = OwnLineCpm();
-	const float q = (own > 0.f) ? (LineCpm(d) / own) : 1.f;
+	float q = (own > 0.f) ? (LineCpm(d) / own) : 1.f;
+	// ...TIMES WHAT ITS TIER TRADES AGAINST OURS, as measured this game
+	{
+		const int u = ((d > 0) && (d < int(gLineCpmU.length()))) ? gLineCpmU[d] : -1;
+		const int ou = ((gOwnLineDef > 0) && (gOwnLineDef < int(gLineCpmU.length()))) ? gLineCpmU[gOwnLineDef] : -1;
+		if ((u > 0) && (ou > 0))
+			q *= TierTrade(DefTier(u)) / TierTrade(DefTier(ou));
+	}
 	float unmet = gPnArmyNeed - gPnArmyCap;
 	if (unmet < 0.f)
 		unmet = 0.f;
@@ -495,7 +506,7 @@ void PnRowSteps()
 		gPnRowOwed[g] = 0.f;
 	}
 	for (uint i = 0; i < gPn.length(); ++i) {
-		const int g = PnGroup(gPn[i].w.kind);
+		const int g = PnGroup(gPn[i].w.kind, gPn[i].w.spotId);
 		const float c = Catalog::gCostM[int(gPn[i].w.def.id)];
 		if ((g != int(Brain::ARMY)) && (gPn[i].t !is null) && !gPn[i].t.IsDead()) {
 			gPnRowOwed[g] += c;
@@ -785,7 +796,7 @@ void PnPriceOne(PnProj@ p)
 
 void PnPriceIn(PnProj@ p)
 {
-	const int g = PnGroup(p.w.kind);
+	const int g = PnGroup(p.w.kind, p.w.spotId);
 	if ((g != int(Brain::ARMY)) && (p.w.value > gPnBestAllN))
 		gPnBestAllN = p.w.value;
 	if (p.w.value > gPnBestN[g])
@@ -795,7 +806,7 @@ void PnPriceIn(PnProj@ p)
 		gPnBestKN[pc] = p.w.value;
 	p.etaN = ETA_BIG;
 	p.svAN = 0.f;
-	if ((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH) || (p.w.kind == WK_NANO)) {
+	if ((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH) || (p.w.kind == WK_NANO) || (PnGroup(p.w.kind, p.w.spotId) == int(Brain::ARMY))) {
 		// a started frame is not its own competition
 		const float ownRun = ((p.t !is null) && !p.t.IsDead()) ? (PnLatheRate(p) * (1.f - gPnArmyConShare)) : 0.f;
 		gPnArmyCap -= ownRun;
@@ -1289,7 +1300,7 @@ float PnContactShare(PnProj@ p, int g)
 
 void PnScaleOne(PnProj@ p)
 {
-	const int g = PnGroup(p.w.kind);
+	const int g = PnGroup(p.w.kind, p.w.spotId);
 	if (p.w.value > gPnBest[g])
 		gPnBest[g] = p.w.value;
 	p.rowM = PnRowMultFor(g, gPnRowC[g]);
@@ -1749,8 +1760,25 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 		fE = (fE + back >= 1.f) ? 1.f : (fE + back);
 	}
 	const float f = (fM < fE) ? fM : fE;
-	const float over = (p.sv > 0.f) ? (1.f - gPnRunSv / p.sv) : 0.f;
+	const float over = (p.sv > 0.f) ? (1.f - PnDisplacedSv(myBP) / p.sv) : 0.f;
 	return s * (f + (1.f - f) * ((over > 0.f) ? over : 0.f));
+}
+// WHAT AN UNFED START TAKES FROM IS THE WORK SERVED LAST: crews are fed in rank order, so a new frame's draw comes out
+// of the lowest-ranked running work, one hand's lathe of it. Read against the average of all running work, a job
+// better than the worst but under the average was worth nothing, and an advanced constructor found all 37 of its
+// jobs at zero and reclaimed while the enemy's economy doubled ours (his Great Divide watch, 12-17)
+array<float> gPnRunAscSv;
+array<float> gPnRunAscL;
+float PnDisplacedSv(float bp)
+{
+	float take = bp, sl = 0.f, l = 0.f;
+	for (uint k = 0; (k < gPnRunAscSv.length()) && (take > 0.f); ++k) {
+		const float q = (gPnRunAscL[k] < take) ? gPnRunAscL[k] : take;
+		sl += gPnRunAscSv[k] * q;
+		l += q;
+		take -= q;
+	}
+	return (l > 0.f) ? (sl / l) : gPnRunSv;
 }
 void PnCrews()
 {
@@ -1778,11 +1806,21 @@ void PnCrews()
 		gPn[run[k]].crew = PnPlanBP(gPn[run[k]], true);
 	// the worth of the work running, by the lathe that draws the income
 	float sl = 0.f, l = 0.f;
+	gPnRunAscSv.resize(0);
+	gPnRunAscL.resize(0);
 	for (uint k = 0; k < run.length(); ++k) {
 		PnProj@ q = gPn[run[k]];
 		const float ql = PnCrewBP(q, null) + PnRingBP(q);
 		sl += q.sv * ql;
 		l += ql;
+	}
+	for (int k = int(run.length()) - 1; k >= 0; --k) {
+		PnProj@ q = gPn[run[k]];
+		const float ql = PnCrewBP(q, null) + PnRingBP(q);
+		if (ql <= 0.f)
+			continue;
+		gPnRunAscSv.insertLast(q.sv);
+		gPnRunAscL.insertLast(ql);
 	}
 	gPnRunSv = (l > 0.f) ? (sl / l) : 0.f;
 	gPnFeedLeftM = gCrFeedM; gPnFeedLeftE = gCrFeedE; gPnBankLeftM = gCrBankM; gPnBankLeftE = gCrBankE;
@@ -2827,7 +2865,7 @@ float PnENet()
 float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart = false)
 {
 	float s = PnScoreRaw(p, unit, at, speed, myBP, help, asStart);
-	if ((s > 0.f) && (PnGroup(p.w.kind) == int(Brain::BUILDPOWER)))
+	if ((s > 0.f) && (PnGroup(p.w.kind, p.w.spotId) == int(Brain::BUILDPOWER)))
 		s *= PnBPFedShare(int(p.w.def.id));
 	return s;
 }
@@ -2852,7 +2890,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	const float baseS = (gPnEtaMin < ETA_BIG) ? gPnEtaMin : 600.f;
 	// an economy project's walk is seconds added to the ladder's time to target, as the election's ETA pick read it
 	const bool onLadder = (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f);
-	const float armyS = (PnGroup(w.kind) == int(Brain::ARMY)) ? 0.f
+	const float armyS = (PnGroup(w.kind, w.spotId) == int(Brain::ARMY)) ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
 	const float s0 = onLadder ? (p.rowM * PnEtaRef(wait) / (p.eta + wait) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
@@ -3618,14 +3656,16 @@ float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
 	// (Red Comet +0, 12-15)
 	if (Catalog::gCostE[d] > 0.f) {
 		const float eNet = PnENet();
-		const float onS = myWalk + left * EnergyShareSec(d, Catalog::gBuildTime[d] / (here + myBP), eNet, myBP);
+		// ...on both sides, with the same hands: the walkers join either way, and a frame left to them still rises only
+		// at the energy it gets once they arrive. Floored on staying alone, an advanced lab 73-82% built read 108 s with
+		// this hand on it and 29 s left to the walkers, and four such frames a game were left (his Great Divide watch, 12-17)
+		const float onS = myWalk + left * EnergyShareSec(d, Catalog::gBuildTime[d] / (all + myBP), eNet, myBP);
 		if (tOn < onS)
 			tOn = onS;
-		if (here > 0.f) {
-			const float offS = left * EnergyShareSec(d, Catalog::gBuildTime[d] / here, eNet);
-			if (tOff < offS)
-				tOff = offS;
-		}
+		const float bpOff = (all > 0.f) ? all : myBP;
+		const float offS = ((here > 0.f) ? 0.f : offWait) + left * EnergyShareSec(d, Catalog::gBuildTime[d] / bpOff, eNet);
+		if (tOff < offS)
+			tOff = offS;
 	}
 	gStayOffS = tOff;
 	gStayOnS = tOn;
@@ -3643,17 +3683,25 @@ float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
 	// the commander left an extractor 16% built for a like one 3 s off, 0.118 against 0.126 (his watch game, 12-13)
 	// ...and on the same scale as the start it is weighed against: a running extractor's worth read 0.05 against 0.245
 	// for a like one beside it, so staying is this hand's start of this same project, paid only for what is left
-	if (lostWhole) {
+	float whole = 0.f;
+	if (lostWhole || (here <= 0.f)) {
 		bool asHelp = false;
 		float s = PnScore(p, u, me, mySp, myBP, asHelp, true);
 		if (s < p.sv)
 			s = p.sv;
-		return (left > 0.05f) ? (s / left) : (s / 0.05f);
+		whole = (left > 0.05f) ? (s / left) : (s / 0.05f);
 	}
-	if (tOn >= tOff)
-		return 0.f;
-	return p.sv * (tOff - tOn) / tOff;
+	if (lostWhole)
+		return whole;
+	const float late = (tOn >= tOff) ? 0.f : (p.sv * (tOff - tOn) / tOff);
+	if (here > 0.f)
+		return late;
+	// ...and a hand on its way is a promise kept at the rate sent hands have arrived this game: the rest were sent on
+	// to other work, and the frame is given up as if nobody was coming
+	const float pArr = (float(gPnTripArr) + 3.f) / (float(gPnTripArr + gPnTripOff) + 4.f);
+	return pArr * late + (1.f - pArr) * whole;
 }
+int gPnTripArr = 0, gPnTripOff = 0;
 
 // EXPECTED AGAINST REAL: every order logs the walk, the metal wait and the lathe the planner priced; the hand's
 // arrival, the project's end and a left frame's end log what came of it (matches/pn_expect.py compares them).
@@ -3738,6 +3786,10 @@ void PnTrips()
 		}
 		AiLog(Factory::T() + "apex: pn-real t=" + ai.teamId + " p=" + p.id + " u=" + gTrUid[i] + " " + how
 			+ " after=" + int(s) + " expWalk=" + int(gTrWalk[i]));
+		if (how == "arrived")
+			++gPnTripArr;
+		else if ((how == "dead") || (how.findFirst("diverted") == 0))
+			++gPnTripOff;
 		gTrUid.removeAt(i);
 		gTrAt.removeAt(i);
 		gTrWalk.removeAt(i);
@@ -4086,7 +4138,7 @@ void PnLog()
 			continue;
 		top += " ~" + KindName(p.w.kind) + ":" + p.w.def.GetName() + "=" + formatFloat(p.sv, "", 0, 2)
 			+ ((p.svA > 0.f) ? ("[a" + formatFloat(p.svA, "", 0, 2) + "]") : "")
-			+ "(v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/b" + formatFloat(gPnBest[PnGroup(p.w.kind)] * 1000.f, "", 0, 1) + ")";
+			+ "(v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/b" + formatFloat(gPnBest[PnGroup(p.w.kind, p.w.spotId)] * 1000.f, "", 0, 1) + ")";
 	}
 	string prot = "";
 	for (uint k = 0; k < order.length(); ++k) {
@@ -4095,7 +4147,7 @@ void PnLog()
 			continue;
 		prot += " " + p.w.def.GetName() + ((p.t !is null) ? "*" : "") + "@" + DefFamAt(p.w.pos) + ":d"
 			+ int(Builder::gHomeSet ? p.w.pos.distance2D(Builder::gHomePos) : -1.f) + "=sv" + formatFloat(p.sv, "", 0, 2)
-			+ "/v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/r" + formatFloat(p.rowM, "", 0, 2) + "/b" + formatFloat(gPnBest[PnGroup(p.w.kind)] * 1000.f, "", 0, 1);
+			+ "/v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/r" + formatFloat(p.rowM, "", 0, 2) + "/b" + formatFloat(gPnBest[PnGroup(p.w.kind, p.w.spotId)] * 1000.f, "", 0, 1);
 	}
 	if (prot.length() > 0)
 		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + prot);

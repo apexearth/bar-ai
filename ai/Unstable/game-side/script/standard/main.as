@@ -548,6 +548,8 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 	if (attackerDef is null)
 		return;
 	Brain::NukeHitNote(unit, attackerDef);
+	if (WasFinished(int(unit.id)) && (unit.circuitDef !is null))
+		Market::TierTradeNoteKill(attackerDef, unit.circuitDef.costM);
 	// The tier census FIRST: it is about what THEY field, so it must not sit
 	// behind the filters that ask what WE lost.
 	Military::NoteFoeDef(attackerDef.costM, attackerDef);
@@ -612,6 +614,7 @@ void AiEnemyDestroyed(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 	}
 	Military::NoteFoeDef(edef.costM, edef);
 	Military::FoeMemNoteDeath(int(edef.id), pos);
+	Market::TierTradeNoteLoss(edef);
 	double hkT = Perf::T0();
 	Military::NoteEnemyKill(edef.costM, Military::ForwardFraction(pos), byUs,
 			ai.GetElevationAt(pos) < 0.f);

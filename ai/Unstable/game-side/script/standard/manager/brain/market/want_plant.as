@@ -2252,10 +2252,12 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				}
 			}
 		}
+		// A PLANT WITH NO HANDS IS PRICED ON ITS ARMY ALONE (its constructor half reads zero below). The gantry came only
+		// through the super slot, where one winner per asker let an antinuke nothing built take it to minute 40 at
+		// 800 m/s spilled (his 12-16 watch)
 		const bool hands = bestMob > 0.f;
-		if (!hands)
-			{ PlantSkipNote(unit, d, "nohands"); continue; }
-		MeasureReach(d, bestCon, at, unit);
+		if (hands)
+			MeasureReach(d, bestCon, at, unit);
 		// gMexOpen is the LAND asker's own probe and cannot see water ground,
 		// so a water line asks its own reach whether any is open.
 		const bool anyOpen = hands && ((dClass == PC_WATER)
@@ -2565,7 +2567,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		const AIFloat3 askAt = (upAnchorOk && MakesUpgradeHands(d)) ? upAnchor : homeAnchor;
 		const AIFloat3 lands = OnMap(site) ? site : askAt;
 		Want c;
-		float plantG = dupGain * bestMob * PipeLatencyMult(d, Catalog::gBuildPower[uid]) * StandoutPlantPull(d);
+		float plantG = dupGain * (hands ? bestMob : 1.f) * PipeLatencyMult(d, Catalog::gBuildPower[uid]) * StandoutPlantPull(d);
 		if (((Factory::userData[d].attr & (Factory::Attr::T2 | Factory::Attr::T3)) != 0)
 			&& !EcoQuiet())
 			plantG *= RushMul(Catalog::gCostM[d]);

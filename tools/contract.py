@@ -62,7 +62,7 @@ class Seat:
         self.escort_iv: dict[int, list[list[int]]] = {}  # escort uid -> [paired frame, released frame]
 
 
-KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
+KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
@@ -1451,6 +1451,37 @@ def frames_dropped_share(s: Seat):
     done = sum(v for n, v in _built(s.stats[-1]).items() if unit_speed(n) == 0.0)
     lost = sum(c for _f, _u, c in s.frames_lost)
     return lost / (done + lost) if done + lost > 0 else None
+
+
+PN_LEAVE = re.compile(r"done=([0-9.]+) .* here=([0-9]+) all=[0-9]+ ring=([0-9]+) ")
+
+
+def half_built_left(s: Seat):
+    """12-17, Great Divide watch: constructors walk away from an advanced lab 82% built with nobody left building it, and
+    jobs given up late are an old fault. Hands leaving a frame at least half built while no other hand at it was
+    building and no nano turret reaches it, per game."""
+    if not s.lines["pn-leave t="] and not s.lines["exec t="]:
+        return None
+    n = 0
+    for _f, b in s.lines["pn-leave t="]:
+        m = PN_LEAVE.search(b)
+        if m and float(m.group(1)) >= 0.5 and int(m.group(2)) == 0 and int(m.group(3)) == 0:
+            n += 1
+    return float(n)
+
+
+MOHO = re.compile(r"^(arm|cor|leg)moho$")
+
+
+def upgrades_lost_share(s: Seat):
+    """12-17, Great Divide watch: the advanced constructors upgrade the most exposed extractors on the field while the
+    ones in the core of the base stay basic, and the upgrades die. Advanced extractors of ours the enemy killed, as a
+    share of those we finished."""
+    if not s.deaths or not s.stats:
+        return None
+    built = sum(v for n, v in _built(s.stats[-1]).items() if MOHO.match(n))
+    lost = sum(1 for f, u in s.foe_deaths if MOHO.match(u))
+    return lost / built if built > 0 else None
 
 
 GANTRY = re.compile(r"^(arm|cor|leg)(gant|shltx|gantuw|shltxuw)$")
@@ -2910,6 +2941,8 @@ CHECKS = [
     ("converters reclaimed with no advanced one started /10min", converters_eaten_unreplaced, "mean", 0.2, 0.0),
     ("unguarded extractors with no tower started beside them in 60 s", mex_without_follow_tower, "mean", 0.10, 0.0),
     ("tower frames started and never finished", towers_left_unfinished, "mean", 0.10, 0.0),
+    ("half-built frames left with nobody building", half_built_left, "mean", 0.5, 0.0),
+    ("share of advanced extractors the enemy killed", upgrades_lost_share, "mean", 0.05, 0.0),
     ("share of gun metal started in the middle of the map, minutes 10-20 (neg)", guns_on_the_middle_neg, "mean", 0.10, None),
     ("basic share of solar-type generator starts, minutes 8-20", basic_energy_share_late, "mean", 0.10, 0.0),
     ("minutes until a lost extractor spot is retaken", mex_spots_left_lost, "mean", 1.0, None),

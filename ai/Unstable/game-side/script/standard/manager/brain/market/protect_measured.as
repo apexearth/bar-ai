@@ -217,12 +217,15 @@ void BmNoteMexLoss(const AIFloat3& in at)
 }
 
 // Deaths over bare seconds near this forward fraction (a kernel over the bins), with one prior death per
-// exposure window so an empty bin reads the prior and evidence takes over as it accumulates.
+// exposure window so an empty bin reads the prior and evidence takes over as it accumulates. The prior death is his
+// exposed-extractor life at the front, scaled down the way our extractors' measured death rate falls toward home
+// (CbPrior): one flat prior read a home extractor as 18% kept at minute 1.5 and the commander raised six towers at
+// the start before a seventh extractor (Comet Catcher vs v0.5.28: extractor starts by minute 5 5.1 vs 11.1)
 float BareMexHzF(float f)
 {
 	BmDecay();
 	DefMeasuredOn();
-	float d = 1.f, e = gDmH;
+	float d = CbPrior(0, f) / CbPrior(0, 1.f), e = gDmH;
 	for (int b = 0; b < BM_BINS; ++b) {
 		const float u = (BM_F0 + (float(b) + 0.5f) * BM_W - f) / 0.15f;
 		const float k = 1.f / (1.f + u * u * u * u);

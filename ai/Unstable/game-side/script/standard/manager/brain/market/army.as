@@ -899,6 +899,40 @@ bool IsAdvancedDef(int d)
 	return adv > 0;
 }
 
+// WHAT A TIER TRADES IN THIS GAME: metal of ours their mobile units of a tier killed, over the metal of theirs of that
+// tier that died, with a prior trade of 1. Catalog power per metal read an experimental no better than our T2 line
+// (1.87 against 2.51) while their gantry walker killed 91k metal for one loss (his 12-16 watch, Carrot +50)
+array<float> gTierKillM(4, 0.f);
+array<float> gTierLostM(4, 0.f);
+int gTierTradeLogAt = 0;
+void TierTradeNoteKill(CCircuitDef@ atk, float m)
+{
+	if ((atk is null) || (m <= 0.f) || !Catalog::ValidId(int(atk.id)) || !Catalog::gMobile[int(atk.id)])
+		return;
+	const int t = DefTier(int(atk.id));
+	gTierKillM[(t < 1) ? 1 : ((t > 3) ? 3 : t)] += m;
+}
+void TierTradeNoteLoss(CCircuitDef@ e)
+{
+	if ((e is null) || !Catalog::ValidId(int(e.id)) || !Catalog::gMobile[int(e.id)] || Catalog::gBuilder[int(e.id)])
+		return;
+	const int t = DefTier(int(e.id));
+	gTierLostM[(t < 1) ? 1 : ((t > 3) ? 3 : t)] += e.costM;
+}
+float TierTrade(int t)
+{
+	t = (t < 1) ? 1 : ((t > 3) ? 3 : t);
+	const float P = 3000.f;
+	if (ai.frame >= gTierTradeLogAt) {
+		gTierTradeLogAt = ai.frame + 60 * SECOND;
+		AiLog("apex: tier-trade t=" + ai.teamId
+			+ " t1=" + int(gTierKillM[1]) + "/" + int(gTierLostM[1])
+			+ " t2=" + int(gTierKillM[2]) + "/" + int(gTierLostM[2])
+			+ " t3=" + int(gTierKillM[3]) + "/" + int(gTierLostM[3]));
+	}
+	return (gTierKillM[t] + P) / (gTierLostM[t] + P);
+}
+
 // ...and its TIER, off the same build graph. Tier attributes are assigned by
 // name for arm, cor AND leg in Main::AiMain, so this reads an ENEMY def as
 // readily as one of ours -- which is the only tier knowledge script has.
