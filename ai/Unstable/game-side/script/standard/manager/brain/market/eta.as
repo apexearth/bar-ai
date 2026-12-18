@@ -597,7 +597,21 @@ float BankAfter(int d, int k, float bank)
 // reactor stood all game while v0.5.28's energy went 3,500 -> 12,000 (Carrot watch 12-14). What it takes from the
 // others is the metal arm's costE x gPoolMPerE.
 float gSnEI = 0.f;
-float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f)
+// The free energy a frame that still owes selfE reads: the bank is net of what the open frames owe, and this frame's own
+// debt is paid from it, not charged against it. Netted of itself, the commander's first lab read 161 s on a 952 E bank it
+// alone owed, he left it at 18% for a wind and it decayed (Full Metal Plate 12-18: lab at 1.2 min, v0.5.28's at 0.34)
+float EnergyNetFor(float eNet, float selfE)
+{
+	if (selfE <= 0.f)
+		return eNet;
+	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float before = Eco::ECur() - gPnOwedE;
+	const float after = before + selfE;
+	const float add = ((after > 0.f) ? after : 0.f) - ((before > 0.f) ? before : 0.f);
+	return eNet + add / ((look > 1.f) ? look : 30.f);
+}
+
+float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f, float selfE = 0.f)
 {
 	const float costE = Catalog::gCostE[d];
 	if (costE <= 0.f)
@@ -615,7 +629,7 @@ float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f)
 	if (handBP > 0.f) {
 		const float handDraw = costE * handBP / ((Catalog::gBuildTime[d] > 1.f) ? Catalog::gBuildTime[d] : 1.f);
 		float left = inc - SmallerStepsE(handDraw);
-		const float bankFree = Eco::ECur() - gPnOwedE;
+		const float bankFree = Eco::ECur() - gPnOwedE + ((selfE > 0.f) ? selfE : 0.f);
 		if (bankFree > 0.f) {
 			const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
 			left += bankFree / ((look > 1.f) ? look : 30.f);

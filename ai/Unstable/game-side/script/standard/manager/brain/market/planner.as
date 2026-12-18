@@ -1412,6 +1412,19 @@ float PnContactShare(PnProj@ p, int g)
 	return (slack >= ready) ? 0.f : (1.f - slack / ready);
 }
 
+// The share of an economy start's worth it earns: the seconds it saves the plan over the seconds its hands spend, to 1;
+// -1 where the plan's ratio stands in full (started work, plants, tech, or no plan)
+float PnSaveShare(PnProj@ p)
+{
+	const int k = p.w.kind;
+	if (!((p.t is null) || p.t.IsDead()) || (gPnEtaBase >= ETA_BIG) || !(p.eta > 0.f)
+			|| !((k == WK_MEX) || (k == WK_MEXUP) || (k == WK_ENERGY) || (k == WK_GEO) || (k == WK_NANO)))
+		return -1.f;
+	const float own = (p.w.buildSec > 1.f) ? p.w.buildSec : 1.f;
+	const float f = (gPnEtaBase - p.eta) / own;
+	return (f < 0.f) ? 0.f : ((f < 1.f) ? f : 1.f);
+}
+
 void PnScaleOne(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
@@ -1434,16 +1447,9 @@ void PnScaleOne(PnProj@ p)
 		// nothing as the saving does. Read instead as its share of the best start's saving, every build but the best lost
 		// most of its worth and income at minute 8 fell 32 -> 21 (12-18). Plants and tech keep the ratio: a lab's plan reads
 		// slower than no start at minute 0, and scored by its saving no first lab stood in 15 of 16 games (12-17)
-		const bool fresh = (p.t is null) || p.t.IsDead();
-		const int k = p.w.kind;
-		if (fresh && ((k == WK_MEX) || (k == WK_MEXUP) || (k == WK_ENERGY) || (k == WK_GEO) || (k == WK_NANO))
-				&& (gPnEtaBase < ETA_BIG)) {
-			const float own = (p.w.buildSec > 1.f) ? p.w.buildSec : 1.f;
-			float f = (gPnEtaBase - p.eta) / own;
-			if (f < 0.f)
-				f = 0.f;
-			p.sv = p.rowM * (PnEtaRef(0.f) / p.eta) * ((f < 1.f) ? f : 1.f) + p.svA;
-		}
+		const float f = PnSaveShare(p);
+		if (f >= 0.f)
+			p.sv = p.rowM * (PnEtaRef(0.f) / p.eta) * f + p.svA;
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
@@ -1547,7 +1553,7 @@ int PnConsNeed()
 	// v0.5.28 at minute 5 over 18 games). The hands owed are the most any head of the list needs to finish when its
 	// metal and energy arrive, and no head finishes sooner than its longest single job.
 	float lathe = 0.f, walk = 0.f, m = 0.f, e = 0.f, longest = 0.f;
-	float need = 0.f, needL = 0.f, needW = 0.f, rate = gPnBuildM, needAvg = 0.f;
+	float need = 0.f, needL = 0.f, needW = 0.f, rate = gPnBuildM, needAvg = 0.f, genE = 0.f;
 	for (uint i = 0; i < gPnOrd.length(); ++i) {
 		if ((budget > 0.f) && (m >= budget))
 			break;
@@ -1569,13 +1575,19 @@ int PnConsNeed()
 		walk += wi;
 		m += Catalog::gCostM[d] * left;
 		e += Catalog::gCostE[d] * left;
+		// ...AND THE GENERATORS AHEAD IN THE LIST FEED THE ONES BEHIND, half their output over the window as each comes up
+		// partway through it (the ladder's own rule): held at today's income, 33,000 E owed on 30 E/s read five hands
+		// as enough while one wind is up in seconds (Full Metal Plate 12-18: 4-8 constructors to v0.5.28's 10-14)
+		if (Catalog::gMakeE[d] > 0.f)
+			genE += Catalog::gMakeE[d] * left;
+		const float eF = eB + 0.5f * genE;
 		if (li + wi > longest)
 			longest = li + wi;
 		if (m <= 1.f)
 			continue;
 		float r = gPnBuildM;
-		if ((e > 1.f) && (eB * m / e < r))
-			r = eB * m / e;
+		if ((e > 1.f) && (eF * m / e < r))
+			r = eF * m / e;
 		if (r <= 0.f)
 			continue;
 		float nl = r * lathe / m - nanoH;
@@ -2503,20 +2515,14 @@ void PnFieldMex(const array<int>@ mexDefs)
 		@rep = PnRep(gPnUd[i]);
 	if (rep is null)
 		return;
-	AIFloat3 pos = EcoSiteFor(rep);
-	if (!OnMap(pos))
+	const AIFloat3 farm = EcoSiteFor(rep);
+	if (!OnMap(farm))
 		return;
+	AIFloat3 pos = farm;
 	int going = 0;
 	for (uint i = 0; i < gPn.length(); ++i) {
 		if ((gPn[i].w.kind == WK_MEX) && (gPn[i].w.spotId < 0) && (gPn[i].t !is null) && !gPn[i].t.IsDead())
 			++going;
-	}
-	if ((going > 0) && (mexDefs.length() > 0)) {
-		const float step = 16.f * float((Catalog::gFootX[mexDefs[0]] > 0) ? Catalog::gFootX[mexDefs[0]] : 4);
-		pos.x += step * float(going % 4);
-		pos.z += step * float(going / 4);
-		if (!OnMap(pos))
-			return;
 	}
 	const float inc = ai.MetalFieldIncome() * IncomeMult();
 	const float power = EcoPowerM();
@@ -2557,8 +2563,30 @@ void PnFieldMex(const array<int>@ mexDefs)
 		AiLog(Factory::T() + "apex: pn-fieldmex t=" + ai.teamId + " at=" + int(pos.x) + "," + int(pos.z)
 			+ " gain=" + formatFloat(best.gain, "", 0, 2) + " v=" + formatFloat(best.value * 1000.f, "", 0, 2));
 	}
-	if ((best.def !is null) && (best.value > 0.f) && !PlFailed(best))
-		PnOffer(WantCopy(best), PN_MEX, -1, -1);
+	if ((best.def is null) || (best.value <= 0.f) || PlFailed(best))
+		return;
+	// AS MANY AS THE PLAN'S NEXT BATCH TAKES, each at its own flush cell: offered one at a time the plan held one
+	// extractor project and read two constructors as enough, the labs made 33 army to 2 hands by minute 5 and v0.5.28
+	// 13 to 12 (Full Metal Plate 12-18)
+	int want = EtaBatchN(best.gain, power);
+	{
+		const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+		const float cm = Catalog::gCostM[int(best.def.id)];
+		const int paid = (cm > 1.f) ? int((Eco::MCur() + Eco::MInc() * ((lk > 1.f) ? lk : 30.f)) / cm) : 0;
+		if (paid > want)
+			want = paid;
+	}
+	const int fx = Catalog::gFootX[int(best.def.id)];
+	const float step = 16.f * float((fx > 0) ? fx : 3);
+	for (int j = 0; j < want; ++j) {
+		const int slot = going + j;
+		Want@ w = WantCopy(best);
+		w.pos = farm;
+		w.pos.x += step * float(slot % 4);
+		w.pos.z += step * float(slot / 4);
+		if (OnMap(w.pos))
+			PnOffer(w, PN_MEX, -1, -1);
+	}
 }
 
 int gPnMexDefLogAt = 0;
@@ -3227,8 +3255,9 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	if (Catalog::gCostE[d] > 0.f) {
 		const float eNet = PnENet();
 		const float bt = Catalog::gBuildTime[d];
-		const float eWo = left * EnergyShareSec(d, bt / lathe, eNet);
-		const float eW = walk + left * EnergyShareSec(d, bt / (lathe + myBP), eNet, myBP);
+		const float selfE = Catalog::gCostE[d] * left;
+		const float eWo = left * EnergyShareSec(d, bt / lathe, EnergyNetFor(eNet, selfE));
+		const float eW = walk + left * EnergyShareSec(d, bt / (lathe + myBP), eNet, myBP, selfE);
 		const float realWo = (eWo > tWithout) ? eWo : tWithout;
 		const float realW = (eW > walk + tThere) ? eW : (walk + tThere);
 		const float gainL = tWithout - walk - tThere;
@@ -3854,7 +3883,12 @@ float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
 	const float myBP = Catalog::gBuildPower[int(u.circuitDef.id)];
 	const float work = Catalog::gBuildTime[d] * left;
 	const float mInc = Eco::MInc();
-	const float feedS = (mInc > 0.1f) ? (Catalog::gCostM[d] * left / mInc) : 0.f;
+	// ...paid first from the bank, less what the other open frames owe: waited on income alone, the commander's first lab
+	// read 166 s on 964 metal banked and was left for a wind (Full Metal Plate 12-18)
+	const float selfM = Catalog::gCostM[d] * left;
+	float bankForM = Eco::MCur() - (gPnOwedM - selfM);
+	bankForM = (bankForM > 0.f) ? ((bankForM < selfM) ? bankForM : selfM) : 0.f;
+	const float feedS = (mInc > 0.1f) ? ((selfM - bankForM) / mInc) : 0.f;
 	// WHAT LEAVING COSTS IS HOW MUCH LATER THE FRAME IS DONE. Only the hands at it are lathing; a hand still walking
 	// starts when it arrives, and a frame with nobody at it waits for the next hand (counted as lathing, the walkers let
 	// the one building leave: 137 leaves a game against 71 finished, 15.8 frames decayed against the release's 8.5).
@@ -3967,7 +4001,7 @@ float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
 		// ...on both sides, with the same hands: the walkers join either way, and a frame left to them still rises only
 		// at the energy it gets once they arrive. Floored on staying alone, an advanced lab 73-82% built read 108 s with
 		// this hand on it and 29 s left to the walkers, and four such frames a game were left (his Great Divide watch, 12-17)
-		const float onS = myWalk + left * EnergyShareSec(d, Catalog::gBuildTime[d] / (all + myBP), eNet, myBP);
+		const float onS = myWalk + left * EnergyShareSec(d, Catalog::gBuildTime[d] / (all + myBP), eNet, myBP, Catalog::gCostE[d] * left);
 		if (tOn < onS)
 			tOn = onS;
 		const float bpOff = (all > 0.f) ? all : myBP;
