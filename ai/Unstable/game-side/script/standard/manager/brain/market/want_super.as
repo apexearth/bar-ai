@@ -1461,4 +1461,187 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 }
 
 
+//------------------------------------------------------------------------------
+// MOBILE ANTI-NUKES. The anti-nuke want is structure-only and the factory price loop drops them as gap0 (no
+// combat power), so they were never built. Owed: silos + 1 while a nuke trigger holds; naval ones also one per
+// apex_mobile_an_eco_e of energy income while a yard of ours builds them.
+//------------------------------------------------------------------------------
+array<int> gMaDefs;
+bool gMaDefsSet = false;
+int gMaLogAt = 0;
+
+const array<int>@ MobAnDefs()
+{
+	if (!gMaDefsSet) {
+		gMaDefsSet = true;
+		for (int d = 1; d <= Catalog::gDefCount; ++d) {
+			if (Catalog::ValidId(d) && Catalog::gMobile[d] && Catalog::gAntiNuke[d] && !Catalog::gBuilder[d])
+				gMaDefs.insertLast(d);
+		}
+	}
+	return gMaDefs;
+}
+
+bool MobAnOn()
+{
+	return ai.GetTunable("apex_mobile_an", TUNE_MOBILE_AN) > 0.f;
+}
+
+// Triggers: an enemy silo seen (its peak count), an enemy nuke landed on us or intercepted, or a silo of ours or an
+// ally's. Any one holds for apex_mobile_an_mem seconds and owes silos + 1 (at least 2), up to apex_mobile_an_max.
+int gMaTrigAt = -1000000, gMaSiloN = 0, gMaSiloAt = -1000000, gMaOursAt = -1000000, gMaHitAt = -1000000;
+int MobAnMemF()
+{
+	return int(ai.GetTunable("apex_mobile_an_mem", TUNE_MOBILE_AN_MEM) * float(SECOND));
+}
+void MobAnTrig()
+{
+	if (ai.frame - gMaTrigAt < 10 * SECOND)
+		return;
+	gMaTrigAt = ai.frame;
+	const int maMem = MobAnMemF();
+	const int maNow = Brain::EnemyNukeSilos();
+	if (ai.frame - gMaSiloAt > maMem)
+		gMaSiloN = 0;
+	if (maNow > 0) {
+		if (maNow > gMaSiloN)
+			gMaSiloN = maNow;
+		gMaSiloAt = ai.frame;
+	}
+	bool maOurs = false;
+	for (uint maD = 1; (maD < gOwnCount.length()) && !maOurs; ++maD) {
+		const int maDi = int(maD);
+		if (SuperClassOf(maDi) != SC_SILO)
+			continue;
+		maOurs = (gOwnCount[maD] + Brain::PendAnyOf(maDi)) > 0;
+	}
+	if (!maOurs) {
+		const array<float>@ maAl = ai.GetAllyStatics();
+		if (maAl !is null) {
+			for (uint k = 0; (k + 2 < maAl.length()) && !maOurs; k += 3) {
+				const int maAd = int(maAl[k + 2]);
+				maOurs = Catalog::ValidId(maAd) && (SuperClassOf(maAd) == SC_SILO);
+			}
+		}
+	}
+	if (maOurs)
+		gMaOursAt = ai.frame;
+	const uint maShots = Brain::gNpShotAt.length();   // our own copy, the nuke log is pruned sooner
+	if ((maShots > 0) && (Brain::gNpShotAt[maShots - 1] > gMaHitAt))
+		gMaHitAt = Brain::gNpShotAt[maShots - 1];
+}
+bool MobAnHitRecent()
+{
+	return ai.frame - gMaHitAt <= MobAnMemF();
+}
+string MobAnTrigNames()
+{
+	const int maMem = MobAnMemF();
+	string maS = "";
+	if ((gMaSiloN > 0) && (ai.frame - gMaSiloAt <= maMem))
+		maS += "seen,";
+	if ((maMem > 0) && MobAnHitRecent())
+		maS += "hit,";
+	if ((maMem > 0) && (ai.frame - gMaOursAt <= maMem))
+		maS += "ours,";
+	return (maS.length() > 0) ? maS.substr(0, maS.length() - 1) : "none";
+}
+
+int MobAnNukeShare()
+{
+	const int maMax = int(ai.GetTunable("apex_mobile_an_max", TUNE_MOBILE_AN_MAX));
+	const int maMem = MobAnMemF();
+	if (maMem <= 0) {
+		const int maSilos = Brain::EnemyNukeSilos();
+		if (maSilos <= 0)
+			return 0;
+		return (maSilos + 1 < maMax) ? (maSilos + 1) : maMax;
+	}
+	MobAnTrig();
+	const bool maSeen = (gMaSiloN > 0) && (ai.frame - gMaSiloAt <= maMem);
+	if (!maSeen && !MobAnHitRecent() && (ai.frame - gMaOursAt > maMem))
+		return 0;
+	const int maN = (maSeen ? gMaSiloN : 1) + 1;
+	return (maN < maMax) ? maN : maMax;
+}
+
+// A plant of ours builds a naval one.
+bool MobAnYard()
+{
+	const array<int>@ maD = MobAnDefs();
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ maF = Factory::gFacUnits[fi];
+		if ((maF is null) || (maF.circuitDef is null))
+			continue;
+		const array<int>@ maB = Catalog::BuildsOf(int(maF.circuitDef.id));
+		if (maB is null)
+			continue;
+		for (uint k = 0; k < maD.length(); ++k) {
+			if (IsNavyDef(maD[k]) && (maB.find(maD[k]) >= 0))
+				return true;
+		}
+	}
+	return false;
+}
+
+int MobAnEcoShare()
+{
+	const float maE = ai.GetTunable("apex_mobile_an_eco_e", TUNE_MOBILE_AN_ECO_E);
+	if ((maE <= 0.f) || !MobAnYard())
+		return 0;
+	const int maN = int(Eco::EInc() / maE);
+	const int maMaxE = int(ai.GetTunable("apex_mobile_an_eco_max", TUNE_MOBILE_AN_ECO_MAX));
+	return (maN < maMaxE) ? maN : maMaxE;
+}
+
+int MobAnOwedLand()
+{
+	return MobAnOn() ? MobAnNukeShare() : 0;
+}
+
+int MobAnOwedNavy()
+{
+	if (!MobAnOn())
+		return 0;
+	return ((NavyValue() > 0.f) ? MobAnNukeShare() : 0) + MobAnEcoShare();
+}
+
+// Finished and queued, of one kind.
+int MobAnHave(bool navy)
+{
+	int maH = 0;
+	const array<int>@ maD = MobAnDefs();
+	for (uint k = 0; k < maD.length(); ++k) {
+		if (IsNavyDef(maD[k]) == navy)
+			maH += ((uint(maD[k]) < gOwnCount.length()) ? gOwnCount[uint(maD[k])] : 0) + Brain::PendAnyOf(maD[k]);
+	}
+	return maH;
+}
+
+// The def this plant owes, cheapest first; 0 when none is owed.
+int MobAnLabOrder(const array<int>@ prods)
+{
+	if (!MobAnOn() || (prods is null))
+		return 0;
+	if (ai.frame >= gMaLogAt) {
+		gMaLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: mobile-an-owed t=" + ai.teamId + " land=" + MobAnOwedLand() + "/" + MobAnHave(false)
+			+ " navy=" + MobAnOwedNavy() + "/" + MobAnHave(true) + " silos=" + Brain::EnemyNukeSilos()
+			+ " eincome=" + int(Eco::EInc()) + " trig=" + MobAnTrigNames() + " silosMem=" + gMaSiloN);
+	}
+	int maBest = 0;
+	for (uint i = 0; i < prods.length(); ++i) {
+		const int d = prods[i];
+		if (!Catalog::ValidId(d) || !Catalog::gAvailable[d] || !Catalog::gMobile[d] || !Catalog::gAntiNuke[d]
+			|| Catalog::gBuilder[d])
+			continue;
+		const bool maNavy = IsNavyDef(d);
+		if (MobAnHave(maNavy) >= (maNavy ? MobAnOwedNavy() : MobAnOwedLand()))
+			continue;
+		if ((maBest == 0) || (Catalog::gCostM[d] < Catalog::gCostM[maBest]))
+			maBest = d;
+	}
+	return maBest;
+}
+
 }  // namespace Market

@@ -220,6 +220,10 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `TUNE_HZ_APPROACH` = 0. Fires as built and changes nothing in 8 games: one tower's share of a big wave is ~0. Kept as an instrument.
 - `TUNE_REZ_UTIL` = 0.35. 0.25 fielded 99-129 Rectors per player (his "turn the rezbots down a little"); 0.35 is ~30% fewer. Unmeasured.
 - `TUNE_RETREAT_FLOOR` = 0.08. Stock's 0.6 lost 93% of combat metal while retreating; his "units retreat on a very low HP %". Move only with a `deaths.py` died-retreating read.
+- `TUNE_NUKE_SALVO_KEEP` = 1, `TUNE_ANTI_PER_NUKES` = 3, `TUNE_ANTI_CREW` = 1. A player's ruling (12-10): one static anti per 3 missiles of the worst volley any teammate took. Without the crew rule an anti-nuke site got one hand, ~7,900 s of work. Not enough on its own late: GitHub #11 (8v8, 80 min: countNeed 3 at 6k-37k E/s, seats stood 0-2).
+- `TUNE_MOBILE_AN` = 1, `TUNE_MOBILE_AN_MAX` = 6, `TUNE_MOBILE_AN_MEM` = 600, `TUNE_MOBILE_AN_ECO_E` = 1500, `TUNE_MOBILE_AN_ECO_MAX` = 4. Mobile anti-nukes were never built (structure-only want, gap0 in the factory loop). Owed silos + 1 while a trigger holds (silo seen, nuke landed or intercepted, a silo on our side); 8v8 12-18: land 2/2 stood on two of three nuked seats checked. Numbers are a player's choice; unswept.
+- `TUNE_AN_PLANT` = 1, `TUNE_AN_PLANT_S` = 300, `TUNE_OWED_PLANT_GAIN` = 1, `TUNE_AN_AA_TURNS` = 1, `TUNE_AN_CHAIN` = 1, `TUNE_AN_ASK_S` = 60, `TUNE_AN_CON_MAX` = 2. 8v8 12-10: 11 of 16 seats owed 3-6 mobile anti-nukes and had none, no plant of theirs could make one (Cortex owned the T2 bot lab, Legion no T2 vehicle plant); one T2 vehicle plant gave every decision to anti-air while 5 were owed. Unswept.
+- `TUNE_AN_FRONT` = 1, `TUNE_AN_FRONT_BACK` = 300, `TUNE_AN_LINE` = 1, `TUNE_AN_LINE_COVER` = 0.8, `TUNE_AN_LINE_MIN_BACK` = 400. Squad posting alone changed one seat's post 54 times in a game (raiders set the army front, most squads failed the bar, the anti walked home); the line post (12-18) holds a share of our front-line sector at the radius that still covers it. Unswept.
 
 ## Everything else
 

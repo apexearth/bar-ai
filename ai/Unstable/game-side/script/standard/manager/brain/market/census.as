@@ -365,7 +365,7 @@ int ProtClassCompute(int defId)
 	if (Catalog::LauncherKind(defId) != Catalog::LK_NONE)
 		return -1;
 	if (Catalog::gShield[defId] && !Catalog::gMobile[defId]) return PROT_SHIELD;
-	if (Catalog::gAntiNuke[defId]) return PROT_ANTINUKE;
+	if (Catalog::gAntiNuke[defId] && !Catalog::gMobile[defId]) return PROT_ANTINUKE;
 	if (IsSuperWeapon(defId)) return PROT_SUPER;
 	if (Catalog::gTargFac[defId]) return PROT_TARGFAC;
 	if (Catalog::gRadar[defId]) return PROT_RADAR;
