@@ -1603,7 +1603,9 @@ int MobAnOwedNavy()
 {
 	if (!MobAnOn())
 		return 0;
-	return ((NavyValue() > 0.f) ? MobAnNukeShare() : 0) + MobAnEcoShare();
+	const int maOwed = ((NavyValue() > 0.f) ? MobAnNukeShare() : 0) + MobAnEcoShare();
+	const int maCap = int(ai.GetTunable("apex_mobile_an_navy_max", TUNE_MOBILE_AN_NAVY_MAX));
+	return ((maCap > 0) && (maOwed > maCap)) ? maCap : maOwed;
 }
 
 // Finished and queued, of one kind.

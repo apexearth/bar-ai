@@ -1441,6 +1441,8 @@ const float TUNE_MOBILE_AN_MEM = 600.f;
 const float TUNE_MOBILE_AN_ECO_E = 1500.f;
 // [count] most naval anti-nukes kept for energy.
 const float TUNE_MOBILE_AN_ECO_MAX = 4.f;
+// [count] most naval anti-nukes owed per bot, nuke share and energy share together. 0 = no cap.
+const float TUNE_MOBILE_AN_NAVY_MAX = 2.f;
 // [toggle] while land mobile anti-nukes are owed and no plant of ours makes one, that plant is owed first.
 const float TUNE_AN_PLANT = 1.f;
 // [s] the owed anti-nuke plant is released after this long owed with nothing started.
