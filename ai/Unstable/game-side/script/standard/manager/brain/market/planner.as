@@ -2712,9 +2712,10 @@ void PnPrune()
 			PnDrop(i);
 			continue;
 		}
-		if (p.orphan && (ComNearest(int(p.w.def.id), p.w.pos, 96.f, CS_FRAMED) >= 0))
+		if (p.orphan && (ComNearest(int(p.w.def.id), p.w.pos, 96.f, CS_FRAMED) >= 0)) {
 			p.seen = ai.frame;
-		p.seenRound = gPnRound;
+			p.seenRound = gPnRound;
+		}
 		if (gPnRound - p.seenRound > PN_KEEP / PN_TICK) {
 			PnDrop(i);
 			continue;
