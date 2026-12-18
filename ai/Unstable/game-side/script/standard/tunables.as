@@ -1437,12 +1437,11 @@ const float TUNE_MOBILE_AN = 1.f;
 const float TUNE_MOBILE_AN_MAX = 6.f;
 // [s] how long a mobile anti-nuke trigger (silo seen, nuke landed or intercepted, a silo of ours or an ally's) holds.
 const float TUNE_MOBILE_AN_MEM = 600.f;
-// [E/s] energy income per naval anti-nuke kept at our yards. 0 = none.
-const float TUNE_MOBILE_AN_ECO_E = 1500.f;
-// [count] most naval anti-nukes kept for energy.
-const float TUNE_MOBILE_AN_ECO_MAX = 4.f;
-// [count] most naval anti-nukes owed per bot, nuke share and energy share together. 0 = no cap.
+// [count] naval anti-nukes owed on a nuke threat; they guard the fleet.
 const float TUNE_MOBILE_AN_NAVY_MAX = 2.f;
+// [ships] one more naval anti-nuke, kept at our yards, per this many of our T2+ warships alive,
+//   while metal and energy are not short. 0 = none.
+const float TUNE_MOBILE_AN_NAVY_PER_T2 = 5.f;
 // [toggle] while land mobile anti-nukes are owed and no plant of ours makes one, that plant is owed first.
 const float TUNE_AN_PLANT = 1.f;
 // [s] the owed anti-nuke plant is released after this long owed with nothing started.
