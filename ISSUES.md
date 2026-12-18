@@ -57,7 +57,8 @@ unproven. `python tools/trial_report.py` after his games.
 | [turret-knot](issues/turret-knot.md) | 10-24 | the knot rule piles turrets at one site; his call: leave for now, watch |
 | [static-defence-fear](issues/static-defence-fear.md) | 10-23 | a player says we fear towers; scenarios pass; needs what the player saw |
 | [antinuke-blind](issues/antinuke-blind.md) | 11-05 | BARb builds one anti-nuke; our salvo counts only antis seen, so the guessed base gets single missiles |
-| [air-late-game](issues/air-late-game.md) | 11-05 | long games: 4 in 10 waves unescorted, half short of their target, no fighters against massed air |
+| [air-late-game](issues/air-late-game.md) | 11-05 | long games: 4 in 10 waves unescorted, half short of their target, no fighters against massed air; the planner prices an air plant at zero once the ground lines spend the army share |
+| [eco-rows-no-start-baseline](issues/eco-rows-no-start-baseline.md) | 12-18 | an economy build that shortens nothing scores near the best: late wind and solars bought with 9k E/s spilling, 70-90 small generators standing past minute 25 vs BARb's 21-26 |
 | [gunships-hover-in-aa](issues/gunships-hover-in-aa.md) | 10-23 | the air net picks GO over WAIT; next is targeted training on scored runs |
 | [gunships-held-big-wing](issues/gunships-held-big-wing.md) | 11-13 | 80+ gunships held a whole game: the race prices a big wing as lost to AA that it would kill; launched runs show losses ~2x high from 6 planes up |
 | [army-order-volume](issues/army-order-volume.md) | 10-22 | ~33 commands per army unit a minute; units re-path every ~2 s |

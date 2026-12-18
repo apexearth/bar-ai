@@ -1274,6 +1274,15 @@ int NukeSalvoMax()
 		if (left > fullIn)
 			fullIn = left;
 	}
+	// THE RATE THEY FIRE AT, MEASURED: every missile since their first, over that time plus the stock the first ones
+	// took to build. Read off the silos alone, eight missiles in one volley were one unseen silo full of ten and empty
+	// for twenty minutes (0.5 a minute), and the antis stayed at two while missiles kept landing (his 12-17 8v8)
+	if (gNpShotAt.length() > 0) {
+		const float since = float(ai.frame - gNpShotAt[0]) / float(SECOND) + hidPer;
+		const float seenRate = float(gNpShotAt.length()) / since;
+		if (seenRate > rate)
+			rate = seenRate;
+	}
 	gNpSalvo = (shots > s) ? shots : s;
 	gNpFullInS = (shots > s) ? 0.f : fullIn;
 	gNpFoeRate = rate;

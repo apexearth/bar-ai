@@ -35,6 +35,24 @@ Per game per 10 minutes, all our seats together:
 seat in team games (1 of 8 in an 8v8) and both sides against an Apex release. It reads every player from
 script.txt now.
 
+## Why the planner does not rebuild it (12-18)
+
+His 12-17 8v8 on lane beta again: five of our seats at minute 36 had two basic air plants between them and no
+advanced one; one seat logged 55,260 metal of their air (`airevery-stat foeAir`), 0 of our fighters, 12,942 metal of
+fighters wanted, and no air plant at all. Its air plant project was offered every round with `ag0=0.00 sv=0.00`
+(`pn-plant-trace`): the planner prices a plant only by the army share it fills (`PnArmyGainAt`), and the ground lines
+already spent the share (cap 467 m/s against a need of 198). The fighter answer never enters a plant's price.
+
+Tried: a plant also worth the fighters owed that no standing or rising plant makes (`PnFighterGain`, the larger of the
+two gains). The `air_answer` scenario then started an air plant (old code never did), and 2v2s vs v0.5.28 cut minutes
+with fighters owed and no air plant 7.0 -> 4.7 per seat, but our income ratio fell in all six games (Supreme Isthmus
+0.50-0.74 -> 0.30-0.39). Reverted. Likely why: the army row's weight is `2 x best army gain / need` (`PnScaleEnd`),
+so a large fighter gain lifts every plant and nano turret, not only the air plant. A fix must keep the fighter
+answer out of the ground row's weight. Pages: `results/late-eco/2026-12-18-2v2-*`.
+
+Seen in the same games: a naval constructor started the same land air plant seven times (four within 30 s), each
+frame dropped with no worker (`latency armap dropped=N workers=0`); the old code did it too (four times in one game).
+
 ## Next
 
 Why a lost air plant is not rebuilt while the fighter want is near its peak (c05-g1120); then escorts, then wave
