@@ -62,3 +62,19 @@ drone and normal lobbies; each rule came from an earlier ruling of his, so the n
   when the first lab starts depends on which reading the commander meets.
 - The minute-0.1 tower: the planner hands out before its first round has priced any economy row (open mex=0,
   etaMin unset), so the tower is the only priced option; dropped at 0.3, costs ~10 s.
+
+## Measured 12-18, later (Full Metal Plate vs v0.5.28, 5-minute games)
+- Fixed: field extractors cancelled by the DLL's converter energy test (4957f006); the stay-or-leave test charged a
+  frame for its own bank (174ddd3d): Armada and Legion labs now at 0.36-0.37 min, v0.5.28's at 0.34.
+- Cortex still leaves the lab for a wind on worth: staying 13 s against leaving 172 s, the lab's worth 0.39 against
+  the wind's 0.69 (the plan reads the lab as delaying the economy target, 525 s against 205).
+- Minute 5: metal ~32 vs ~44, energy 160-265 vs 270-500. Same units made (10 constructors to 11, similar army) but half
+  the buildings (18 for 1,526 metal against 37 for 3,166 in one game): ten constructors were handed about ten jobs in
+  five minutes. Three of them were on the middle tower line by minute 3 (one walked 5,000 elmos to it; two stood by
+  far towers), two built converters on short energy, one an advanced lab at 3.3 min, while 30-45 extractor
+  projects stood open.
+- Later the same day: the early advanced lab is mostly gone (5 of 6 games -> 2 of 6, both near minute 4.5). Generator
+  batches raised minute-5 energy from 58% to 70% of v0.5.28. What still trails is constructors: v0.5.28's FIRST lab
+  makes 10-13 by minute 5 because its commander assists it (798 metal into units by minute 5; ours 59; 29% of its
+  constructors' build came from the commander). The planner has no assist-a-lab job, and the old election's lab
+  escort (decide.as `comescort`) no longer runs since the planner hands out the commander's work.

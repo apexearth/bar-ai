@@ -1079,6 +1079,81 @@ float PnQueueSec()
 	return (over > 0.f) ? (over / gPnBuildM) : 0.f;
 }
 
+// THE METAL WE CAN EASILY GET, not only what comes in now (his 12-18): the income the extractors our hands can stand
+// within the lookahead add, each counted for the share of the window it runs, in build order -- on a metal field any
+// flush cell beside home, elsewhere the open spot projects -- as far as the hands' lathe, their walks and the energy
+// to build them reach. Budgeted on today's income alone, Full Metal Plate held hands to 5 and spilled half its metal.
+float gMFcAdd = 0.f;
+int gMFcAt = -1, gMFcLogAt = 0;
+float MForecastAdd()
+{
+	if (gMFcAt == ai.frame)
+		return gMFcAdd;
+	gMFcAt = ai.frame;
+	gMFcAdd = 0.f;
+	const float lkR = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float lk = (lkR > 1.f) ? lkR : 30.f;
+	float hands = 0.f, spdSum = 0.f;
+	int nh = 0;
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		CCircuitUnit@ u = gWorkers[i];
+		if ((u is null) || (u.circuitDef is null))
+			continue;
+		hands += Catalog::gBuildPower[int(u.circuitDef.id)];
+		spdSum += Catalog::gSpeed[int(u.circuitDef.id)];
+		++nh;
+	}
+	if ((hands <= 0.f) || (nh <= 0))
+		return 0.f;
+	const float perHand = hands / float(nh);
+	const float spd = (spdSum > float(nh)) ? (spdSum / float(nh)) : 1.f;
+	float eLeft = Eco::ECur() + Eco::EInc() * lk;
+	float t = 0.f;
+	int nField = 0, nSpot = 0;
+	const float inc = ai.MetalFieldIncome() * IncomeMult();
+	if ((inc > 0.f) && (gPnMexDefs.length() > 0) && Builder::gHomeSet) {
+		int d = -1;
+		for (uint k = 0; k < gPnMexDefs.length(); ++k) {
+			const int c = gPnMexDefs[k];
+			if (CanBuildEver(c) && ((d < 0) || (Catalog::gBuildTime[c] < Catalog::gBuildTime[d])))
+				d = c;
+		}
+		if (d > 0) {
+			const float bt = Catalog::gBuildTime[d] / hands;
+			const float y = (inc * Catalog::gExtractsM[d] - ExtractDrainM(d)) * StreamSurvivalOver(Builder::gHomePos, bt);
+			const float ce = Catalog::gCostE[d];
+			while ((y > 0.f) && (t + bt < lk) && ((ce <= 0.f) || (eLeft >= ce))) {
+				t += bt;
+				eLeft -= ce;
+				gMFcAdd += y * (1.f - t / lk);
+				++nField;
+			}
+		}
+	}
+	for (uint i = 0; (i < gPnOrd.length()) && (t < lk); ++i) {
+		PnProj@ p = gPnOrd[i];
+		if (p.gone || (p.w.kind != WK_MEX) || (p.w.spotId < 0) || ((p.t !is null) && !p.t.IsDead()) || (p.w.gain <= 0.f))
+			continue;
+		const int d = int(p.w.def.id);
+		const float walk = Builder::gHomeSet ? (Builder::gHomePos.distance2D(p.w.pos) / spd) : 0.f;
+		const float dt = (Catalog::gBuildTime[d] + walk * perHand) / hands;
+		const float ce = Catalog::gCostE[d];
+		if ((t + dt >= lk) || ((ce > 0.f) && (eLeft < ce)))
+			continue;
+		t += dt;
+		eLeft -= ce;
+		gMFcAdd += p.w.gain * (1.f - t / lk);
+		++nSpot;
+	}
+	if (ai.frame >= gMFcLogAt) {
+		gMFcLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: m-forecast t=" + ai.teamId + " inc=" + formatFloat(Eco::MInc(), "", 0, 1)
+			+ " add=" + formatFloat(gMFcAdd, "", 0, 1) + " field=" + nField + " spots=" + nSpot
+			+ " hands=" + int(hands) + " lk=" + int(lk) + " eLeft=" + int(eLeft));
+	}
+	return gMFcAdd;
+}
+
 void PnQueue()
 {
 	gPnOwedM = 0.f;
@@ -1100,7 +1175,7 @@ void PnQueue()
 	// THE ARMY'S SHARE IS NOT THE CONSTRUCTORS' TO SPEND: the factory draws from the same income, and with 3,000 metal
 	// of frames open it built 380 metal of army against a 1,500 target while raiders killed the hands.
 	const float keep = 1.f - Brain::TargetShare(Brain::ARMY);
-	gPnBuildM = Eco::MInc() * keep;
+	gPnBuildM = (Eco::MInc() + MForecastAdd()) * keep;
 	if (gPnBuildM < 0.5f)
 		gPnBuildM = 0.5f;
 	// THE ENERGY THE LINES DRAW IS NOT THE CONSTRUCTORS' TO SPEND: read as income times their metal share, a start's
@@ -1418,10 +1493,11 @@ float PnSaveShare(PnProj@ p)
 {
 	const int k = p.w.kind;
 	if (!((p.t is null) || p.t.IsDead()) || (gPnEtaBase >= ETA_BIG) || !(p.eta > 0.f)
-			|| !((k == WK_MEX) || (k == WK_MEXUP) || (k == WK_ENERGY) || (k == WK_GEO) || (k == WK_NANO)))
+			|| !((k == WK_MEX) || (k == WK_MEXUP) || (k == WK_ENERGY) || (k == WK_GEO) || (k == WK_NANO) || (k == WK_TECH))
+			|| ((k == WK_TECH) && PnTechRunning(p)))
 		return -1.f;
 	const float own = (p.w.buildSec > 1.f) ? p.w.buildSec : 1.f;
-	const float f = (gPnEtaBase - p.eta) / own;
+	const float f = (gPnEtaBase + own - p.eta) / own;
 	return (f < 0.f) ? 0.f : ((f < 1.f) ? f : 1.f);
 }
 
@@ -1627,6 +1703,83 @@ int PnConsNeed()
 	const int gap = int(need - have + 0.999f);
 	gPnConVal = (gap > 0) ? gap : 0;
 	return gPnConVal;
+}
+
+// A HAND ON A LAB MAKING OWED CONSTRUCTORS brings every one of them forward: with b more lathe on a lab of L, each comes
+// b/L of its time sooner and the queue behind it moves up too, so g owed hands gain bpc*(g+1)/2 * b/L hand-seconds for
+// each second of b, against b building direct. No plan job offered it, and v0.5.28's first lab made 10-13
+// constructors by minute 5 with its commander on it, ours 1-5 (Full Metal Plate 12-18: 798 metal of units from its
+// commander, 59 from ours). Returns the lab and that ratio net of the walk; null when none is making an owed hand.
+CCircuitUnit@ PnAssistLab(CCircuitUnit@ unit, float &out ratio, float &out durS)
+{
+	ratio = 0.f;
+	durS = 0.f;
+	const int g = PnConsNeed();
+	if ((g <= 0) || (unit is null))
+		return null;
+	const float myBP = Catalog::gBuildPower[int(unit.circuitDef.id)];
+	const float spd = Catalog::gSpeed[int(unit.circuitDef.id)];
+	if ((myBP <= 0.f) || (spd <= 1.f))
+		return null;
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	CCircuitUnit@ best = null;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null))
+			continue;
+		const int fd = int(f.circuitDef.id);
+		const array<int>@ pr = Catalog::BuildsOf(fd);
+		int con = -1;
+		for (uint q = 0; q < pr.length(); ++q) {
+			const int d = pr[q];
+			if (Catalog::gMobile[d] && Catalog::gBuilder[d] && (Catalog::gBuildPower[d] > 0.f) && (f.CountQueued(Catalog::Def(d)) > 0)
+					&& !Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask)) {
+				con = d;
+				break;
+			}
+		}
+		if (con < 0)
+			continue;
+		float lathe = Catalog::gBuildPower[fd];
+		for (uint i = 0; i < gGuardBId.length(); ++i) {
+			if ((gGuardBId[i] == f.id) && (gGuardUId[i] != unit.id) && (gGuardUnit[i] !is null) && (gGuardUnit[i].circuitDef !is null))
+				lathe += Catalog::gBuildPower[int(gGuardUnit[i].circuitDef.id)];
+		}
+		if (lathe <= 0.f)
+			continue;
+		const float dur = float(g) * Catalog::gBuildTime[con] / (lathe + myBP);
+		const float walk = at.distance2D(f.GetPos(ai.frame)) / spd;
+		const float r = Catalog::gBuildPower[con] * float(g + 1) / (2.f * lathe) * dur / (dur + walk);
+		if (r > ratio) {
+			ratio = r;
+			durS = dur;
+			@best = f;
+		}
+	}
+	return best;
+}
+
+int gPnAssistN = 0, gPnAssistLogAt = 0;
+IUnitTask@ PnGiveAssist(CCircuitUnit@ unit, CCircuitUnit@ lab, float ratio, float durS)
+{
+	@gAssistTarget = lab;
+	gAssistTargetId = lab.id;
+	gAssistGuardS = int(durS) + 1;
+	Want@ aw = Want();
+	aw.kind = WK_ASSIST;
+	aw.pos = lab.GetPos(ai.frame);
+	aw.spotId = int(lab.id);
+	IUnitTask@ t = ExecuteWant(unit, aw);
+	if (t !is null) {
+		++gPnAssistN;
+		if (ai.frame >= gPnAssistLogAt) {
+			gPnAssistLogAt = ai.frame + 10 * SECOND;
+			AiLog(Factory::T() + "apex: pn-assist t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
+				+ " -> " + lab.circuitDef.GetName() + " ratio=" + formatFloat(ratio, "", 0, 2) + " dur=" + int(durS)
+				+ " owed=" + gPnConVal + " n=" + gPnAssistN);
+		}
+	}
+	return t;
 }
 
 // An extractor or upgrade project is found by its spot, not by a walk over the list: every census offers every spot
@@ -2575,6 +2728,10 @@ void PnFieldMex(const array<int>@ mexDefs)
 		const int paid = (cm > 1.f) ? int((Eco::MCur() + Eco::MInc() * ((lk > 1.f) ? lk : 30.f)) / cm) : 0;
 		if (paid > want)
 			want = paid;
+		const float ce = Catalog::gCostE[int(best.def.id)];
+		const int paidE = (ce > 1.f) ? int((Eco::ECur() + Eco::EInc() * ((lk > 1.f) ? lk : 30.f)) / ce) : want;
+		if (paidE < want)
+			want = (paidE > 1) ? paidE : 1;
 	}
 	const int fx = Catalog::gFootX[int(best.def.id)];
 	const float step = 16.f * float((fx > 0) ? fx : 3);
@@ -2831,8 +2988,48 @@ void PnAskItem(uint k)
 	if (rep is null)
 		return;
 	Want@ c = PnAskOne(ud, PN_STEPS[k % ns], rep);
-	if ((c !is null) && (c.value > 0.f))
-		PnOffer(c, PN_ASK, ud, PN_STEPS[k % ns]);
+	if ((c is null) || (c.value <= 0.f))
+		return;
+	PnOffer(c, PN_ASK, ud, PN_STEPS[k % ns]);
+	// GENERATORS COME IN THE LADDER'S BATCH, as field extractors do: asked one site a round, the plan held one wind beside
+	// ten extractors at 500 E each, read the list as energy-starved and five hands as enough (Full Metal Plate 12-18:
+	// 3-10 constructors at minute 5 to v0.5.28's 11-19)
+	if ((c.kind != WK_ENERGY) || (Catalog::gMakeE[int(c.def.id)] <= 0.f))
+		return;
+	const int d = int(c.def.id);
+	const int n = PnPaidN(d, EtaBatchN(Catalog::gMakeE[d] * ConvRate(), EcoPowerM()));
+	const int fx = Catalog::gFootX[d];
+	const int fz = Catalog::gFootZ[d];
+	const float sx = 16.f * float((fx > 0) ? fx : 2);
+	const float sz = 16.f * float((fz > 0) ? fz : 2);
+	for (int j = 1; j < n; ++j) {
+		Want@ w = WantCopy(c);
+		w.pos.x += sx * float(j % 4);
+		w.pos.z += sz * float(j / 4);
+		if (OnMap(w.pos))
+			PnOffer(w, PN_ASK, ud, PN_STEPS[k % ns]);
+	}
+}
+
+// How many of def d the bank and the lookahead's income pay for, in both metal and energy, up to want.
+int PnPaidN(int d, int want)
+{
+	const float lkR = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float lk = (lkR > 1.f) ? lkR : 30.f;
+	int n = want;
+	const float cm = Catalog::gCostM[d];
+	if (cm > 1.f) {
+		const int pm = int((Eco::MCur() + Eco::MInc() * lk) / cm);
+		if (pm < n)
+			n = pm;
+	}
+	const float ce = Catalog::gCostE[d];
+	if (ce > 1.f) {
+		const int pe = int((Eco::ECur() + Eco::EInc() * lk) / ce);
+		if (pe < n)
+			n = pe;
+	}
+	return (n < 1) ? 1 : n;
 }
 
 // A SITED KIND IS ASKED FROM EVERY HAND, not one per type: its best site is the asker's (towers, radar, anti-air rank
@@ -2926,6 +3123,11 @@ void PnPrune()
 		p.seenRound = gPnRound;
 				++i;
 				continue;
+			} else if ((p.leaveAt >= 0) && (p.hands.length() == 0)) {
+				// A FRAME WE WALKED AWAY FROM DECAYED: nothing is wrong with its ground. Read as a failed site, the first lab
+				// left at 18% for a wind was never offered there again and no lab stood in 5 minutes (Full Metal Plate
+				// 12-18, Cortex, twice in 12 games)
+				PnRealEnd(p, "left");
 			} else {
 				PlFailNote(p.w);
 				++gPnFailed;
@@ -3141,7 +3343,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	// spoken for is no sooner for being started (47 frames stood on 6 hands at minute 11). That wait is walked too.
 	// (One common factor on the plan's horizon instead, 12-12: metal at 24 min 41.0k -> 32.3k, mohos 3.1 -> 0.9.)
 	// a plant not yet started also costs the generators its line will draw on (PlantFeedM), bought at the metal feed
-	const float feedM = (!help && (w.kind == WK_PLANT) && ((p.t is null) || p.t.IsDead())) ? PlantFeedM(int(w.def.id)) : 0.f;
+	const float feedM = (!help && ((w.kind == WK_PLANT) || (w.kind == WK_TECH)) && ((p.t is null) || p.t.IsDead())) ? PlantFeedM(int(w.def.id)) : 0.f;
 	const float wait = (help ? walk : (walk + gPnQueueS)) + feedM / ((gPnBuildM > 1.f) ? gPnBuildM : 1.f);
 	// THE QUEUE DELAYS EVERY START BY THE SAME SECONDS, so it costs every row the same share of the time the plan
 	// measures against. Charged as metal at the walk rate on a turret's own small bill, a 100-second queue left a
@@ -4324,6 +4526,15 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		float s = 0.f;
 		bool help = false;
 		PnProj@ p = PnPick(unit, s, help);
+		if (tries == 0) {
+			float aR = 0.f, aD = 0.f;
+			CCircuitUnit@ lab = PnAssistLab(unit, aR, aD);
+			if ((lab !is null) && ((p is null) || (aR > 1.f))) {
+				IUnitTask@ at = PnGiveAssist(unit, lab, aR, aD);
+				if (at !is null)
+					return at;
+			}
+		}
 		if (p is null) {
 			++gPnNone;
 			if ((Catalog::gBuildPower[int(unit.circuitDef.id)] >= 150.f) && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
