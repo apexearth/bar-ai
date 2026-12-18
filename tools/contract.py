@@ -31,6 +31,8 @@ ARMY_LINE = re.compile(r"\[BARAI_ARMY\] frame=(\d+) team=(\d+) n=\d+ part=\S+ (.
 POS_LINE = re.compile(r"\[BARAI_POS\] team=(\d+) ally=\d+ frame=(\d+) n=\d+ part=\S+ (.*)")
 DEATH_POS = re.compile(r" x=(-?\d+) z=(-?\d+) .*? built=1 mob=(\d)")
 DEATH_COST = re.compile(r" unit=(\S+) cost=([\d.]+) .*? uid=(\d+)")
+DEATH_XZ = re.compile(r" x=(-?\d+) z=(-?\d+) ")
+CON_UNIT = re.compile(r"^(arm|cor|leg)(ck|cv|ca|cs|ch|csa|ack|acv|aca|acsub|ch)$")
 ESC_ON = re.compile(r"\w+ #(\d+) escorts \w+ #\d+")
 ESC_OFF = re.compile(r"(?:escort-off \w+|rm-by guards) #(\d+)")
 
@@ -60,6 +62,7 @@ class Seat:
         self.com_uid = -1
         self.built: list[tuple[int, str, str]] = []      # (frame, unit, plant) from [BARAI_PROD]
         self.escort_iv: dict[int, list[list[int]]] = {}  # escort uid -> [paired frame, released frame]
+        self.con_killed: list[tuple[int, str, float, float, float]] = []  # (frame, unit, x, z, cost), mobile builders an enemy killed
 
 
 KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
@@ -145,6 +148,9 @@ def load(match: Path) -> list[Seat]:
                     at = int(d.group(4))
                     if at >= 0 and ally_of.get(at, at) != ally_of.get(int(d.group(2))):
                         seats[int(d.group(2))].foe_deaths.add((int(d.group(1)), d.group(3)))
+                        if c and CON_UNIT.match(d.group(3)) and (xz := DEATH_XZ.search(raw)):
+                            seats[int(d.group(2))].con_killed.append(
+                                (int(d.group(1)), d.group(3), float(xz.group(1)), float(xz.group(2)), float(c.group(2))))
                         if bp and c and bp.group(3) == "1":
                             seats[int(d.group(2))].mob_killed.append(
                                 (int(d.group(1)), d.group(3), d.group(5), float(c.group(2))))
@@ -608,6 +614,25 @@ def escorted_share(s: Seat):
     v = [min(1.0, int(m.group(2)) / int(m.group(1))) for _, b in s.lines["escort-diag "]
          if (m := ESC_DIAG.search(b)) and int(m.group(1)) > 0]
     return (sum(v) / len(v)) if v else None
+
+
+def con_metal_lost_their_half_by_20(s: Seat):
+    """Constructors walk toward the enemy for extractors before our army has cleared the road, and many die on the way.
+    Metal of our constructors the enemy killed nearer an enemy start than ours, by minute 20."""
+    if s.start is None or not s.foes:
+        return None
+    foe = [o.start for o in s.foes if o.start is not None]
+    if not foe:
+        return None
+    lost = 0.0
+    for f, _u, x, z, cost in s.con_killed:
+        if f > 20 * 1800:
+            continue
+        do = ((x - s.start[0]) ** 2 + (z - s.start[1]) ** 2) ** 0.5
+        dt = min(((x - fx) ** 2 + (z - fz) ** 2) ** 0.5 for fx, fz in foe)
+        if dt < do:
+            lost += cost
+    return lost
 
 
 def mex_short_of_foe_at_5(s: Seat):
@@ -3093,6 +3118,7 @@ CHECKS = [
     ("basic plants framed by minute 6", basic_plants_by_6, "mean", 0.25, None),
     ("minutes with no radar standing (share of 3-25)", no_radar_share, "mean", 0.10, 0.0),
     ("plants of ours sent for reclaim", plant_reclaims, "mean", 0.25, None),
+    ("constructor metal the enemy killed on their half by minute 20", con_metal_lost_their_half_by_20, "mean", 60.0, None),
     ("constructors owed an escort that hold one (neg)", lambda s: (None if (v := escorted_share(s)) is None else -v), "mean", 0.10, None),
     ("fusions short of the opponent at minute 20", fus_short_of_foe_at_20, "mean", 0.5, 0.0),
     ("seconds a fusion takes to build", fus_build_seconds, "mean", 30.0, None),

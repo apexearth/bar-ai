@@ -46,3 +46,19 @@ drone and normal lobbies; each rule came from an earlier ruling of his, so the n
   results/opening/2026-11-25-opening-counts-lobby-hands.md. Drone lobby income at 12: 73 -> 111, lab at 47 s; normal
   lobby unchanged.
 - 8-seed confirmation: income at 12 in the drone lobby 67 -> 137, no losses. The stall hoist stays (off: no more income, worse trade). Open: the cover push.
+
+## Measured 12-18 (planner opening, c367a495, vs BARb hard and v0.5.28 at +50)
+- Comet Catcher: 0 of 6 ahead at minute 20 against v0.5.28's 6 of 6. At minutes 1-2 the metal bank sat near 1,000
+  while energy was 20-50 of 1,100; extractor frames stalled and the commander left them for solars.
+- Cause found: the ETA walk read the energy bank as bank/lookahead beside every step, never drawn down, so three
+  extractors and a lab each drew the same bank. The walk now carries the bank and spends it once (probe page
+  2026-12-18 opening-probe). First generator moved 1.6 -> 0.3-0.5 min in two of three Comet games; Full Metal Plate
+  unchanged.
+- Full Metal Plate vs v0.5.28: 0 of 8; income at 10 30-100 against 160-570. Energy is not the limit at 1.5 there
+  (bank full); the lab came at 1.7 after a tower and four extractors (v0.5.28: at once), the line made army at 2.5
+  and 3.1 (army short 1.0 at zero army), the first constructor walked to a tower in the middle (x 9,464 from x 600),
+  and constructors guarded the lab credited with spilled metal nobody had the energy to spend (guard now charged).
+- The lab's plant-halves gain swings 2.0 -> 9.5 -> 2.2 over minutes 0-0.8 (its production half 1.6 / 6.9 / 0.65);
+  when the first lab starts depends on which reading the commander meets.
+- The minute-0.1 tower: the planner hands out before its first round has priced any economy row (open mex=0,
+  etaMin unset), so the tower is the only priced option; dropped at 0.3, costs ~10 s.

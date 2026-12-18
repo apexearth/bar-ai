@@ -1076,17 +1076,22 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		if ((deferHead > 0.f) && !CanBuildEver(p.def[c])) {
 			// ...priced as the tech first move prices its own head, at the income the plan has reached by then
 			const int dl = gEtaDeferLab;
-			t += StepSec(dl, Catalog::gCostM[dl], P, bank, gEtaDeferBP1, eAvail) / gEtaDeferSurv;
+			const float lS = StepSec(dl, Catalog::gCostM[dl], P, bank, gEtaDeferBP1, eAvail);
+			t += lS / gEtaDeferSurv;
+			eAvail = EbSpend(lS, Catalog::gCostE[dl]);
 			bank = BankAfter(dl, 1, bank);
 			if (gEtaDeferConD > 0) {
 				const float lbp = Catalog::gBuildPower[dl];
-				t += StepSec(gEtaDeferConD, Catalog::gCostM[gEtaDeferConD], P, bank, (lbp > 1.f) ? lbp : 1.f, eAvail);
+				const float lcS = StepSec(gEtaDeferConD, Catalog::gCostM[gEtaDeferConD], P, bank, (lbp > 1.f) ? lbp : 1.f, eAvail);
+				t += lcS;
+				eAvail = EbSpend(lcS, Catalog::gCostE[gEtaDeferConD]);
 				bank = BankAfter(gEtaDeferConD, 1, bank);
 			}
 			gLadderTierRate = gEtaDeferRate;
 			gLadderTierConBP = gEtaDeferConBP;
 			gLadderTierT0 = t;
-			eAvail -= gEtaDeferConE * gEtaDeferRate;
+			gEbF -= gEtaDeferConE * gEtaDeferRate;
+			eAvail = EbSpend(0.f, 0.f);
 			if (gEtaDeferConD > 0)
 				P = EtaConDraw(P, Catalog::gCostM[gEtaDeferConD] * gEtaDeferRate);
 			if (gLadderTrace)
@@ -1137,12 +1142,14 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 			fill = (target - Pe) / dPe;
 		t += float(k) * (stepS + rlat) * fill;
 		gLadderLatS += float(k) * rlat * fill;
+		EbSpend(float(k) * (stepS + rlat) * fill, float(k) * Catalog::gCostE[p.def[c]] * fill);
 		bank = BankAfter(p.def[c], k, bank);
 		P += float(k) * g;
 		mL += float(k) * gM;
 		eL += float(k) * gE;
 		lk = lk2;
-		eAvail += float(k) * p.makeE[c];
+		gEbF += float(k) * p.makeE[c];
+		eAvail = EbSpend(0.f, 0.f);
 		PoolTake(p, n, c, k);
 		++steps;
 	}
@@ -1307,7 +1314,30 @@ int gTailAt = -1;
 // each would see a slightly different bank and miss the plan the one before it already walked.
 bool gEtaSnapOn = false;
 int gSnId = 0;
-float gSnP = 0.f, gSnRS = 0.f, gSnMInc = 0.f, gSnEL = 0.f, gSnEA = 0.f, gSnBank = 0.f, gSnBp = 0.f, gSnMob = 0.f;
+float gSnP = 0.f, gSnRS = 0.f, gSnMInc = 0.f, gSnEL = 0.f, gSnEA = 0.f, gSnBank = 0.f, gSnBp = 0.f, gSnMob = 0.f, gSnEBank = 0.f;
+// THE ENERGY BANK IS SPENT ONCE: read as a flow of bank/lookahead beside every step, three extractors and a lab each
+// drew the same 1,000 E and the first solar waited until it was gone (Comet vs BARb 12-18: energy 21 of 1,100 at
+// minute 1.5 with 1,000 metal unspent, v0.5.28 3 solars by then). The walk carries the free flow and the bank apart;
+// each step's bill comes out of the bank and the flow over the step refills it, up to storage.
+float gEbF = 0.f, gEbB = 0.f, gEbLook = 30.f, gEbCap = 0.f;
+void EbBegin(float eAvail)
+{
+	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	gEbLook = (lk > 1.f) ? lk : 30.f;
+	float b = gEtaSnapOn ? gSnEBank : (Eco::ECur() - gPnOwedE);
+	gEbB = (b > 0.f) ? b : 0.f;
+	gEbF = eAvail - gEbB / gEbLook;
+	gEbCap = Eco::EStor();
+}
+float EbSpend(float s, float costE)
+{
+	gEbB += gEbF * s - costE;
+	if (gEbB < 0.f)
+		gEbB = 0.f;
+	if ((gEbCap > 0.f) && (gEbB > gEbCap))
+		gEbB = gEbCap;
+	return gEbF + gEbB / gEbLook;
+}
 // THE ECONOMY AT ITS SUSTAINED RATES, over the lookahead the bank is spent over: read at the instant, the plan with no
 // start swung 182 -> 526 -> 662 s in a minute as frames started, finished and were raided, and an advanced lab priced at
 // one moment beat the no-start plan read at another (Red Comet +0 vs BARb, 12-16: the lab at 13-30 m/s every game)
@@ -1332,6 +1362,7 @@ void EtaSnapTake()
 	gSnEA = SnEma(gSnEA, EtaEnergyNet(), w);
 	gSnAt = ai.frame;
 	gSnBank = Eco::MCur();
+	gSnEBank = Eco::ECur() - gPnOwedE;
 	gSnBp = EffBP(0.f);
 	gSnMob = MobileBPShare();
 }
@@ -1386,6 +1417,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	if (bpMob < 1.f)
 		bpMob = 1.f;
 	float eAvail = gEtaSnapOn ? gSnEA : EtaEnergyNet();
+	EbBegin(eAvail);
 	float t = 0.f;
 	gLadderAddBP = 0.f;
 	gLadderLatS = 0.f;
@@ -1408,7 +1440,10 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 		if (!gEtaCrewDecided)
 			bp1 = RungBP(d, bp1);
 		for (int u = 0; u < k; ++u) {
-			t += StepSec(d, Catalog::gCostM[d], P, bank, bp1, eAvail) / surv * ((u == 0) ? gEtaHeadLeft : 1.f);
+			const float hLeft = (u == 0) ? gEtaHeadLeft : 1.f;
+			const float hS = StepSec(d, Catalog::gCostM[d], P, bank, bp1, eAvail);
+			t += hS / surv * hLeft;
+			eAvail = EbSpend(hS * hLeft, Catalog::gCostE[d] * hLeft);
 			if (gLadderTrace)
 				gLadderTraceS += " head@" + int(t) + "(gain" + formatFloat(gainM, "", 0, 2) + ",surv" + formatFloat(surv, "", 0, 2) + ",bp" + int(bp1) + ",e" + int(eAvail) + ",bk" + int(bank) + ",P" + int(P) + ")";
 			if (u > 0) {
@@ -1427,8 +1462,10 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 				bp += addBP;
 				gLadderAddBP += addBP;
 			}
-			if (Catalog::gMakeE[d] > 0.f)
-				eAvail += Catalog::gMakeE[d];
+			if (Catalog::gMakeE[d] > 0.f) {
+				gEbF += Catalog::gMakeE[d];
+				eAvail = EbSpend(0.f, 0.f);
+			}
 		}
 		// THE LAB IS NOT THE TIER. Its rungs are built by the constructor it
 		// makes: the cheapest builder it fields is the next step, at the
@@ -1444,8 +1481,10 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			}
 			if (conD > 0) {
 				const float labBP = Catalog::gBuildPower[d];
-				t += StepSec(conD, Catalog::gCostM[conD], P, bank,
+				const float cS = StepSec(conD, Catalog::gCostM[conD], P, bank,
 						(labBP > 1.f) ? labBP : 1.f, eAvail);
+				t += cS;
+				eAvail = EbSpend(cS, Catalog::gCostE[conD]);
 				bank = BankAfter(conD, 1, bank);
 				// ...with the fleet ASSISTING it, at the share EffBP grants
 				// every build: a T1 hand cannot start a moho, but it can lathe
@@ -1470,7 +1509,8 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 					conShare = 0.f;
 				gLadderTierRate = (conS > 0.1f) ? (conShare / conS) : 0.f;
 				gLadderTierConBP = Catalog::gBuildPower[conD];
-				eAvail -= conE * gLadderTierRate;
+				gEbF -= conE * gLadderTierRate;
+				eAvail = EbSpend(0.f, 0.f);
 				P = EtaConDraw(P, Catalog::gCostM[conD] * gLadderTierRate);
 				mL -= Catalog::gCostM[conD] * gLadderTierRate;
 				if (mL < 0.f)
@@ -1497,7 +1537,8 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 				conS = feedES;
 			gLadderConRate = (conS > 0.1f) ? (1.f / conS) : 0.f;
 			gLadderConBP = Catalog::gBuildPower[conD] * ConReachShare(conD, gEtaPlantConAt);
-			eAvail -= conE * gLadderConRate;
+			gEbF -= conE * gLadderConRate;
+			eAvail = EbSpend(0.f, 0.f);
 			P = EtaConDraw(P, Catalog::gCostM[conD] * gLadderConRate);
 			mL -= Catalog::gCostM[conD] * gLadderConRate;
 			if (mL < 0.f)
@@ -1536,7 +1577,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			gEtaDeferConE = Catalog::gCostE[dc];
 		}
 	}
-	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f};
+	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, gEbB, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f};
 	float tail = -1.f;
 	const int stamp = gEtaSnapOn ? -gSnId : ai.frame;
 	if (gTailAt != stamp) {

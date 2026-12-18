@@ -1315,6 +1315,45 @@ float HeavyNeedShare(int d, float bp)
 	if (dist < 0.f)
 		return 1.f;
 	PnArmFill();
+	PnComRaiderFill();
+	if ((gPnComRaiderM <= 0.f) || (gPnFoeRate <= 0.f))
+		return 1.f;
+	if (Military::EnemyArmyCost() >= gPnComRaiderM)
+		return 1.f;
+	const float now = float(ai.frame) / float(SECOND);
+	const float land = PnContactAt(0, now, dist);
+	if (land < 0.f)
+		return 1.f;
+	const float need = land + gPnComRaiderM / gPnFoeRate;
+	const float ready = Catalog::gBuildTime[d] / ((bp > 1.f) ? bp : 100.f);
+	const float slack = need - now - ready;
+	if ((ai.frame >= gPnHeavyLogAt) && (now < 900.f)) {
+		gPnHeavyLogAt = ai.frame + 60 * SECOND;
+		AiLog("apex: heavy-need t=" + ai.teamId + " need=" + int(need) + " comM=" + int(gPnComRaiderM)
+				+ " rate=" + formatFloat(gPnFoeRate, "", 0, 2) + " seen=" + int(Military::EnemyArmyCost()));
+	}
+	if (slack <= 0.f)
+		return 1.f;
+	return (slack >= ready) ? 0.f : (1.f - slack / ready);
+}
+
+// When their army first outweighs our commander at a point `dist` from their start: their first plant's soonest unit
+// walked there, plus the time one plant takes to field his worth of it. Seen army already at his worth: now. -1 unknown.
+float PnComOutweighedAt(float dist)
+{
+	PnArmFill();
+	PnComRaiderFill();
+	if ((gPnComRaiderM <= 0.f) || (gPnFoeRate <= 0.f))
+		return -1.f;
+	const float now = float(ai.frame) / float(SECOND);
+	if (Military::EnemyArmyCost() >= gPnComRaiderM)
+		return now;
+	const float land = PnContactAt(0, now, dist);
+	return (land < 0.f) ? -1.f : (land + gPnComRaiderM / gPnFoeRate);
+}
+
+void PnComRaiderFill()
+{
 	if (gPnComRaiderM < 0.f) {
 		gPnComRaiderM = 0.f;
 		const int com = PnStartComDef();
@@ -1341,25 +1380,6 @@ float HeavyNeedShare(int d, float bp)
 			}
 		}
 	}
-	if ((gPnComRaiderM <= 0.f) || (gPnFoeRate <= 0.f))
-		return 1.f;
-	if (Military::EnemyArmyCost() >= gPnComRaiderM)
-		return 1.f;
-	const float now = float(ai.frame) / float(SECOND);
-	const float land = PnContactAt(0, now, dist);
-	if (land < 0.f)
-		return 1.f;
-	const float need = land + gPnComRaiderM / gPnFoeRate;
-	const float ready = Catalog::gBuildTime[d] / ((bp > 1.f) ? bp : 100.f);
-	const float slack = need - now - ready;
-	if ((ai.frame >= gPnHeavyLogAt) && (now < 900.f)) {
-		gPnHeavyLogAt = ai.frame + 60 * SECOND;
-		AiLog("apex: heavy-need t=" + ai.teamId + " need=" + int(need) + " comM=" + int(gPnComRaiderM)
-				+ " rate=" + formatFloat(gPnFoeRate, "", 0, 2) + " seen=" + int(Military::EnemyArmyCost()));
-	}
-	if (slack <= 0.f)
-		return 1.f;
-	return (slack >= ready) ? 0.f : (1.f - slack / ready);
 }
 int gPnHeavyLogAt = 0;
 
@@ -3264,6 +3284,14 @@ float PnRoadRaw(CCircuitUnit@ unit, PnProj@ p)
 // An extractor is priced from the base, at its spot's risk and as if no one walked. This hand's claim is priced as
 // ProposeMex prices it: the spot is still ours to take at P(open) for this walk (expandfar.as), the road is the worse
 // of the trip risk and the enemy's heat on it, the stream survives at the road's odds and the hand is staked on them.
+float PnSeenRisk(const AIFloat3& in pos)
+{
+	const float sM = Military::JsSuspectM(pos, Military::FoeReach());
+	if (sM <= 0.f)
+		return 0.f;
+	return sM / (sM + ((gRkOurArmy > 0.f) ? gRkOurArmy : 0.f)) * ThreatMul();
+}
+
 float PnMexRoad(CCircuitUnit@ unit, PnProj@ p)
 {
 	const int si = p.w.spotId;
@@ -3271,8 +3299,32 @@ float PnMexRoad(CCircuitUnit@ unit, PnProj@ p)
 	const float sp = Catalog::gSpeed[int(unit.circuitDef.id)];
 	const float walk = (sp > 1.f) ? (at.distance2D(p.w.pos) / sp) : 60.f;
 	const float pOpen = (si >= 0) ? ExpandFarPOpen(si, walk) : 1.f;
-	const float rSpot = ((si >= 0) && (uint(si) < gPtRisk.length())) ? gPtRisk[si] : 0.f;
-	const float rRoad = ExpandFarOn() ? XfClaimRisk(at, p.w.pos) : TripRiskFrom(at, p.w.pos);
+	float rSpot = ((si >= 0) && (uint(si) < gPtRisk.length())) ? gPtRisk[si] : 0.f;
+	float rRoad = ExpandFarOn() ? XfClaimRisk(at, p.w.pos) : TripRiskFrom(at, p.w.pos);
+	// A TRIP DONE BEFORE ANY ENEMY ARMY CAN WALK THERE RISKS ONLY WHAT HAS BEEN SEEN: the depth prior is a chance of
+	// meeting their army, and none can be on the spot before their first plant's first unit walks to it. Priced at
+	// the prior, the commander's stake times 0.13 at 13% depth read every extractor off his doorstep at -5 net from
+	// minute 1.4, and on Full Metal Plate he built 5 extractors by minute 4 against v0.5.28's 15 (12-18)
+	{
+		const float fd = PnFoeDist();
+		if (fd >= 0.f) {
+			PnArmFill();
+			const AIFloat3 box = aiSetupMgr.GetEnemyBoxCentre();
+			const float dS = OnMap(box) ? box.distance2D(p.w.pos) : fd;
+			// ...and the commander is not lost to what reaches him first, only to what outweighs him (HeavyNeedShare's
+			// time): at their first raider's arrival, minute 1.8 on Full Metal Plate, his road read -3 to -6 again
+			const float contact = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) ? PnComOutweighedAt(dS) : PnContactAt(0, 0.f, dS);
+			const float tEnd = float(ai.frame) / float(SECOND) + walk + p.w.buildSec;
+			if ((contact > 0.f) && (tEnd < contact)) {
+				const float sR = PnSeenRisk(p.w.pos);
+				const float sA = PnSeenRisk(at);
+				if (rSpot > sR)
+					rSpot = sR;
+				if (rRoad > ((sA > sR) ? sA : sR))
+					rRoad = (sA > sR) ? sA : sR;
+			}
+		}
+	}
 	if (rRoad >= 1.f)
 		return 0.f;
 	// THE HAND STANDS WHERE THE EXTRACTOR STANDS: the spot's risk was priced on the stream and never on the builder,
