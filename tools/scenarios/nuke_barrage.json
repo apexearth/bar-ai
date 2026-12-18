@@ -1,0 +1,17 @@
+{
+  "about": "Their silos keep firing at our base (his 12-17 8v8: missiles kept landing and no seat built another anti). Our base: one stocked anti over the fusion cluster, a moho field beside it uncovered, two T2 constructors and the income to pay; their two silos start with one missile each and restock at their own rate, so the stream, not the first volley, decides. Read how many antis we order and when (super lines: prevM, foeRate; nukemath foeRate; pn-superdbg s/fM).",
+  "passes": "a second anti-nuke is ordered after the missiles start landing",
+  "map": "Geyser Plains",
+  "seconds": 900,
+  "units": [
+    {"side": 0, "def": "armacv", "n": 2, "at": ["s0", 0, 300], "spacing": 100, "order": "ai"},
+    {"side": 0, "def": "armfus", "n": 4, "at": ["s0", -300, 0], "spacing": 160, "order": "ai"},
+    {"side": 0, "def": "armmoho", "n": 6, "at": ["s0", 700, 400], "spacing": 140, "order": "ai"},
+    {"side": 0, "def": "armamd", "n": 1, "at": ["s0", -300, -250], "order": "ai"},
+    {"side": 1, "def": "corsilo", "n": 2, "at": ["s1", 0, 0], "spacing": 300, "order": "ai"},
+    {"side": 1, "def": "cordoom", "n": 4, "at": ["s1", -500, 0], "spacing": 300, "order": "ai"},
+    {"side": 1, "def": "corflak", "n": 2, "at": ["s1", -300, 0], "spacing": 400, "order": "ai"}
+  ],
+  "stock": {"corsilo": 1, "armamd": 3},
+  "expect": [{"started:armamd": [">=", 1]}]
+}

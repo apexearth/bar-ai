@@ -5,6 +5,25 @@ when built and measured; a repeat means it is still open, so edit the line. The 
 principles behind these are in `docs/doctrine.md`; evidence and mechanisms in `ISSUES.md`; named
 plays in `TODO.md`; the full older text is in git (`git log -p USER-FEEDBACK.md`).
 
+## Before v0.6.0 ships (12-17)
+
+He set the release's scope after the b9ef02ff gate failed (Full Metal Plate 0/6, Comet Catcher vs BARb 2/6):
+performance, the anti-nuke, and building nukes, long-range plasma and the other endgame superweapons better, on top
+of the slow opening the gate showed (extractors at minute 4: 4.8 vs the release's 7.4). The gate is re-run on the
+build that carries all four. Contract checks already in place: `silo_without_anti_minutes`,
+`anti_absent_late_minutes`, `antis_short_of_volley`, `nuke_kills_nothing`, `lrpc_futile_min`,
+`supers_before_upgrades`. Open.
+
+Added the same evening, from his Supreme Isthmus 8v8 on lane beta (b9ef02ff's parent):
+- The eco seat started 18 fusions (minutes 8.5-24.9) before its first advanced fusion at 25.1.
+- Missiles kept landing (up to 8 in one volley) and no seat built another anti: their rate read 0.5 a minute
+  from silo stock alone, and the anti projects got no metal feed (`fM=0`) behind fusions and extractors.
+- 33k energy income, 11k converted: ~18k/s spilled with the bank at 99%; advanced converters scored 0.24 against
+  nano turrets at 1.40, the ladder's spill rung filled with ~260 basic converters.
+- Several labs started at once: two gantries 0.8 min apart, three basic plants in four minutes.
+- Late game: too few air plants, and rarely a real fighter force against their air.
+- Far into the late game advanced solars and wind turbines still stand, never reclaimed: base ground is wasted.
+
 ## Unresolved, his headline complaints
 
 - **The army model flies the aircraft badly** (12-09, a watch game, r1 at 60k with the zone model flying the air against the installed build, Flats and Forests 4v4): planes go in a few at a time, with no massing before a strike and no grouping into wings; they fly into known anti-air without weighing their own loss; they attack cheap small units over valuable ones; they die to fighters and anti-air having killed little. The fix is a design change, not tuning: the rules air is the guide. It keeps holding, the strike roster, recall, re-arm and each bomber's aim. A model scores the WAIT/GO and target choice it already makes (expected kill and expected loss per wing and target), and `--zone-air` is deleted. Contract checks: `air metal lost, share of air trade`, `air kills worth less than the plane`, `strike wing size at first contact`, `aircraft metal lost to fighters, none of ours near`, `strike metal lost in known anti-air, wing outweighed`. In that game the zone-air side was worse than the rules-air side on four of the five; the rules air also loses most of the metal it flies. Open.

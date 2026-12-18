@@ -1604,6 +1604,55 @@ def energy_spilled_share_late(s: Seat):
     return spilt / made if made > 0 else None
 
 
+SMALL_GEN = re.compile(r"^(arm|cor|leg)(win|solar|advsol|wint2)$")
+FUS = re.compile(r"^(arm|cor|leg)(fus|ckfus|uwfus)$")
+AFUS = re.compile(r"^(arm|cor|leg)(afus|uwafus)$")
+AIR_PLANT = re.compile(r"^(arm|cor|leg)(ap|aap|apt3)$")
+
+
+def small_gens_late(s: Seat):
+    """12-17, his 8v8: far into the game wind and advanced solars stand unreclaimed beside fusions; the base's ground is
+    wasted. Mean count of wind, solar and advanced solar standing after minute 25 while a fusion or better stands; None
+    when no such minute."""
+    rows = [r for r in s.stats if r["frame"] >= 25 * 1800 and (_has(r, FUS) or _has(r, AFUS))]
+    if not rows:
+        return None
+    return sum(sum(v for k, v in _counts(r).items() if SMALL_GEN.match(k)) for r in rows) / len(rows)
+
+
+def fusions_before_afus(s: Seat):
+    """12-17, his 8v8: the eco seat built 15+ fusions before its first advanced fusion. Fusions standing when the first
+    advanced fusion appears, or the most that stood in a game past minute 30 with none; None otherwise."""
+    rows = [r for r in s.stats if _has(r, FUS)]
+    if not rows:
+        return None
+    fus = lambda r: sum(v for k, v in _counts(r).items() if FUS.match(k))
+    for r in s.stats:
+        if _has(r, AFUS):
+            return float(fus(r))
+    return float(max(fus(r) for r in rows)) if s.stats[-1]["frame"] >= 30 * 1800 else None
+
+
+AIREV = re.compile(r"plants=(\d+),(\d+) .*foeAir=(\d+).* ourFtrM=(\d+) ftrWant=(\d+)")
+
+
+def fighters_owed_no_air_plant(s: Seat):
+    """12-17, his 8v8: late in the game too few air plants and rarely a fighter force against their air. Minutes after
+    minute 10 with fighters owed (wanted beyond what flies) and no air plant of ours; None when no fighters were owed."""
+    rows = [(f, m) for f, b in s.lines["airevery-stat "] if f >= 10 * 1800 and (m := AIREV.search(b))]
+    owed = [(f, m) for f, m in rows if int(m.group(5)) > int(m.group(4))]
+    if not owed:
+        return None
+    return float(sum(1 for _f, m in owed if int(m.group(1)) + int(m.group(2)) == 0))
+
+
+def plants_started_together(s: Seat):
+    """12-17, his 8v8: several labs started at once (two advanced and a basic one). Plant frames started within 90 s of
+    the previous plant frame, after minute 3, per game."""
+    starts = sorted(f for f, b in s.lines["latency "] if (m := LAT_START.match(b)) and (_is_plant(m.group(1)) or AIR_PLANT.match(m.group(1))))
+    return float(sum(1 for a, b in zip(starts, starts[1:]) if a >= 3 * 1800 and b - a < 90 * 30))
+
+
 def shelled_without_shield_metal(s: Seat):
     """12-17, his Cortex game: their long-range plasma cannon shelled our advanced solars and we built no shield.
     Metal of our buildings their long-range guns killed while we had no shield standing, per game; None when no
@@ -3083,6 +3132,10 @@ CHECKS = [
     ("share of advanced extractors the enemy killed", upgrades_lost_share, "mean", 0.05, 0.0),
     ("minutes their nuke silo stood with no anti-nuke of ours", silo_without_anti_minutes, "mean", 1.0, 0.0),
     ("share of energy spilled after minute 10", energy_spilled_share_late, "mean", 0.05, 0.0),
+    ("wind and solars standing past minute 25 beside fusion", small_gens_late, "mean", 2.0, 0.0),
+    ("fusions standing at the first advanced fusion", fusions_before_afus, "mean", 1.5, None),
+    ("minutes with fighters owed and no air plant", fighters_owed_no_air_plant, "mean", 1.0, 0.0),
+    ("plant frames started within 90 s of another", plants_started_together, "mean", 0.5, 0.0),
     ("building metal killed by long-range guns with no shield standing", shelled_without_shield_metal, "mean", 500.0, 0.0),
     ("share of gun metal started in the middle of the map, minutes 10-20 (neg)", guns_on_the_middle_neg, "mean", 0.10, None),
     ("basic share of solar-type generator starts, minutes 8-20", basic_energy_share_late, "mean", 0.10, 0.0),

@@ -1,0 +1,24 @@
+{
+  "about": "Their air wing over our ground-heavy base, and we own no air plant (his 12-17 8v8s: 55k metal of their air, no fighters, no air plant for twenty minutes). Our base: three ground lines with nanos, moho field, fusions, two T2 and two T1 constructors, flak; theirs: bombers and gunships sent at us. Read pn-plant-trace for the air plant (ag0, sv) and airevery-stat (ftrWant, plants).",
+  "passes": "an air plant is started and fighters come out of it",
+  "map": "Geyser Plains",
+  "seconds": 600,
+  "units": [
+    {"side": 0, "def": "armlab", "n": 1, "at": ["s0", 0, 0], "order": "ai"},
+    {"side": 0, "def": "armvp", "n": 1, "at": ["s0", 250, 0], "order": "ai"},
+    {"side": 0, "def": "armalab", "n": 1, "at": ["s0", 0, 250], "order": "ai"},
+    {"side": 0, "def": "armnanotc", "n": 6, "at": ["s0", 120, 120], "spacing": 50, "order": "ai"},
+    {"side": 0, "def": "armmoho", "n": 8, "at": ["s0", -400, 300], "spacing": 140, "order": "ai"},
+    {"side": 0, "def": "armfus", "n": 3, "at": ["s0", -300, -200], "spacing": 160, "order": "ai"},
+    {"side": 0, "def": "armflak", "n": 2, "at": ["s0", -150, 100], "spacing": 300, "order": "ai"},
+    {"side": 0, "def": "armack", "n": 2, "at": ["s0", 0, 400], "spacing": 100, "order": "ai"},
+    {"side": 0, "def": "armck", "n": 2, "at": ["s0", 100, 400], "spacing": 100, "order": "ai"},
+    {"side": 1, "def": "corap", "n": 1, "at": ["s1", 0, 0], "order": "ai"},
+    {"side": 1, "def": "coraap", "n": 1, "at": ["s1", 300, 0], "order": "ai"},
+    {"side": 1, "def": "cormoho", "n": 8, "at": ["s1", -400, 300], "spacing": 140, "order": "ai"},
+    {"side": 1, "def": "corfus", "n": 3, "at": ["s1", -300, -200], "spacing": 160, "order": "ai"},
+    {"side": 1, "def": "corshad", "n": 16, "at": ["s1", 200, 300], "spacing": 60, "order": "ai"},
+    {"side": 1, "def": "corape", "n": 10, "at": ["s1", 300, 300], "spacing": 60, "order": "ai"}
+  ],
+  "expect": [{"started:armap": [">=", 1]}, {"started:armaap": [">=", 1]}]
+}

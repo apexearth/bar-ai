@@ -162,7 +162,7 @@ def launch(spec: dict, args, slot: int) -> tuple[subprocess.Popen, Path]:
 
 def parse(text: str) -> dict:
     d = {"spawn": [], "deaths": [], "units": [], "end": {}, "head": None,
-         "bdeath": {}, "fired": set(), "errors": [], "apex": {}}
+         "bdeath": {}, "fired": set(), "errors": [], "apex": {}, "started": {}}
     for line in text.splitlines():
         if "[BARAI_SCEN" in line:
             kv = dict(KV.findall(line))
@@ -193,6 +193,11 @@ def parse(text: str) -> dict:
             tag = line.split("apex: ", 1)[1].split(" ", 1)[0]
             if tag == "unstick-nudge" and not line.rstrip().endswith(" builder"):
                 d["stuck"] = d.get("stuck", 0) + 1
+            if tag == "pn-assign" and " t=0 " in line:
+                m = re.search(r" starts [a-z]+:([a-z0-9_]+)", line)
+                if m:
+                    k = "started:" + m.group(1)
+                    d["started"][k] = d["started"].get(k, 0) + 1
             if tag == "order-src":
                 m = re.search(r" fightwalk=(\d+)/", line)
                 d["fwalk"] = d.get("fwalk", 0) + (int(m.group(1)) if m else 0)
@@ -235,6 +240,7 @@ def counters(d: dict, spec: dict) -> dict:
     c["all_killed_s"] = round((fr[-1] - spawn) / FPS, 1) if fr and len(fr) == c["spawned1"] else 9999
     c["stuck"] = d.get("stuck", 0)          # army units the stuck watch found not moving on an order
     c["fightwalk"] = d.get("fwalk", 0)      # fight-walk orders sent (order-src, per minute summed)
+    c.update(d.get("started", {}))          # planner starts of ours, by def (pn-assign)
     return c
 
 
