@@ -1125,6 +1125,7 @@ bool WalkRefusedAt(const AIFloat3& in p, int d)
 	return false;
 }
 
+int gRgReach0 = 0, gRgYoung = 0, gRgBuys = 0, gRgGain0 = 0;
 float ReachVictimMul(CCircuitUnit@ unit, const AIFloat3& in at, int d)
 {
 	const int uid = int(unit.circuitDef.id);
@@ -1458,6 +1459,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			ownBestEcell = ec;
 	}
 	int nGen = 0, nGenDwarf = 0, nGenFree = 0, nGenPriced = 0;
+	gRgReach0 = 0; gRgYoung = 0; gRgBuys = 0; gRgGain0 = 0;
 	int nConv = 0, nConvDwarf = 0, nConvDenser = 0, nConvPriced = 0;
 	int nConvSwap = 0, nConvYoung = 0, nConvUnreach = 0;
 	float bestLostM = 0.f;
@@ -1491,6 +1493,16 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 		// solar can never even be the candidate.
 		const float rchG = ReachVictimMul(unit, g.GetPos(ai.frame), d);
 		const float v = (rchG > 0.f) ? RetireValue(unit, g, d, ePM, wageR, hz) * rchG : 0.f;
+		if (rchG <= 0.f)
+			++gRgReach0;
+		else if (v <= 0.f) {
+			if (BuiltYoung(g))
+				++gRgYoung;
+			else if (PnBuysDef(d))
+				++gRgBuys;
+			else
+				++gRgGain0;
+		}
 		if (v > 0.f)
 			++nGenPriced;
 		if (v > bestGenV) {
@@ -1627,7 +1639,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 	if (ai.frame >= gNextReclObsLog) {
 		gNextReclObsLog = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: reclobs t=" + ai.teamId
-			+ " gen=" + nGen + "/" + nGenDwarf + "/" + nGenFree + "/" + nGenPriced
+			+ " gen=" + nGen + "/" + nGenDwarf + "/" + nGenFree + "/" + nGenPriced + " zero(reach,young,buys,gain)=" + gRgReach0 + "," + gRgYoung + "," + gRgBuys + "," + gRgGain0
 			+ " best=" + ((bestGenDef >= 0) ? Catalog::Def(bestGenDef).GetName() : "-")
 			+ ":" + formatFloat(bestGenV * 1000.f, "", 0, 2)
 			+ " conv=" + nConv + "/" + nConvDwarf + "/" + nConvDenser + "/" + nConvPriced

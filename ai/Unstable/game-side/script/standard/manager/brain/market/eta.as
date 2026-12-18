@@ -1172,8 +1172,47 @@ float gLadderTierConBP = 0.f;
 // feed, whichever is slower. Priced as army alone, the first plant read nothing until income rose; on Supreme
 // Isthmus the commander built alone for 5 minutes beside a full bank (12-15)
 int gEtaPlantConD = -1;
+AIFloat3 gEtaPlantConAt;
 float gLadderConRate = 0.f;
 float gLadderConBP = 0.f;
+
+// THE SHARE OF THE SPOTS NOT OURS THAT A CONSTRUCTOR BORN AT `from` CAN STAND WITHIN BUILD RANGE OF: its hands claim
+// only those. Counted whole, a shipyard at minute 1 read 1.01 of the economy row on Supreme Isthmus for ship
+// constructors that then failed 370-500 land extractors a game, and the seat sat at 30 m/s against BARb's 250 (12-18)
+array<int> gConReachD;
+array<int> gConReachAt;
+array<float> gConReachS;
+float ConReachShare(int conD, const AIFloat3& in from)
+{
+	if ((conD <= 0) || !OnMap(from))
+		return 1.f;
+	CacheSpots();
+	int k = gConReachD.find(conD);
+	if ((k >= 0) && (ai.frame - gConReachAt[k] < 30 * SECOND))
+		return gConReachS[k];
+	CCircuitDef@ cd = Catalog::Def(conD);
+	const float r = Catalog::gBuildDist[conD] + 64.f;
+	int n = 0, ok = 0;
+	for (uint i = 0; i < gAllSpots.length(); ++i) {
+		if (LedgerFind(int(i)) >= 0)
+			continue;
+		++n;
+		if (ai.CanDefReachAt(cd, from, gAllSpots[i], r))
+			++ok;
+	}
+	const float s = (n > 0) ? (float(ok) / float(n)) : 1.f;
+	if (k < 0) {
+		AiLog("apex: con-reach t=" + ai.teamId + " " + cd.GetName() + " from=" + int(from.x) + "," + int(from.z)
+			+ " spots=" + ok + "/" + n);
+		gConReachD.insertLast(conD);
+		gConReachAt.insertLast(ai.frame);
+		gConReachS.insertLast(s);
+	} else {
+		gConReachAt[k] = ai.frame;
+		gConReachS[k] = s;
+	}
+	return s;
+}
 // the last plan's first move: its seconds, and the fleet lathe it ran at (eta-tech-trace)
 float gEtaHeadS = 0.f, gEtaHeadBP = 0.f;   // the last plan's first move: its seconds, and the fleet lathe it ran at
 int gEtaTechTraceAt = 0;
@@ -1457,7 +1496,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			if (feedES > conS)
 				conS = feedES;
 			gLadderConRate = (conS > 0.1f) ? (1.f / conS) : 0.f;
-			gLadderConBP = Catalog::gBuildPower[conD];
+			gLadderConBP = Catalog::gBuildPower[conD] * ConReachShare(conD, gEtaPlantConAt);
 			eAvail -= conE * gLadderConRate;
 			P = EtaConDraw(P, Catalog::gCostM[conD] * gLadderConRate);
 			mL -= Catalog::gCostM[conD] * gLadderConRate;
@@ -1855,6 +1894,7 @@ float EtaPlantCons(Want@ w, float crewBP = 0.f)
 		}
 	}
 	gEtaPlantConD = conD;
+	gEtaPlantConAt = w.pos;
 	gEtaCrewDecided = crewBP > 1.f;
 	const float r = w.walkSec + EtaWith(d, 0.f, 0.f, false, crewBP);
 	gEtaCrewDecided = false;
