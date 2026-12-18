@@ -2492,11 +2492,84 @@ float ExtractDrainM(int d)
 	return e * ((gPoolMPerE > fl) ? gPoolMPerE : fl);
 }
 
+// ON A METAL FIELD AN EXTRACTOR STANDS FLUSH BESIDE HOME, where converters go (execute.as takes spotId -1 there), priced
+// as a spot is: the spot table is a sample one point per 400-850 elmos, and offered only those the hands walked 74% of
+// minutes 2-6 while v0.5.28 packed 24 extractors 64 elmos apart within 650 of its start (Full Metal Plate 12-18)
+int gPnFieldLogAt = 0;
+void PnFieldMex(const array<int>@ mexDefs)
+{
+	CCircuitUnit@ rep = null;
+	for (uint i = 0; (i < gPnUd.length()) && (rep is null); ++i)
+		@rep = PnRep(gPnUd[i]);
+	if (rep is null)
+		return;
+	AIFloat3 pos = EcoSiteFor(rep);
+	if (!OnMap(pos))
+		return;
+	int going = 0;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		if ((gPn[i].w.kind == WK_MEX) && (gPn[i].w.spotId < 0) && (gPn[i].t !is null) && !gPn[i].t.IsDead())
+			++going;
+	}
+	if ((going > 0) && (mexDefs.length() > 0)) {
+		const float step = 16.f * float((Catalog::gFootX[mexDefs[0]] > 0) ? Catalog::gFootX[mexDefs[0]] : 4);
+		pos.x += step * float(going % 4);
+		pos.z += step * float(going / 4);
+		if (!OnMap(pos))
+			return;
+	}
+	const float inc = ai.MetalFieldIncome() * IncomeMult();
+	const float power = EcoPowerM();
+	const float growK = ai.GetTunable("apex_mex_growth", TUNE_MEX_GROWTH);
+	Want best;
+	for (uint k = 0; k < mexDefs.length(); ++k) {
+		const int d = mexDefs[k];
+		if (!Catalog::StandsAt(d, pos))
+			continue;
+		float conM = 0.f;
+		const float bp = PnCheapBP(d, conM);
+		if (bp <= 0.f)
+			continue;
+		const float bSec = Catalog::BuildSecondsAt(d, EffBP(bp));
+		const float raw = inc * Catalog::gExtractsM[d];
+		const float net = raw - ExtractDrainM(d);
+		if (net <= 0.f)
+			continue;
+		float gain = net * (1.f + growK * net / ((power > net) ? power : net));
+		const float surv = StreamSurvivalOver(pos, bSec);
+		gain *= surv;
+		const float real = MRealizeShare(raw, bSec);
+		gain *= real;
+		gain += IncomeAccelM(raw) * surv * real;
+		gain *= MapShareMul();
+		Want c;
+		ValueOf(d, gain, 0.f, bp, c, true, 0.f, EcoReturnOn());
+		if (c.value > best.value) {
+			best = c;
+			best.kind = WK_MEX;
+			@best.def = Catalog::Def(d);
+			best.pos = pos;
+			best.spotId = -1;
+		}
+	}
+	if (ai.frame >= gPnFieldLogAt) {
+		gPnFieldLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: pn-fieldmex t=" + ai.teamId + " at=" + int(pos.x) + "," + int(pos.z)
+			+ " gain=" + formatFloat(best.gain, "", 0, 2) + " v=" + formatFloat(best.value * 1000.f, "", 0, 2));
+	}
+	if ((best.def !is null) && (best.value > 0.f) && !PlFailed(best))
+		PnOffer(WantCopy(best), PN_MEX, -1, -1);
+}
+
 int gPnMexDefLogAt = 0;
 string gPnMexDefLogS = "";
 int gPnPairLogAt = 0;
 void PnMex(const array<int>@ mexDefs, uint from, uint to)
 {
+	// on a metal field the spot table is a sample of the field, not its spots: the field extractor (PnFieldMex) is
+	// every one of them, as v0.5.28's ProposeMex has it
+	if (FieldMexOn())
+		return;
 	const array<int>@ lidx = LedgerIdx();
 	const int lidxN = int(lidx.length());
 	const float power = EcoPowerM();
@@ -2902,6 +2975,8 @@ void PlannerWork()
 				PnMex(gPnMexDefs, gPnCur, gPnCur + 1);
 				++gPnCur;
 			} else {
+				if (FieldMexOn())
+					PnFieldMex(gPnMexDefs);
 				gPnPhase = 2;
 				gPnCur = 0;
 			}
