@@ -1469,9 +1469,17 @@ int gUnreachLogN = 0;
 // minute 2 and walked to a spot priced at 58% death (Altair 12-15: 5 of 15 losses were his trips past mid-map).
 float HandStakeM(CCircuitUnit@ unit)
 {
-	if (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
-		return Catalog::gCostM[int(unit.circuitDef.id)];
 	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	// ...and a constructor its share of the economy our build power makes over that horizon: staked at its 110 metal
+	// against an extractor's 900 s of income, every road read worth walking, and hands went one after another into a
+	// light tower seen at mid-map (12-18 1v1s: 280-660 metal of constructors killed on their half by minute 20, BARb
+	// 0-71)
+	if (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
+		const int ud = int(unit.circuitDef.id);
+		const float all = EffBP(0.f);
+		const float sh = (all > 1.f) ? (Catalog::gBuildPower[ud] / all) : 1.f;
+		return Catalog::gCostM[ud] + EcoPowerM() * ((hRaw > 1.f) ? hRaw : 900.f) * ((sh < 1.f) ? sh : 1.f);
+	}
 	return gAssetsM + ArmyValue() + EcoPowerM() * ((hRaw > 1.f) ? hRaw : 900.f);
 }
 
