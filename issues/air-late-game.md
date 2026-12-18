@@ -50,6 +50,12 @@ with fighters owed and no air plant 7.0 -> 4.7 per seat, but our income ratio fe
 so a large fighter gain lifts every plant and nano turret, not only the air plant. A fix must keep the fighter
 answer out of the ground row's weight. Pages: `results/late-eco/2026-12-18-2v2-*`.
 
+Next try, built and not yet judged: read the fighters owed on the anti-air row's scale (fighter gain per metal over
+that row's best, times its contact share) and take the larger of that and the army reading, with nothing fed into the
+army row's weight. The one scenario run was no test: our flak killed their whole wing by minute 4, fighters owed fell
+3,031 -> 0 by minute 5, and anti-air offers there scored 0.01. `air_answer` needs air that keeps coming (a plant of
+theirs out of reach rebuilding) before it can judge either version.
+
 Seen in the same games: a naval constructor started the same land air plant seven times (four within 30 s), each
 frame dropped with no worker (`latency armap dropped=N workers=0`); the old code did it too (four times in one game).
 
