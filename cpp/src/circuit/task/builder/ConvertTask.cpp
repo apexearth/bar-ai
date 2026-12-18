@@ -34,7 +34,9 @@ CBConvertTask::~CBConvertTask()
 void CBConvertTask::Update()
 {
 	IBuilderTask::Update();
-	if (isDead || (target != nullptr)) {
+	// apex: a metal-field extractor rides this task for its site and draws no energy: it was dropped here whenever the
+	// bank sat under 55%, the commander's second extractor 34 times in one game (Full Metal Plate 12-18)
+	if (isDead || (target != nullptr) || ((buildDef != nullptr) && buildDef->IsMex())) {
 		return;
 	}
 

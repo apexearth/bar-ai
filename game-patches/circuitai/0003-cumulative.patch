@@ -23303,6 +23303,21 @@ index 9e6cec42..174cc252 100644
  		)
  	}
  }
+diff --git a/src/circuit/task/builder/ConvertTask.cpp b/src/circuit/task/builder/ConvertTask.cpp
+index 1bffeeea..d10278b2 100644
+--- a/src/circuit/task/builder/ConvertTask.cpp
++++ b/src/circuit/task/builder/ConvertTask.cpp
+@@ -34,7 +34,9 @@ CBConvertTask::~CBConvertTask()
+ void CBConvertTask::Update()
+ {
+ 	IBuilderTask::Update();
+-	if (isDead || (target != nullptr)) {
++	// apex: a metal-field extractor rides this task for its site and draws no energy: it was dropped here whenever the
++	// bank sat under 55%, the commander's second extractor 34 times in one game (Full Metal Plate 12-18)
++	if (isDead || (target != nullptr) || ((buildDef != nullptr) && buildDef->IsMex())) {
+ 		return;
+ 	}
+ 
 diff --git a/src/circuit/task/builder/FactoryTask.cpp b/src/circuit/task/builder/FactoryTask.cpp
 index 9c2a9cb4..cb24775c 100644
 --- a/src/circuit/task/builder/FactoryTask.cpp
