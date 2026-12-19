@@ -78,3 +78,20 @@ drone and normal lobbies; each rule came from an earlier ruling of his, so the n
   makes 10-13 by minute 5 because its commander assists it (798 metal into units by minute 5; ours 59; 29% of its
   constructors' build came from the commander). The planner has no assist-a-lab job, and the old election's lab
   escort (decide.as `comescort`) no longer runs since the planner hands out the commander's work.
+
+## 12-19: Full Metal Plate at 10 and 20 minutes (c9b4f809)
+
+- **Cortex makes no lab in about half its games** (gc-2 gh-2 gk-2 gl-2 gm-2 sa-2 sb-2 ia-2; built in gi-2 gj-2 gn-2
+  go-2 gp-2 ib-2). Every time: the commander starts the lab first (0.1 min, sv 0.14 because the lab's constructor
+  half reads 0 before the plan lists any work), leaves it at 18% for a wind (`pn-leave stay=0.47 alt=0.66`), the
+  frame decays in 30 s (`pn-end left`), and the re-offered lab's hand score for him falls (0.68 -> 0.29 over minutes
+  1.2-2.3) while each field extractor holds ~0.77. In the games that recover he restarts it by 1.2-1.5 min. Tried:
+  pricing the open hands' idle seconds as plan seconds instead of at the start's own delay slope (ia/ib) -- the
+  decisive comparison did not move, reverted. Not yet known which term sinks the lab after minute 1.2.
+- **The commander walls himself in** with flush field extractors (`pen-shut lanes=16 shut=16`, sb-2 at 4.3 min,
+  gh-2 at 4.7): he then stands still; in sb-2 for the last 15 minutes with the bank full.
+- **Scaling, Armada and Legion, 20 min** (sa/sb): even to minute 8, then v0.5.28 pulls ahead on builders -- minute
+  20 constructors 55-185 vs 90-194, nanos 19-48 vs 23-101, metal 424-681 vs 534-876 (one Armada game ours). We spend
+  well under income late (Armada sb-1 at 20 min: 148 of 424 m/s). Ten-minute games (ia/ib): constructors 14-69 vs
+  60-104, extractors 51-61 vs 90-104, about equal army. The constructor count is sized on the work the plan lists
+  (PnConsNeed); unspent income is not in it.
