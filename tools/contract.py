@@ -1226,6 +1226,23 @@ def com_about_turns(s: Seat):
     return n
 
 
+def com_forward_neg(s: Seat):
+    """12-19: the commander should lead the push for map control, out in front taking ground and putting up towers,
+    not stay home and walk back and forth to the lab. Negated mean share of the way from his start to the enemy
+    start at which he stood in minutes 4-10 (12-19, four maps: v0.5.28 0.23, ours 0.03)."""
+    starts = [o.start for o in s.foes if o.start is not None]
+    if s.start is None or not starts:
+        return None
+    ex, ez = sum(p[0] for p in starts) / len(starts), sum(p[1] for p in starts) / len(starts)
+    ax, az = ex - s.start[0], ez - s.start[1]
+    L2 = ax * ax + az * az
+    pts = [(x, z) for f, x, z in s.com_track if 4 * 1800 <= f <= 10 * 1800]
+    if L2 <= 0 or not pts:
+        return None
+    ks = [((x - s.start[0]) * ax + (z - s.start[1]) * az) / L2 for x, z in pts]
+    return -sum(ks) / len(ks)
+
+
 def guns_on_the_middle_neg(s: Seat):
     """12-16: we spread towers beside each extractor and lose half an army pushing into their defences, where a line
     of towers held across the middle of the map keeps them off our half. Negated share of this seat's gun metal
@@ -3228,6 +3245,7 @@ CHECKS = [
     ("com lost on their half", com_lost_their_half, "mean", 0.05, 0.0),
     ("commander lost anywhere", com_lost_any, "mean", 0.05, 0.0),
     ("commander about-turns, minutes 0-10", com_about_turns, "mean", 1.0, None),
+    ("-commander forward share, min 4-10", com_forward_neg, "mean", 0.05, None),
     ("mex lost to ticks by 10 min", mex_lost_to_ticks, "mean", 0.5, 0.0),  # one turret guards up to four extractors
     ("extractors with no turret reaching them", mex_unguarded_share, "mean", 0.10, None),
     ("outlying extractors with no turret", outlying_mex_unguarded_share, "mean", 0.10, 0.0),

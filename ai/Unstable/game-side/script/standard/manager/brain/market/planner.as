@@ -4494,7 +4494,10 @@ void PnReleaseOne(uint i)
 					gLadderTraceS = "";
 				}
 			}
-			p.hands.removeAt(h);
+			// the pricing above can let a hand go and shrink the list (Index out of bounds here, 12-19)
+			const int hNow = p.hands.find(int(u.id));
+			if (hNow >= 0)
+				p.hands.removeAt(hNow);
 			if (!(u.task is t))
 				aiBuilderMgr.AssignTask(u, t);
 			++gPnLeft;
