@@ -1,0 +1,1272 @@
+diff --git a/ai/Unstable/game-side/script/standard/main.as b/ai/Unstable/game-side/script/standard/main.as
+index c053f152..d0249d8c 100644
+--- a/ai/Unstable/game-side/script/standard/main.as
++++ b/ai/Unstable/game-side/script/standard/main.as
+@@ -215,7 +215,7 @@ void UpdateChunk(int c)
+ 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Military::UpdateDeathLedger(); Perf::Add("up.deathledger", _t); }
+ 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::AatUpdate(); Perf::Add("up.aathreat", _t); }
+ 	} else if (c == 2) {
+-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateWithdraw(); Military::AttackModTick(); Military::SpamWatch(); Perf::Add("up.withdraw", _t); }
++		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::AttackModTick(); Military::SpamWatch(); Perf::Add("up.attackmod", _t); }
+ 		{ double _t = Perf::T0(); Military::UpdateComFight(); Perf::Add("up.comfight", _t); }
+ 		{ double _t = Perf::T0(); Military::UpdateSquads(); Perf::Add("up.squads", _t); }
+ 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::EscortSweep(); Perf::Add("up.escortsweep", _t); }
+@@ -388,6 +388,7 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
+ 	Market::LiftNoteDead(unit);
+ 	if (unit is null)
+ 		return;
++	Military::DropCombatUnit(int(unit.id));
+ 	Military::SpamNoteDeath(unit);
+ 	Market::CalibNoteGone(unit, false);
+ 	Market::ComUnitDead(unit);
+@@ -437,7 +438,6 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
+ 				ai.GetElevationAt(at) < 0.f);
+ 		if (Market::PersOn())
+ 			Market::PersNoteLoss(int(cdef.id), cdef.costM);
+-		Military::NoteLocalDeath(at, cdef.costM, true);
+ 		Builder::NoteWreckField(at, cdef.costM);
+ 	}
+ 	// OUR COMMANDER'S CORPSE IS A RESURRECTION JOB, not food (apexearth:
+@@ -601,7 +601,6 @@ void AiEnemyDestroyed(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
+ 	double hkT = Perf::T0();
+ 	Military::NoteEnemyKill(edef.costM, Military::ForwardFraction(pos), byUs,
+ 			ai.GetElevationAt(pos) < 0.f);
+-	Military::NoteLocalDeath(pos, edef.costM, false);
+ 	if (edef.IsMobile())
+ 		Builder::NoteWreckField(pos, edef.costM);
+ 	Air::NoteEnemyDeath(edef, pos, byUs);
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/expandfar.as b/ai/Unstable/game-side/script/standard/manager/brain/market/expandfar.as
+index 213e3161..c5c3611e 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/expandfar.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/expandfar.as
+@@ -200,8 +200,8 @@ bool ExpandFarAdoptOrphan(CCircuitUnit@ unit, Want@ w, IUnitTask@ orph)
+ 	return false;
+ }
+ 
+-// The walker's hold asks the price that sent it: a claim is let go when its road reads
+-// riskier than the risk it was taken at, not when a reach envelope touches the site.
++// The walker's hold asks the price that sent it: a claim is let go when it scores below
++// what it was taken at, not when a reach envelope touches the site.
+ array<float> gXfHoldR(32001, -1.f);
+ array<int> gXfHoldX(32001, -1);
+ array<int> gXfHoldZ(32001, -1);
+@@ -214,7 +214,7 @@ void ExpandFarHoldNote(CCircuitUnit@ unit, const AIFloat3& in at)
+ 		return;
+ 	gXfHoldX[u] = int(at.x);
+ 	gXfHoldZ[u] = int(at.z);
+-	gXfHoldR[u] = XfClaimRisk(unit.GetPos(ai.frame), at);
++	gXfHoldR[u] = XfClaimRate(unit, at);
+ }
+ 
+ // -1 not this switch's call, 0 keep, 1 let go.
+@@ -233,7 +233,8 @@ int ExpandFarHold(CCircuitUnit@ unit, IUnitTask@ held, bool liveHot)
+ 			++gXfKeepHot;
+ 		return 0;
+ 	}
+-	if (XfClaimRisk(unit.GetPos(ai.frame), at) > gXfHoldR[u]) {
++	// the claim as the spot picker scores it from here: the walk done shortens what is left of the road
++	if (XfClaimRate(unit, at) < gXfHoldR[u]) {
+ 		gXfHoldR[u] = -1.f;
+ 		++gXfLetGo;
+ 		return 1;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/military.as b/ai/Unstable/game-side/script/standard/manager/military.as
+index 6346c929..6a070083 100644
+--- a/ai/Unstable/game-side/script/standard/manager/military.as
++++ b/ai/Unstable/game-side/script/standard/manager/military.as
+@@ -25,7 +25,7 @@
+ #include "military/guardposts.as"   // idle home units posted where building cover is missing
+ #include "military/raid.as"        // ask for a raid and pull the units to make one
+ #include "military/raidmath.as"    // what the deleted raid director left that pricing reads
+-#include "military/withdraw.as"   // pull a losing squad back under our guns
++#include "military/combatreg.as"  // our fighting units, the only roll call of the army
+ #include "military/comfight.as"   // one fight estimate per group: engage what it beats, else fall back and pool
+ #include "military/army/assess.as"  // apex_squads: the one assessment, on comfight's calibrated paper
+ #include "military/army/squad.as"   // a squad's state machine and the one order path to an owned unit
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/combatreg.as b/ai/Unstable/game-side/script/standard/manager/military/combatreg.as
+new file mode 100644
+index 00000000..5d04c148
+--- /dev/null
++++ b/ai/Unstable/game-side/script/standard/manager/military/combatreg.as
+@@ -0,0 +1,28 @@
++namespace Military {
++
++// Our fighting units, registered as they are elected (NoteFightElection) and dropped as they die.
++// No binding enumerates our own units, so this register is the only way to walk the army.
++array<int> gCombatId;
++dictionary gCombatIn;
++
++void NoteCombatUnit(int id)
++{
++	const string k = "" + id;
++	if (gCombatIn.exists(k))
++		return;
++	gCombatIn.set(k, true);
++	gCombatId.insertLast(id);
++}
++
++void DropCombatUnit(int id)
++{
++	const string k = "" + id;
++	if (!gCombatIn.exists(k))
++		return;
++	gCombatIn.delete(k);
++	const int i = gCombatId.find(id);
++	if (i >= 0)
++		gCombatId.removeAt(i);
++}
++
++}  // namespace Military
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/state.as b/ai/Unstable/game-side/script/standard/manager/military/state.as
+index 8dd348bb..2ec27ec7 100644
+--- a/ai/Unstable/game-side/script/standard/manager/military/state.as
++++ b/ai/Unstable/game-side/script/standard/manager/military/state.as
+@@ -15,11 +15,8 @@ namespace Military {
+ // the army has rebuilt. The aim is to stop donating metal and make the enemy
+ // feed us instead.
+ //------------------------------------------------------------------------------
+-// Metal standing in our own tracked combat units, refreshed each withdraw.as
+-// pass. aiMilitaryMgr.armyCost read ~40% of what the field telemetry showed
+-// (2026-08-20: 2054 against armyReal 5500), and every aggression gate that
+-// trusted it held forever; this is the count of units we can actually walk.
+-// Declared here because massing.as loads before withdraw.as in the shim.
++// Metal standing in our registered combat units (combatreg.as). aiMilitaryMgr.armyCost read ~40% of the
++// field telemetry (2026-08-20: 2054 against armyReal 5500).
+ float gTrackedCost = 0.f;
+ // Farthest FINISHED rear structure from home, in elmos -- the built base's
+ // real extent, fed to the C++ base-defence ring (main.as AiUnitFinished
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/withdraw.as b/ai/Unstable/game-side/script/standard/manager/military/withdraw.as
+deleted file mode 100644
+index e779cc7f..00000000
+--- a/ai/Unstable/game-side/script/standard/manager/military/withdraw.as
++++ /dev/null
+@@ -1,827 +0,0 @@
+-namespace Military {
+-
+-//------------------------------------------------------------------------------
+-// PULL A LOSING SQUAD BACK UNDER OUR OWN GUNS.
+-//
+-// apexearth 2026-08-19: "if our squad is in a fight that it obviously [cannot]
+-// win, it must immediately turn around and retreat. If there's nearby towers or
+-// defenses we could go behind, then that's where we should go, and we should try
+-// to hide behind our defenses and fight the enemy under our towers. We can let
+-// the towers take some of the damage while still shooting at the enemy."
+-//
+-// WHY THIS EXISTS AT ALL. CircuitAI evaluates odds exactly once, in
+-// CAttackTask::FindTarget, before the squad commits. After that nothing asks
+-// whether the fight is going badly: CAttackTask::Update only merges, regroups
+-// and re-picks a target. The only way out is IFighterTask::OnUnitDamaged, which
+-// returns immediately while healthPerc > cdef->GetRetreat() -- so the local
+-// odds test below it is unreachable until a unit is already hurt, and units then
+-// leave ONE AT A TIME. Measured 2026-08-19: of 452 units that died retreating,
+-// 186 came from the pool and none from an attack; the squad dissolves rather
+-// than withdrawing.
+-//
+-// CMilitaryManager::AssignTask is not bound, so the squad cannot be reassigned
+-// from here -- but a move order can be given directly, and the task's own
+-// pathing yields to it in practice. Orders are re-issued while the condition
+-// holds, so a task that re-paths does not simply undo this.
+-//------------------------------------------------------------------------------
+-
+-// Our fighting units, registered as they are elected (NoteFightElection). There
+-// is no binding that enumerates our own units, so this register is the only way
+-// to walk the army.
+-array<int> gCombatId;
+-array<int> gCombatSent;      // frame we last ordered this unit back
+-array<int> gCombatBucket;    // last observed task bucket, for transition tags
+-int gNextWithdraw = 0;
+-int gWithdrawn = 0;
+-int gHeldCommitted = 0;
+-int gHeldGround = 0;
+-int gNextHeldGroundLog = 0;
+-int gNextHoldLog = 0;
+-int gNextWithdrawLog = 0;
+-int gNextCensusLog = 0;
+-// gTrackedCost (see state.as) is refreshed by the pass below.
+-
+-void NoteCombatUnit(int id)
+-{
+-	for (uint i = 0; i < gCombatId.length(); ++i) {
+-		if (gCombatId[i] == id)
+-			return;
+-	}
+-	gCombatId.insertLast(id);
+-	gCombatSent.insertLast(0);
+-	gCombatBucket.insertLast(-1);
+-}
+-
+-// WHERE A PULLED-BACK UNIT REFORMS. apexearth 2026-08-24: "we should prefer to
+-// defend at the chokepoints/frontline areas, not at our home base. It is a long
+-// walk all the way back home on some maps and that splits our army too much."
+-// Behind our own doorway first -- everything coming at us has to come through
+-// it, and it is a short walk from the fighting -- then the nearest point on the
+-// front, and home only when we have no idea where the front is.
+-// A pull-back must never RAISE the unit's forward fraction. FallbackSpot
+-// picks the nearest own gun in any direction, and since the choke-gate work
+-// our guns stand at forward doorways -- so "retreat" marched units TOWARD
+-// the fight (measured on the first --teams battery: of 492 deaths within
+-// 2min of a W order, 165 had moved AWAY from home and 210 died in place
+-// ping-ponging, median hp at the order 100%). Rearward-only is the
+-// constraint that was implicit in his ruling all along: hide BEHIND our
+-// defenses, not under the front's.
+-// The move ends nearer the closest enemy group than it starts.
+-int gWdIntoThem = 0;
+-bool WalksIntoThem(const AIFloat3& in from, const AIFloat3& in to)
+-{
+-	float best = -1.f;
+-	AIFloat3 g;
+-	const int nG = aiEnemyMgr.GetEnemyGroupCount();
+-	for (int i = 0; i < nG; ++i) {
+-		const AIFloat3 gp = aiEnemyMgr.GetEnemyGroupPos(i);
+-		const float d = gp.distance2D(from);
+-		if ((best < 0.f) || (d < best)) {
+-			best = d;
+-			g = gp;
+-		}
+-	}
+-	return (best >= 0.f) && (to.distance2D(g) < best);
+-}
+-
+-bool Rearward(const AIFloat3& in from, const AIFloat3& in to)
+-{
+-	return Military::ForwardFraction(to) < Military::ForwardFraction(from);
+-}
+-
+-int gHeldStrong = 0;
+-int gNextHeldStrongLog = 0;
+-bool SideDwarfs()
+-{
+-	const float ours = OurArmyNow();
+-	return FoeArmySeen() && (ours > 1.f)
+-		&& (Market::StrRatio(FoeMobileMassing(), ours) <= 0.5f);
+-}
+-
+-// The nearest ground we hold on the way home: stepping from the unit toward
+-// home, the first point where we are not losing (apexearth 2026-09-30: stop at
+-// the ground we hold, do not walk to the base).
+-bool HeldGroundBack(const AIFloat3& in from, AIFloat3& out at)
+-{
+-	if (!Builder::gHomeSet)
+-		return false;
+-	AIFloat3 dir = Builder::gHomePos - from;
+-	const float len = sqrt(dir.SqLength2D());
+-	if (len < 1.f)
+-		return false;
+-	dir *= (1.f / len);
+-	for (float s = 256.f; s < len; s += 256.f) {
+-		const AIFloat3 p = from + dir * s;
+-		if (OnMap(p) && (ai.GetNetInflAt(p) > 0.f)) {
+-			at = p;
+-			return true;
+-		}
+-	}
+-	return false;
+-}
+-
+-bool RallySpot(const AIFloat3& in from, AIFloat3& out at)
+-{
+-	AIFloat3 cp;
+-	if (Front::FrontChoke(from, cp)
+-		&& Front::BehindChoke(cp, ai.GetTunable("apex_withdraw_behind", TUNE_WITHDRAW_BEHIND) * gRetreatMul, at)
+-		&& OnMap(at) && Rearward(from, at))
+-	{
+-		return true;
+-	}
+-	if (Front::FrontNear(from, at) && OnMap(at) && Rearward(from, at))
+-		return true;
+-	// The team's rally, never our own start (apexearth 2026-10-02: a back
+-	// seat's army walked to the middle of its base while the front bases
+-	// died). Already behind it, the pack holds where it stands.
+-	AIFloat3 lane;
+-	if (!TeamLaneRead(lane))
+-		lane = gLaneAt;
+-	if (OnMap(lane) && ((lane.x > 1.f) || (lane.z > 1.f)) && Rearward(from, lane)) {
+-		at = lane;
+-		return true;
+-	}
+-	return false;
+-}
+-
+-// WHERE HOME IS BEING HIT, not a doorway or the base centre (apexearth
+-// 2026-09-29: the army waited behind a hill, or walked across the map to its
+-// start, while the base died): the building we lost last, the group closing
+-// on it, home only when neither is known.
+-AIFloat3 HomeFightPos()
+-{
+-	if (BaseRaided() && OnMap(gRaidPos))
+-		return gRaidPos;
+-	if ((ai.frame - gIncomingAt < 15 * SECOND) && OnMap(gIncomingPos))
+-		return gIncomingPos;
+-	return Builder::gHomePos;
+-}
+-
+-// A unit comes home only if it is no further from the fight than their front
+-// is: a walk of minutes arrives after the raid and leaves our line empty.
+-bool ArrivesInTime(const AIFloat3& in p)
+-{
+-	const AIFloat3 fight = HomeFightPos();
+-	const AIFloat3 foe = Front::FoeAnchor();
+-	if (!OnMap(foe) || ((foe.x == 0.f) && (foe.z == 0.f)))
+-		return true;
+-	return p.distance2D(fight) <= foe.distance2D(fight);
+-}
+-
+-// The nearest gun of ours, stepped back toward home so the unit stands BEHIND
+-// it: the tower is between the unit and whatever is chasing it, which is the
+-// whole point -- it soaks while we keep shooting.
+-bool FallbackSpot(const AIFloat3& in from, AIFloat3& out at)
+-{
+-	float best = -1.f;
+-	AIFloat3 tower;
+-	const float fromFwd = Military::ForwardFraction(from);
+-	for (uint i = 0; i < gFencePos.length(); ++i) {
+-		if (!OnMap(gFencePos[i]))
+-			continue;
+-		if (i < gFenceDef.length()) {
+-			const CCircuitDef@ d = gFenceDef[i];
+-			// A radar mast or a jammer is not cover.
+-			if ((d !is null) && (d.GetSurfThreat() <= 0.f))
+-				continue;
+-		}
+-		// Rearward guns only -- see Rearward(). The nearest gun is often a
+-		// forward gate tower now, and sheltering "behind" it walks the unit
+-		// deeper into the fight it is leaving.
+-		if (Military::ForwardFraction(gFencePos[i]) >= fromFwd)
+-			continue;
+-		const float d2 = gFencePos[i].distance2D(from);
+-		if ((best < 0.f) || (d2 < best)) {
+-			best = d2;
+-			tower = gFencePos[i];
+-		}
+-	}
+-	if (best < 0.f) {
+-		// No guns anywhere: reform on the line rather than dying in the open.
+-		return RallySpot(from, at);
+-	}
+-	if (!Builder::gHomeSet) {
+-		at = tower;
+-		return OnMap(at);
+-	}
+-	AIFloat3 toHome = Builder::gHomePos - tower;
+-	const float len = sqrt(toHome.SqLength2D());
+-	if (len < 1.f) {
+-		at = tower;
+-		return OnMap(at);
+-	}
+-	toHome *= (1.f / len);
+-	at = tower + toHome * ai.GetTunable("apex_withdraw_behind", TUNE_WITHDRAW_BEHIND) * gRetreatMul;
+-	return OnMap(at);
+-}
+-
+-// Is this unit standing somewhere we are clearly losing? Net influence is
+-// ally-minus-enemy at a point, the same reading BaseContested and the lane
+-// walk-back already trust, and unlike a count it is a strength comparison.
+-bool LosingHere(const AIFloat3& in pos)
+-{
+-	return ai.GetNetInflAt(pos) < -ai.GetTunable("apex_withdraw_infl", TUNE_WITHDRAW_INFL);
+-}
+-
+-// THE SCOREBOARD OUTRANKS THE MAP. Both sensors above model strength --
+-// OutgunnedHere from the threat map, LosingHere from influence -- and both can
+-// call a fight fine while it is being lost in observed fact: a streaming enemy
+-// reads weak at every instant, influence lags until our units are already
+-// dying. Recent deaths are ground truth with no lag and nothing hidden. This
+-// keeps a short ledger of combat deaths on both sides, with position, and
+-// calls a spot lost when OUR combat metal is dying there and theirs is not.
+-// Ours counts mobile combat only -- a building dying while the army stands is
+-// the army's cue to fight, not to leave.
+-array<AIFloat3> gTradeAt;
+-array<float> gTradeM;
+-array<bool> gTradeOurs;
+-array<int> gTradeFrame;
+-
+-void NoteLocalDeath(const AIFloat3& in at, float costM, bool ours)
+-{
+-	if (!OnMap(at) || (costM <= 0.f))
+-		return;
+-	const int keep = int(ai.GetTunable("apex_trade_window", TUNE_TRADE_WINDOW)) * SECOND;
+-	// Entries are appended in frame order, so the expired ones are always a
+-	// PREFIX: find how long it is and drop it in one shift. Walking the whole
+-	// ledger per death and calling removeAt (an O(n) shift of its own) made
+-	// every death cost the deaths of the last fifteen seconds -- the one part
+-	// of a death hook that grew with how hard the game was being fought.
+-	uint drop = 0;
+-	while ((drop < gTradeFrame.length()) && (ai.frame - gTradeFrame[drop] > keep))
+-		++drop;
+-	if (drop > 0) {
+-		const uint kept = gTradeFrame.length() - drop;
+-		for (uint i = 0; i < kept; ++i) {
+-			gTradeAt[i] = gTradeAt[i + drop];
+-			gTradeM[i] = gTradeM[i + drop];
+-			gTradeOurs[i] = gTradeOurs[i + drop];
+-			gTradeFrame[i] = gTradeFrame[i + drop];
+-		}
+-		gTradeAt.resize(kept);
+-		gTradeM.resize(kept);
+-		gTradeOurs.resize(kept);
+-		gTradeFrame.resize(kept);
+-	}
+-	gTradeAt.insertLast(at);
+-	gTradeM.insertLast(costM);
+-	gTradeOurs.insertLast(ours);
+-	gTradeFrame.insertLast(ai.frame);
+-}
+-
+-// ONE PASS'S CONSTANTS AND GRIDS. Every unit of the pass summed the whole army,
+-// every fence and the whole trade ledger within one radius, and re-read the
+-// same tunables; the grids answer each with the cells under the radius and
+-// the same distance test.
+-float gWdR = 0.f, gWdR2 = 0.f, gWdOddsK = 1.f, gWdFloor = 0.f, gWdLoseTrade = 1.f;
+-int gWdKeep = 0;
+-Grid::Cells gWdAlly;
+-Grid::Cells gWdFence;
+-array<int> gWdFenceIdx;
+-Grid::Cells gWdTrade;
+-array<int> gWdTradeIdx;
+-void WdPassPrep(const array<AIFloat3>@ allyPos)
+-{
+-	gWdR = ai.GetTunable("apex_withdraw_ally_r", TUNE_WITHDRAW_ALLY_R);
+-	gWdR2 = gWdR * gWdR;
+-	gWdOddsK = ai.GetTunable("apex_withdraw_odds", TUNE_WITHDRAW_ODDS) / gRetreatMul;   // the retreat head (nnarmy.as)
+-	gWdFloor = ai.GetTunable("apex_losing_floor", TUNE_LOSING_FLOOR);
+-	gWdLoseTrade = ai.GetTunable("apex_losing_trade", TUNE_LOSING_TRADE) / gRetreatMul;
+-	gWdKeep = int(ai.GetTunable("apex_trade_window", TUNE_TRADE_WINDOW)) * SECOND;
+-	const float w = float(AiTerrainWidth());
+-	const float h = float(AiTerrainHeight());
+-	const float cell = (gWdR > 64.f) ? gWdR : 64.f;
+-	gWdAlly.Begin(cell, 0.f, 0.f, w, h);
+-	for (uint i = 0; i < allyPos.length(); ++i)
+-		gWdAlly.Add(allyPos[i].x, allyPos[i].z);
+-	gWdFence.Begin(cell, 0.f, 0.f, w, h);
+-	gWdFenceIdx.resize(0);
+-	for (uint i = 0; (i < gFencePos.length()) && (i < gFenceDef.length()); ++i) {
+-		const CCircuitDef@ d = gFenceDef[i];
+-		if ((d is null) || (d.GetSurfThreat() <= 0.f))
+-			continue;
+-		gWdFence.Add(gFencePos[i].x, gFencePos[i].z);
+-		gWdFenceIdx.insertLast(int(i));
+-	}
+-	gWdTrade.Begin(cell, 0.f, 0.f, w, h);
+-	gWdTradeIdx.resize(0);
+-	for (uint i = 0; i < gTradeAt.length(); ++i) {
+-		if (ai.frame - gTradeFrame[i] > gWdKeep)
+-			continue;
+-		gWdTrade.Add(gTradeAt[i].x, gTradeAt[i].z);
+-		gWdTradeIdx.insertLast(int(i));
+-	}
+-}
+-
+-bool LosingFightHere(const AIFloat3& in p, float& out lost, float& out killed)
+-{
+-	lost = 0.f;
+-	killed = 0.f;
+-	if (gWdFloor <= 0.f)
+-		return false;
+-	gWdTrade.Query(p.x, p.z, gWdR);
+-	for (uint h = 0; h < gWdTrade.hit.length(); ++h) {
+-		const uint i = uint(gWdTradeIdx[uint(gWdTrade.hit[h])]);
+-		if (gTradeAt[i].SqDistance2D(p) > gWdR2)
+-			continue;
+-		if (gTradeOurs[i])
+-			lost += gTradeM[i];
+-		else
+-			killed += gTradeM[i];
+-	}
+-	return (lost >= gWdFloor) && (lost > killed * gWdLoseTrade);
+-}
+-
+-// The influence test above LAGS: influence is built from standing presence, so
+-// at the contact line it reads ~0 until our units are already dying. This is
+-// the leading version of the same question: the threat map already knows what
+-// is standing there, so compare it against what WE have standing nearby -- our
+-// combat units plus our own towers -- and call the spot lost when they outgun
+-// us by the margin. Threat-map values and GetSurfThreat are the same scale.
+-int gWithdrawAllySaved = 0;
+-int gWithdrawAllyLogAt = 0;
+-
+-bool OutgunnedHere(CCircuitUnit@ u, const AIFloat3& in p,
+-	const array<AIFloat3>@ allyPos, const array<float>@ allyPow, float& out oddsFor)
+-{
+-	const float enemyT = ai.GetUnitThreatAt(u, p);
+-	oddsFor = 0.f;
+-	if (enemyT <= 0.f)
+-		return false;
+-	const float r = gWdR;
+-	const float r2 = gWdR2;
+-	float ours = 0.f;
+-	gWdAlly.Query(p.x, p.z, r);
+-	for (uint h = 0; h < gWdAlly.hit.length(); ++h) {
+-		const uint i = uint(gWdAlly.hit[h]);
+-		if (allyPos[i].SqDistance2D(p) <= r2)
+-			ours += allyPow[i];
+-	}
+-	gWdFence.Query(p.x, p.z, r);
+-	for (uint h = 0; h < gWdFence.hit.length(); ++h) {
+-		const uint i = uint(gWdFenceIdx[uint(gWdFence.hit[h])]);
+-		if (gFencePos[i].SqDistance2D(p) <= r2)
+-			ours += gFenceDef[i].GetSurfThreat();
+-	}
+-	float oddsK = gWdOddsK;
+-	// A LOSS ON THEIR GROUND PAYS THEM (his 2026-09-28: "10,000 army and it
+-	// all died, that turns into 5,000 metal for the other team to reclaim").
+-	// Forward of home, whoever holds the ground takes the wrecks, so a
+-	// losing trade there costs half again; the odds we accept tighten to match.
+-	{
+-		float fwd = ForwardFraction(p);
+-		if (fwd > 1.f)
+-			fwd = 1.f;
+-		if (fwd > 0.f)
+-			oddsK /= 1.f + 0.5f * fwd;
+-	}
+-	// Our allies' army standing here is our side too; asked only when our own
+-	// would already lose, so the scan runs for the few, not the whole army.
+-	if (enemyT > ours * oddsK) {
+-		const float allies = ai.GetAllyPowerAt(p, r);
+-		if ((allies > 0.f) && (enemyT <= (ours + allies) * oddsK))
+-			++gWithdrawAllySaved;
+-		ours += allies;
+-	}
+-	oddsFor = (ours > 0.f) ? (enemyT / ours) : 99.f;
+-	return enemyT > ours * oddsK;
+-}
+-
+-// Nothing a withdraw pass does moves the hold, so it is asked once per pass.
+-int gHoldHomePass = -1;
+-bool HoldHomeOnce()
+-{
+-	if (gHoldHomePass < 0)
+-		gHoldHomePass = HoldHome() ? 1 : 0;
+-	return gHoldHomePass > 0;
+-}
+-
+-// WHICH TASK BALLS UP: per fight type, of our units with enemy influence on
+-// them, the mean count of our own within splash range (docs/doctrine.md, "never a
+-// ball"; his 8v8 showed 7-12 to BARb's 3-5).
+-int gNextPackLog = 0;
+-void PackingCensus(const array<CCircuitUnit@>@ alive, const array<AIFloat3>@ pos)
+-{
+-	if (ai.frame < gNextPackLog)
+-		return;
+-	gNextPackLog = ai.frame + 30 * SECOND;
+-	array<int> n(16, 0);
+-	array<int> k(16, 0);
+-	for (uint j = 0; j < alive.length(); ++j) {
+-		IUnitTask@ t = alive[j].task;
+-		if ((t is null) || (t.GetType() != Task::Type::FIGHTER))
+-			continue;
+-		const AIFloat3 p = pos[j];
+-		if (ai.GetEnemyInflAt(p) <= 0.01f)
+-			continue;
+-		const int ft = t.GetFightType();
+-		if ((ft < 0) || (ft >= 16))
+-			continue;
+-		int c = 0;
+-		gWdAlly.Query(p.x, p.z, 150.f);
+-		for (uint h = 0; h < gWdAlly.hit.length(); ++h) {
+-			const uint i2 = uint(gWdAlly.hit[h]);
+-			if ((i2 != j) && (pos[i2].SqDistance2D(p) <= 150.f * 150.f))
+-				++c;
+-		}
+-		++n[ft];
+-		k[ft] += c;
+-	}
+-	string ln = "";
+-	for (int ft = 0; ft < 16; ++ft) {
+-		if (n[ft] > 0)
+-			ln += " " + FightTypeName(uint(ft)) + "=" + formatFloat(float(k[ft]) / float(n[ft]), "", 0, 1) + "/" + n[ft];
+-	}
+-	if (ln.length() > 0)
+-		AiLog(Factory::T() + "apex: packing t=" + ai.teamId + " (own within 150 / units in contact)" + ln);
+-}
+-
+-void UpdateWithdraw()
+-{
+-	if (StockQuiet("withdraw"))
+-		return;
+-	if ((ai.frame < gNextWithdraw) || !ApexActive())
+-		return;
+-	gNextWithdraw = ai.frame + 2 * SECOND;
+-	{ double _t = Perf::T0(); ArmyCoverSample(); Perf::Add("up.armycover", _t); }
+-	if ((ai.GetTunable("apex_withdraw", TUNE_WITHDRAW) <= 0.f) || AllIn())
+-		return;
+-	if (ai.frame >= gWithdrawAllyLogAt) {
+-		gWithdrawAllyLogAt = ai.frame + 60 * SECOND;
+-		AiLog("apex: withdraw-allies t=" + ai.teamId + " kept=" + gWithdrawAllySaved);
+-	}
+-
+-	// Pass 1: prune the dead, cache everyone's position and power once --
+-	// pass 2 sums local strength around each candidate from this cache.
+-	array<AIFloat3> allyPos;
+-	array<float> allyPow;
+-	array<float> allyCost;
+-	array<CCircuitUnit@> alive;
+-	array<int> aliveSlot;
+-	// Census: what task the army is actually on, split home/field. The
+-	// tightness telemetry shows 7-12 singletons in the field at any moment;
+-	// this says which task type they belong to, which nothing else records.
+-	array<int> cenHome(20);
+-	array<int> cenField(20);
+-	float trackedCost = 0.f;
+-	for (int i = int(gCombatId.length()) - 1; i >= 0; --i) {
+-		CCircuitUnit@ u = ai.GetTeamUnit(Id(gCombatId[i]));
+-		if (u is null) {
+-			gCombatId.removeAt(i);
+-			gCombatSent.removeAt(i);
+-			gCombatBucket.removeAt(i);
+-			// Every slot cached so far came from ABOVE this index (the walk
+-			// descends), so this removal shifted each of them down one --
+-			// un-shifted, pass 2 reads a neighbour's stamp, writes the wrong
+-			// unit's reissue frame, and the highest entry indexes past the
+-			// end (the line-500 out-of-bounds that aborts the whole tick).
+-			for (uint q = 0; q < aliveSlot.length(); ++q)
+-				--aliveSlot[q];
+-			continue;
+-		}
+-		const AIFloat3 p = u.GetPos(ai.frame);
+-		if (!OnMap(p))
+-			continue;
+-		// A RUNNER IS NOT SUPPORT. apexearth: "Do the units that stay and
+-		// fight realize that the runners won't count as part of their army
+-		// value/strength?" They did not: the odds sum counted every nearby
+-		// body at paper value, so stayers overestimated support exactly
+-		// while it evaporated, then the sum collapsed all at once when the
+-		// runners cleared the radius. A unit on the engine RETREAT task, or
+-		// one this pass ordered back within the last 8s, contributes zero.
+-		bool fleeing = (ai.frame - gCombatSent[i] < 8 * SECOND);
+-		IUnitTask@ preTask = u.task;
+-		if (!fleeing && (preTask !is null)
+-			&& (preTask.GetType() == Task::Type::RETREAT))
+-		{
+-			fleeing = true;
+-		}
+-		allyPos.insertLast(p);
+-		allyPow.insertLast((!fleeing && (u.circuitDef !is null))
+-				? u.circuitDef.GetSurfThreat() : 0.f);
+-		allyCost.insertLast((u.circuitDef !is null) ? u.circuitDef.costM : 0.f);
+-		alive.insertLast(u);
+-		aliveSlot.insertLast(i);
+-		if (u.circuitDef !is null)
+-			trackedCost += u.circuitDef.costM;
+-		int bucket = 19;   // 0-12 fight types; 13 retreat; 14 other
+-		IUnitTask@ ct = u.task;
+-		if (ct !is null) {
+-			if (ct.GetType() == Task::Type::FIGHTER) {
+-				const int f = ct.GetFightType();
+-				bucket = ((f >= 0) && (f < 13)) ? f : 14;
+-			} else if (ct.GetType() == Task::Type::RETREAT) {
+-				bucket = 13;
+-			} else {
+-				bucket = 14;
+-			}
+-		}
+-		const bool inField = Builder::gHomeSet
+-			&& (p.distance2D(Builder::gHomePos) > 600.f);
+-		if (inField)
+-			++cenField[bucket];
+-		else
+-			++cenHome[bucket];
+-		// TRANSITIONS INTO STATES ELECTIONS NEVER SEE. NoteFightElection tags
+-		// every fight assignment, but the C++ RetreatTask and idle states are
+-		// assigned outside our hooks -- the moment a unit STOPS fighting was
+-		// invisible, and every death read as bare "retreat" with no story.
+-		// R = entered retreat, O = entered other/idle; hp and depth at the
+-		// moment of the transition ride along (2s sampling resolution).
+-		if (bucket != gCombatBucket[i]) {
+-			if (bucket == 13)
+-				AppendFightHist(gCombatId[i], "R", FightCtx(u));
+-			else if (bucket == 14)
+-				AppendFightHist(gCombatId[i], "O", FightCtx(u));
+-			gCombatBucket[i] = bucket;
+-		}
+-	}
+-	gTrackedCost = trackedCost;
+-	if (ai.frame >= gNextCensusLog) {
+-		gNextCensusLog = ai.frame + 60 * SECOND;
+-		string cen = "";
+-		for (int b = 0; b < 15; ++b) {
+-			if ((cenHome[b] == 0) && (cenField[b] == 0))
+-				continue;
+-			const string nm = (b == 13) ? "ret" : ((b == 14) ? "oth" : ("f" + b));
+-			cen += " " + nm + "=" + cenHome[b] + "h/" + cenField[b] + "f";
+-		}
+-		// The tier inputs GetFacTierProbs uses (FactoryManager.cpp:1744):
+-		// min(metal,energy) income picks the tier row, and enemy AIR cost
+-		// above our AA cost silently switches the whole lab to its air table.
+-		AiLog(Factory::T() + "apex: army-census n=" + alive.length() + cen
+-			+ " | incM=" + formatFloat(Eco::MInc(), "", 0, 1)
+-			+ " incE=" + formatFloat(Eco::EInc(), "", 0, 1)
+-			+ " foeAir=" + formatFloat(aiEnemyMgr.GetEnemyCost(RT::AIR), "", 0, 0)
+-			// The aggression gate's two inputs and the enemy side's static
+-			// term, so a "we never attack" game can be attributed to the
+-			// reading rather than to the posture rules.
+-			+ " ourCost=" + formatFloat(aiMilitaryMgr.armyCost, "", 0, 0)
+-			+ " foeMass=" + formatFloat(EnemyMassingThreat(), "", 0, 0)
+-			+ " foeStatic=" + formatFloat(aiEnemyMgr.GetEnemyCost(RT::STATIC), "", 0, 0));
+-	}
+-
+-	WdPassPrep(allyPos);
+-	PackingCensus(alive, allyPos);
+-	const int reissue = int(ai.GetTunable("apex_withdraw_reissue", TUNE_WITHDRAW_REISSUE)) * SECOND;
+-	// A recall brings home what the threat there needs, not the whole front:
+-	// attackers already home-side count first, then each recalled unit.
+-	const float recallFwd = ai.GetTunable("apex_recall_home_fwd", TUNE_RECALL_HOME_FWD);
+-	float recallHave = -1.f;
+-	gHoldHomePass = -1;
+-	const bool birthOn = ai.GetTunable("apex_birth_defend", TUNE_BIRTH_DEFEND) > 0.f;
+-	for (uint j = 0; j < alive.length(); ++j) {
+-		CCircuitUnit@ u = alive[j];
+-		const int i = aliveSlot[j];
+-		IUnitTask@ t = u.task;
+-		if ((t is null) || (t.GetType() != Task::Type::FIGHTER))
+-			continue;
+-		const int ft = t.GetFightType();
+-		// ATTACK and RAID are the committed ones -- but DEFEND belongs here too,
+-		// and is in fact the population that dies: CDefendTask sends its units
+-		// at whatever is threatening us, so a pooling group does NOT stay on the
+-		// clamped anchor and can be drawn into a fight far from any cover. The
+-		// measured retreat deaths were 186 defend-pool units and no attackers.
+-		// Scouts are excluded: being out there is their job.
+-		if ((ft != Task::FightType::ATTACK) && (ft != Task::FightType::RAID)
+-			&& (ft != Task::FightType::DEFEND))
+-		{
+-			continue;
+-		}
+-		// CHARGERS AND COLOSSI ARE NEVER PULLED BACK. apexearth 2026-08-29:
+-		// "they try to charge in on the enemy and break through defenses...
+-		// they shouldn't be distracted by every little unit that comes up on
+-		// them. They should just keep moving forward." They deliver value by
+-		// arriving; a local-odds recall mid-march is the distraction in
+-		// reverse. Same class test as the C++ colossus targeting.
+-		if ((u.circuitDef !is null)
+-			&& (IsChargerDef(u.circuitDef)
+-				|| (u.circuitDef.costM >= ai.GetTunable("apex_super_cost", TUNE_SUPER_COST))))
+-		{
+-			continue;
+-		}
+-		const AIFloat3 p = allyPos[j];
+-		// THE DEFEND LEASH. Every suicide poke this project has reconstructed
+-		// is a DEFEND-pool member that waded to the enemy base: CDefendTask
+-		// chases whatever threatened us with no notion of how far it has
+-		// walked. A defend unit standing on THEIR influence past the front is
+-		// in the wrong place by the task's own meaning, whatever the local
+-		// odds -- recall it before asking whether it is winning.
+-		bool leash = false;
+-		if (ft == Task::FightType::DEFEND) {
+-			leash = (Military::ForwardFraction(p)
+-					> ai.GetTunable("apex_defend_leash", TUNE_DEFEND_LEASH))
+-				&& (ai.GetNetInflAt(p) < 0.f);
+-		}
+-		// THE COMMIT CHOICE. apexearth 2026-08-21, watching our base take hits
+-		// for minutes while the army "roamed around ... without getting anything
+-		// useful done": an attacking squad comes home. BaseUnderAttack() is our own
+-		// physical enemy presence at home, not a clock, so this only fires while
+-		// the threat is actually standing there.
+-		bool recallHome = false;
+-		// ...while what stands at home cannot answer what is there
+-		// (HoldHome, reading the buildings dying there as well as the
+-		// enemies seen). His rule: armies ignore enemies under half their
+-		// strength unless defending the home base.
+-		if (((ft == Task::FightType::ATTACK) || (ft == Task::FightType::RAID))
+-			&& (ai.GetTunable("apex_recall_home", TUNE_RECALL_HOME) > 0.f)
+-			&& Builder::gHomeSet && Builder::BaseUnderAttack()
+-			&& HoldHomeOnce())
+-		{
+-			recallHome = (Military::ForwardFraction(p) > recallFwd) && ArrivesInTime(p);
+-			if (recallHome && (recallHave < 0.f)) {
+-				recallHave = gHoldHeldM;
+-				for (uint h = 0; h < alive.length(); ++h) {
+-					IUnitTask@ th = alive[h].task;
+-					if ((th is null) || (th.GetType() != Task::Type::FIGHTER)
+-						|| (alive[h].circuitDef is null))
+-						continue;
+-					const int fh = th.GetFightType();
+-					if (((fh == Task::FightType::ATTACK) || (fh == Task::FightType::RAID))
+-						&& (Military::ForwardFraction(allyPos[h]) <= recallFwd))
+-						recallHave += alive[h].circuitDef.costM;
+-				}
+-			}
+-			if (recallHome) {
+-				if ((u.circuitDef is null) || (recallHave >= HoldNeedFor(int(u.circuitDef.id))))
+-					recallHome = false;
+-				else
+-					recallHave += u.circuitDef.costM;
+-			}
+-		}
+-		float odds = 0.f;
+-		const bool outgunned = OutgunnedHere(u, p, allyPos, allyPow, odds);
+-		float tLost = 0.f;
+-		float tKilled = 0.f;
+-		const bool losingFight = LosingFightHere(p, tLost, tKilled);
+-		// PRE-CONTACT CONSOLIDATION. apexearth, watching a mace and a rocket
+-		// bot die to four thugs: "a 2v4 wasn't a winning fight and we took
+-		// it anyways." The log's verdict on that fight: every unit died ON
+-		// the retreat task, W'd at FULL health -- once a pack is in weapon
+-		// range no order disengages you. The only working answer is before
+-		// contact: while the approach tracker holds a group carrying more
+-		// metal than stands beside this defender, fall back to the rally NOW
+-		// and meet them as a group or behind guns. Metal against metal, the
+-		// tracker's own currency.
+-		bool consolidate = false;
+-		bool atAsset = false;
+-		AIFloat3 assetAt;
+-		if ((ft == Task::FightType::DEFEND)
+-			&& (ai.frame - Military::gIncomingAt < 15 * SECOND)
+-			&& OnMap(Military::gIncomingPos))
+-		{
+-			const float packD = p.distance2D(Military::gIncomingPos);
+-			if (packD < ai.GetTunable("apex_consolidate_r", TUNE_CONSOLIDATE_R)) {
+-				float nearM = 0.f;
+-				gWdAlly.Query(p.x, p.z, gWdR);
+-				for (uint h2 = 0; h2 < gWdAlly.hit.length(); ++h2) {
+-					const uint i2 = uint(gWdAlly.hit[h2]);
+-					if (allyPos[i2].SqDistance2D(p) <= gWdR2)
+-						nearM += allyCost[i2];
+-				}
+-				const float edge = ai.GetTunable("apex_consolidate_edge", TUNE_CONSOLIDATE_EDGE);
+-				consolidate = nearM * edge < Military::gIncomingCost;
+-				// A defender beside our structures counts their guns and what the labs there finish
+-				// before the pack arrives, and regroups at them, not at a rally further from the threat
+-				// (his 10-15: lab defenders left and the lab died).
+-				if (consolidate && birthOn) {
+-					const float arriveS = (Military::gIncomingSpeed > 1.f) ? (packD / Military::gIncomingSpeed) : 0.f;
+-					const float hold = aiMilitaryMgr.AssetHold(u, arriveS, assetAt);
+-					if (hold >= 0.f) {
+-						atAsset = true;
+-						consolidate = (nearM + hold) * edge < Military::gIncomingCost;
+-						if (!consolidate)
+-							aiMilitaryMgr.NoteBirthScript(1);
+-					}
+-				}
+-			}
+-		}
+-		if (!leash && !recallHome && !outgunned && !losingFight
+-			&& !consolidate && !LosingHere(p))
+-			continue;
+-		// THE MEXES UNDER OUR FEET ARE WORTH THE FIGHT (apexearth 2026-09-19,
+-		// watching: the enemy took the middle mexes, we were contesting them,
+-		// "we decided to retreat and then they ended up keeping those mexes
+-		// and using that metal advantage to win"). Influence and an incoming
+-		// group are the enemy ARRIVING on contested ground; at odds near
+-		// parity a unit within its own reach of a spot we hold or could
+-		// claim stands, so the cons can take it. Being outgunned, losing
+-		// the trade, the leash and a base under attack still pull it back.
+-		if (!leash && !recallHome && !outgunned && !losingFight
+-			&& (ai.GetTunable("apex_hold_mex_ground", TUNE_HOLD_MEX_GROUND) > 0.f)
+-			&& (u.circuitDef !is null)
+-			&& Market::HeldOrOpenSpotNear(p, Catalog::gMaxRange[int(u.circuitDef.id)] + 64.f))
+-		{
+-			++gHeldGround;
+-			if (ai.frame >= gNextHeldGroundLog) {
+-				gNextHeldGroundLog = ai.frame + 30 * SECOND;
+-				AiLog(Factory::T() + "apex: hold-ground "
+-					+ u.circuitDef.GetName() + " at=" + int(p.x) + "," + int(p.z)
+-					+ (consolidate ? " pack" : " infl") + " -- " + gHeldGround + " held");
+-			}
+-			continue;
+-		}
+-		// WE ARE FAR STRONGER (apexearth 2026-09-30: "we're so powerful that
+-		// it doesn't even matter"): while our side's army is at least twice
+-		// theirs, a local deficit is a gap reinforcements close, not a reason
+-		// to walk away. His 8v8 read 98k against 7-10k and still pulled units
+-		// home from the enemy's side of the map.
+-		if (!leash && !recallHome && SideDwarfs()) {
+-			++gHeldStrong;
+-			if (ai.frame >= gNextHeldStrongLog) {
+-				gNextHeldStrongLog = ai.frame + 30 * SECOND;
+-				AiLog(Factory::T() + "apex: hold-strong at=" + int(p.x) + "," + int(p.z)
+-					+ " ours=" + int(OurArmyNow()) + " theirs=" + int(FoeMobileMassing())
+-					+ " -- " + gHeldStrong + " held");
+-			}
+-			continue;
+-		}
+-		// COMMIT COHERENCE. A unit whose ground the enemy's guns already
+-		// cover does not get a solo pull-out: the order is a rout, not a
+-		// retreat (wdeaths: 43% die in place ping-ponging the re-asserting
+-		// task, 34% die walking away rear-shot, median 15s order-to-death
+-		// at full hp), and each leaver strands the ones still firing.
+-		// apexearth, watching the arena: "some of our units keep fighting
+-		// while others are running away... this splits our forces and we
+-		// get clobbered because of it." Strategic recalls (leash, recall,
+-		// consolidate) keep working where they work: out of contact.
+-		if ((ai.GetTunable("apex_hold_committed", TUNE_HOLD_COMMITTED) > 0.f)
+-			&& (ai.GetUnitThreatAt(u, p) > 0.f))
+-		{
+-			++gHeldCommitted;
+-			if (ai.frame >= gNextHoldLog) {
+-				gNextHoldLog = ai.frame + 30 * SECOND;
+-				AiLog(Factory::T() + "apex: withdraw-hold in-contact -- "
+-					+ gHeldCommitted + " held, " + gWithdrawn + " ordered");
+-			}
+-			continue;
+-		}
+-		if (ai.frame - gCombatSent[i] < reissue)
+-			continue;
+-		AIFloat3 back;
+-		// A recall goes to the fight at home, on one point so it does not
+-		// arrive piecemeal; a pack reforms at the doorway we hold.
+-		if (recallHome) {
+-			back = HomeFightPos();
+-		} else if (consolidate) {
+-			if (atAsset)
+-				back = assetAt;
+-			else if (!RallySpot(p, back))
+-				continue;
+-		} else {
+-			AIFloat3 gun, held;
+-			const bool hasGun = FallbackSpot(p, gun);
+-			const bool hasHeld = HeldGroundBack(p, held);
+-			if (!hasGun && !hasHeld)
+-				continue;
+-			back = (hasHeld && (!hasGun || (held.distance2D(p) < gun.distance2D(p)))) ? held : gun;
+-		}
+-		// A retreat never walks into a threat (docs/doctrine.md): "rearward" is the map axis, and with
+-		// their army inside our base a rally or gun behind us on that axis lay through them --
+-		// full-health defenders walked into the blob under a bare move (his 10-13, watchloop-814).
+-		if (!recallHome && WalksIntoThem(p, back)) {
+-			++gWdIntoThem;
+-			continue;
+-		}
+-		// A point the unit cannot walk to parks it against the nearest cliff.
+-		if ((u.circuitDef !is null)
+-			&& !ai.CanDefReachAt(Catalog::Def(int(u.circuitDef.id)), p, back, 64.f))
+-			continue;
+-		// Already behind the guns: nothing to do but fight.
+-		if (back.distance2D(p) < ai.GetTunable("apex_withdraw_near", TUNE_WITHDRAW_NEAR))
+-			continue;
+-		// A unit holding the spot it was born under fire at stays until its task releases it.
+-		if ((ft == Task::FightType::DEFEND) && birthOn && aiMilitaryMgr.IsBirthDefender(u)) {
+-			aiMilitaryMgr.NoteBirthScript(0);
+-			continue;
+-		}
+-		if (consolidate && atAsset && !recallHome)
+-			aiMilitaryMgr.NoteBirthScript(2);
+-		u.CmdMoveTo(back);
+-		gCombatSent[i] = ai.frame;
+-		++gWithdrawn;
+-		AppendFightHist(int(u.id), recallHome ? "H" : "W", FightCtx(u));
+-		if (ai.frame >= gNextWithdrawLog) {
+-			gNextWithdrawLog = ai.frame + 15 * SECOND;
+-			// Intent ping, on the same throttle as the log: withdrawals are
+-			// per-unit orders no C++ task pings, so without this they are the
+-			// largest unexplained movement on the map.
+-			if (ai.GetTunable("apex_ping", TUNE_PING) > 0.f)
+-				AiAddPoint(p, "WDRAW " + (leash ? "leash" : (recallHome ? "recall"
+-					: (outgunned ? ("odds " + formatFloat(odds, "", 0, 1))
+-					: (losingFight ? "trade" : (consolidate ? "pack" : "infl"))))));
+-			AiLog(Factory::T() + "apex: withdraw "
+-				+ ((u.circuitDef !is null) ? u.circuitDef.GetName() : "?")
+-				+ " at=" + int(p.x) + "," + int(p.z)
+-				+ (leash ? " leash" : (recallHome ? " recall-home"
+-					: (outgunned ? (" odds=" + formatFloat(odds, "", 0, 2))
+-					: (losingFight ? (" trade=" + int(tLost) + ":" + int(tKilled))
+-					: (consolidate ? " pack" : " infl")))))
+-				+ " -> " + int(back.x) + "," + int(back.z)
+-				+ " -- " + gWithdrawn + " orders so far, "
+-				+ gCombatId.length() + " tracked, " + gWdIntoThem + " refused into them");
+-		}
+-	}
+-}
+-
+-}  // namespace Military
+diff --git a/ai/Unstable/game-side/script/standard/tunables.as b/ai/Unstable/game-side/script/standard/tunables.as
+index 6056c3df..62fbb9d2 100644
+--- a/ai/Unstable/game-side/script/standard/tunables.as
++++ b/ai/Unstable/game-side/script/standard/tunables.as
+@@ -356,17 +356,6 @@ const float TUNE_TRADE_BAD = 0.6f;
+ //   the trade ratio is trusted at all.
+ const float TUNE_TRADE_VOL = 20.f;
+ 
+-// [toggle 0/1] -- ATTACK/RAID squads reform on the chokepoint behind our front
+-//   while the base is under attack and no killing blow is committed, instead of
+-//   continuing to roam; 0 disables the recall (they keep fighting wherever their
+-//   task sends them).
+-const float TUNE_RECALL_HOME = 1.f;
+-
+-// [fraction 0-1] -- Only squads this far past our own territory
+-//   (ForwardFraction) are recalled -- units already fighting near home need no
+-//   order, they are already where they are needed. See docs/tunables.md.
+-const float TUNE_RECALL_HOME_FWD = 0.5f;
+-
+ // [toggle 0/1] -- ForwardFraction takes its bearing from the REMEMBERED enemy
+ //   centre and its scale from the deepest separation seen, so enemies inside our
+ //   base cannot move the axis they are measured on; 0 restores the live-centroid
+@@ -385,43 +374,10 @@ const float TUNE_WITHDRAW = 1.f;
+ //   when judging whether to withdraw.
+ const float TUNE_WITHDRAW_ALLY_R = 600.f;
+ 
+-// [elmos] -- How far behind the sheltering tower (toward home) a withdrawing
+-//   unit stands.
+-const float TUNE_WITHDRAW_BEHIND = 220.f;
+-
+-// [influence] -- Ground counts as clearly losing when net influence (ally
+-//   minus enemy) is below minus this.
+-const float TUNE_WITHDRAW_INFL = 1.f;
+-
+-// Already behind the guns: nothing to do but fight.
+-const float TUNE_WITHDRAW_NEAR = 300.f;
+-
+ // [ratio] -- Withdraw when local enemy threat exceeds our local strength times
+ //   this.
+ const float TUNE_WITHDRAW_ODDS = 1.5f;
+ 
+-// [flag] -- A unit standing within its own range of a mex spot we hold or could
+-//   claim ignores the influence and incoming-group withdrawals while the odds
+-//   are not against it; the outgunned, losing-trade, leash and base-attacked
+-//   pull-backs still apply. 0 restores the withdrawals. See docs/tunables.md.
+-const float TUNE_HOLD_MEX_GROUND = 0.f;
+-
+-// [seconds] -- A withdrawing unit's pull-back order is re-issued at most once
+-//   per this interval.
+-const float TUNE_WITHDRAW_REISSUE = 6.f;
+-
+-// [seconds] -- How far back the local-trade ledger looks: combat deaths older
+-//   than this no longer say who is winning the spot.
+-const float TUNE_TRADE_WINDOW = 15.f;
+-
+-// [ratio] -- The trade trigger: pull back when our combat metal dead nearby
+-//   exceeds theirs times this (0 disables via the floor).
+-const float TUNE_LOSING_TRADE = 3.f;
+-
+-// [metal] -- Ignore the trade trigger until at least this much of OUR combat
+-//   metal died nearby -- one cheap death is noise, not a verdict.
+-const float TUNE_LOSING_FLOOR = 250.f;
+-
+ 
+ // [ratio] -- metal-vs-metal army ratio (ours/theirs) at which the massed pool
+ //   starts attacking; 1.0 is true parity, below it we attack while slightly
+@@ -499,16 +455,6 @@ const float TUNE_BOMB_DEFEND_AA = 1000.f;
+ //   while the base is being hit; 0 lets them keep charging.
+ const float TUNE_DEFEND_HOME = 1.f;
+ 
+-// [fraction 0-1] -- A DEFEND-task unit farther forward than this (on losing
+-//   ground) is recalled first -- it is in the wrong place by the task's own
+-//   meaning. See docs/tunables.md.
+-const float TUNE_DEFEND_LEASH = 0.55f;
+-
+-// apex_hold_committed: units standing on ground the enemy's guns cover are
+-//   never given solo pull-out orders -- the split (half fights, half runs) loses
+-//   the fight twice. See docs/tunables.md.
+-const float TUNE_HOLD_COMMITTED = 1.f;
+-
+ // [ratio] -- A tower's counted reach is capped at the light tower's range
+ //   times this, so one big gun cannot claim the whole line is covered.
+ const float TUNE_DEF_REACH_CAP = 6.0f;
+@@ -881,16 +827,6 @@ const float TUNE_MEX_GUARD_FAR = 3.f;
+ //   rezzers are untouched.
+ const float TUNE_REZZER_FWD = 0.25f;
+ 
+-// [elmos] -- Pre-contact consolidation: a DEFEND unit within this of a tracked
+-//   incoming group compares local ally metal against the pack and falls back to
+-//   the rally BEFORE contact.
+-const float TUNE_CONSOLIDATE_R = 2000.f;
+-
+-// [ratio] -- Local ally metal times this must meet the tracked pack's metal or
+-//   the defender consolidates; 1 = meet them at even strength or from behind the
+-//   guns.
+-const float TUNE_CONSOLIDATE_EDGE = 1.f;
+-
+ // [0/1] -- A fighter tasked while armed enemies engage where it stands defends that spot
+ //   until they are gone (C++ MakeTask), and a defender beside our structures does not
+ //   consolidate away from them.
+diff --git a/tools/dashboard_coverage.json b/tools/dashboard_coverage.json
+index e94019d5..ddf5513c 100644
+--- a/tools/dashboard_coverage.json
++++ b/tools/dashboard_coverage.json
+@@ -37,8 +37,6 @@
+     "TUNE_COMM_MASS_MULT",
+     "TUNE_COM_BERTH",
+     "TUNE_CONSERVATIVE_HOLD",
+-    "TUNE_CONSOLIDATE_EDGE",
+-    "TUNE_CONSOLIDATE_R",
+     "TUNE_CON_BASE",
+     "TUNE_CON_ESCORT",
+     "TUNE_CON_OUTMASSED",
+@@ -131,7 +129,6 @@
+     "TUNE_RAID_PACK",
+     "TUNE_RAID_PER_INCOME",
+     "TUNE_RAID_TAU",
+-    "TUNE_RECALL_HOME_FWD",
+     "TUNE_RECLAIM_AGE_S",
+     "TUNE_RECLAIM_AMORT",
+     "TUNE_RETREAT_COST_SECS",
+@@ -173,9 +170,6 @@
+     "TUNE_UNLOCK_AFFORD",
+     "TUNE_WATER_FIRST",
+     "TUNE_WATER_PCT",
+-    "TUNE_WITHDRAW_ALLY_R",
+-    "TUNE_WITHDRAW_INFL",
+-    "TUNE_WITHDRAW_NEAR",
+-    "TUNE_WITHDRAW_REISSUE"
++    "TUNE_WITHDRAW_ALLY_R"
+   ]
+ }
+diff --git a/tools/dashboard_guide.py b/tools/dashboard_guide.py
+index ddd1a2c5..1971d4fe 100644
+--- a/tools/dashboard_guide.py
++++ b/tools/dashboard_guide.py
+@@ -991,27 +991,12 @@ GROUPS = [
+                  ("TUNE_WITHDRAW", "OFF leaves units fighting on lost ground"),
+                  ("TUNE_WITHDRAW_ODDS", "tolerates worse local odds before "
+                   "pulling a unit back"),
+-                 ("TUNE_WITHDRAW_BEHIND", "pulls back further behind the "
+-                  "sheltering tower"),
+-                 ("TUNE_RECALL_HOME", "squads reform on the chokepoint behind "
+-                  "our front while a hold is on"),
+-                 ("TUNE_DEFEND_LEASH", "lets a defending unit chase further "
+-                  "forward before it is recalled"),
+-                 ("TUNE_HOLD_MEX_GROUND", "a unit within its own range of a mex "
+-                  "spot we hold or could claim stands through the influence and "
+-                  "incoming-group withdrawals while the odds are not against it "
+-                  "— the contested middle mexes are held, not handed over. OFF "
+-                  "restores the withdrawals"),
+                  ("TUNE_BIRTH_DEFEND", "ON: a unit that comes out of a lab (or "
+                   "is re-tasked) while enemies are attacking where it stands "
+                   "defends that spot until they are gone, unless the odds there "
+                   "are hopeless; and a defender next to our buildings counts "
+                   "their guns and what the lab will finish, and regroups at "
+                   "them instead of walking off to a rally point"),
+-                 ("TUNE_HOLD_COMMITTED", "units already under enemy fire are "
+-                  "never given solo pull-out orders — the force stands or was "
+-                  "never engaged. OFF restores per-unit withdrawal everywhere, "
+-                  "the split (half fights, half runs) that loses both halves"),
+                  ("TUNE_RETREAT_FLOOR", "units start fleeing at a higher HP "
+                   "fraction — the cheapest unit's threshold; each unit adds "
+                   "cost/apex_retreat_cost_scale on top. Stock's 0.6 lost 93% "
+@@ -1019,15 +1004,6 @@ GROUPS = [
+                   "flee dies anyway"),
+                  ("TUNE_RETREAT_COST_SCALE", "lower = expensive units flee "
+                   "earlier (threshold adds cost divided by this)"),
+-                 ("TUNE_LOSING_TRADE", "the casualty-scoreboard pull-back: "
+-                  "lower = leave a fight sooner once our dead outweigh "
+-                  "theirs nearby; the map sensors both lag, dead units "
+-                  "don't"),
+-                 ("TUNE_LOSING_FLOOR", "our combat metal that must die "
+-                  "nearby before the scoreboard speaks — lower = more "
+-                  "trigger-happy on the first losses"),
+-                 ("TUNE_TRADE_WINDOW", "seconds the casualty scoreboard "
+-                  "remembers — longer = slower to forgive a bad spot"),
+              ]},
+             {"title": "Where the army stands",
+              "what": "The staging anchor: the point the army gathers on and "

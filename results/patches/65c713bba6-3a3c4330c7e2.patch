@@ -1,0 +1,280 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+index 05dcfe14..663b54c0 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+@@ -1410,6 +1410,12 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
+ 		const float spill = MSurplusSmooth() * MFullW();
+ 		if ((spill > 0.f) && (rS > 0.f)) {
+ 			float eCap = (mL - spill) * rS;
++			// ...BUT ENERGY THAT SPILLS TOO IS FREE: metal spills there for want of hands, not energy, and capped at the
++			// metal spent the lab's constructors read a 1,600 s energy wait with 30-70 E/s thrown away, so the first lab
++			// read 90 s slower than none and never stood (Full Metal Plate 12-19, Cortex)
++			const float eSpill = (Eco::ECur() >= 0.95f * Eco::EStor()) ? (Eco::EInc() - EPullSmooth()) : 0.f;
++			if (eCap < eSpill)
++				eCap = eSpill;
+ 			if (eCap < 0.f)
+ 				eCap = 0.f;
+ 			if (eCap < eL)
+@@ -1938,16 +1944,29 @@ float EtaPlantCons(Want@ w, float crewBP = 0.f)
+ 	// matched only on the same unit, a vehicle plant at 3.4 min read 0.8 of the economy row for a vehicle constructor
+ 	// that builds the bot constructor's buildings, its own army worth 0.1 with the lab covering the army share (his
+ 	// 12-16 BARb watch: we cannot be wasting metal on basic labs)
++	// ...BUT ONLY AS FAST AS THOSE PLANTS TURN THEM OUT: the hands still owed come from the standing lathe in owed x
++	// build time / lathe, and a copy brings them sooner only when that is longer than it takes to stand. Read as
++	// bought outright, Full Metal Plate kept one lab to v0.5.28's 4-8 at minute 8-10 with the metal half unspent (12-19)
++	float lathe = 0.f;
+ 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+ 		CCircuitUnit@ f = Factory::gFacUnits[fi];
+ 		if ((f is null) || (f.circuitDef is null))
+ 			continue;
+ 		const array<int>@ fl = Catalog::gBuildsList[int(f.circuitDef.id)];
+ 		for (uint k = 0; k < fl.length(); ++k) {
+-			if ((fl[k] == conD) || (Catalog::gMobile[fl[k]] && Catalog::gBuilder[fl[k]] && ConEcoCovers(fl[k], conD)))
+-				return ETA_BIG;
++			if ((fl[k] == conD) || (Catalog::gMobile[fl[k]] && Catalog::gBuilder[fl[k]] && ConEcoCovers(fl[k], conD))) {
++				lathe += Catalog::gBuildPower[int(f.circuitDef.id)];
++				break;
++			}
+ 		}
+ 	}
++	if (lathe > 0.f) {
++		const int owed = PnConsNeed() - ConsInFlightAny();
++		const float tOld = (owed > 0) ? (float(owed) * Catalog::gBuildTime[conD] / lathe) : 0.f;
++		const float tCopy = w.walkSec + Catalog::BuildSecondsAt(d, (crewBP > 1.f) ? crewBP : 100.f);
++		if (tOld <= tCopy)
++			return ETA_BIG;
++	}
+ 	gEtaPlantConD = conD;
+ 	gEtaPlantConAt = w.pos;
+ 	gEtaCrewDecided = crewBP > 1.f;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index e9b24652..a394cf68 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -1473,6 +1473,7 @@ int gPnLogAt = 0;
+ int gPnTraceAt = 0;
+ array<int> gPnUd;          // owned mobile builder types, the commander excluded
+ array<float> gPnBP;        // their build power
++int gPnLabWhyAt = 0;
+ int gPnStart = 0, gPnHelp = 0, gPnHand = 0, gPnRefused = 0, gPnDone = 0, gPnFailed = 0, gPnNone = 0, gPnOrphan = 0;
+ int gPnRoad = 0;   // pairs refused for a closed or hot road
+ int gPnEvade = 0;  // elections passed to the market while the hand stood in enemy reach
+@@ -1553,7 +1554,7 @@ int PnConsNeed()
+ 	// hand while it pays its own price in 25 s (Great Divide 12-17: 4 extractors at minute 6 to BARb's 7; 2.5 short of
+ 	// v0.5.28 at minute 5 over 18 games). The hands owed are the most any head of the list needs to finish when its
+ 	// metal and energy arrive, and no head finishes sooner than its longest single job.
+-	float lathe = 0.f, walk = 0.f, m = 0.f, e = 0.f, longest = 0.f;
++	float lathe = 0.f, latheN = 0.f, walk = 0.f, m = 0.f, e = 0.f, longest = 0.f;
+ 	float need = 0.f, needL = 0.f, needW = 0.f, rate = gPnBuildM, needAvg = 0.f, genE = 0.f;
+ 	for (uint i = 0; i < gPnOrd.length(); ++i) {
+ 		if ((budget > 0.f) && (m >= budget))
+@@ -1572,6 +1573,20 @@ int PnConsNeed()
+ 			continue;
+ 		const float li = Catalog::gBuildTime[d] * left / bpc;
+ 		const float wi = Builder::gHomePos.distance2D(p.w.pos) / spd;
++		// A TURRET BUILDS ONLY WHAT STANDS IN ITS REACH: taken off the whole list, 35 hands of turrets at home covered the
++		// field extractors and generators across the plate and the plan asked 16 hands to v0.5.28's 60-100 (Full Metal
++		// Plate 12-19, minute 9)
++		bool inReach = false;
++		if (nanoH > 0.f) {
++			NanoNear(p.w.pos, NanoMaxReach());
++			for (uint q = 0; (q < gNanoGrid.hit.length()) && !inReach; ++q) {
++				const uint ni = uint(gNanoGrid.hit[q]);
++				inReach = (ni < gOwnNanoPos.length()) && (ni < gOwnNanoReach.length())
++						&& (gOwnNanoPos[ni].distance2D(p.w.pos) <= gOwnNanoReach[ni]);
++			}
++		}
++		if (inReach)
++			latheN += li;
+ 		lathe += li;
+ 		walk += wi;
+ 		m += Catalog::gCostM[d] * left;
+@@ -1591,16 +1606,17 @@ int PnConsNeed()
+ 			r = eF * m / e;
+ 		if (r <= 0.f)
+ 			continue;
+-		float nl = r * lathe / m - nanoH;
++		float nl = r * latheN / m - nanoH;
+ 		if (nl < 0.f)
+ 			nl = 0.f;
+-		needAvg = nl + r * walk / m;
++		needAvg = nl + r * (lathe - latheN + walk) / m;
+ 		float tk = m / r;
+ 		if (longest > tk)
+ 			tk = longest;
+-		nl = lathe / tk - nanoH;
++		nl = latheN / tk - nanoH;
+ 		if (nl < 0.f)
+ 			nl = 0.f;
++		nl += (lathe - latheN) / tk;
+ 		const float nw = walk / tk;
+ 		if (nl + nw > need) {
+ 			need = nl + nw;
+@@ -1621,7 +1637,7 @@ int PnConsNeed()
+ 	if (ai.frame >= gPnConDbgAt) {
+ 		gPnConDbgAt = ai.frame + 30 * SECOND;
+ 		AiLog(Factory::T() + "apex: pn-consdbg t=" + ai.teamId + " budget=" + int(budget) + " rate=" + formatFloat(rate, "", 0, 1) + " m=" + int(m) + " e=" + int(e)
+-				+ " lathe=" + int(lathe) + " walk=" + int(walk) + " n=" + gPn.length() + " needL=" + formatFloat(needL, "", 0, 2)
++				+ " lathe=" + int(lathe) + " latheN=" + int(latheN) + " walk=" + int(walk) + " n=" + gPn.length() + " needL=" + formatFloat(needL, "", 0, 2)
+ 				+ " needW=" + formatFloat(needW, "", 0, 2) + " nanoH=" + formatFloat(nanoH, "", 0, 1) + " bodies=" + int(bodies)
+ 				+ " bodyBP=" + formatFloat(bodyBP, "", 0, 1) + " have=" + formatFloat(have, "", 0, 2) + " avg=" + formatFloat(needAvg, "", 0, 2) + " longest=" + int(longest));
+ 	}
+@@ -3346,11 +3362,33 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
+ 				hold += y * standS / gPnBuildM;
+ 			}
+ 		}
+-		if (onLadder)
+-			return PnStartFed(p, myBP, p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen) + armyS + p.dep);
++		if (onLadder) {
++			const float sL = p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen) + armyS + p.dep;
++			if ((w.kind == WK_PLANT) && (ai.frame >= gPnLabWhyAt)) {
++				gPnLabWhyAt = ai.frame + 10 * SECOND;
++				AiLog(Factory::T() + "apex: pn-labladder t=" + ai.teamId + " " + w.def.GetName() + " by=" + unit.circuitDef.GetName()
++					+ " s=" + formatFloat(sL, "", 0, 3) + " fed=" + formatFloat(PnStartFed(p, myBP, sL), "", 0, 3)
++					+ " rowM=" + formatFloat(p.rowM, "", 0, 2) + " ref=" + int(PnEtaRef(wait)) + " eta=" + int(p.eta)
++					+ " base=" + int(gPnEtaBase) + " min=" + int(gPnEtaMin) + " wait=" + int(wait) + " walk=" + int(walk)
++					+ " q=" + int(gPnQueueS) + " feedM=" + int(feedM) + " hold=" + formatFloat(hold, "", 0, 1)
++					+ " dOpen=" + formatFloat(dOpen, "", 0, 1) + " armyS=" + formatFloat(armyS, "", 0, 2) + " dep=" + formatFloat(p.dep, "", 0, 2));
++			}
++			return PnStartFed(p, myBP, sL);
++		}
+ 		tc += dOpen * gPnOwedHands * w.walkSlope;
+ 		const float late = baseS / (baseS + gPnQueueS + hold);
+ 		const float sOut = ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv) * late;
++		if ((w.kind == WK_PLANT) && (ai.frame >= gPnLabWhyAt)) {
++			gPnLabWhyAt = ai.frame + 15 * SECOND;
++			AiLog(Factory::T() + "apex: pn-labwhy t=" + ai.teamId + " " + w.def.GetName() + " by=" + unit.circuitDef.GetName()
++				+ " s=" + formatFloat(sOut, "", 0, 3) + " fed=" + formatFloat(PnStartFed(p, myBP, sOut), "", 0, 3)
++				+ " sv=" + formatFloat(p.sv, "", 0, 2) + " gain=" + formatFloat(w.gain, "", 0, 1) + " before=" + int(before)
++				+ " m=" + int(w.mCost) + " tCost=" + int(w.tCost) + " tc=" + int(tc) + " feedM=" + int(feedM) + " walk=" + int(walk)
++				+ " slope=" + formatFloat(w.walkSlope, "", 0, 2) + " hM=" + formatFloat(hM, "", 0, 1) + " hE=" + formatFloat(hE, "", 0, 1)
++				+ " dOpen=" + formatFloat(dOpen, "", 0, 1) + " owedH=" + formatFloat(gPnOwedHands, "", 0, 1)
++				+ " q=" + int(gPnQueueS) + " base=" + int(baseS) + " late=" + formatFloat(late, "", 0, 3)
++				+ " labs=" + Factory::gFactoryCount + " eInc=" + int(Eco::EInc()) + " mInc=" + int(Eco::MInc()));
++		}
+ 		if (!(sOut > 0.01f) && (p.sv > 0.5f) && (ai.frame >= gPnZeroDbgAt)) {
+ 			gPnZeroDbgAt = ai.frame + 10 * SECOND;
+ 			AiLog(Factory::T() + "apex: pn-zerodbg t=" + ai.teamId + " " + w.def.GetName() + " by=" + unit.circuitDef.GetName()

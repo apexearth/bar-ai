@@ -1,0 +1,258 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+index 649a61b6..908434d8 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+@@ -1863,7 +1863,7 @@ float PlanPowerOf(Want@ w, int d)
+ 		if (PnGunInReach(w.pos, Brain::LightTowerRange()))
+ 			return y;
+ 		const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+-		return y * PnBareKeep(w.pos, d, float(ai.frame) / float(SECOND), (hRaw > 1.f) ? hRaw : 900.f);
++		return y * PnBareKeep(w.pos, d, float(ai.frame) / float(SECOND), (hRaw > 1.f) ? hRaw : 900.f, y);
+ 	}
+ 	if (((w.kind == WK_ENERGY) || (w.kind == WK_GEO)) && (Catalog::gMakeE[d] > 0.f))
+ 		return DPowerOf(w, d) + PaceLiftM(Catalog::gMakeE[d]);
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index 7a1bf4c0..6ebb10ab 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -2226,13 +2226,18 @@ float PnFoeDistAt(const AIFloat3& in at)
+ }
+ 
+ // THE SHARE OF ITS STREAM A BARE EXTRACTOR KEEPS over the horizon: until their first raider can reach it, then its
+-// measured life exposed (prior: one loss per the exposure the measure starts from). The commander saves it only inside
++// measured life exposed (prior: one loss per the exposure the measure starts from). A DEATH COSTS A REBUY, not the
++// rest of the horizon: its metal and energy and the yield missed while a hand walks out and lathes it again. Read as
++// the stream lost for good, spots at home kept 0.28 of a 3.44 m/s stream where rebuys keep ~2.8, solars and an
++// advanced solar outbid them and 4-6 stood at minute 5 to v0.5.28's 12-13 (Comet Catcher vs BARb hard, 12-19). The commander saves it only inside
+ // his gun's reach of where he stands: he works on and walks to no raid (Altair 12-15: extractors priced covered by his
+ // walk from home, four lost by minute 5 with him building 1,600 away, decision WORK; the release had five towers up).
+ // A standing gun of ours in reach keeps all of it.
+ int gPnKeepLogAt = 0;
+-float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H)
++float gPnBareLife = 0.f;   // the last PnBareKeep's expected life bare, seconds
++float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y)
+ {
++	gPnBareLife = H;
+ 	PnArmFill();
+ 	const float dM = PnFoeDistAt(pos);
+ 	if ((dM < 0.f) || (gPnArmV[0].length() == 0))
+@@ -2261,13 +2266,35 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H)
+ 		}
+ 	}
+ 	const float hz = BareMexHzAt(pos);
+-	const float life = ((arrive > now) ? (arrive - now) : 0.f) + ((hz > 0.f) ? (1.f / hz) : H);
+-	const float keep = (life >= H) ? 1.f : (life / H);
++	const float wait = (arrive > now) ? (arrive - now) : 0.f;
++	const float life = wait + ((hz > 0.f) ? (1.f / hz) : H);
++	gPnBareLife = life;
++	float keep = 1.f;
++	if ((hz > 0.f) && (y > 0.f) && (wait < H)) {
++		const int ud = (gPnUd.length() > 0) ? gPnUd[0] : gPnComDef;
++		float downS = 0.f, handS = 0.f, handRate = 0.f;
++		if (ud > 0) {
++			const float bpU = Catalog::gBuildPower[ud];
++			downS = Catalog::gBuildTime[mexDef] / ((bpU > 1.f) ? bpU : 1.f);
++			handS = downS;
++			if (Builder::gHomeSet && (Catalog::gSpeed[ud] > 1.f)) {
++				const float tripS = pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[ud];
++				downS += tripS;
++				handS += 2.f * tripS;
++			}
++			handRate = WalkRateWith(bpU, Wage()) * gVwWalk;
++		}
++		const float deaths = (H - wait) / (1.f / hz + downS);
++		// ...and the hand that walks out, lathes it and walks back, at the walk's own price
++		const float rebuyM = Catalog::gCostM[mexDef] + Catalog::gCostE[mexDef] * ConvRate() + handS * handRate;
++		const float lostS = deaths * (downS + rebuyM / y);
++		keep = (lostS >= H) ? 0.f : (1.f - lostS / H);
++	}
+ 	if (ai.frame >= gPnKeepLogAt) {
+ 		gPnKeepLogAt = ai.frame + 20 * SECOND;
+ 		AiLog("apex: pn-keep t=" + ai.teamId + " at=" + int(pos.x) + "," + int(pos.z) + " dM=" + int(dM) + " arrive=" + int(arrive)
+ 				+ " dps=" + formatFloat(dps, "", 0, 1) + " hp=" + int(Catalog::gHealth[mexDef]) + " cov=" + formatFloat(cov, "", 0, 2)
+-				+ " life=" + int(life) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
++				+ " life=" + int(life) + " y=" + formatFloat(y, "", 0, 2) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
+ 	}
+ 	return cov + (1.f - cov) * keep;
+ }
+@@ -2330,7 +2357,7 @@ void PnMexGuards()
+ 				mexD = mexDefs[k];
+ 			}
+ 		}
+-		float lost = 1.f - PnBareKeep(at, mexD, now, H);
++		float lost = 1.f - PnBareKeep(at, mexD, now, H, gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])]);
+ 		// A GUARDED EXTRACTOR LOSES ONLY WHAT ITS GUNS CANNOT HOLD: guns standing or framed in reach, in metal against
+ 		// the raid wave. Priced bare for every gun it wants, a second tower went up beside the first while two
+ 		// extractors stood with none (his 12-16 BARb watch: turrets next to each other, the rest undefended)
+@@ -2361,20 +2388,6 @@ void PnMexGuards()
+ 		@c.def = def;
+ 		c.pos = at;
+ 		ValueOf(d, gain, 0.f, bp, c, false);
+-		// A BARE EXTRACTOR IS ALSO BOUGHT AGAIN each time it dies: its metal and a hand's walk out from home and back,
+-		// at the walk's own price. Priced as its income alone, a guard read a third of a wall at the base's rim while
+-		// pawns killed the outlying extractors every two minutes, 4 stood at minute 8 against BARb's 10 (his 12-16
+-		// watch: the pawns are answered by towers at the extractors)
+-		{
+-			const float bhz = BareMexHzAt(at);
+-			const float sp = Catalog::gSpeed[gPnUd[0]];
+-			const float tripS = (Builder::gHomeSet && (sp > 1.f)) ? (2.f * at.distance2D(Builder::gHomePos) / sp) : 0.f;
+-			const float rebuy = bhz * lost * (Catalog::gCostM[mexD] + tripS * c.walkSlope);
+-			if (rebuy > 0.f) {
+-				gain += rebuy;
+-				ValueOf(d, gain, 0.f, bp, c, false);
+-			}
+-		}
+ 		if ((c.value <= 0.f) && (++nV0 > 0))
+ 			continue;
+ 		c.keptM = g * lost;
+@@ -2530,7 +2543,7 @@ void PnFrontLine()
+ 		if (near != 0)
+ 			continue;
+ 		++nMine;
+-		float lost = 1.f - PnBareKeep(at, mexD, now, H);
++		float lost = 1.f - PnBareKeep(at, mexD, now, H, SpotM());
+ 		float standM = 0.f;
+ 		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
+ 			if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
+@@ -2738,7 +2751,8 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
+ 			const int d = mexDefs[k];
+ 			if (!Catalog::StandsAt(d, pos))
+ 				continue;
+-			const float keep = gun ? 1.f : PnBareKeep(pos, d, nowS, keepH);
++			const float keep = gun ? 1.f : PnBareKeep(pos, d, nowS, keepH, inc * Catalog::gExtractsM[d]);
++			const float lifeBare = gun ? keepH : gPnBareLife;
+ 			float conM = 0.f;
+ 			const float bp = PnCheapBP(d, conM);
+ 			if (bp <= 0.f)
+@@ -2778,7 +2792,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
+ 				// stream: where raiders are on the spot the gun goes up first (his 12-16)
+ 				bool gunFirst = false;
+ 				if ((gd >= 0) && (pairV > cb.value)) {
+-					const float life = keep * keepH;
++					const float life = lifeBare;
+ 					const float rebuyM = Catalog::gCostM[d] + bSec * c.walkSlope;
+ 					gunFirst = (life <= 0.f) || (rebuyM / life > net);
+ 					PnPairNote(int(si), pos, gunFirst);

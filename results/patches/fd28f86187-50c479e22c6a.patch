@@ -1,0 +1,260 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_measured.as b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_measured.as
+index 1d53197b..67d912a0 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_measured.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_measured.as
+@@ -104,6 +104,7 @@ array<float> gBmExp(BM_BINS, 0.f), gBmDie(BM_BINS, 0.f);
+ const int BM_SPOTS = 1024;
+ array<int> gBmAt(BM_SPOTS, -1);        // per spot id: frame of the last sample
+ array<bool> gBmBare(BM_SPOTS, false);  // per spot id: our standing extractor with no gun, at that sample
++int gBmBareN = 0;                       // how many of gBmBare are set
+ array<int> gBmBin(BM_SPOTS, 0);
+ array<float> gBmX(BM_SPOTS, 0.f), gBmZ(BM_SPOTS, 0.f);
+ array<int> gBmLive;                    // spot ids sampled bare, for the death match
+@@ -167,6 +168,8 @@ void BareMexStep()
+ 		gBmAt[sp] = ai.frame;
+ 		const bool was = gBmBare[sp];
+ 		gBmBare[sp] = (gLExtract[i] > 0.f) && !MexHasCover(gLPos[i], r);
++		if (was != gBmBare[sp])
++			gBmBareN += gBmBare[sp] ? 1 : -1;
+ 		if (gBmBare[sp]) {
+ 			gBmBin[sp] = BmBinOf(gLPos[i]);
+ 			gBmX[sp] = gLPos[i].x;
+@@ -177,7 +180,7 @@ void BareMexStep()
+ 	}
+ 	if (ai.frame >= gBmNextLog) {
+ 		gBmNextLog = ai.frame + 60 * SECOND;
+-		AiLog("apex: baremex t=" + ai.teamId + " deaths=" + gBmDeathN
++		AiLog("apex: baremex t=" + ai.teamId + " deaths=" + gBmDeathN + " bare=" + gBmBareN
+ 			+ " hz(rear,mid,fwd)=" + formatFloat(BareMexHzF(0.f), "", 0, 5)
+ 			+ "," + formatFloat(BareMexHzF(0.3f), "", 0, 5)
+ 			+ "," + formatFloat(BareMexHzF(0.6f), "", 0, 5)
+@@ -213,6 +216,7 @@ void BmNoteMexLoss(const AIFloat3& in at)
+ 	gBmDie[gBmBin[best]] += 1.f;
+ 	gBmAt[best] = ai.frame;
+ 	gBmBare[best] = false;
++	--gBmBareN;
+ 	++gBmDeathN;
+ }
+ 
+@@ -225,7 +229,12 @@ float BareMexHzF(float f)
+ {
+ 	BmDecay();
+ 	DefMeasuredOn();
+-	float d = CbPrior(0, f) / CbPrior(0, 1.f), e = gDmH;
++	// ...shared: the prior stands for their raid, which is at one place at a time, so its kills divide over every bare
++	// extractor we hold and this one. Charged whole to each, a spot 3,700 from their base read one loss per 146 s at
++	// minute 0 and kept 0, and Red Comet stood 4 extractors to v0.5.28's 9 at minute 5 (12-19) while their raid took 1
++	// of ours by minute 8.
++	const float bareN = float((gBmBareN > 0) ? gBmBareN : 0) + 1.f;
++	float d = CbPrior(0, f) / CbPrior(0, 1.f) / bareN, e = gDmH;
+ 	for (int b = 0; b < BM_BINS; ++b) {
+ 		const float u = (BM_F0 + (float(b) + 0.5f) * BM_W - f) / 0.15f;
+ 		const float k = 1.f / (1.f + u * u * u * u);
+diff --git a/cpp/src/circuit/module/MilitaryManager.cpp b/cpp/src/circuit/module/MilitaryManager.cpp
+index a78a1c3a..2d67fdad 100644
+--- a/cpp/src/circuit/module/MilitaryManager.cpp
++++ b/cpp/src/circuit/module/MilitaryManager.cpp
+@@ -1986,6 +1986,24 @@ float CMilitaryManager::ClampMobileCostRatio() const
+ // outnumbered fight orders 10:1 -- and the raid dispatcher was already inert
+ // (apex_intercept defaulted to 0). The army-split block went with them: it
+ // held a freshly split pool off promotion, which is fight logic.
++// A pool leaves at their largest group or at a share of our own army, whichever is smaller (both in GetPower units).
++float CMilitaryManager::PoolLeaveBar(float mul)
++{
++	float ourPower = 0.f;
++	for (IFighterTask::FightType ft : {IFighterTask::FightType::ATTACK, IFighterTask::FightType::DEFEND,
++	                                   IFighterTask::FightType::RAID, IFighterTask::FightType::GUARD}) {
++		for (IFighterTask* t : GetTasks(ft)) {
++			ourPower += t->GetAttackPower();
++		}
++	}
++	const float ourShare = ourPower * circuit->GetTunable("apex_attack_share", 0.34f);
++	float power = circuit->GetEnemyManager()->GetPreMaxGroupThreat() * mul;
++	if ((ourShare > 0.f) && (ourShare < power)) {
++		power = ourShare;
++	}
++	return std::max(minAttackers, power);
++}
++
+ unsigned int CMilitaryManager::ReleaseHoldPools()
+ {
+ 	unsigned int n = 0;
+@@ -2184,6 +2202,9 @@ void CMilitaryManager::UpdateDefenceTasks()
+ //	const CMetalData::Metals& spots = mm->GetSpots();
+ 	const CMetalData::Clusters& clusters = mm->GetClusters();
+ //	const std::vector<CEnemyManager::SEnemyGroup>& enemyGroups = circuit->GetEnemyManager()->GetEnemyGroups();
++	// The same bar a pool is created with: this reset wrote their largest group alone, undoing the share-of-our-army
++	// cap every tick, so in an 8v8 no pool left before minute 24 (his 12-19 game: ATTACK=0 on all eight seats).
++	const float leaveBar = PoolLeaveBar(massMul);
+ 	for (IFighterTask* task : tasks) {
+ 		CDefendTask* dt = static_cast<CDefendTask*>(task);
+ //		if (dt->GetTarget() != nullptr) {
+@@ -2222,7 +2243,7 @@ void CMilitaryManager::UpdateDefenceTasks()
+ //		if (groupIdx >= 0) {
+ //			dt->SetMaxPower(std::max(minAttackers, enemyGroups[groupIdx].threat));
+ //		}
+-		dt->SetMaxPower(std::max(minAttackers, circuit->GetEnemyManager()->GetPreMaxGroupThreat() * massMul));
++		dt->SetMaxPower(leaveBar);
+ 	}
+ 
+ 	/*
+@@ -2616,23 +2637,7 @@ IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)
+ 						// GetPower(), the same quantity the enemy groups are
+ 						// measured in, so our own army's power is the sum over
+ 						// our fighter pools.
+-						float ourPower = 0.f;
+-						for (IFighterTask::FightType ft : {IFighterTask::FightType::ATTACK,
+-						                                   IFighterTask::FightType::DEFEND,
+-						                                   IFighterTask::FightType::RAID,
+-						                                   IFighterTask::FightType::GUARD}) {
+-							for (IFighterTask* t : GetTasks(ft)) {
+-								ourPower += t->GetAttackPower();
+-							}
+-						}
+-						const float ourShare = ourPower
+-								* circuit->GetTunable("apex_attack_share", 0.34f);
+-						float power = enemyMgr->GetPreMaxGroupThreat();
+-						if ((ourShare > 0.f) && (ourShare < power)) {
+-							power = ourShare;
+-						}
+-						power = std::max(minAttackers, power);
+-						task = Enqueue(TaskF::Defend(IFighterTask::FightType::ATTACK, power));
++						task = Enqueue(TaskF::Defend(IFighterTask::FightType::ATTACK, PoolLeaveBar(1.f)));
+ 					}
+ 				} break;
+ 				case IFighterTask::FightType::SUPER: {
+diff --git a/cpp/src/circuit/module/MilitaryManager.h b/cpp/src/circuit/module/MilitaryManager.h
+index 67796ca7..a3182ad9 100644
+--- a/cpp/src/circuit/module/MilitaryManager.h
++++ b/cpp/src/circuit/module/MilitaryManager.h
+@@ -351,6 +351,7 @@ public:
+ 	float GetCommDefRad(float baseDist) const { return defence->GetCommRad(baseDist); }
+ 	unsigned int GetGuardTaskNum() const { return defence->GetGuardTaskNum(); }
+ 	unsigned int ReleaseHoldPools();
++	float PoolLeaveBar(float mul);
+ 	unsigned int HoldPools();
+ 	unsigned int LaunchPools();
+ 	float HoldPoolsUpTo(float needM);

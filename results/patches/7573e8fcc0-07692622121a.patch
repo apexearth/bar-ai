@@ -1,0 +1,382 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+index dbbe1329..1bccb1dc 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/decide.as
+@@ -3047,6 +3047,36 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
+ 			}
+ 		}
+ 	}
++	// MEASUREMENT SWITCH, off by default (apex_com_t2frame): the commander lathes a standing advanced-plant frame. Our
++	// lab took 4-7 min from start to first unit with 2% of it his, BARb's ~2 min with 63% (Red Comet, 10 games); this
++	// prices nothing and exists to measure what that time is worth before the help price is rebuilt to see it.
++	if (!aaPanic && !superPush && !convertPush && !coverPush
++		&& unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
++		&& !ComFar(unit.GetPos(ai.frame))
++		&& (ai.GetTunable("apex_com_t2frame", 0.f) > 0.5f))
++	{
++		for (uint k = 0; k < gPn.length(); ++k) {
++			PnProj@ tp = gPn[k];
++			if ((tp.w.kind != WK_TECH) || (tp.t is null) || tp.t.IsDead() || (tp.t.target is null))
++				continue;
++			CCircuitUnit@ fr = tp.t.target;
++			Want@ aw = Want();
++			aw.kind = WK_ASSIST;
++			aw.pos = fr.GetPos(ai.frame);
++			aw.spotId = int(fr.id);
++			aw.gain = 1.f;
++			aw.mCost = 1.f;
++			aw.tCost = 1.f;
++			aw.value = 0.5f;
++			@gAssistTarget = fr;
++			gAssistTargetId = fr.id;
++			gAssistGuardS = 120;
++			ranked.insertAt(0, aw);
++			coverPush = true;
++			why = "comt2frame";
++			break;
++		}
++	}
+ 	// THE COMMANDER GETS THE ESCORTS OUT (his 2026-10-04, after v0.1.2 lost 2.6x the
+ 	// constructors to v0.1.1: "a commander assisting the factory to get escorts out
+ 	// might help a ton"). While constructors are owed escorts he assists the nearest
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index 594e26d8..97d638b7 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -2022,7 +2022,7 @@ void PnMexGuards()
+ 			float coverM = 0.f;
+ 			for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t) {
+ 				if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
+-					coverM += Catalog::gCostM[d];
++					coverM += Catalog::gCostM[gProtDefId[PROT_DEF][t]];
+ 			}
+ 			for (uint k = 0; k < gPn.length(); ++k) {
+ 				PnProj@ g2 = gPn[k];
+@@ -2085,6 +2085,12 @@ void PnMexGuards()
+ // against their wave. Spread beside each extractor, our tower metal was a fifth of BARb's and our army bled pushing
+ // into their defended middle (80 games: 7,140 army metal lost in minutes 10-20 to their 3,910).
+ int gPnFrontLogAt = 0;
++const string TV_FL_HX = "flhx";
++const string TV_FL_HZ = "flhz";
++const string TV_FL_AT = "flat";
++const string TV_FL_IN = "flin";
++const string TV_FL_HOLD = "flhold";
++array<Id>@ gFlMates = null;
+ bool gPnFrontOk = false;
+ array<AIFloat3> gPnFrontSlots;
+ bool PnFrontSlotAt(const AIFloat3& in p)
+@@ -2119,26 +2125,55 @@ void PnFrontLine()
+ 		return;
+ 	CCircuitDef@ def = ai.GetCircuitDef(Id(d));
+ 	const AIFloat3 home = Builder::gHomePos;
+-	AIFloat3 ax = foe - home;
++	// ONE LINE FOR THE TEAM (his 8v8 watch, 12-17): drawn by each seat alone, every seat spread its own extractors over a
++	// line the width of the map, 18-23 slots at 0.1-1.4 m/s each, and none was built while they took 30 spots on our half.
++	// The team's starts set the line, each seat builds the slots nearest its own start, and every slot is worth its share
++	// of what the whole team has behind it.
++	ai.PublishTeamValue(TV_FL_HX, home.x);
++	ai.PublishTeamValue(TV_FL_HZ, home.z);
++	ai.PublishTeamValue(TV_FL_AT, float(ai.frame));
++	array<float> seatX = {home.x}, seatZ = {home.z};
++	array<int> seatT = {ai.teamId};
++	if (gFlMates is null)
++		@gFlMates = ai.GetTeamIds();
++	for (uint m = 0; (gFlMates !is null) && (m < gFlMates.length()); ++m) {
++		const int t = int(gFlMates[m]);
++		const float at = ai.ReadTeamValue(t, TV_FL_AT, -1.f);
++		if ((t == ai.teamId) || (at < 0.f) || (float(ai.frame) - at > 60.f * float(SECOND)))
++			continue;
++		seatT.insertLast(t);
++		seatX.insertLast(ai.ReadTeamValue(t, TV_FL_HX, home.x));
++		seatZ.insertLast(ai.ReadTeamValue(t, TV_FL_HZ, home.z));
++	}
++	AIFloat3 base(0.f, 0.f, 0.f);
++	for (uint m = 0; m < seatX.length(); ++m) {
++		base.x += seatX[m] / float(seatX.length());
++		base.z += seatZ[m] / float(seatX.length());
++	}
++	AIFloat3 ax = foe - base;
+ 	if ((def is null) || (ax.SqLength2D() < 1.f))
+ 		return;
+ 	ax.SafeNormalize2D();
+ 	const AIFloat3 across(-ax.z, 0.f, ax.x);
+-	const AIFloat3 mid = (home + foe) * 0.5f;
++	const AIFloat3 mid = (base + foe) * 0.5f;
+ 	const float r = Brain::LightTowerRange();
+ 	const float pitch = 1.5f * ((r > 64.f) ? r : 64.f);
+ 	// what stands behind it, not the ground it could take: valued for every spot on our half, built or not, the line
+ 	// outbid the extractors that make the income it keeps (20 games: metal at minute 20 58 -> 14)
+ 	int nOur = 0;
+-	float behind = 0.f;
++	float own = 0.f;
+ 	const array<int>@ rows = MexRows();
+ 	for (uint q = 0; q < rows.length(); ++q) {
+ 		const AIFloat3 mp = gLPos[uint(rows[q])];
+-		if (mp.distance2D(home) < mp.distance2D(foe)) {
+-			behind += gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])];
++		if ((mp.x - mid.x) * ax.x + (mp.z - mid.z) * ax.z < 0.f) {
++			own += gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])];
+ 			++nOur;
+ 		}
+ 	}
++	ai.PublishTeamValue(TV_FL_IN, own);
++	float behind = own;
++	for (uint m = 1; m < seatT.length(); ++m)
++		behind += ai.ReadTeamValue(seatT[m], TV_FL_IN, 0.f);
+ 	if (behind <= 0.f)
+ 		return;
+ 	CCircuitDef@ con = Catalog::Def(gPnUd[0]);
+@@ -2165,13 +2200,24 @@ void PnFrontLine()
+ 	const float bp = Catalog::gBuildPower[gPnUd[0]];
+ 	int n = 0;
+ 	float bestG = 0.f, bestCov = 0.f, minHold = -1.f;
++	int nMine = 0;
+ 	for (uint s = 0; s < slots.length(); ++s) {
+ 		const AIFloat3 at = slots[s];
++		uint near = 0;
++		for (uint m = 1; m < seatX.length(); ++m) {
++			const float dm = (seatX[m] - at.x) * (seatX[m] - at.x) + (seatZ[m] - at.z) * (seatZ[m] - at.z);
++			const float dn = (seatX[near] - at.x) * (seatX[near] - at.x) + (seatZ[near] - at.z) * (seatZ[near] - at.z);
++			if (dm < dn)
++				near = m;
++		}
++		if (near != 0)
++			continue;
++		++nMine;
+ 		float lost = 1.f - PnBareKeep(at, mexD, now, H);
+ 		float standM = 0.f;
+ 		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
+ 			if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
+-				standM += Catalog::gCostM[d];
++				standM += Catalog::gCostM[gProtDefId[PROT_DEF][t]];
+ 		float coverM = standM;
+ 		for (uint k = 0; k < gPn.length(); ++k) {
+ 			PnProj@ g2 = gPn[k];
+@@ -2203,14 +2249,22 @@ void PnFrontLine()
+ 			bestCov = coverM;
+ 		}
+ 	}
++	// the line lets through at its weakest slot, whoever owns it; a seat with no slot of its own holds nothing back
++	float hold = (nMine > 0) ? ((minHold > 0.f) ? minHold : 0.f) : 1.f;
++	ai.PublishTeamValue(TV_FL_HOLD, hold);
++	for (uint m = 1; m < seatT.length(); ++m) {
++		const float h2 = ai.ReadTeamValue(seatT[m], TV_FL_HOLD, 0.f);
++		if (h2 < hold)
++			hold = h2;
++	}
+ 	gPnFrontOk = true;
+ 	gPnFrontMid = mid;
+ 	gPnFrontSlots = slots;
+ 	gPnFrontAx = ax;
+-	gPnFrontHold = (minHold > 0.f) ? minHold : 0.f;
++	gPnFrontHold = hold;
+ 	if (ai.frame >= gPnFrontLogAt) {
+ 		gPnFrontLogAt = ai.frame + 30 * SECOND;
+-		AiLog("apex: pn-front t=" + ai.teamId + " slots=" + slots.length() + " offered=" + n + " our=" + nOur
++		AiLog("apex: pn-front t=" + ai.teamId + " seats=" + seatX.length() + " slots=" + slots.length() + " mine=" + nMine + " offered=" + n + " our=" + nOur
+ 				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(wave)
+ 				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCov=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
+ 	}
+diff --git a/tools/gameview.html b/tools/gameview.html
+index 51de2273..7b9d6340 100644
+--- a/tools/gameview.html
++++ b/tools/gameview.html
+@@ -6,7 +6,8 @@ html,body{margin:0;height:100%;background:#111;color:#ddd;font:12px/1.35 -apple-
+ #mapbox{flex:1;position:relative}
+ canvas{display:block}
+ #side{width:420px;display:flex;flex-direction:column;border-left:1px solid #333;background:#181818}
+-#hdr{padding:6px 8px;border-bottom:1px solid #333}
++#hdr{padding:6px 8px;border-bottom:1px solid #333;flex-shrink:0}
++#teams{max-height:50vh;overflow-y:auto;overscroll-behavior:contain}
+ #hdr .t{display:flex;gap:6px;align-items:center;margin:2px 0}
+ #hdr .sw{width:10px;height:10px;border-radius:2px;display:inline-block}
+ #ctl{padding:6px 8px;border-bottom:1px solid #333;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+@@ -46,10 +47,27 @@ let N=0,maxF=0,F=0,playing=false,lastT=0;
+ const teams={},mob={},bld={},deaths=[],stats={},made={},thoughts=[],latestSnap={};
+ function pushMade(t,f,m,e){const a=(made[t]=made[t]||[]);if(a.length&&a[a.length-1][0]===f)a[a.length-1]=[f,m,e];else a.push([f,m,e])}
+ // income over the window that holds F (the last window once F passes the last sample), from the per-minute totals
+-function incomeAt(t,F){let a=made[t];if(!a||a.length<2){a=[];for(const [f,o] of stats[t]||[])if(o.metalProduced!==undefined){const r=[f,+o.metalProduced,+o.energyProduced];if(a.length&&a[a.length-1][0]===f)a[a.length-1]=r;else a.push(r)}}
+-  if(a.length<2)return '';let i=bsearchLE(a,F,x=>x[0]);if(i<0)return '';if(i>=a.length-1)i=a.length-2;
+-  const p=a[i],q=a[i+1],dt=(q[0]-p[0])/30;if(dt<=0)return '';
+-  return `<span style="color:#ddd">income ${Math.round((q[1]-p[1])/dt)} m/s · ${Math.round((q[2]-p[2])/dt)} E/s <span style="color:#888">(mean, ${fmt(p[0])}-${fmt(q[0])})</span></span><br>`}
++function incomeNum(t,F){let a=made[t];if(!a||a.length<2){a=[];for(const [f,o] of stats[t]||[])if(o.metalProduced!==undefined){const r=[f,+o.metalProduced,+o.energyProduced];if(a.length&&a[a.length-1][0]===f)a[a.length-1]=r;else a.push(r)}}
++  if(a.length<2)return null;let i=bsearchLE(a,F,x=>x[0]);if(i<0)return null;if(i>=a.length-1)i=a.length-2;
++  const p=a[i],q=a[i+1],dt=(q[0]-p[0])/30;if(dt<=0)return null;
++  return {m:(q[1]-p[1])/dt,e:(q[2]-p[2])/dt,f0:p[0],f1:q[0]}}
++function incomeAt(t,F){const v=incomeNum(t,F);if(!v)return '';
++  return `<span style="color:#ddd">income ${Math.round(v.m)} m/s · ${Math.round(v.e)} E/s <span style="color:#888">(mean, ${fmt(v.f0)}-${fmt(v.f1)})</span></span><br>`}
++function statAt(t,F){const st=stats[t];if(!st)return null;const i=bsearchLE(st,F,x=>x[0]);return i>=0?st[i][1]:null}
++// one row per side: every player's income, army, economy, defence and extractors added up
++function sideTotals(F){const by={};
++  for(const t of Object.keys(teams)){const a=(teams[t].ally!=null)?teams[t].ally:t;
++    const s=(by[a]=by[a]||{n:0,m:0,e:0,army:0,eco:0,def:0,mex:0,armed:0,cons:0,t:t});s.n++;
++    const v=incomeNum(t,F);if(v){s.m+=v.m;s.e+=v.e}
++    const o=statAt(t,F);if(o){s.army+=+(o.mArmy||0);s.eco+=+(o.mEco||0);s.def+=+(o.mDefence||0);s.mex+=+(o.mex||0)}
++    for(const m of Object.values(mob))if(m.team==t&&mobPos(m,F)){if(m.con)s.cons++;else s.armed++}}
++  const keys=Object.keys(by).sort();if(keys.length<2||keys.every(k=>by[k].n<2))return '';
++  const tot=k=>by[k];let h='<div style="border-bottom:1px solid #333;padding-bottom:6px;margin-bottom:6px">';
++  for(const k of keys){const s=tot(k),r=x=>Math.round(x).toLocaleString();
++    h+=`<div class="t"><span class="sw" style="background:${col(s.t)}"></span><b>side ${k} · ${s.n} players</b></div><div style="color:#ccc;margin-left:30px">income ${r(s.m)} m/s · ${r(s.e)} E/s<br>army ${r(s.army)}m · eco ${r(s.eco)}m · def ${r(s.def)}m · mex ${s.mex}<br>${s.armed} armed units · ${s.cons} constructors</div>`}
++  if(keys.length===2){const a=by[keys[0]],b=by[keys[1]],q=(x,y)=>y>0?(x/y).toFixed(2):'-';
++    h+=`<div style="color:#888;margin-left:30px">side ${keys[0]} / side ${keys[1]}: income ${q(a.m,b.m)} · army ${q(a.army,b.army)} · eco ${q(a.eco,b.eco)} · def ${q(a.def,b.def)}</div>`}
++  return h+'</div>'}
+ let cam={x:0,y:0,z:0.1},teamOn={};
+ 
+ function col(t){const a=(teams[t]&&teams[t].ally!=null)?teams[t].ally:t;return ALLY_COL[a%ALLY_COL.length]}
+@@ -163,7 +181,7 @@ let lastFeedKey='';
+ function side(){
+   document.getElementById('time').textContent=fmt(F)+' / '+fmt(maxF);
+   const sl=document.getElementById('slider');sl.max=maxF;if(document.activeElement!==sl)sl.value=F;
+-  let h='';
++  let h=sideTotals(F);
+   for(const t of Object.keys(teams).sort()){const tm=teams[t],st=stats[t];let s='';
+     const inc=incomeAt(t,F);s=inc;
+     if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];s=`${inc}army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
+diff --git a/tools/gameview.py b/tools/gameview.py
+index 75e05189..99b36e9f 100644
+--- a/tools/gameview.py
++++ b/tools/gameview.py
+@@ -377,8 +377,6 @@ def main():
+         roots.append(Path(a.game).resolve().parent)
+     lib = Library(roots, env.data, HERE.parent / "vendor" / "gameview-cache")
+     icons = icon_table(sdd)
+-    view_page = (HERE / "gameview.html").read_bytes()
+-    index_page = (HERE / "gameview_index.html").read_bytes()
+ 
+     class H(BaseHTTPRequestHandler):
+         def log_message(self, *args):
+@@ -396,9 +394,9 @@ def main():
+             q = {k: v[0] for k, v in parse_qs(u.query).items()}
+             p = u.path
+             if p == "/":
+-                return self.send(index_page, "text/html")
++                return self.send((HERE / "gameview_index.html").read_bytes(), "text/html")
+             if p == "/view":
+-                return self.send(view_page, "text/html")
++                return self.send((HERE / "gameview.html").read_bytes(), "text/html")
+             if p == "/games":
+                 return self.send(json.dumps(lib.listing()).encode(), "application/json")
+             if p.startswith("/icons/"):

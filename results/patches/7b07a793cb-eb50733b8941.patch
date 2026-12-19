@@ -1,0 +1,256 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/cpp/src/circuit/module/MilitaryManager.cpp b/cpp/src/circuit/module/MilitaryManager.cpp
+index 7d6edc36..88b074c9 100644
+--- a/cpp/src/circuit/module/MilitaryManager.cpp
++++ b/cpp/src/circuit/module/MilitaryManager.cpp
+@@ -2104,6 +2104,49 @@ float CMilitaryManager::HoldPoolsUpTo(float needM)
+ 	return held;
+ }
+ 
++// Each squad weighs an intruder against its own power alone, so a raid pack finds the force in our base too
++// strong and goes to hit something of theirs while the base dies (rush_home, the Valley game 12-17). The cost
++// it does not see is our own: what stands in the base is lost unless the army comes. The army that would come
++// is all of it, so the fight it would take is all of it against them.
++void CMilitaryManager::UpdateHomeCall()
++{
++	homeCallPower = 0.f;
++	const AIFloat3& basePos = circuit->GetSetupManager()->GetBasePos();
++	const float sqBaseRange = SQUARE(GetBaseDefRange());
++	float theirs = 0.f;
++	int groupsIn = 0;
++	for (const CEnemyManager::SEnemyGroup& g : circuit->GetEnemyManager()->GetEnemyGroups()) {
++		if (basePos.SqDistance2D(g.pos) < sqBaseRange) {
++			theirs += g.influence;
++			++groupsIn;
++		}
++	}
++	if (theirs <= 0.f) {
++		return;
++	}
++	const int frame = circuit->GetLastFrame();
++	float ours = 0.f;
++	int squads = 0;
++	for (IFighterTask::FightType ft : {IFighterTask::FightType::RAID, IFighterTask::FightType::ATTACK, IFighterTask::FightType::DEFEND}) {
++		for (IFighterTask* t : GetTasks(ft)) {
++			CCircuitUnit* lead = static_cast<ISquadTask*>(t)->GetLeader();
++			if ((lead == nullptr) || lead->GetCircuitDef()->IsAbleToFly()) {
++				continue;
++			}
++			ours += t->GetAttackPower();
++			++squads;
++		}
++	}
++	if (ours > theirs) {
++		homeCallPower = ours;
++	}
++	if (frame >= homeCallLogAt) {
++		homeCallLogAt = frame + FRAMES_PER_SEC * 20;
++		circuit->LOG("apex: home-call t=%i ours=%.0f theirs=%.0f groups=%i squads=%i on=%i",
++				circuit->GetTeamId(), ours, theirs, groupsIn, squads, (homeCallPower > 0.f) ? 1 : 0);
++	}
++}
++
+ void CMilitaryManager::UpdateDefenceTasks()
+ {
+ 	/*
+@@ -2146,6 +2189,7 @@ void CMilitaryManager::UpdateDefenceTasks()
+ 		}
+ 		UpdateArmyBoard();
+ 	}
++	UpdateHomeCall();
+ 
+ 	/*
+ 	 * Defend expansion
+diff --git a/cpp/src/circuit/module/MilitaryManager.h b/cpp/src/circuit/module/MilitaryManager.h
+index b13d6e56..5ff4d971 100644
+--- a/cpp/src/circuit/module/MilitaryManager.h
++++ b/cpp/src/circuit/module/MilitaryManager.h
+@@ -281,6 +281,8 @@ public:
+ 	float GetCommitMul() const { return commitMul; }
+ 	float GetStageMul() const { return stageMul; }
+ 	float GetRetreatMul() const { return retreatMul; }
++	// our whole ground army's power while it beats what stands in our base, else 0
++	float GetHomeCallPower() const { return homeCallPower; }
+ 	// the strongest ground attack squad: every other one walks to it and fights its target
+ 	CAttackTask* GetMainArmy();
+ 	enum ArmyEv { AE_WALK, AE_SHARE, AE_STAGE, AE_GO, AE_MERGE, AE_SWITCH, AE_N };
+@@ -325,6 +327,9 @@ public:
+ 	float commitMul = 1.f;
+ 	float stageMul = 1.f;
+ 	float retreatMul = 1.f;
++	float homeCallPower = 0.f;
++	int homeCallLogAt = 0;
++	void UpdateHomeCall();
+ 	CAttackTask* mainArmy = nullptr;
+ 	int mainArmyFrame = -1;
+ 	unsigned armyEv[AE_N] = {0};
+diff --git a/cpp/src/circuit/task/fighter/StockFight.inl b/cpp/src/circuit/task/fighter/StockFight.inl
+index 33370908..22b7a801 100644
+--- a/cpp/src/circuit/task/fighter/StockFight.inl
++++ b/cpp/src/circuit/task/fighter/StockFight.inl
+@@ -259,7 +259,9 @@ void CAttackTask::StockFindTarget()
+ 	CCircuitDef* cdef = leader->GetCircuitDef();
+ 	const bool isAntiStatic = cdef->IsAttrAntiStat();
+ 	const float maxSpeed = SQUARE(highestSpeed * 1.01f / FRAMES_PER_SEC);
+-	const float maxPower = attackPower * powerMod;
++	const float ownPower = attackPower * powerMod;
++	const float homeCall = circuit->GetMilitaryManager()->GetHomeCallPower();
++	const float homeR = circuit->GetMilitaryManager()->GetBaseDefRange();
+ 	const float weaponRange = cdef->GetMaxRange() * 0.9f;
+ 	const int canTargetCat = cdef->GetTargetCategory();
+ 	const int noChaseCat = cdef->GetNoChaseCategory();
+@@ -273,12 +275,13 @@ void CAttackTask::StockFindTarget()
+ 	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
+ 	for (unsigned i = 0; i < groups.size(); ++i) {
+ 		const CEnemyManager::SEnemyGroup& group = groups[i];
+-		const bool isOverpowered = maxPower * 0.125f > group.influence;
++		const bool isOverpowered = ownPower * 0.125f > group.influence;
+ 		if (hasGoodTarget && isOverpowered) {
+ 			continue;
+ 		}
+ 		const float distBE = group.pos.distance2D(basePos);  // Base to Enemy distance
+ 		const float scale = std::min(distBE / sqOBDist, 1.f);
++		const float maxPower = (distBE < homeR) ? std::max(ownPower, homeCall * powerMod) : ownPower;
+ 		// seat-local: stock BARb verbatim, the switch's whole point -- except a counter of theirs offered on the team
+ 		// board (his 12-10), which is fought when the fight pays (UnlockPays) and ranks nearer by what it unlocks
+ 		if (((maxPower <= group.influence * scale) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE)
+@@ -869,7 +872,8 @@ bool CRaidTask::StockFindTarget()
+ 	const AIFloat3& basePos = circuit->GetSetupManager()->GetBasePos();
+ 	const float baseRange = circuit->GetMilitaryManager()->GetBaseDefRange();
+ 	const float sqBaseRange = SQUARE(baseRange);
+-	const bool isDefender = basePos.SqDistance2D(pos) < sqBaseRange;
++	const float homeCall = cdef->IsAbleToFly() ? 0.f : circuit->GetMilitaryManager()->GetHomeCallPower();
++	const bool isDefender = (basePos.SqDistance2D(pos) < sqBaseRange) || (homeCall > 0.f);
+ 
+ 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
+ 	CEnemyInfo* bestTarget = nullptr;
+@@ -899,6 +903,7 @@ bool CRaidTask::StockFindTarget()
+ 		if (sqEBDist < sqBaseRange) {
+ 			checkPower *= 2.0f - 1.0f / baseRange * sqrtf(sqEBDist);  // 200% near base
+ 			checkSpeed *= 2.f;
++			checkPower = std::max(checkPower, homeCall * powerMod);
+ 		}
+ 		const float power = threatMap->GetThreatAt(ePos);
+ 		minSeenThr = std::min(minSeenThr, power);

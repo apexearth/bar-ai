@@ -1,0 +1,432 @@
+diff --git a/ai/Unstable/game-side/script/standard/main.as b/ai/Unstable/game-side/script/standard/main.as
+index d0249d8c..71d57af9 100644
+--- a/ai/Unstable/game-side/script/standard/main.as
++++ b/ai/Unstable/game-side/script/standard/main.as
+@@ -215,7 +215,7 @@ void UpdateChunk(int c)
+ 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Military::UpdateDeathLedger(); Perf::Add("up.deathledger", _t); }
+ 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::AatUpdate(); Perf::Add("up.aathreat", _t); }
+ 	} else if (c == 2) {
+-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::AttackModTick(); Military::SpamWatch(); Perf::Add("up.attackmod", _t); }
++		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateArmyRoll(); Military::AttackModTick(); Military::SpamWatch(); Perf::Add("up.armyroll", _t); }
+ 		{ double _t = Perf::T0(); Military::UpdateComFight(); Perf::Add("up.comfight", _t); }
+ 		{ double _t = Perf::T0(); Military::UpdateSquads(); Perf::Add("up.squads", _t); }
+ 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::EscortSweep(); Perf::Add("up.escortsweep", _t); }
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/army.as b/ai/Unstable/game-side/script/standard/manager/brain/market/army.as
+index ed89bb05..53412458 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/army.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/army.as
+@@ -3092,7 +3092,7 @@ void StallWatch()
+ 	if (ai.frame >= gNextStallSweep) {
+ 		gNextStallSweep = ai.frame + 5 * SECOND;
+ 		{ double _t = Perf::T0(); RetreatRefresh(); Perf::Add("think.retreat", _t); }
+-		{ double _t = Perf::T0(); GuardSweep(); SupportSweep(); Perf::Add("think.guard", _t); }
++		{ double _t = Perf::T0(); GuardSweep(); Perf::Add("think.guard", _t); }
+ 	}
+ 	if (ai.frame < gNextStallDry)
+ 		return;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as b/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as
+index 76034d15..26a03be3 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as
+@@ -829,7 +829,6 @@ void EscortSweep()
+ void EscortGone(Id id)
+ {
+ 	if (EscIdOk(id) && (gEscWorkerOf[int(id)] < 0) && (gEscHaveN[int(id)] <= 0)) {
+-		ClearSupport(id);
+ 		return;   // neither an escort nor escorted: no row names it
+ 	}
+ 	for (uint e = 0; e < gEscWorker.length(); ) {
+@@ -852,89 +851,8 @@ void EscortGone(Id id)
+ 		}
+ 		++e;
+ 	}
+-	ClearSupport(id);
+ }
+ 
+-// Support, then build: a constructor whose best mex spot is hot hands that
+-// spot to the army's target choice (C++ CAttackTask::FindTarget), which prices
+-// the enemies covering it at the spot's worth. Once they are gone the spot is
+-// no longer hot and is picked like any other, its constructor escorted as any
+-// outside the base is. One spot at a time, held until it is claimed, cools,
+-// or its constructor dies -- never moved by re-election, so the army is not
+-// sent one place and then another, and the fight logic is nudged, not led.
+-array<Id> gSupWorker;
+-array<int> gSupSpot;
+-array<float> gSupWorth;
+-bool gSupDirty = false;
+-int gSupCalls = 0;
+-int gSupDone = 0;
+-
+-void CallSupport(CCircuitUnit@ wkr, int si, float worth)
+-{
+-	if ((wkr is null) || (gSupWorker.length() > 0))
+-		return;
+-	++gSupCalls;
+-	AiLog("apex: support call t=" + ai.teamId + " spot=" + si
+-		+ " at=" + int(gAllSpots[si].x) + "," + int(gAllSpots[si].z) + " worth=" + int(worth));
+-	gSupWorker.insertLast(wkr.id);
+-	gSupSpot.insertLast(si);
+-	gSupWorth.insertLast(worth);
+-	gSupDirty = true;
+-}
+-
+-void ClearSupport(Id wid)
+-{
+-	for (uint s = 0; s < gSupWorker.length(); ++s) {
+-		if (gSupWorker[s] == wid) {
+-			AiLog("apex: support done t=" + ai.teamId + " spot=" + gSupSpot[s] + " why=lost");
+-			gSupWorker.removeAt(s);
+-			gSupSpot.removeAt(s);
+-			gSupWorth.removeAt(s);
+-			gSupDirty = true;
+-			return;
+-		}
+-	}
+-}
+-
+-void SupportSweep()
+-{
+-	if (Military::StockQuiet("support"))
+-		return;
+-	for (int s = int(gSupWorker.length()) - 1; s >= 0; --s) {
+-		const int si = gSupSpot[s];
+-		const bool claimed = LedgerFind(si) >= 0;
+-		if (claimed || !SpotHot(gAllSpots[si])) {
+-			AiLog("apex: support done t=" + ai.teamId + " spot=" + si
+-				+ " at=" + int(gAllSpots[si].x) + "," + int(gAllSpots[si].z)
+-				+ " why=" + (claimed ? "claimed" : "cooled"));
+-			gSupWorker.removeAt(s);
+-			gSupSpot.removeAt(s);
+-			gSupWorth.removeAt(s);
+-			++gSupDone;
+-			gSupDirty = true;
+-		}
+-	}
+-	// The army is not given these spots: the nudge pulled every squad onto the
+-	// one target beside a spot. Opportunism alone (his 09-30): the spot is
+-	// taken when the fighting clears it.
+-	if (!gSupDirty)
+-		return;
+-	gSupDirty = false;
+-	aiMilitaryMgr.ClearSupportSpots();
+-}
+-
+-bool SupportFree()
+-{
+-	return gSupWorker.length() == 0;
+-}
+-
+-float SupportWorth()
+-{
+-	float w = 0.f;
+-	for (uint s = 0; s < gSupWorth.length(); ++s)
+-		w += gSupWorth[s];
+-	return w;
+-}
+ 
+ int gComLabLeft = 0;   // commander guard stints at a lab ended because metal ran out
+ int gComLabIdle = 0;   // ...because the line went idle
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as
+index 6e4557d6..0de674de 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_mex.as
+@@ -771,10 +771,7 @@ void MexDiag()
+ 		+ " riskAvg=" + formatFloat((gMexPriced > 0) ? (gMexRiskSum / float(gMexPriced)) : 0.f, "", 0, 2)
+ 		+ " share=" + formatFloat(TripShare(), "", 0, 2)
+ 		+ " | sweep " + gSwPast + "risky+" + gSwHot + "hot+" + gSwLedger + "own+" + gSwAlly + "ally/" + gSwTotal
+-		+ " cand=" + gSwCand + " span=" + int(gSwSpan)
+-		+ " | supCall=" + gSupCalls + " supDone=" + gSupDone + " supOpen=" + gSupWorker.length()
+-		+ " supWorth=" + int(SupportWorth()));
+-	gSupCalls = 0; gSupDone = 0;
++		+ " cand=" + gSwCand + " span=" + int(gSwSpan));
+ 	gMexNoOpen = 0; gMexDeathWalk = 0; gMexEcoFar = 0; gMexComFar = 0;
+ 	gMexEcoQuiet = 0; gMexClaimed = 0; gMexPriced = 0;
+ 	gMexDeep = 0; gMexRiskSum = 0.f;
+@@ -1012,13 +1009,10 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
+ 	gSwSpan = sqrt(fex * fex + fez * fez);
+ 	const array<int>@ lidx = LedgerIdx();
+ 	const int lidxN = int(lidx.length());
+-	const bool supFree = SupportFree();
+ 	const bool dsOn = gDeadSpotPos.length() > 0;
+ 	if (dsOn)
+ 		DeadSpotPrep();
+ 	const bool xf = ExpandFarOn();
+-	float bestHotScore = 0.f;
+-	int bestHot = -1;
+ 	for (uint si = 0; si < gAllSpots.length(); ++si) {
+ 		++gSwTotal;
+ 		const AIFloat3 sp = gAllSpots[si];
+@@ -1063,17 +1057,6 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
+ 			++gSwHot;
+ 			++gXfHot;
+ 			DeadSpotSay(dw, sp, "hot");
+-			if (supFree) {
+-				const float hw = (speed > 1.f) ? (here.distance2D(sp) / speed) : 60.f;
+-				const float raw = inc / (hw + 1.f);
+-				if (raw > bestHotScore) {
+-					const float hs = raw * (1.f - gPtRisk[si]);
+-					if (hs > bestHotScore) {
+-						bestHotScore = hs;
+-						bestHot = int(si);
+-					}
+-				}
+-			}
+ 			continue;
+ 		}
+ 		// The rear-specialist leash is geometry and applied here so a refused
+@@ -1124,13 +1107,6 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
+ 				/ (walk + 1.f));
+ 	}
+ 	gSwCand = int(gPsCand.length());
+-	float bestCand = 0.f;
+-	for (uint i = 0; i < gPsScore.length(); ++i) {
+-		if (gPsScore[i] > bestCand)
+-			bestCand = gPsScore[i];
+-	}
+-	if ((bestHot >= 0) && (bestHotScore > bestCand))
+-		CallSupport(unit, bestHot, gAllSpotInc[bestHot] * incMul * MexWorthHorizon());
+ 	Perf::Add("mx.scan", _tScan);
+ 	const int tries = MexTries();
+ 	for (int k = 0; k < tries; ++k) {
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/combatreg.as b/ai/Unstable/game-side/script/standard/manager/military/combatreg.as
+index 5d04c148..eaf72c2b 100644
+--- a/ai/Unstable/game-side/script/standard/manager/military/combatreg.as
++++ b/ai/Unstable/game-side/script/standard/manager/military/combatreg.as
+@@ -25,4 +25,17 @@ void DropCombatUnit(int id)
+ 		gCombatId.removeAt(i);
+ }
+ 
++// the army's metal and where it stands, for every reader of OurArmyNow and of unit cover
++void UpdateArmyRoll()
++{
++	float m = 0.f;
++	for (uint i = 0; i < gCombatId.length(); ++i) {
++		CCircuitUnit@ u = ai.GetTeamUnit(Id(gCombatId[i]));
++		if ((u !is null) && (u.circuitDef !is null))
++			m += Catalog::gCostM[int(u.circuitDef.id)];
++	}
++	gTrackedCost = m;
++	ArmyCoverSample();
++}
++
+ }  // namespace Military
+diff --git a/tools/supported.py b/tools/supported.py
+deleted file mode 100644
+index 813ed23e..00000000
+--- a/tools/supported.py
++++ /dev/null
+@@ -1,91 +0,0 @@
+-"""What became of each mex spot a builder asked the army to clear.
+-
+-    python tools/supported.py <match> [--r 500]
+-
+-Reads `apex: support call|done` and the BARAI_POS snapshots. For each call:
+-how it closed (claimed / cooled / lost / open at the end), and for claimed
+-spots whether our mex stood there, when a defence first stood within --r of
+-it, and when the mex was last seen.
+-"""
+-import argparse
+-import re
+-import sys
+-from collections import defaultdict
+-from pathlib import Path
+-
+-sys.path.insert(0, str(Path(__file__).resolve().parent))
+-import bar_env  # noqa: E402
+-import unitdef  # noqa: E402
+-
+-FPS = 30
+-CALL = re.compile(r"\[f=(\d+)\].*apex: support call t=(\d+) spot=(\d+) at=(\d+),(\d+) worth=(\d+)")
+-DONE = re.compile(r"\[f=(\d+)\].*apex: support done t=(\d+) spot=(\d+)(?: at=\S+)? why=(\w+)")
+-POS = re.compile(r"\[BARAI_POS\] team=(\d+) ally=(\d+) frame=(\d+) n=\d+ (?:part=\d+/\d+ )?(\S*)")
+-
+-
+-def main() -> int:
+-    ap = argparse.ArgumentParser()
+-    ap.add_argument("match")
+-    ap.add_argument("--r", type=float, default=500.0, help="defence radius around the spot")
+-    args = ap.parse_args()
+-    text = (Path(args.match) / "infolog.txt").read_text("utf-8", errors="replace")
+-    game, _ = unitdef.trees(bar_env.load())
+-    kind = {}
+-
+-    def is_def(name):
+-        if name not in kind:
+-            p = game.find(name)
+-            kind[name] = (p is not None) and ("Defen" in str(p)) and ("Buildings" in str(p))
+-        return kind[name]
+-
+-    calls = {}
+-    for f, t, s, x, z, w in CALL.findall(text):
+-        calls[(int(t), int(s))] = {"f": int(f), "x": int(x), "z": int(z), "worth": int(w), "why": "open", "df": None}
+-    for f, t, s, why in DONE.findall(text):
+-        c = calls.get((int(t), int(s)))
+-        if c is not None and c["df"] is None:
+-            c["why"], c["df"] = why, int(f)
+-    # snapshots: frame -> ally -> [(name, x, z)]
+-    snaps = defaultdict(lambda: defaultdict(list))
+-    ally_of = {}
+-    for t, a, f, data in POS.findall(text):
+-        ally_of[int(t)] = int(a)
+-        for tok in data.split(","):
+-            p = tok.split(":")
+-            if len(p) >= 3:
+-                snaps[int(f)][int(a)].append((p[0], int(p[1]), int(p[2])))
+-    frames = sorted(snaps)
+-    r2 = args.r * args.r
+-
+-    def near(items, x, z, rr, pred):
+-        return any(pred(n) and (ix - x) ** 2 + (iz - z) ** 2 <= rr for n, ix, iz in items)
+-
+-    print("team spot   call   done  why       worth   mexSeen  defFirst  mexLast")
+-    tally = defaultdict(int)
+-    for (t, s), c in sorted(calls.items(), key=lambda kv: kv[1]["f"]):
+-        tally[c["why"]] += 1
+-        a = ally_of.get(t, -1)
+-        seen = first_def = last = None
+-        if c["why"] == "claimed":
+-            for fr in frames:
+-                if fr < c["df"]:
+-                    continue
+-                items = snaps[fr].get(a, [])
+-                if near(items, c["x"], c["z"], 64 * 64, lambda n: n.endswith(("mex", "moho")) or "mex" in n):
+-                    seen = seen if seen is not None else fr
+-                    last = fr
+-                if first_def is None and near(items, c["x"], c["z"], r2, is_def):
+-                    first_def = fr
+-            if seen is not None:
+-                tally["mex stood"] += 1
+-            if first_def is not None:
+-                tally["defended"] += 1
+-        m = lambda v: "-" if v is None else "%.1f" % (v / FPS / 60)
+-        print("%4d %4d %6s %6s  %-8s %6d %8s %9s %8s" % (
+-            t, s, m(c["f"]), m(c["df"]), c["why"], c["worth"], m(seen), m(first_def), m(last)))
+-    print("\n" + "  ".join("%s=%d" % kv for kv in sorted(tally.items())))
+-    return 0
+-
+-
+-if __name__ == "__main__":
+-    raise SystemExit(main())

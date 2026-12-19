@@ -1,0 +1,448 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/air/state.as b/ai/Unstable/game-side/script/standard/manager/air/state.as
+index 1c2c7ce6..76dd231c 100644
+--- a/ai/Unstable/game-side/script/standard/manager/air/state.as
++++ b/ai/Unstable/game-side/script/standard/manager/air/state.as
+@@ -968,9 +968,19 @@ bool ScoutsDie()
+ // Worth the enemy army we cannot see now over the army horizon -- the radar's
+ // surprise term -- shared by the scouts already up, twice that while blind.
+ // Planes past the look are the stock scout task's.
++// A SCOUT THEIR FIGHTERS KILL IS PRICED BY HOW LONG IT LIVES, NOT ZEROED (his 8v8 12-19: far too few scouts to see
++// their armies; any enemy fighter at all made every scout worth nothing, and a ground scout was never a watcher):
++// LifeShare carries the measured life of the type.
++bool IsWatchDef(int d)
++{
++	if (IsLookDef(d))
++		return true;
++	return (d > 0) && Catalog::gAvailable[d] && Catalog::gMobile[d] && !Catalog::gFlyer[d] && !Catalog::gBuilder[d]
++		&& !Catalog::gKamikaze[d] && (Catalog::gCostM[d] <= 100.f) && Catalog::Def(d).IsRoleAny(Unit::Role::SCOUT.mask);
++}
+ float WatchGainFor(int d, float fillSec)
+ {
+-	if (!IsLookDef(d) || ScoutsDie())
++	if (!IsWatchDef(d))
+ 		return 0.f;
+ 	float foeEst = Military::FoeBelievedM();
+ 	foeEst = (Market::ArmyValue() > foeEst) ? Market::ArmyValue() : foeEst;
+@@ -984,7 +994,7 @@ float WatchGainFor(int d, float fillSec)
+ 
+ float LookGainFor(int d, float fillSec)
+ {
+-	if (!IsLookDef(d) || ScoutsDie())
++	if (!IsLookDef(d))
+ 		return 0.f;
+ 	if ((gLookScout >= 0) || (Brain::PendAnyOf(d) > 0))
+ 		return 0.f;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index 6ebb10ab..12e2dcae 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -2271,23 +2271,30 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
+ 	gPnBareLife = life;
+ 	float keep = 1.f;
+ 	if ((hz > 0.f) && (y > 0.f) && (wait < H)) {
+-		const int ud = (gPnUd.length() > 0) ? gPnUd[0] : gPnComDef;
+-		float downS = 0.f, handS = 0.f, handRate = 0.f;
+-		if (ud > 0) {
++		// ...bought again by the hand type it costs least, billed as the first purchase was: its walk out and its lathe
++		// (the first hand alone was often the commander, whose lathe-rate over a round trip zeroed every far spot: 4-7
++		// extractors at minute 10 to v0.5.28's 12-20, three maps at +0, 12-19)
++		const float bodyM = Catalog::gCostM[mexDef] + Catalog::gCostE[mexDef] * ConvRate();
++		float lostBest = -1.f, downBest = 0.f;
++		const uint nu = (gPnUd.length() > 0) ? gPnUd.length() : 1;
++		for (uint ui = 0; ui < nu; ++ui) {
++			const int ud = (gPnUd.length() > 0) ? gPnUd[ui] : gPnComDef;
++			if (ud <= 0)
++				continue;
+ 			const float bpU = Catalog::gBuildPower[ud];
+-			downS = Catalog::gBuildTime[mexDef] / ((bpU > 1.f) ? bpU : 1.f);
+-			handS = downS;
+-			if (Builder::gHomeSet && (Catalog::gSpeed[ud] > 1.f)) {
+-				const float tripS = pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[ud];
+-				downS += tripS;
+-				handS += 2.f * tripS;
++			float downS = Catalog::gBuildTime[mexDef] / ((bpU > 1.f) ? bpU : 1.f);
++			if (Builder::gHomeSet && (Catalog::gSpeed[ud] > 1.f))
++				downS += pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[ud];
++			const float perDeath = downS + (bodyM + downS * WalkRateWith(bpU, Wage()) * gVwWalk) / y;
++			if ((lostBest < 0.f) || (perDeath < lostBest)) {
++				lostBest = perDeath;
++				downBest = downS;
+ 			}
+-			handRate = WalkRateWith(bpU, Wage()) * gVwWalk;
+ 		}
+-		const float deaths = (H - wait) / (1.f / hz + downS);
+-		// ...and the hand that walks out, lathes it and walks back, at the walk's own price
+-		const float rebuyM = Catalog::gCostM[mexDef] + Catalog::gCostE[mexDef] * ConvRate() + handS * handRate;
+-		const float lostS = deaths * (downS + rebuyM / y);
++		if (lostBest < 0.f)
++			lostBest = bodyM / y;
++		const float deaths = (H - wait) / (1.f / hz + downBest);
++		const float lostS = deaths * lostBest;
+ 		keep = (lostS >= H) ? 0.f : (1.f - lostS / H);
+ 	}
+ 	if (ai.frame >= gPnKeepLogAt) {
+@@ -2442,6 +2449,25 @@ float PnLineLets(const AIFloat3& in p)
+ 	const AIFloat3 v = p - gPnFrontMid;
+ 	return (v.x * gPnFrontAx.x + v.z * gPnFrontAx.z < 0.f) ? (1.f - gPnFrontHold) : 1.f;
+ }
++// Every gun of ours a line slot can take: ground-hitting, static, not a superweapon, buildable by a hand we own.
++array<int> gPnLineGuns;
++int gPnLineGunsStamp = -1;
++const array<int>@ PnLineGuns()
++{
++	if (gPnLineGunsStamp == gOwnStamp)
++		return gPnLineGuns;
++	gPnLineGunsStamp = gOwnStamp;
++	gPnLineGuns.resize(0);
++	for (int d = 1; d <= Catalog::gDefCount; ++d) {
++		if (!Catalog::gAvailable[d] || !CanBuildEver(d) || Catalog::gMobile[d] || Catalog::gBuilder[d] || Catalog::gStock[d]
++				|| !Catalog::gHitsLand[d] || (Catalog::gCostM[d] <= 0.f) || (ProtClassOf(d) != PROT_DEF) || IsSuperWeapon(d))
++			continue;
++		float hc = 0.f;
++		if (PnStartBP(d, hc) > 0.f)
++			gPnLineGuns.insertLast(d);
++	}
++	return gPnLineGuns;
++}
+ void PnFrontLine()
+ {
+ 	gPnFrontOk = false;
+@@ -2526,10 +2552,20 @@ void PnFrontLine()
+ 	const int mexD = (gPnMexDefs.length() > 0) ? gPnMexDefs[0] : d;
+ 	const float share = behind / float(slots.length());
+ 	const float cr = MexCoverR(r);
+-	const float wave = KnotWave(Catalog::gCostM[d]);
+-	const float bp = Catalog::gBuildPower[gPnUd[0]];
++	// THE LINE FACES THEIR ARMY, AND A GUN IS WORTH WHAT IT STOPS OF IT: every slot was credited with the whole leak
++	// whichever gun filled it, so the cheapest light tower won every slot on price and no advanced gun stood in a
++	// 35-minute 8v8 with 40 fusions (his 12-19; v0.5.28 put 47% of its gun metal after T2 into advanced guns, we 7%).
++	// The wave is their army at our share of the answer, in light-tower kill; each gun is credited the leak it closes.
++	RiskFill();
++	const float refK = PfTowerKill(d);
++	const float refKpm = (Catalog::gCostM[d] > 0.f) ? (refK / Catalog::gCostM[d]) : 0.f;
++	const float waveM = (gRkHost > 2.f * Catalog::gCostM[d]) ? gRkHost : (2.f * Catalog::gCostM[d]);
++	const float waveK = waveM * refKpm;
++	const array<int>@ guns = PnLineGuns();
+ 	int n = 0;
+ 	float bestG = 0.f, bestCov = 0.f, minHold = -1.f;
++	string bestGun = "-", topGun = "-";
++	float topV = 0.f;
+ 	int nMine = 0;
+ 	for (uint s = 0; s < slots.length(); ++s) {
+ 		const AIFloat3 at = slots[s];
+@@ -2543,40 +2579,57 @@ void PnFrontLine()
+ 		if (near != 0)
+ 			continue;
+ 		++nMine;
+-		float lost = 1.f - PnBareKeep(at, mexD, now, H, SpotM());
+-		float standM = 0.f;
++		const float lost = 1.f - PnBareKeep(at, mexD, now, H, SpotM());
++		float standK = 0.f;
+ 		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
+ 			if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
+-				standM += Catalog::gCostM[gProtDefId[PROT_DEF][t]];
+-		float coverM = standM;
++				standK += PfTowerKill(gProtDefId[PROT_DEF][t]);
++		float coverK = standK;
+ 		for (uint k = 0; k < gPn.length(); ++k) {
+ 			PnProj@ g2 = gPn[k];
+ 			if ((g2.w.kind == WK_PROTECT) && (g2.t !is null) && !g2.t.IsDead() && (g2.t.GetBuildPos().distance2D(at) < cr))
+-				coverM += g2.w.mCost;
++				coverK += PfTowerKill(int(g2.w.def.id));
+ 		}
+ 		// a slot holds against their wave by its guns' share of the two: never certain, a bigger push can come
+-		if (wave > 0.f) {
+-			lost *= wave / (coverM + wave);
+-			const float hold = standM / (standM + wave);
+-			if ((minHold < 0.f) || (hold < minHold))
+-				minHold = hold;
+-		}
+-		const float gain = share * lost;
+-		if (gain <= 0.f)
++		if (waveK <= 0.f)
+ 			continue;
+-		Want c;
+-		c.kind = WK_PROTECT;
+-		@c.def = def;
+-		c.pos = at;
+-		ValueOf(d, gain, 0.f, bp, c, false);
+-		if (c.value <= 0.f)
++		const float hold = standK / (standK + waveK);
++		if ((minHold < 0.f) || (hold < minHold))
++			minHold = hold;
++		const float leak = waveK / (coverK + waveK);
++		Want best;
++		float bestGainHere = 0.f;
++		for (uint gi = 0; gi < guns.length(); ++gi) {
++			const int g = guns[gi];
++			float hc = 0.f;
++			const float bpG = PnStartBP(g, hc);
++			const float kG = PfTowerKill(g);
++			if ((bpG <= 0.f) || (kG <= 0.f))
++				continue;
++			const float gain = share * lost * (leak - waveK / (coverK + kG + waveK));
++			if (gain <= 0.f)
++				continue;
++			Want c;
++			c.kind = WK_PROTECT;
++			@c.def = Catalog::Def(g);
++			c.pos = at;
++			ValueOf(g, gain, 0.f, bpG, c, false);
++			if (c.value > best.value) {
++				best = c;
++				bestGainHere = gain;
++			}
++		}
++		if ((best.def !is null) && (best.value * 1000.f > topV) && (best.value > 0.f)) { topV = best.value * 1000.f; topGun = best.def.GetName(); }
++		if ((best.def is null) || (best.value <= 0.f))
+ 			continue;
+-		c.keptM = gain;
++		Want@ c = WantCopy(best);
++		c.keptM = bestGainHere;
+ 		PnOffer(c, PN_ASK, -1, PN_GUARD_STEP);
+ 		++n;
+-		if (gain > bestG) {
+-			bestG = gain;
+-			bestCov = coverM;
++		if (bestGainHere > bestG) {
++			bestG = bestGainHere;
++			bestGun = best.def.GetName();
++			bestCov = coverK;
+ 		}
+ 	}
+ 	// the line lets through at its weakest slot, whoever owns it; a seat with no slot of its own holds nothing back
+@@ -2595,8 +2648,8 @@ void PnFrontLine()
+ 	if (ai.frame >= gPnFrontLogAt) {
+ 		gPnFrontLogAt = ai.frame + 30 * SECOND;
+ 		AiLog("apex: pn-front t=" + ai.teamId + " seats=" + seatX.length() + " slots=" + slots.length() + " mine=" + nMine + " offered=" + n + " our=" + nOur
+-				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(wave)
+-				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCov=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
++				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(waveM) + " waveK=" + int(waveK) + " guns=" + guns.length() + " gun=" + bestGun + " top=" + topGun + ":" + formatFloat(topV, "", 0, 3)
++				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCovK=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
+ 	}
+ }
+ 
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/production.as b/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
+index 4167738d..191f8dca 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
+@@ -2489,7 +2489,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
+ 		// THE WING'S LOOK: an air scout bought for what seeing their economy
+ 		// adds to the first bomber's price (Air::LookGainFor). A second demand
+ 		// beside the support one below, not instead of it.
+-		if (!Catalog::gBuilder[d] && Air::IsLookDef(d)) {
++		if (!Catalog::gBuilder[d] && Air::IsWatchDef(d)) {
+ 			// The wanted-look trips are max'd, not summed: the watch and the
+ 			// wing's look are themselves registered as looks.
+ 			const float gainLk = Air::LookGainFor(d, fillS);
+@@ -2508,6 +2508,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
+ 				sumV += vL;
+ 				if (prankNow)
+ 					prank += " " + Catalog::Def(d).GetName() + why + formatFloat(vL, "", 0, 3) + ")";
++			} else if (prankNow) {
++				prank += " " + Catalog::Def(d).GetName() + ":watch0(w" + formatFloat(gainW * 1000.f, "", 0, 3) + ",r" + formatFloat(roleMul, "", 0, 2) + ",life" + formatFloat(Air::LifeShare(d, fillS), "", 0, 2) + ",bel" + int(Military::FoeBelievedM()) + ",live" + int(Military::FoeLiveM()) + ",own" + int(ArmyValue()) + ")";
+ 			}
+ 		}
+ 		// THE SCOUT FLIGHT: planes massed to see their base (Air::FlightGainFor).
+@@ -2571,8 +2573,6 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
+ 			&& (navySup || ((Catalog::gSurfT[d] + Catalog::gAirT[d] < 0.01f)
+ 				&& (Catalog::gRadar[d] || Catalog::gJammer[d]))))
+ 		{
+-			if (Catalog::gFlyer[d] && Air::ScoutsDie())
+-				continue;
+ 			SupportCensus();
+ 			const bool isJamS = navySup ? (Catalog::gJamR[d] > 100.f) : !Catalog::gRadar[d];
+ 			const float haveS = navySup ? NavySupportCount(isJamS)
+diff --git a/tools/contract.py b/tools/contract.py
+index d10ccd35..58917cde 100644
+--- a/tools/contract.py
++++ b/tools/contract.py
+@@ -3112,6 +3112,56 @@ def standout_share_neg(s: Seat):
+     return -sum(v for n, v in built.items() if n in names) / army if army > 0 else None
+ 
+ 
++ADV_GUNS = {"corvipe", "cordoom", "cortoast", "corint", "corbuzz", "cortron", "armamb", "armpb", "armanni", "armbrtha",
++            "armvulc", "armemp", "legacluster", "legapopupdef", "legbastion", "leglrpc", "legstarfall", "legperdition"}
++ADV_LAB = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy|gant)$")
++
++
++def adv_gun_share_neg(s: Seat):
++    """His 12-19, in an 8v8: no heavy defences in a long game with a big economy. Once this seat has an advanced plant,
++    the share of its gun metal placed that went into guns only advanced constructors build (negated, so higher is
++    better); None for a seat that never had an advanced plant or placed no gun after it."""
++    t2 = None
++    adv = tot = 0.0
++    for f, body in sorted(s.lines["placed t="]):
++        p = PLACED.match(body)
++        if not p:
++            continue
++        n = p.group(1)
++        if t2 is None:
++            if ADV_LAB.match(n):
++                t2 = f
++            continue
++        fl, gr, _aa, m = _air(n)
++        if fl or gr <= 0 or m <= 0 or n not in ADV_GUNS and not n.endswith(("llt", "lht", "hlt", "hllt", "rl", "pun",
++                                                                                "mg", "dtr", "maw", "claw")):
++            continue
++        tot += m
++        if n in ADV_GUNS:
++            adv += m
++    return -adv / tot if tot > 0 else None
++
++
++SIGHT_UNITS = {"armflea", "armfav", "corfav", "legscout", "armpeep", "corfink", "legfig", "armsehak", "corhunt",
++               "legwhisper", "armawac", "corawac"}
++
++
++def sight_units_neg(s: Seat):
++    """His 12-19, in an 8v8: far too few scouts to see their armies coming. Scouts and radar planes this seat built,
++    per 10 minutes played (negated, so higher is better); None under 5 minutes."""
++    if not s.stats:
++        return None
++    mins = s.stats[-1]["frame"] / 1800.0
++    if mins < 5:
++        return None
++    n = 0.0
++    for name, metal in _built(s.stats[-1]).items():
++        if name in SIGHT_UNITS:
++            m = _air(name)[3]
++            n += metal / m if m > 0 else 0.0
++    return -n * 10.0 / mins
++
++
+ # (name, measure, aggregate, noise margin, his stated aim or None). A regression past the margin FAILS the batch; the
+ # aim is his words made a number, reported as "short of aim" and never gating (his words are intent, not thresholds).
+ CHECKS = [
+@@ -3214,6 +3264,8 @@ CHECKS = [
+     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
+     ("army idle in our base while their army is in it", army_idle_while_base_raided, "mean", 0.10, None),  # his 12-19 FMP watch
+     ("planner offers of buildings we cannot build", unbuildable_offers, "mean", 1.0, 0.0),
++    ("-advanced share of gun metal after T2", adv_gun_share_neg, "mean", 0.10, None),
++    ("-scouts and radar planes built /10min", sight_units_neg, "mean", 1.0, None),
+     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
+     ("longest one-kind run from a T1 lab by minute 10", lab_one_kind_run, "mean", 1.0, None),
+     ("mean metal per army unit from T1 labs by minute 8", early_army_metal_per_unit, "mean", 1.0, None),

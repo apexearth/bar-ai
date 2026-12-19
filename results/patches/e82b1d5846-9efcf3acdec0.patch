@@ -1,0 +1,651 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index c9859e04..05ef7f3f 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -680,6 +680,12 @@ float PnEtaRef(float wait)
+ 	return ((gPnEtaBase < ETA_BIG) && (b < gPnEtaMin)) ? b : gPnEtaMin;
+ }
+ const uint PN_KINDS = uint(CAT_N);
++// A shield stops shells, so it is read on the guns' scale, not on the sensors' it is filed with: a radar at 3,516 per metal set it
++// at 0.07 while long-range guns shelled the base (his Cortex game, 12-17).
++int PnCat(const Want@ w)
++{
++	return ((w.kind == WK_SENSE) && (w.spotId == PROT_SHIELD)) ? CAT_DEFENCE : CategoryOf(w.kind);
++}
+ array<float> gPnBestK(PN_KINDS, 0.f);
+ array<float> gPnBestKN(PN_KINDS, 0.f);
+ // the advanced lab a plan may take later: the unstarted one that stands soonest, its head the lab and its first
+@@ -801,7 +807,7 @@ void PnPriceIn(PnProj@ p)
+ 		gPnBestAllN = p.w.value;
+ 	if (p.w.value > gPnBestN[g])
+ 		gPnBestN[g] = p.w.value;
+-	const int pc = CategoryOf(p.w.kind);
++	const int pc = PnCat(p.w);
+ 	if ((pc >= 0) && (p.w.value > gPnBestKN[pc]))
+ 		gPnBestKN[pc] = p.w.value;
+ 	p.etaN = ETA_BIG;
+@@ -1319,7 +1325,7 @@ void PnScaleOne(PnProj@ p)
+ 	// 2.00 against an extractor's 1.00, and six light towers and three anti-air stood in the base on 9 income at minute 5
+ 	// while the outer extractors went bare (his Red Comet watch, 12-14).
+ 	else {
+-		const int pc = CategoryOf(p.w.kind);
++		const int pc = PnCat(p.w);
+ 		float bk = (pc >= 0) ? gPnBestK[pc] : gPnBest[g];
+ 		if (gPnBest[int(Brain::ECONOMY)] > bk)
+ 			bk = gPnBest[int(Brain::ECONOMY)];
+@@ -1383,7 +1389,39 @@ int PnConsNeed()
+ 	// would not reach for minutes diluted the walks of the extractors it ranked first, two hands read as enough, and
+ 	// the commander took every extractor until minute 10 (Glacier 12-15: 3 extractors to the release's 11)
+ 	const float budget = (gPnEtaMin < ETA_BIG) ? gPnBuildM * gPnEtaMin : -1.f;
+-	float lathe = 0.f, walk = 0.f, m = 0.f, e = 0.f;
++	float nanoH = 0.f, bodies = 0.f, bodyBP = 0.f;
++	const array<int>@ own = OwnedDefs();
++	for (uint oi = 0; oi < own.length(); ++oi) {
++		const int d = own[oi];
++		if ((gOwnCount[d] <= 0) || (Catalog::gBuildPower[d] <= 0.f))
++			continue;
++		if (Catalog::gMobile[d]) {
++			if (!Catalog::gBuilder[d])
++				continue;
++			bodies += float(gOwnCount[d]);
++			bodyBP += float(gOwnCount[d]) * Catalog::gBuildPower[d] / bpc;
++		} else if (Catalog::gBuildsList[d].length() == 0) {
++			nanoH += float(gOwnCount[d]) * Catalog::gBuildPower[d] / bpc;   // a nano turret: lathe, no walk
++		}
++	}
++	// THE WORK GOES AS FAST AS ITS SLOWER INPUT: metal the energy cannot carry keeps no hand busy. Sized on metal alone,
++	// 108 m/s on an energy-bound base asked 72 hands, the lab gave half its output to constructors, and 42 frames
++	// stood open on 25 hands while the bank held 3,000 metal (Carrot 12-14, minute 11; his 12-13: metal, energy and
++	// build power are worth nothing apart)
++	// ...THE ENERGY THE HANDS WOULD HAVE, not what the lab leaves: a hand is made instead of army, so sized on the
++	// line's leftover the lab making army read every hand unneeded and made army for three minutes after its
++	// first constructor (Carrot 12-14: 3-6 extractors at minute 5 to the release's 8-13). Their share, as metal.
++	float eB = gPnBuildE;
++	const float eShare = (Eco::EInc() - ConvUseE() - UpkeepDrainE()) * (1.f - Brain::TargetShare(Brain::ARMY));
++	if (eShare > eB)
++		eB = eShare;
++	// EACH HEAD OF THE PLAN IS DUE WHEN ITS METAL IS: averaged over the whole window, the extractors at its head were
++	// spread over 870 s of plants and converters, 0-3 hands read as enough, and each open spot waited minutes for a
++	// hand while it pays its own price in 25 s (Great Divide 12-17: 4 extractors at minute 6 to BARb's 7; 2.5 short of
++	// v0.5.28 at minute 5 over 18 games). The hands owed are the most any head of the list needs to finish when its
++	// metal and energy arrive, and no head finishes sooner than its longest single job.
++	float lathe = 0.f, walk = 0.f, m = 0.f, e = 0.f, longest = 0.f;
++	float need = 0.f, needL = 0.f, needW = 0.f, rate = gPnBuildM, needAvg = 0.f;
+ 	for (uint i = 0; i < gPnOrd.length(); ++i) {
+ 		if ((budget > 0.f) && (m >= budget))
+ 			break;
+@@ -1399,54 +1437,41 @@ int PnConsNeed()
+ 		}
+ 		if (left <= 0.f)
+ 			continue;
+-		lathe += Catalog::gBuildTime[d] * left / bpc;
+-		walk += Builder::gHomePos.distance2D(p.w.pos) / spd;
++		const float li = Catalog::gBuildTime[d] * left / bpc;
++		const float wi = Builder::gHomePos.distance2D(p.w.pos) / spd;
++		lathe += li;
++		walk += wi;
+ 		m += Catalog::gCostM[d] * left;
+ 		e += Catalog::gCostE[d] * left;
+-	}
+-	if (m <= 1.f)
+-		return 0;
+-	// THE WORK GOES AS FAST AS ITS SLOWER INPUT: metal the energy cannot carry keeps no hand busy. Sized on metal alone,
+-	// 108 m/s on an energy-bound base asked 72 hands, the lab gave half its output to constructors, and 42 frames
+-	// stood open on 25 hands while the bank held 3,000 metal (Carrot 12-14, minute 11; his 12-13: metal, energy and
+-	// build power are worth nothing apart)
+-	float rate = gPnBuildM;
+-	if (e > 1.f) {
+-		// ...THE ENERGY THE HANDS WOULD HAVE, not what the lab leaves: a hand is made instead of army, so sized on the
+-		// line's leftover the lab making army read every hand unneeded and made army for three minutes after its
+-		// first constructor (Carrot 12-14: 3-6 extractors at minute 5 to the release's 8-13). Their share, as metal.
+-		float eB = gPnBuildE;
+-		const float eShare = (Eco::EInc() - ConvUseE() - UpkeepDrainE()) * (1.f - Brain::TargetShare(Brain::ARMY));
+-		if (eShare > eB)
+-			eB = eShare;
+-		const float byE = eB * m / e;
+-		if (byE < rate)
+-			rate = byE;
+-	}
+-	// per second of the spend: constructor-seconds of lathe, and seconds of a body walking
+-	float needL = rate * lathe / m;
+-	const float needW = rate * walk / m;
+-	float nanoH = 0.f, bodies = 0.f, bodyBP = 0.f;
+-	const array<int>@ own = OwnedDefs();
+-	for (uint oi = 0; oi < own.length(); ++oi) {
+-		const int d = own[oi];
+-		if ((gOwnCount[d] <= 0) || (Catalog::gBuildPower[d] <= 0.f))
++		if (li + wi > longest)
++			longest = li + wi;
++		if (m <= 1.f)
+ 			continue;
+-		if (Catalog::gMobile[d]) {
+-			if (!Catalog::gBuilder[d])
+-				continue;
+-			bodies += float(gOwnCount[d]);
+-			bodyBP += float(gOwnCount[d]) * Catalog::gBuildPower[d] / bpc;
+-		} else if (Catalog::gBuildsList[d].length() == 0) {
+-			nanoH += float(gOwnCount[d]) * Catalog::gBuildPower[d] / bpc;   // a nano turret: lathe, no walk
++		float r = gPnBuildM;
++		if ((e > 1.f) && (eB * m / e < r))
++			r = eB * m / e;
++		if (r <= 0.f)
++			continue;
++		float nl = r * lathe / m - nanoH;
++		if (nl < 0.f)
++			nl = 0.f;
++		needAvg = nl + r * walk / m;
++		float tk = m / r;
++		if (longest > tk)
++			tk = longest;
++		nl = lathe / tk - nanoH;
++		if (nl < 0.f)
++			nl = 0.f;
++		const float nw = walk / tk;
++		if (nl + nw > need) {
++			need = nl + nw;
++			needL = nl;
++			needW = nw;
++			rate = r;
+ 		}
+ 	}
+-	// the nanos lathe what they can; the bodies split their time between walking and the rest of the lathe, at
+-	// their own build power while lathing
+-	needL -= nanoH;
+-	if (needL < 0.f)
+-		needL = 0.f;
+-	const float need = needL + needW;
++	if (m <= 1.f)
++		return 0;
+ 	gPnConNeedH = need;
+ 	float have = 0.f;
+ 	if ((bodies > 0.f) && (need > 0.f)) {
+@@ -1459,7 +1484,7 @@ int PnConsNeed()
+ 		AiLog(Factory::T() + "apex: pn-consdbg t=" + ai.teamId + " budget=" + int(budget) + " rate=" + formatFloat(rate, "", 0, 1) + " m=" + int(m) + " e=" + int(e)
+ 				+ " lathe=" + int(lathe) + " walk=" + int(walk) + " n=" + gPn.length() + " needL=" + formatFloat(needL, "", 0, 2)
+ 				+ " needW=" + formatFloat(needW, "", 0, 2) + " nanoH=" + formatFloat(nanoH, "", 0, 1) + " bodies=" + int(bodies)
+-				+ " bodyBP=" + formatFloat(bodyBP, "", 0, 1) + " have=" + formatFloat(have, "", 0, 2));
++				+ " bodyBP=" + formatFloat(bodyBP, "", 0, 1) + " have=" + formatFloat(have, "", 0, 2) + " avg=" + formatFloat(needAvg, "", 0, 2) + " longest=" + int(longest));
+ 	}
+ 	const int gap = int(need - have + 0.999f);
+ 	gPnConVal = (gap > 0) ? gap : 0;
+@@ -1670,7 +1695,7 @@ float gPnHandsBP = 0.f;
+ // are served by their worth on the base's scale, best first, each taking its spend out of what is left (in start order the T2
+ // lab, opened behind a pile of cheap work, got one hand of a 150-590 crew), so the base never commits
+ // more hands than its income feeds; an open project is priced on what the started ones leave.
+-float gCrBankM = 0.f, gCrBankE = 0.f, gCrFeedM = 0.f, gCrFeedE = 0.f;
++float gCrBankM = 0.f, gCrBankE = 0.f, gCrFeedM = 0.f, gCrFeedE = 0.f, gCrHandsLeft = 0.f;
+ float PnPlanBP(PnProj@ p, bool take)
+ {
+ 	const int d = int(p.w.def.id);
+@@ -1705,11 +1730,21 @@ float PnPlanBP(PnProj@ p, bool take)
+ 	if (bp < one)
+ 		bp = one;
+ 	if (take) {
+-		gCrBankM -= useM;
+-		gCrBankE -= useE;
++		// A FRAME DRAWS THROUGH THE HANDS ON IT: the better-ranked frames took theirs first, and what a frame books past
++		// its own turrets and the hands still free is drawn by nobody. Booked at every hand we own, 66 open frames
++		// spoke for 296,000 E while the engine spilled 2,100 E/s, and the anti-nuke read as unpaid (Carrot 12-17)
++		const float ring = PnRingBP(p);
++		float lathe = gCrHandsLeft + ring;
++		if (lathe > bp)
++			lathe = bp;
++		if (lathe - ring > 0.f)
++			gCrHandsLeft -= lathe - ring;
++		const float k = (bp > 0.f) ? (lathe / bp) : 0.f;
++		gCrBankM -= useM * k;
++		gCrBankE -= useE * k;
+ 		const float sec = (bt > 0.f) ? (bt / bp) : 1.f;
+-		gCrFeedM -= (cM - useM) / sec;
+-		gCrFeedE -= (cE - useE) / sec;
++		gCrFeedM -= k * (cM - useM) / sec;
++		gCrFeedE -= k * (cE - useE) / sec;
+ 		if (gCrFeedM < 0.f)
+ 			gCrFeedM = 0.f;
+ 		if (gCrFeedE < 0.f)
+@@ -1802,6 +1837,7 @@ void PnCrews()
+ 		gPn[i].crewP = PnPlanBP(gPn[i], false);
+ 	}
+ 	gCrBankM = bankM; gCrBankE = bankE; gCrFeedM = feedM; gCrFeedE = feedE;
++	gCrHandsLeft = gPnHandsBP;
+ 	for (uint k = 0; k < run.length(); ++k)
+ 		gPn[run[k]].crew = PnPlanBP(gPn[run[k]], true);
+ 	// the worth of the work running, by the lathe that draws the income
+@@ -3162,6 +3198,7 @@ int gPnZeroDbgAt = 0;
+ // The project this hand adds most to, before its road is priced. null: none.
+ int gPnTopSkipAt = 0;
+ int gPnSenseLogAt = 0;
++int gPnSuperLogAt = 0;
+ int gPnProtLogAt = 0;
+ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool startsOnly = false)
+ {
+@@ -3210,6 +3247,17 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
+ 				+ " owed=" + (PnPairOwed(p.w.pos) ? 1 : 0) + " runSv=" + formatFloat(gPnRunSv, "", 0, 2) + " eta=" + int(p.eta) + " etaMin=" + int(gPnEtaMin) + " dep=" + formatFloat(p.dep, "", 0, 2) + " kept=" + formatFloat(p.w.keptM, "", 0, 2) + " feedE=" + formatFloat(gPnFeedLeftE, "", 0, 1) + " bankE=" + int(gPnBankLeftE)
+ 				+ " owedE=" + int(gPnOwedE) + " eInc=" + int(Eco::EInc()) + " front=" + (PnFrontSlotAt(p.w.pos) ? 1 : 0));
+ 		}
++		if ((p.w.kind == WK_SUPER) && (ai.frame >= gPnSuperLogAt)) {
++			gPnSuperLogAt = ai.frame + 20 * SECOND;
++			AiLog(Factory::T() + "apex: pn-superdbg t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + unit.circuitDef.GetName()
++				+ " i=" + i + " s=" + formatFloat(s, "", 0, 3) + " bestS=" + formatFloat(bestS, "", 0, 3)
++				+ " best=" + ((best is null) ? "-" : best.w.def.GetName()) + " sv=" + formatFloat(p.sv, "", 0, 2)
++				+ " road=" + formatFloat(PnRoad(unit, p), "", 0, 3) + " d=" + int(at.distance2D(p.w.pos))
++				+ " fM=" + formatFloat(PnFedShare(Catalog::gCostM[int(p.w.def.id)], Catalog::BuildSecondsAt(int(p.w.def.id), myBP), gPnFeedLeftM, gPnBankLeftM), "", 0, 2)
++				+ " fE=" + formatFloat(PnFedShare(Catalog::gCostE[int(p.w.def.id)], Catalog::BuildSecondsAt(int(p.w.def.id), myBP), gPnFeedLeftE, gPnBankLeftE), "", 0, 2)
++				+ " displ=" + formatFloat(PnDisplacedSv(myBP), "", 0, 2) + " feedM=" + int(gPnFeedLeftM) + " bankM=" + int(gPnBankLeftM)
++				+ " started=" + ((p.t is null) ? 0 : 1) + " hands=" + p.hands.length());
++		}
+ 		if ((p.w.kind == WK_SENSE) && (ai.frame >= gPnSenseLogAt)) {
+ 			gPnSenseLogAt = ai.frame + 20 * SECOND;
+ 			AiLog(Factory::T() + "apex: pn-sense t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + unit.circuitDef.GetName()
+@@ -3234,6 +3282,8 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
+ 
+ // The best project after the road: a closed road drops that pair for this frame and the next best is taken.
+ int gPnRoadDbgAt = 0;
++int gPnRoadMexAt = 0;
++array<int> gPnRoadWhy(3, 0);
+ PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly = false)
+ {
+ 	for (int tries = 0; tries < 4; ++tries) {
+@@ -3258,6 +3308,16 @@ PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly
+ 			s *= r;
+ 			return p;
+ 		}
++		if (p.w.kind == WK_MEX) {
++			const int why = unit.HotRoadTo(p.w.pos) ? 0 : (PnSitePulled(unit, p) ? 1 : 2);
++			++gPnRoadWhy[why];
++			if (ai.frame >= gPnRoadMexAt) {
++				gPnRoadMexAt = ai.frame + 30 * SECOND;
++				AiLog(Factory::T() + "apex: pn-roadmex t=" + ai.teamId + " hot=" + gPnRoadWhy[0] + " pulled=" + gPnRoadWhy[1]
++					+ " priced=" + gPnRoadWhy[2] + " last=" + unit.circuitDef.GetName() + " d=" + int(unit.GetPos(ai.frame).distance2D(p.w.pos))
++					+ " mexRoad=" + formatFloat(PnMexRoad(unit, p), "", 0, 3) + " sv=" + formatFloat(p.sv, "", 0, 2));
++			}
++		}
+ 		PnExclude(p, int(unit.id));
+ 		++gPnRoad;
+ 	}
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+index 4179dd80..4452e7c8 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+@@ -519,6 +519,20 @@ float UncoveredClusterScan(AIFloat3& out at, int depth = 1)
+ 	return best;
+ }
+ 
++// Seconds one of their silos takes to stock a missile, from the game's silos.
++float SiloStockS()
++{
++	float t = 0.f;
++	for (int d = 1; d <= Catalog::gDefCount; ++d) {
++		if (SuperClassOf(d) != SC_SILO)
++			continue;
++		CCircuitDef@ cd = Catalog::Def(d);
++		if ((cd !is null) && (cd.GetStockTime() > t))
++			t = cd.GetStockTime();
++	}
++	return (t > 1.f) ? t : 120.f;
++}
++
+ // The metal of ours an anti-nuke at `at` keeps from their salvo: under k antis, the missiles past what k stop at once
+ // land, so another anti there saves the share of the salvo it stops beyond them.
+ float AntiPreventsM(const AIFloat3 &in at)
+@@ -527,10 +541,11 @@ float AntiPreventsM(const AIFloat3 &in at)
+ 	const float salvo = float(Brain::NukeSalvoMax());
+ 	const float per = Brain::AntiAtOnce();
+ 	float m = 0.f;
+-	for (uint i = 0; i < gOwnBig.length(); ++i) {
+-		if ((gOwnBig[i] is null) || (gOwnBig[i].circuitDef is null))
+-			continue;
+-		const AIFloat3 p = gOwnBig[i].GetPos(ai.frame);
++	// every building a missile takes, not only the dear ones: counted over buildings of 1,200 metal and up, the base an
++	// anti would cover read 13,400 metal at minute 25 beside the nanos, converters and labs around them (12-17)
++	PfRebuild();
++	for (uint i = 0; i < gPfPos.length(); ++i) {
++		const AIFloat3 p = gPfPos[i];
+ 		if (!OnMap(p) || (p.distance2D(at) >= r))
+ 			continue;
+ 		float share = 1.f;
+@@ -542,7 +557,7 @@ float AntiPreventsM(const AIFloat3 &in at)
+ 		} else if (ProtCovered(PROT_ANTINUKE, p, r)) {
+ 			continue;
+ 		}
+-		m += Catalog::gCostM[int(gOwnBig[i].circuitDef.id)] * share;
++		m += gPfWorth[i] * share;
+ 	}
+ 	return m;
+ }
+@@ -1273,6 +1288,19 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
+ 			Brain::NukeSalvoMax();
+ 			gAntiPrevM = AntiPreventsM(at);
+ 			gain = gAntiPrevM * Brain::gNpFoeRate;
++		} else if (sc == SC_ANTINUKE) {
++			// UNSEEN IS NOT ABSENT: their silo stands deep in their base where nobody scouts, so it is assumed as our
++			// own nukes assume their anti (apex_nuke_assume_from, his), coming in over the half before. Priced as
++			// insurance only, BARb's silo stood 10 minutes over a base with no anti (his Carrot watch, 12-16)
++			const float T = ai.GetTunable("apex_nuke_assume_from", TUNE_NUKE_ASSUME_FROM) * 60.f;
++			const float t = float(ai.frame) / float(SECOND);
++			const float pSilo = (t <= 0.5f * T) ? 0.f : ((t >= T) ? 1.f : ((t - 0.5f * T) / (0.5f * T)));
++			if (pSilo > 0.f) {
++				gAntiPrevM = AntiPreventsM(at);
++				const float g2 = pSilo * gAntiPrevM / SiloStockS();
++				if (g2 > gain)
++					gain = g2;
++			}
+ 		}
+ 		gain *= PlanMul(sc);
+ 		// the seat's war comes in with its ramp -- but not the team's T3 it builds (EcoSeatT3): at the ramp's square
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/deathledger.as b/ai/Unstable/game-side/script/standard/manager/military/deathledger.as
+index 26730257..e3551599 100644
+--- a/ai/Unstable/game-side/script/standard/manager/military/deathledger.as
++++ b/ai/Unstable/game-side/script/standard/manager/military/deathledger.as
+@@ -362,6 +362,7 @@ float LossArmyMult()
+ // power (gPower), not metal; commanders count on both sides. While theirs is the stronger the ARMY row grows by the
+ // ratio and the other rows pay in the normalisation, so the economy keeps a share (his 11-05 and 11-10 rulings).
+ const string TV_PROTPOW = "protpow";
++const string TV_HOMEX = "homex", TV_HOMEZ = "homez";
+ int gProtAt = -999999;
+ int gProtLogAt = 0;
+ float gProtMult = 1.f;
+@@ -394,6 +395,10 @@ float ProtectMult()
+ 			guns += float(n) * Catalog::gPower[d];
+ 	}
+ 	ai.PublishTeamValue(TV_PROTPOW, own + guns);
++	if (Builder::gHomeSet) {
++		ai.PublishTeamValue(TV_HOMEX, Builder::gHomePos.x);
++		ai.PublishTeamValue(TV_HOMEZ, Builder::gHomePos.z);
++	}
+ 	float team = own + guns;
+ 	// Only our AI seats publish their power; a human ally reads 0. Their army is shared over every ally, so the AI
+ 	// seats answer their share of it: with 6 humans beside 2 of ours the whole enemy over our two read 3x+ all game.
+@@ -411,6 +416,22 @@ float ProtectMult()
+ 		team = (t > team) ? t : team;
+ 		share = float(pubN) / float(mates.length());
+ 	}
++	// A PUSH IS ANSWERED BY THE SEAT IT REACHES FIRST: the team's army on the far side of the map cannot get there
++	// in time, so each of our seats weighs the enemy nearest its own base against its own guns and army. Weighed as the
++	// team's total against theirs, a seat lost its commander and base to 39 units at minute 9 while the ratio read 0.99
++	// and its army row never grew (his Hide and Seek team game, 12-16). With one seat this is the team reading.
++	array<float> hx, hz;
++	if ((mates !is null) && (mates.length() > 1)) {
++		for (uint i = 0; i < mates.length(); ++i) {
++			const float x = ai.ReadTeamValue(int(mates[i]), TV_HOMEX, -1.f);
++			const float z = ai.ReadTeamValue(int(mates[i]), TV_HOMEZ, -1.f);
++			if ((x >= 0.f) && (z >= 0.f) && (int(mates[i]) != ai.teamId)) {
++				hx.insertLast(x);
++				hz.insertLast(z);
++			}
++		}
++	}
++	const bool local = Builder::gHomeSet && (hx.length() > 0);
+ 	const float ghost = ai.GetTunable("apex_ghost_weight", TUNE_GHOST_WEIGHT);
+ 	float thr = 0.f;
+ 	const int total = aiEnemyMgr.GetEnemyUnitTotal();
+@@ -418,16 +439,31 @@ float ProtectMult()
+ 		const int d = aiEnemyMgr.GetEnemyUnitDefAt(i);
+ 		if (!ProtectCounts(d) || !Catalog::gMobile[d] || (aiEnemyMgr.GetEnemyUnitLosAt(i) < 0))
+ 			continue;
++		if (local) {
++			const AIFloat3 ep = aiEnemyMgr.GetEnemyUnitPosAt(i);
++			const float dx0 = ep.x - Builder::gHomePos.x, dz0 = ep.z - Builder::gHomePos.z;
++			const float mine = dx0 * dx0 + dz0 * dz0;
++			bool nearer = false;
++			for (uint k = 0; (k < hx.length()) && !nearer; ++k) {
++				const float dx = ep.x - hx[k], dz = ep.z - hz[k];
++				nearer = (dx * dx + dz * dz) < mine;
++			}
++			if (nearer)
++				continue;
++		}
+ 		const bool fresh = (ai.frame - aiEnemyMgr.GetEnemyUnitSeenAt(i)) <= 60 * SECOND;
+ 		thr += Catalog::gPower[d] * (fresh ? 1.f : ghost);
+ 	}
+-	thr *= share;
++	if (local)
++		team = own + guns;
++	else
++		thr *= share;
+ 	const float ratio = thr / ((team > 1.f) ? team : 1.f);
+ 	const float cap = ai.GetTunable("apex_protect_cap", TUNE_PROTECT_CAP);
+ 	gProtMult = (ratio > 1.f) ? ((ratio < cap) ? ratio : cap) : 1.f;
+ 	if (ai.frame >= gProtLogAt) {
+ 		gProtLogAt = ai.frame + 30 * SECOND;
+-		AiLog("apex: protect t=" + ai.teamId + " theirs=" + int(thr) + " share=" + formatFloat(share, "", 0, 2) + " team=" + int(team) + " army=" + int(own)
++		AiLog("apex: protect t=" + ai.teamId + " local=" + (local ? 1 : 0) + " theirs=" + int(thr) + " share=" + formatFloat(share, "", 0, 2) + " team=" + int(team) + " army=" + int(own)
+ 			+ " guns=" + int(guns) + " ratio=" + formatFloat(ratio, "", 0, 2) + " mult=" + formatFloat(gProtMult, "", 0, 2));
+ 	}
+ 	return gProtMult;
+diff --git a/cpp/src/circuit/module/EconomyManager.cpp b/cpp/src/circuit/module/EconomyManager.cpp
+index db3a5022..c620a32f 100644
+--- a/cpp/src/circuit/module/EconomyManager.cpp
++++ b/cpp/src/circuit/module/EconomyManager.cpp
+@@ -34,6 +34,7 @@
+ #include "FeatureDef.h"
+ #include "Team.h"
+ #include "Log.h"
++#include "util/Wind.h"
+ 
+ namespace circuit {
+ 
+@@ -279,7 +280,8 @@ void CEconomyManager::InitHandlers()
+ 	ReadConfig(minEInc);
+ 
+ 	float maxAreaDivCost = .0f;
+-	const float avgWind = (circuit->GetMap()->GetMaxWind() + circuit->GetMap()->GetMinWind()) * 0.5f;
++	const float avgWind = utils::AverageWind(circuit->GetMap()->GetMinWind(), circuit->GetMap()->GetMaxWind());
++	circuit->LOG("apex: wind min=%.1f max=%.1f avg=%.1f mid=%.1f", circuit->GetMap()->GetMinWind(), circuit->GetMap()->GetMaxWind(), avgWind, (circuit->GetMap()->GetMinWind() + circuit->GetMap()->GetMaxWind()) * 0.5f);
+ 
+ 	for (CCircuitDef& cdef : circuit->GetCircuitDefs()) {
+ 		const std::map<std::string, std::string>& customParams = cdef.GetDef()->GetCustomParams();
+@@ -540,7 +542,7 @@ void CEconomyManager::InitEconomyScores()
+ 			if (data.make < 1) {
+ 				data.make = cdef->GetDef()->GetTidalResourceGenerator(energyRes) * circuit->GetMap()->GetTidalStrength();
+ 			} else {
+-				float avgWind = (circuit->GetMap()->GetMaxWind() + circuit->GetMap()->GetMinWind()) * 0.5f;
++				const float avgWind = utils::AverageWind(circuit->GetMap()->GetMinWind(), circuit->GetMap()->GetMaxWind());
+ 				data.make = std::min(avgWind, data.make);
+ 			}
+ 		}
+diff --git a/cpp/src/circuit/unit/CircuitDef.cpp b/cpp/src/circuit/unit/CircuitDef.cpp
+index ad8ff861..d4d35c6c 100644
+--- a/cpp/src/circuit/unit/CircuitDef.cpp
++++ b/cpp/src/circuit/unit/CircuitDef.cpp
+@@ -20,6 +20,7 @@
+ #include "MoveData.h"
+ #include "Map.h"
+ #include "Log.h"
++#include "util/Wind.h"
+ 
+ #include <regex>
+ //#undef NDEBUG
+@@ -329,7 +330,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
+ 	if (makeE < 1.f) {
+ 		const float windGen = def->GetWindResourceGenerator(resE);
+ 		if (windGen >= 1.f) {
+-			const float avgWind = (circuit->GetMap()->GetMaxWind() + circuit->GetMap()->GetMinWind()) * 0.5f;
++			const float avgWind = utils::AverageWind(circuit->GetMap()->GetMinWind(), circuit->GetMap()->GetMaxWind());
+ 			makeE = std::min(avgWind, windGen);
+ 		} else {
+ 			const float tidalGen = def->GetTidalResourceGenerator(resE);
+diff --git a/cpp/src/circuit/util/Wind.h b/cpp/src/circuit/util/Wind.h
+new file mode 100644
+index 00000000..fc933776
+--- /dev/null
++++ b/cpp/src/circuit/util/Wind.h
+@@ -0,0 +1,55 @@
++#ifndef SRC_CIRCUIT_UTIL_WIND_H_
++#define SRC_CIRCUIT_UTIL_WIND_H_
++
++#include <algorithm>
++#include <cmath>
++
++namespace utils {
++
++// The game's own expected wind for a map's range (BAR common/wind_functions.lua, its Monte Carlo table; -1 = not in
++// the table). The midpoint of the range read a 0-20 map at 10 where a turbine averages 14.9.
++inline float AverageWind(float minWind, float maxWind)
++{
++	static const float table[31][31] = {
++	{-1.0f, 0.8f, 1.5f, 2.2f, 3.0f, 3.7f, 4.5f, 5.2f, 6.0f, 6.7f, 7.5f, 8.2f, 9.0f, 9.7f, 10.4f, 11.2f, 11.9f, 12.7f, 13.4f, 14.2f, 14.9f, 15.7f, 16.4f, 17.2f, 17.9f, 18.6f, 19.2f, 19.6f, 20.0f, 20.4f, 20.7f},
++	{-1.0f, -1.0f, 1.6f, 2.3f, 3.0f, 3.8f, 4.5f, 5.2f, 6.0f, 6.7f, 7.5f, 8.2f, 9.0f, 9.7f, 10.4f, 11.2f, 11.9f, 12.7f, 13.4f, 14.2f, 14.9f, 15.7f, 16.4f, 17.2f, 17.9f, 18.6f, 19.2f, 19.6f, 20.0f, 20.4f, 20.7f},
++	{-1.0f, -1.0f, -1.0f, 2.6f, 3.2f, 3.9f, 4.6f, 5.3f, 6.0f, 6.8f, 7.5f, 8.2f, 9.0f, 9.7f, 10.5f, 11.2f, 12.0f, 12.7f, 13.4f, 14.2f, 14.9f, 15.7f, 16.4f, 17.2f, 17.9f, 18.6f, 19.2f, 19.6f, 20.0f, 20.4f, 20.7f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, 3.6f, 4.2f, 4.8f, 5.5f, 6.2f, 6.9f, 7.6f, 8.3f, 9.0f, 9.8f, 10.5f, 11.2f, 12.0f, 12.7f, 13.5f, 14.2f, 15.0f, 15.7f, 16.4f, 17.2f, 17.9f, 18.7f, 19.2f, 19.7f, 20.0f, 20.4f, 20.7f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 4.6f, 5.2f, 5.8f, 6.4f, 7.1f, 7.8f, 8.5f, 9.2f, 9.9f, 10.6f, 11.3f, 12.1f, 12.8f, 13.5f, 14.3f, 15.0f, 15.7f, 16.5f, 17.2f, 18.0f, 18.7f, 19.2f, 19.7f, 20.1f, 20.4f, 20.7f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 5.5f, 6.1f, 6.8f, 7.4f, 8.0f, 8.7f, 9.4f, 10.1f, 10.8f, 11.5f, 12.2f, 12.9f, 13.6f, 14.4f, 15.1f, 15.8f, 16.5f, 17.3f, 18.0f, 18.8f, 19.3f, 19.7f, 20.1f, 20.4f, 20.7f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 6.5f, 7.1f, 7.7f, 8.4f, 9.0f, 9.7f, 10.3f, 11.0f, 11.7f, 12.4f, 13.1f, 13.8f, 14.5f, 15.2f, 15.9f, 16.7f, 17.4f, 18.1f, 18.8f, 19.4f, 19.8f, 20.2f, 20.5f, 20.8f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 7.5f, 8.1f, 8.7f, 9.3f, 10.0f, 10.6f, 11.3f, 11.9f, 12.6f, 13.3f, 14.0f, 14.7f, 15.4f, 16.1f, 16.8f, 17.5f, 18.2f, 19.0f, 19.5f, 19.9f, 20.3f, 20.6f, 20.9f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 8.5f, 9.1f, 9.7f, 10.3f, 11.0f, 11.6f, 12.2f, 12.9f, 13.6f, 14.2f, 14.9f, 15.6f, 16.3f, 17.0f, 17.7f, 18.4f, 19.1f, 19.6f, 20.0f, 20.4f, 20.7f, 21.0f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 9.5f, 10.1f, 10.7f, 11.3f, 11.9f, 12.6f, 13.2f, 13.8f, 14.5f, 15.2f, 15.8f, 16.5f, 17.2f, 17.9f, 18.6f, 19.3f, 19.8f, 20.2f, 20.5f, 20.8f, 21.1f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 10.5f, 11.1f, 11.7f, 12.3f, 12.9f, 13.5f, 14.2f, 14.8f, 15.4f, 16.1f, 16.8f, 17.4f, 18.1f, 18.8f, 19.5f, 20.0f, 20.4f, 20.7f, 21.0f, 21.2f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 11.5f, 12.1f, 12.7f, 13.3f, 13.9f, 14.5f, 15.1f, 15.8f, 16.4f, 17.1f, 17.7f, 18.4f, 19.1f, 19.7f, 20.2f, 20.6f, 20.9f, 21.2f, 21.4f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 12.5f, 13.1f, 13.6f, 14.2f, 14.9f, 15.5f, 16.1f, 16.7f, 17.4f, 18.0f, 18.7f, 19.3f, 20.0f, 20.4f, 20.8f, 21.1f, 21.4f, 21.6f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 13.5f, 14.1f, 14.6f, 15.2f, 15.8f, 16.5f, 17.1f, 17.7f, 18.4f, 19.0f, 19.6f, 20.3f, 20.7f, 21.1f, 21.4f, 21.6f, 21.8f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 14.5f, 15.0f, 15.6f, 16.2f, 16.8f, 17.4f, 18.1f, 18.7f, 19.3f, 20.0f, 20.6f, 21.0f, 21.3f, 21.6f, 21.8f, 22.0f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 15.5f, 16.0f, 16.6f, 17.2f, 17.8f, 18.4f, 19.0f, 19.6f, 20.3f, 20.9f, 21.3f, 21.6f, 21.9f, 22.1f, 22.3f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 16.5f, 17.0f, 17.6f, 18.2f, 18.8f, 19.4f, 20.0f, 20.6f, 21.3f, 21.7f, 21.9f, 22.2f, 22.4f, 22.5f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 17.5f, 18.0f, 18.6f, 19.2f, 19.8f, 20.4f, 21.0f, 21.6f, 22.0f, 22.3f, 22.5f, 22.7f, 22.8f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 18.5f, 19.0f, 19.6f, 20.2f, 20.8f, 21.4f, 22.0f, 22.4f, 22.6f, 22.8f, 23.0f, 23.1f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 19.5f, 20.0f, 20.6f, 21.2f, 21.8f, 22.4f, 22.7f, 22.9f, 23.1f, 23.2f, 23.4f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 20.4f, 21.0f, 21.6f, 22.2f, 22.8f, 23.1f, 23.3f, 23.4f, 23.6f, 23.7f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 21.4f, 22.0f, 22.6f, 23.2f, 23.5f, 23.6f, 23.8f, 23.9f, 24.0f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 22.4f, 23.0f, 23.6f, 23.8f, 24.0f, 24.1f, 24.2f, 24.2f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 23.4f, 24.0f, 24.2f, 24.4f, 24.4f, 24.5f, 24.5f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 24.4f, 24.6f, 24.7f, 24.7f, 24.8f, 24.8f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f},
++	{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f},
++	};
++	const int mn = (int)std::lround(minWind), mx = (int)std::lround(maxWind);
++	if ((mn >= 0) && (mx >= 0) && (mn < 31) && (mx < 31) && (std::fabs(minWind - mn) < 1e-3f)
++			&& (std::fabs(maxWind - mx) < 1e-3f) && (table[mn][mx] >= 0.f))
++		return table[mn][mx];
++	return std::max(minWind, maxWind * 0.75f);
++}
++
++}  // namespace utils
++
++#endif  // SRC_CIRCUIT_UTIL_WIND_H_

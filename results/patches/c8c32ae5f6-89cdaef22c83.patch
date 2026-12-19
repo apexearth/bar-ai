@@ -1,0 +1,232 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+index 2c17256f..ce20ec60 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+@@ -102,6 +102,7 @@ const array<bool>@ TechReach(int lab)
+ 	return r;
+ }
+ 
++int gPoolConvLogAt = 0;
+ bool PoolAdmits(int d, const array<bool>@ reach)
+ {
+ 	return CanBuildEver(d) || ((reach !is null) && (d < int(reach.length())) && reach[d]);
+@@ -461,6 +462,12 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
+ 				bestC = d;
+ 			}
+ 		}
++		if (ai.frame >= gPoolConvLogAt) {
++			gPoolConvLogAt = ai.frame + 60 * SECOND;
++			AiLog("apex: pool-conv t=" + ai.teamId + " exc=" + int(gEExcessEma) + " sur=" + int(gESurplusEma)
++				+ " inFlight=" + int(ConvCapInFlight()) + " spill=" + int(spill)
++				+ " best=" + ((bestC > 0) ? Catalog::Def(bestC).GetName() : "-") + " reach=" + ((reach !is null) ? 1 : 0));
++		}
+ 		if (bestC > 0) {
+ 			const float cap = Catalog::gConvCapacity[bestC];
+ 			const int n = int(spill / cap) + 1;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/tools/contract.py b/tools/contract.py
+index fcdec23e..6b24b5ce 100644
+--- a/tools/contract.py
++++ b/tools/contract.py
+@@ -1484,6 +1484,69 @@ def upgrades_lost_share(s: Seat):
+     return lost / built if built > 0 else None
+ 
+ 
++SILO = re.compile(r"^(arm|cor|leg)silo$")
++ANTI = re.compile(r"^(armamd|corfmd|legabm|armscab|cormabm)$")
++SHIELD = re.compile(r"^(armgate|corgate|legdeflector)$")
++LONG_GUN = re.compile(r"^(armbrtha|corint|leglrpc|armvulc|corbuzz|legstarfall)$")
++
++
++def _counts(r: dict) -> dict[str, int]:
++    out = {}
++    for kv in str(r.get("unitCount", "")).split(","):
++        if ":" in kv:
++            k, v = kv.split(":", 1)
++            try:
++                out[k] = int(v)
++            except ValueError:
++                pass
++    return out
++
++
++def _has(r: dict, pat) -> bool:
++    return any(v > 0 for k, v in _counts(r).items() if pat.match(k))
++
++
++def silo_without_anti_minutes(s: Seat):
++    """12-17, his Cortex game on Red Comet: past minute 30 with their nuke silo standing and no anti-nuke of ours.
++    Minutes an enemy silo stood while we had no anti-nuke; None when they never built one."""
++    if not s.stats or not s.foes:
++        return None
++    foe_rows = [r for f in s.foes for r in f.stats if _has(r, SILO)]
++    if not foe_rows:
++        return None
++    silo_frames = sorted({r["frame"] for r in foe_rows})
++    ours = {r["frame"]: _has(r, ANTI) for r in s.stats}
++    bare = sum(1 for f in silo_frames if not ours.get(f, False))
++    step = (s.stats[1]["frame"] - s.stats[0]["frame"]) if len(s.stats) > 1 else 1800
++    return bare * step / 1800.0
++
++
++def energy_spilled_share_late(s: Seat):
++    """12-17, his Cortex game: 12,000 energy a second and 14 basic converters with one advanced; energy is not turned
++    into metal. Share of the energy produced after minute 10 that spilled from a full bank."""
++    rows = [r for r in s.stats if r["frame"] >= 10 * 1800]
++    if len(rows) < 2:
++        return None
++    made = rows[-1].get("energyProduced", 0.0) - rows[0].get("energyProduced", 0.0)
++    spilt = rows[-1].get("energyExcess", 0.0) - rows[0].get("energyExcess", 0.0)
++    return spilt / made if made > 0 else None
++
++
++def shelled_without_shield_metal(s: Seat):
++    """12-17, his Cortex game: their long-range plasma cannon shelled our advanced solars and we built no shield.
++    Metal of our buildings their long-range guns killed while we had no shield standing, per game; None when no
++    long-range gun killed anything of ours."""
++    kills = [(f, u) for f, u, k in s.deaths if LONG_GUN.match(k or "") and unit_speed(u) == 0.0]
++    if not kills or not s.stats:
++        return None
++    total = 0.0
++    for f, u in kills:
++        r = min(s.stats, key=lambda r: abs(r["frame"] - f))
++        if not _has(r, SHIELD):
++            total += s.cost.get(u, 0.0)
++    return total
++
++
+ GANTRY = re.compile(r"^(arm|cor|leg)(gant|shltx|gantuw|shltxuw)$")
+ ADV_PLANT = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy)$")
+ 
+@@ -2943,6 +3006,9 @@ CHECKS = [
+     ("tower frames started and never finished", towers_left_unfinished, "mean", 0.10, 0.0),
+     ("half-built frames left with nobody building", half_built_left, "mean", 0.5, 0.0),
+     ("share of advanced extractors the enemy killed", upgrades_lost_share, "mean", 0.05, 0.0),
++    ("minutes their nuke silo stood with no anti-nuke of ours", silo_without_anti_minutes, "mean", 1.0, 0.0),
++    ("share of energy spilled after minute 10", energy_spilled_share_late, "mean", 0.05, 0.0),
++    ("building metal killed by long-range guns with no shield standing", shelled_without_shield_metal, "mean", 500.0, 0.0),
+     ("share of gun metal started in the middle of the map, minutes 10-20 (neg)", guns_on_the_middle_neg, "mean", 0.10, None),
+     ("basic share of solar-type generator starts, minutes 8-20", basic_energy_share_late, "mean", 0.10, 0.0),
+     ("minutes until a lost extractor spot is retaken", mex_spots_left_lost, "mean", 1.0, None),

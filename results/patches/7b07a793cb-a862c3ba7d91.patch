@@ -1,0 +1,966 @@
+diff --git a/ai/Unstable/game-side/script/standard/main.as b/ai/Unstable/game-side/script/standard/main.as
+index e0625227..4716458c 100644
+--- a/ai/Unstable/game-side/script/standard/main.as
++++ b/ai/Unstable/game-side/script/standard/main.as
+@@ -258,7 +258,6 @@ void UpdateChunk(int c)
+ 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateNnPost(); Perf::Add("up.nnpost", _t); }
+ 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Military::UpdateHunt(); Perf::Add("up.hunt", _t); }
+ 	} else if (c == 7) {
+-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Military::UpdateLooks(); Perf::Add("up.looks", _t); }
+ 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::UpdateDefNet(); Perf::Add("up.defnet", _t); }
+ 		{ double _t = Perf::T0(); Market::KeepOutUpdate(); Perf::Add("up.keepout", _t); }
+ 		{ double _t = Perf::T0(); Market::ShelledUpdate(); Perf::Add("up.shelled", _t); }
+diff --git a/ai/Unstable/game-side/script/standard/manager/air/update.as b/ai/Unstable/game-side/script/standard/manager/air/update.as
+index 1d7baf97..7a2e2d6b 100644
+--- a/ai/Unstable/game-side/script/standard/manager/air/update.as
++++ b/ai/Unstable/game-side/script/standard/manager/air/update.as
+@@ -568,7 +568,6 @@ bool LookDispatch(CCircuitUnit@ unit)
+ 	gLookTarget = over;
+ 	gLookSeen0 = aiEnemyMgr.GetEnemyStructCost();
+ 	++gLookFlown;
+-	Military::LookDrop(Military::LOOK_WING);
+ 	AiLog(Factory::T() + "apex: air look " + unit.circuitDef.GetName()
+ 		+ " #" + unit.id + " -> " + int(over.x) + "," + int(over.z)
+ 		+ ((gLookLeg == 0) ? (" via " + int(gLookWay.x) + "," + int(gLookWay.z)) : "")
+@@ -751,8 +750,6 @@ void ScoutOverflight()
+ 	AIFloat3 base = Front::FoeAnchor();
+ 	if (!OnMap(base))
+ 		base = foe;
+-	// The first scouts fly the wanted looks (Military::LookTake), best first.
+-	int looked = 0;
+ 	int sent = 0;
+ 	string firstName = "";
+ 	const array<int>@ ownedS = Market::OwnedDefs();
+@@ -772,28 +769,22 @@ void ScoutOverflight()
+ 			if ((us[i] is null) || (us[i].CmdQueueSize() > 0)
+ 				|| (int(us[i].id) == gLookScout))
+ 				continue;
+-			AIFloat3 over;
+-			const bool trip = IsLookDef(d) && Military::LookTake(us[i], Military::LOOK_AIR, over);
+-			if (trip) {
+-				++looked;
+-			} else {
+-				const int k = sent - looked;
+-				const AIFloat3 at = ((k % 2) == 0) ? foe : base;
+-				const float ang = (float((ai.frame / SECOND) % 8) + float(k) * 2.4f) * 0.785398f;
+-				over = at + AIFloat3(cos(ang), 0.f, sin(ang)) * (500.f * float(1 + (k / 2) % 3));
+-				if (!OnMap(over))
+-					over = at;
+-			}
++			const int k = sent;
++			const AIFloat3 at = ((k % 2) == 0) ? foe : base;
++			const float ang = (float((ai.frame / SECOND) % 8) + float(k) * 2.4f) * 0.785398f;
++			AIFloat3 over = at + AIFloat3(cos(ang), 0.f, sin(ang)) * (500.f * float(1 + (k / 2) % 3));
++			if (!OnMap(over))
++				over = at;
+ 			us[i].CmdMoveTo(over);
+-			if (trip || (sent == 0))
+-				Cover(us[i], over, trip ? "look-trip" : "overflight");
++			if (sent == 0)
++				Cover(us[i], over, "overflight");
+ 			if (sent == 0)
+ 				firstName = Catalog::Def(d).GetName();
+ 			++sent;
+ 		}
+ 	}
+ 	if (sent > 0)
+-		AiLog("apex: overflight " + firstName + " sent=" + sent + " look=" + looked
++		AiLog("apex: overflight " + firstName + " sent=" + sent
+ 			+ " army=" + int(foe.x) + "," + int(foe.z) + " base=" + int(base.x) + "," + int(base.z));
+ }
+ 
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/production.as b/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
+index 02f7b84b..4167738d 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/production.as
+@@ -59,9 +59,7 @@ float LookGainNow(int d, float fillS, bool ebOn)
+ {
+ 	const float gainLk = Air::LookGainFor(d, fillS);
+ 	const float gainW = ebOn ? EarlyBallScoutGain(d, fillS) : Air::WatchGainFor(d, fillS);
+-	const float gainTrip = Military::LookBuyGain(d, fillS);
+-	float g = (gainLk > gainW) ? gainLk : gainW;
+-	return (gainTrip > g) ? gainTrip : g;
++	return (gainLk > gainW) ? gainLk : gainW;
+ }
+ 
+ // The best power-per-metal a factory can field, tier fades included -- the
+@@ -2496,13 +2494,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
+ 			// wing's look are themselves registered as looks.
+ 			const float gainLk = Air::LookGainFor(d, fillS);
+ 			const float gainW = ebOn ? EarlyBallScoutGain(d, fillS) : Air::WatchGainFor(d, fillS);
+-			const float gainTrip = Military::LookBuyGain(d, fillS);
+ 			float gainL = (gainLk > gainW) ? gainLk : gainW;
+ 			string why = (gainW > gainLk) ? ":watch(v" : ":look(v";
+-			if (gainTrip > gainL) {
+-				gainL = gainTrip;
+-				why = ":trip(v";
+-			}
+ 			if (int(gLookRaw.length()) <= d)
+ 				gLookRaw.resize(d + 1);
+ 			gLookRaw[d] = gainL;
+@@ -2517,21 +2510,6 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
+ 					prank += " " + Catalog::Def(d).GetName() + why + formatFloat(vL, "", 0, 3) + ")";
+ 			}
+ 		}
+-		// THE WANTED LOOKS, on the ground: a scout bought for the trip no
+-		// scout we have can fly (Military::LookBuyGain), under the fleet cap.
+-		if (!Catalog::gBuilder[d] && (Military::LookScoutOf(d) == 2)
+-			&& (ScoutFleetHave() < RezFleetCap())) {
+-			const float gainG = Military::LookBuyGain(d, fillS) * roleMul;
+-			if (gainG > 0.f) {
+-				const float vG = gainG / Catalog::gCostM[d];
+-				candDef.insertLast(d);
+-				candV.insertLast(vG);
+-				candGain.insertLast(gainG);
+-				sumV += vG;
+-				if (prankNow)
+-					prank += " " + Catalog::Def(d).GetName() + ":trip(v" + formatFloat(vG, "", 0, 3) + ")";
+-			}
+-		}
+ 		// THE SCOUT FLIGHT: planes massed to see their base (Air::FlightGainFor).
+ 		if (!Catalog::gBuilder[d] && Air::IsFlightDef(d) && !(ebOn && Air::IsLookDef(d))) {
+ 			const float gainF = Air::FlightGainFor(d, fillS) * roleMul;
+diff --git a/ai/Unstable/game-side/script/standard/manager/military.as b/ai/Unstable/game-side/script/standard/manager/military.as
+index ff934202..c4fc8188 100644
+--- a/ai/Unstable/game-side/script/standard/manager/military.as
++++ b/ai/Unstable/game-side/script/standard/manager/military.as
+@@ -13,7 +13,6 @@
+ #include "military/foemem.as"       // their army remembered out of sight, by unit
+ #include "military/armyest.as"      // one army count for both sides (ours + allies, their believed)
+ #include "military/stance.as"       // the enemy's stance; budget answer + scout demand
+-#include "military/looks.as"        // wanted looks: what a decision would pay to see, and the scouts sent for it
+ #include "military/jamsight.as"     // apex_jam_sight: the force we suspect where radar goes dark, and what seeing it is worth
+ #include "military/posture.as"      // raid caution, team push, corridors
+ #include "military/unblock.as"      // units walled in by our own buildings
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/hooks.as b/ai/Unstable/game-side/script/standard/manager/military/hooks.as
+index f0955a9b..78eac1c2 100644
+--- a/ai/Unstable/game-side/script/standard/manager/military/hooks.as
++++ b/ai/Unstable/game-side/script/standard/manager/military/hooks.as
+@@ -539,8 +539,6 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
+ 	}
+ 	if (Air::HoldsUnit(unit))
+ 		return null;
+-	if (LookHolds(unit))
+-		return null;
+ 	if (Factory::HoldsLateFighter(unit))
+ 		return null;
+ 	if (Market::AatOn() && Market::AatGroundAADef(int(cdef.id))) {
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/jamsight.as b/ai/Unstable/game-side/script/standard/manager/military/jamsight.as
+index 32e511fa..a4022579 100644
+--- a/ai/Unstable/game-side/script/standard/manager/military/jamsight.as
++++ b/ai/Unstable/game-side/script/standard/manager/military/jamsight.as
+@@ -429,15 +429,6 @@ bool JsWatched(const AIFloat3& in c)
+ 	return false;
+ }
+ 
+-bool JsLookClaimed(const AIFloat3& in c)
+-{
+-	for (uint i = 0; i < gLkKind.length(); ++i) {
+-		if ((gLkKind[i] == LOOK_JAM) && (gLkBy[i] >= 0) && (gLkPos[i].distance2D(c) < LOOK_MERGE_R))
+-			return true;
+-	}
+-	return false;
+-}
+-
+ // The force near p that could reach a disc of radius r around it.
+ float JsSuspectM(const AIFloat3& in p, float r)
+ {
+@@ -547,7 +538,7 @@ void JsUpdate()
+ 			gJpDone[i] = false;
+ 			++gJsLookN;
+ 			++gJsLookNT;
+-			if ((gJpOrder[i] >= 0) || JsLookClaimed(c))
++			if (gJpOrder[i] >= 0)
+ 				++gJsLookOrd;
+ 		}
+ 		gJpDecay[i] = pow(2.718282f, -float(ai.frame - gJpEv[i]) / tau) * (1.f - seen[i]);
+@@ -674,8 +665,6 @@ void JsPrice()
+ 		const float hz = Market::gRkAnchor * m / (m + army + cover);
+ 		gJpW[i] = stake * hz * Market::ShortWith(c, cover, m)
+ 				+ gJpHit[i] * gJpDecay[i] / ((tau > 1.f) ? tau : 180.f);
+-		if (JamSightOn() && !gJpCovered[i] && !StockArmy() && (gJpW[i] > 0.f))
+-			NoteLook(LOOK_JAM, c, gJpW[i] * ((fill > 1.f) ? fill : 180.f), 12);
+ 	}
+ }
+ 
+@@ -724,7 +713,6 @@ void JsLog()
+ 		+ " vanish=" + gJsVanN + "/" + int(gJsVanM) + " vanishOut=" + gJsVanOut
+ 		+ " hit=" + gJsHitN + "/" + int(gJsHitM) + " hitT=" + gJsHitNT + "/" + int(gJsHitMT)
+ 		+ " orders=" + gJsOrdN + " ordersT=" + gJsOrdNT
+-		+ " looks=" + gLkNoted[LOOK_JAM] + "/s" + gLkSettled[LOOK_JAM]
+ 		+ " looked=" + gJsLookN + "/ord" + gJsLookOrd + " lookedT=" + gJsLookNT
+ 		+ " revealed=" + gJsRevN + "/" + int(gJsRevM) + " revealedT=" + gJsRevNT + "/" + int(gJsRevMT)
+ 		+ " top=" + ((top == "") ? "-" : top)
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/looks.as b/ai/Unstable/game-side/script/standard/manager/military/looks.as
+deleted file mode 100644
+index f6c7169b..00000000
+--- a/ai/Unstable/game-side/script/standard/manager/military/looks.as
++++ /dev/null
+@@ -1,459 +0,0 @@
+-namespace Military {
+-
+-// WANTED LOOKS (priority #7, 2026-10-08). A decision waiting on something it
+-// cannot see registers a look: a place, and the metal its expected outcome
+-// moves by if it knew. Scouts are bought and sent on the trips those looks
+-// make; how many is an output of the looks, not a rule.
+-const int LOOK_SIEGE = 0, LOOK_RAID = 1, LOOK_HUNT = 2, LOOK_WING = 3, LOOK_SILENCE = 4, LOOK_JAM = 5, LOOK_KINDS = 6;
+-const int LOOK_MAX = 32;          // memory: the cheapest look is evicted
+-const float LOOK_MERGE_R = 500.f; // the DLL's spot-wanted merge radius
+-const float LOOK_TRIP_R = 600.f;  // one cheap scout's sight, near enough
+-const int LOOK_AIR = 0, LOOK_GROUND = 1;
+-
+-array<int> gLkKind;
+-array<AIFloat3> gLkPos;
+-array<float> gLkVal;
+-array<int> gLkUntil;
+-array<int> gLkBy;        // the scout flying to it, -1 none
+-
+-array<int> gLcId;        // one claim per scout on a trip
+-array<int> gLcDom;
+-array<int> gLcUntil;
+-array<AIFloat3> gLcPos;
+-array<int> gLcSeen;
+-
+-array<AIFloat3> gLtPos;  // unclaimed trips, best first
+-array<float> gLtVal;
+-
+-array<int> gLkScoutOf;   // by def: 0 not a scout, 1 air, 2 ground
+-array<int> gLkScoutDefs;
+-
+-array<int> gLkSent = {0, 0};
+-array<int> gLkGot = {0, 0};
+-array<int> gLkLost = {0, 0};
+-array<int> gLkNoted(LOOK_KINDS, 0);
+-array<int> gLkSettled(LOOK_KINDS, 0);
+-int gLkOwnFree = 0;
+-int gLkNextAt = 0, gLkLogAt = 0, gLkEvictN = 0, gLkPullN = 0, gLkTakeN = 0;
+-
+-string LookKindName(int k)
+-{
+-	if (k == LOOK_SIEGE) return "siege";
+-	if (k == LOOK_RAID) return "raid";
+-	if (k == LOOK_HUNT) return "hunt";
+-	if (k == LOOK_WING) return "wing";
+-	if (k == LOOK_JAM) return "jam";
+-	return "silence";
+-}
+-
+-void LookRemove(uint i)
+-{
+-	gLkKind.removeAt(i);
+-	gLkPos.removeAt(i);
+-	gLkVal.removeAt(i);
+-	gLkUntil.removeAt(i);
+-	gLkBy.removeAt(i);
+-}
+-
+-void NoteLook(int kind, const AIFloat3& in at, float valueM, int ttlS)
+-{
+-	if ((valueM <= 0.f) || (kind < 0) || (kind >= LOOK_KINDS) || !OnMap(at) || ai.IsPosInLos(at))
+-		return;
+-	++gLkNoted[kind];
+-	const int until = ai.frame + ttlS * SECOND;
+-	int low = -1;
+-	for (uint i = 0; i < gLkKind.length(); ++i) {
+-		if ((gLkKind[i] == kind) && (gLkPos[i].distance2D(at) < LOOK_MERGE_R)) {
+-			gLkVal[i] = valueM;
+-			if (until > gLkUntil[i])
+-				gLkUntil[i] = until;
+-			return;
+-		}
+-		if ((gLkBy[i] < 0) && ((low < 0) || (gLkVal[i] < gLkVal[low])))
+-			low = int(i);
+-	}
+-	if (int(gLkKind.length()) >= LOOK_MAX) {
+-		if ((low < 0) || (gLkVal[low] >= valueM))
+-			return;
+-		++gLkEvictN;
+-		LookRemove(uint(low));
+-	}
+-	gLkKind.insertLast(kind);
+-	gLkPos.insertLast(at);
+-	gLkVal.insertLast(valueM);
+-	gLkUntil.insertLast(until);
+-	gLkBy.insertLast(-1);
+-}
+-
+-void LookDrop(int kind)
+-{
+-	for (int i = int(gLkKind.length()) - 1; i >= 0; --i) {
+-		if ((gLkKind[i] == kind) && (gLkBy[i] < 0))
+-			LookRemove(uint(i));
+-	}
+-}
+-
+-bool LookGroundDef(int d)
+-{
+-	return Market::IsLateScout(d) && !Catalog::gFloater[d] && !Catalog::gSub[d];
+-}
+-
+-int LookScoutOf(int d)
+-{
+-	return ((d > 0) && (d < int(gLkScoutOf.length()))) ? gLkScoutOf[d] : 0;
+-}
+-
+-void LookDefs()
+-{
+-	if (gLkScoutOf.length() > 0)
+-		return;
+-	gLkScoutOf.resize(uint(Catalog::gDefCount + 1));
+-	gLkScoutDefs.resize(0);
+-	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+-		int k = 0;
+-		if (Air::IsLookDef(d))
+-			k = 1;
+-		else if (Catalog::gAvailable[d] && LookGroundDef(d))
+-			k = 2;
+-		gLkScoutOf[d] = k;
+-		if (k > 0)
+-			gLkScoutDefs.insertLast(d);
+-	}
+-}
+-
+-// The share of trips that came back with something, this game's own flights.
+-float LookP(int dom)
+-{
+-	return float(gLkGot[dom] + 1) / float(gLkSent[dom] + 2);
+-}
+-
+-int LookClaimIdx(int id)
+-{
+-	for (uint c = 0; c < gLcId.length(); ++c) {
+-		if (gLcId[c] == id)
+-			return int(c);
+-	}
+-	return -1;
+-}
+-
+-void LookEndClaim(uint c, const string& in why)
+-{
+-	const int id = gLcId[c];
+-	const int dom = gLcDom[c];
+-	if (gLcSeen[c] > 0)
+-		++gLkGot[dom];
+-	else if (why == "lost")
+-		++gLkLost[dom];
+-	for (uint i = 0; i < gLkBy.length(); ++i) {
+-		if (gLkBy[i] == id)
+-			gLkBy[i] = -1;
+-	}
+-	AiLog(Factory::T() + "apex: look-done t=" + ai.teamId + " #" + id
+-		+ " dom=" + ((dom == LOOK_AIR) ? "air" : "ground") + " why=" + why
+-		+ " seen=" + gLcSeen[c] + " p=" + formatFloat(LookP(dom), "", 0, 2));
+-	gLcId.removeAt(c);
+-	gLcDom.removeAt(c);
+-	gLcUntil.removeAt(c);
+-	gLcPos.removeAt(c);
+-	gLcSeen.removeAt(c);
+-}
+-
+-// Seen places settle their looks; a scout's trip ends when it arrives, dies
+-// or runs out of time.
+-void LookSettle()
+-{
+-	for (int i = int(gLkKind.length()) - 1; i >= 0; --i) {
+-		if (ai.IsPosInLos(gLkPos[i])) {
+-			++gLkSettled[gLkKind[i]];
+-			if (gLkBy[i] >= 0) {
+-				const int c = LookClaimIdx(gLkBy[i]);
+-				if (c >= 0)
+-					++gLcSeen[c];
+-			}
+-			LookRemove(uint(i));
+-		} else if ((gLkBy[i] < 0) && (ai.frame > gLkUntil[i])) {
+-			LookRemove(uint(i));
+-		}
+-	}
+-	for (int c = int(gLcId.length()) - 1; c >= 0; --c) {
+-		CCircuitUnit@ u = ai.GetTeamUnit(Id(gLcId[c]));
+-		if (u is null)
+-			LookEndClaim(uint(c), "lost");
+-		else if (u.GetPos(ai.frame).distance2D(gLcPos[c]) < 300.f)
+-			LookEndClaim(uint(c), "arrived");
+-		else if (ai.frame > gLcUntil[c])
+-			LookEndClaim(uint(c), "timeout");
+-	}
+-}
+-
+-void LookTrips()
+-{
+-	gLtPos.resize(0);
+-	gLtVal.resize(0);
+-	const uint n = gLkKind.length();
+-	array<float> s(n, 0.f);
+-	array<bool> used(n, false);
+-	for (uint i = 0; i < n; ++i) {
+-		if (gLkBy[i] >= 0) {
+-			used[i] = true;
+-			continue;
+-		}
+-		for (uint j = 0; j < n; ++j) {
+-			if ((gLkBy[j] < 0) && (gLkPos[i].distance2D(gLkPos[j]) < LOOK_TRIP_R))
+-				s[i] += gLkVal[j];
+-		}
+-	}
+-	for (uint pass = 0; pass < n; ++pass) {
+-		int b = -1;
+-		for (uint i = 0; i < n; ++i) {
+-			if (!used[i] && ((b < 0) || (s[i] > s[b])))
+-				b = int(i);
+-		}
+-		if (b < 0)
+-			break;
+-		float v = 0.f;
+-		for (uint j = 0; j < n; ++j) {
+-			if (!used[j] && (gLkPos[b].distance2D(gLkPos[j]) < LOOK_TRIP_R)) {
+-				v += gLkVal[j];
+-				used[j] = true;
+-			}
+-		}
+-		uint at = gLtVal.length();
+-		while ((at > 0) && (gLtVal[at - 1] < v))
+-			--at;
+-		gLtVal.insertAt(at, v);
+-		gLtPos.insertAt(at, gLkPos[b]);
+-	}
+-}
+-
+-// Scouts standing that no trip holds; the queue is added live by the buyer.
+-void LookFleet()
+-{
+-	int own = 0;
+-	for (uint k = 0; k < gLkScoutDefs.length(); ++k) {
+-		const int d = gLkScoutDefs[k];
+-		if (d < int(Market::gOwnCount.length()))
+-			own += Market::gOwnCount[d];
+-	}
+-	own -= int(gLcId.length());
+-	if (Air::LookOut())
+-		--own;
+-	gLkOwnFree = (own > 0) ? own : 0;
+-}
+-
+-int LookPendScouts()
+-{
+-	int n = 0;
+-	for (uint k = 0; k < gLkScoutDefs.length(); ++k)
+-		n += Brain::PendAnyOf(gLkScoutDefs[k]);
+-	return n;
+-}
+-
+-// The trip one more scout would fly: past every trip the scouts we have and
+-// have queued can already take.
+-float LookMarginal()
+-{
+-	const int k = gLkOwnFree + LookPendScouts();
+-	return (k < int(gLtVal.length())) ? gLtVal[k] : 0.f;
+-}
+-
+-// The production price of one more scout of def d, metal/s: the trip it would
+-// fly times the share of trips that deliver, and only if that returns the
+-// scout's own cost.
+-float LookBuyGain(int d, float fillSec)
+-{
+-	const int dom = (LookScoutOf(d) == 1) ? LOOK_AIR : ((LookScoutOf(d) == 2) ? LOOK_GROUND : -1);
+-	if ((dom < 0) || (gLtVal.length() == 0))
+-		return 0.f;
+-	if ((dom == LOOK_AIR) && Air::ScoutsDie())
+-		return 0.f;
+-	const float v = LookMarginal() * LookP(dom);
+-	if (v < Catalog::gCostM[d])
+-		return 0.f;
+-	return v / ((fillSec > 1.f) ? fillSec : 180.f);
+-}
+-
+-// Hand the best trip this scout should fly to it: claimed, so no other scout
+-// is sent the same way. Worth it when what the look delivers beats what the
+-// scout is expected to lose getting there.
+-bool LookTake(CCircuitUnit@ u, int dom, AIFloat3& out over)
+-{
+-	if ((u is null) || (u.circuitDef is null) || (gLtVal.length() == 0))
+-		return false;
+-	if (LookClaimIdx(int(u.id)) >= 0)
+-		return false;
+-	const int d = int(u.circuitDef.id);
+-	const float p = LookP(dom);
+-	if (gLtVal[0] * p < Catalog::gCostM[d] * (1.f - p))
+-		return false;
+-	over = gLtPos[0];
+-	const float val = gLtVal[0];
+-	gLtPos.removeAt(0);
+-	gLtVal.removeAt(0);
+-	for (uint i = 0; i < gLkKind.length(); ++i) {
+-		if ((gLkBy[i] < 0) && (gLkPos[i].distance2D(over) < LOOK_TRIP_R))
+-			gLkBy[i] = int(u.id);
+-	}
+-	const float dist = u.GetPos(ai.frame).distance2D(over);
+-	const float spd = (Catalog::gSpeed[d] > 1.f) ? Catalog::gSpeed[d] : 30.f;
+-	gLcId.insertLast(int(u.id));
+-	gLcDom.insertLast(dom);
+-	gLcUntil.insertLast(ai.frame + int(2.f * dist / spd + 15.f) * SECOND);
+-	gLcPos.insertLast(over);
+-	gLcSeen.insertLast(0);
+-	++gLkSent[dom];
+-	if (gLkOwnFree > 0)
+-		--gLkOwnFree;
+-	AiLog(Factory::T() + "apex: look-send t=" + ai.teamId + " " + u.circuitDef.GetName()
+-		+ " #" + u.id + " -> " + int(over.x) + "," + int(over.z)
+-		+ " v=" + int(val) + " p=" + formatFloat(p, "", 0, 2) + " trips=" + gLtVal.length());
+-	return true;
+-}
+-
+-// Called from AiMakeTask for every unit: a scout on a trip keeps its move
+-// order, and a fresh ground scout takes the best trip before stock routing.
+-bool LookHolds(CCircuitUnit@ unit)
+-{
+-	const int k = LookScoutOf(int(unit.circuitDef.id));
+-	if (k == 0)
+-		return false;
+-	if (LookClaimIdx(int(unit.id)) >= 0)
+-		return true;
+-	if (k != 2)
+-		return false;
+-	AIFloat3 over;
+-	if (!LookTake(unit, LOOK_GROUND, over))
+-		return false;
+-	unit.CmdMoveTo(over);
+-	++gLkTakeN;
+-	return true;
+-}
+-
+-// One ground scout a clock is taken off map-coverage or the attack for the
+-// best trip no one flies.
+-void LookPull()
+-{
+-	if (gLtVal.length() == 0)
+-		return;
+-	const AIFloat3 to = gLtPos[0];
+-	CCircuitUnit@ best = null;
+-	float bd = 0.f;
+-	for (uint k = 0; k < gLkScoutDefs.length(); ++k) {
+-		const int d = gLkScoutDefs[k];
+-		if ((LookScoutOf(d) != 2) || (d >= int(Market::gOwnCount.length())) || (Market::gOwnCount[d] <= 0))
+-			continue;
+-		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(d), to, 0.f);
+-		if (us is null)
+-			continue;
+-		for (uint i = 0; i < us.length(); ++i) {
+-			CCircuitUnit@ u = us[i];
+-			if ((u is null) || (LookClaimIdx(int(u.id)) >= 0))
+-				continue;
+-			IUnitTask@ t = u.task;
+-			if (t is null)
+-				continue;
+-			const int tt = t.GetType();
+-			if (tt == Task::Type::FIGHTER) {
+-				const int ft = t.GetFightType();
+-				if ((ft != int(Task::FightType::SCOUT)) && (ft != int(Task::FightType::ATTACK)))
+-					continue;
+-			} else if (tt != Task::Type::IDLE) {
+-				continue;
+-			}
+-			const float dd = u.GetPos(ai.frame).distance2D(to);
+-			if ((best is null) || (dd < bd)) {
+-				@best = u;
+-				bd = dd;
+-			}
+-		}
+-	}
+-	if (best is null)
+-		return;
+-	AIFloat3 over;
+-	if (!LookTake(best, LOOK_GROUND, over))
+-		return;
+-	IUnitTask@ bt = best.task;
+-	if ((bt !is null) && (bt.GetType() == Task::Type::FIGHTER))
+-		bt.RemoveUnit(best);
+-	best.CmdMoveTo(over);
+-	++gLkPullN;
+-}
+-
+-void LookSiege()
+-{
+-	const int n = aiMilitaryMgr.GetSpotWantedCount();
+-	for (int i = 0; i < n; ++i) {
+-		const AIFloat3 p = aiMilitaryMgr.GetSpotWantedAt(i);
+-		if (!OnMap(p))
+-			continue;
+-		NoteLook(LOOK_SIEGE, p, aiEnemyMgr.GetEnemyStructCostAt(p, 400.f) + ai.GetEnemyArmedCostNear(p, 400.f), 20);
+-	}
+-}
+-
+-// Too much silence demands scouting: their army we cannot see, sized no
+-// smaller than ours, is what the posture is deciding blind.
+-void LookSilence()
+-{
+-	if ((ai.GetTunable("apex_stance", TUNE_STANCE) <= 0.f) || !StanceUnknown())
+-		return;
+-	float foeEst = FoeBelievedM();
+-	const float ours = Market::ArmyValue();
+-	if (ours > foeEst)
+-		foeEst = ours;
+-	NoteLook(LOOK_SILENCE, Front::FoeAnchor(), foeEst - FoeLiveM(), 12);
+-}
+-
+-void LookWing()
+-{
+-	Air::ResolveDefs();
+-	if (Air::LookOut())
+-		return;
+-	NoteLook(LOOK_WING, Front::FoeAnchor(), Air::WingLookWorth(), 12);
+-}
+-
+-void LookLog()
+-{
+-	if (ai.frame < gLkLogAt)
+-		return;
+-	gLkLogAt = ai.frame + 60 * SECOND;
+-	array<int> cnt(LOOK_KINDS, 0);
+-	array<float> val(LOOK_KINDS, 0.f);
+-	for (uint i = 0; i < gLkKind.length(); ++i) {
+-		++cnt[gLkKind[i]];
+-		val[gLkKind[i]] += gLkVal[i];
+-	}
+-	string per = "";
+-	for (int k = 0; k < LOOK_KINDS; ++k)
+-		per += " " + LookKindName(k) + "=" + cnt[k] + "/" + int(val[k])
+-			+ "/n" + gLkNoted[k] + "/s" + gLkSettled[k];
+-	AiLog(Factory::T() + "apex: looks t=" + ai.teamId + " n=" + gLkKind.length() + per
+-		+ " trips=" + gLtVal.length()
+-		+ " top=" + ((gLtVal.length() > 0) ? int(gLtVal[0]) : 0)
+-		+ " marg=" + int(LookMarginal())
+-		+ " free=" + gLkOwnFree + " claims=" + gLcId.length()
+-		+ " air=" + gLkGot[LOOK_AIR] + "/" + gLkSent[LOOK_AIR] + "/l" + gLkLost[LOOK_AIR]
+-		+ " ground=" + gLkGot[LOOK_GROUND] + "/" + gLkSent[LOOK_GROUND] + "/l" + gLkLost[LOOK_GROUND]
+-		+ " take=" + gLkTakeN + " pull=" + gLkPullN + " evict=" + gLkEvictN);
+-}
+-
+-void UpdateLooks()
+-{
+-	if (StockQuiet("looks"))
+-		return;
+-	if (!Builder::gHomeSet || (Catalog::gDefCount <= 0))
+-		return;
+-	if (ai.frame < gLkNextAt)
+-		return;
+-	gLkNextAt = ai.frame + 4 * SECOND;
+-	LookDefs();
+-	LookSiege();
+-	LookSilence();
+-	LookWing();
+-	LookSettle();
+-	LookTrips();
+-	LookFleet();
+-	LookPull();
+-	LookLog();
+-}
+-
+-}  // namespace Military
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/nnhunt.as b/ai/Unstable/game-side/script/standard/manager/military/nnhunt.as
+index 2238ddc3..20649775 100644
+--- a/ai/Unstable/game-side/script/standard/manager/military/nnhunt.as
++++ b/ai/Unstable/game-side/script/standard/manager/military/nnhunt.as
+@@ -305,7 +305,6 @@ void HuntWantsLook()
+ 	AIFloat3 at = aiEnemyMgr.GetEnemyPos();
+ 	if (!OnMap(at) || (at.SqLength2D() <= 1.f))
+ 		at = Front::FoeAnchor();
+-	NoteLook(LOOK_HUNT, at, unseen, 40);
+ }
+ 
+ void HuntDecide(bool intr, const AIFloat3& in ip, float im, float isl)
+diff --git a/ai/Unstable/game-side/script/standard/manager/military/nnraid.as b/ai/Unstable/game-side/script/standard/manager/military/nnraid.as
+index a692f1fb..8ce98829 100644
+--- a/ai/Unstable/game-side/script/standard/manager/military/nnraid.as
++++ b/ai/Unstable/game-side/script/standard/manager/military/nnraid.as
+@@ -498,7 +498,6 @@ void NrPriceSpot(uint s)
+ 			t.prior = occ * mexV * Market::MapShareMul();
+ 			hp += occ * Catalog::gHealth[md];
+ 			// a look moves this spot's price by 2*occ*(1-occ)*prize, on average
+-			NoteLook(LOOK_RAID, sp, 2.f * occ * (1.f - occ) * mexV, 45);
+ 		}
+ 	}
+ 	if (t.v + t.prior <= 0.f)
+diff --git a/cpp/src/circuit/module/MilitaryManager.cpp b/cpp/src/circuit/module/MilitaryManager.cpp
+index 7d6edc36..65c2d596 100644
+--- a/cpp/src/circuit/module/MilitaryManager.cpp
++++ b/cpp/src/circuit/module/MilitaryManager.cpp
+@@ -2104,6 +2104,49 @@ float CMilitaryManager::HoldPoolsUpTo(float needM)
+ 	return held;
+ }
+ 
++// Each squad weighs an intruder against its own power alone, so a raid pack finds the force in our base too
++// strong and goes to hit something of theirs while the base dies (rush_home, the Valley game 12-17). The cost
++// it does not see is our own: what stands in the base is lost unless the army comes. The army that would come
++// is all of it, so the fight it would take is all of it against them.
++void CMilitaryManager::UpdateHomeCall()
++{
++	homeCallPower = 0.f;
++	const AIFloat3& basePos = circuit->GetSetupManager()->GetBasePos();
++	const float sqBaseRange = SQUARE(GetBaseDefRange());
++	float theirs = 0.f;
++	int groupsIn = 0;
++	for (const CEnemyManager::SEnemyGroup& g : circuit->GetEnemyManager()->GetEnemyGroups()) {
++		if (basePos.SqDistance2D(g.pos) < sqBaseRange) {
++			theirs += g.influence;
++			++groupsIn;
++		}
++	}
++	if (theirs <= 0.f) {
++		return;
++	}
++	const int frame = circuit->GetLastFrame();
++	float ours = 0.f;
++	int squads = 0;
++	for (IFighterTask::FightType ft : {IFighterTask::FightType::RAID, IFighterTask::FightType::ATTACK, IFighterTask::FightType::DEFEND}) {
++		for (IFighterTask* t : GetTasks(ft)) {
++			CCircuitUnit* lead = static_cast<ISquadTask*>(t)->GetLeader();
++			if ((lead == nullptr) || lead->GetCircuitDef()->IsAbleToFly()) {
++				continue;
++			}
++			ours += t->GetAttackPower();
++			++squads;
++		}
++	}
++	if ((ours > theirs) && (circuit->GetTunable("apex_home_call", 1.f) > 0.f)) {
++		homeCallPower = ours;
++	}
++	if (frame >= homeCallLogAt) {
++		homeCallLogAt = frame + FRAMES_PER_SEC * 20;
++		circuit->LOG("apex: home-call t=%i ours=%.0f theirs=%.0f groups=%i squads=%i on=%i",
++				circuit->GetTeamId(), ours, theirs, groupsIn, squads, (homeCallPower > 0.f) ? 1 : 0);
++	}
++}
++
+ void CMilitaryManager::UpdateDefenceTasks()
+ {
+ 	/*
+@@ -2146,6 +2189,7 @@ void CMilitaryManager::UpdateDefenceTasks()
+ 		}
+ 		UpdateArmyBoard();
+ 	}
++	UpdateHomeCall();
+ 
+ 	/*
+ 	 * Defend expansion
+diff --git a/cpp/src/circuit/module/MilitaryManager.h b/cpp/src/circuit/module/MilitaryManager.h
+index b13d6e56..5ff4d971 100644
+--- a/cpp/src/circuit/module/MilitaryManager.h
++++ b/cpp/src/circuit/module/MilitaryManager.h
+@@ -281,6 +281,8 @@ public:
+ 	float GetCommitMul() const { return commitMul; }
+ 	float GetStageMul() const { return stageMul; }
+ 	float GetRetreatMul() const { return retreatMul; }
++	// our whole ground army's power while it beats what stands in our base, else 0
++	float GetHomeCallPower() const { return homeCallPower; }
+ 	// the strongest ground attack squad: every other one walks to it and fights its target
+ 	CAttackTask* GetMainArmy();
+ 	enum ArmyEv { AE_WALK, AE_SHARE, AE_STAGE, AE_GO, AE_MERGE, AE_SWITCH, AE_N };
+@@ -325,6 +327,9 @@ public:
+ 	float commitMul = 1.f;
+ 	float stageMul = 1.f;
+ 	float retreatMul = 1.f;
++	float homeCallPower = 0.f;
++	int homeCallLogAt = 0;
++	void UpdateHomeCall();
+ 	CAttackTask* mainArmy = nullptr;
+ 	int mainArmyFrame = -1;
+ 	unsigned armyEv[AE_N] = {0};
+diff --git a/cpp/src/circuit/task/fighter/StockFight.inl b/cpp/src/circuit/task/fighter/StockFight.inl
+index 33370908..22b7a801 100644
+--- a/cpp/src/circuit/task/fighter/StockFight.inl
++++ b/cpp/src/circuit/task/fighter/StockFight.inl
+@@ -259,7 +259,9 @@ void CAttackTask::StockFindTarget()
+ 	CCircuitDef* cdef = leader->GetCircuitDef();
+ 	const bool isAntiStatic = cdef->IsAttrAntiStat();
+ 	const float maxSpeed = SQUARE(highestSpeed * 1.01f / FRAMES_PER_SEC);
+-	const float maxPower = attackPower * powerMod;
++	const float ownPower = attackPower * powerMod;
++	const float homeCall = circuit->GetMilitaryManager()->GetHomeCallPower();
++	const float homeR = circuit->GetMilitaryManager()->GetBaseDefRange();
+ 	const float weaponRange = cdef->GetMaxRange() * 0.9f;
+ 	const int canTargetCat = cdef->GetTargetCategory();
+ 	const int noChaseCat = cdef->GetNoChaseCategory();
+@@ -273,12 +275,13 @@ void CAttackTask::StockFindTarget()
+ 	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
+ 	for (unsigned i = 0; i < groups.size(); ++i) {
+ 		const CEnemyManager::SEnemyGroup& group = groups[i];
+-		const bool isOverpowered = maxPower * 0.125f > group.influence;
++		const bool isOverpowered = ownPower * 0.125f > group.influence;
+ 		if (hasGoodTarget && isOverpowered) {
+ 			continue;
+ 		}
+ 		const float distBE = group.pos.distance2D(basePos);  // Base to Enemy distance
+ 		const float scale = std::min(distBE / sqOBDist, 1.f);
++		const float maxPower = (distBE < homeR) ? std::max(ownPower, homeCall * powerMod) : ownPower;
+ 		// seat-local: stock BARb verbatim, the switch's whole point -- except a counter of theirs offered on the team
+ 		// board (his 12-10), which is fought when the fight pays (UnlockPays) and ranks nearer by what it unlocks
+ 		if (((maxPower <= group.influence * scale) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE)
+@@ -869,7 +872,8 @@ bool CRaidTask::StockFindTarget()
+ 	const AIFloat3& basePos = circuit->GetSetupManager()->GetBasePos();
+ 	const float baseRange = circuit->GetMilitaryManager()->GetBaseDefRange();
+ 	const float sqBaseRange = SQUARE(baseRange);
+-	const bool isDefender = basePos.SqDistance2D(pos) < sqBaseRange;
++	const float homeCall = cdef->IsAbleToFly() ? 0.f : circuit->GetMilitaryManager()->GetHomeCallPower();
++	const bool isDefender = (basePos.SqDistance2D(pos) < sqBaseRange) || (homeCall > 0.f);
+ 
+ 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
+ 	CEnemyInfo* bestTarget = nullptr;
+@@ -899,6 +903,7 @@ bool CRaidTask::StockFindTarget()
+ 		if (sqEBDist < sqBaseRange) {
+ 			checkPower *= 2.0f - 1.0f / baseRange * sqrtf(sqEBDist);  // 200% near base
+ 			checkSpeed *= 2.f;
++			checkPower = std::max(checkPower, homeCall * powerMod);
+ 		}
+ 		const float power = threatMap->GetThreatAt(ePos);
+ 		minSeenThr = std::min(minSeenThr, power);
+diff --git a/tools/scenarios/rush_home_together.json b/tools/scenarios/rush_home_together.json
+new file mode 100644
+index 00000000..1411549d
+--- /dev/null
++++ b/tools/scenarios/rush_home_together.json
+@@ -0,0 +1,22 @@
++{
++  "about": "rush_home with an army that beats the assault only together: 30 Pawns and 12 Rockos out on the map in several squads, each alone weaker than the commander, 4 Hammers and 3 Thuds walking into our base",
++  "passes": "the squads come home and fight as one: most of the attackers die and little of the base is lost",
++  "map": "Geyser Plains",
++  "seconds": 150,
++  "enemy": "none",
++  "units": [
++    {"side": 0, "def": "armlab", "n": 1, "at": ["s0", 0, 0], "order": "ai"},
++    {"side": 0, "def": "armmex", "n": 4, "at": ["s0", -200, 150], "spacing": 120, "order": "ai"},
++    {"side": 0, "def": "armsolar", "n": 6, "at": ["s0", 0, -250], "spacing": 90, "order": "ai"},
++    {"side": 0, "def": "armllt", "n": 2, "at": ["s0", 250, 0], "spacing": 200, "order": "ai"},
++    {"side": 0, "def": "armpw", "n": 30, "at": ["s0", -1500, 0], "spacing": 50, "order": "ai"},
++    {"side": 0, "def": "armrock", "n": 12, "at": ["s0", -1500, 300], "spacing": 50, "order": "ai"},
++    {"side": 1, "def": "armlab", "n": 1, "at": ["s1", 0, 0], "order": "ai"},
++    {"side": 1, "def": "corcom", "n": 1, "at": ["s0", 1100, 0], "order": "fight", "to": ["s0", 0, 0]},
++    {"side": 1, "def": "armham", "n": 4, "at": ["s0", 1150, 120], "spacing": 40, "order": "fight", "to": ["s0", 0, 0]},
++    {"side": 1, "def": "corthud", "n": 3, "at": ["s0", 1150, -120], "spacing": 40, "order": "fight", "to": ["s0", 0, 0]}
++  ],
++  "expect": [
++    {"killed:armham": [">=", 3], "killed:corthud": [">=", 2], "lost:armsolar": ["<=", 3]}
++  ]
++}

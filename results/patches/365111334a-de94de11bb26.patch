@@ -1,0 +1,330 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/budget.as b/ai/Unstable/game-side/script/standard/manager/brain/budget.as
+index d8094d14..2a76568c 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/budget.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/budget.as
+@@ -220,6 +220,25 @@ void NoteSpend(CCircuitUnit@ unit, Unit::UseAs usage)
+ 	gBdhOrd[cat] = (gBdhOrd[cat] > m) ? (gBdhOrd[cat] - m) : 0.f;
+ }
+ 
++// Moves metal already booked from one row to another; returns what moved (never more than the row holds).
++float Rebook(float m, Cat from, Cat to)
++{
++	BudgetDecay();
++	const float take = (m < gSpent[from]) ? m : gSpent[from];
++	if (take <= 0.f)
++		return 0.f;
++	gSpent[from] -= take;
++	gSpent[to] += take;
++	return take;
++}
++
++// What a booking of m made dt seconds ago has faded to, at the ledger's own rate.
++float Faded(float m, float dt)
++{
++	const float tau = ai.GetTunable("apex_budget_tau", TUNE_BUDGET_TAU);
++	return (tau <= 1.f) ? m : m * pow(2.7182818f, -dt / tau);
++}
++
+ float ShareOf(Cat c)
+ {
+ 	BudgetDecay();
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/census.as b/ai/Unstable/game-side/script/standard/manager/brain/market/census.as
+index 8ec4657b..9b090b6b 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/census.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/census.as
+@@ -637,7 +637,7 @@ void NoteDead(CCircuitUnit@ unit)
+ 	if (unit is null)
+ 		return;
+ 	WorkerGone(unit.id);
+-	EscortGone(unit.id);
++	EscortGone(unit.id, true);
+ 	GuardGone(unit.id);
+ 	if (gAssistTargetId == unit.id) {
+ 		@gAssistTarget = null;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+index 38a4c25a..bd741192 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+@@ -1334,6 +1334,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
+ 	}
+ 	if (eL < 0.f)
+ 		eL = 0.f;
++	eL *= armyK;
+ 	float P0 = P - LockedM(mL, eL, rS);
+ 	if (P0 < 0.5f)
+ 		P0 = 0.5f;
+@@ -1347,6 +1348,8 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
+ 	if (bpMob < 1.f)
+ 		bpMob = 1.f;
+ 	float eAvail = gEtaSnapOn ? gSnEA : EtaEnergyNet();
++	if (eAvail > 0.f)
++		eAvail *= armyK;   // the army share draws energy as well as metal
+ 	float t = 0.f;
+ 	gLadderAddBP = 0.f;
+ 	gLadderLatS = 0.f;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as b/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as
+index 76034d15..76b6ad11 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/guards.as
+@@ -101,6 +101,8 @@ array<Id> gEscUnit;
+ // The escort's def, kept beside the pairing so the army model can tell what is
+ // standing from what is committed -- there is no unit-by-id lookup bound.
+ array<int> gEscDef;
++array<float> gEscBookM;   // escort metal booked to the constructors row while on duty
++array<int> gEscBookAt;
+ // ESCORT METAL PER WORKER, kept as the pairing changes rather than re-summed.
+ // The sum ran once per exposed worker on EVERY military election, so its cost
+ // was (workers) x (pairs) and both fleets grow all game. Same 32k id table as
+@@ -457,6 +459,8 @@ CCircuitUnit@ EscortNeeded(CCircuitUnit@ mil)
+ 		gEscWorker.insertLast(wkr.id);
+ 		gEscUnit.insertLast(mil.id);
+ 		gEscDef.insertLast(int(mil.circuitDef.id));
++		gEscBookM.insertLast(Brain::Rebook(Catalog::gCostM[int(mil.circuitDef.id)], Brain::ARMY, Brain::BUILDPOWER));
++		gEscBookAt.insertLast(ai.frame);
+ 		if (EscIdOk(mil.id))
+ 			gEscWorkerOf[int(mil.id)] = int(wkr.id);
+ 		if (EscIdOk(wkr.id)) {
+@@ -752,6 +756,7 @@ void EscortDiag()
+ 		+ " workers=" + gWorkers.length()
+ 		+ " short=" + gExpoN
+ 		+ " paired=" + gEscWorker.length()
++		+ " booked=" + formatFloat(EscBookedNow(), "", 0, 0) + " armyShare=" + formatFloat(Brain::ShareOf(Brain::ARMY), "", 0, 2)
+ 		+ " risk=" + formatFloat(gExpoM, "", 0, 0)
+ 		+ " loss=" + formatFloat(gExpoLossM, "", 0, 0)
+ 		// What escort duty has taken out of the free army, and what is
+@@ -826,7 +831,15 @@ void EscortSweep()
+ 	}
+ }
+ 
+-void EscortGone(Id id)
++float EscBookedNow()
++{
++	float s = 0.f;
++	for (uint e = 0; e < gEscBookM.length(); ++e)
++		s += Brain::Faded(gEscBookM[e], float(ai.frame - gEscBookAt[e]) / float(SECOND));
++	return s;
++}
++
++void EscortGone(Id id, bool died = false)
+ {
+ 	if (EscIdOk(id) && (gEscWorkerOf[int(id)] < 0) && (gEscHaveN[int(id)] <= 0)) {
+ 		ClearSupport(id);
+@@ -845,9 +858,17 @@ void EscortGone(Id id)
+ 			}
+ 			if (EscIdOk(gEscUnit[e]))
+ 				gEscWorkerOf[int(gEscUnit[e])] = -1;
++			// a raider back from duty is army again; one that died on duty was the constructor's price
++			if ((e < gEscBookM.length()) && !(died && (gEscUnit[e] == id)))
++				Brain::Rebook(Brain::Faded(gEscBookM[e], float(ai.frame - gEscBookAt[e]) / float(SECOND)),
++						Brain::BUILDPOWER, Brain::ARMY);
+ 			gEscWorker.removeAt(e);
+ 			gEscUnit.removeAt(e);
+ 			gEscDef.removeAt(e);
++			if (e < gEscBookM.length()) {
++				gEscBookM.removeAt(e);
++				gEscBookAt.removeAt(e);
++			}
+ 			continue;
+ 		}
+ 		++e;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+index 4452e7c8..2bd22658 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_super.as
+@@ -1294,7 +1294,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
+ 			// insurance only, BARb's silo stood 10 minutes over a base with no anti (his Carrot watch, 12-16)
+ 			const float T = ai.GetTunable("apex_nuke_assume_from", TUNE_NUKE_ASSUME_FROM) * 60.f;
+ 			const float t = float(ai.frame) / float(SECOND);
+-			const float pSilo = (t <= 0.5f * T) ? 0.f : ((t >= T) ? 1.f : ((t - 0.5f * T) / (0.5f * T)));
++			// silos expected standing: none before half of T, one at T, and still rising after (12-17: nuke risk rises with game length)
++			const float pSilo = (t <= 0.5f * T) ? 0.f : ((t - 0.5f * T) / (0.5f * T));
+ 			if (pSilo > 0.f) {
+ 				gAntiPrevM = AntiPreventsM(at);
+ 				const float g2 = pSilo * gAntiPrevM / SiloStockS();
+diff --git a/tools/contract.py b/tools/contract.py
+index 6b24b5ce..660617c8 100644
+--- a/tools/contract.py
++++ b/tools/contract.py
+@@ -67,7 +67,7 @@ KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air ru
+         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
+         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
+         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
+-        "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ")
++        "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ")
+ 
+ 
+ def load(match: Path) -> list[Seat]:
+@@ -1521,6 +1521,40 @@ def silo_without_anti_minutes(s: Seat):
+     return bare * step / 1800.0
+ 
+ 
++def anti_absent_late_minutes(s: Seat):
++    """12-17: nuke risk rises with game length, seen silo or not. Minutes past 30 with no
++    anti-nuke of ours standing; None when the game ended before minute 30."""
++    rows = [r for r in s.stats if r["frame"] >= 30 * 1800]
++    if not rows:
++        return None
++    step = (s.stats[1]["frame"] - s.stats[0]["frame"]) if len(s.stats) > 1 else 1800
++    return sum(1 for r in rows if not _has(r, ANTI)) * step / 1800.0
++
++
++RAID_UNITS = re.compile(r" raid=\d+/(\d+)/")
++
++
++def minutes_without_a_raid(s: Seat):
++    """12-17: enough fast raiders are built to guard the constructors and raid at once; before this every raider was
++    on guard duty and none raided. Minutes 4-12 with no unit of ours on a raid."""
++    smp = [(f, int(m.group(1))) for f, b in s.lines["fightcensus "] if 4 * 1800 <= f < 12 * 1800
++           and (m := RAID_UNITS.search(b))]
++    if not smp:
++        return None
++    return 8.0 * sum(1 for _f, n in smp if n == 0) / len(smp)
++
++
++def early_advsol_nano_metal(s: Seat):
++    """12-17: advanced solars and nano turrets are started a little too early, ahead of the extractors and the guns that
++    keep them. Metal of advanced solars and nano turrets this seat started before minute 5."""
++    r = _raw(s)
++    if r is None:
++        return None
++    builds, _deaths = r
++    return float(sum(_unit_metal(u) for t, f, u, _x, _z in builds
++                     if t == s.team and f < 5 * 1800 and (u.endswith("advsol") or "nanotc" in u)))
++
++
+ def energy_spilled_share_late(s: Seat):
+     """12-17, his Cortex game: 12,000 energy a second and 14 basic converters with one advanced; energy is not turned
+     into metal. Share of the energy produced after minute 10 that spilled from a full bank."""
+@@ -2956,6 +2990,9 @@ CHECKS = [
+     ("radars and ground guns standing by minute 2", guards_before_contact, "mean", 0.5, 0.0),
+     ("enemy extractors and constructors killed by minute 10 (metal, neg)", lambda s: -expansion_denied_by_10(s), "mean", 50.0, None),
+     ("anti-nukes short of their volley for a minute", antis_short_of_volley, "mean", 0.25, 0.0),
++    ("minutes past 30 with no anti-nuke", anti_absent_late_minutes, "mean", 1.0, 0.0),
++    ("minutes 4-12 with nothing raiding", minutes_without_a_raid, "mean", 1.0, 0.0),
++    ("advanced solar and nano metal started by minute 5", early_advsol_nano_metal, "mean", 50.0, None),
+     ("extractors short of the opponent at minute 5", mex_short_of_foe_at_5, "mean", 1.0, 0.0),
+     ("extractor trips dropped by minute 5", mex_trips_dropped_by_5, "mean", 1.0, None),
+     ("walkers called back before reaching their site by minute 15", walkers_called_back_by_15, "mean", 5.0, None),

@@ -1,0 +1,269 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+index c031993f..e570dc27 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/eta.as
+@@ -408,7 +408,7 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
+ 	gPoolOpenW = openW;
+ 	const int open = int(openW + 0.5f);
+ 	if ((open > 0) && (claimDef > 0))
+-		PoolInsert(p, claimDef, Catalog::gCostM[claimDef], SpotM(), open, true);
++		PoolInsert(p, claimDef, Catalog::gCostM[claimDef], SpotM() * MRealizeShare(SpotM(), 0.f), open, true);
+ 
+ 	// HELD GROUND: the upgrade each standing extractor still has left in it.
+ 	const int openGeo = aiEconomyMgr.OpenGeoSpotCount();
+@@ -429,7 +429,7 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
+ 				dI /= 1.f + BareMexHzAt(gLPos[i]) * pay;
+ 			}
+ 			if (dI > 0.f)
+-				PoolInsert(p, upDef, Catalog::gCostM[upDef], dI, 1, true);
++				PoolInsert(p, upDef, Catalog::gCostM[upDef], dI * MRealizeShare(dI, 0.f), 1, true);
+ 		}
+ 	}
+ 
+@@ -466,7 +466,7 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
+ 			const int n = int(spill / cap) + 1;
+ 			const float chew = (spill < cap) ? spill : cap;
+ 			PoolInsert(p, bestC, Catalog::gCostM[bestC],
+-					chew * Catalog::gConvRatio[bestC], n, false);
++					chew * Catalog::gConvRatio[bestC] * MRealizeShare(chew * Catalog::gConvRatio[bestC], 0.f), n, false);
+ 		}
+ 	}
+ 	// THE TAIL: generation, which nothing exhausts. Energy is carried at the
+@@ -1734,12 +1734,29 @@ float DPowerOf(Want@ w, int d)
+ // premiums, and fed to the plan as income the first extractor read 15-22 m/s on spots that yield ~2. Every path that
+ // began with one won by the solars after it unlocking that phantom metal: extractors before solars, and solars left
+ // half built for extractors (his watch games, 12-13). DPowerOf keeps the offer's read for the nets trained on it.
++// METAL COUNTS AT THE SHARE WE CAN SPEND, as the market's price already reads it: with the bank full and 820 m/s
++// spilling, extractors, upgrades and converters still read as growth here, so the plan bought mohos and converters
++// while energy and the plants that spend it waited (his 12-16 watch, Carrot +50: no gantry at minute 40)
+ float PlanPowerOf(Want@ w, int d)
++{
++	float v = PlanPowerRaw(w, d);
++	if ((v > 0.f) && ((w.kind == WK_MEX) || (w.kind == WK_MEXUP) || (w.kind == WK_CONVERT)))
++		v *= MRealizeShare(v, w.walkSec + w.buildSec);
++	return v;
++}
++
++float PlanPowerRaw(Want@ w, int d)
+ {
+ 	if (w.kind == WK_MEX) {
+-		if ((w.spotId >= 0) && (uint(w.spotId) < gAllSpotInc.length()) && (gAllSpotInc[w.spotId] > 0.f))
+-			return gAllSpotInc[w.spotId] * IncomeMult() * Catalog::gExtractsM[d];
+-		return SpotM();
++		const float y = ((w.spotId >= 0) && (uint(w.spotId) < gAllSpotInc.length()) && (gAllSpotInc[w.spotId] > 0.f))
++				? (gAllSpotInc[w.spotId] * IncomeMult() * Catalog::gExtractsM[d]) : SpotM();
++		// ...AND ONLY WHAT IT KEEPS STANDING BARE, as the pair price reads it: its guard is credited the rest, so the
++		// two add up to the stream. Read as standing for good, the next extractor outranked every guard (12 games vs
++		// BARb: 36% of forward extractors got a gun within 60 s, BARb's 71%; 48% died before one started, BARb 18%)
++		if (PnGunInReach(w.pos, Brain::LightTowerRange()))
++			return y;
++		const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
++		return y * PnBareKeep(w.pos, d, float(ai.frame) / float(SECOND), (hRaw > 1.f) ? hRaw : 900.f);
+ 	}
+ 	if (((w.kind == WK_ENERGY) || (w.kind == WK_GEO)) && (Catalog::gMakeE[d] > 0.f))
+ 		return DPowerOf(w, d) + PaceLiftM(Catalog::gMakeE[d]);
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_measured.as b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_measured.as
+index 54a87071..1d53197b 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/protect_measured.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/protect_measured.as
+@@ -217,12 +217,15 @@ void BmNoteMexLoss(const AIFloat3& in at)
+ }
+ 
+ // Deaths over bare seconds near this forward fraction (a kernel over the bins), with one prior death per
+-// exposure window so an empty bin reads the prior and evidence takes over as it accumulates.
++// exposure window so an empty bin reads the prior and evidence takes over as it accumulates. The prior death is his
++// exposed-extractor life at the front, scaled down the way our extractors' measured death rate falls toward home
++// (CbPrior): one flat prior read a home extractor as 18% kept at minute 1.5 and the commander raised six towers at
++// the start before a seventh extractor (Comet Catcher vs v0.5.28: extractor starts by minute 5 5.1 vs 11.1)
+ float BareMexHzF(float f)
+ {
+ 	BmDecay();
+ 	DefMeasuredOn();
+-	float d = 1.f, e = gDmH;
++	float d = CbPrior(0, f) / CbPrior(0, 1.f), e = gDmH;
+ 	for (int b = 0; b < BM_BINS; ++b) {
+ 		const float u = (BM_F0 + (float(b) + 0.5f) * BM_W - f) / 0.15f;
+ 		const float k = 1.f / (1.f + u * u * u * u);
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as
+index 4c1e0d9c..1e085e2f 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as
+@@ -2252,10 +2252,11 @@ Want@ ProposePlant(CCircuitUnit@ unit)
+ 				}
+ 			}
+ 		}
++		// A PLANT WITH NO HANDS IS PRICED ON ITS ARMY ALONE: its constructor half reads zero below. Dropped here, the
++		// gantry was never offered, and a seat at 1,100 m/s with a full bank had none at minute 40 (his 12-16 watch)
+ 		const bool hands = bestMob > 0.f;
+-		if (!hands)
+-			{ PlantSkipNote(unit, d, "nohands"); continue; }
+-		MeasureReach(d, bestCon, at, unit);
++		if (hands)
++			MeasureReach(d, bestCon, at, unit);
+ 		// gMexOpen is the LAND asker's own probe and cannot see water ground,
+ 		// so a water line asks its own reach whether any is open.
+ 		const bool anyOpen = hands && ((dClass == PC_WATER)
+diff --git a/tools/contract.py b/tools/contract.py
+index a3b81076..3d6a5963 100644
+--- a/tools/contract.py
++++ b/tools/contract.py
+@@ -362,6 +362,28 @@ def metal_spilled_share(s: Seat):
+     return rows[-1].get("metalExcess", 0.0) / rows[-1]["metalProduced"]
+ 
+ 
++GANTRY_PLACED = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:shltx|gant)\w* ")
++
++
++def spill_minutes_before_gantry(s: Seat):
++    """12-16, Carrot at +50: minute 40, 1,100 m/s income, a full bank spilling 800 m/s, and no experimental gantry
++    while theirs stood. Minutes from minute 15 in which the bank spilled (over 5% of the metal made in that interval)
++    before our first gantry was placed. None when the game ended before minute 15."""
++    rows = [r for r in s.stats if r.get("metalProduced") is not None]
++    if not rows or rows[-1]["frame"] < 15 * 1800:
++        return None
++    g = next((f for f, b in sorted(s.lines["placed t="]) if GANTRY_PLACED.match(b)), None)
++    mins = 0.0
++    for a, b in zip(rows, rows[1:]):
++        if b["frame"] <= 15 * 1800 or (g is not None and a["frame"] >= g):
++            continue
++        made = b["metalProduced"] - a["metalProduced"]
++        spilt = b.get("metalExcess", 0.0) - a.get("metalExcess", 0.0)
++        if made > 0 and spilt > 0.05 * made:
++            mins += (b["frame"] - a["frame"]) / 1800.0
++    return mins
++
++
+ ADV_PLANT = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy|amsub)$")
+ LAT_START = re.compile(r"^latency (\S+) start=")
+ LAT_DONE = re.compile(r"^latency (\S+) done=")
+@@ -2854,6 +2876,7 @@ CHECKS = [
+     ("extractors with no turret reaching them", mex_unguarded_share, "mean", 0.10, None),
+     ("outlying extractors with no turret", outlying_mex_unguarded_share, "mean", 0.10, 0.0),
+     ("metal spilled from a full bank", metal_spilled_share, "mean", 0.05, None),
++    ("minutes spilling before a gantry, from 15", spill_minutes_before_gantry, "mean", 1.0, None),
+     ("mean metal banked, minutes 2 to 15", bank_held_2_15, "mean", 50.0, None),
+     ("second advanced plant framed before the first stood", adv_plants_framed_together, "mean", 0.10, 0.0),
+     ("no anti-air standing when enemy air came", no_aa_when_air_came, "mean", 0.25, 0.0),

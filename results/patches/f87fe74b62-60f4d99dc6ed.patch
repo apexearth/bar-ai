@@ -1,0 +1,330 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index 5ae95dea..f916ed6e 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -1079,81 +1079,6 @@ float PnQueueSec()
+ 	return (over > 0.f) ? (over / gPnBuildM) : 0.f;
+ }
+ 
+-// THE METAL WE CAN EASILY GET, not only what comes in now (his 12-18): the income the extractors our hands can stand
+-// within the lookahead add, each counted for the share of the window it runs, in build order -- on a metal field any
+-// flush cell beside home, elsewhere the open spot projects -- as far as the hands' lathe, their walks and the energy
+-// to build them reach. Budgeted on today's income alone, Full Metal Plate held hands to 5 and spilled half its metal.
+-float gMFcAdd = 0.f;
+-int gMFcAt = -1, gMFcLogAt = 0;
+-float MForecastAdd()
+-{
+-	if (gMFcAt == ai.frame)
+-		return gMFcAdd;
+-	gMFcAt = ai.frame;
+-	gMFcAdd = 0.f;
+-	const float lkR = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+-	const float lk = (lkR > 1.f) ? lkR : 30.f;
+-	float hands = 0.f, spdSum = 0.f;
+-	int nh = 0;
+-	for (uint i = 0; i < gWorkers.length(); ++i) {
+-		CCircuitUnit@ u = gWorkers[i];
+-		if ((u is null) || (u.circuitDef is null))
+-			continue;
+-		hands += Catalog::gBuildPower[int(u.circuitDef.id)];
+-		spdSum += Catalog::gSpeed[int(u.circuitDef.id)];
+-		++nh;
+-	}
+-	if ((hands <= 0.f) || (nh <= 0))
+-		return 0.f;
+-	const float perHand = hands / float(nh);
+-	const float spd = (spdSum > float(nh)) ? (spdSum / float(nh)) : 1.f;
+-	float eLeft = Eco::ECur() + Eco::EInc() * lk;
+-	float t = 0.f;
+-	int nField = 0, nSpot = 0;
+-	const float inc = ai.MetalFieldIncome() * IncomeMult();
+-	if ((inc > 0.f) && (gPnMexDefs.length() > 0) && Builder::gHomeSet) {
+-		int d = -1;
+-		for (uint k = 0; k < gPnMexDefs.length(); ++k) {
+-			const int c = gPnMexDefs[k];
+-			if (CanBuildEver(c) && ((d < 0) || (Catalog::gBuildTime[c] < Catalog::gBuildTime[d])))
+-				d = c;
+-		}
+-		if (d > 0) {
+-			const float bt = Catalog::gBuildTime[d] / hands;
+-			const float y = (inc * Catalog::gExtractsM[d] - ExtractDrainM(d)) * StreamSurvivalOver(Builder::gHomePos, bt);
+-			const float ce = Catalog::gCostE[d];
+-			while ((y > 0.f) && (t + bt < lk) && ((ce <= 0.f) || (eLeft >= ce))) {
+-				t += bt;
+-				eLeft -= ce;
+-				gMFcAdd += y * (1.f - t / lk);
+-				++nField;
+-			}
+-		}
+-	}
+-	for (uint i = 0; (i < gPnOrd.length()) && (t < lk); ++i) {
+-		PnProj@ p = gPnOrd[i];
+-		if (p.gone || (p.w.kind != WK_MEX) || (p.w.spotId < 0) || ((p.t !is null) && !p.t.IsDead()) || (p.w.gain <= 0.f))
+-			continue;
+-		const int d = int(p.w.def.id);
+-		const float walk = Builder::gHomeSet ? (Builder::gHomePos.distance2D(p.w.pos) / spd) : 0.f;
+-		const float dt = (Catalog::gBuildTime[d] + walk * perHand) / hands;
+-		const float ce = Catalog::gCostE[d];
+-		if ((t + dt >= lk) || ((ce > 0.f) && (eLeft < ce)))
+-			continue;
+-		t += dt;
+-		eLeft -= ce;
+-		gMFcAdd += p.w.gain * (1.f - t / lk);
+-		++nSpot;
+-	}
+-	if (ai.frame >= gMFcLogAt) {
+-		gMFcLogAt = ai.frame + 30 * SECOND;
+-		AiLog(Factory::T() + "apex: m-forecast t=" + ai.teamId + " inc=" + formatFloat(Eco::MInc(), "", 0, 1)
+-			+ " add=" + formatFloat(gMFcAdd, "", 0, 1) + " field=" + nField + " spots=" + nSpot
+-			+ " hands=" + int(hands) + " lk=" + int(lk) + " eLeft=" + int(eLeft));
+-	}
+-	return gMFcAdd;
+-}
+-
+ void PnQueue()
+ {
+ 	gPnOwedM = 0.f;
+@@ -1175,7 +1100,7 @@ void PnQueue()
+ 	// THE ARMY'S SHARE IS NOT THE CONSTRUCTORS' TO SPEND: the factory draws from the same income, and with 3,000 metal
+ 	// of frames open it built 380 metal of army against a 1,500 target while raiders killed the hands.
+ 	const float keep = 1.f - Brain::TargetShare(Brain::ARMY);
+-	gPnBuildM = (Eco::MInc() + MForecastAdd()) * keep;
++	gPnBuildM = Eco::MInc() * keep;
+ 	if (gPnBuildM < 0.5f)
+ 		gPnBuildM = 0.5f;
+ 	// THE ENERGY THE LINES DRAW IS NOT THE CONSTRUCTORS' TO SPEND: read as income times their metal share, a start's
+@@ -1548,6 +1473,7 @@ int gPnLogAt = 0;
+ int gPnTraceAt = 0;
+ array<int> gPnUd;          // owned mobile builder types, the commander excluded
+ array<float> gPnBP;        // their build power
++int gPnLabWhyAt = 0;
+ int gPnStart = 0, gPnHelp = 0, gPnHand = 0, gPnRefused = 0, gPnDone = 0, gPnFailed = 0, gPnNone = 0, gPnOrphan = 0;
+ int gPnRoad = 0;   // pairs refused for a closed or hot road
+ int gPnEvade = 0;  // elections passed to the market while the hand stood in enemy reach
+@@ -2730,8 +2656,10 @@ void PnFieldMex(const array<int>@ mexDefs)
+ 			want = paid;
+ 		const float ce = Catalog::gCostE[int(best.def.id)];
+ 		const int paidE = (ce > 1.f) ? int((Eco::ECur() + Eco::EInc() * ((lk > 1.f) ? lk : 30.f)) / ce) : want;
+-		if (paidE < want)
++		if (paidE < want) {
++			Economy::gECutMex += want - ((paidE > 1) ? paidE : 1);
+ 			want = (paidE > 1) ? paidE : 1;
++		}
+ 	}
+ 	const int fx = Catalog::gFootX[int(best.def.id)];
+ 	const float step = 16.f * float((fx > 0) ? fx : 3);
+@@ -2997,7 +2925,18 @@ void PnAskItem(uint k)
+ 	if ((c.kind != WK_ENERGY) || (Catalog::gMakeE[int(c.def.id)] <= 0.f))
+ 		return;
+ 	const int d = int(c.def.id);
+-	const int n = PnPaidN(d, EtaBatchN(Catalog::gMakeE[d] * ConvRate(), EcoPowerM()));
++	// ...AND ENOUGH TO PAY WHAT THE OPEN WORK OWES within the lookahead, a batch running half of it on average: sized
++	// to grow power alone, the energy owed stood at 1-9k on Full Metal Plate and every extractor batch was cut by it
++	int want = EtaBatchN(Catalog::gMakeE[d] * ConvRate(), EcoPowerM());
++	{
++		const float lkR = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
++		const float lk = (lkR > 1.f) ? lkR : 30.f;
++		const float owed = gPnOwedE - Eco::ECur();
++		const int owedN = (owed > 0.f) ? int(ceil(owed / (Catalog::gMakeE[d] * 0.5f * lk))) : 0;
++		if (owedN > want)
++			want = owedN;
++	}
++	const int n = PnPaidN(d, want);
+ 	const int fx = Catalog::gFootX[d];
+ 	const int fz = Catalog::gFootZ[d];
+ 	const float sx = 16.f * float((fx > 0) ? fx : 2);
+@@ -3023,12 +2962,17 @@ int PnPaidN(int d, int want)
+ 		if (pm < n)
+ 			n = pm;
+ 	}
++	if (n < want)
++		Economy::gMCut += want - ((n < 1) ? 1 : n);
++	const int nM = n;
+ 	const float ce = Catalog::gCostE[d];
+ 	if (ce > 1.f) {
+ 		const int pe = int((Eco::ECur() + Eco::EInc() * lk) / ce);
+ 		if (pe < n)
+ 			n = pe;
+ 	}
++	if (n < nM)
++		Economy::gECutGen += ((nM < 1) ? 1 : nM) - ((n < 1) ? 1 : n);
+ 	return (n < 1) ? 1 : n;
+ }
+ 
+@@ -3418,6 +3362,16 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
+ 		tc += dOpen * gPnOwedHands * w.walkSlope;
+ 		const float late = baseS / (baseS + gPnQueueS + hold);
+ 		const float sOut = ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv) * late;
++		if ((w.kind == WK_PLANT) && (ai.frame >= gPnLabWhyAt)) {
++			gPnLabWhyAt = ai.frame + 10 * SECOND;
++			AiLog(Factory::T() + "apex: pn-labwhy t=" + ai.teamId + " " + w.def.GetName() + " by=" + unit.circuitDef.GetName()
++				+ " s=" + formatFloat(sOut, "", 0, 3) + " sv=" + formatFloat(p.sv, "", 0, 2) + " before=" + int(before)
++				+ " m=" + int(w.mCost) + " tc=" + int(tc) + " feedM=" + int(feedM) + " walk=" + int(walk)
++				+ " hM=" + formatFloat(hM, "", 0, 1) + " hE=" + formatFloat(hE, "", 0, 1) + " xs=" + formatFloat(hold - ((hM > hE) ? hM : hE), "", 0, 1)
++				+ " dOpen=" + formatFloat(dOpen, "", 0, 1) + " owedH=" + formatFloat(gPnOwedHands, "", 0, 1)
++				+ " q=" + int(gPnQueueS) + " base=" + int(baseS) + " late=" + formatFloat(late, "", 0, 3)
++				+ " owedE=" + int(gPnOwedE) + " bE=" + formatFloat(gPnBuildE, "", 0, 1));
++		}
+ 		if (!(sOut > 0.01f) && (p.sv > 0.5f) && (ai.frame >= gPnZeroDbgAt)) {
+ 			gPnZeroDbgAt = ai.frame + 10 * SECOND;
+ 			AiLog(Factory::T() + "apex: pn-zerodbg t=" + ai.teamId + " " + w.def.GetName() + " by=" + unit.circuitDef.GetName()
+diff --git a/ai/Unstable/game-side/script/standard/manager/economy.as b/ai/Unstable/game-side/script/standard/manager/economy.as
+index 5b46ecce..abbff6bb 100644
+--- a/ai/Unstable/game-side/script/standard/manager/economy.as
++++ b/ai/Unstable/game-side/script/standard/manager/economy.as
+@@ -34,6 +34,10 @@ void AiSave(OStream& ostream)
+  * }
+  */
+ int gNextEnergyLog = 0;
++// Energy stall ledger, cumulative: seconds with the bank dry and demand over income, the energy asked for and not
++// delivered, and the copies the planner's batches dropped because the energy to build them was not there.
++float gStallS = 0.f, gUnmetE = 0.f, gPullE = 0.f;
++int gECutMex = 0, gECutGen = 0, gECutOther = 0, gMCut = 0;
+ 
+ void AiUpdateEconomy()
+ {
+@@ -51,6 +55,11 @@ void AiUpdateEconomy()
+ 	}
+ 	// NOTE: Default energy-to-metal conversion TeamRulesParam "mmLevel" = 0.75
+ 	aiEconomyMgr.isEnergyFull = energy.current > energy.storage * 0.88f;
++	gPullE += energy.pull;
++	if ((energy.current < energy.storage * 0.05f) && (energy.pull > energy.income)) {
++		gStallS += 1.f;
++		gUnmetE += energy.pull - energy.income;
++	}
+ 
+ 	// The energy ledger, verbatim from the engine. eFull read 0 for a whole
+ 	// game whose owner watched 27k e/s binned -- before believing any gate
+@@ -65,6 +74,9 @@ void AiUpdateEconomy()
+ 			+ " excess=" + formatFloat(energy.excess, "", 0, 0)
+ 			+ " lineE=" + formatFloat(Market::LineDrainE(), "", 0, 0)
+ 			+ " eFull=" + (aiEconomyMgr.isEnergyFull ? "1" : "0"));
++		AiLog(Factory::T() + "apex: estall t=" + ai.teamId + " stallS=" + int(gStallS)
++			+ " unmetE=" + int(gUnmetE) + " pullE=" + int(gPullE)
++			+ " eCutMex=" + gECutMex + " eCutGen=" + gECutGen + " eCutOther=" + gECutOther + " mCut=" + gMCut);
+ 		AiLog(Factory::T() + "apex: metal cur=" + formatFloat(metal.current, "", 0, 0)
+ 			+ "/" + formatFloat(metal.storage, "", 0, 0)
+ 			+ " inc=" + formatFloat(metal.income, "", 0, 1)

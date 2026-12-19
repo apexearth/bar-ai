@@ -1,0 +1,23 @@
+diff --git a/cpp/src/circuit/CircuitAI.cpp b/cpp/src/circuit/CircuitAI.cpp
+index 9a64f9a0..305f81dd 100644
+--- a/cpp/src/circuit/CircuitAI.cpp
++++ b/cpp/src/circuit/CircuitAI.cpp
+@@ -4342,6 +4342,18 @@ void CCircuitAI::RebuildReachCache()
+ 			perfReachMax = reach;
+ 			perfReachMaxDef = edef;
+ 		}
++		// A MOVER OUT OF SIGHT IS WHERE WE SAW IT ONLY WHILE THAT IS STILL THE LIKELIER CASE: t seconds on it could be
++		// anywhere within speed*t, and its reach covers (R/(R+speed*t))^2 of that disc, at least half until the spread
++		// passes (sqrt2-1)R. Held at its last sighting until we saw that tile again, a raider crossing the middle closed
++		// every extractor near its path for up to 15 minutes: 998 refusals in one seat of a 4v4, the ground taken by
++		// the human players' commanders unopposed (Hide and Seek, 12-17)
++		if (edef->IsMobile() && e->NotInRadarAndLOS() && (e->GetSeenFrame() >= 0)) {
++			const float r = reach + edef->GetSpeed();
++			const float spread = edef->GetSpeed() * float(lastFrame - e->GetSeenFrame()) / FRAMES_PER_SEC;
++			if (spread > 0.41421356f * r) {
++				continue;
++			}
++		}
+ 		const springai::AIFloat3& p = e->GetPos();
+ 		reachCache.push_back({p.x, p.z, reach, edef->GetSpeed(), edef->GetAutoShellSpeed(rt),
+ 				(uint32_t)reachCache.size()});
