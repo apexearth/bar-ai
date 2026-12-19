@@ -2608,7 +2608,14 @@ void PnFrontLine()
 				continue;
 			// ...at the share a basic tower keeps beside an advanced gun we can afford that outranges and outkills it, the
 			// market's own discount (0.18 for the heavy laser tower against a Bulwark at minute 25, Supreme Isthmus 12-19)
-			const float gain = share * lost * (leak - waveK / (coverK + kG + waveK)) * TeamObsShare(g);
+			// ...over every slot its reach covers: credited the one it stands at, an advanced gun never paid its price and
+			// nothing was offered from minute 20 to 25 of a Tangerine 1v1 (12-19) with their wave growing 1.5k -> 4k
+			float reachN = 0.f;
+			for (uint s2 = 0; s2 < slots.length(); ++s2)
+				if (slots[s2].distance2D(at) <= Catalog::gLandRange[g])
+					reachN += 1.f;
+			const float gain = share * ((reachN > 1.f) ? reachN : 1.f) * lost * (leak - waveK / (coverK + kG + waveK))
+					* TeamObsShare(g);
 			if (gain <= 0.f)
 				continue;
 			Want c;

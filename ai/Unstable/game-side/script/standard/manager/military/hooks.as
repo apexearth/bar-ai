@@ -563,6 +563,9 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			Air::HoldHome(unit);
 			return null;   // it left its wave: held for the next one
 		}
+		// a bomber let go outside a wave (base contested) never asked for cover: 18-29 such runs a seat, no fighter
+		// on any (his 12-19 8v8)
+		Air::Cover(unit, Air::gDefendHome ? Builder::gHomePos : Front::FoeAnchor(), "bomb");
 		return NoteElect("air.bomb",
 				aiMilitaryMgr.Enqueue(TaskF::Common(Task::FightType::BOMB)));
 	}

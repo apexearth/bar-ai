@@ -70,7 +70,8 @@ KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air ru
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
-        "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=")
+        "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
+        "stockarmy-stat ", "elect ")
 
 
 def load(match: Path) -> list[Seat]:
@@ -3142,6 +3143,51 @@ def adv_gun_share_neg(s: Seat):
     return -adv / tot if tot > 0 else None
 
 
+STOCK_TASKS = re.compile(r"units=(\d+) tasks=\[([A-Z=0-9 ]*)\]")
+
+
+def attack_share_10_20_neg(s: Seat):
+    """His 12-19, in an 8v8: between minutes 10 and 20 the army goes passive, no concentrated large attack, and a human
+    left unpressed scales past us. Share of this seat's fighting units in attack groups, minutes 10-20, mean over the
+    army census (negated, so higher is better); None with no census in the window."""
+    tot = att = 0
+    for f, body in s.lines["stockarmy-stat "]:
+        if not (10 * 1800 <= f <= 20 * 1800):
+            continue
+        m = STOCK_TASKS.search(body)
+        if not m:
+            continue
+        tot += int(m.group(1))
+        for kv in m.group(2).split():
+            k, _, v = kv.partition("=")
+            if k == "ATTACK":
+                att += int(v)
+    return -att / tot if tot else None
+
+
+ELECT_N = re.compile(r"(air\.[a-z]+)=(\d+)")
+AIR_COVER_N = re.compile(r"^air cover (?:bomb|strike)\b.* fighters=(\d+)")
+
+
+def bomber_cover_neg(s: Seat):
+    """His 12-19: once we had plenty of fighters our bombers still attacked alone; the fighters are meant to guard
+    the bombers on their runs. Fighters sent to guard a bomber per bomber sortie, over the game (negated); None
+    when no bomber flew."""
+    last = {}
+    for _f, body in s.lines["elect "]:
+        for k, v in ELECT_N.findall(body):
+            last[k] = int(v)
+    sorties = last.get("air.bomb", 0) + last.get("air.strike", 0)
+    if sorties <= 0:
+        return None
+    cover = last.get("air.cover", 0)
+    for _f, body in s.lines["air "]:
+        m = AIR_COVER_N.match(body)
+        if m:
+            cover += int(m.group(1))
+    return -cover / sorties
+
+
 SIGHT_UNITS = {"armflea", "armfav", "corfav", "legscout", "armpeep", "corfink", "legfig", "armsehak", "corhunt",
                "legwhisper", "armawac", "corawac"}
 
@@ -3266,6 +3312,8 @@ CHECKS = [
     ("planner offers of buildings we cannot build", unbuildable_offers, "mean", 1.0, 0.0),
     ("-advanced share of gun metal after T2", adv_gun_share_neg, "mean", 0.10, None),
     ("-scouts and radar planes built /10min", sight_units_neg, "mean", 1.0, None),
+    ("-army share in attack groups, min 10-20", attack_share_10_20_neg, "mean", 0.05, None),
+    ("-fighters guarding per bomber sortie", bomber_cover_neg, "mean", 0.2, None),
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
     ("longest one-kind run from a T1 lab by minute 10", lab_one_kind_run, "mean", 1.0, None),
     ("mean metal per army unit from T1 labs by minute 8", early_army_metal_per_unit, "mean", 1.0, None),

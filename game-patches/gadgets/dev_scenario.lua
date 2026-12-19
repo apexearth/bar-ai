@@ -198,12 +198,36 @@ local function spawnWrecks(spec)
 	end
 end
 
+-- order "spots": the group's n extractors stand on the n free metal spots nearest its point (a late-game base)
+local spotTaken = {}
+local function nearestSpots(cx, cz, n)
+	local list = GG and GG.resource_spot_finder and GG.resource_spot_finder.metalSpotsList
+	local out = {}
+	if not list then
+		return out
+	end
+	local order = {}
+	for i, s in ipairs(list) do
+		if not spotTaken[i] then
+			order[#order + 1] = { i = i, d = (s.x - cx) ^ 2 + (s.z - cz) ^ 2 }
+		end
+	end
+	table.sort(order, function(a, b) return a.d < b.d end)
+	for k = 1, math.min(n, #order) do
+		spotTaken[order[k].i] = true
+		local s = list[order[k].i]
+		out[#out + 1] = { s.x, s.z }
+	end
+	return out
+end
+
 local function spawnAll()
 	spawnWrecks(modOptions.dev_scenario_wrecks)
 	for gi, g in ipairs(groups) do
 		local ud, mobile = defFacts(g.def)
 		local team = (g.order == "ai" or not mobile) and mainTeam[g.side] or holderTeam[g.side]
 		local cx, cz = toWorld(g.ref, g.x, g.z)
+		local spots = (g.order == "spots") and nearestSpots(cx, cz, g.n) or nil
 		local tx, tz
 		if g.tref then
 			tx, tz = toWorld(g.tref, g.tx or 0, g.tz or 0)
@@ -218,10 +242,16 @@ local function spawnAll()
 			local b = (c - (cols - 1) / 2) * g.sp
 			local ux = cx + a * fwdX + b * px
 			local uz = cz + a * fwdZ + b * pz
-			if not mobile then
+			if spots then
+				ux, uz = (spots[i + 1] or { -1, -1 })[1], (spots[i + 1] or { -1, -1 })[2]
+				if ux > 0 then
+					local bx, _, bz = Spring.Pos2BuildPos(g.def, ux, Spring.GetGroundHeight(ux, uz), uz)
+					ux, uz = bx, bz
+				end
+			elseif not mobile then
 				ux, uz = math.floor(ux / 16) * 16 + 8, math.floor(uz / 16) * 16 + 8
 			end
-			local uid = team and Spring.CreateUnit(g.def, ux, Spring.GetGroundHeight(ux, uz), uz, facingFor(g.side), team)
+			local uid = team and (ux > 0) and Spring.CreateUnit(g.def, ux, Spring.GetGroundHeight(ux, uz), uz, facingFor(g.side), team)
 			if uid then
 				made = made + 1
 				local rec = { uid = uid, g = g, gi = gi, side = g.side, def = ud.name,
