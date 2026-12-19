@@ -610,7 +610,7 @@ bool MobAnFrontPost(CCircuitUnit@ unit, AIFloat3& out post)
 		uint mfRank = 0;   // by id among our living front-posted ones, so a death shifts only those above it
 		for (uint mfQ = 0; mfQ < gMaPostId.length(); ++mfQ) {
 			if ((gMaPostId[mfQ] < int(unit.id)) && (gMaPostTag[mfQ] == "front")
-				&& (ai.GetTeamUnit(Id(gMaPostId[mfQ])) !is null))
+				&& MobAnLives(gMaPostId[mfQ]))
 				++mfRank;
 		}
 		mfC = mfAt[mfRank % mfAt.length()];
@@ -679,7 +679,7 @@ bool MobAnLinePost(CCircuitUnit@ unit, AIFloat3& out post, string& out why, stri
 		if (gMaPostId[alQ] == int(unit.id))
 			continue;
 		CCircuitUnit@ alO = ai.GetTeamUnit(Id(gMaPostId[alQ]));
-		if ((alO is null) || (alO.circuitDef is null) || Market::IsNavyDef(int(alO.circuitDef.id)))
+		if (!MobAnMine(alO) || Market::IsNavyDef(int(alO.circuitDef.id)))
 			continue;   // by def, not tag (a ship with no yard is posted "base")
 		++alCount;
 		if (gMaPostId[alQ] < int(unit.id))
@@ -773,9 +773,47 @@ void MobAnLineLog(CCircuitUnit@ unit, const string& in why, const AIFloat3& in a
 		+ int(at.z) + " why=" + why);
 }
 
+// The posting lists keep only living mobile anti-nukes of ours: the engine reuses unit ids, so a dead one's id read
+// alive on whatever unit took it, counted as an anti-nuke and split the line one group too many.
+int gMaPruneAt = 0;
+bool MobAnLives(int id)
+{
+	return MobAnMine(ai.GetTeamUnit(Id(id)));
+}
+void MobAnPrune()
+{
+	if (ai.frame < gMaPruneAt)
+		return;
+	gMaPruneAt = ai.frame + 5 * SECOND;
+	for (int i = int(gMaPostId.length()) - 1; i >= 0; --i) {
+		if (MobAnLives(gMaPostId[i]))
+			continue;
+		gMaPostId.removeAt(i);
+		gMaPostTag.removeAt(i);
+		if (uint(i) < gMaPostAt.length())
+			gMaPostAt.removeAt(i);
+	}
+	for (int i = int(gMaOrdId.length()) - 1; i >= 0; --i) {
+		if (MobAnLives(gMaOrdId[i]))
+			continue;
+		gMaOrdId.removeAt(i);
+		gMaOrdAt.removeAt(i);
+		gMaOrdPos.removeAt(i);
+	}
+	for (int i = int(gAlId.length()) - 1; i >= 0; --i) {
+		if (MobAnLives(gAlId[i]))
+			continue;
+		gAlId.removeAt(i);
+		gAlWhy.removeAt(i);
+		gAlAt.removeAt(i);
+		gAlLogAt.removeAt(i);
+	}
+}
+
 // null holds the unit (idle, moved to its post); a task when it guards the fleet.
 IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 {
+	MobAnPrune();
 	const bool maNavy = Market::IsNavyDef(int(unit.circuitDef.id));
 	// THE POST STICKS: a unit keeps its class (front or spread, fleet or yard); a new one takes the
 	// class that is short among the living. Slots within a class go by unit id, so a death moves no one else.
@@ -785,7 +823,7 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 	int maSpread = 0;
 	int maFleet = 0;
 	for (uint q = 0; q < gMaPostId.length(); ++q) {
-		if ((gMaPostId[q] == int(unit.id)) || (ai.GetTeamUnit(Id(gMaPostId[q])) is null))
+		if ((gMaPostId[q] == int(unit.id)) || !MobAnLives(gMaPostId[q]))
 			continue;
 		if (gMaPostTag[q] == "front")
 			++maFront;
@@ -806,7 +844,7 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 			if (gMaPostId[maQ] >= int(unit.id))
 				continue;
 			CCircuitUnit@ maNv = ai.GetTeamUnit(Id(gMaPostId[maQ]));
-			if ((maNv !is null) && (maNv.circuitDef !is null) && Market::IsNavyDef(int(maNv.circuitDef.id)))
+			if (MobAnMine(maNv) && Market::IsNavyDef(int(maNv.circuitDef.id)))
 				++maNavRank;
 		}
 		if (maNavRank < maFleetN) {

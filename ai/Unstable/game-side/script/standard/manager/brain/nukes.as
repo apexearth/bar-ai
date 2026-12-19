@@ -1121,6 +1121,11 @@ void NukeHitNote(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 	const AIFloat3 p = unit.GetPos(ai.frame);
 	if ((ai.frame - gNpHitAt < 3 * SECOND) && (p.distance2D(gNpHitPos) < 1500.f))
 		return;
+	// the death hook names only the attacker's def: a loss where our own missile was aimed is ours, not theirs
+	for (uint i = 0; (i < gHitPos.length()) && (i < gHitAt.length()); ++i) {
+		if ((ai.frame - gHitAt[i] < 90 * SECOND) && (gHitPos[i].SqDistance2D(p) < 1500.f * 1500.f))
+			return;
+	}
 	gNpHitAt = ai.frame;
 	gNpHitPos = p;
 	NukeShotNote("landed");
@@ -1279,10 +1284,10 @@ int AntisForSalvo(int k = -1, int stock = 0)
 	if (per < 1.f)
 		per = 1.f;
 	int need = int(ceil(float(s) / per));
-	// one anti per apex_anti_per_nukes missiles, rounded down; the pace and race terms below still apply
+	// one anti per apex_anti_per_nukes missiles, rounded up (rounded down, a volley of 1-2 owed none); the pace and race terms below still apply
 	const float perN = ai.GetTunable("apex_anti_per_nukes", TUNE_ANTI_PER_NUKES);
 	if (perN >= 1.f)
-		need = int(floor(float(s) / perN));
+		need = int(ceil(float(s) / perN));
 	const float tA = AntiRestockS();
 	const int pace = int(ceil(gNpFoeRate * tA));
 	if (pace > need)

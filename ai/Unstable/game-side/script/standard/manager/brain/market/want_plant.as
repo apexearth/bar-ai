@@ -1858,8 +1858,21 @@ bool AnPlantMakes(int d)
 	return false;
 }
 
-// The owed plant def (0 = none). Not cached: a second builder asked in the same frame must see the first one's order.
+// The owed plant def (0 = none). Kept for one frame while the ledger's rows and what we own are unchanged: a second
+// builder's order in the same frame adds a row, so it still shows. Uncached it walked the whole ledger on every plant
+// proposal and every factory slot, thousands of rows in a late 8v8.
+int gApMemoAt = -1, gApMemoShape = -1, gApMemoOwn = -1, gApMemoVal = 0;
 int AnPlantOwed()
+{
+	if ((gApMemoAt == ai.frame) && (gApMemoShape == gComShape) && (gApMemoOwn == gOwnStamp))
+		return gApMemoVal;
+	gApMemoVal = AnPlantOwedNow();
+	gApMemoAt = ai.frame;
+	gApMemoShape = gComShape;
+	gApMemoOwn = gOwnStamp;
+	return gApMemoVal;
+}
+int AnPlantOwedNow()
 {
 	if ((ai.GetTunable("apex_an_plant", TUNE_AN_PLANT) <= 0.f) || !MobAnOn() || EcoOnly() || EcoQuiet()
 		|| (MobAnOwedLand() <= MobAnHave(false))) {
@@ -1874,7 +1887,7 @@ int AnPlantOwed()
 	for (uint oi = 0; oi < apOwn.length(); ++oi) {
 		const int apD = apOwn[oi];
 		if ((gOwnCount[apD] > 0) && !Catalog::gMobile[apD] && (Catalog::gBuildsList[apD].length() > 0)
-			&& AnPlantMakes(apD)) {
+			&& AnPlantMakesC(apD)) {
 			gApSince = -1;   // one stands: the clock and the give-up reset
 			gApGave = false;
 			gApConDef = 0;
@@ -1886,7 +1899,7 @@ int AnPlantOwed()
 	for (uint ci = 0; ci < ComLen(); ++ci) {
 		const int apC = gComDef[ci];
 		if ((gComState[ci] != CS_FINISHED) && Catalog::ValidId(apC) && !Catalog::gMobile[apC]
-			&& (Catalog::gBuildsList[apC].length() > 0) && AnPlantMakes(apC)) {
+			&& (Catalog::gBuildsList[apC].length() > 0) && AnPlantMakesC(apC)) {
 			gApSince = -1;   // one is ordered
 			gApConDef = 0;
 			return 0;
@@ -1907,7 +1920,7 @@ int AnPlantOwed()
 		for (uint i = 0; i < apB.length(); ++i) {
 			const int apD = apB[i];
 			if (Catalog::gAvailable[apD] && !Catalog::gMobile[apD] && !Catalog::gSub[apD]
-				&& (Catalog::gBuildsList[apD].length() > 0) && AnPlantMakes(apD)
+				&& (Catalog::gBuildsList[apD].length() > 0) && AnPlantMakesC(apD)
 				&& ((apBest == 0) || (Catalog::gCostM[apD] < Catalog::gCostM[apBest])))
 				apBest = apD;
 		}
@@ -1951,20 +1964,25 @@ int AnPlantOwed()
 		}
 		return 0;
 	}
-	if (apTgt != gApTarget) {   // each step gets its own clock and give-up
+	if (apTgt != gApTarget) {   // each step gets its own clock; the give-up holds for the episode
 		gApTarget = apTgt;
 		gApSince = -1;
-		gApGave = false;
 		gApConN = 0;   // and its own constructor budget
 	}
-	// a step under way (its lab framed or ordered, its constructor queued) does not run the clock out
-	bool apBusy = (apStep == "con") && (Brain::PendAnyOf(apTgt) > 0);
-	for (uint ci = 0; !apBusy && (apStep == "lab") && (ci < ComLen()); ++ci)
-		apBusy = (gComState[ci] != CS_FINISHED) && (gComDef[ci] == apTgt);
-	if (apBusy && !gApGave)
-		gApSince = ai.frame;
 	if (gApGave)
 		return 0;
+	// the step's lab framed or ordered: under way, nothing else is held (the anti-nuke plant ordered releases the same
+	// way above). It used to restart the clock instead, so a lab frame starved of metal or hands held every other
+	// plant for as long as it stood
+	if (apStep == "lab") {
+		for (uint ci = 0; ci < ComLen(); ++ci) {
+			if ((gComState[ci] != CS_FINISHED) && (gComDef[ci] == apTgt)) {
+				if (gApSince < 0)
+					gApSince = ai.frame;
+				return 0;
+			}
+		}
+	}
 	if (gApSince < 0) {
 		gApSince = ai.frame;
 	} else if (ai.frame - gApSince > int(ai.GetTunable("apex_an_plant_s", TUNE_AN_PLANT_S)) * SECOND) {

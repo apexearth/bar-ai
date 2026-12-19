@@ -1487,9 +1487,10 @@ bool MobAnOn()
 	return ai.GetTunable("apex_mobile_an", TUNE_MOBILE_AN) > 0.f;
 }
 
-// Triggers: an enemy silo seen (its peak count), an enemy nuke landed on us or intercepted, or a silo of ours or an
-// ally's. Any one holds for apex_mobile_an_mem seconds and owes silos + 1 (at least 2), up to apex_mobile_an_max.
-int gMaTrigAt = -1000000, gMaSiloN = 0, gMaSiloAt = -1000000, gMaOursAt = -1000000, gMaHitAt = -1000000;
+// Triggers: an enemy silo seen (its peak count), an enemy nuke landed on us or intercepted. Either holds for
+// apex_mobile_an_mem seconds and owes silos + 1 (at least 2), up to apex_mobile_an_max. A silo of our own side is
+// no threat: counted as one, every seat owed 2 the whole game with no enemy silo seen.
+int gMaTrigAt = -1000000, gMaSiloN = 0, gMaSiloAt = -1000000, gMaHitAt = -1000000;
 int MobAnMemF()
 {
 	return int(ai.GetTunable("apex_mobile_an_mem", TUNE_MOBILE_AN_MEM) * float(SECOND));
@@ -1508,24 +1509,6 @@ void MobAnTrig()
 			gMaSiloN = maNow;
 		gMaSiloAt = ai.frame;
 	}
-	bool maOurs = false;
-	for (uint maD = 1; (maD < gOwnCount.length()) && !maOurs; ++maD) {
-		const int maDi = int(maD);
-		if (SuperClassOf(maDi) != SC_SILO)
-			continue;
-		maOurs = (gOwnCount[maD] + Brain::PendAnyOf(maDi)) > 0;
-	}
-	if (!maOurs) {
-		const array<float>@ maAl = ai.GetAllyStatics();
-		if (maAl !is null) {
-			for (uint k = 0; (k + 2 < maAl.length()) && !maOurs; k += 3) {
-				const int maAd = int(maAl[k + 2]);
-				maOurs = Catalog::ValidId(maAd) && (SuperClassOf(maAd) == SC_SILO);
-			}
-		}
-	}
-	if (maOurs)
-		gMaOursAt = ai.frame;
 	const uint maShots = Brain::gNpShotAt.length();   // our own copy, the nuke log is pruned sooner
 	if ((maShots > 0) && (Brain::gNpShotAt[maShots - 1] > gMaHitAt))
 		gMaHitAt = Brain::gNpShotAt[maShots - 1];
@@ -1542,8 +1525,6 @@ string MobAnTrigNames()
 		maS += "seen,";
 	if ((maMem > 0) && MobAnHitRecent())
 		maS += "hit,";
-	if ((maMem > 0) && (ai.frame - gMaOursAt <= maMem))
-		maS += "ours,";
 	return (maS.length() > 0) ? maS.substr(0, maS.length() - 1) : "none";
 }
 
@@ -1559,7 +1540,7 @@ int MobAnNukeShare()
 	}
 	MobAnTrig();
 	const bool maSeen = (gMaSiloN > 0) && (ai.frame - gMaSiloAt <= maMem);
-	if (!maSeen && !MobAnHitRecent() && (ai.frame - gMaOursAt > maMem))
+	if (!maSeen && !MobAnHitRecent())
 		return 0;
 	const int maN = (maSeen ? gMaSiloN : 1) + 1;
 	return (maN < maMax) ? maN : maMax;

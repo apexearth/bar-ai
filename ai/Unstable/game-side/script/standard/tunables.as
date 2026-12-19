@@ -1427,7 +1427,7 @@ const float TUNE_DEF_SETBACK = 250.f;
 const float TUNE_SCOUT_OVER_S = 45.f;
 // [toggle] the anti count answers the worst volley we or a teammate took this game (team value npsalvo). 0 = stock.
 const float TUNE_NUKE_SALVO_KEEP = 1.f;
-// [missiles] one static anti per this many missiles of that volley, rounded down. 0 = stock ceil(volley / apex_anti_at_once).
+// [missiles] one static anti per this many missiles of that volley, rounded up. 0 = stock ceil(volley / apex_anti_at_once).
 const float TUNE_ANTI_PER_NUKES = 3.f;
 // [toggle] an anti-nuke site takes the whole feedable crew while a nuke threat is known. 0 = stock.
 const float TUNE_ANTI_CREW = 1.f;
@@ -1435,7 +1435,7 @@ const float TUNE_ANTI_CREW = 1.f;
 const float TUNE_MOBILE_AN = 1.f;
 // [count] most mobile anti-nukes of a kind owed against nukes (silos seen + 1, up to this).
 const float TUNE_MOBILE_AN_MAX = 6.f;
-// [s] how long a mobile anti-nuke trigger (silo seen, nuke landed or intercepted, a silo of ours or an ally's) holds.
+// [s] how long a mobile anti-nuke trigger (an enemy silo seen, an enemy nuke landed or intercepted) holds.
 const float TUNE_MOBILE_AN_MEM = 600.f;
 // [count] naval anti-nukes owed on a nuke threat; they guard the fleet.
 const float TUNE_MOBILE_AN_NAVY_MAX = 2.f;
