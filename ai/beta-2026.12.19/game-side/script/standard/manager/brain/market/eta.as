@@ -1,0 +1,2162 @@
+namespace Market {
+//------------------------------------------------------------------------------
+// THE ETA OBJECTIVE, ECONOMY-ONLY (docs/how-it-works.md, the `eta-objective`
+// skill).
+//
+// The market prices ONE STEP: gain per metal-second, compared now. A per-instant
+// price cannot say "worse this minute, sooner to the goal", which is the whole
+// difference between ranking options and reaching a target. This file names a
+// TARGET -- a level of economic power -- and answers the plan's question
+// instead: which first move reaches it soonest.
+//
+// The ladder is the entire model. Growth investments are sorted by PAYBACK, and
+// the ladder takes the shortest-payback growth still standing until the target
+// is reached. Mexes before tech, upgrades after tech, and the switch to reactors
+// once the ground is claimed are consequences of the pool EMPTYING; there is no
+// ordering rule, no threshold and no cap anywhere in this file.
+//------------------------------------------------------------------------------
+
+// Reach this multiple of today's economic power. A target has to be far enough
+// away that a long build's delay is felt and near enough that the ladder still
+// terminates: 4x is about one era of this game, an opening economy to a mid one.
+const float ETA_TARGET_MUL = 4.f;
+float gEtaTraceMul = 0.f;   // > 0 only inside eta-tech-trace: the same plans read to a farther target
+float EtaMul() { return (gEtaTraceMul > 0.f) ? gEtaTraceMul : ETA_TARGET_MUL; }
+
+const int   ETA_MAX_STEPS = 64;
+const float ETA_BIG = 1.0e9f;
+// The generator tail is inexhaustible, so it is closed in geometric chunks
+// rather than one panel at a time -- each chunk grows the economy by this much.
+// (A closed form would want a logarithm, which this AngelScript has no binding
+// for.) At 4x the target this converges in about seven chunks.
+const float ETA_CHUNK = 0.25f;
+const int   ETA_INF_N = 1000000;
+
+// One rung of the growth ladder: a thing we could build, what it costs, what it
+// adds to economic power, and how many of them the map still has in it.
+final class Pool {
+	array<int> def;
+	array<float> cost;
+	array<float> gain;
+	array<int> n;
+	array<bool> mob;   // only MOBILE hands can build it: a spot is where it is
+	array<float> costE;   // its energy bill: a rung is fed in BOTH currencies
+	array<float> makeE;   // and what it adds to the energy feed once it stands
+	array<float> key;     // its place in the ladder: payback over survival
+	array<int> hands;     // our mobile builders that can build it: a batch runs that wide
+	array<float> army;    // > 0: an army line, its gain that share of the power standing when it is taken
+	array<bool> vent;     // a geo: every geo rung shares the open vents, whichever stands on them
+}
+
+void PoolTake(Pool@ p, array<int>& n, uint c, int k)
+{
+	if (!p.vent[c]) {
+		n[c] -= k;
+		return;
+	}
+	for (uint q = 0; q < n.length(); ++q) {
+		if (p.vent[q])
+			n[q] = (n[q] > k) ? (n[q] - k) : 0;
+	}
+}
+
+Pool@ gPoolNow;
+// the advanced lab not yet started and its head from now, for plans that take it later (set each planner round)
+int gEtaDeferLab = 0;
+float gEtaDeferHead = 0.f;
+float gEtaDeferConBP = 0.f;
+int gEtaDeferConD = -1;
+// the deferred lab's constructor stream, priced in EtaWithN as the tech first move prices its own, run from the lab's moment
+float gEtaDeferRate = 0.f;
+float gEtaDeferConE = 0.f;
+float gLadderTierT0 = 0.f;
+float gEtaDeferBP1 = 1.f;
+float gEtaDeferSurv = 1.f;
+int gPoolAt = -999999;
+
+// THE LAB IS WORTH ITS WHOLE TREE: what it makes, what those build, the factories among them (the gantry) and what
+// they make, enabled units only (gAvailable: the game's limits and the reach-cut).
+array<array<bool>@> gTechReach;
+const array<bool>@ TechReach(int lab)
+{
+	if (int(gTechReach.length()) <= Catalog::gDefCount)
+		gTechReach.resize(Catalog::gDefCount + 1);
+	if (gTechReach[lab] !is null)
+		return gTechReach[lab];
+	array<bool>@ r = array<bool>(uint(Catalog::gDefCount + 1), false);
+	array<int> q;
+	r[lab] = true;
+	q.insertLast(lab);
+	for (uint qi = 0; qi < q.length(); ++qi) {
+		const array<int>@ bl = Catalog::gBuildsList[q[qi]];
+		for (uint k = 0; k < bl.length(); ++k) {
+			const int b = bl[k];
+			if ((b <= 0) || (b > Catalog::gDefCount) || r[b] || !Catalog::gAvailable[b])
+				continue;
+			r[b] = true;
+			if (Catalog::gBuildsList[b].length() > 0)
+				q.insertLast(b);
+		}
+	}
+	@gTechReach[lab] = r;
+	return r;
+}
+
+int gPoolConvLogAt = 0;
+// A converter's bill is its metal and its energy at the conversion rate: the basic one costs 1 metal and 1,150 energy,
+// and filtered on metal alone it was never a rung, so the plan never saw converting a spilling bank (his Cortex game
+// 12-17: 11,750 E/s spilled at minute 37 beside one advanced converter)
+float ConvRungCost(int d)
+{
+	return Catalog::gCostM[d] + Catalog::gCostE[d] * ConvRate();
+}
+bool PoolAdmits(int d, const array<bool>@ reach)
+{
+	return CanBuildEver(d) || ((reach !is null) && (d < int(reach.length())) && reach[d]);
+}
+
+// A plant's line is the best ground-hitting unit it fields, in the DLL's fighting power per metal. The mean over every
+// unit it can make scored the advanced bot lab under the T1 lines (1.12 against 1.21, Carrot 12-13).
+array<float> gLineCpmV;
+array<int> gLineCpmU;
+float LineCpm(int f)
+{
+	if (int(gLineCpmV.length()) <= Catalog::gDefCount) {
+		gLineCpmV.resize(Catalog::gDefCount + 1);
+		gLineCpmU.resize(Catalog::gDefCount + 1);
+		for (uint i = 0; i < gLineCpmV.length(); ++i)
+			gLineCpmV[i] = -1.f;
+	}
+	if (gLineCpmV[f] >= 0.f)
+		return gLineCpmV[f];
+	const float ref = CombatPerMetalMean();
+	float best = 0.f;
+	gLineCpmU[f] = -1;
+	const array<int>@ pr = Catalog::gBuildsList[f];
+	for (uint i = 0; i < pr.length(); ++i) {
+		const int pd = pr[i];
+		if (!Catalog::gAvailable[pd] || !LineCombat(pd) || AirOnlyAA(pd))
+			continue;
+		const float v = Catalog::gPower[pd] / Catalog::gCostM[pd];
+		if (v > best) {
+			best = v;
+			gLineCpmU[f] = pd;
+		}
+	}
+	gLineCpmV[f] = (ref > 0.f) ? (best / ref) : best;
+	return gLineCpmV[f];
+}
+
+string LineWho(int f)
+{
+	if ((f <= 0) || (f >= int(gLineCpmU.length())))
+		return "-";
+	const int u = gLineCpmU[f];
+	return Catalog::Def(f).GetName() + ":" + ((u > 0) ? Catalog::Def(u).GetName() : "-");
+}
+float gOwnLineAt = -1.f;
+float gOwnLine = 0.f;
+int gOwnLineDef = -1;
+float OwnLineCpm()
+{
+	if (gOwnLineAt == float(gOwnSetStamp))
+		return gOwnLine;
+	gOwnLineAt = float(gOwnSetStamp);
+	gOwnLine = 0.f;
+	gOwnLineDef = -1;
+	for (int f = 1; f <= Catalog::gDefCount; ++f) {
+		if (!Catalog::gAvailable[f] || Catalog::gMobile[f] || (Catalog::gBuildsList[f].length() == 0))
+			continue;
+		if (!((f < int(gOwnCount.length())) && (gOwnCount[f] > 0)))
+			continue;
+		if (!PlantHasCombat(f))
+			continue;
+		const float w = LineCpm(f);
+		if (w > gOwnLine) {
+			gOwnLine = w;
+			gOwnLineDef = f;
+		}
+	}
+	return gOwnLine;
+}
+
+bool PlantHasCombat(int f)
+{
+	const array<int>@ pr = Catalog::gBuildsList[f];
+	for (uint i = 0; i < pr.length(); ++i) {
+		if (Catalog::gAvailable[pr[i]] && LineCombat(pr[i]))
+			return true;
+	}
+	return false;
+}
+
+// A BETTER LINE MAKES EVERY METAL OF THE ARMY'S SHARE WORTH MORE: the share of power the army spends, times how much
+// more fight per metal the line brings over the best we field (or over `floor`, a line the plan already holds).
+float ArmyLineGainMul(int f, float floor)
+{
+	const float w0 = OwnLineCpm();
+	if ((w0 <= 0.f) || !PlantHasCombat(f))
+		return 0.f;
+	const float base = (floor > w0) ? floor : w0;
+	const float w = LineCpm(f);
+	if (w <= base)
+		return 0.f;
+	return Brain::TargetShare(Brain::ARMY) * (w - base) / w0;
+}
+
+array<Pool@> gTechPool;
+array<int> gTechPoolAt;
+Pool@ TechPool(int lab)
+{
+	PoolRefresh();
+	if (int(gTechPool.length()) <= Catalog::gDefCount) {
+		gTechPool.resize(Catalog::gDefCount + 1);
+		gTechPoolAt.resize(Catalog::gDefCount + 1);
+	}
+	if ((gTechPool[lab] !is null) && (gTechPoolAt[lab] == gPoolAt))
+		return gTechPool[lab];
+	if (gTechPool[lab] is null) {
+		Pool p;
+		@gTechPool[lab] = p;
+	}
+	gTechPoolAt[lab] = gPoolAt;
+	if (ai.frame >= gTechLineLogAt) {
+		gTechLineLog = true;
+		gTechLineLogAt = ai.frame + 60 * SECOND;
+	}
+	PoolFill(gTechPool[lab], TechReach(lab), lab);
+	return gTechPool[lab];
+}
+float gPoolSpotWalkS = 0.f;   // mean walk home -> open spot, one hand
+
+float ConvRate()
+{
+	const float own = OwnConvCeil();
+	return (own > 0.f) ? own : BestConvRatio();
+}
+
+// Sorted insert by payback. Feed-bound steps have rate dI*P/cost, so ranking by
+// cost/dI is EXACT and P-independent while metal is the binding constraint --
+// which is what lets the ladder walk the pool in order instead of re-scanning it
+// at every step.
+// Metal per energy at the feeds as they stand: the pool is ordered by payback
+// in both currencies, so a rung's energy bill counts at what it costs to feed.
+// Metal alone put a 5,000 E advanced solar ahead of a zero-E solar with the
+// bank full and every lathe energy-throttled.
+float gPoolMPerE = 0.f;
+float PoolEq(float cost, float costE)
+{
+	return cost + costE * gPoolMPerE;
+}
+
+// THE LADDER AND ITS FIRST MOVE MUST AGREE. The first move runs under the
+// hazard at home (EtaWithN); a pool sorted on bare payback still put the
+// advanced fusion ahead of the fusion for every rung AFTER the first, so the
+// two moves differed only in their opening step and the plan behind both was
+// AFUS-heavy. A rung's place is its payback over its own survival.
+float gPoolSurvBP = 1.f;
+float gPoolMobBP = 1.f;
+float gPoolP = 1.f;
+void PoolInsert(Pool@ p, int d, float cost, float gain, int n, bool mob, float armyMul = 0.f, bool vent = false)
+{
+	if (armyMul > 0.f)
+		gain = gPoolP * armyMul;
+	if ((p is null) || (cost <= 1.f) || (gain <= 0.0001f) || (n <= 0))
+		return;
+	float surv = TechSurvival(d, gPoolSurvBP);
+	if (surv < 0.05f)
+		surv = 0.05f;
+	int hands = 0;
+	const array<int>@ bb = Catalog::gBuiltBy[d];
+	for (uint q = 0; q < bb.length(); ++q) {
+		if (Catalog::gMobile[bb[q]] && (bb[q] < int(gOwnCount.length())))
+			hands += gOwnCount[bb[q]];
+	}
+	if (hands < 1)
+		hands = 1;
+	// Seconds per power at today's feed and lathe, not metal per power: the
+	// metal order is the same for feed-bound rungs and wrong for the big
+	// lathe-bound ones (an afus at 711 s ranked ahead of a fusion at 300,
+	// and a moho-first path was charged a slice of that afus while the
+	// fusion sat behind it).
+	float tp = PoolEq(cost, Catalog::gCostE[d]) / gPoolP;
+	{
+		const int wide = (n < hands) ? n : hands;
+		const float fleet = mob ? gPoolMobBP : gPoolSurvBP;
+		float each = RungBP(d, fleet);
+		if ((wide > 1) && (each * float(wide) > fleet))
+			each = fleet / float(wide);
+		const float bt = Catalog::BuildSecondsAt(d, each) / float((wide > 0) ? wide : 1);
+		if (bt > tp)
+			tp = bt;
+	}
+	const float pb = tp / gain / surv;
+	uint at = 0;
+	while ((at < p.def.length()) && (p.key[at] <= pb))
+		++at;
+	p.def.insertAt(at, d);
+	p.cost.insertAt(at, cost);
+	p.gain.insertAt(at, gain);
+	p.n.insertAt(at, n);
+	p.mob.insertAt(at, mob);
+	p.costE.insertAt(at, Catalog::gCostE[d]);
+	p.makeE.insertAt(at, Catalog::gMakeE[d]);
+	p.key.insertAt(at, pb);
+	p.hands.insertAt(at, hands);
+	p.army.insertAt(at, armyMul);
+	p.vent.insertAt(at, vent);
+}
+
+// reach: the world after a plant (TechReach), null for what we can build now.
+int BestExtractDef(const array<bool>@ reach)
+{
+	int best = 0;
+	float bx = 0.f;
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::gAvailable[d] || (Catalog::gExtractsM[d] <= 0.f))
+			continue;
+		if (!PoolAdmits(d, reach))
+			continue;
+		if (Catalog::gExtractsM[d] > bx) {
+			bx = Catalog::gExtractsM[d];
+			best = d;
+		}
+	}
+	return best;
+}
+
+int ClaimExtractDef(const array<bool>@ reach)
+{
+	int best = 0;
+	float bc = 0.f;
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::gAvailable[d] || (Catalog::gExtractsM[d] <= 0.f))
+			continue;
+		if (!PoolAdmits(d, reach))
+			continue;
+		const float c = Catalog::gCostM[d];
+		if ((c > 1.f) && ((best == 0) || (c < bc))) {
+			bc = c;
+			best = d;
+		}
+	}
+	return best;
+}
+
+float gPoolOpenW = 0.f;   // the open ground we can take and keep, in spots (PoolFill)
+void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
+{
+	if (p is null)
+		return;
+	p.def.resize(0);
+	p.cost.resize(0);
+	p.gain.resize(0);
+	p.n.resize(0);
+	p.mob.resize(0);
+	p.costE.resize(0);
+	p.makeE.resize(0);
+	p.key.resize(0);
+	p.hands.resize(0);
+	p.army.resize(0);
+	p.vent.resize(0);
+	{
+		const float pm = EcoPowerM();
+		// ONE ENERGY TAKEN FROM THE OTHER BUILDS LEAVES THE METAL IT WOULD HAVE SPENT WITH THEM, and never less than a
+		// converter makes of it: power over the free surplus ran away as the bank emptied (0.68 m per E at minute 13
+		// priced an advanced solar's 5,000 E at 3,400 m, and the plan was 394 solars and no reactor, Carrot watch 12-14)
+		const float rs = SpendRatioE();
+		const float cr = ConvRate();
+		gPoolMPerE = ((rs > 0.01f) && (1.f / rs > cr)) ? (1.f / rs) : cr;
+		const float fb = EffBP(0.f);
+		gPoolSurvBP = (fb > 1.f) ? fb : 1.f;
+		const float mb = gPoolSurvBP * MobileBPShare();
+		gPoolMobBP = (mb > 1.f) ? mb : 1.f;
+		gPoolP = (pm > 0.5f) ? pm : 0.5f;
+	}
+	const float rate = ConvRate();
+	const float im = IncomeMult();
+
+	// OPEN GROUND. Priced at the last probed spot yield; per-spot yields differ
+	// and this carries the average, which is the model's coarsest term.
+	CacheSpots();
+	const int claimDef = ClaimExtractDef(reach);
+	// THE OPEN GROUND IS WHAT WE CAN TAKE AND KEEP: each spot we do not hold counts as the chance it is still open when
+	// a hand walks there from home, times the road surviving it; a hot spot is none (the hand is pulled off it). Every
+	// spot not ours counted whole put the enemy's half of the map on our ladder: on Comet at +50 the planner started
+	// 945 extractors for 114 built and no upgrade all game, while the ladder never once preferred T2.
+	// The claim rung carries the mean walk from home to that ground, weighted the same, on top of the latency.
+	gPoolSpotWalkS = 0.f;
+	float openW = 0.f;
+	if (claimDef > 0) {
+		float speed = 0.f;
+		const array<int>@ bb = Catalog::gBuiltBy[claimDef];
+		for (uint q = 0; q < bb.length(); ++q) {
+			if (Catalog::gMobile[bb[q]] && (Catalog::gSpeed[bb[q]] > speed))
+				speed = Catalog::gSpeed[bb[q]];
+		}
+		SpotTableFill();
+		float sum = 0.f;
+		const array<int>@ lidx = LedgerIdx();
+		for (uint si = 0; si < gAllSpots.length(); ++si) {
+			if ((int(si) < int(lidx.length())) && (lidx[si] >= 0))
+				continue;
+			if ((si >= gPtState.length()) || (gPtState[si] != PT_OPEN))
+				continue;
+			const float d = Builder::gHomeSet ? Builder::gHomePos.distance2D(gAllSpots[si]) : 0.f;
+			const float walk = (speed > 1.f) ? (d / speed) : 0.f;
+			const float w = ExpandFarPOpen(int(si), walk) * (1.f - gPtRisk[si]);
+			if (w <= 0.f)
+				continue;
+			openW += w;
+			sum += w * walk;
+		}
+		if (openW > 0.f)
+			gPoolSpotWalkS = sum / openW;
+	}
+	gPoolOpenW = openW;
+	const int open = int(openW + 0.5f);
+	if ((open > 0) && (claimDef > 0))
+		PoolInsert(p, claimDef, Catalog::gCostM[claimDef], SpotM(), open, true);
+
+	// HELD GROUND: the upgrade each standing extractor still has left in it.
+	const int openGeo = aiEconomyMgr.OpenGeoSpotCount();
+	const int upDef = BestExtractDef(reach);
+	if (upDef > 0) {
+		for (uint i = 0; i < gLSpot.length(); ++i) {
+			if (gLExtract[i] <= 0.f)
+				continue;
+			float dI = gLIncome[i] * im
+					* (Catalog::gExtractsM[upDef] - gLExtract[i]);
+			// AN UPGRADE IS WORTH WHAT IT EARNS WHILE IT STANDS: on a spot with no gun the measured extractor hazard
+			// there takes its share of the payback, so the advanced path counts only the income likely to survive.
+			// Counted whole, the advanced lab went up at 5-9 minutes on 20 m/s while their raiders took the bare
+			// extractors it was to upgrade (his 12-16 BARb watch: check that the assets are defended first)
+			const int sp = gLSpot[i];
+			if ((dI > 0.f) && (sp >= 0) && (sp < BM_SPOTS) && gBmBare[sp]) {
+				const float pay = Catalog::gCostM[upDef] / dI;
+				dI /= 1.f + BareMexHzAt(gLPos[i]) * pay;
+			}
+			if (dI > 0.f)
+				PoolInsert(p, upDef, Catalog::gCostM[upDef], dI, 1, true);
+		}
+	}
+
+	// CONVERSION IS A RUNG WHILE ENERGY SPILLS. The tail below carries energy
+	// at the conversion anchor, which assumes the converters exist: with the
+	// bank full and 959 e/s wasted, the ladder kept buying fusions and never
+	// the 380-metal converter that turns the spill into 10 m/s. What is
+	// actually wasted, less what is already in flight to eat it, is the
+	// rung's pool; a converter adds nothing once it is gone.
+	{
+		float spill = (gEExcessEma > gESurplusEma) ? gEExcessEma : gESurplusEma;
+		spill -= ConvCapInFlight();
+		int bestC = 0;
+		float bestPb = 0.f;
+		for (int d = 1; (spill > 1.f) && (d <= Catalog::gDefCount); ++d) {
+			if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d]
+				|| Catalog::gSub[d] || (Catalog::gConvCapacity[d] <= 0.f)
+				|| (Catalog::gConvRatio[d] <= 0.f))
+				continue;
+			if (!PoolAdmits(d, reach))
+				continue;
+			if (Catalog::gBuiltBy[d].length() == 0)
+				continue;
+			const float cap = Catalog::gConvCapacity[d];
+			const float chew = (spill < cap) ? spill : cap;
+			const float pb = chew * Catalog::gConvRatio[d] * (1.f - MFullW()) / ConvRungCost(d);
+			if (pb > bestPb) {
+				bestPb = pb;
+				bestC = d;
+			}
+		}
+		if (ai.frame >= gPoolConvLogAt) {
+			gPoolConvLogAt = ai.frame + 60 * SECOND;
+			AiLog("apex: pool-conv t=" + ai.teamId + " exc=" + int(gEExcessEma) + " sur=" + int(gESurplusEma)
+				+ " inFlight=" + int(ConvCapInFlight()) + " spill=" + int(spill)
+				+ " best=" + ((bestC > 0) ? Catalog::Def(bestC).GetName() : "-") + " reach=" + ((reach !is null) ? 1 : 0));
+		}
+		if (bestC > 0) {
+			const float cap = Catalog::gConvCapacity[bestC];
+			const int n = int(spill / cap) + 1;
+			const float chew = (spill < cap) ? spill : cap;
+			PoolInsert(p, bestC, ConvRungCost(bestC),
+					chew * Catalog::gConvRatio[bestC] * (1.f - MFullW()), n, false);
+		}
+	}
+	// THE TAIL: generation, which nothing exhausts. Energy is carried at the
+	// conversion anchor, the same rate EcoPowerM values it at -- so a converter
+	// is power-neutral here by construction and is not a growth rung until
+	// the spill above says otherwise.
+	array<int> geoDs;
+	array<float> geoIs;
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d])
+			continue;
+		if (!PoolAdmits(d, reach))
+			continue;
+		// a generator that stands only in water is no rung on dry ground: tidals at 22 s each on Carrot Mountains read
+		// energy as cheap, and the solar the frames were starved for never ranked (12-13)
+		if ((Catalog::gSub[d] || Catalog::gFloater[d] || Catalog::gNeedWater[d]) && !MapHasWater())
+			continue;
+		// ...and nothing NOBODY builds (a free reactor no unit can place
+		// read as five cheap rungs of the T2 ladder).
+		if (Catalog::gBuiltBy[d].length() == 0)
+			continue;
+		float dI = Catalog::gMakeM[d];
+		if (Catalog::gMakeE[d] > 0.f)
+			dI += Catalog::gMakeE[d] * rate;
+		if (dI <= 0.f)
+			continue;
+		// A geo is a vent-limited rung like a moho is a spot-limited one. Left
+		// out, a path starting with the geo held power no other path could
+		// reach, and the ladder sent T2 cons across the map for it over mohos
+		// priced four times higher.
+		// ...and the vents are ONE count, whichever geo stands on them: the land and the underwater geo each took every
+		// vent, so the T2 plan held two advanced geos for one vent and read faster at 20 m/s of income.
+		if (Catalog::gNeedGeo[d]) {
+			if ((openGeo <= 0) || ((Catalog::gSub[d] || Catalog::gFloater[d] || Catalog::gNeedWater[d]) && !MapHasWater()))
+				continue;
+			geoDs.insertLast(d);
+			geoIs.insertLast(dI);
+			continue;
+		}
+		PoolInsert(p, d, Catalog::gCostM[d], dI, ETA_INF_N, false);
+	}
+	// ...and offered to every geo, not the one with the best payback: the advanced geo took the vent from the T2 plan
+	// while no T2 hand could stand it, and the plain geo -- the largest single step on Carrot -- left the plan (12-14)
+	for (uint gi = 0; gi < geoDs.length(); ++gi)
+		PoolInsert(p, geoDs[gi], Catalog::gCostM[geoDs[gi]], geoIs[gi], openGeo, false, 0.f, true);
+	// THE PLANT'S TREE FIGHTS TOO: the best factory it reaches beyond its own line (the gantry) is a rung whose gain
+	// is the army's share of power made that much stronger per metal.
+	if (lab > 0) {
+		const float labW = PlantHasCombat(lab) ? LineCpm(lab) : 0.f;
+		int bestF = 0;
+		float bestMul = 0.f;
+		string seen = "";
+		for (int f = 1; (reach !is null) && (f <= Catalog::gDefCount); ++f) {
+			if ((f == lab) || !reach[f] || Catalog::gMobile[f] || CanBuildEver(f)
+				|| (Catalog::gBuildsList[f].length() == 0) || !PlantHasCombat(f))
+				continue;
+			const float mul = ArmyLineGainMul(f, labW);
+			if (gTechLineLog)
+				seen += " " + LineWho(f) + "=" + formatFloat(LineCpm(f), "", 0, 2);
+			if (mul > bestMul) {
+				bestMul = mul;
+				bestF = f;
+			}
+		}
+		if (bestF > 0)
+			PoolInsert(p, bestF, Catalog::gCostM[bestF], 0.f, 1, false, bestMul);
+		if (gTechLineLog) {
+			gTechLineLog = false;
+			AiLog("apex: tech-line t=" + ai.teamId + " lab=" + Catalog::Def(lab).GetName()
+				+ " own=" + formatFloat(OwnLineCpm(), "", 0, 2) + "(" + LineWho(gOwnLineDef) + ")"
+				+ " labLine=" + formatFloat(labW, "", 0, 2) + "(" + LineWho(lab) + ")"
+				+ " labMul=" + formatFloat(ArmyLineGainMul(lab, 0.f), "", 0, 3)
+				+ " best=" + ((bestF > 0) ? Catalog::Def(bestF).GetName() : "none")
+				+ " mul=" + formatFloat(bestMul, "", 0, 3) + " share=" + formatFloat(Brain::TargetShare(Brain::ARMY), "", 0, 2)
+				+ " |" + seen);
+		}
+	}
+}
+bool gTechLineLog = false;
+int gTechLineLogAt = 0;
+
+void PoolRefresh()
+{
+	if ((gPoolNow !is null) && (ai.frame - gPoolAt < 5 * SECOND))
+		return;
+	gPoolAt = ai.frame;
+	if (gPoolNow is null) {
+		Pool a;
+		@gPoolNow = a;
+	}
+	PoolFill(gPoolNow, null);
+}
+
+// METAL FEEDS THE LATHE: a step takes the longer of what the fleet can build and
+// what the economy can pay for. This is the plan's max() term, per rung.
+// ...and the plan's max() has a THIRD arm: the energy bill over the energy
+// that can feed it. A T2 lab is 15,000 E; at 300 e/s of income and a pull to
+// match, it stood 5.6 minutes after its frame in the canon game while his,
+// on 1,200 e/s, stood in one. Without this arm the ladder could not see that
+// a solar shortens the lab.
+// One unit's share of a batch of k built `wide` at a time: the metal and
+// energy feeds are charged for all k, the lathe for k/wide of them.
+// WHAT A STEP LEAVES IN THE BANK: zeroed after the first move, a solar (155 m) threw away 470 of 625 banked metal and
+// the extractor after it waited on income, so the extractor came first in every plan and the solar never came (12-13)
+float BankAfter(int d, int k, float bank)
+{
+	const float b = bank - float(k) * (Catalog::gCostM[d] + Catalog::gCostE[d] * gPoolMPerE);
+	return (b > 0.f) ? b : 0.f;
+}
+
+// A SHORT SUPPLY IS SHARED, NOT QUEUED: the engine slows every build by one factor, income over what all of them
+// draw, so a new build stands in its lathe time stretched by (pull + its draw) / income. Fed only the surplus past
+// today's pull, a fusion on one T2 hand (60 E/s of 3,500) read 20,000-90,000 s whenever the bank was empty and no
+// reactor stood all game while v0.5.28's energy went 3,500 -> 12,000 (Carrot watch 12-14). What it takes from the
+// others is the metal arm's costE x gPoolMPerE.
+float gSnEI = 0.f;
+// The free energy a frame that still owes selfE reads: the bank is net of what the open frames owe, and this frame's own
+// debt is paid from it, not charged against it. Netted of itself, the commander's first lab read 161 s on a 952 E bank it
+// alone owed, he left it at 18% for a wind and it decayed (Full Metal Plate 12-18: lab at 1.2 min, v0.5.28's at 0.34)
+float EnergyNetFor(float eNet, float selfE)
+{
+	if (selfE <= 0.f)
+		return eNet;
+	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float before = Eco::ECur() - gPnOwedE;
+	const float after = before + selfE;
+	const float add = ((after > 0.f) ? after : 0.f) - ((before > 0.f) ? before : 0.f);
+	return eNet + add / ((look > 1.f) ? look : 30.f);
+}
+
+float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f, float selfE = 0.f)
+{
+	const float costE = Catalog::gCostE[d];
+	if (costE <= 0.f)
+		return 0.f;
+	float inc = gEtaSnapOn ? gSnEI : Eco::EInc();
+	if (inc < 1.f)
+		inc = 1.f;
+	const float draw = costE / bt;
+	// ...but a step is taken whole or not at all, so in a stall the small steps fit and a build drawing more than
+	// the working lines gets only what they leave: the commander's extractor stood at 1% for three minutes beside a
+	// lab making fleas on 30 E/s (Red Comet +0, 12-15)
+	// ...and not only the lines' steps: every hand on a frame with a smaller step is served first too. Netted of the
+	// pull instead, the commander's extractor read 24 E/s beside a constructor's extractor and a lab making Peewees on
+	// 45 E/s, got 5, and stood 99 s against the 10 expected while a solar needing no energy waited (Comet +50, 12-15)
+	if (handBP > 0.f) {
+		const float handDraw = costE * handBP / ((Catalog::gBuildTime[d] > 1.f) ? Catalog::gBuildTime[d] : 1.f);
+		float left = inc - SmallerStepsE(handDraw);
+		const float bankFree = Eco::ECur() - gPnOwedE + ((selfE > 0.f) ? selfE : 0.f);
+		if (bankFree > 0.f) {
+			const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+			left += bankFree / ((look > 1.f) ? look : 30.f);
+		}
+		if (left < 1.f)
+			left = 1.f;
+		return (draw > left) ? (bt * draw / left) : bt;
+	}
+	const float x = 1.f + (draw - eAvail) / inc;
+	return (x > 1.f) ? (bt * x) : bt;
+}
+
+int gSmallStepAt = -1;
+array<float> gSmallStepDraw;
+// The energy per second of every step drawing now that is smaller than `step`: the working lines' products and the
+// hands standing at a frame.
+float SmallerStepsE(float step)
+{
+	if (gSmallStepAt != ai.frame) {
+		gSmallStepAt = ai.frame;
+		gSmallStepDraw.resize(0);
+		for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+			CCircuitUnit@ f = Factory::gFacUnits[fi];
+			if ((f is null) || (f.circuitDef is null) || !LineWorking(f))
+				continue;
+			const int fd = int(f.circuitDef.id);
+			const array<int>@ pr = Catalog::BuildsOf(fd);
+			float lo = -1.f;
+			for (uint q = 0; q < pr.length(); ++q) {
+				const int pd = pr[q];
+				if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (f.CountQueued(Catalog::Def(pd)) <= 0))
+					continue;
+				const float e = Catalog::gBuildPower[fd] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
+				if ((lo < 0.f) || (e < lo))
+					lo = e;
+			}
+			if (lo > 0.f)
+				gSmallStepDraw.insertLast(lo);
+		}
+		for (uint i = 0; i < gWorkers.length(); ++i) {
+			CCircuitUnit@ u = gWorkers[i];
+			if ((u is null) || (u.circuitDef is null))
+				continue;
+			IUnitTask@ t = u.task;
+			if ((t is null) || (t.GetType() != Task::Type::BUILDER) || (t.buildDef is null) || (t.target is null))
+				continue;
+			const int bd = int(t.buildDef.id);
+			const int ud = int(u.circuitDef.id);
+			if ((Catalog::gBuildTime[bd] <= 1.f) || (Catalog::gCostE[bd] <= 0.f))
+				continue;
+			const float half = 8.f * float((Catalog::gFootX[bd] > Catalog::gFootZ[bd]) ? Catalog::gFootX[bd] : Catalog::gFootZ[bd]);
+			if (u.GetPos(ai.frame).distance2D(t.GetBuildPos()) > Catalog::gBuildDist[ud] + half + 32.f)
+				continue;
+			gSmallStepDraw.insertLast(Catalog::gBuildPower[ud] * Catalog::gCostE[bd] / Catalog::gBuildTime[bd]);
+		}
+	}
+	float s = 0.f;
+	for (uint i = 0; i < gSmallStepDraw.length(); ++i) {
+		if (gSmallStepDraw[i] < step)
+			s += gSmallStepDraw[i];
+	}
+	return s;
+}
+
+int gWlDrawAt = -1;
+float gWlDraw = 0.f;
+// The draw of the smallest step a working line has queued: the product it builds is one of these.
+float WorkingLineDrawE()
+{
+	if (gWlDrawAt == ai.frame)
+		return gWlDraw;
+	gWlDrawAt = ai.frame;
+	gWlDraw = 0.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null))
+			continue;
+		const int fd = int(f.circuitDef.id);
+		const array<int>@ pr = Catalog::BuildsOf(fd);
+		float lo = -1.f;
+		for (uint q = 0; q < pr.length(); ++q) {
+			const int pd = pr[q];
+			if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (f.CountQueued(Catalog::Def(pd)) <= 0))
+				continue;
+			const float e = Catalog::gBuildPower[fd] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
+			if ((lo < 0.f) || (e < lo))
+				lo = e;
+		}
+		if (lo > gWlDraw)
+			gWlDraw = lo;
+	}
+	return gWlDraw;
+}
+
+// ENERGY THE BANK IS THROWING AWAY DISPLACES NOTHING: the share of a build's draw the spill covers costs what a converter
+// would have made of it. At the spend mix's 0.35 m per E a converter's 1,150 E read 400 m while 17% of our energy spilled
+// for four minutes and the release converted 68,000 E (Glacier 12-15)
+float EBillM(int d, float bt)
+{
+	const float costE = Catalog::gCostE[d];
+	if (costE <= 0.f)
+		return 0.f;
+	const float draw = costE / ((bt > 0.1f) ? bt : 0.1f);
+	float f = gEExcessEma / draw;
+	if (f > 1.f)
+		f = 1.f;
+	else if (f < 0.f)
+		f = 0.f;
+	const float cr = ConvRate();
+	const float mpe = (gPoolMPerE > cr) ? gPoolMPerE : cr;
+	return costE * (f * cr + (1.f - f) * mpe);
+}
+
+float StepSecWide(int d, float cost, float P, float bank, float bp, float eAvail, int k, int wide)
+{
+	float bt = Catalog::BuildSecondsAt(d, bp) / float(wide);
+	if (bt < 0.1f)
+		bt = 0.1f;
+	float need = cost + EBillM(d, bt) - bank / float(k);
+	if (need < 0.f)
+		need = 0.f;
+	float feed = (P > 0.01f) ? (need / P) : ETA_BIG;
+	const float feedE = EnergyShareSec(d, bt, eAvail);
+	if (feedE > feed)
+		feed = feedE;
+	return (feed > bt) ? feed : bt;
+}
+
+float StepSec(int d, float cost, float P, float bank, float bp, float eAvail, float handBP = 0.f)
+{
+	float bt = Catalog::BuildSecondsAt(d, bp);
+	if (bt < 0.1f)
+		bt = 0.1f;
+	// THE ENERGY BILL IS METAL THE CONVERTERS DID NOT MAKE. Charged only as a
+	// wait for energy to arrive, a 69,000 E reactor on an economy that lives
+	// by conversion read as cheap: the energy it eats over its build is metal
+	// income the sim went on counting (apexearth: "if you're building an
+	// advanced fusion then you don't have as much energy to do the
+	// conversion, which makes it so you don't have as much metal"). The pool's
+	// own metal-per-energy rate turns the bill into the metal it displaces.
+	float need = cost + EBillM(d, bt) - bank;
+	if (need < 0.f)
+		need = 0.f;
+	float feed = (P > 0.01f) ? (need / P) : ETA_BIG;
+	const float feedE = EnergyShareSec(d, bt, eAvail, handBP);
+	if (feedE > feed)
+		feed = feedE;
+	return (feed > bt) ? feed : bt;
+}
+
+// What feeds an energy bill: the whole income, as the metal arm reads the
+// whole metal income -- the ladder displaces today's spending on both sides.
+// Netting the pull off read ~1 e/s under any build and priced a lab at its
+// energy cost in seconds.
+float EtaEnergyAvail()
+{
+	const float e = EtaEnergyFree(true);
+	return (e > 1.f) ? e : 1.f;
+}
+
+// THE DEMAND ALREADY UNMET STAYS IN THE LADDER: floored at zero, a pull three times the income read the same as an
+// even one, so the next extractor's 500 E was priced as if it drew the whole income alone (29 s; it took 83) and three
+// extractors and a lab went before the first solar (Comet 12-15, minute 1)
+float EtaEnergyNet()
+{
+	// ...less what is drawn now: LineDrainE counts only idle lines (a working one's draw "is in the pull"), and nothing
+	// here took the pull, so a lab lathing constructors left 34 E/s read as free while every frame stalled. The pull
+	// as measured, converters aside (they eat only what is spare); a working line priced at its dearest product read
+	// a stall at 1,300 E banked.
+	// ...THE PULL OVER TIME, not this tick's: it jumps as each frame starts or stops drawing, and a lab's stand time
+	// read 16 s one round and 955 the next, so it was started on one reading and left on the next (Carrot 12-14)
+	return EtaEnergyFree(false);
+}
+
+float EtaEnergyFree(bool floored)
+{
+	float e = Eco::EInc() + EMakeInFlight() - (LineDrainE() + EPullSmooth()) * PaceK();
+	if (floored && (e < 0.f))
+		e = 0.f;
+	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	// the bank less what the standing frames still owe: at minute 0.5 the lab owed 900 E of a 26 E bank, and the
+	// ladder read 45 E/s free and ranked a solar a fifth of an extractor while every frame stalled
+	// ...only down to an empty bank: owed past it is paid from income over the frames' own time, beside a new build, and
+	// the wait behind them is the queue's (PnScore's hold). Subtracted whole, 7,000 E owed read -230 E/s and put every
+	// lab 960 s away while 79 m/s went to the bank (Carrot 12-14, minute 11)
+	const float bankFree = Eco::ECur() - gPnOwedE;
+	if (bankFree > 0.f)
+		e += bankFree / ((look > 1.f) ? look : 30.f);
+	return e;
+}
+
+// The share of the fleet's lathe that can walk to a spot. A nano turret adds
+// build power the claim and upgrade rungs cannot use, and crediting it to
+// them bought 14 nano turrets in the first twelve minutes of a 172-spot map
+// while six constructors held the whole claim ladder (Carrot, 2026-09-08).
+int   gMbsFrame = -1;
+int   gMbsOwn = -1;
+float gMbsVal = 1.f;
+float MobileBPShare()
+{
+	if ((gMbsFrame == ai.frame) && (gMbsOwn == gOwnStamp))
+		return gMbsVal;
+	gMbsFrame = ai.frame;
+	gMbsOwn = gOwnStamp;
+	gMbsVal = MobileBPShareNow();
+	return gMbsVal;
+}
+
+float MobileBPShareNow()
+{
+	float mobile = 0.f;
+	float all = 0.f;
+	const array<int>@ _own16 = OwnedDefs();
+	for (uint _oi16 = 0; _oi16 < _own16.length(); ++_oi16) {
+		const uint c = uint(_own16[_oi16]);
+		const int d = int(c);
+		// A nano turret is not IsBuilder() (no build options), and it is
+		// the static lathe this share exists to see: gated on gBuilder it
+		// read 1.0 for every team with any number of turrets standing.
+		if ((gOwnCount[c] <= 0) || (Catalog::gBuildPower[d] <= 0.f))
+			continue;
+		if (Catalog::gMobile[d] && !Catalog::gBuilder[d])
+			continue;
+		if (!Catalog::gMobile[d] && (Catalog::gBuildsList[d].length() > 0))
+			continue;   // a factory
+		const float bpd = float(gOwnCount[c]) * Catalog::gBuildPower[d];
+		all += bpd;
+		if (Catalog::gMobile[d])
+			mobile += bpd;
+	}
+	return (all > 0.f) ? (mobile / all) : 1.f;
+}
+
+// METAL WE CANNOT SPEND IS NOT POWER. Every build draws energy with its metal, at the mix our spending really draws
+// (the two demand peaks, measured the same way); metal income past what our energy can spend alongside it only fills
+// the bank. Counted whole, the ladder reached its target on extractors alone while energy sat empty a third of the
+// game and the bank overflowed, and no generator or lab ever came first.
+float SpendRatioE()
+{
+	TrackEPull();
+	TrackMPull();
+	// Before anything has been spent the ratio is the frames we have started: unmeasured it read 0, and with it the
+	// metal no energy could spend counted whole; the opening (a 950 E lab, 500 E extractors on 45 E/s) is when it
+	// binds most (his 12-13: metal is worth nothing without the energy to spend it).
+	// WHAT WE ARE SPENDING NOW, the frames we have started with it: the demand peaks of each currency came from
+	// different moments (the lab's 950 E / 500 m frame set the opening's ratio near 2), so 55 E/s read as feeding
+	// 11 m/s of building while extractor frames (500 E / 50 m) stalled for most of four minutes (12-13)
+	// ...but only until anything draws: the frames drawing are already in the pull, and a stall slows every draw by
+	// one factor, so the pull's own ratio is the mix our money goes to. The backlog added at 30 s read the queue of
+	// extractor and solar frames (10 E/m) as where metal goes; we spent 21 E per metal, read 10-15, saw 0-35 m/s of
+	// 240 locked while 36% spilled, and energy lost to extractors all game (Carrot 12-14, half v0.5.28's energy)
+	const float mp = MPullSmooth();
+	const float ep = EPullSmooth() - UpkeepDrainE();
+	if ((mp > 0.5f) && (ep > 1.f))
+		return ep / mp;
+	const float m = mp + gPnOwedM / 30.f;
+	const float e = ep + gPnOwedE / 30.f;
+	if ((m > 0.5f) && (e > 1.f))
+		return e / m;
+	if ((gMDemandPk < 1.f) || (gEDemandPk < 1.f))
+		return 0.f;
+	return gEDemandPk / gMDemandPk;
+}
+
+// ENERGY THAT RUNS BUILDINGS BUILDS NOTHING: an extractor draws 3 E/s, a moho 20, for as long as it stands. Counted
+// as income free to build with, 1,400 E/s read as spending all 123 m/s while 500 of it ran ~100 extractors and a
+// fifth of our metal spilled from a full bank (Carrot 12-14, minute 14.5: locked 0, spilled 22%).
+int gUpkFrame = -1, gUpkStamp = -1;
+float gUpkVal = 0.f;
+float UpkeepDrainE()
+{
+	if ((gUpkFrame == ai.frame) && (gUpkStamp == gOwnStamp))
+		return gUpkVal;
+	gUpkFrame = ai.frame;
+	gUpkStamp = gOwnStamp;
+	float e = 0.f;
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		const int d = own[i];
+		if (gOwnCount[d] <= 0)
+			continue;
+		const float u = Catalog::gUpkeepE[d] - Catalog::gConvCapacity[d];
+		if (u > 0.f)
+			e += float(gOwnCount[d]) * u;
+	}
+	gUpkVal = e;
+	return e;
+}
+
+float LockedM(float m, float e, float r)
+{
+	if (r <= 0.f)
+		return 0.f;
+	const float x = m - e / r;
+	return (x > 0.f) ? x : 0.f;
+}
+
+// One unit of rung j at this state: its power less the metal it locks, or plus the metal its energy frees.
+float RungEff(Pool@ p, int j, float P, float mL, float eL, float rS, float lk)
+{
+	if (p.army[j] > 0.f)
+		return P * p.army[j];
+	const float gE = p.makeE[j];
+	float gM = p.gain[j] - gE * ConvRate();
+	if (gM < 0.f)
+		gM = 0.f;
+	return p.gain[j] - (LockedM(mL + gM, eL + gE, rS) - lk);
+}
+
+// A LAB'S CONSTRUCTOR STREAM IS PAID OUT OF THE SAME FEED AS THE RUNGS: charged its energy and not its metal, the advanced
+// lab's constructors read as free hands, and the lab now beat the lab later by 25-70 s at 20-34 m/s (12-16 batches)
+float EtaConDraw(float P, float draw)
+{
+	const float left = P - ((draw > 0.f) ? draw : 0.f);
+	return (left > 0.5f) ? left : 0.5f;
+}
+
+float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvail, float target, int consumed,
+		float mL = 0.f, float eL = 0.f, float rS = 0.f, float deferHead = 0.f)
+{
+	if (p is null)
+		return ETA_BIG;
+	array<int> n = p.n;   // the ladder eats this copy, not the cached pool
+	// the deferred lab is shared by every upgrade it unlocks: a rung weighing whether to take it carries its share, the
+	// whole head is paid when it is taken. Charged whole to the first upgrade, the plan never took the lab and filled
+	// with ten advanced solars instead (pn-techpath, 12-16)
+	float deferKey = 0.f;
+	if (deferHead > 0.f) {
+		int nt = 0;
+		for (uint c = 0; c < n.length(); ++c)
+			if ((n[c] > 0) && (n[c] < ETA_INF_N) && !CanBuildEver(p.def[c]))
+				nt += n[c];
+		deferKey = deferHead / float((nt > 1) ? nt : 1);
+	}
+	if (consumed > 0) {
+		for (uint c = 0; c < n.length(); ++c) {
+			if ((p.def[c] == consumed) && (n[c] > 0) && (n[c] < ETA_INF_N)) {
+				PoolTake(p, n, c, 1);
+				break;
+			}
+		}
+	}
+	float t = 0.f;
+	uint i = 0;
+	int steps = 0;
+	// EVERY RUNG IS WALKED TO. The first move charges its own walk; the rest of
+	// the ladder arrived free, so ten winds and one advanced solar read as the
+	// same time and the ladder preferred the winds (measured: 179 of 386
+	// disagreements with the market were advsol -> wind). The fleet's own
+	// measured wait from committing to breaking ground, spread across the hands
+	// that walk in parallel -- the same way build time is already spread across
+	// the fleet's lathe.
+	const float lat = RungWalkS();
+	// RUNGS ARE TAKEN IN BATCHES, not one at a time. A step budget spent one
+	// solar or one claim at a time cannot reach a target that scales with the
+	// economy: measured at P=63.6 against a target of 254.4, the walk ran out of
+	// steps among the open claims and returned "unreachable", which silently
+	// switched the whole objective off exactly when the economy got big. Each
+	// batch is sized to grow the economy by ETA_CHUNK, so the work is bounded
+	// whatever the pool holds. Priced at the batch's STARTING power, which
+	// understates the speedup within a batch and so overestimates time -- the
+	// conservative direction.
+	const float rate = ConvRate();
+	float lk = LockedM(mL, eL, rS);
+	while ((P - lk < target) && (steps < ETA_MAX_STEPS)) {
+		while ((i < n.length()) && (n[i] <= 0))
+			++i;
+		if (i >= n.length())
+			return ETA_BIG;   // nothing left on the board that grows
+		const float Pe = P - lk;
+		// THE NEXT RUNG IS THE FASTEST ONE NOW, at this step's power, bank and energy feed, and by the power it ADDS: what
+		// it makes less what it locks for want of energy, plus what its energy frees. By the raw metal, a solar-first path
+		// took two extractors at +0.5 each with nothing to spend them, read 438 s against 122, and the solar never came
+		// (his watch game 12-13: a solar speeds every build we have, an extractor without energy speeds none).
+		int c = int(i);
+		float ge = 0.f;
+		{
+			// METAL AND ENERGY ARE BOUGHT TOGETHER: a claim the energy cannot spend is priced with the generators that
+			// let it spend, its whole metal over both times. Alone, an extractor with no energy and a solar with nothing
+			// held back both read near zero; the solar path took eight solars at 0.25 power each and lost 249 s to 155,
+			// so every plan put the extractor first and the solars it promised never came (his 12-13: metal, energy and
+			// build power are worth nothing apart)
+			int gd = -1;
+			float gS = 0.f, gMk = 0.f, gG = 0.f;
+			if (rS > 0.f) {
+				float best = ETA_BIG;
+				for (uint j = i; j < n.length(); ++j) {
+					if ((n[j] <= 0) || (p.makeE[j] <= 0.f) || (p.army[j] > 0.f))
+						continue;
+					const float sj = StepSec(p.def[j], p.cost[j], P, bank, RungBP(p.def[j], p.mob[j] ? bpMob : bp), eAvail)
+							+ (((deferHead > 0.f) && !CanBuildEver(p.def[j])) ? deferKey : 0.f);
+					if (sj / p.makeE[j] < best) {
+						best = sj / p.makeE[j];
+						gd = int(j);
+						gS = sj;
+						gMk = p.makeE[j];
+						gG = p.gain[j];
+					}
+				}
+			}
+			// rungs of one def cost and make the same and stand in the pool best gain first, so the first one standing
+			// is the one that def can offer: every held extractor's upgrade read at every step made a plan ~1 ms
+			float kBest = ETA_BIG;
+			array<int> seen;
+			for (uint j = i; j < n.length(); ++j) {
+				if ((n[j] <= 0) || (seen.find(p.def[j]) >= 0))
+					continue;
+				seen.insertLast(p.def[j]);
+				const float raw = (p.army[j] > 0.f) ? (P * p.army[j]) : p.gain[j];
+				const float gj = (rS > 0.f) ? RungEff(p, int(j), P, mL, eL, rS, lk) : raw;
+				const float rb = p.mob[j] ? bpMob : bp;
+				const float sj = StepSec(p.def[j], p.cost[j], P, bank, RungBP(p.def[j], rb), eAvail)
+						+ (((deferHead > 0.f) && !CanBuildEver(p.def[j])) ? deferKey : 0.f);
+				float kj = (gj > 0.0001f) ? (sj / gj) : ETA_BIG;
+				float gUse = gj;
+				if ((gd >= 0) && (int(j) != gd) && (gj < raw * 0.999f)) {
+					const float nG = (raw - gj) * rS / gMk;
+					const float gB = raw + nG * (gG - gMk * rate);
+					const float kb = (gB > 0.0001f) ? ((sj + nG * gS) / gB) : ETA_BIG;
+					if (kb < kj) {
+						kj = kb;
+						gUse = raw;
+					}
+				}
+				if (gUse <= 0.0001f)
+					continue;
+				if (kj < kBest) {
+					kBest = kj;
+					c = int(j);
+					ge = gUse;
+				}
+			}
+			if (kBest >= ETA_BIG)
+				return ETA_BIG;   // nothing left that adds power
+		}
+		const float g = (p.army[c] > 0.f) ? (P * p.army[c]) : p.gain[c];
+		const float gE = (p.army[c] > 0.f) ? 0.f : p.makeE[c];
+		float gM = (p.army[c] > 0.f) ? 0.f : (g - gE * rate);
+		if (gM < 0.f)
+			gM = 0.f;
+		float want = Pe * ETA_CHUNK;
+		if (Pe + want > target)
+			want = target - Pe;
+		int k = int(want / ge) + 1;
+		// a generator's batch stops once the locked metal is freed, where its worth falls back to conversion; a claim
+		// batch that outruns the energy is credited only what can be spent (lk2 below), the next generator the rest
+		if ((rS > 0.f) && (lk > 0.f) && (gE > 0.f)) {
+			const int ku = int(lk * rS / gE) + 1;
+			if (k > ku)
+				k = ku;
+		}
+		if (k > n[c])
+			k = n[c];
+		// THE LAB WHEN ITS RUNGS COME UP: a plan that has not started it may still build it the moment the next rung needs
+		// it, paying its head then. Without that a plan read the tier as never, and the lab now beat a path that
+		// would have taken the same moves with the lab after them (his 12-16 BARb watch: the lab at 6-10 minutes on 20 m/s,
+		// its first advanced rung ten steps behind the basic ones)
+		if ((deferHead > 0.f) && !CanBuildEver(p.def[c])) {
+			// ...priced as the tech first move prices its own head, at the income the plan has reached by then
+			const int dl = gEtaDeferLab;
+			const float lS = StepSec(dl, Catalog::gCostM[dl], P, bank, gEtaDeferBP1, eAvail);
+			t += lS / gEtaDeferSurv;
+			eAvail = EbSpend(lS, Catalog::gCostE[dl]);
+			bank = BankAfter(dl, 1, bank);
+			if (gEtaDeferConD > 0) {
+				const float lbp = Catalog::gBuildPower[dl];
+				const float lcS = StepSec(gEtaDeferConD, Catalog::gCostM[gEtaDeferConD], P, bank, (lbp > 1.f) ? lbp : 1.f, eAvail);
+				t += lcS;
+				eAvail = EbSpend(lcS, Catalog::gCostE[gEtaDeferConD]);
+				bank = BankAfter(gEtaDeferConD, 1, bank);
+			}
+			gLadderTierRate = gEtaDeferRate;
+			gLadderTierConBP = gEtaDeferConBP;
+			gLadderTierT0 = t;
+			gEbF -= gEtaDeferConE * gEtaDeferRate;
+			eAvail = EbSpend(0.f, 0.f);
+			if (gEtaDeferConD > 0)
+				P = EtaConDraw(P, Catalog::gCostM[gEtaDeferConD] * gEtaDeferRate);
+			if (gLadderTrace)
+				gLadderTraceS += " lab@" + int(t);
+			deferHead = 0.f;
+		}
+		// A rung nothing we own can build yet is the new tier's: its hands
+		// are the lab's first constructor and the ceiling hands we hold, not
+		// the fleet (gLadderTierBP, set by the tech first move).
+		const bool tierRung = p.mob[c] && !CanBuildEver(p.def[c]) && (gLadderTierBP > 0.f);
+		const float tierMade = gLadderTierRate * ((t > gLadderTierT0) ? (t - gLadderTierT0) : 0.f);
+		const float conMade = gLadderConRate * t;
+		const float rbp = p.mob[c]
+				? (tierRung ? (gLadderTierBP + tierMade * gLadderTierConBP) : (bpMob + conMade * gLadderConBP))
+				: bp;
+		// k units are fed one after another but lathed side by side: 127
+		// winds read 1,400 s serial when twenty hands stand them in ~70,
+		// and every head that trimmed that tail by a few power -- a fusion
+		// over a moho -- won the ladder on it.
+		int handsC = p.hands[c];
+		if (tierRung)
+			handsC += int(tierMade);
+		else if (p.mob[c])
+			handsC += int(conMade);
+		const int wide = (k < handsC) ? k : handsC;
+		// ...SIDE BY SIDE THEY SHARE ONE FLEET: each unit lathed at the crew one build has measured (a home solar
+		// crowded by nanos, 700-1,500 BP) times every hand building one read the fleet's lathe many times over -- 16
+		// solars in 2 s, so a plain solar beat every advanced solar and reactor (104 solars to 19, Carrot 12-14)
+		float bpEach = RungBP(p.def[c], rbp);
+		if ((wide > 1) && (bpEach * float(wide) > rbp))
+			bpEach = rbp / float(wide);
+		const float stepS = StepSecWide(p.def[c], p.cost[c], P, bank, bpEach, eAvail, k, (wide > 0) ? wide : 1);
+		float rlat = lat;
+		if (p.mob[c] && (Catalog::gExtractsM[p.def[c]] > 0.f) && (gPoolSpotWalkS > 0.f)) {
+			const int workers = int(aiBuilderMgr.GetWorkerCount());
+			rlat += gPoolSpotWalkS / float((workers < 1) ? 1 : workers);
+		}
+		if (gLadderTrace)
+			gLadderTraceS += " " + Catalog::Def(p.def[c]).GetName() + "x" + k
+				+ "@" + int(stepS) + "+" + int(rlat) + "(P" + int(Pe) + ",bp" + int(bpEach) + ",e" + int(eAvail) + ",mpe" + formatFloat(gPoolMPerE, "", 0, 3) + ",bk" + int(bank) + ")";
+		const float lk2 = LockedM(mL + float(k) * gM, eL + float(k) * gE, rS);
+		const float dPe = float(k) * g - (lk2 - lk);
+		// The last batch is charged for the power still needed, not for the
+		// whole unit: a target 7 power past four afus read a fifth (1,392 s),
+		// and that overshoot -- not the rungs -- decided fusion over moho.
+		float fill = 1.f;
+		if ((target > Pe) && (dPe > target - Pe))
+			fill = (target - Pe) / dPe;
+		t += float(k) * (stepS + rlat) * fill;
+		gLadderLatS += float(k) * rlat * fill;
+		EbSpend(float(k) * (stepS + rlat) * fill, float(k) * Catalog::gCostE[p.def[c]] * fill);
+		bank = BankAfter(p.def[c], k, bank);
+		P += float(k) * g;
+		mL += float(k) * gM;
+		eL += float(k) * gE;
+		lk = lk2;
+		gEbF += float(k) * p.makeE[c];
+		eAvail = EbSpend(0.f, 0.f);
+		PoolTake(p, n, c, k);
+		++steps;
+	}
+	return (P - lk >= target) ? t : ETA_BIG;
+}
+
+// THE LATHE A RUNG REALLY GETS. The fleet's whole build power is what the
+// serial ladder assumes for every rung, and for a field of solars that is
+// fair -- twenty hands on twenty panels. One reactor cannot use twenty hands,
+// and the crew that turns up is fewer still than the cap admits: the measured
+// effective lathe per def (Requests::EffBPFor) is what we have finished at,
+// and once one has finished it is the number, for the first move and for
+// every later rung of the same def alike.
+// ...plus the lathe the first move ADDS: the cap swallowed a nano's addBP
+// whole, so the ladder could never prefer a turret and the one eco ticket
+// never carried it -- a wind at v=4.65 beat the nano at v=51.72, and one
+// turret stood while the bank overflowed (his 8v8, 2026-09-11).
+float gLadderAddBP = 0.f;
+// The new tier's mobile lathe once a tech first move stands: the lab's first
+// constructor plus the ceiling hands already owned. 0 = not a tech plan.
+float gLadderTierBP = 0.f;
+// ...and the lab goes on making them: constructors a second, and the lathe each adds (one T2 hand held for the whole
+// plan read the advanced economy slower than T1 at 4x, 8x and 16x targets: Carrot 12-14, lab-first 1,044 s to 858)
+float gLadderTierRate = 0.f;
+float gLadderTierConBP = 0.f;
+// A FIRST PLANT'S CONSTRUCTORS: hands for the rungs we can already build, a second at the plant's lathe or at the
+// feed, whichever is slower. Priced as army alone, the first plant read nothing until income rose; on Supreme
+// Isthmus the commander built alone for 5 minutes beside a full bank (12-15)
+int gEtaPlantConD = -1;
+AIFloat3 gEtaPlantConAt;
+float gLadderConRate = 0.f;
+float gLadderConBP = 0.f;
+
+// THE SHARE OF THE SPOTS NOT OURS THAT A CONSTRUCTOR BORN AT `from` CAN STAND WITHIN BUILD RANGE OF: its hands claim
+// only those. Counted whole, a shipyard at minute 1 read 1.01 of the economy row on Supreme Isthmus for ship
+// constructors that then failed 370-500 land extractors a game, and the seat sat at 30 m/s against BARb's 250 (12-18)
+array<int> gConReachD;
+array<int> gConReachAt;
+array<float> gConReachS;
+float ConReachShare(int conD, const AIFloat3& in from)
+{
+	if ((conD <= 0) || !OnMap(from))
+		return 1.f;
+	CacheSpots();
+	int k = gConReachD.find(conD);
+	if ((k >= 0) && (ai.frame - gConReachAt[k] < 30 * SECOND))
+		return gConReachS[k];
+	CCircuitDef@ cd = Catalog::Def(conD);
+	const float r = Catalog::gBuildDist[conD] + 64.f;
+	int n = 0, ok = 0;
+	for (uint i = 0; i < gAllSpots.length(); ++i) {
+		if (LedgerFind(int(i)) >= 0)
+			continue;
+		++n;
+		if (ai.CanDefReachAt(cd, from, gAllSpots[i], r))
+			++ok;
+	}
+	const float s = (n > 0) ? (float(ok) / float(n)) : 1.f;
+	if (k < 0) {
+		AiLog("apex: con-reach t=" + ai.teamId + " " + cd.GetName() + " from=" + int(from.x) + "," + int(from.z)
+			+ " spots=" + ok + "/" + n);
+		gConReachD.insertLast(conD);
+		gConReachAt.insertLast(ai.frame);
+		gConReachS.insertLast(s);
+	} else {
+		gConReachAt[k] = ai.frame;
+		gConReachS[k] = s;
+	}
+	return s;
+}
+// the last plan's first move: its seconds, and the fleet lathe it ran at (eta-tech-trace)
+float gEtaHeadS = 0.f, gEtaHeadBP = 0.f;   // the last plan's first move: its seconds, and the fleet lathe it ran at
+int gEtaTechTraceAt = 0;
+bool gLadderTrace = false;
+string gLadderTraceS;
+float CeilingHandsBP()
+{
+	float bpc = 0.f;
+	const array<int>@ _own17 = OwnedDefs();
+	for (uint _oi17 = 0; _oi17 < _own17.length(); ++_oi17) {
+		const uint c = uint(_own17[_oi17]);
+		const int d = int(c);
+		if ((gOwnCount[c] <= 0) || !Catalog::gMobile[d] || !Catalog::gBuilder[d])
+			continue;
+		if (ReachesCeiling(d))
+			bpc += float(gOwnCount[c]) * Catalog::gBuildPower[d];
+	}
+	return bpc;
+}
+// The latency the last EtaWithN plan carried: the part of its seconds that is
+// a per-order guess, not lathe or feed -- the resolution two plans can be
+// told apart at.
+float gLadderLatS = 0.f;
+float RungBP(int d, float bp)
+{
+	const float eff = Requests::EffBPFor(d) + gLadderAddBP;
+	return ((eff > 1.f) && (eff < bp)) ? eff : bp;
+}
+
+float RungWalkS()
+{
+	const int workers = int(aiBuilderMgr.GetWorkerCount());
+	return Requests::StartLatencyS() / float((workers < 1) ? 1 : workers);
+}
+
+// Seconds to the target if we start by building def d (0 = follow the ladder as
+// it stands). addBP is how a lathe helps: it buys HANDS, not income, and shows
+// its value only where the ladder is build-bound rather than feed-bound.
+// A crew the caller has decided to dedicate is the first move's lathe as it stands, not capped by past builds.
+bool gEtaCrewDecided = false;
+// How long the economy as it stands takes to stand d: the plan's first step, over its survival, as EtaWithN prices it.
+float EtaHeadSec(int d, float crewBP = 0.f)
+{
+	float P = gEtaSnapOn ? gSnP : EcoPowerM();
+	if (P < 0.5f)
+		P = 0.5f;
+	float bp = gEtaSnapOn ? gSnBp : EffBP(0.f);
+	if (bp < 1.f)
+		bp = 1.f;
+	float bp1 = ((crewBP > 1.f) && (crewBP < bp)) ? crewBP : RungBP(d, bp);
+	float surv = TechSurvival(d, bp);
+	if (surv < 0.05f)
+		surv = 0.05f;
+	// ...ITS ENERGY AS ITS METAL: the income less the standing lines' draw, beside the builds now lathing, not after them;
+	// the wait behind those is PnScore's hold. Fed only what their pull left, a vehicle plant read 20 s one round and
+	// 1,600 the next with 2,500 E banked at 800 E/s, and 4-8k metal sat in the bank at minute 20 (Carrot 12-14)
+	float e = PnLinesLeaveE() + EMakeInFlight();
+	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float bankFree = Eco::ECur() - gPnOwedE;
+	if (bankFree > 0.f)
+		e += bankFree / ((look > 1.f) ? look : 30.f);
+	if (e < 1.f)
+		e = 1.f;
+	return StepSec(d, Catalog::gCostM[d], P, gEtaSnapOn ? gSnBank : Eco::MCur(), bp1, e) / surv;
+}
+
+float EtaWith(int d, float gainM, float addBP, bool tech, float crewBP = 0.f)
+{
+	return EtaWithN(d, gainM, addBP, tech, 1, crewBP);
+}
+
+// The first move taken k times over. A single wind against a single advanced
+// solar is not a comparison: the ladder's cheap rungs make up the difference in
+// power at almost no cost, so the smaller first step always won on step cost
+// alone and the economy was told to build winds. Candidates are compared at the
+// ladder's own batch size -- enough of each to grow the economy by ETA_CHUNK --
+// so twenty winds pay twenty walks, twenty cells and twenty energy bills
+// against one advanced solar's (apexearth: "concentrated efforts on advsol
+// might look even better").
+// firstBP: the lathe that will actually stand on the first move -- the crew the
+// request layer will admit plus the nano turrets in reach -- when the caller
+// knows it. The fleet's whole build power put an advanced fusion up in 104 s in
+// the simulator; two T2 constructors took 15 minutes over it in the game.
+// THE SHARE OF THE FIRST MOVE STILL TO BUILD: a frame a third built is charged the rest, not a fresh start (a solar 34%
+// built read 503 s against a fresh extractor's 186, and a lone hand left it, four times in two minutes, 12-13)
+float gEtaHeadLeft = 1.f;
+// THE PLAN AFTER THE FIRST MOVE is a function of the state the move leaves: twenty solar sites and every running frame
+// of one def replayed the same ladder, ~150 runs every 2 s and 600 ms passes in his watch game (12-13). Kept for one
+// frame, keyed on every input the walk reads.
+int gTailAt = -1;
+// ONE SNAPSHOT OF THE ECONOMY PRICES A WHOLE PLANNER ROUND: its projects are priced over several frames, and read live
+// each would see a slightly different bank and miss the plan the one before it already walked.
+bool gEtaSnapOn = false;
+int gSnId = 0;
+float gSnP = 0.f, gSnRS = 0.f, gSnMInc = 0.f, gSnEL = 0.f, gSnEA = 0.f, gSnBank = 0.f, gSnBp = 0.f, gSnMob = 0.f, gSnEBank = 0.f;
+// THE ENERGY BANK IS SPENT ONCE: read as a flow of bank/lookahead beside every step, three extractors and a lab each
+// drew the same 1,000 E and the first solar waited until it was gone (Comet vs BARb 12-18: energy 21 of 1,100 at
+// minute 1.5 with 1,000 metal unspent, v0.5.28 3 solars by then). The walk carries the free flow and the bank apart;
+// each step's bill comes out of the bank and the flow over the step refills it, up to storage.
+float gEbF = 0.f, gEbB = 0.f, gEbLook = 30.f, gEbCap = 0.f;
+void EbBegin(float eAvail)
+{
+	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	gEbLook = (lk > 1.f) ? lk : 30.f;
+	float b = gEtaSnapOn ? gSnEBank : (Eco::ECur() - gPnOwedE);
+	gEbB = (b > 0.f) ? b : 0.f;
+	gEbF = eAvail - gEbB / gEbLook;
+	gEbCap = Eco::EStor();
+}
+float EbSpend(float s, float costE)
+{
+	gEbB += gEbF * s - costE;
+	if (gEbB < 0.f)
+		gEbB = 0.f;
+	if ((gEbCap > 0.f) && (gEbB > gEbCap))
+		gEbB = gEbCap;
+	return gEbF + gEbB / gEbLook;
+}
+// THE ECONOMY AT ITS SUSTAINED RATES, over the lookahead the bank is spent over: read at the instant, the plan with no
+// start swung 182 -> 526 -> 662 s in a minute as frames started, finished and were raided, and an advanced lab priced at
+// one moment beat the no-start plan read at another (Red Comet +0 vs BARb, 12-16: the lab at 13-30 m/s every game)
+int gSnAt = -1;
+float SnEma(float prev, float now, float w)
+{
+	return (gSnAt < 0) ? now : (prev + (now - prev) * w);
+}
+void EtaSnapTake()
+{
+	++gSnId;
+	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float look = (lk > 1.f) ? lk : 30.f;
+	float w = (gSnAt < 0) ? 1.f : (float(ai.frame - gSnAt) / float(SECOND) / look);
+	if (w > 1.f)
+		w = 1.f;
+	gSnP = SnEma(gSnP, EcoPowerM(), w);
+	gSnRS = SpendRatioE();
+	gSnMInc = SnEma(gSnMInc, SustainedMInc(), w);
+	gSnEL = SnEma(gSnEL, Eco::EInc() - ConvUseE() - UpkeepDrainE(), w);
+	gSnEI = SnEma(gSnEI, Eco::EInc(), w);
+	gSnEA = SnEma(gSnEA, EtaEnergyNet(), w);
+	gSnAt = ai.frame;
+	gSnBank = Eco::MCur();
+	gSnEBank = Eco::ECur() - gPnOwedE;
+	gSnBp = EffBP(0.f);
+	gSnMob = MobileBPShare();
+}
+array<float> gTailK;
+array<float> gTailV;
+float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
+{
+	double _tE = Perf::T0();
+	PoolRefresh();
+	Perf::Add("et.pool", _tE);
+	_tE = Perf::T0();
+	float P = gEtaSnapOn ? gSnP : EcoPowerM();
+	if (P < 0.5f)
+		P = 0.5f;
+	const float rS = gEtaSnapOn ? gSnRS : SpendRatioE();
+	// METAL IS HELD BACK BY THE ENERGY FREE TO SPEND IT, after what the started frames still owe and the army's share,
+	// not by the whole income: 60 E/s read as feeding 8 m/s while 1,000 E was owed and 4 E/s was free, so nothing read
+	// as held back and a solar was worth 0.2 power where it unlocked 4 (Carrot 12-13)
+	const float armyK = 1.f - Brain::TargetShare(Brain::ARMY);
+	float mL = (gEtaSnapOn ? gSnMInc : SustainedMInc()) * armyK;
+	float eL = gEtaSnapOn ? gSnEL : (Eco::EInc() - ConvUseE() - UpkeepDrainE());
+	{
+		const float ef = gEtaSnapOn ? ((gSnEA > 1.f) ? gSnEA : 1.f) : EtaEnergyAvail();
+		if (ef < eL)
+			eL = ef;
+	}
+	// METAL A FULL BANK SPILLS IS METAL NOTHING SPENDS, whatever the share says it should: the army's lines turned out 25
+	// of their 82 m/s and a quarter of the metal spilled, yet the builds' energy read room to spare, and an extractor
+	// upgrade read as power where none of its metal could be spent (his 12-14 watch). The spill is held as locked.
+	{
+		const float spill = MSurplusSmooth() * MFullW();
+		if ((spill > 0.f) && (rS > 0.f)) {
+			float eCap = (mL - spill) * rS;
+			// ...BUT ENERGY THAT SPILLS TOO IS FREE: metal spills there for want of hands, not energy, and capped at the
+			// metal spent the lab's constructors read a 1,600 s energy wait with 30-70 E/s thrown away, so the first lab
+			// read 90 s slower than none and never stood (Full Metal Plate 12-19, Cortex)
+			const float eSpill = (Eco::ECur() >= 0.95f * Eco::EStor()) ? (Eco::EInc() - EPullSmooth()) : 0.f;
+			if (eCap < eSpill)
+				eCap = eSpill;
+			if (eCap < 0.f)
+				eCap = 0.f;
+			if (eCap < eL)
+				eL = eCap;
+		}
+	}
+	if (eL < 0.f)
+		eL = 0.f;
+	float P0 = P - LockedM(mL, eL, rS);
+	if (P0 < 0.5f)
+		P0 = 0.5f;
+	const float target = P0 * EtaMul();
+	const float rate = ConvRate();
+	float bank = gEtaSnapOn ? gSnBank : Eco::MCur();
+	float bp = gEtaSnapOn ? gSnBp : EffBP(0.f);
+	if (bp < 1.f)
+		bp = 1.f;
+	float bpMob = bp * (gEtaSnapOn ? gSnMob : MobileBPShare());
+	if (bpMob < 1.f)
+		bpMob = 1.f;
+	float eAvail = gEtaSnapOn ? gSnEA : EtaEnergyNet();
+	EbBegin(eAvail);
+	float t = 0.f;
+	gLadderAddBP = 0.f;
+	gLadderLatS = 0.f;
+	if (d > 0) {
+		if (k < 1)
+			k = 1;
+		const float lat = RungWalkS();
+		// A PLAN THAT DIES BEFORE IT PAYS ARRIVES LATER, NOT NEVER: what is lost
+		// is rebuilt, so a first move that survives its own build with
+		// probability s costs 1/s of its time in expectation. TechSurvival is
+		// that s, from the measured hazard at home over the build's latency and
+		// pay time. Without it the ladder on Greenest Fields put the advanced
+		// fusion 200 s ahead of the fusion and watched it die half-built.
+		float surv = TechSurvival(d, bp);
+		if (surv < 0.05f)
+			surv = 0.05f;
+		float bp1 = (Catalog::gExtractsM[d] > 0.f) ? bpMob : bp;
+		if ((firstBP > 1.f) && (firstBP < bp1))
+			bp1 = firstBP;
+		if (!gEtaCrewDecided)
+			bp1 = RungBP(d, bp1);
+		for (int u = 0; u < k; ++u) {
+			const float hLeft = (u == 0) ? gEtaHeadLeft : 1.f;
+			const float hS = StepSec(d, Catalog::gCostM[d], P, bank, bp1, eAvail);
+			t += hS / surv * hLeft;
+			eAvail = EbSpend(hS * hLeft, Catalog::gCostE[d] * hLeft);
+			if (gLadderTrace)
+				gLadderTraceS += " head@" + int(t) + "(gain" + formatFloat(gainM, "", 0, 2) + ",surv" + formatFloat(surv, "", 0, 2) + ",bp" + int(bp1) + ",e" + int(eAvail) + ",bk" + int(bank) + ",P" + int(P) + ")";
+			if (u > 0) {
+				t += lat;   // the first unit's walk is the asker's own, charged by the caller
+				gLadderLatS += lat;
+			}
+			bank = BankAfter(d, 1, bank);
+			if (gainM > 0.f) {
+				P += gainM;
+				const float hE = Catalog::gMakeE[d];
+				const float hM = gainM - hE * rate;
+				mL += (hM > 0.f) ? hM : 0.f;
+				eL += hE;
+			}
+			if (addBP > 0.f) {
+				bp += addBP;
+				gLadderAddBP += addBP;
+			}
+			if (Catalog::gMakeE[d] > 0.f) {
+				gEbF += Catalog::gMakeE[d];
+				eAvail = EbSpend(0.f, 0.f);
+			}
+		}
+		// THE LAB IS NOT THE TIER. Its rungs are built by the constructor it
+		// makes: the cheapest builder it fields is the next step, at the
+		// lab's own lathe, and the tier's mobile rungs then run on that hand
+		// (plus any ceiling hands we hold), not on the whole fleet.
+		if (tech) {
+			int conD = -1;
+			const array<int>@ fp = Catalog::gBuildsList[d];
+			for (uint pi = 0; pi < fp.length(); ++pi) {
+				if (Catalog::gMobile[fp[pi]] && Catalog::gBuilder[fp[pi]]
+					&& ((conD < 0) || (Catalog::gCostM[fp[pi]] < Catalog::gCostM[conD])))
+					conD = fp[pi];
+			}
+			if (conD > 0) {
+				const float labBP = Catalog::gBuildPower[d];
+				const float cS = StepSec(conD, Catalog::gCostM[conD], P, bank,
+						(labBP > 1.f) ? labBP : 1.f, eAvail);
+				t += cS;
+				eAvail = EbSpend(cS, Catalog::gCostE[conD]);
+				bank = BankAfter(conD, 1, bank);
+				// ...with the fleet ASSISTING it, at the share EffBP grants
+				// every build: a T1 hand cannot start a moho, but it can lathe
+				// the frame the T2 hand opened.
+				const float tier = Catalog::gBuildPower[conD] + CeilingHandsBP()
+						+ bpMob * ai.GetTunable("apex_assist_share", TUNE_ASSIST_SHARE);
+				gLadderTierBP = (tier > 1.f) ? tier : 1.f;
+				// ...AND EVERY LATER CONSTRUCTOR IS PAID FOR, as the basic plant's are: at the feed's pace, its energy
+				// out of what the rungs share, and only the lab time the line gives constructors. Free and nonstop, the
+				// upgrades read lathed by 7,100-8,000 build power and the lab won at 15-40 metal a second (his 12-16
+				// BARb watch: an advanced lab at 15 m/s with pawns taking the extractors)
+				float conS = Catalog::BuildSecondsAt(conD, (labBP > 1.f) ? labBP : 1.f);
+				const float feedS = Catalog::gCostM[conD] / ((mL > 0.5f) ? mL : 0.5f);
+				if (feedS > conS)
+					conS = feedS;
+				const float conE = Catalog::gCostE[conD];
+				const float feedES = conE / ((eL > 1.f) ? eL : 1.f);
+				if (feedES > conS)
+					conS = feedES;
+				float conShare = Brain::FQConLatheShare();
+				if (!(conShare > 0.f))
+					conShare = 0.f;
+				gLadderTierRate = (conS > 0.1f) ? (conShare / conS) : 0.f;
+				gLadderTierConBP = Catalog::gBuildPower[conD];
+				gEbF -= conE * gLadderTierRate;
+				eAvail = EbSpend(0.f, 0.f);
+				P = EtaConDraw(P, Catalog::gCostM[conD] * gLadderTierRate);
+				mL -= Catalog::gCostM[conD] * gLadderTierRate;
+				if (mL < 0.f)
+					mL = 0.f;
+				eL -= conE * gLadderTierRate;
+				if (eL < 0.f)
+					eL = 0.f;
+			}
+			P += P * ArmyLineGainMul(d, 0.f);
+		}
+		if ((gEtaPlantConD > 0) && !tech) {
+			const int conD = gEtaPlantConD;
+			const float labBP = Catalog::gBuildPower[d];
+			float conS = Catalog::BuildSecondsAt(conD, (labBP > 1.f) ? labBP : 1.f);
+			const float feedS = Catalog::gCostM[conD] / ((mL > 0.5f) ? mL : 0.5f);
+			if (feedS > conS)
+				conS = feedS;
+			// ...and its energy, taken from the feed the rungs after it share: 1,600 E a constructor is 46 E/s at the
+			// lab's lathe, more than the whole income at minute 1 on +0 (Red Comet 12-15: the lab after one extractor,
+			// and the commander's next extractor stalled three minutes)
+			const float conE = Catalog::gCostE[conD];
+			const float feedES = conE / ((eL > 1.f) ? eL : 1.f);
+			if (feedES > conS)
+				conS = feedES;
+			gLadderConRate = (conS > 0.1f) ? (1.f / conS) : 0.f;
+			gLadderConBP = Catalog::gBuildPower[conD] * ConReachShare(conD, gEtaPlantConAt);
+			gEbF -= conE * gLadderConRate;
+			eAvail = EbSpend(0.f, 0.f);
+			P = EtaConDraw(P, Catalog::gCostM[conD] * gLadderConRate);
+			mL -= Catalog::gCostM[conD] * gLadderConRate;
+			if (mL < 0.f)
+				mL = 0.f;
+			eL -= conE * gLadderConRate;
+			if (eL < 0.f)
+				eL = 0.f;
+		}
+	}
+	Perf::Add("et.head", _tE);
+	_tE = Perf::T0();
+	gEtaHeadS = t;
+	gEtaHeadBP = bp;
+	// a plan that does not start the advanced lab may start it later (LadderRun deferHead): its pool is the lab's, its
+	// tier rungs built by the lab's constructor with the fleet assisting, as the tech first move prices them
+	const int deferLab = (!(tech && (d > 0)) && (gEtaDeferLab > 0) && (gEtaDeferHead > 0.f)) ? gEtaDeferLab : 0;
+	if ((deferLab > 0) && (gLadderTierBP <= 0.f)) {
+		const float tier = gEtaDeferConBP + CeilingHandsBP() + bpMob * ai.GetTunable("apex_assist_share", TUNE_ASSIST_SHARE);
+		gLadderTierBP = (tier > 1.f) ? tier : 1.f;
+		gEtaDeferRate = 0.f;
+		gEtaDeferConE = 0.f;
+		const int dc = gEtaDeferConD;
+		if (dc > 0) {
+			const float lbp = Catalog::gBuildPower[deferLab];
+			float cs = Catalog::BuildSecondsAt(dc, (lbp > 1.f) ? lbp : 1.f);
+			const float fm = Catalog::gCostM[dc] / ((mL > 0.5f) ? mL : 0.5f);
+			const float fe = Catalog::gCostE[dc] / ((eL > 1.f) ? eL : 1.f);
+			if (fm > cs)
+				cs = fm;
+			if (fe > cs)
+				cs = fe;
+			float sh = Brain::FQConLatheShare();
+			if (!(sh > 0.f))
+				sh = 0.f;
+			gEtaDeferRate = (cs > 0.1f) ? (sh / cs) : 0.f;
+			gEtaDeferConE = Catalog::gCostE[dc];
+		}
+	}
+	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, gEbB, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f};
+	float tail = -1.f;
+	const int stamp = gEtaSnapOn ? -gSnId : ai.frame;
+	if (gTailAt != stamp) {
+		gTailAt = stamp;
+		gTailK.resize(0);
+		gTailV.resize(0);
+	}
+	if (!gLadderTrace) {
+		for (uint ci = 0; (ci < gTailV.length()) && (tail < 0.f); ++ci) {
+			bool same = true;
+			for (uint ki = 0; same && (ki < key.length()); ++ki)
+				same = gTailK[ci * key.length() + ki] == key[ki];
+			if (same)
+				tail = gTailV[ci];
+		}
+	}
+	if (tail < 0.f) {
+		if (deferLab > 0)
+			tail = LadderRun(TechPool(deferLab), P, bank, bp, bpMob, eAvail, target, d, mL, eL, rS, gEtaDeferHead);
+		else
+			tail = LadderRun((tech && (d > 0)) ? TechPool(d) : gPoolNow, P, bank, bp, bpMob, eAvail, target, d, mL, eL, rS);
+		for (uint ki = 0; ki < key.length(); ++ki)
+			gTailK.insertLast(key[ki]);
+		gTailV.insertLast(tail);
+	}
+	const float eta = t + tail;
+	Perf::Add("et.ladder", _tE);
+	gLadderAddBP = 0.f;
+	gLadderTierBP = 0.f;
+	gLadderTierRate = 0.f;
+	gLadderTierT0 = 0.f;
+	gLadderTierConBP = 0.f;
+	gLadderConRate = 0.f;
+	gLadderConBP = 0.f;
+	return eta;
+}
+
+// How many of def d make one of the ladder's batches from power P.
+int EtaBatchN(float gainM, float P)
+{
+	if (gainM <= 0.0001f)
+		return 1;
+	const int k = int(P * ETA_CHUNK / gainM) + 1;
+	return (k < 1) ? 1 : k;
+}
+
+// HOW MUCH OF THE NEXT STEP IS WAITING FOR HANDS. 1: the next rung is
+// build-bound (more lathe shortens it); 0: it is fed-bound (more lathe
+// changes nothing). Sizes constructors and nano turrets by the ladder
+// instead of by unspent metal, which bought 470 constructors in twenty
+// minutes of the economy-only canon (2026-09-08).
+int gHandsLogAt = 0;
+float gHandsVal = 0.f;
+int gHandsAt = -100000;
+float EtaHandsShare()
+{
+	// A state reading asked on every election frame; the economy behind it moves slower.
+	if (ai.frame - gHandsAt < 2 * SECOND)
+		return gHandsVal;
+	gHandsAt = ai.frame;
+	gHandsVal = EtaHandsShareNow();
+	return gHandsVal;
+}
+
+float EtaHandsShareNow()
+{
+	PoolRefresh();
+	Pool@ p = gPoolNow;
+	if (p is null)
+		return 1.f;
+	float P = EcoPowerM();
+	if (P < 0.5f)
+		P = 0.5f;
+	float bp = EffBP(0.f);
+	if (bp < 1.f)
+		bp = 1.f;
+	const float bpMob = (bp * MobileBPShare() > 1.f) ? (bp * MobileBPShare()) : 1.f;
+	// The WHOLE walk to the target, not one rung: at 700 m/s a 26-metal mex is
+	// fed in 0.04 s and no fleet lathes it faster, so rung by rung every step
+	// read as hands-bound and the factories never stopped (209 air cons).
+	// Summed, the lathe time and the feed time over the same batches say
+	// which of the two the target is actually waiting on.
+	const float target = P * EtaMul();
+	float eAvail = EtaEnergyAvail();
+	float tBuild = 0.f;
+	float tFeed = 0.f;
+	uint i = 0;
+	int steps = 0;
+	array<int> n = p.n;
+	while ((P < target) && (steps < ETA_MAX_STEPS)) {
+		while ((i < n.length()) && (n[i] <= 0))
+			++i;
+		if (i >= n.length())
+			break;
+		const float g = (p.army[i] > 0.f) ? (P * p.army[i]) : p.gain[i];
+		float want = P * ETA_CHUNK;
+		if (P + want > target)
+			want = target - P;
+		int k = int(want / g) + 1;
+		if (k > n[i])
+			k = n[i];
+		float bt = Catalog::BuildSecondsAt(p.def[i], p.mob[i] ? bpMob : bp);
+		if (bt < 0.1f)
+			bt = 0.1f;
+		// THE START LATENCY IS NOT HANDS. It is the wait from order to
+		// breaking ground, and more constructors do not shorten it -- they
+		// lengthen it, and this read it as build time: a hundred hands at
+		// 1,142 income said tBuild=1578 against tFeed=242 over 500 cheap
+		// rungs and bought 147 more advanced constructors (his watched eco
+		// seat: "we have like 100 advanced bot cons, way too many").
+		tBuild += float(k) * bt;
+		tFeed += float(k) * p.cost[i] / P;
+		P += float(k) * g;
+		eAvail += float(k) * p.makeE[i];
+		PoolTake(p, n, i, k);
+		++steps;
+	}
+	if (ai.frame >= gHandsLogAt) {
+		gHandsLogAt = ai.frame + 30 * SECOND;
+		AiLog("apex: hands t=" + ai.teamId + " tBuild=" + int(tBuild) + " tFeed=" + int(tFeed)
+			+ " bp=" + int(bp) + " bpMob=" + int(bpMob) + " P=" + int(P) + " steps=" + steps
+			+ " first=" + ((p.def.length() > 0) ? Catalog::Def(p.def[0]).GetName() : "-"));
+	}
+	if ((tBuild <= 0.f) || (tFeed >= tBuild))
+		return 0.f;
+	return 1.f - tFeed / tBuild;
+}
+
+bool EtaOn()
+{
+	return ai.GetTunable("apex_eta", TUNE_ETA) > 0.f;
+}
+
+// OVERFLOW BUYS HANDS, NOT ARMY.
+//
+// This used to be EcoOnly() and it used to zero ArmyTarget outright, because
+// the target named economy and nothing else. Army now has a target of its own
+// -- a share of the economy we have built, ArmyTarget in army.as -- so the
+// suppression is gone and what is left is the narrower statement that outlived
+// it: metal we are failing to spend is a shortage of BUILD POWER, not evidence
+// that we need soldiers. That is the same thing the ladder's max() says when a
+// step is build-bound rather than feed-bound, and it is why the three
+// production floors that dump overflow into units still ask.
+//
+// Army is bought against its target, at its price, like everything else.
+//
+// A hands shortage is a fleet that cannot lathe the income; the switch alone
+// made the statement unconditional and idled full gantries beside a full bank.
+bool OverflowBuysHands()
+{
+	if (!EtaOn())
+		return false;
+	return BPCapacity() < Eco::MInc();
+}
+
+// THE SHARE OF OUR INCOME NOTHING IS SPENDING.
+//
+// Storage-independent on purpose. OverflowM() only reports once the bank is
+// past 80% of storage, which is a LATE report of a fact available immediately
+// -- measured on the economy-only board, the bank pegged at its cap around
+// minute 5 and the AI first "noticed" it had too few hands at minute 6, having
+// already thrown away 792 metal (apexearth: "relying on storage is lazy --
+// make sure spend the metal. (need more build power)").
+//
+// income - pull is the same fact with no buffer in the way. Smoothed because
+// pull dips to nothing whenever the fleet is between jobs, so the raw tick
+// reads "wasting everything" several times a minute in a perfectly busy base.
+float gSlackEma = 0.f;
+int gSlackAt = -999999;
+float SlackFrac()
+{
+	if (ai.frame - gSlackAt >= SECOND) {
+		gSlackAt = ai.frame;
+		const float inc = Eco::MInc();
+		float f = 0.f;
+		if (inc > 0.1f) {
+			const float slack = inc - Eco::MPull();
+			if (slack > 0.f)
+				f = slack / inc;
+		}
+		if (f > 1.f)
+			f = 1.f;
+		gSlackEma = 0.9f * gSlackEma + 0.1f * f;
+	}
+	return gSlackEma;
+}
+
+// WHAT THE ETA CAN HONESTLY PRICE. Economic power is extraction plus generation,
+// so those are the only first moves whose worth this objective can state. A
+// factory's return is army, a converter's and a store's return is already inside
+// EcoPowerM's own valuation of energy, and assist adds no def at all -- all four
+// keep their market price rather than being ranked by a target that cannot see
+// what they are for.
+bool EtaRanks(Want@ w)
+{
+	if ((w is null) || (w.def is null))
+		return false;
+	return (w.kind == WK_MEX) || (w.kind == WK_MEXUP) || (w.kind == WK_ENERGY)
+			|| (w.kind == WK_GEO) || (w.kind == WK_NANO) || (w.kind == WK_TECH)
+			|| (w.kind == WK_CONVERT) || ((w.kind == WK_PROTECT) && (w.keptM > 0.f));
+}
+
+// The first move's contribution to ECONOMIC POWER, read from the catalog rather
+// than from the want's market gain. The two are not the same number: a market
+// gain carries scarcity premiums, survival discounts and stated preferences,
+// and feeding those into the ladder inflates the economy with income that will
+// never arrive (measured on the first probe -- a vehicle plant's capability gain
+// entered as metal/s and reached the target in 83s against a mex's 280).
+float DPowerOf(Want@ w, int d)
+{
+	// A GUARD ADDS THE STREAM IT KEEPS: the plan reads every extractor as standing for good, so the share raiders
+	// would take is income the tower brings back. Ranked off the plan, guards topped out at the economy's best market
+	// value while open economy rows read above it, and no hand started one while energy was owed (12-16: 5.8 extractors
+	// lost a game by minute 10, 85% with no tower near)
+	if (w.kind == WK_PROTECT)
+		return (w.keptM > 0.f) ? w.keptM : 0.f;
+	if (w.kind == WK_MEX)
+		return (w.gain > 0.f) ? w.gain : SpotM();
+	if (w.kind == WK_MEXUP) {
+		const int li = LedgerFind(w.spotId);
+		if ((li >= 0) && (gLExtract[li] > 0.f))
+			return gLIncome[li] * IncomeMult()
+					* (Catalog::gExtractsM[d] - gLExtract[li]);
+		// THE EXTRACTOR UNDER A STARTED UPGRADE IS GONE: the spot yields nothing until the frame stands, so finishing
+		// it is the whole yield. Read as no gain, a constructor left each upgrade it started for one on a standing
+		// extractor and tore that down too (his 12-16 BARb watch: upgrade abandoned for another upgrade)
+		if ((li >= 0) && (gLIncome[li] > 0.f))
+			return gLIncome[li] * IncomeMult() * Catalog::gExtractsM[d];
+		if ((w.spotId >= 0) && (uint(w.spotId) < gAllSpotInc.length()) && (gAllSpotInc[w.spotId] > 0.f))
+			return gAllSpotInc[w.spotId] * IncomeMult() * Catalog::gExtractsM[d];
+		return 0.f;
+	}
+	if (w.kind == WK_CONVERT) {
+		// The spill it eats, not its nameplate: the tail's rung is the same.
+		float spill = (gEExcessEma > gESurplusEma) ? gEExcessEma : gESurplusEma;
+		spill -= ConvCapInFlight();
+		const float cap = Catalog::gConvCapacity[d];
+		const float chew = (spill < cap) ? spill : cap;
+		return (chew > 0.f) ? chew * Catalog::gConvRatio[d] : 0.f;
+	}
+	float dI = Catalog::gMakeM[d];
+	if (Catalog::gMakeE[d] > 0.f)
+		dI += Catalog::gMakeE[d] * ConvRate();
+	return (dI > 0.f) ? dI : 0.f;
+}
+
+// WHAT THE SPOT YIELDS, not the offer's price: the extractor's offer gain carries its growth and acceleration
+// premiums, and fed to the plan as income the first extractor read 15-22 m/s on spots that yield ~2. Every path that
+// began with one won by the solars after it unlocking that phantom metal: extractors before solars, and solars left
+// half built for extractors (his watch games, 12-13). DPowerOf keeps the offer's read for the nets trained on it.
+float PlanPowerOf(Want@ w, int d)
+{
+	if ((w.kind == WK_MEX) || (w.kind == WK_MEXUP)) {
+		// an upgrade's added stream stands no longer than the spot does: read as kept for good, the advanced
+		// constructors upgraded the raided field extractors while three in the core stood untouched (his Great Divide
+		// watch, 12-17)
+		const float y = (w.kind == WK_MEXUP) ? DPowerOf(w, d)
+				: (((w.spotId >= 0) && (uint(w.spotId) < gAllSpotInc.length()) && (gAllSpotInc[w.spotId] > 0.f))
+				? (gAllSpotInc[w.spotId] * IncomeMult() * Catalog::gExtractsM[d]) : SpotM());
+		// ...AND ONLY WHAT IT KEEPS STANDING BARE, as the pair price reads it: its guard is credited the rest, so the
+		// two add up to the stream. Read as standing for good, the next extractor outranked every guard (12 games vs
+		// BARb: 36% of forward extractors got a gun within 60 s, BARb's 71%; 48% died before one started, BARb 18%)
+		if (PnGunInReach(w.pos, Brain::LightTowerRange()))
+			return y;
+		const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+		return y * PnBareKeep(w.pos, d, float(ai.frame) / float(SECOND), (hRaw > 1.f) ? hRaw : 900.f);
+	}
+	if (((w.kind == WK_ENERGY) || (w.kind == WK_GEO)) && (Catalog::gMakeE[d] > 0.f))
+		return DPowerOf(w, d) + PaceLiftM(Catalog::gMakeE[d]);
+	return DPowerOf(w, d);
+}
+
+// The first move is walked to: a 26-metal claim two minutes down the road is
+// not a 5-second rung, and priced as one it sent every hand across the map
+// while the bank sat full.
+float EtaOfWant(Want@ w, float crewBP = 0.f)
+{
+	if (!EtaRanks(w))
+		return ETA_BIG;
+	const int d = int(w.def.id);
+	gEtaCrewDecided = crewBP > 1.f;
+	float r;
+	if (w.kind == WK_NANO) {
+		// a turret assists the builds in its reach as any other hand does: on EffBP's scale it adds its lathe times the
+		// assist share; whole, one turret read as tripling the fleet and was started at minute 2 (12-17)
+		PrTuneFill();
+		r = w.walkSec + EtaWith(d, 0.f, Catalog::gBuildPower[d] * gPrAssistShare, false, crewBP);
+	} else if (w.kind == WK_TECH) {
+		// TUNE_TEAM_TECH: handouts already bring part of what the lab saves; it keeps the rest.
+		const float m = TeamTechMul(d, false);
+		const float b = (m < 1.f) ? EtaBaseThisFrame() : 0.f;
+		const float e = EtaWith(d, 0.f, 0.f, true, crewBP);
+		r = ((m < 1.f) && (e < b) && (b < ETA_BIG)) ? (w.walkSec + b - (b - e) * m) : (w.walkSec + e);
+	} else {
+		r = w.walkSec + EtaWith(d, PlanPowerOf(w, d), 0.f, false, crewBP);
+	}
+	// ...PLUS WHAT ITS SITE COSTS: the ground it holds, the crowding it adds and what its blast takes with it, in the
+	// seconds of income that metal is worth. The market charged these and the plan, which decides, dropped them, so a
+	// field of basic solars cost no room and a reactor beside the base risked nothing (his 12-16)
+	if ((w.siteM > 0.f) && (r < ETA_BIG)) {
+		const float P = EcoPowerM();
+		r += w.siteM / ((P > 0.1f) ? P : 0.1f);
+	}
+	gEtaCrewDecided = false;
+	return r;
+}
+
+// Whether constructor a builds every economy building (extractor or generator) constructor b builds.
+bool ConEcoCovers(int a, int b)
+{
+	if ((a <= 0) || (b <= 0) || (Catalog::gBuildPower[a] <= 0.f) || Catalog::Def(a).IsRoleAny(Unit::Role::COMM.mask))
+		return false;
+	const array<int>@ la = Catalog::gBuildsList[a];
+	const array<int>@ lb = Catalog::gBuildsList[b];
+	for (uint i = 0; i < lb.length(); ++i) {
+		const int e = lb[i];
+		if (Catalog::gMobile[e] || ((Catalog::gExtractsM[e] <= 0.f) && (Catalog::gMakeE[e] <= 0.f)) || !Catalog::gAvailable[e])
+			continue;
+		if (la.find(e) < 0)
+			return false;
+	}
+	return true;
+}
+
+// a plant's plan read by the constructors it adds; ETA_BIG when it makes none a standing plant does not
+float EtaPlantCons(Want@ w, float crewBP = 0.f)
+{
+	if ((w is null) || (w.def is null) || (w.kind != WK_PLANT))
+		return ETA_BIG;
+	const int d = int(w.def.id);
+	int conD = -1;
+	const array<int>@ fp = Catalog::gBuildsList[d];
+	for (uint pi = 0; pi < fp.length(); ++pi) {
+		const int c = fp[pi];
+		if (!Catalog::gAvailable[c] || !Catalog::gMobile[c] || !Catalog::gBuilder[c] || (Catalog::gBuildPower[c] <= 0.f)
+			|| Catalog::Def(c).IsRoleAny(Unit::Role::COMM.mask))
+			continue;
+		if ((conD < 0) || (Catalog::gCostM[c] < Catalog::gCostM[conD]))
+			conD = c;
+	}
+	if (conD <= 0)
+		return ETA_BIG;
+	// A plant's constructors are bought already when a standing plant makes hands that build all the economy they do:
+	// matched only on the same unit, a vehicle plant at 3.4 min read 0.8 of the economy row for a vehicle constructor
+	// that builds the bot constructor's buildings, its own army worth 0.1 with the lab covering the army share (his
+	// 12-16 BARb watch: we cannot be wasting metal on basic labs)
+	// ...BUT ONLY AS FAST AS THOSE PLANTS TURN THEM OUT: the hands still owed come from the standing lathe in owed x
+	// build time / lathe, and a copy brings them sooner only when that is longer than it takes to stand. Read as
+	// bought outright, Full Metal Plate kept one lab to v0.5.28's 4-8 at minute 8-10 with the metal half unspent (12-19)
+	float lathe = 0.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null))
+			continue;
+		const array<int>@ fl = Catalog::gBuildsList[int(f.circuitDef.id)];
+		for (uint k = 0; k < fl.length(); ++k) {
+			if ((fl[k] == conD) || (Catalog::gMobile[fl[k]] && Catalog::gBuilder[fl[k]] && ConEcoCovers(fl[k], conD))) {
+				lathe += Catalog::gBuildPower[int(f.circuitDef.id)];
+				break;
+			}
+		}
+	}
+	if (lathe > 0.f) {
+		const int owed = PnConsNeed() - ConsInFlightAny();
+		const float tOld = (owed > 0) ? (float(owed) * Catalog::gBuildTime[conD] / lathe) : 0.f;
+		const float tCopy = w.walkSec + Catalog::BuildSecondsAt(d, (crewBP > 1.f) ? crewBP : 100.f);
+		if (tOld <= tCopy)
+			return ETA_BIG;
+	}
+	gEtaPlantConD = conD;
+	gEtaPlantConAt = w.pos;
+	gEtaCrewDecided = crewBP > 1.f;
+	const float r = w.walkSec + EtaWith(d, 0.f, 0.f, false, crewBP);
+	gEtaCrewDecided = false;
+	gEtaPlantConD = -1;
+	return r;
+}
+
+int gEtaBaseAt = -1;
+float gEtaBase = 0.f;
+float EtaBaseThisFrame()
+{
+	if (gEtaBaseAt != ai.frame) {
+		gEtaBaseAt = ai.frame;
+		gEtaBase = EtaWith(0, 0.f, 0.f, false);
+	}
+	return gEtaBase;
+}
+
+// ONE ECONOMIC QUESTION, ONE ANSWER. Extraction, generation and build power are
+// three ways of buying the same thing -- a bigger economy sooner -- so they are
+// one question and the ladder answers it. As four separate draw tickets they
+// were sampled four times against everything else, which is the same imbalance
+// the kinds-to-categories merge already fixed one level down.
+//
+// CAT_PRODUCE is deliberately NOT in the merge: a factory's return is army,
+// which this target does not name, so plants keep their own ticket and their
+// market ordering. Tech is priced and logged, but does not steer yet.
+bool EtaMergedCat(int c)
+{
+	return (c == CAT_METAL) || (c == CAT_ENERGY) || (c == CAT_BP);
+}
+
+// THE MERGED TICKET'S WEIGHT IS THE ECONOMY'S BEST MARKET VALUE, not the value
+// of whichever want the ladder chose. Taking the pick's own value made the ETA
+// quietly shrink how much economy competes against defence at all -- the ladder
+// often prefers a want the per-instant price rates lower, which is the entire
+// point of it, and charging the economy's draw odds for that turns a better
+// choice into fewer economy elections. What the ladder decides is WHICH want;
+// how loudly economy speaks is not its business.
+float EtaEcoWeight(array<Want@>@ ranked)
+{
+	if (ranked is null)
+		return -1.f;
+	float best = -1.f;
+	for (uint i = 0; i < ranked.length(); ++i) {
+		if (!EtaMergedCat(CategoryOf(ranked[i].kind)))
+			continue;
+		// The RUNGS' best, not the merged categories': a converter is
+		// CAT_ENERGY without a rung, so its price was handed to the ladder's
+		// pick as that pick's ticket -- a fusion at v=2 drew level with the
+		// converter at v=10 while 2,000 e/s was thrown away (his 8v8,
+		// 2026-09-16: 41 fusion elections to 42 converter ones).
+		if (!EtaRanks(ranked[i]))
+			continue;
+		if (ranked[i].value > best)
+			best = ranked[i].value;
+	}
+	return best;
+}
+
+// The tech lab that reaches the target soonest, or -1. Tech sits in
+// CAT_PRODUCE, outside the merge, so the economy pick never saw it; the
+// draw compares the two ETAs and lets the lab be the economy's answer.
+int EtaTechPick(array<Want@>@ ranked)
+{
+	if (ranked is null)
+		return -1;
+	int bestAt = -1;
+	float bestEta = ETA_BIG;
+	for (uint i = 0; i < ranked.length(); ++i) {
+		if (ranked[i].kind != WK_TECH)
+			continue;
+		const float e = EtaOfWant(ranked[i]) * pow(2.7182818f, -ranked[i].nnTilt);
+		if (e < bestEta) {
+			bestEta = e;
+			bestAt = int(i);
+		}
+	}
+	return bestAt;
+}
+
+// The index in `ranked` of the economy want that reaches the target soonest, or
+// -1 when nothing in the merged categories can be priced.
+int EtaEcoPick(array<Want@>@ ranked)
+{
+	if (ranked is null)
+		return -1;
+	int bestAt = -1;
+	float bestEta = ETA_BIG;
+	for (uint i = 0; i < ranked.length(); ++i) {
+		if (!EtaMergedCat(CategoryOf(ranked[i].kind)) || !EtaRanks(ranked[i]))
+			continue;
+		// a trusted net verdict (nnlog.as) shortens or stretches the time to target
+		const float e = EtaOfWant(ranked[i]) * pow(2.7182818f, -ranked[i].nnTilt);
+		if (e < bestEta) {
+			bestEta = e;
+			bestAt = int(i);
+		}
+	}
+	return bestAt;
+}
+
+// THE SHADOW READ. Runs whether or not the layer steers, so the two can be
+// compared on the same game: what the market's price put first, what the ETA
+// would have put first, and the two ETAs side by side.
+int gEtaLogAt = 0;
+void EtaLog(array<Want@>@ ranked, CCircuitUnit@ unit)
+{
+	// The shadow read compares two layers. With the ETA layer off
+	// (apex_eta=0) there is nothing to compare against, and the ladder run
+	// is ~15 ms of simulation per log line.
+	if (!EtaOn() && (ai.GetTunable("apex_eta_log", TUNE_ETA_LOG) <= 0.f))
+		return;
+	if ((ranked is null) || (ranked.length() == 0) || (ai.frame < gEtaLogAt))
+		return;
+	gEtaLogAt = ai.frame + 15 * SECOND;
+	PoolRefresh();
+	const float P = EcoPowerM();
+	int bestAt = -1;
+	float bestEta = ETA_BIG;
+	// The market's best answer to the SAME question. `ranked` is value-sorted,
+	// so the first steerable want in it IS the market's pick; comparing against
+	// ranked[0] compared the two layers on different questions (it is often a
+	// turret, which this objective does not price at all).
+	int mktAt = -1;
+	string parts = "";
+	for (uint i = 0; i < ranked.length(); ++i) {
+		if (!EtaRanks(ranked[i]))
+			continue;
+		if ((mktAt < 0) && EtaMergedCat(CategoryOf(ranked[i].kind)))
+			mktAt = int(i);
+		const float e = EtaOfWant(ranked[i]);
+		if (e < bestEta) {
+			bestEta = e;
+			bestAt = int(i);
+		}
+		if (e < ETA_BIG) {
+			parts += " " + KindName(ranked[i].kind) + ":"
+				+ ranked[i].def.GetName() + "="
+				+ formatFloat(e, "", 0, 0);
+		}
+	}
+	// The T2 plan against the plan without it, step by step (diagnostic switch): which steps cost the time.
+	if ((ai.GetTunable("apex_efloor_diag", TUNE_EFLOOR_DIAG) > 0.f) && (ai.frame >= gEtaTechTraceAt)) {
+		for (uint i = 0; i < ranked.length(); ++i) {
+			if ((ranked[i].kind != WK_TECH) || (ranked[i].def is null))
+				continue;
+			gEtaTechTraceAt = ai.frame + 30 * SECOND;
+			gLadderTrace = true;
+			gLadderTraceS = "";
+			const float et = EtaOfWant(ranked[i]);
+			AiLog("apex: eta-tech-trace t=" + ai.teamId + " " + ranked[i].def.GetName() + " eta=" + int(et)
+				+ " head=" + int(gEtaHeadS) + " bp=" + int(gEtaHeadBP) + " tierBP0=" + int(gLadderTierBP) + " |" + gLadderTraceS);
+			gLadderTraceS = "";
+			const float eb = EtaWith(0, 0.f, 0.f, false);
+			AiLog("apex: eta-tech-trace t=" + ai.teamId + " base eta=" + int(eb) + " |" + gLadderTraceS);
+			// ...and to a 16x target, where the efficiency T2 unlocks should show
+			gEtaTraceMul = 16.f;
+			gLadderTraceS = "";
+			const float et16 = EtaOfWant(ranked[i]);
+			AiLog("apex: eta-tech-trace16 t=" + ai.teamId + " " + ranked[i].def.GetName() + " eta=" + int(et16)
+				+ " head=" + int(gEtaHeadS) + " tierBP0=" + int(gLadderTierBP) + " |" + gLadderTraceS);
+			gLadderTraceS = "";
+			const float eb16 = EtaWith(0, 0.f, 0.f, false);
+			AiLog("apex: eta-tech-trace16 t=" + ai.teamId + " base eta=" + int(eb16) + " |" + gLadderTraceS);
+			gEtaTraceMul = 0.f;
+			gLadderTrace = false;
+			gLadderTraceS = "";
+			break;
+		}
+	}
+	// How much cheap growth the map still owes us -- the quantity that ends a
+	// regime in the plan, and the one a threshold used to stand in for.
+	const float cheap = ServableUpDemand() + OpenSpotStream();
+	AiLog(Factory::T() + "apex: eta t=" + ai.teamId
+		+ " P=" + formatFloat(P, "", 0, 1)
+		+ " tgt=" + formatFloat(P * EtaMul(), "", 0, 1)
+		+ " cheap=" + formatFloat(cheap, "", 0, 2)
+		+ " open=" + formatFloat(gPoolOpenW, "", 0, 1)
+		+ " base=" + formatFloat(EtaWith(0, 0.f, 0.f, false), "", 0, 0)
+		+ " mkt=" + ((mktAt < 0) ? "-"
+			: (KindName(ranked[mktAt].kind) + ":"
+				+ ranked[mktAt].def.GetName()))
+		+ " eta=" + ((bestAt < 0) ? "-"
+			: (KindName(ranked[bestAt].kind) + ":"
+				+ ranked[bestAt].def.GetName()
+				+ "=" + formatFloat(bestEta, "", 0, 0)))
+		+ " |" + parts);
+}
+
+}  // namespace Market
