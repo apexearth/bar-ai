@@ -34,6 +34,10 @@ void AiSave(OStream& ostream)
  * }
  */
 int gNextEnergyLog = 0;
+// Energy stall ledger, cumulative: seconds with the bank dry and demand over income, the energy asked for and not
+// delivered, and the copies the planner's batches dropped because the energy to build them was not there.
+float gStallS = 0.f, gUnmetE = 0.f, gPullE = 0.f;
+int gECutMex = 0, gECutGen = 0, gECutOther = 0, gMCut = 0;
 
 void AiUpdateEconomy()
 {
@@ -51,6 +55,11 @@ void AiUpdateEconomy()
 	}
 	// NOTE: Default energy-to-metal conversion TeamRulesParam "mmLevel" = 0.75
 	aiEconomyMgr.isEnergyFull = energy.current > energy.storage * 0.88f;
+	gPullE += energy.pull;
+	if ((energy.current < energy.storage * 0.05f) && (energy.pull > energy.income)) {
+		gStallS += 1.f;
+		gUnmetE += energy.pull - energy.income;
+	}
 
 	// The energy ledger, verbatim from the engine. eFull read 0 for a whole
 	// game whose owner watched 27k e/s binned -- before believing any gate
@@ -65,6 +74,9 @@ void AiUpdateEconomy()
 			+ " excess=" + formatFloat(energy.excess, "", 0, 0)
 			+ " lineE=" + formatFloat(Market::LineDrainE(), "", 0, 0)
 			+ " eFull=" + (aiEconomyMgr.isEnergyFull ? "1" : "0"));
+		AiLog(Factory::T() + "apex: estall t=" + ai.teamId + " stallS=" + int(gStallS)
+			+ " unmetE=" + int(gUnmetE) + " pullE=" + int(gPullE)
+			+ " eCutMex=" + gECutMex + " eCutGen=" + gECutGen + " eCutOther=" + gECutOther + " mCut=" + gMCut);
 		AiLog(Factory::T() + "apex: metal cur=" + formatFloat(metal.current, "", 0, 0)
 			+ "/" + formatFloat(metal.storage, "", 0, 0)
 			+ " inc=" + formatFloat(metal.income, "", 0, 1)

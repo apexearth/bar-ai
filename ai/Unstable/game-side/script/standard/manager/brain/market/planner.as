@@ -1079,81 +1079,6 @@ float PnQueueSec()
 	return (over > 0.f) ? (over / gPnBuildM) : 0.f;
 }
 
-// THE METAL WE CAN EASILY GET, not only what comes in now (his 12-18): the income the extractors our hands can stand
-// within the lookahead add, each counted for the share of the window it runs, in build order -- on a metal field any
-// flush cell beside home, elsewhere the open spot projects -- as far as the hands' lathe, their walks and the energy
-// to build them reach. Budgeted on today's income alone, Full Metal Plate held hands to 5 and spilled half its metal.
-float gMFcAdd = 0.f;
-int gMFcAt = -1, gMFcLogAt = 0;
-float MForecastAdd()
-{
-	if (gMFcAt == ai.frame)
-		return gMFcAdd;
-	gMFcAt = ai.frame;
-	gMFcAdd = 0.f;
-	const float lkR = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
-	const float lk = (lkR > 1.f) ? lkR : 30.f;
-	float hands = 0.f, spdSum = 0.f;
-	int nh = 0;
-	for (uint i = 0; i < gWorkers.length(); ++i) {
-		CCircuitUnit@ u = gWorkers[i];
-		if ((u is null) || (u.circuitDef is null))
-			continue;
-		hands += Catalog::gBuildPower[int(u.circuitDef.id)];
-		spdSum += Catalog::gSpeed[int(u.circuitDef.id)];
-		++nh;
-	}
-	if ((hands <= 0.f) || (nh <= 0))
-		return 0.f;
-	const float perHand = hands / float(nh);
-	const float spd = (spdSum > float(nh)) ? (spdSum / float(nh)) : 1.f;
-	float eLeft = Eco::ECur() + Eco::EInc() * lk;
-	float t = 0.f;
-	int nField = 0, nSpot = 0;
-	const float inc = ai.MetalFieldIncome() * IncomeMult();
-	if ((inc > 0.f) && (gPnMexDefs.length() > 0) && Builder::gHomeSet) {
-		int d = -1;
-		for (uint k = 0; k < gPnMexDefs.length(); ++k) {
-			const int c = gPnMexDefs[k];
-			if (CanBuildEver(c) && ((d < 0) || (Catalog::gBuildTime[c] < Catalog::gBuildTime[d])))
-				d = c;
-		}
-		if (d > 0) {
-			const float bt = Catalog::gBuildTime[d] / hands;
-			const float y = (inc * Catalog::gExtractsM[d] - ExtractDrainM(d)) * StreamSurvivalOver(Builder::gHomePos, bt);
-			const float ce = Catalog::gCostE[d];
-			while ((y > 0.f) && (t + bt < lk) && ((ce <= 0.f) || (eLeft >= ce))) {
-				t += bt;
-				eLeft -= ce;
-				gMFcAdd += y * (1.f - t / lk);
-				++nField;
-			}
-		}
-	}
-	for (uint i = 0; (i < gPnOrd.length()) && (t < lk); ++i) {
-		PnProj@ p = gPnOrd[i];
-		if (p.gone || (p.w.kind != WK_MEX) || (p.w.spotId < 0) || ((p.t !is null) && !p.t.IsDead()) || (p.w.gain <= 0.f))
-			continue;
-		const int d = int(p.w.def.id);
-		const float walk = Builder::gHomeSet ? (Builder::gHomePos.distance2D(p.w.pos) / spd) : 0.f;
-		const float dt = (Catalog::gBuildTime[d] + walk * perHand) / hands;
-		const float ce = Catalog::gCostE[d];
-		if ((t + dt >= lk) || ((ce > 0.f) && (eLeft < ce)))
-			continue;
-		t += dt;
-		eLeft -= ce;
-		gMFcAdd += p.w.gain * (1.f - t / lk);
-		++nSpot;
-	}
-	if (ai.frame >= gMFcLogAt) {
-		gMFcLogAt = ai.frame + 30 * SECOND;
-		AiLog(Factory::T() + "apex: m-forecast t=" + ai.teamId + " inc=" + formatFloat(Eco::MInc(), "", 0, 1)
-			+ " add=" + formatFloat(gMFcAdd, "", 0, 1) + " field=" + nField + " spots=" + nSpot
-			+ " hands=" + int(hands) + " lk=" + int(lk) + " eLeft=" + int(eLeft));
-	}
-	return gMFcAdd;
-}
-
 void PnQueue()
 {
 	gPnOwedM = 0.f;
@@ -1175,7 +1100,7 @@ void PnQueue()
 	// THE ARMY'S SHARE IS NOT THE CONSTRUCTORS' TO SPEND: the factory draws from the same income, and with 3,000 metal
 	// of frames open it built 380 metal of army against a 1,500 target while raiders killed the hands.
 	const float keep = 1.f - Brain::TargetShare(Brain::ARMY);
-	gPnBuildM = (Eco::MInc() + MForecastAdd()) * keep;
+	gPnBuildM = Eco::MInc() * keep;
 	if (gPnBuildM < 0.5f)
 		gPnBuildM = 0.5f;
 	// THE ENERGY THE LINES DRAW IS NOT THE CONSTRUCTORS' TO SPEND: read as income times their metal share, a start's
@@ -2722,6 +2647,7 @@ void PnFieldMex(const array<int>@ mexDefs)
 	// extractor project and read two constructors as enough, the labs made 33 army to 2 hands by minute 5 and v0.5.28
 	// 13 to 12 (Full Metal Plate 12-18)
 	int want = EtaBatchN(best.gain, power);
+	const int planWant = want;
 	{
 		const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
 		const float cm = Catalog::gCostM[int(best.def.id)];
@@ -2730,6 +2656,8 @@ void PnFieldMex(const array<int>@ mexDefs)
 			want = paid;
 		const float ce = Catalog::gCostE[int(best.def.id)];
 		const int paidE = (ce > 1.f) ? int((Eco::ECur() + Eco::EInc() * ((lk > 1.f) ? lk : 30.f)) / ce) : want;
+		if (paidE < planWant)
+			Economy::gECutMex += planWant - ((paidE > 1) ? paidE : 1);
 		if (paidE < want)
 			want = (paidE > 1) ? paidE : 1;
 	}
@@ -3023,12 +2951,17 @@ int PnPaidN(int d, int want)
 		if (pm < n)
 			n = pm;
 	}
+	if (n < want)
+		Economy::gMCut += want - ((n < 1) ? 1 : n);
+	const int nM = n;
 	const float ce = Catalog::gCostE[d];
 	if (ce > 1.f) {
 		const int pe = int((Eco::ECur() + Eco::EInc() * lk) / ce);
 		if (pe < n)
 			n = pe;
 	}
+	if (n < nM)
+		Economy::gECutGen += ((nM < 1) ? 1 : nM) - ((n < 1) ? 1 : n);
 	return (n < 1) ? 1 : n;
 }
 
