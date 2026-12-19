@@ -278,7 +278,10 @@ float PaceLiftM(float addE)
 		const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
 		const float look = (lk > 1.f) ? lk : 30.f;
 		const float dM = Eco::MPull();
-		const float supM = SustainedMInc() + ((Eco::MCur() > 0.f) ? Eco::MCur() : 0.f) / look;
+		// THE LIFT LASTS ONLY AS FAR AS THE METAL INCOME FEEDS IT: the ladder adds it to income for good and carries the
+		// bank on its own, so a bank drawn over the lookahead read as a lasting stream (1,000-1,300 metal at minute 2 lifted
+		// a solar 0.43 -> 6.53 and an advanced solar 1.71 -> 10.81 past a fully kept extractor, Comet 12-19)
+		const float supM = SustainedMInc();
 		const float supE = Eco::EInc() + ((Eco::ECur() > 0.f) ? Eco::ECur() : 0.f) / look + addE;
 		float k = (supE / dE < 1.f) ? (supE / dE) : 1.f;
 		if ((dM > supM) && (dM > 0.f) && (supM / dM < k))
