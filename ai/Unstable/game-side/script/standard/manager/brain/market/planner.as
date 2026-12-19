@@ -2235,6 +2235,14 @@ float PnFoeDistAt(const AIFloat3& in at)
 // A standing gun of ours in reach keeps all of it.
 int gPnKeepLogAt = 0;
 float gPnBareLife = 0.f;   // the last PnBareKeep's expected life bare, seconds
+float gPnMexHandLostM = 0.f;   // metal of constructors lost whose last job was an extractor
+// ...AND THE HANDS IT COSTS: the constructors lost on extractor errands, per extractor lost, measured this game. Priced
+// as its metal and walk only, the rebuy sent 66-95 constructors a game to die at raided spots, more than the 55-69
+// extractors lost (4v4 vs BARb hard, 12-19)
+float PnMexHandLossM()
+{
+	return gPnMexHandLostM / (gMexDeathN + 1.f);
+}
 float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y)
 {
 	gPnBareLife = H;
@@ -2275,6 +2283,7 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 		// (the first hand alone was often the commander, whose lathe-rate over a round trip zeroed every far spot: 4-7
 		// extractors at minute 10 to v0.5.28's 12-20, three maps at +0, 12-19)
 		const float bodyM = Catalog::gCostM[mexDef] + Catalog::gCostE[mexDef] * ConvRate();
+		const float handM = PnMexHandLossM();
 		float lostBest = -1.f, downBest = 0.f;
 		const uint nu = (gPnUd.length() > 0) ? gPnUd.length() : 1;
 		for (uint ui = 0; ui < nu; ++ui) {
@@ -2285,14 +2294,14 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 			float downS = Catalog::gBuildTime[mexDef] / ((bpU > 1.f) ? bpU : 1.f);
 			if (Builder::gHomeSet && (Catalog::gSpeed[ud] > 1.f))
 				downS += pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[ud];
-			const float perDeath = downS + (bodyM + downS * WalkRateWith(bpU, Wage()) * gVwWalk) / y;
+			const float perDeath = downS + (bodyM + handM + downS * WalkRateWith(bpU, Wage()) * gVwWalk) / y;
 			if ((lostBest < 0.f) || (perDeath < lostBest)) {
 				lostBest = perDeath;
 				downBest = downS;
 			}
 		}
 		if (lostBest < 0.f)
-			lostBest = bodyM / y;
+			lostBest = (bodyM + handM) / y;
 		const float deaths = (H - wait) / (1.f / hz + downBest);
 		const float lostS = deaths * lostBest;
 		keep = (lostS >= H) ? 0.f : (1.f - lostS / H);
@@ -2301,7 +2310,7 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 		gPnKeepLogAt = ai.frame + 20 * SECOND;
 		AiLog("apex: pn-keep t=" + ai.teamId + " at=" + int(pos.x) + "," + int(pos.z) + " dM=" + int(dM) + " arrive=" + int(arrive)
 				+ " dps=" + formatFloat(dps, "", 0, 1) + " hp=" + int(Catalog::gHealth[mexDef]) + " cov=" + formatFloat(cov, "", 0, 2)
-				+ " life=" + int(life) + " y=" + formatFloat(y, "", 0, 2) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
+				+ " life=" + int(life) + " handM=" + int(PnMexHandLossM()) + " y=" + formatFloat(y, "", 0, 2) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
 	}
 	return cov + (1.f - cov) * keep;
 }
@@ -4554,6 +4563,8 @@ void PnNoteHandDead(CCircuitUnit@ unit)
 		+ " last=" + ((k >= 0) ? KindName(gPnHK[k]) : "-") + " ago=" + ((k >= 0) ? int((ai.frame - gPnHF[k]) / SECOND) : -1)
 		+ " site=" + ((k >= 0) ? int(gPnHP[k].distance2D(at)) : -1)
 		+ " fwd=" + formatFloat(Military::ForwardFraction(at), "", 0, 2) + " at=" + int(at.x) + "," + int(at.z));
+	if ((k >= 0) && ((gPnHK[k] == WK_MEX) || (gPnHK[k] == WK_MEXUP)))
+		gPnMexHandLostM += Catalog::gCostM[int(unit.circuitDef.id)];
 	if (k >= 0) {
 		gPnHU.removeAt(k);
 		gPnHK.removeAt(k);

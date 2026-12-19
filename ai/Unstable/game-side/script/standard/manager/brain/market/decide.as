@@ -780,6 +780,7 @@ int gNextElecLog = 0;
 // EXTRACTORS THE ENEMY KILLED, decaying over apex_eco_raid_tau. An upgrade's
 // removal and a reclaim carry no attacker and never arrive here.
 float gMexLost = 0.f;
+float gMexDeathN = 0.f;     // every extractor of ours lost, for the hands lost per rebuy (PnBareKeep)
 int gMexLostAt = 0;
 void MexLossDecay()
 {
@@ -795,6 +796,7 @@ void NoteMexKilled()
 {
 	MexLossDecay();
 	gMexLost += 1.f;
+	gMexDeathN += 1.f;
 	gMexKillF.insertLast(ai.frame);
 }
 int MexKilledRecent()
