@@ -418,7 +418,7 @@ int NavShipyardDef()
 	gNavShipAt = ai.frame;
 	int best = -1;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
-		if (!Catalog::gAvailable[d] || Catalog::gMobile[d]
+		if (!Catalog::gAvailable[d] || !CanBuildEver(d) || Catalog::gMobile[d]
 			|| !Catalog::gFloater[d]
 			|| (Catalog::gBuildsList[d].length() == 0))
 			continue;

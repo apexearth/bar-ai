@@ -2157,15 +2157,20 @@ float PnCheapBP(int d, float &out costM)
 // the rate our unguarded extractors at that depth are measured to die, all of it stopped by a gun against the raiders
 // that do it. A gun ordered there counts (MexUnguardedInReach), so the offer ends once one is coming.
 int gPnGuardDef = -2;
+int gPnGuardStamp = -1;
 int gPnGuardLogAt = 0;
+// OUR SIDE'S GUN, not the game's cheapest: Cortex and Legion were offered Armada's tower, which no hand of theirs builds,
+// so no guard, front-line gun or extractor pair ever stood for them (Comet 12-19: 0-285 metal of towers by minute 8
+// to v0.5.28's 750-945, one spot rebuilt four times)
 int PnGuardDef()
 {
-	if (gPnGuardDef != -2)
+	if ((gPnGuardDef != -2) && (gPnGuardStamp == gOwnStamp))
 		return gPnGuardDef;
+	gPnGuardStamp = gOwnStamp;
 	gPnGuardDef = -1;
 	float best = 0.f;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
-		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gBuilder[d] || (Catalog::gMaxRange[d] <= 0.f)
+		if (!Catalog::gAvailable[d] || !CanBuildEver(d) || Catalog::gMobile[d] || Catalog::gBuilder[d] || (Catalog::gMaxRange[d] <= 0.f)
 				|| !Catalog::gHitsLand[d] || Catalog::gStock[d] || (Catalog::gCostM[d] <= 0.f))
 			continue;
 		bool t1 = false;
