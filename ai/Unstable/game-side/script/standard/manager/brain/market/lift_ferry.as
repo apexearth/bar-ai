@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
 	}
 	if (best is null)
 		return false;
-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
+	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
 	if (!OnMap(to))
 		to = best.site;
 	@jb.cargo = best.tower;

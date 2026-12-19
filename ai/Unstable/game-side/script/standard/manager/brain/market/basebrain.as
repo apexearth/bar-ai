@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
 // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
 // state the stand-in's answers did not see.
 int gBpReask = 0;
-array<int> gBpReaskAt;
 IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
 {
-	int best = PlanBest(unit);
 	const int ud = int(unit.circuitDef.id);
-	if (gBpReaskAt.length() <= uint(ud))
-		gBpReaskAt.resize(uint(ud) + 1);
-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
-		gBpReaskAt[ud] = ai.frame;
+	BptAsk(ud, 0, unit);
+	BptAsk(ud, 6, unit);
+	int best = PlanBest(unit);
+	if (best < 0) {
 		for (uint k = 0; k < BP_STEPS.length(); ++k)
 			BptAsk(ud, BP_STEPS[k], unit);
 		++gBpReask;

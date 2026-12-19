@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
 	return gap > 0.f;
 }
 
+// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
+// random free spot and snapped to the grid, which scattered lifted turrets through the base.
+int gDropTried = 0, gDropClear = 0, gDropNone = 0;
+AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
+{
+	CCircuitDef@ def = Catalog::Def(cd);
+	++gDropTried;
+	for (float rr = 0.f; rr <= r; rr += 32.f) {
+		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
+		for (int k = 0; k < n; ++k) {
+			const float a = 6.2831853f * float(k) / float(n);
+			AIFloat3 p = want;
+			p.x += rr * cos(a);
+			p.z += rr * sin(a);
+			if (!OnMap(p))
+				continue;
+			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
+			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
+				continue;
+			++gDropClear;
+			return s;
+		}
+	}
+	++gDropNone;
+	return AIFloat3(-1.f, 0.f, -1.f);
+}
+
 // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
 AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
 {
 	array<AIFloat3> slots;
-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
-	int si = 0;
-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
-		++si;
-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
-	to = OffAllyBuildings(OffFactoryExit(to));
-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
+	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
+	for (uint si = 0; si < slots.length(); ++si) {
+		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
+		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
+			return s;
+	}
+	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
 }
 
 // What this plane has hooked, read off positions: a liftable structure of ours
@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
 			++gLiftMoved;
 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
 				+ " at=" + int(cp.x) + "," + int(cp.z)
-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
 		if (jb.ferry !is null) {
 			if (atTarget && !jb.retried)
 				FerryLanded(jb.ferry);
@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
 	// restarted a flight that took longer than that, so a turret hovered 15 min
 	// while the radius grew to 8,400 (his 10-10 game, #16506).
 	const int cd = int(jb.cargo.circuitDef.id);
-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
-	if (OnMap(spot))
-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
+	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
 	if (OnMap(spot)) {
 		jb.plane.CmdUnloadAt(spot, jb.cargo);
 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
@@ -930,7 +955,7 @@ void LiftUpdate()
 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
