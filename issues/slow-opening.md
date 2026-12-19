@@ -95,3 +95,17 @@ drone and normal lobbies; each rule came from an earlier ruling of his, so the n
   well under income late (Armada sb-1 at 20 min: 148 of 424 m/s). Ten-minute games (ia/ib): constructors 14-69 vs
   60-104, extractors 51-61 vs 90-104, about equal army. The constructor count is sized on the work the plan lists
   (PnConsNeed); unspent income is not in it.
+
+## Measured 12-19 (a1af374a vs v0.5.28, four maps, +0, 8 games: results/standing 12-19 regression check)
+- Behind in every game by minute 6: extractors 9-11 vs 11-32 (median 20); energy at 2 min 49-97 vs 105-156 e/s;
+  metal at 10 min 34 vs 42 (6 of 8 behind). Constructor counts equal (5-8 vs 5-11 ordered by minute 6).
+- The commander starts the plant before any generator (v0.5.28: two solars first); `lineE=92` on 41 income at
+  1.0 min, the bank empty by 1.5, builds in minutes 2-4 run 3-5x their planned time.
+- Crediting generators with the unstarted plant's score (PnFeedDeps): REJECTED, results/economy 12-19. Energy at
+  2 min rose to 70-117 but metal at 10 fell (31 vs 47) and extractors at 6 did not rise; x0.36 at 20 min.
+- Where builder time goes, minutes 1.5-6 (8 games): 100 extractor jobs started, 45 dropped on the way (mean 1,927
+  from the hand, 654 s held), 55 finished (median 1,292 away, 63 s held each for a 6 s build). Drops are the C++
+  evade (`why=envelope`, 31) and script removals (23); hands are not idle and not dying. Our builders start 2-8
+  extractors in that window against v0.5.28's 9-16 extractor elections; the rest go to winds, solars, converters
+  and towers. Next: why the planner's extractor rows lose to those at minutes 2-5 (read the pn-eco-trace ladder
+  for a hand choosing a wind over an open spot 1,300 away).
