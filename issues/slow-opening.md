@@ -109,3 +109,7 @@ drone and normal lobbies; each rule came from an earlier ruling of his, so the n
   extractors in that window against v0.5.28's 9-16 extractor elections; the rest go to winds, solars, converters
   and towers. Next: why the planner's extractor rows lose to those at minutes 2-5 (read the pn-eco-trace ladder
   for a hand choosing a wind over an open spot 1,300 away).
+- Claim rungs charged the walk per claim per hand (walk x k / wide, was walk / workers): REJECTED, results/economy
+  12-19, x0.52, metal at 10 min 27 vs 42. Dearer claims on the whole ladder pushed the plan away from extractors.
+  Both price fixes moved the opening and lost; the gap may be in how hands are matched to spots (one election per
+  con to the nearest open spot in v0.5.28 against the planner's batch assignment), not in a single price.
