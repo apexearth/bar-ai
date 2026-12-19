@@ -1425,6 +1425,47 @@ const float TUNE_DEF_SETBACK = 250.f;
 //   position this often ("I don't see any scouts flying over their base"). See
 //   docs/tunables.md.
 const float TUNE_SCOUT_OVER_S = 45.f;
+// [toggle] the anti count answers the worst volley we or a teammate took this game (team value npsalvo). 0 = stock.
+const float TUNE_NUKE_SALVO_KEEP = 1.f;
+// [missiles] one static anti per this many missiles of that volley, rounded up. 0 = stock ceil(volley / apex_anti_at_once).
+const float TUNE_ANTI_PER_NUKES = 3.f;
+// [toggle] an anti-nuke site takes the whole feedable crew while a nuke threat is known. 0 = stock.
+const float TUNE_ANTI_CREW = 1.f;
+// [toggle] mobile anti-nukes are owed, ordered ahead of pricing and posted by MobAnElect. 0 = never built.
+const float TUNE_MOBILE_AN = 1.f;
+// [count] most mobile anti-nukes of a kind owed against nukes (silos seen + 1, up to this).
+const float TUNE_MOBILE_AN_MAX = 6.f;
+// [s] how long a mobile anti-nuke trigger (an enemy silo seen, an enemy nuke landed or intercepted) holds.
+const float TUNE_MOBILE_AN_MEM = 600.f;
+// [count] naval anti-nukes owed on a nuke threat; they guard the fleet.
+const float TUNE_MOBILE_AN_NAVY_MAX = 2.f;
+// [ships] one more naval anti-nuke, kept at our yards, per this many of our T2+ warships alive,
+//   while metal and energy are not short. 0 = none.
+const float TUNE_MOBILE_AN_NAVY_PER_T2 = 5.f;
+// [toggle] while land mobile anti-nukes are owed and no plant of ours makes one, that plant is owed first.
+const float TUNE_AN_PLANT = 1.f;
+// [s] the owed anti-nuke plant is released after this long owed with nothing started.
+const float TUNE_AN_PLANT_S = 300.f;
+// [gain] the owed anti-nuke plant is worth at least this.
+const float TUNE_OWED_PLANT_GAIN = 1.f;
+// [toggle] a lab owing both anti-air and a mobile anti-nuke alternates them.
+const float TUNE_AN_AA_TURNS = 1.f;
+// [toggle] with no builder able to place the anti-nuke plant, order the constructor that can, else its plant.
+const float TUNE_AN_CHAIN = 1.f;
+// [s] an owed anti-nuke plant no able builder asked for this long gets a fresh constructor.
+const float TUNE_AN_ASK_S = 60.f;
+// [count] constructors ordered per chain step.
+const float TUNE_AN_CON_MAX = 2.f;
+// [toggle] land mobile anti-nukes stand behind a front ground squad, ships guard the fleet. 0 = half front, half bases.
+const float TUNE_AN_FRONT = 1.f;
+// [elmos] how far a squad- or front-posted mobile anti-nuke stands behind it, toward home.
+const float TUNE_AN_FRONT_BACK = 300.f;
+// [toggle] land mobile anti-nukes each cover a share of our front line, as far back as their radius allows. 0 = squad post.
+const float TUNE_AN_LINE = 1.f;
+// [fraction] of the interception radius a line post plans with.
+const float TUNE_AN_LINE_COVER = 0.8f;
+// [elmos] the least distance a line post stands behind the line.
+const float TUNE_AN_LINE_MIN_BACK = 400.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
