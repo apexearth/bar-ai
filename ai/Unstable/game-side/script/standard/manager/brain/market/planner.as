@@ -2226,13 +2226,18 @@ float PnFoeDistAt(const AIFloat3& in at)
 }
 
 // THE SHARE OF ITS STREAM A BARE EXTRACTOR KEEPS over the horizon: until their first raider can reach it, then its
-// measured life exposed (prior: one loss per the exposure the measure starts from). The commander saves it only inside
+// measured life exposed (prior: one loss per the exposure the measure starts from). A DEATH COSTS A REBUY, not the
+// rest of the horizon: its metal and energy and the yield missed while a hand walks out and lathes it again. Read as
+// the stream lost for good, spots at home kept 0.28 of a 3.44 m/s stream where rebuys keep ~2.8, solars and an
+// advanced solar outbid them and 4-6 stood at minute 5 to v0.5.28's 12-13 (Comet Catcher vs BARb hard, 12-19). The commander saves it only inside
 // his gun's reach of where he stands: he works on and walks to no raid (Altair 12-15: extractors priced covered by his
 // walk from home, four lost by minute 5 with him building 1,600 away, decision WORK; the release had five towers up).
 // A standing gun of ours in reach keeps all of it.
 int gPnKeepLogAt = 0;
-float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H)
+float gPnBareLife = 0.f;   // the last PnBareKeep's expected life bare, seconds
+float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y)
 {
+	gPnBareLife = H;
 	PnArmFill();
 	const float dM = PnFoeDistAt(pos);
 	if ((dM < 0.f) || (gPnArmV[0].length() == 0))
@@ -2261,13 +2266,35 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H)
 		}
 	}
 	const float hz = BareMexHzAt(pos);
-	const float life = ((arrive > now) ? (arrive - now) : 0.f) + ((hz > 0.f) ? (1.f / hz) : H);
-	const float keep = (life >= H) ? 1.f : (life / H);
+	const float wait = (arrive > now) ? (arrive - now) : 0.f;
+	const float life = wait + ((hz > 0.f) ? (1.f / hz) : H);
+	gPnBareLife = life;
+	float keep = 1.f;
+	if ((hz > 0.f) && (y > 0.f) && (wait < H)) {
+		const int ud = (gPnUd.length() > 0) ? gPnUd[0] : gPnComDef;
+		float downS = 0.f, handS = 0.f, handRate = 0.f;
+		if (ud > 0) {
+			const float bpU = Catalog::gBuildPower[ud];
+			downS = Catalog::gBuildTime[mexDef] / ((bpU > 1.f) ? bpU : 1.f);
+			handS = downS;
+			if (Builder::gHomeSet && (Catalog::gSpeed[ud] > 1.f)) {
+				const float tripS = pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[ud];
+				downS += tripS;
+				handS += 2.f * tripS;
+			}
+			handRate = WalkRateWith(bpU, Wage()) * gVwWalk;
+		}
+		const float deaths = (H - wait) / (1.f / hz + downS);
+		// ...and the hand that walks out, lathes it and walks back, at the walk's own price
+		const float rebuyM = Catalog::gCostM[mexDef] + Catalog::gCostE[mexDef] * ConvRate() + handS * handRate;
+		const float lostS = deaths * (downS + rebuyM / y);
+		keep = (lostS >= H) ? 0.f : (1.f - lostS / H);
+	}
 	if (ai.frame >= gPnKeepLogAt) {
 		gPnKeepLogAt = ai.frame + 20 * SECOND;
 		AiLog("apex: pn-keep t=" + ai.teamId + " at=" + int(pos.x) + "," + int(pos.z) + " dM=" + int(dM) + " arrive=" + int(arrive)
 				+ " dps=" + formatFloat(dps, "", 0, 1) + " hp=" + int(Catalog::gHealth[mexDef]) + " cov=" + formatFloat(cov, "", 0, 2)
-				+ " life=" + int(life) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
+				+ " life=" + int(life) + " y=" + formatFloat(y, "", 0, 2) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
 	}
 	return cov + (1.f - cov) * keep;
 }
@@ -2330,7 +2357,7 @@ void PnMexGuards()
 				mexD = mexDefs[k];
 			}
 		}
-		float lost = 1.f - PnBareKeep(at, mexD, now, H);
+		float lost = 1.f - PnBareKeep(at, mexD, now, H, gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])]);
 		// A GUARDED EXTRACTOR LOSES ONLY WHAT ITS GUNS CANNOT HOLD: guns standing or framed in reach, in metal against
 		// the raid wave. Priced bare for every gun it wants, a second tower went up beside the first while two
 		// extractors stood with none (his 12-16 BARb watch: turrets next to each other, the rest undefended)
@@ -2361,20 +2388,6 @@ void PnMexGuards()
 		@c.def = def;
 		c.pos = at;
 		ValueOf(d, gain, 0.f, bp, c, false);
-		// A BARE EXTRACTOR IS ALSO BOUGHT AGAIN each time it dies: its metal and a hand's walk out from home and back,
-		// at the walk's own price. Priced as its income alone, a guard read a third of a wall at the base's rim while
-		// pawns killed the outlying extractors every two minutes, 4 stood at minute 8 against BARb's 10 (his 12-16
-		// watch: the pawns are answered by towers at the extractors)
-		{
-			const float bhz = BareMexHzAt(at);
-			const float sp = Catalog::gSpeed[gPnUd[0]];
-			const float tripS = (Builder::gHomeSet && (sp > 1.f)) ? (2.f * at.distance2D(Builder::gHomePos) / sp) : 0.f;
-			const float rebuy = bhz * lost * (Catalog::gCostM[mexD] + tripS * c.walkSlope);
-			if (rebuy > 0.f) {
-				gain += rebuy;
-				ValueOf(d, gain, 0.f, bp, c, false);
-			}
-		}
 		if ((c.value <= 0.f) && (++nV0 > 0))
 			continue;
 		c.keptM = g * lost;
@@ -2530,7 +2543,7 @@ void PnFrontLine()
 		if (near != 0)
 			continue;
 		++nMine;
-		float lost = 1.f - PnBareKeep(at, mexD, now, H);
+		float lost = 1.f - PnBareKeep(at, mexD, now, H, SpotM());
 		float standM = 0.f;
 		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
 			if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
@@ -2738,7 +2751,8 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 			const int d = mexDefs[k];
 			if (!Catalog::StandsAt(d, pos))
 				continue;
-			const float keep = gun ? 1.f : PnBareKeep(pos, d, nowS, keepH);
+			const float keep = gun ? 1.f : PnBareKeep(pos, d, nowS, keepH, inc * Catalog::gExtractsM[d]);
+			const float lifeBare = gun ? keepH : gPnBareLife;
 			float conM = 0.f;
 			const float bp = PnCheapBP(d, conM);
 			if (bp <= 0.f)
@@ -2778,7 +2792,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 				// stream: where raiders are on the spot the gun goes up first (his 12-16)
 				bool gunFirst = false;
 				if ((gd >= 0) && (pairV > cb.value)) {
-					const float life = keep * keepH;
+					const float life = lifeBare;
 					const float rebuyM = Catalog::gCostM[d] + bSec * c.walkSlope;
 					gunFirst = (life <= 0.f) || (rebuyM / life > net);
 					PnPairNote(int(si), pos, gunFirst);

@@ -1863,7 +1863,7 @@ float PlanPowerOf(Want@ w, int d)
 		if (PnGunInReach(w.pos, Brain::LightTowerRange()))
 			return y;
 		const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
-		return y * PnBareKeep(w.pos, d, float(ai.frame) / float(SECOND), (hRaw > 1.f) ? hRaw : 900.f);
+		return y * PnBareKeep(w.pos, d, float(ai.frame) / float(SECOND), (hRaw > 1.f) ? hRaw : 900.f, y);
 	}
 	if (((w.kind == WK_ENERGY) || (w.kind == WK_GEO)) && (Catalog::gMakeE[d] > 0.f))
 		return DPowerOf(w, d) + PaceLiftM(Catalog::gMakeE[d]);
