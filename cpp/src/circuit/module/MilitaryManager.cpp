@@ -1986,6 +1986,24 @@ float CMilitaryManager::ClampMobileCostRatio() const
 // outnumbered fight orders 10:1 -- and the raid dispatcher was already inert
 // (apex_intercept defaulted to 0). The army-split block went with them: it
 // held a freshly split pool off promotion, which is fight logic.
+// A pool leaves at their largest group or at a share of our own army, whichever is smaller (both in GetPower units).
+float CMilitaryManager::PoolLeaveBar(float mul)
+{
+	float ourPower = 0.f;
+	for (IFighterTask::FightType ft : {IFighterTask::FightType::ATTACK, IFighterTask::FightType::DEFEND,
+	                                   IFighterTask::FightType::RAID, IFighterTask::FightType::GUARD}) {
+		for (IFighterTask* t : GetTasks(ft)) {
+			ourPower += t->GetAttackPower();
+		}
+	}
+	const float ourShare = ourPower * circuit->GetTunable("apex_attack_share", 0.34f);
+	float power = circuit->GetEnemyManager()->GetPreMaxGroupThreat() * mul;
+	if ((ourShare > 0.f) && (ourShare < power)) {
+		power = ourShare;
+	}
+	return std::max(minAttackers, power);
+}
+
 unsigned int CMilitaryManager::ReleaseHoldPools()
 {
 	unsigned int n = 0;
@@ -2184,6 +2202,9 @@ void CMilitaryManager::UpdateDefenceTasks()
 //	const CMetalData::Metals& spots = mm->GetSpots();
 	const CMetalData::Clusters& clusters = mm->GetClusters();
 //	const std::vector<CEnemyManager::SEnemyGroup>& enemyGroups = circuit->GetEnemyManager()->GetEnemyGroups();
+	// The same bar a pool is created with: this reset wrote their largest group alone, undoing the share-of-our-army
+	// cap every tick, so in an 8v8 no pool left before minute 24 (his 12-19 game: ATTACK=0 on all eight seats).
+	const float leaveBar = PoolLeaveBar(massMul);
 	for (IFighterTask* task : tasks) {
 		CDefendTask* dt = static_cast<CDefendTask*>(task);
 //		if (dt->GetTarget() != nullptr) {
@@ -2222,7 +2243,7 @@ void CMilitaryManager::UpdateDefenceTasks()
 //		if (groupIdx >= 0) {
 //			dt->SetMaxPower(std::max(minAttackers, enemyGroups[groupIdx].threat));
 //		}
-		dt->SetMaxPower(std::max(minAttackers, circuit->GetEnemyManager()->GetPreMaxGroupThreat() * massMul));
+		dt->SetMaxPower(leaveBar);
 	}
 
 	/*
@@ -2616,23 +2637,7 @@ IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)
 						// GetPower(), the same quantity the enemy groups are
 						// measured in, so our own army's power is the sum over
 						// our fighter pools.
-						float ourPower = 0.f;
-						for (IFighterTask::FightType ft : {IFighterTask::FightType::ATTACK,
-						                                   IFighterTask::FightType::DEFEND,
-						                                   IFighterTask::FightType::RAID,
-						                                   IFighterTask::FightType::GUARD}) {
-							for (IFighterTask* t : GetTasks(ft)) {
-								ourPower += t->GetAttackPower();
-							}
-						}
-						const float ourShare = ourPower
-								* circuit->GetTunable("apex_attack_share", 0.34f);
-						float power = enemyMgr->GetPreMaxGroupThreat();
-						if ((ourShare > 0.f) && (ourShare < power)) {
-							power = ourShare;
-						}
-						power = std::max(minAttackers, power);
-						task = Enqueue(TaskF::Defend(IFighterTask::FightType::ATTACK, power));
+						task = Enqueue(TaskF::Defend(IFighterTask::FightType::ATTACK, PoolLeaveBar(1.f)));
 					}
 				} break;
 				case IFighterTask::FightType::SUPER: {

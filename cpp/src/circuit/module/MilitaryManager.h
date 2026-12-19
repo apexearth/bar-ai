@@ -351,6 +351,7 @@ public:
 	float GetCommDefRad(float baseDist) const { return defence->GetCommRad(baseDist); }
 	unsigned int GetGuardTaskNum() const { return defence->GetGuardTaskNum(); }
 	unsigned int ReleaseHoldPools();
+	float PoolLeaveBar(float mul);
 	unsigned int HoldPools();
 	unsigned int LaunchPools();
 	float HoldPoolsUpTo(float needM);
