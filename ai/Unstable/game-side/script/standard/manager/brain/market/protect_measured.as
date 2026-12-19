@@ -167,7 +167,8 @@ void BareMexStep()
 			gBmExp[gBmBin[sp]] += float(ai.frame - gBmAt[sp]) / 30.f;
 		gBmAt[sp] = ai.frame;
 		const bool was = gBmBare[sp];
-		gBmBare[sp] = (gLExtract[i] > 0.f) && !MexHasCover(gLPos[i], r);
+		// a gun only ordered stops nothing: counted as cover, 5 of 12 missed deaths had one (4v4 vs BARb hard, 12-19)
+		gBmBare[sp] = (gLExtract[i] > 0.f) && !MexHasCover(gLPos[i], r, true);
 		if (was != gBmBare[sp])
 			gBmBareN += gBmBare[sp] ? 1 : -1;
 		if (gBmBare[sp]) {
@@ -209,8 +210,18 @@ void BmNoteMexLoss(const AIFloat3& in at)
 		}
 		++q;
 	}
-	if (best < 0)
+	if (best < 0) {
+		// one that died before its first sample, with no gun standing by it, was bare too
+		const bool guarded = MexHasCover(at, Brain::LightTowerRange(), true);
+		AiLog(Factory::T() + "apex: bm-miss t=" + ai.teamId + " at=" + int(at.x) + "," + int(at.z) + " guarded=" + (guarded ? 1 : 0)
+			+ " fwd=" + formatFloat(Military::ForwardFraction(at), "", 0, 2));
+		if (!guarded) {
+			BmDecay();
+			gBmDie[BmBinOf(at)] += 1.f;
+			++gBmDeathN;
+		}
 		return;
+	}
 	BmDecay();
 	gBmExp[gBmBin[best]] += float(ai.frame - gBmAt[best]) / 30.f;
 	gBmDie[gBmBin[best]] += 1.f;

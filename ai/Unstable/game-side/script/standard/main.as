@@ -531,6 +531,13 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 		Market::ShelledNoteDeath(unit, attackerDef, atkSeen);
 		Military::CfNoteDeath(unit, attackerDef);
 	}
+	// an extractor killed by a raider out of sight comes with no attacker; a reclaim takes no damage (12-19, 4v4 vs
+	// BARb hard: 16-20 lost a seat by minute 20, 2-7 counted, and a guard read one loss in ten minutes)
+	if ((unit.circuitDef !is null) && (Catalog::gExtractsM[int(unit.circuitDef.id)] > 0.f) && WasFinished(int(unit.id))
+			&& ((attackerDef !is null) || (ai.frame - unit.GetDamagedFrame() < 3 * SECOND))) {
+		Market::NoteMexKilled();
+		Market::BmNoteMexLoss(unit.GetPos(ai.frame));
+	}
 	if (attackerDef is null)
 		return;
 	Brain::NukeHitNote(unit, attackerDef);
@@ -545,10 +552,6 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 		return;
 	if (WasFinished(int(unit.id))) {
 		Market::AatNoteLoss(unit.GetPos(ai.frame), cdef, attackerDef);
-	}
-	if ((Catalog::gExtractsM[int(cdef.id)] > 0.f) && WasFinished(int(unit.id))) {
-		Market::NoteMexKilled();
-		Market::BmNoteMexLoss(unit.GetPos(ai.frame));
 	}
 	// A BUILDING OF OURS AN ENEMY KILLED ON OUR GROUND IS THE INVASION SIGNAL --
 	// enemy only: our reclaims and the T1 mex BAR removes under a finished moho

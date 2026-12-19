@@ -1,0 +1,233 @@
+diff --git a/ai/Unstable/game-side/script/standard/main.as b/ai/Unstable/game-side/script/standard/main.as
+index 3f6eaada..3ec449d2 100644
+--- a/ai/Unstable/game-side/script/standard/main.as
++++ b/ai/Unstable/game-side/script/standard/main.as
+@@ -390,6 +390,7 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
+ 	Military::DropCombatUnit(int(unit.id));
+ 	Military::SpamNoteDeath(unit);
+ 	Market::CalibNoteGone(unit, false);
++	Market::RkNoteDead(unit);
+ 	Market::ComUnitDead(unit);
+ 	Builder::ConSlotRelease(int(unit.id));
+ 	Requests::RingFrameGone(int(unit.id));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+index 4831012f..2ac30fa5 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/basebrain.as
+@@ -260,15 +260,13 @@ int PlanBest(CCircuitUnit@ unit)
+ // Nothing in the table this hand can take: its own type's entries are asked again with this hand, whose place and
+ // state the stand-in's answers did not see.
+ int gBpReask = 0;
+-array<int> gBpReaskAt;
+ IUnitTask@ PlanDispatch(CCircuitUnit@ unit)
+ {
+-	int best = PlanBest(unit);
+ 	const int ud = int(unit.circuitDef.id);
+-	if (gBpReaskAt.length() <= uint(ud))
+-		gBpReaskAt.resize(uint(ud) + 1);
+-	if ((best < 0) && (ai.frame - gBpReaskAt[ud] >= 10 * SECOND)) {
+-		gBpReaskAt[ud] = ai.frame;
++	BptAsk(ud, 0, unit);
++	BptAsk(ud, 6, unit);
++	int best = PlanBest(unit);
++	if (best < 0) {
+ 		for (uint k = 0; k < BP_STEPS.length(); ++k)
+ 			BptAsk(ud, BP_STEPS[k], unit);
+ 		++gBpReask;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+index 1f23322a..c4abc959 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift.as
+@@ -282,17 +282,44 @@ bool SinkSiteFor(AIFloat3& out at, float& out gap, CCircuitUnit@ plane = null)
+ 	return gap > 0.f;
+ }
+ 
++// A build site near `want` that the engine's own unload test accepts (ai.DropClear): a drop it refuses is moved to a
++// random free spot and snapped to the grid, which scattered lifted turrets through the base.
++int gDropTried = 0, gDropClear = 0, gDropNone = 0;
++AIFloat3 ClearDropNear(int cd, const AIFloat3& in want, float r)
++{
++	CCircuitDef@ def = Catalog::Def(cd);
++	++gDropTried;
++	for (float rr = 0.f; rr <= r; rr += 32.f) {
++		const int n = (rr < 1.f) ? 1 : int(rr / 16.f);
++		for (int k = 0; k < n; ++k) {
++			const float a = 6.2831853f * float(k) / float(n);
++			AIFloat3 p = want;
++			p.x += rr * cos(a);
++			p.z += rr * sin(a);
++			if (!OnMap(p))
++				continue;
++			const AIFloat3 s = ai.FindBuildSiteNear(def, p, 16.f);
++			if (!OnMap(s) || LiftSlotTaken(s) || !ai.DropClear(def, s))
++				continue;
++			++gDropClear;
++			return s;
++		}
++	}
++	++gDropNone;
++	return AIFloat3(-1.f, 0.f, -1.f);
++}
++
+ // A free nano-ring slot by the line at lp, legal for def, off doorways and allies.
+ AIFloat3 LiftSlotNear(int cd, const AIFloat3& in lp)
+ {
+ 	array<AIFloat3> slots;
+-	PackSlots(cd, lp, AnchorDefAt(lp), 4, slots);
+-	int si = 0;
+-	while ((si < int(slots.length())) && LiftSlotTaken(slots[si]))
+-		++si;
+-	AIFloat3 to = (si < int(slots.length())) ? slots[si] : ai.FindBuildSiteNear(Catalog::Def(cd), lp, 300.f);
+-	to = OffAllyBuildings(OffFactoryExit(to));
+-	return ai.FindBuildSiteNear(Catalog::Def(cd), to, 150.f);   // the shifts are not checked; an illegal slot is a refused drop
++	PackSlots(cd, lp, AnchorDefAt(lp), 8, slots);
++	for (uint si = 0; si < slots.length(); ++si) {
++		const AIFloat3 s = OffAllyBuildings(OffFactoryExit(slots[si]));
++		if (!LiftSlotTaken(s) && ai.DropClear(Catalog::Def(cd), s))
++			return s;
++	}
++	return ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(lp)), 300.f);
+ }
+ 
+ // What this plane has hooked, read off positions: a liftable structure of ours
+@@ -539,7 +566,7 @@ void LiftStep(LiftJob@ jb)
+ 			++gLiftMoved;
+ 		AiLog("apex: lift done t=" + ai.teamId + " #" + jb.cargo.id
+ 				+ " at=" + int(cp.x) + "," + int(cp.z)
+-				+ (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
++				+ " off=" + int(cp.distance2D(jb.to)) + (atTarget ? "" : " (off target)") + " moved=" + gLiftMoved);
+ 		if (jb.ferry !is null) {
+ 			if (atTarget && !jb.retried)
+ 				FerryLanded(jb.ferry);
+@@ -575,9 +602,7 @@ void LiftStep(LiftJob@ jb)
+ 	// restarted a flight that took longer than that, so a turret hovered 15 min
+ 	// while the radius grew to 8,400 (his 10-10 game, #16506).
+ 	const int cd = int(jb.cargo.circuitDef.id);
+-	AIFloat3 spot = ai.FindBuildSiteNear(Catalog::Def(cd), at, r);
+-	if (OnMap(spot))
+-		spot = ai.FindBuildSiteNear(Catalog::Def(cd), OffAllyBuildings(OffFactoryExit(spot)), 150.f);
++	const AIFloat3 spot = ClearDropNear(cd, OffAllyBuildings(OffFactoryExit(at)), r);
+ 	if (OnMap(spot)) {
+ 		jb.plane.CmdUnloadAt(spot, jb.cargo);
+ 		jb.deadline = ai.frame + int((pp.distance2D(spot) / LiftSpeed(jb.plane) * 3.f + 20.f) * float(SECOND));
+@@ -930,7 +955,7 @@ void LiftUpdate()
+ 			+ " lastGain=" + formatFloat(gLiftPriced, "", 0, 2) + " over=" + gLiftPricedTurrets
+ 			+ " asked=" + gLiftAsk + " noLine=" + gLiftNoLine
+ 			+ " ferryPlans=" + gFerryPlans + " ferried=" + gFerried
+-			+ " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
++			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
+ 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
+ 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
+ 			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+index 353510cf..e16f1a61 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/lift_ferry.as
+@@ -419,8 +419,7 @@ bool FerryDispatch(LiftJob@ jb)
+ 	}
+ 	if (best is null)
+ 		return false;
+-	AIFloat3 to = ai.FindBuildSiteNear(Catalog::Def(best.def), best.site, 200.f);
+-	to = ai.FindBuildSiteNear(Catalog::Def(best.def), OffAllyBuildings(OffFactoryExit(to)), 150.f);
++	AIFloat3 to = ClearDropNear(best.def, OffAllyBuildings(OffFactoryExit(best.site)), 200.f);
+ 	if (!OnMap(to))
+ 		to = best.site;
+ 	@jb.cargo = best.tower;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+index e525e882..f6314f00 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/planner.as
+@@ -4631,6 +4631,7 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
+ {
+ 	if (!help && (p.w.def !is null))
+ 		PnStarted(int(p.w.def.id));
++	RkNoteJob(unit, p);
+ 	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
+ 		Military::gComJobPos = p.w.pos;
+ 		Military::gComJobAt = ai.frame;
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/risk.as b/ai/Unstable/game-side/script/standard/manager/brain/market/risk.as
+index cb0b0169..10182ec2 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/risk.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/risk.as
+@@ -149,6 +149,62 @@ float RiskBuilderWorth(CCircuitUnit@ unit)
+ 	return HandStakeM(unit);
+ }
+ 
++// THE FIT'S BUILDER RATE IS NOT THIS GAME'S. Fitted mostly on 1v1s, it read 3% of jobs losing their builder in 4v4s vs
++// BARb hard while 4-12% did (12-19: 50-63 constructors a game by minute 20, their walled middle, 0.3k of theirs lost).
++// Every job's fitted pBuilder is summed when a hand is sent; a hand killed before it is sent elsewhere is that job's
++// death (one the enemy chased off the frame dies walking out, no longer the project's hand: 0 of 40 counted). The
++// builder head's odds are scaled by deaths over expected, each side starting from RK_CAL_PRIOR expected deaths at the
++// fit's own rate, so the shift is nothing until the game has losses of its own.
++const float RK_CAL_PRIOR = 2.f;
++float gRkExpB = 0.f, gRkObsB = 0.f;
++array<int> gRkJobU, gRkJobP;
++
++float RkCalOdds()
++{
++	return (gRkObsB + RK_CAL_PRIOR) / (gRkExpB + RK_CAL_PRIOR);
++}
++
++float RkCalB(float pB)
++{
++	const float r = RkCalOdds();
++	return pB * r / (1.f - pB + pB * r);
++}
++
++void RkNoteJob(CCircuitUnit@ unit, PnProj@ p)
++{
++	const int uid = int(unit.id);
++	const int k = gRkJobU.find(uid);
++	float pF, pB;
++	if (!LearnedRiskOn() || !LearnedRisk(p.w, unit, pF, pB)) {
++		if (k >= 0) {
++			gRkJobU.removeAt(k);
++			gRkJobP.removeAt(k);
++		}
++		return;
++	}
++	if ((k >= 0) && (gRkJobP[k] == p.id))
++		return;
++	gRkExpB += pB;
++	if (k >= 0) {
++		gRkJobP[k] = p.id;
++	} else {
++		gRkJobU.insertLast(uid);
++		gRkJobP.insertLast(p.id);
++	}
++}
++
++void RkNoteDead(CCircuitUnit@ unit)
++{
++	if (unit is null)
++		return;
++	const int k = gRkJobU.find(int(unit.id));
++	if (k < 0)
++		return;
++	gRkObsB += 1.f;
++	gRkJobU.removeAt(k);
++	gRkJobP.removeAt(k);
++}
++
+ // The learned price on one want: gain x (1 - pF) x (m + t) / (m + t + pB x worth). Returns false when not covered.
+ bool ApplyLearnedRisk(Want@ c, CCircuitUnit@ unit)
+ {
+@@ -158,7 +214,7 @@ bool ApplyLearnedRisk(Want@ c, CCircuitUnit@ unit)
+ 	const float mt = c.mCost + c.tCost;
+ 	if (mt <= 0.f)
+ 		return true;
+-	const float scale = (1.f - pF) * mt / (mt + pB * RiskBuilderWorth(unit));
++	const float scale = (1.f - pF) * mt / (mt + RkCalB(pB) * RiskBuilderWorth(unit));
+ 	c.gain *= scale;
+ 	c.rkScale = scale;
+ 	c.value = (c.gain > 0.f) ? (c.gain / mt) : 0.f;
+@@ -180,7 +236,8 @@ bool ApplyLearnedRisk(Want@ c, CCircuitUnit@ unit)
+ 		gRkLogAt = ai.frame + 60 * SECOND;
+ 		AiLog(Factory::T() + "apex: risk-stat t=" + ai.teamId + " n=" + gRkN
+ 			+ " pFrame=" + formatFloat(gRkPF / float(gRkN), "", 0, 3) + " pBuilder=" + formatFloat(gRkPB / float(gRkN), "", 0, 3)
+-			+ " scale=" + formatFloat(gRkScale / float(gRkN), "", 0, 3));
++			+ " scale=" + formatFloat(gRkScale / float(gRkN), "", 0, 3)
++			+ " cal=" + int(gRkObsB) + "/" + formatFloat(gRkExpB, "", 0, 1) + " odds=" + formatFloat(RkCalOdds(), "", 0, 2));
+ 		gRkN = 0;
+ 		gRkPF = gRkPB = gRkScale = 0.f;
+ 	}

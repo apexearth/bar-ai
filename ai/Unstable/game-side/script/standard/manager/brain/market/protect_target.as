@@ -462,7 +462,7 @@ bool MexUnguardedInReach(const AIFloat3& in pos, float rIn)
 
 // SOME GUN COVERS IT (apexearth 2026-10-02: "as long as there's one covering at
 // least every mex"): ours standing or ordered, or an ally's, within reach.
-bool MexHasCover(const AIFloat3& in at, float rIn)
+bool MexHasCover(const AIFloat3& in at, float rIn, bool standing = false)
 {
 	const float r = MexCoverR(rIn);
 	for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
@@ -473,7 +473,7 @@ bool MexHasCover(const AIFloat3& in at, float rIn)
 		const uint c = uint(gComGrid.hit[q]);
 		const int cd = gComDef[c];
 		if (Catalog::ValidId(cd) && !Catalog::gMobile[cd] && (ProtClassOf(cd) == PROT_DEF)
-			&& ((gComState[c] == CS_FINISHED) || (gComTask[c] !is null))
+			&& ((gComState[c] == CS_FINISHED) || (!standing && (gComTask[c] !is null)))
 			&& OnMap(gComPos[c]) && (gComPos[c].distance2D(at) < r))
 			return true;
 	}
