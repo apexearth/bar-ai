@@ -968,9 +968,19 @@ bool ScoutsDie()
 // Worth the enemy army we cannot see now over the army horizon -- the radar's
 // surprise term -- shared by the scouts already up, twice that while blind.
 // Planes past the look are the stock scout task's.
+// A SCOUT THEIR FIGHTERS KILL IS PRICED BY HOW LONG IT LIVES, NOT ZEROED (his 8v8 12-19: far too few scouts to see
+// their armies; any enemy fighter at all made every scout worth nothing, and a ground scout was never a watcher):
+// LifeShare carries the measured life of the type.
+bool IsWatchDef(int d)
+{
+	if (IsLookDef(d))
+		return true;
+	return (d > 0) && Catalog::gAvailable[d] && Catalog::gMobile[d] && !Catalog::gFlyer[d] && !Catalog::gBuilder[d]
+		&& !Catalog::gKamikaze[d] && (Catalog::gCostM[d] <= 100.f) && Catalog::Def(d).IsRoleAny(Unit::Role::SCOUT.mask);
+}
 float WatchGainFor(int d, float fillSec)
 {
-	if (!IsLookDef(d) || ScoutsDie())
+	if (!IsWatchDef(d))
 		return 0.f;
 	float foeEst = Military::FoeBelievedM();
 	foeEst = (Market::ArmyValue() > foeEst) ? Market::ArmyValue() : foeEst;
@@ -984,7 +994,7 @@ float WatchGainFor(int d, float fillSec)
 
 float LookGainFor(int d, float fillSec)
 {
-	if (!IsLookDef(d) || ScoutsDie())
+	if (!IsLookDef(d))
 		return 0.f;
 	if ((gLookScout >= 0) || (Brain::PendAnyOf(d) > 0))
 		return 0.f;

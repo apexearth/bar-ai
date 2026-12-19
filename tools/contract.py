@@ -3112,6 +3112,56 @@ def standout_share_neg(s: Seat):
     return -sum(v for n, v in built.items() if n in names) / army if army > 0 else None
 
 
+ADV_GUNS = {"corvipe", "cordoom", "cortoast", "corint", "corbuzz", "cortron", "armamb", "armpb", "armanni", "armbrtha",
+            "armvulc", "armemp", "legacluster", "legapopupdef", "legbastion", "leglrpc", "legstarfall", "legperdition"}
+ADV_LAB = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy|gant)$")
+
+
+def adv_gun_share_neg(s: Seat):
+    """His 12-19, in an 8v8: no heavy defences in a long game with a big economy. Once this seat has an advanced plant,
+    the share of its gun metal placed that went into guns only advanced constructors build (negated, so higher is
+    better); None for a seat that never had an advanced plant or placed no gun after it."""
+    t2 = None
+    adv = tot = 0.0
+    for f, body in sorted(s.lines["placed t="]):
+        p = PLACED.match(body)
+        if not p:
+            continue
+        n = p.group(1)
+        if t2 is None:
+            if ADV_LAB.match(n):
+                t2 = f
+            continue
+        fl, gr, _aa, m = _air(n)
+        if fl or gr <= 0 or m <= 0 or n not in ADV_GUNS and not n.endswith(("llt", "lht", "hlt", "hllt", "rl", "pun",
+                                                                                "mg", "dtr", "maw", "claw")):
+            continue
+        tot += m
+        if n in ADV_GUNS:
+            adv += m
+    return -adv / tot if tot > 0 else None
+
+
+SIGHT_UNITS = {"armflea", "armfav", "corfav", "legscout", "armpeep", "corfink", "legfig", "armsehak", "corhunt",
+               "legwhisper", "armawac", "corawac"}
+
+
+def sight_units_neg(s: Seat):
+    """His 12-19, in an 8v8: far too few scouts to see their armies coming. Scouts and radar planes this seat built,
+    per 10 minutes played (negated, so higher is better); None under 5 minutes."""
+    if not s.stats:
+        return None
+    mins = s.stats[-1]["frame"] / 1800.0
+    if mins < 5:
+        return None
+    n = 0.0
+    for name, metal in _built(s.stats[-1]).items():
+        if name in SIGHT_UNITS:
+            m = _air(name)[3]
+            n += metal / m if m > 0 else 0.0
+    return -n * 10.0 / mins
+
+
 # (name, measure, aggregate, noise margin, his stated aim or None). A regression past the margin FAILS the batch; the
 # aim is his words made a number, reported as "short of aim" and never gating (his words are intent, not thresholds).
 CHECKS = [
@@ -3214,6 +3264,8 @@ CHECKS = [
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
     ("army idle in our base while their army is in it", army_idle_while_base_raided, "mean", 0.10, None),  # his 12-19 FMP watch
     ("planner offers of buildings we cannot build", unbuildable_offers, "mean", 1.0, 0.0),
+    ("-advanced share of gun metal after T2", adv_gun_share_neg, "mean", 0.10, None),
+    ("-scouts and radar planes built /10min", sight_units_neg, "mean", 1.0, None),
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
     ("longest one-kind run from a T1 lab by minute 10", lab_one_kind_run, "mean", 1.0, None),
     ("mean metal per army unit from T1 labs by minute 8", early_army_metal_per_unit, "mean", 1.0, None),

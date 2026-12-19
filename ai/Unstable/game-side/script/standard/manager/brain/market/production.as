@@ -2489,7 +2489,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// THE WING'S LOOK: an air scout bought for what seeing their economy
 		// adds to the first bomber's price (Air::LookGainFor). A second demand
 		// beside the support one below, not instead of it.
-		if (!Catalog::gBuilder[d] && Air::IsLookDef(d)) {
+		if (!Catalog::gBuilder[d] && Air::IsWatchDef(d)) {
 			// The wanted-look trips are max'd, not summed: the watch and the
 			// wing's look are themselves registered as looks.
 			const float gainLk = Air::LookGainFor(d, fillS);
@@ -2508,6 +2508,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				sumV += vL;
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + why + formatFloat(vL, "", 0, 3) + ")";
+			} else if (prankNow) {
+				prank += " " + Catalog::Def(d).GetName() + ":watch0(w" + formatFloat(gainW * 1000.f, "", 0, 3) + ",r" + formatFloat(roleMul, "", 0, 2) + ",life" + formatFloat(Air::LifeShare(d, fillS), "", 0, 2) + ",bel" + int(Military::FoeBelievedM()) + ",live" + int(Military::FoeLiveM()) + ",own" + int(ArmyValue()) + ")";
 			}
 		}
 		// THE SCOUT FLIGHT: planes massed to see their base (Air::FlightGainFor).
@@ -2571,8 +2573,6 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			&& (navySup || ((Catalog::gSurfT[d] + Catalog::gAirT[d] < 0.01f)
 				&& (Catalog::gRadar[d] || Catalog::gJammer[d]))))
 		{
-			if (Catalog::gFlyer[d] && Air::ScoutsDie())
-				continue;
 			SupportCensus();
 			const bool isJamS = navySup ? (Catalog::gJamR[d] > 100.f) : !Catalog::gRadar[d];
 			const float haveS = navySup ? NavySupportCount(isJamS)

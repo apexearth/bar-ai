@@ -247,11 +247,11 @@ float EarlyBallCoverMul(int d, float incA, float fillS)
 	return 2.f - EbExp(-x);
 }
 
-// An air scout: the enemy metal we cannot see, times the share of their unseen ground the next
+// A scout, by air or ground: the enemy metal we cannot see, times the share of their unseen ground the next
 // plane adds over the fill window -- k planes up sweep 1 - e^(-k x sweep / unseen area).
 float EarlyBallScoutGain(int d, float fillS)
 {
-	if (!Air::IsLookDef(d) || Air::ScoutsDie() || (gEbFieldA <= 0.f))
+	if (!Air::IsWatchDef(d) || (gEbFieldA <= 0.f))
 		return 0.f;
 	const float h = (fillS > 1.f) ? fillS : 180.f;
 	float foeEst = Military::FoeBelievedM();

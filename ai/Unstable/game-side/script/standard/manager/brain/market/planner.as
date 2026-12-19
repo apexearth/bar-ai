@@ -2271,23 +2271,30 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 	gPnBareLife = life;
 	float keep = 1.f;
 	if ((hz > 0.f) && (y > 0.f) && (wait < H)) {
-		const int ud = (gPnUd.length() > 0) ? gPnUd[0] : gPnComDef;
-		float downS = 0.f, handS = 0.f, handRate = 0.f;
-		if (ud > 0) {
+		// ...bought again by the hand type it costs least, billed as the first purchase was: its walk out and its lathe
+		// (the first hand alone was often the commander, whose lathe-rate over a round trip zeroed every far spot: 4-7
+		// extractors at minute 10 to v0.5.28's 12-20, three maps at +0, 12-19)
+		const float bodyM = Catalog::gCostM[mexDef] + Catalog::gCostE[mexDef] * ConvRate();
+		float lostBest = -1.f, downBest = 0.f;
+		const uint nu = (gPnUd.length() > 0) ? gPnUd.length() : 1;
+		for (uint ui = 0; ui < nu; ++ui) {
+			const int ud = (gPnUd.length() > 0) ? gPnUd[ui] : gPnComDef;
+			if (ud <= 0)
+				continue;
 			const float bpU = Catalog::gBuildPower[ud];
-			downS = Catalog::gBuildTime[mexDef] / ((bpU > 1.f) ? bpU : 1.f);
-			handS = downS;
-			if (Builder::gHomeSet && (Catalog::gSpeed[ud] > 1.f)) {
-				const float tripS = pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[ud];
-				downS += tripS;
-				handS += 2.f * tripS;
+			float downS = Catalog::gBuildTime[mexDef] / ((bpU > 1.f) ? bpU : 1.f);
+			if (Builder::gHomeSet && (Catalog::gSpeed[ud] > 1.f))
+				downS += pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[ud];
+			const float perDeath = downS + (bodyM + downS * WalkRateWith(bpU, Wage()) * gVwWalk) / y;
+			if ((lostBest < 0.f) || (perDeath < lostBest)) {
+				lostBest = perDeath;
+				downBest = downS;
 			}
-			handRate = WalkRateWith(bpU, Wage()) * gVwWalk;
 		}
-		const float deaths = (H - wait) / (1.f / hz + downS);
-		// ...and the hand that walks out, lathes it and walks back, at the walk's own price
-		const float rebuyM = Catalog::gCostM[mexDef] + Catalog::gCostE[mexDef] * ConvRate() + handS * handRate;
-		const float lostS = deaths * (downS + rebuyM / y);
+		if (lostBest < 0.f)
+			lostBest = bodyM / y;
+		const float deaths = (H - wait) / (1.f / hz + downBest);
+		const float lostS = deaths * lostBest;
 		keep = (lostS >= H) ? 0.f : (1.f - lostS / H);
 	}
 	if (ai.frame >= gPnKeepLogAt) {
@@ -2442,6 +2449,25 @@ float PnLineLets(const AIFloat3& in p)
 	const AIFloat3 v = p - gPnFrontMid;
 	return (v.x * gPnFrontAx.x + v.z * gPnFrontAx.z < 0.f) ? (1.f - gPnFrontHold) : 1.f;
 }
+// Every gun of ours a line slot can take: ground-hitting, static, not a superweapon, buildable by a hand we own.
+array<int> gPnLineGuns;
+int gPnLineGunsStamp = -1;
+const array<int>@ PnLineGuns()
+{
+	if (gPnLineGunsStamp == gOwnStamp)
+		return gPnLineGuns;
+	gPnLineGunsStamp = gOwnStamp;
+	gPnLineGuns.resize(0);
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (!Catalog::gAvailable[d] || !CanBuildEver(d) || Catalog::gMobile[d] || Catalog::gBuilder[d] || Catalog::gStock[d]
+				|| !Catalog::gHitsLand[d] || (Catalog::gCostM[d] <= 0.f) || (ProtClassOf(d) != PROT_DEF) || IsSuperWeapon(d))
+			continue;
+		float hc = 0.f;
+		if (PnStartBP(d, hc) > 0.f)
+			gPnLineGuns.insertLast(d);
+	}
+	return gPnLineGuns;
+}
 void PnFrontLine()
 {
 	gPnFrontOk = false;
@@ -2526,10 +2552,20 @@ void PnFrontLine()
 	const int mexD = (gPnMexDefs.length() > 0) ? gPnMexDefs[0] : d;
 	const float share = behind / float(slots.length());
 	const float cr = MexCoverR(r);
-	const float wave = KnotWave(Catalog::gCostM[d]);
-	const float bp = Catalog::gBuildPower[gPnUd[0]];
+	// THE LINE FACES THEIR ARMY, AND A GUN IS WORTH WHAT IT STOPS OF IT: every slot was credited with the whole leak
+	// whichever gun filled it, so the cheapest light tower won every slot on price and no advanced gun stood in a
+	// 35-minute 8v8 with 40 fusions (his 12-19; v0.5.28 put 47% of its gun metal after T2 into advanced guns, we 7%).
+	// The wave is their army at our share of the answer, in light-tower kill; each gun is credited the leak it closes.
+	RiskFill();
+	const float refK = PfTowerKill(d);
+	const float refKpm = (Catalog::gCostM[d] > 0.f) ? (refK / Catalog::gCostM[d]) : 0.f;
+	const float waveM = (gRkHost > 2.f * Catalog::gCostM[d]) ? gRkHost : (2.f * Catalog::gCostM[d]);
+	const float waveK = waveM * refKpm;
+	const array<int>@ guns = PnLineGuns();
 	int n = 0;
 	float bestG = 0.f, bestCov = 0.f, minHold = -1.f;
+	string bestGun = "-", topGun = "-";
+	float topV = 0.f;
 	int nMine = 0;
 	for (uint s = 0; s < slots.length(); ++s) {
 		const AIFloat3 at = slots[s];
@@ -2543,40 +2579,59 @@ void PnFrontLine()
 		if (near != 0)
 			continue;
 		++nMine;
-		float lost = 1.f - PnBareKeep(at, mexD, now, H, SpotM());
-		float standM = 0.f;
+		const float lost = 1.f - PnBareKeep(at, mexD, now, H, SpotM());
+		float standK = 0.f;
 		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
 			if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
-				standM += Catalog::gCostM[gProtDefId[PROT_DEF][t]];
-		float coverM = standM;
+				standK += PfTowerKill(gProtDefId[PROT_DEF][t]);
+		float coverK = standK;
 		for (uint k = 0; k < gPn.length(); ++k) {
 			PnProj@ g2 = gPn[k];
 			if ((g2.w.kind == WK_PROTECT) && (g2.t !is null) && !g2.t.IsDead() && (g2.t.GetBuildPos().distance2D(at) < cr))
-				coverM += g2.w.mCost;
+				coverK += PfTowerKill(int(g2.w.def.id));
 		}
 		// a slot holds against their wave by its guns' share of the two: never certain, a bigger push can come
-		if (wave > 0.f) {
-			lost *= wave / (coverM + wave);
-			const float hold = standM / (standM + wave);
-			if ((minHold < 0.f) || (hold < minHold))
-				minHold = hold;
+		if (waveK <= 0.f)
+			continue;
+		const float hold = standK / (standK + waveK);
+		if ((minHold < 0.f) || (hold < minHold))
+			minHold = hold;
+		const float leak = waveK / (coverK + waveK);
+		Want best;
+		float bestGainHere = 0.f;
+		for (uint gi = 0; gi < guns.length(); ++gi) {
+			const int g = guns[gi];
+			float hc = 0.f;
+			const float bpG = PnStartBP(g, hc);
+			const float kG = PfTowerKill(g);
+			if ((bpG <= 0.f) || (kG <= 0.f))
+				continue;
+			// ...at the share a basic tower keeps beside an advanced gun we can afford that outranges and outkills it, the
+			// market's own discount (0.18 for the heavy laser tower against a Bulwark at minute 25, Supreme Isthmus 12-19)
+			const float gain = share * lost * (leak - waveK / (coverK + kG + waveK)) * TeamObsShare(g);
+			if (gain <= 0.f)
+				continue;
+			Want c;
+			c.kind = WK_PROTECT;
+			@c.def = Catalog::Def(g);
+			c.pos = at;
+			ValueOf(g, gain, 0.f, bpG, c, false);
+			if (c.value > best.value) {
+				best = c;
+				bestGainHere = gain;
+			}
 		}
-		const float gain = share * lost;
-		if (gain <= 0.f)
+		if ((best.def !is null) && (best.value * 1000.f > topV) && (best.value > 0.f)) { topV = best.value * 1000.f; topGun = best.def.GetName(); }
+		if ((best.def is null) || (best.value <= 0.f))
 			continue;
-		Want c;
-		c.kind = WK_PROTECT;
-		@c.def = def;
-		c.pos = at;
-		ValueOf(d, gain, 0.f, bp, c, false);
-		if (c.value <= 0.f)
-			continue;
-		c.keptM = gain;
+		Want@ c = WantCopy(best);
+		c.keptM = bestGainHere;
 		PnOffer(c, PN_ASK, -1, PN_GUARD_STEP);
 		++n;
-		if (gain > bestG) {
-			bestG = gain;
-			bestCov = coverM;
+		if (bestGainHere > bestG) {
+			bestG = bestGainHere;
+			bestGun = best.def.GetName();
+			bestCov = coverK;
 		}
 	}
 	// the line lets through at its weakest slot, whoever owns it; a seat with no slot of its own holds nothing back
@@ -2595,8 +2650,8 @@ void PnFrontLine()
 	if (ai.frame >= gPnFrontLogAt) {
 		gPnFrontLogAt = ai.frame + 30 * SECOND;
 		AiLog("apex: pn-front t=" + ai.teamId + " seats=" + seatX.length() + " slots=" + slots.length() + " mine=" + nMine + " offered=" + n + " our=" + nOur
-				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(wave)
-				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCov=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
+				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(waveM) + " waveK=" + int(waveK) + " guns=" + guns.length() + " gun=" + bestGun + " top=" + topGun + ":" + formatFloat(topV, "", 0, 3)
+				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCovK=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
 	}
 }
 
