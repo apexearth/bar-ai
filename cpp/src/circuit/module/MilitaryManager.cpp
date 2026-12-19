@@ -1359,6 +1359,33 @@ float CMilitaryManager::GetSidePowerAt(const AIFloat3& pos, float radius)
 	return p;
 }
 
+float CMilitaryManager::GetOwnStructCostAt(const AIFloat3& pos, float radius)
+{
+	const int frame = circuit->GetLastFrame();
+	for (const SSideMemo& m : ownStructMemo) {
+		if ((frame < m.frame + FRAMES_PER_SEC) && (m.radius == radius)
+			&& (m.pos.SqDistance2D(pos) < SQUARE(SQUARE_SIZE * 8)))
+		{
+			return m.power;
+		}
+	}
+	ownStructMemo.erase(std::remove_if(ownStructMemo.begin(), ownStructMemo.end(), [frame](const SSideMemo& m) {
+		return frame >= m.frame + FRAMES_PER_SEC;
+	}), ownStructMemo.end());
+	const float sq = SQUARE(radius);
+	float cost = 0.f;
+	for (const auto& kv : circuit->GetTeamUnits()) {
+		CCircuitUnit* u = kv.second;
+		const CCircuitDef* d = u->GetCircuitDef();
+		if (d->IsMobile() || (u->GetPos(frame).SqDistance2D(pos) > sq)) {
+			continue;
+		}
+		cost += d->GetCostM();
+	}
+	ownStructMemo.push_back({pos, radius, cost, frame});
+	return cost;
+}
+
 float CMilitaryManager::GetGatheredPower() const
 {
 	float p = 0.f;

@@ -310,6 +310,10 @@ private:
 	std::vector<std::pair<springai::AIFloat3, int>> spotWanted;
 	struct SSideMemo { springai::AIFloat3 pos; float radius; float power; int frame; };
 	std::vector<SSideMemo> sideMemo;
+	std::vector<SSideMemo> ownStructMemo;
+public:
+	float GetOwnStructCostAt(const springai::AIFloat3& pos, float radius);  // our finished buildings' metal, memoised a second
+private:
 public:
 	springai::AIFloat3 focusPos;
 	float focusR = 0.f;

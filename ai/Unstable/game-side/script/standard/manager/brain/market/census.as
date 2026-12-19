@@ -503,6 +503,7 @@ void NoteFinished(CCircuitUnit@ unit)
 	if ((i < 0) && FieldMexOn()) {
 		gFieldMexId.insertLast(int(unit.id));
 		gFieldMexPos.insertLast(mp);
+		gFieldMexInc.insertLast(ai.MetalFieldIncome() * IncomeMult() * Catalog::gExtractsM[defId]);
 	}
 	if ((i >= 0) && (gLExtract[i] <= 0.f))
 		ExpandFarNoteBuilt();
@@ -514,6 +515,14 @@ void NoteFinished(CCircuitUnit@ unit)
 // Our finished extractors off the spot lattice (a metal field): the ledger keeps spots only.
 array<int> gFieldMexId;
 array<AIFloat3> gFieldMexPos;
+array<float> gFieldMexInc;
+float FieldMexIncome()
+{
+	float m = 0.f;
+	for (uint i = 0; i < gFieldMexInc.length(); ++i)
+		m += gFieldMexInc[i];
+	return m;
+}
 // Fallback anchor: the first finished nano, only if no plan latched first.
 array<AIFloat3> gOwnNanoPos;
 array<Id> gOwnNanoIds;
@@ -735,6 +744,7 @@ void NoteDead(CCircuitUnit@ unit)
 	if (fi >= 0) {
 		gFieldMexId.removeAt(fi);
 		gFieldMexPos.removeAt(fi);
+		gFieldMexInc.removeAt(fi);
 	}
 	const int i = LedgerNearest(unit.GetPos(ai.frame));
 	// The moho's finish is what kills the mex under it (BAR's

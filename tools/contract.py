@@ -1444,6 +1444,36 @@ def army_off_the_line(s: Seat):
     return off / tot if tot else None
 
 
+def army_idle_while_base_raided(s: Seat):
+    """His 12-19 Full Metal Plate watch game: enemies were inside our base and our army stood in the middle of it
+    without fighting them, packed so tight the commander could not get out. Share of our army metal inside our base
+    (within 0.35 of the start-to-start distance of our start) that had not fired in the last 10 s and stood more than
+    1,200 elmos from every enemy unit in the base, at snapshots from minute 5 with five or more of theirs inside."""
+    starts = [o.start for o in s.foes if o.start is not None]
+    if s.start is None or not starts or not s.army_snaps:
+        return None
+    ex, ez = sum(p[0] for p in starts) / len(starts), sum(p[1] for p in starts) / len(starts)
+    R2 = (0.35 * math.hypot(ex - s.start[0], ez - s.start[1])) ** 2
+    foe_in: dict[int, list[tuple[float, float]]] = collections.defaultdict(list)
+    for o in s.foes:
+        for f, snap in o.army_snaps.items():
+            if f >= 5 * 1800:
+                foe_in[f // 300] += [(x, z) for _u, x, z, _ in snap
+                                     if (x - s.start[0]) ** 2 + (z - s.start[1]) ** 2 <= R2]
+    tot = idle = 0.0
+    for f, snap in s.army_snaps.items():
+        pts = foe_in.get(f // 300, [])
+        if f < 5 * 1800 or len(pts) < 5:
+            continue
+        for u, x, z, fired in snap:
+            if (x - s.start[0]) ** 2 + (z - s.start[1]) ** 2 > R2:
+                continue
+            m = _unit_metal(s.army_def.get(u, "")) or 100.0
+            tot += m
+            idle += 0.0 if (fired or _within(x, z, pts, 1200)) else m
+    return idle / tot if tot > 0 else None
+
+
 def no_land_lab_minutes(s: Seat):
     """11-25, T1-only games: little land army late in the game. His 8 of 10 seats lost the land lab at minute 11-12 and bought only air plants after it. Minutes after the first
     land plant finished, while the seat stood, with none standing."""
@@ -3170,6 +3200,7 @@ CHECKS = [
     ("buildings killed unanswered", breach_unanswered, "mean", 0.1, 0.0),  # they break in and our army does not come
     ("costly building metal lost with the army away", costly_buildings_lost_army_away, "mean", 0.1, 0.0),
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
+    ("army idle in our base while their army is in it", army_idle_while_base_raided, "mean", 0.10, None),  # his 12-19 FMP watch
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
     ("longest one-kind run from a T1 lab by minute 10", lab_one_kind_run, "mean", 1.0, None),
     ("mean metal per army unit from T1 labs by minute 8", early_army_metal_per_unit, "mean", 1.0, None),

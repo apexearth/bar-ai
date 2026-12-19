@@ -463,7 +463,7 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
 				continue;
 			const float cap = Catalog::gConvCapacity[d];
 			const float chew = (spill < cap) ? spill : cap;
-			const float pb = chew * Catalog::gConvRatio[d] / ConvRungCost(d);
+			const float pb = chew * Catalog::gConvRatio[d] * (1.f - MFullW()) / ConvRungCost(d);
 			if (pb > bestPb) {
 				bestPb = pb;
 				bestC = d;
@@ -480,7 +480,7 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
 			const int n = int(spill / cap) + 1;
 			const float chew = (spill < cap) ? spill : cap;
 			PoolInsert(p, bestC, ConvRungCost(bestC),
-					chew * Catalog::gConvRatio[bestC], n, false);
+					chew * Catalog::gConvRatio[bestC] * (1.f - MFullW()), n, false);
 		}
 	}
 	// THE TAIL: generation, which nothing exhausts. Energy is carried at the
@@ -1410,6 +1410,12 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 		const float spill = MSurplusSmooth() * MFullW();
 		if ((spill > 0.f) && (rS > 0.f)) {
 			float eCap = (mL - spill) * rS;
+			// ...BUT ENERGY THAT SPILLS TOO IS FREE: metal spills there for want of hands, not energy, and capped at the
+			// metal spent the lab's constructors read a 1,600 s energy wait with 30-70 E/s thrown away, so the first lab
+			// read 90 s slower than none and never stood (Full Metal Plate 12-19, Cortex)
+			const float eSpill = (Eco::ECur() >= 0.95f * Eco::EStor()) ? (Eco::EInc() - EPullSmooth()) : 0.f;
+			if (eCap < eSpill)
+				eCap = eSpill;
 			if (eCap < 0.f)
 				eCap = 0.f;
 			if (eCap < eL)
@@ -1938,15 +1944,28 @@ float EtaPlantCons(Want@ w, float crewBP = 0.f)
 	// matched only on the same unit, a vehicle plant at 3.4 min read 0.8 of the economy row for a vehicle constructor
 	// that builds the bot constructor's buildings, its own army worth 0.1 with the lab covering the army share (his
 	// 12-16 BARb watch: we cannot be wasting metal on basic labs)
+	// ...BUT ONLY AS FAST AS THOSE PLANTS TURN THEM OUT: the hands still owed come from the standing lathe in owed x
+	// build time / lathe, and a copy brings them sooner only when that is longer than it takes to stand. Read as
+	// bought outright, Full Metal Plate kept one lab to v0.5.28's 4-8 at minute 8-10 with the metal half unspent (12-19)
+	float lathe = 0.f;
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 		CCircuitUnit@ f = Factory::gFacUnits[fi];
 		if ((f is null) || (f.circuitDef is null))
 			continue;
 		const array<int>@ fl = Catalog::gBuildsList[int(f.circuitDef.id)];
 		for (uint k = 0; k < fl.length(); ++k) {
-			if ((fl[k] == conD) || (Catalog::gMobile[fl[k]] && Catalog::gBuilder[fl[k]] && ConEcoCovers(fl[k], conD)))
-				return ETA_BIG;
+			if ((fl[k] == conD) || (Catalog::gMobile[fl[k]] && Catalog::gBuilder[fl[k]] && ConEcoCovers(fl[k], conD))) {
+				lathe += Catalog::gBuildPower[int(f.circuitDef.id)];
+				break;
+			}
 		}
+	}
+	if (lathe > 0.f) {
+		const int owed = PnConsNeed() - ConsInFlightAny();
+		const float tOld = (owed > 0) ? (float(owed) * Catalog::gBuildTime[conD] / lathe) : 0.f;
+		const float tCopy = w.walkSec + Catalog::BuildSecondsAt(d, (crewBP > 1.f) ? crewBP : 100.f);
+		if (tOld <= tCopy)
+			return ETA_BIG;
 	}
 	gEtaPlantConD = conD;
 	gEtaPlantConAt = w.pos;

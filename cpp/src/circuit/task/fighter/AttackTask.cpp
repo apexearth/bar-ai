@@ -826,9 +826,10 @@ float CAttackTask::UnlockAt(const AIFloat3& p) const
 bool CAttackTask::UnlockPays(const std::vector<int>& gUnits, float gCost, float ours, float theirs)
 {
 	CCircuitAI* circuit = manager->GetCircuit();
-	if (circuit->GetMilitaryManager()->GetUnlockSpots().empty() || (theirs <= 0.f)) {
+	if (theirs <= 0.f) {
 		return false;
 	}
+	const bool unlocks = !circuit->GetMilitaryManager()->GetUnlockSpots().empty();
 	float ourM = 0.f;
 	for (CCircuitUnit* u : units) {
 		ourM += u->GetCircuitDef()->GetCostM();
@@ -836,17 +837,39 @@ bool CAttackTask::UnlockPays(const std::vector<int>& gUnits, float gCost, float 
 	const float r = std::min(ours / theirs, 1.f);
 	const float killed = gCost * (1.f - std::sqrt(std::max(1.f - r * r, 0.f)));
 	float gain = killed;
+	const float inflCell = float(circuit->GetTerrainManager()->GetConvertStoP() * 4);
+	AIFloat3 mid(0.f, 0.f, 0.f);
+	int armed = 0;
+	float reach = 0.f;
 	for (const ICoreUnit::Id eId : gUnits) {
 		CEnemyInfo* e = circuit->GetEnemyInfo(eId);
-		if (e != nullptr) {
+		if (e == nullptr) {
+			continue;
+		}
+		if (unlocks) {
 			gain += UnlockAt(e->GetPos()) * std::min(killed / std::max(e->GetCost(), 1.f), 1.f);
 		}
+		CCircuitDef* ed = e->GetCircuitDef();
+		if ((ed != nullptr) && ed->IsMobile() && ed->IsAttacker()) {
+			mid += e->GetPos();
+			++armed;
+			reach = std::max(reach, float(ed->GetThreatRange(CCircuitDef::ThreatType::SURF)) * inflCell);
+		}
 	}
+	// THE BUILDINGS IT STANDS AMONG ARE LOST IF WE REFUSE: a group too strong to beat still dies in the share we kill,
+	// and that share of what it would bring down stands (his 12-19 Full Metal Plate watch: 137 units at home and 11
+	// firing while 163 of theirs took the base, 111k lost against 6.7k killed)
+	float saved = 0.f;
+	if (armed > 0) {
+		mid /= float(armed);
+		saved = circuit->GetMilitaryManager()->GetOwnStructCostAt(mid, reach + 400.f) * (killed / std::max(gCost, 1.f));
+	}
+	gain += saved;
 	const bool pays = gain > ourM;
 	if ((gain > killed) && (circuit->GetLastFrame() >= unlockLogAt)) {
 		unlockLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 10;
-		circuit->LOG("apex: atk-unlock t=%i lead=%s ourM=%.0f r=%.2f killed=%.0f gain=%.0f pays=%i",
-			circuit->GetTeamId(), leader->GetCircuitDef()->GetDef()->GetName(), ourM, r, killed, gain, pays ? 1 : 0);
+		circuit->LOG("apex: atk-unlock t=%i lead=%s ourM=%.0f r=%.2f killed=%.0f saved=%.0f gain=%.0f pays=%i",
+			circuit->GetTeamId(), leader->GetCircuitDef()->GetDef()->GetName(), ourM, r, killed, saved, gain, pays ? 1 : 0);
 	}
 	return pays;
 }

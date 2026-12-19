@@ -903,6 +903,9 @@ float SustainedMInc()
 	const array<int>@ rows = MexRows();
 	for (uint q = 0; q < rows.length(); ++q)
 		m += gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])];
+	// FIELD EXTRACTORS ARE EARNED INCOME TOO: off the spot ledger they read as reclaim, so 330-850 m/s on Full Metal
+	// Plate read 16-30 and no generator was ever worth the metal it would free (12-19)
+	m += FieldMexIncome();
 	m += ConvUseE() * ConvRate();
 	if (gPnComDef > 0)
 		m += Catalog::gMakeM[gPnComDef];
@@ -1785,7 +1788,9 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		// one comes off the yield BEFORE the growth premium, realize share and acceleration, which scale the yield (a seat
 		// at 0-6 m/s of its own priced a basic at 41-87 m/s, and the charge taken after them changed nothing: crowd3,
 		// 537 basic against 171 advanced).
-		float cYield = chew * Catalog::gConvRatio[d];
+		// METAL MADE INTO A FULL BANK IS THROWN AWAY: 18 converters to v0.5.28's 8 at minute 14 while 150-300 m/s spilled,
+		// their energy gone from the turrets and generators that would have spent it (Full Metal Plate 12-19, Cortex)
+		float cYield = chew * Catalog::gConvRatio[d] * (1.f - MFullW());
 		// ...BY THE SHARE OF OUR CONVERSION THE DENSER ONE ALREADY DOES. The full charge from the first T2 hand cost the
 		// economy against v0.4.09 (ng1, 8 1v1s: with it off 5-0-3 and 1.86x the metal earned, against the code-only
 		// arm's 3-1-4 and 0.77x): one hand at 20-40 m/s raises advanced converters far slower than the energy comes,

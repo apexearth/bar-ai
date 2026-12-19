@@ -1553,7 +1553,7 @@ int PnConsNeed()
 	// hand while it pays its own price in 25 s (Great Divide 12-17: 4 extractors at minute 6 to BARb's 7; 2.5 short of
 	// v0.5.28 at minute 5 over 18 games). The hands owed are the most any head of the list needs to finish when its
 	// metal and energy arrive, and no head finishes sooner than its longest single job.
-	float lathe = 0.f, walk = 0.f, m = 0.f, e = 0.f, longest = 0.f;
+	float lathe = 0.f, latheN = 0.f, walk = 0.f, m = 0.f, e = 0.f, longest = 0.f;
 	float need = 0.f, needL = 0.f, needW = 0.f, rate = gPnBuildM, needAvg = 0.f, genE = 0.f;
 	for (uint i = 0; i < gPnOrd.length(); ++i) {
 		if ((budget > 0.f) && (m >= budget))
@@ -1572,6 +1572,20 @@ int PnConsNeed()
 			continue;
 		const float li = Catalog::gBuildTime[d] * left / bpc;
 		const float wi = Builder::gHomePos.distance2D(p.w.pos) / spd;
+		// A TURRET BUILDS ONLY WHAT STANDS IN ITS REACH: taken off the whole list, 35 hands of turrets at home covered the
+		// field extractors and generators across the plate and the plan asked 16 hands to v0.5.28's 60-100 (Full Metal
+		// Plate 12-19, minute 9)
+		bool inReach = false;
+		if (nanoH > 0.f) {
+			NanoNear(p.w.pos, NanoMaxReach());
+			for (uint q = 0; (q < gNanoGrid.hit.length()) && !inReach; ++q) {
+				const uint ni = uint(gNanoGrid.hit[q]);
+				inReach = (ni < gOwnNanoPos.length()) && (ni < gOwnNanoReach.length())
+						&& (gOwnNanoPos[ni].distance2D(p.w.pos) <= gOwnNanoReach[ni]);
+			}
+		}
+		if (inReach)
+			latheN += li;
 		lathe += li;
 		walk += wi;
 		m += Catalog::gCostM[d] * left;
@@ -1582,8 +1596,11 @@ int PnConsNeed()
 		if (Catalog::gMakeE[d] > 0.f)
 			genE += Catalog::gMakeE[d] * left;
 		const float eF = eB + 0.5f * genE;
-		if (li + wi > longest)
-			longest = li + wi;
+		// ...AT THE CREW IT HOLDS: one hand's time on the plan's longest job stretched the whole list to 840-900 s while its
+		// metal came in 130-150 s, and 9-27 hands read as owed against 47-186 by the metal (Full Metal Plate 12-19)
+		const float lc = Catalog::gBuildTime[d] * left / ((p.crew > bpc) ? p.crew : bpc);
+		if (lc + wi > longest)
+			longest = lc + wi;
 		if (m <= 1.f)
 			continue;
 		float r = gPnBuildM;
@@ -1591,16 +1608,17 @@ int PnConsNeed()
 			r = eF * m / e;
 		if (r <= 0.f)
 			continue;
-		float nl = r * lathe / m - nanoH;
+		float nl = r * latheN / m - nanoH;
 		if (nl < 0.f)
 			nl = 0.f;
-		needAvg = nl + r * walk / m;
+		needAvg = nl + r * (lathe - latheN + walk) / m;
 		float tk = m / r;
 		if (longest > tk)
 			tk = longest;
-		nl = lathe / tk - nanoH;
+		nl = latheN / tk - nanoH;
 		if (nl < 0.f)
 			nl = 0.f;
+		nl += (lathe - latheN) / tk;
 		const float nw = walk / tk;
 		if (nl + nw > need) {
 			need = nl + nw;
@@ -1621,7 +1639,7 @@ int PnConsNeed()
 	if (ai.frame >= gPnConDbgAt) {
 		gPnConDbgAt = ai.frame + 30 * SECOND;
 		AiLog(Factory::T() + "apex: pn-consdbg t=" + ai.teamId + " budget=" + int(budget) + " rate=" + formatFloat(rate, "", 0, 1) + " m=" + int(m) + " e=" + int(e)
-				+ " lathe=" + int(lathe) + " walk=" + int(walk) + " n=" + gPn.length() + " needL=" + formatFloat(needL, "", 0, 2)
+				+ " lathe=" + int(lathe) + " latheN=" + int(latheN) + " walk=" + int(walk) + " n=" + gPn.length() + " needL=" + formatFloat(needL, "", 0, 2)
 				+ " needW=" + formatFloat(needW, "", 0, 2) + " nanoH=" + formatFloat(nanoH, "", 0, 1) + " bodies=" + int(bodies)
 				+ " bodyBP=" + formatFloat(bodyBP, "", 0, 1) + " have=" + formatFloat(have, "", 0, 2) + " avg=" + formatFloat(needAvg, "", 0, 2) + " longest=" + int(longest));
 	}
