@@ -1785,8 +1785,17 @@ int PnFind(Want@ w)
 }
 
 // A project offered again keeps its place; an open one takes the newer price.
+int gPnUnbuildN = 0;
+int gPnUnbuildLogAt = 0;
 void PnOffer(Want@ w, int src, int ud, int step)
 {
+	if ((w.def !is null) && !CanBuildEver(int(w.def.id))) {
+		++gPnUnbuildN;
+		if (ai.frame >= gPnUnbuildLogAt) {
+			gPnUnbuildLogAt = ai.frame + 30 * SECOND;
+			AiLog("apex: unbuildable t=" + ai.teamId + " n=" + gPnUnbuildN + " last=" + w.def.GetName() + " src=" + src + " kind=" + w.kind);
+		}
+	}
 	PnProj@ found = null;
 	if (PnSpotKey(w) >= 0) {
 		@found = PnSpotFind(w);

@@ -70,7 +70,7 @@ KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air ru
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
-        "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ")
+        "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=")
 
 
 def load(match: Path) -> list[Seat]:
@@ -315,6 +315,18 @@ def mex_lost_to_ticks(s: Seat):
     would stop; one turret can guard up to four extractors and pays for itself in about a minute. Extractors of this
     seat killed by a Tick or a scout car before minute 10."""
     return float(sum(1 for f, u, k in s.deaths if (k in TICKS) and ("mex" in u or "moho" in u) and f < 10 * 1800))
+
+
+def unbuildable_offers(s: Seat):
+    """His 12-19: we may only consider buildings we can actually build. The planner had offered Armada's light tower
+    to Cortex and Legion seats for every extractor guard and front-line gun, so none ever stood. Offers this seat's
+    planner made for a building none of its hands can ever build (the running count on its last unbuildable line)."""
+    n = 0
+    for _f, body in s.lines["unbuildable t="]:
+        for tok in body.split():
+            if tok.startswith("n=") and tok[2:].isdigit():
+                n = max(n, int(tok[2:]))
+    return float(n)
 
 
 def mex_unguarded_share(s: Seat):
@@ -3201,6 +3213,7 @@ CHECKS = [
     ("costly building metal lost with the army away", costly_buildings_lost_army_away, "mean", 0.1, 0.0),
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
     ("army idle in our base while their army is in it", army_idle_while_base_raided, "mean", 0.10, None),  # his 12-19 FMP watch
+    ("planner offers of buildings we cannot build", unbuildable_offers, "mean", 1.0, 0.0),
     ("minutes without a land lab", no_land_lab_minutes, "mean", 1.0, 0.0),  # "we don't really make much land Army"
     ("longest one-kind run from a T1 lab by minute 10", lab_one_kind_run, "mean", 1.0, None),
     ("mean metal per army unit from T1 labs by minute 8", early_army_metal_per_unit, "mean", 1.0, None),
