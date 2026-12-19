@@ -4520,6 +4520,48 @@ bool PnOwnsTask(IUnitTask@ t)
 	return false;
 }
 
+// instrument: what a constructor of ours was doing when it died (its task, the last planner job it was sent on)
+array<int> gPnHU, gPnHK, gPnHF;
+array<AIFloat3> gPnHP;
+void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
+{
+	int k = gPnHU.find(int(unit.id));
+	if (k < 0) {
+		gPnHU.insertLast(int(unit.id));
+		gPnHK.insertLast(0);
+		gPnHF.insertLast(0);
+		gPnHP.insertLast(p.w.pos);
+		k = int(gPnHU.length()) - 1;
+	}
+	gPnHK[k] = p.w.kind;
+	gPnHF[k] = ai.frame;
+	gPnHP[k] = p.w.pos;
+}
+
+void PnNoteHandDead(CCircuitUnit@ unit)
+{
+	if ((unit is null) || (unit.circuitDef is null) || !unit.circuitDef.IsBuilder() || !unit.circuitDef.IsMobile()
+			|| unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || unit.circuitDef.IsAbleToFly() || (Catalog::gSpeed[int(unit.circuitDef.id)] <= 0.f))
+		return;
+	const int k = gPnHU.find(int(unit.id));
+	IUnitTask@ t = unit.task;
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	string task = (t is null) ? "none" : ("" + int(t.GetType()));
+	if ((t !is null) && (t.GetType() == Task::Type::BUILDER))
+		task += "/" + int(t.GetBuildType());
+	AiLog(Factory::T() + "apex: con-dead t=" + ai.teamId + " " + unit.circuitDef.GetName() + " u=" + unit.id
+		+ " task=" + task + " hand=" + PnHandOf(int(unit.id))
+		+ " last=" + ((k >= 0) ? KindName(gPnHK[k]) : "-") + " ago=" + ((k >= 0) ? int((ai.frame - gPnHF[k]) / SECOND) : -1)
+		+ " site=" + ((k >= 0) ? int(gPnHP[k].distance2D(at)) : -1)
+		+ " fwd=" + formatFloat(Military::ForwardFraction(at), "", 0, 2) + " at=" + int(at.x) + "," + int(at.z));
+	if (k >= 0) {
+		gPnHU.removeAt(k);
+		gPnHK.removeAt(k);
+		gPnHF.removeAt(k);
+		gPnHP.removeAt(k);
+	}
+}
+
 // The project this hand was sent to, or -1 (instrument: a planner hand reaching another path of the election).
 int PnHandOf(int uid)
 {
@@ -4631,6 +4673,7 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
 {
 	if (!help && (p.w.def !is null))
 		PnStarted(int(p.w.def.id));
+	PnNoteHand(unit, p);
 	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
 		Military::gComJobPos = p.w.pos;
 		Military::gComJobAt = ai.frame;

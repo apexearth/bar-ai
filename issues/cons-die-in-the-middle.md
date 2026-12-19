@@ -16,6 +16,17 @@ cleared the way.
 - Comet income at minute 20 fell from 184-229 to 109-139 over the same change, with extractor
   starts and extractor losses unchanged; cause not found.
 
+- 4v4 vs BARb hard, Supreme Isthmus v2.1 (12-19, 7 games, beta build and later): 5-26
+  constructors lost per seat by minute 20, 7-9k metal a game against BARb's 0.3k; 50-63 of our
+  extractors killed against their 8-11. `apex: con-dead` (one 20-minute game, 24 deaths): every
+  one was retreating, none still on a planner job; 20 had last been sent to an extractor; most
+  died on our own half (forward fraction 0.0-0.36), many within 500 elmos of the site 1-2 minutes
+  after arriving. Their raiders (Grunts, Rascals, Garpikes, Levelers) roam our half; ours sit in
+  RAID pools that run into their walled ground (13k of their static guns by minute 20 against
+  our 5.4k), losing 6-11k of cheap units against their 2.5-6k.
+- The learned job risk predicts ~3% of jobs losing their builder; 4-12% did. Scaling it by
+  this game's deaths on its own jobs counted 0-1 deaths: the losses are not on the jobs it prices.
+
 ## What is not built
 
 - Nothing tells our army about ground our constructors want but cannot safely reach, so no
