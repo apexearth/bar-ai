@@ -467,7 +467,7 @@ float EPrice()
 	// ...and the lines about to run (ECostSpot already counts them; the gain
 	// side did not, so a lab under construction raised the E bill of every
 	// build and the worth of no generator).
-	float ePull = Eco::EPull() + EDrainInFlight() + LineDrainE();
+	float ePull = Eco::EPull() + EDrainAhead() + LineDrainE();
 	if (gEPullGrowth > 0.f)
 		ePull += gEPullGrowth * gPrELookahead;
 	// Supply LEADS demand (apexearth 2026-08-23: "we shouldn't even let
@@ -522,7 +522,7 @@ float ECostSpot()
 {
 	PrTuneFill();
 	const float eInc = Eco::EInc() + EMakeInFlight();
-	const float ePull = Eco::EPull() + EDrainInFlight() + LineDrainE();
+	const float ePull = Eco::EPull() + EDrainAhead() + LineDrainE();
 	float excess = (eInc > 0.01f) ? (ePull / eInc - 1.f) : 2.f;
 	if (excess > 2.f)
 		excess = 2.f;
@@ -582,7 +582,7 @@ float EPriceCostAt(float buildSec, float costE)
 	const float bankFree = Eco::ECur() - gPnOwedE;
 	if (eBill && !HardEStall()) {
 		const float drain = costE / buildSec;
-		const float over = (Eco::EPull() + EDrainInFlight() + drain)
+		const float over = (Eco::EPull() + EDrainAhead() + drain)
 				- Eco::EInc() - EMakeInFlight();
 		eBill = (over > 0.f) && (over * buildSec > bankFree);
 	}
@@ -820,7 +820,7 @@ float EStretch(float costE, float buildSec)
 	if ((costE <= 1.f) || (buildSec <= 1.f))
 		return 1.f;
 	const float drain = costE / buildSec;
-	const float need = Eco::EPull() + EDrainInFlight() + drain;
+	const float need = Eco::EPull() + EDrainAhead() + drain;
 	// In-flight generators are not feed: their output arrives when they
 	// finish, and they finish on the same starved surplus. Counted, every
 	// crawling frame made the next one price as if it already ran.
@@ -846,7 +846,7 @@ float EHoldM(int defId, float buildSec)
 	const float have = Eco::EInc() + Eco::ECur() / buildSec;
 	if (have <= 0.01f)
 		return 0.f;
-	const float before = Eco::EPull() + EDrainInFlight();
+	const float before = Eco::EPull() + EDrainAhead();
 	const float after = before + costE / buildSec;
 	const float sBefore = (before > have) ? (1.f - have / before) : 0.f;
 	const float sAfter = (after > have) ? (1.f - have / after) : 0.f;

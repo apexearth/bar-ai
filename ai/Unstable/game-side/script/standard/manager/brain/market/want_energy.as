@@ -661,7 +661,7 @@ float EMakeInFlight()
 	// (seed 12, minutes 12-19: nano gain at its full 17.2 with the bank at 1).
 	float s = 1.f;
 	{
-		const float need = Eco::EPull() + EDrainInFlight();
+		const float need = Eco::EPull() + EDrainAhead();
 		const float have = Eco::EInc() + Eco::ECur() / 30.f;
 		if ((need > have) && (have > 0.f))
 			s = have / need;
@@ -710,7 +710,7 @@ float EMakeOrderedE()
 // stall hoist, the interrupt and the parallel-site rule all answer to.
 float EnergyDeficitE()
 {
-	float need = (Eco::EPull() + EDrainInFlight())
+	float need = (Eco::EPull() + EDrainAhead())
 			* ai.GetTunable("apex_e_headroom", TUNE_E_HEADROOM);
 	// ...and never below the standing fleet's full-speed ask.
 	{
@@ -791,6 +791,21 @@ float EDrainInFlight()
 	gEDrainStamp = gComStamp;
 	gEDrainVal = e;
 	return e;
+}
+
+// THE FLEET BUILDING THOSE FRAMES IS ALREADY IN THE PULL: pull plus their drain at the fleet's pace counted it
+// twice, 30-50% of income over (Full Metal Plate 12-19: demand at income and 1,000-2,700 E/s more "in flight"
+// held nanos at 11-23 to v0.5.28's 38-64). Only the drain past what building draws now is still to come.
+float EDrainAhead()
+{
+	float building = Eco::EPull() - ConvUseE();
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f !is null) && (f.circuitDef !is null) && LineWorking(f))
+			building -= ProductDrainE(int(f.circuitDef.id));
+	}
+	const float d = EDrainInFlight() - ((building > 0.f) ? building : 0.f);
+	return (d > 0.f) ? d : 0.f;
 }
 
 // The energy the LINES will pull once they run, that the pull does not
@@ -1611,7 +1626,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	float eIdleConv = ConvCapE() - ConvUseE();
 	if (eIdleConv < 0.f)
 		eIdleConv = 0.f;
-	const float eAhead = Eco::EInc() + EMakeInFlight() - (Eco::EPull() - ConvUseE()) * PaceK() - ConvUseE() - EDrainInFlight() - ConvCapInFlight() - eIdleConv;
+	const float eAhead = Eco::EInc() + EMakeInFlight() - (Eco::EPull() - ConvUseE()) * PaceK() - ConvUseE() - EDrainAhead() - ConvCapInFlight() - eIdleConv;
 	// WHY THERE IS NO CONVERTER. Measured 2026-08-31 on Red Comet 1v1 +100%:
 	// 46-56% of all energy thrown away, the bank pinned at 87-99% of storage
 	// for the whole game, and `energy/convert` winning ZERO elections while

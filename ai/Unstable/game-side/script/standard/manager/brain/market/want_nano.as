@@ -468,7 +468,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 		if (dem < gEDemandPk)
 			dem = gEDemandPk;
 		eDem = dem;
-		eFlight = EDrainInFlight() + LineDrainE();
+		eFlight = EDrainAhead() + LineDrainE();
 		nanoSpareE -= dem + eFlight;
 		// The bank over the stall horizon, as MetalFreeRate counts metal's: 11,000 stored read as nothing
 		// and held every lathe off for minutes with 7,000 metal banked (his 10-12 watch game 8).
