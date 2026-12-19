@@ -1,0 +1,17 @@
+{
+ "about": "their raid pack walks onto extractors on our half, away from our base; our own raiders (Flashes) stand at home under the AI (4v4s vs BARb hard 12-19: 50-63 of our extractors and 7-9k of constructors lost by minute 20, our raiders off in RAID pools)",
+ "passes": "our raiders answer the raid on our ground: at most 1 of the 4 extractors dies and at least 6 of the 8 Pawns die",
+ "map": "Geyser Plains",
+ "seconds": 150,
+ "units": [
+  {"side": 0, "def": "armlab", "n": 1, "at": ["s0", 0, 0], "order": "ai"},
+  {"side": 0, "def": "armsolar", "n": 4, "at": ["s0", 0, -250], "order": "ai"},
+  {"side": 0, "def": "armmex", "n": 4, "at": ["s0", 800, 900], "spacing": 160, "order": "ai"},
+  {"side": 0, "def": "armflash", "n": 8, "at": ["s0", -300, 0], "order": "ai"},
+  {"side": 1, "def": "armlab", "n": 1, "at": ["s1", 0, 0], "order": "ai"},
+  {"side": 1, "def": "armpw", "n": 8, "at": ["s0", 2600, 900], "order": "fight", "to": ["s0", 800, 900]}
+ ],
+ "expect": [
+  {"lost:armmex": ["<=", 1], "killed:armpw": [">=", 6]}
+ ]
+}

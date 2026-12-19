@@ -213,7 +213,12 @@ void BmNoteMexLoss(const AIFloat3& in at)
 	if (best < 0) {
 		// one that died before its first sample, with no gun standing by it, was bare too
 		const bool guarded = MexHasCover(at, Brain::LightTowerRange(), true);
+		float coverM = 0.f;
+		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
+			if (gProtPos[PROT_DEF][t].distance2D(at) < MexCoverR(Brain::LightTowerRange()))
+				coverM += Catalog::gCostM[gProtDefId[PROT_DEF][t]];
 		AiLog(Factory::T() + "apex: bm-miss t=" + ai.teamId + " at=" + int(at.x) + "," + int(at.z) + " guarded=" + (guarded ? 1 : 0)
+			+ " coverM=" + int(coverM) + " foeM=" + int(ai.GetEnemyCostAt(at, 600.f)) + " wave=" + int(KnotWave((PnGuardDef() >= 0) ? Catalog::gCostM[PnGuardDef()] : 0.f))
 			+ " fwd=" + formatFloat(Military::ForwardFraction(at), "", 0, 2));
 		if (!guarded) {
 			BmDecay();
