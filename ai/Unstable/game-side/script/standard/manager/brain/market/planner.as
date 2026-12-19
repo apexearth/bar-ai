@@ -2559,7 +2559,9 @@ void PnFrontLine()
 	RiskFill();
 	const float refK = PfTowerKill(d);
 	const float refKpm = (Catalog::gCostM[d] > 0.f) ? (refK / Catalog::gCostM[d]) : 0.f;
-	const float waveM = (gRkHost > 2.f * Catalog::gCostM[d]) ? gRkHost : (2.f * Catalog::gCostM[d]);
+	// their army as it stands: a floor of two towers' metal priced a wave before they had one, and the commander's first
+	// job was a tower 2,600 out at mid-map 6 s in (Tangerine 12-19, 3 extractors at minute 5 to v0.5.28's 11)
+	const float waveM = gRkHost;
 	const float waveK = waveM * refKpm;
 	const array<int>@ guns = PnLineGuns();
 	int n = 0;

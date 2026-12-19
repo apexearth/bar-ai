@@ -104,6 +104,7 @@ array<float> gBmExp(BM_BINS, 0.f), gBmDie(BM_BINS, 0.f);
 const int BM_SPOTS = 1024;
 array<int> gBmAt(BM_SPOTS, -1);        // per spot id: frame of the last sample
 array<bool> gBmBare(BM_SPOTS, false);  // per spot id: our standing extractor with no gun, at that sample
+int gBmBareN = 0;                       // how many of gBmBare are set
 array<int> gBmBin(BM_SPOTS, 0);
 array<float> gBmX(BM_SPOTS, 0.f), gBmZ(BM_SPOTS, 0.f);
 array<int> gBmLive;                    // spot ids sampled bare, for the death match
@@ -167,6 +168,8 @@ void BareMexStep()
 		gBmAt[sp] = ai.frame;
 		const bool was = gBmBare[sp];
 		gBmBare[sp] = (gLExtract[i] > 0.f) && !MexHasCover(gLPos[i], r);
+		if (was != gBmBare[sp])
+			gBmBareN += gBmBare[sp] ? 1 : -1;
 		if (gBmBare[sp]) {
 			gBmBin[sp] = BmBinOf(gLPos[i]);
 			gBmX[sp] = gLPos[i].x;
@@ -177,7 +180,7 @@ void BareMexStep()
 	}
 	if (ai.frame >= gBmNextLog) {
 		gBmNextLog = ai.frame + 60 * SECOND;
-		AiLog("apex: baremex t=" + ai.teamId + " deaths=" + gBmDeathN
+		AiLog("apex: baremex t=" + ai.teamId + " deaths=" + gBmDeathN + " bare=" + gBmBareN
 			+ " hz(rear,mid,fwd)=" + formatFloat(BareMexHzF(0.f), "", 0, 5)
 			+ "," + formatFloat(BareMexHzF(0.3f), "", 0, 5)
 			+ "," + formatFloat(BareMexHzF(0.6f), "", 0, 5)
@@ -213,6 +216,7 @@ void BmNoteMexLoss(const AIFloat3& in at)
 	gBmDie[gBmBin[best]] += 1.f;
 	gBmAt[best] = ai.frame;
 	gBmBare[best] = false;
+	--gBmBareN;
 	++gBmDeathN;
 }
 
@@ -225,7 +229,12 @@ float BareMexHzF(float f)
 {
 	BmDecay();
 	DefMeasuredOn();
-	float d = CbPrior(0, f) / CbPrior(0, 1.f), e = gDmH;
+	// ...shared: the prior stands for their raid, which is at one place at a time, so its kills divide over every bare
+	// extractor we hold and this one. Charged whole to each, a spot 3,700 from their base read one loss per 146 s at
+	// minute 0 and kept 0, and Red Comet stood 4 extractors to v0.5.28's 9 at minute 5 (12-19) while their raid took 1
+	// of ours by minute 8.
+	const float bareN = float((gBmBareN > 0) ? gBmBareN : 0) + 1.f;
+	float d = CbPrior(0, f) / CbPrior(0, 1.f) / bareN, e = gDmH;
 	for (int b = 0; b < BM_BINS; ++b) {
 		const float u = (BM_F0 + (float(b) + 0.5f) * BM_W - f) / 0.15f;
 		const float k = 1.f / (1.f + u * u * u * u);
