@@ -620,7 +620,8 @@ float PnRowLag(int g, float costM)
 // THE OTHER ROWS ARE SHARES OF THE ECONOMY WE BUILD (his doctrine): a row's weight is its lag over the economy's own.
 // Read on its own lag, the economy is nearly all of an opening's spend and every extractor weighed 0.5 against a
 // turret's 2 and a nano's 1.5; from minute 3 no hand took one (Carrot 12-14: 7 placed by minute 5 against the
-// release's 11-13). Held to the budget's bounds: unbounded, the first tower and radar weighed 6 (rowclamp).
+// release's 11-13). Not held under 2: past the opening prior that bound kept ground defence at 5-14% of spend
+// against its 19-21% target, half v0.5.28's, while their towers stood on our half (4v4 Comet 12-19).
 float PnRowMultFor(int g, float costM)
 {
 	if ((g == int(Brain::ARMY)) || (gPnRowTg <= 0.f))
@@ -633,7 +634,7 @@ float PnRowMultFor(int g, float costM)
 		return PN_MULT_MIN;
 	const float re = PnRowLag(ge, gPnRowC[ge]);
 	const float m = (re > 0.f) ? (r / re) : r;
-	return (m > PN_MULT_MAX) ? PN_MULT_MAX : ((m < PN_MULT_MIN) ? PN_MULT_MIN : m);
+	return (m < PN_MULT_MIN) ? PN_MULT_MIN : m;
 }
 
 array<float> gPnBest(PN_GROUPS, 0.f);
