@@ -498,9 +498,22 @@ def build_script(
             team_id += 1
     # Extra teams ride on an existing ally after the real players: a NullAI
     # holder for gadget-driven units (dev_raid.lua), never a side of its own.
+    # Any other extra is a player: it takes its side's next free start and handicap
+    # (one of ours among three BARb teammates, 12-19).
+    used: dict[int, list] = {}
     for k, (spec, ally) in enumerate(extras or []):
+        pos_x, hc = None, 0
+        if spec.short_name.lower() != "nullai" and spread:
+            n_on = per_side + sum(1 for _s, a in extras if a == ally)
+            full = spread_starts(rects[ally], n_on, boxes, map_starts or [], map_size)
+            taken = spread_starts(rects[ally], per_side, boxes, map_starts or [], map_size) + used.get(ally, [])
+            free = [p for p in full if all(abs(p[0] - q[0]) + abs(p[1] - q[1]) > 1 for q in taken)]
+            if free:
+                pos_x = free[0]
+                used.setdefault(ally, []).append(free[0])
+            hc = handicap[min(ally, len(handicap) - 1)] if isinstance(handicap, (list, tuple)) else handicap
         body.append(_ai_and_team(spec, team_id, ally, per_side + k,
-                                 side_of[ally][0], 0, drop_ai_version, None))
+                                 side_of[ally][0], hc, drop_ai_version, pos_x))
         team_id += 1
     for ally in range(len(ais)):
         body.append(_script_section(f"ALLYTEAM{ally}", rects[ally]))

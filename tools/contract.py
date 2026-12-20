@@ -1550,6 +1550,51 @@ def _none_standing_minutes(s: Seat, pat):
     return bare / 1800.0
 
 
+def _our_ground(s: Seat):
+    """A test for 'nearer one of our side's starts than any of theirs', or None without starts."""
+    ours = [o.start for o in ([s] + (s.foes[0].foes if s.foes else [])) if o.start is not None]
+    theirs = [o.start for o in s.foes if o.start is not None]
+    if not ours or not theirs:
+        return None
+
+    def mine(x, z):
+        d = lambda p: (p[0] - x) ** 2 + (p[1] - z) ** 2
+        return min(d(p) for p in ours) < min(d(p) for p in theirs)
+    return mine
+
+
+def foe_gun_minutes_our_ground(s: Seat):
+    """12-19: their commander walks up beside our base, takes the extractors there and puts a tower or two by each, and
+    we leave those towers standing for most of the game. Minutes their ground guns stood on our side's ground (nearer
+    one of our starts than any of theirs), summed over guns, by minute 20."""
+    mine = _our_ground(s)
+    if mine is None:
+        return None
+    tot = 0.0
+    for o in s.foes:
+        fr = sorted(f for f in o.bld_snaps if f <= 20 * 1800)
+        for i, f in enumerate(fr):
+            step = (fr[i + 1] - f) if i + 1 < len(fr) else 0
+            n = sum(1 for nm, x, z in o.bld_snaps[f] if _air(nm)[1] > 0 and not _air(nm)[0] and mine(x, z))
+            tot += n * step
+    return tot / 1800.0
+
+
+def foe_mex_our_ground_at_10(s: Seat):
+    """12-19: the extractors on our half that should be ours are theirs. Their extractors standing on our side's
+    ground at minute 10."""
+    mine = _our_ground(s)
+    if mine is None:
+        return None
+    n = 0
+    for o in s.foes:
+        if not o.bld_snaps:
+            continue
+        f = min(o.bld_snaps, key=lambda k: abs(k - 10 * 1800))
+        n += sum(1 for nm, x, z in o.bld_snaps[f] if ("mex" in nm or "moho" in nm) and mine(x, z))
+    return float(n)
+
+
 def bare_hands_minutes(s: Seat):
     """His 11-14: "we'll lose our base and we don't really try to rebuild it even when there's nobody contesting it".
     Minutes after minute 8 with at most one constructor standing (anomaly sweep: 98 seats fell to 0-1 with commander
@@ -3260,6 +3305,8 @@ CHECKS = [
     ("commander lost anywhere", com_lost_any, "mean", 0.05, 0.0),
     ("commander about-turns, minutes 0-10", com_about_turns, "mean", 1.0, None),
     ("-commander forward share, min 4-10", com_forward_neg, "mean", 0.05, None),
+    ("their gun-minutes on our ground by 20", foe_gun_minutes_our_ground, "mean", 10.0, None),
+    ("their extractors on our ground at minute 10", foe_mex_our_ground_at_10, "mean", 1.0, 0.0),
     ("constructor trips over a minute, min 0-10", long_walks, "mean", 2.0, None),
     ("mex lost to ticks by 10 min", mex_lost_to_ticks, "mean", 0.5, 0.0),  # one turret guards up to four extractors
     ("extractors with no turret reaching them", mex_unguarded_share, "mean", 0.10, None),

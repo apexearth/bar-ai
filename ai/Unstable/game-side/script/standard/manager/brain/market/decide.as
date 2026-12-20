@@ -1565,9 +1565,9 @@ void ChargeTrip(Want@ w, CCircuitUnit@ unit)
 	const AIFloat3 up = unit.GetPos(ai.frame);
 	// The learned risk's builder head is this term for the kinds it covers (risk.as).
 	float riskM = (LearnedRiskOn() && (RiskKindIndex(w.kind) >= 0)) ? 0.f : (TripRiskFrom(up, w.pos) * worth);
-	// A metal reclaim is a claim: the commander stakes only what there can kill him.
-	if ((w.kind == WK_RECLAIM) && (w.spotId == RCM_SPOT)
-		&& unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+	// The commander stakes only what there can kill him, on every job as on a claim: staked on meeting anything, a tower
+	// beside an extractor on our half was never his and their commander walked up and took that ground (4v4 Comet 12-19).
+	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 		riskM *= ComRaidF(unit, w.pos);
 	w.tripM = riskM;
 	// tCost bills the walk out only; the builder also walks back to base,

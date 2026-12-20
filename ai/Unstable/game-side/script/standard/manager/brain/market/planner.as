@@ -1546,8 +1546,9 @@ int PnConsNeed()
 		}
 		if (left <= 0.f)
 			continue;
-		const float li = Catalog::gBuildTime[d] * left / bpc;
-		const float wi = Builder::gHomePos.distance2D(p.w.pos) / spd;
+		const float ours = ((p.w.kind == WK_MEX) && (p.w.spotId >= 0) && (p.t is null)) ? PnOweShare(p.w.spotId, p.w.pos) : 1.f;
+		const float li = Catalog::gBuildTime[d] * left * ours / bpc;
+		const float wi = ours * Builder::gHomePos.distance2D(p.w.pos) / spd;
 		// A TURRET BUILDS ONLY WHAT STANDS IN ITS REACH: taken off the whole list, 35 hands of turrets at home covered the
 		// field extractors and generators across the plate and the plan asked 16 hands to v0.5.28's 60-100 (Full Metal
 		// Plate 12-19, minute 9)
@@ -1564,8 +1565,8 @@ int PnConsNeed()
 			latheN += li;
 		lathe += li;
 		walk += wi;
-		m += Catalog::gCostM[d] * left;
-		e += Catalog::gCostE[d] * left;
+		m += Catalog::gCostM[d] * left * ours;
+		e += Catalog::gCostE[d] * left * ours;
 		// ...AND THE GENERATORS AHEAD IN THE LIST FEED THE ONES BEHIND, half their output over the window as each comes up
 		// partway through it (the ladder's own rule): held at today's income, 33,000 E owed on 30 E/s read five hands
 		// as enough while one wind is up in seconds (Full Metal Plate 12-18: 4-8 constructors to v0.5.28's 10-14)
@@ -1679,6 +1680,15 @@ CCircuitUnit@ PnAssistLab(CCircuitUnit@ unit, float &out ratio, float &out durS)
 }
 
 int gPnAssistN = 0, gPnAssistLogAt = 0;
+// A HAND MADE SOONER BUILDS ONLY ITS BUILDING SHARE OF THE PLAN'S SECONDS, and that work is worth what the running work
+// is worth: read as building all the time against a flat 1, the lab outbid every job the commander had and he stood on
+// it from minute 2 to 6 while v0.5.28's claimed forward (4v4 Comet 12-19: 82% of planner hand time was walking).
+float gPnWalkS = 0.f, gPnBuildS = 0.f, gPnAssistW = 0.f, gPnAssistS = 0.f;
+float PnBuildShare()
+{
+	const float t = gPnWalkS + gPnBuildS;
+	return (t > 1.f) ? (gPnBuildS / t) : 1.f;
+}
 IUnitTask@ PnGiveAssist(CCircuitUnit@ unit, CCircuitUnit@ lab, float ratio, float durS)
 {
 	@gAssistTarget = lab;
@@ -1695,7 +1705,7 @@ IUnitTask@ PnGiveAssist(CCircuitUnit@ unit, CCircuitUnit@ lab, float ratio, floa
 			gPnAssistLogAt = ai.frame + 10 * SECOND;
 			AiLog(Factory::T() + "apex: pn-assist t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
 				+ " -> " + lab.circuitDef.GetName() + " ratio=" + formatFloat(ratio, "", 0, 2) + " dur=" + int(durS)
-				+ " owed=" + gPnConVal + " n=" + gPnAssistN);
+				+ " owed=" + gPnConVal + " n=" + gPnAssistN + " worth=" + formatFloat(gPnAssistW, "", 0, 2) + " vs=" + formatFloat(gPnAssistS, "", 0, 2) + " buildShare=" + formatFloat(PnBuildShare(), "", 0, 2));
 		}
 	}
 	return t;
@@ -2792,6 +2802,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 	const float nowS = float(ai.frame) / float(SECOND);
 	const float keepHRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
 	const float keepH = (keepHRaw > 1.f) ? keepHRaw : 900.f;
+	const float conSpd = ((gPnUd.length() > 0) && (Catalog::gSpeed[gPnUd[0]] > 1.f)) ? Catalog::gSpeed[gPnUd[0]] : 50.f;
 	for (uint si = from; (si < to) && (si < gAllSpots.length()) && (si < gPtState.length()); ++si) {
 		const int st = gPtState[si];
 		if ((st == PT_NONE) || (st == PT_ALLY) || (st == PT_BLOCKED))
@@ -2801,6 +2812,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 		const AIFloat3 pos = gAllSpots[si];
 		const float inc = gAllSpotInc[si] * incMul;
 		const bool gun = PnGunInReach(pos, guardR);
+		const float team = SpotTeamShare(int(si), Builder::gHomePos.distance2D(pos) / conSpd);
 		Want best;
 		for (uint k = 0; k < mexDefs.length(); ++k) {
 			const int d = mexDefs[k];
@@ -2820,7 +2832,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 			float gain = net * (1.f + growK * net / ((power > net) ? power : net));
 			const float surv = StreamSurvivalOver(pos, bSec);
 			const float risk = gPtRisk[si];
-			gain *= surv * (1.f - risk);
+			gain *= surv * (1.f - risk) * team;
 			const float real = MRealizeShare(raw, bSec);
 			gain *= real;
 			gain += IncomeAccelM(raw) * surv * (1.f - risk) * real;
@@ -3638,7 +3650,7 @@ float PnMexRoad(CCircuitUnit@ unit, PnProj@ p)
 	const AIFloat3 at = unit.GetPos(ai.frame);
 	const float sp = Catalog::gSpeed[int(unit.circuitDef.id)];
 	const float walk = (sp > 1.f) ? (at.distance2D(p.w.pos) / sp) : 60.f;
-	const float pOpen = (si >= 0) ? ExpandFarPOpen(si, walk) : 1.f;
+	const float pOpen = ((si >= 0) ? ExpandFarPOpen(si, walk) : 1.f) * SpotTeamShare(si, walk);
 	float rSpot = ((si >= 0) && (uint(si) < gPtRisk.length())) ? gPtRisk[si] : 0.f;
 	float rRoad = ExpandFarOn() ? XfClaimRisk(at, p.w.pos) : TripRiskFrom(at, p.w.pos);
 	// A TRIP DONE BEFORE ANY ENEMY ARMY CAN WALK THERE RISKS ONLY WHAT HAS BEEN SEEN: the depth prior is a chance of
@@ -3674,7 +3686,12 @@ float PnMexRoad(CCircuitUnit@ unit, PnProj@ p)
 	// THE HAND'S EXPECTED LOSS IS SUBTRACTED FROM WHAT THE TRIP EARNS, never divided into its cost: as a divisor it only
 	// shrank the score, a trip worth 0.002 of a safe one still beat standing still, and the commander walked onto
 	// their side under two towers and died (Red Comet 12-14, five extractor trips at s=0.002-0.05 before the death)
-	const float rHand = (rRoad > rSpot) ? rRoad : rSpot;
+	// ...and the commander stakes the game only on what there can beat him (ComRaidF), as ProposeMex prices his claim:
+	// staked on meeting anything, an extractor 12% forward read net 0.45 and their commander took the spots beside
+	// our base (4v4 Comet 12-19: our commander 0-2% forward in minutes 4-10, v0.5.28's 12%)
+	float rHand = (rRoad > rSpot) ? rRoad : rSpot;
+	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		rHand *= ComRaidF(unit, p.w.pos);
 	const float extraM = rHand * HandStakeM(unit);
 	const float road = (rRoad > rSpot) ? ((1.f - rRoad) / (1.f - rSpot)) : 1.f;
 	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
@@ -3878,6 +3895,7 @@ void PnPriceNext(PnProj@ q, PnProj@ from)
 // into help on a basic solar four times in a row, each fusion project then read failed: 19 in 8 games).
 bool gPnExecuting = false;
 
+int gPnAllyGone = 0;
 IUnitTask@ PnGive(CCircuitUnit@ unit, PnProj@ p, bool help, float s)
 {
 	if (help) {
@@ -3887,6 +3905,15 @@ IUnitTask@ PnGive(CCircuitUnit@ unit, PnProj@ p, bool help, float s)
 		PnNote(unit, p, s, true);
 		PnExpect(unit, p, true);
 		return p.t;
+	}
+	// A SPOT AN ALLY TOOK SINCE THE CENSUS IS NO PROJECT: the DLL closes the claim on its first look (CBMexTask::
+	// Reevaluate), and a plan kept five rounds sent 290-360 hands a 4v4 across the map to die there (Comet 12-19)
+	if ((p.w.kind == WK_MEX) && (p.w.spotId >= 0) && ai.MexAllyBlocked(p.w.def, p.w.pos)) {
+		++gPnAllyGone;
+		const int ai0 = gPn.findByRef(p);
+		if (ai0 >= 0)
+			PnDrop(ai0);
+		return null;
 	}
 	Want@ w = WantCopy(p.w);
 	gPnExecuting = true;
@@ -4295,6 +4322,87 @@ array<int> gTrAt;
 array<float> gTrWalk;
 array<PnProj@> gTrProj;
 
+// A SPOT A TEAMMATE'S HAND REACHES FIRST IS THEIRS: every seat priced every open spot as its own, walked to it, and
+// the engine closed the claim when the nearer seat's extractor went up (4v4 Comet 12-19: 290-360 hands a game sent to
+// spots an ally took). Each claim is posted with its arrival; a later hand keeps only its chance of being first.
+const int SC_BOARD = 20000;
+const float SC_LATE_S = 45.f;
+void SpotClaimPut(int si, float arriveF)
+{
+	if (si < 0)
+		return;
+	const float who = ai.GetTeamBoard(SC_BOARD + 2 * si, 0.f);
+	const float at = ai.GetTeamBoard(SC_BOARD + 2 * si + 1, 0.f);
+	if ((who > 0.f) && (int(who) - 1 != ai.teamId) && (at + SC_LATE_S * SECOND > float(ai.frame)) && (at <= arriveF))
+		return;
+	ai.SetTeamBoard(SC_BOARD + 2 * si, float(ai.teamId + 1));
+	ai.SetTeamBoard(SC_BOARD + 2 * si + 1, arriveF);
+}
+void SpotClaimClear(int si)
+{
+	if ((si >= 0) && (int(ai.GetTeamBoard(SC_BOARD + 2 * si, 0.f)) - 1 == ai.teamId))
+		ai.SetTeamBoard(SC_BOARD + 2 * si, 0.f);
+}
+int gScShared = 0;
+float SpotTeamShare(int si, float mySec)
+{
+	if (si < 0)
+		return 1.f;
+	const float who = ai.GetTeamBoard(SC_BOARD + 2 * si, 0.f);
+	if ((who <= 0.f) || (int(who) - 1 == ai.teamId))
+		return 1.f;
+	const float at = ai.GetTeamBoard(SC_BOARD + 2 * si + 1, 0.f);
+	if (at + SC_LATE_S * SECOND <= float(ai.frame))
+		return 1.f;
+	float tA = (at - float(ai.frame)) / float(SECOND);
+	if (tA < 0.f)
+		tA = 0.f;
+	const float tMe = (mySec > 0.f) ? mySec : 0.f;
+	++gScShared;
+	return (tA + tMe > 0.f) ? (tA / (tA + tMe)) : 0.5f;
+}
+
+// THE HANDS OWED FOR A SPOT ARE OWED ONLY IF IT IS OURS TO TAKE: counted as every seat's, a 4v4 seat owed hands for all
+// 73 open spots, asked 13-28 constructors by minute 5, and put its commander on the lab from minute 1 while v0.5.28's
+// walked out to claim (Comet 12-19, alone among BARb teammates too). A spot an ally has claimed is theirs by their
+// claim; an unclaimed one is ours by how much nearer it is to us than to the nearest ally's plant or seat.
+array<AIFloat3> gPnAllyAnchor;
+int gPnAllyAnchorAt = -1000000;
+float PnOweShare(int si, const AIFloat3& in pos)
+{
+	if (!Builder::gHomeSet)
+		return 1.f;
+	const float dMe = Builder::gHomePos.distance2D(pos);
+	const float conSpd = ((gPnUd.length() > 0) && (Catalog::gSpeed[gPnUd[0]] > 1.f)) ? Catalog::gSpeed[gPnUd[0]] : 50.f;
+	const float c = SpotTeamShare(si, dMe / conSpd);
+	if (c < 1.f)
+		return c;
+	if (ai.frame - gPnAllyAnchorAt >= 10 * SECOND) {
+		gPnAllyAnchorAt = ai.frame;
+		gPnAllyAnchor.resize(0);
+		const array<float>@ ap = ai.GetAllyPlants();
+		for (uint k = 0; (ap !is null) && (k + 3 < ap.length()); k += 4)
+			gPnAllyAnchor.insertLast(AIFloat3(ap[k], 0.f, ap[k + 1]));
+		if (gFlMates is null)
+			@gFlMates = ai.GetTeamIds();
+		for (uint m = 0; (gFlMates !is null) && (m < gFlMates.length()); ++m) {
+			const int t = int(gFlMates[m]);
+			if ((t == ai.teamId) || (ai.ReadTeamValue(t, TV_FL_AT, -1.f) < 0.f))
+				continue;
+			gPnAllyAnchor.insertLast(AIFloat3(ai.ReadTeamValue(t, TV_FL_HX, -1.f), 0.f, ai.ReadTeamValue(t, TV_FL_HZ, -1.f)));
+		}
+	}
+	float dA = -1.f;
+	for (uint k = 0; k < gPnAllyAnchor.length(); ++k) {
+		if (gPnAllyAnchor[k].x < 0.f)
+			continue;
+		const float d = gPnAllyAnchor[k].distance2D(pos);
+		if ((dA < 0.f) || (d < dA))
+			dA = d;
+	}
+	return ((dA < 0.f) || (dA + dMe <= 0.f)) ? 1.f : (dA / (dA + dMe));
+}
+
 void PnExpect(CCircuitUnit@ unit, PnProj@ p, bool help)
 {
 	const int ud = int(unit.circuitDef.id);
@@ -4312,6 +4420,10 @@ void PnExpect(CCircuitUnit@ unit, PnProj@ p, bool help)
 	if (!help) {
 		p.expAt = ai.frame;
 		p.expDoneS = ((walk > 0.f) ? walk : 0.f) + queue + build;
+		gPnWalkS = gPnWalkS * 0.98f + ((walk > 0.f) ? walk : 0.f);
+		gPnBuildS = gPnBuildS * 0.98f + build;
+		if ((p.w.kind == WK_MEX) && (p.w.spotId >= 0))
+			SpotClaimPut(p.w.spotId, float(ai.frame) + ((walk > 0.f) ? walk : 0.f) * float(SECOND));
 	}
 	AiLog(Factory::T() + "apex: pn-expect t=" + ai.teamId + " p=" + p.id + " u=" + unit.id + (help ? " help " : " start ")
 		+ KindName(p.w.kind) + ":" + p.w.def.GetName() + " dist=" + int(dist) + " walk=" + int(walk)
@@ -4594,6 +4706,8 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 			+ " task=" + ((ct is null) ? "none" : (int(ct.GetType()) + "/" + ((ct.GetType() == Task::Type::BUILDER) ? int(ct.GetBuildType()) : -1))));
 		p.hands.removeAt(h);
 		PnExclude(p, uid);
+		if ((p.w.kind == WK_MEX) && (p.hands.length() == 0))
+			SpotClaimClear(p.w.spotId);
 	}
 	// A HAND THE ENEMY CAN REACH IS WALKING OUT, NOT WORKING: the DLL's builder guard drops its job and walks it out of
 	// the reach envelope, so a job handed now is gone within frames. One scout in the base cycled a constructor through
@@ -4610,7 +4724,10 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		if (tries == 0) {
 			float aR = 0.f, aD = 0.f;
 			CCircuitUnit@ lab = PnAssistLab(unit, aR, aD);
-			if ((lab !is null) && ((p is null) || (aR > 1.f))) {
+			const float aW = aR * PnBuildShare() * gPnRunSv;
+			if ((lab !is null) && ((p is null) || (aW > s))) {
+				gPnAssistW = aW;
+				gPnAssistS = (p is null) ? -1.f : s;
 				IUnitTask@ at = PnGiveAssist(unit, lab, aR, aD);
 				if (at !is null)
 					return at;
@@ -4793,7 +4910,7 @@ void PnLog()
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
 	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
 		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " none=" + gPnNone
-		+ " refused=" + gPnRefused + " road=" + gPnRoad + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
+		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
 	if ((techD > 0) && (ai.frame >= gPnTraceAt)) {

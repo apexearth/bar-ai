@@ -353,6 +353,8 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 				return near;
 			}
 		}
+		// ...but never refused: the plan prices a second site on the feed the running ones leave (PnPlanBP), and a cap
+		// here refused 900-1,500 light towers a 4v4 game the plan had already paid for (Comet vs BARb hard, 12-19)
 		if (Gate(G_FULL, !parallel && (InFlight(want) >= EffectiveCap(want)))) {
 			// FULL MEANS TAKE ONE OFF THE QUEUE, NOT STAND STILL. A request
 			// nobody is working is available by definition -- that is the whole
@@ -367,8 +369,6 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 				return idle;
 			}
 			++gFull;
-			Log(want, "full");
-			return null;
 		}
 	}
 	// CONCENTRATE UNDER SCARCITY (apexearth 2026-09-16: "we spend our money
