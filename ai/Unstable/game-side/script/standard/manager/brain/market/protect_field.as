@@ -1266,6 +1266,29 @@ int PfCellHi(float v, float r, float o, float cell, int n)
 	return (c > n - 1) ? (n - 1) : c;
 }
 
+// Our buildings inside r of pos that are not extractors, at their metal.
+float PfBldStakeAt(const AIFloat3& in pos, float r)
+{
+	PfRebuild();
+	float m = 0.f;
+	if (gPfGNX <= 0)
+		return m;
+	const int cx0 = PfCellLo(pos.x, r, gPfGX0, gPfGCell, gPfGNX);
+	const int cx1 = PfCellHi(pos.x, r, gPfGX0, gPfGCell, gPfGNX);
+	const int cz0 = PfCellLo(pos.z, r, gPfGZ0, gPfGCell, gPfGNZ);
+	const int cz1 = PfCellHi(pos.z, r, gPfGZ0, gPfGCell, gPfGNZ);
+	for (int cz = cz0; cz <= cz1; ++cz) {
+		const int row = cz * gPfGNX;
+		const int e = gPfGStart[uint(row + cx1 + 1)];
+		for (int k = gPfGStart[uint(row + cx0)]; k < e; ++k) {
+			const uint i = uint(gPfGItem[uint(k)]);
+			if (!gPfIsMex[i] && (gPfPos[i].distance2D(pos) < r))
+				m += gPfWorth[i];
+		}
+	}
+	return m;
+}
+
 // Everything of ours inside r of pos, in metal. The stake, over every building
 // rather than over three classes of them.
 float PfStakeAt(const AIFloat3& in pos, float r)

@@ -245,12 +245,9 @@ float BareMexHzF(float f)
 {
 	BmDecay();
 	DefMeasuredOn();
-	// ...shared: the prior stands for their raid, which is at one place at a time, so its kills divide over every bare
-	// extractor we hold and this one. Charged whole to each, a spot 3,700 from their base read one loss per 146 s at
-	// minute 0 and kept 0, and Red Comet stood 4 extractors to v0.5.28's 9 at minute 5 (12-19) while their raid took 1
-	// of ours by minute 8.
-	const float bareN = float((gBmBareN > 0) ? gBmBareN : 0) + 1.f;
-	float d = CbPrior(0, f) / CbPrior(0, 1.f) / bareN, e = gDmH;
+	// ...per extractor, as it was measured: divided over our bare count, it read home extractors 5-10 times safer than
+	// the 4v4 Comet deaths (rear 0.0010-0.0024/s each, prior 0.0014) and no seat guarded one before minute 6 (12-19)
+	float d = CbPrior(0, f) / CbPrior(0, 1.f), e = gDmH;
 	for (int b = 0; b < BM_BINS; ++b) {
 		const float u = (BM_F0 + (float(b) + 0.5f) * BM_W - f) / 0.15f;
 		const float k = 1.f / (1.f + u * u * u * u);

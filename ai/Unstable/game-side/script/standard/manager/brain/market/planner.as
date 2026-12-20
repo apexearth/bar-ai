@@ -516,7 +516,7 @@ array<float> gPnTarget(PN_GROUPS, 0.f);
 // raised 48 light towers and 13 radars while our extractors stood at 3.8 to its 6.3 (his 12-16 BARb watch)
 bool PnLossPriced(int g)
 {
-	return (g == int(Brain::DEFENCE)) || (g == int(Brain::AIRDEF));
+	return g == int(Brain::AIRDEF);
 }
 void PnRowMults()
 {
@@ -2322,7 +2322,7 @@ void PnMexGuards()
 	int mexD = -1;
 	int n = 0, nCov = 0, nG0 = 0, nV0 = 0;
 	string covS = "";
-	float bestG = 0.f, bestHz = 0.f, bestM = 0.f, bestT = 0.f, bestV = 0.f, bestDs = 0.f, bestDh = 0.f;
+	float bestG = 0.f, bestHz = 0.f, bestM = 0.f, bestT = 0.f, bestV = 0.f, bestDs = 0.f, bestDh = 0.f, bestB = 0.f;
 	const array<int>@ rows = MexRows();
 	for (uint q = 0; q < rows.length(); ++q) {
 		const AIFloat3 at = gLPos[uint(rows[q])];
@@ -2350,6 +2350,7 @@ void PnMexGuards()
 			}
 		}
 		float lost = 1.f - PnBareKeep(at, mexD, now, H, gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])]);
+		float held = 1.f;
 		// A GUARDED EXTRACTOR LOSES ONLY WHAT ITS GUNS CANNOT HOLD: guns standing or framed in reach, in metal against
 		// the raid wave. Priced bare for every gun it wants, a second tower went up beside the first while two
 		// extractors stood with none (his 12-16 BARb watch: turrets next to each other, the rest undefended)
@@ -2367,12 +2368,16 @@ void PnMexGuards()
 			}
 			if (coverM > 0.f) {
 				const float wave = KnotWave(Catalog::gCostM[d]);
-				lost *= (coverM < wave) ? (1.f - coverM / wave) : 0.f;
+				held *= (coverM < wave) ? (1.f - coverM / wave) : 0.f;
 			}
 		}
-		lost *= PnLineLets(at);
+		held *= PnLineLets(at);
+		lost *= held;
 		const float hz = lost;
-		float gain = g * (1.f + growK * g / ((P > g) ? P : g)) * lost;
+		// ...AND THE BUILDINGS IN ITS REACH, lost at the raid rate the extractor is: credited the extractor alone, no seat
+		// guarded its base, and BARb's raiders took a lab, plants, 8 solars and nanos by minute 8 (4v4 Comet, 12-19)
+		const float bldKept = PfBldStakeAt(at, r) * BareMexHzAt(at) * held;
+		float gain = g * (1.f + growK * g / ((P > g) ? P : g)) * lost + bldKept;
 		if ((gain <= 0.f) && (++nG0 > 0))
 			continue;
 		Want c;
@@ -2382,12 +2387,13 @@ void PnMexGuards()
 		ValueOf(d, gain, 0.f, bp, c, false);
 		if ((c.value <= 0.f) && (++nV0 > 0))
 			continue;
-		c.keptM = g * lost;
+		c.keptM = g * lost + bldKept;
 		PnOffer(c, PN_ASK, -1, PN_GUARD_STEP);
 		++n;
 		if (gain > bestG) {
 			bestG = gain;
 			bestHz = hz;
+			bestB = bldKept;
 			bestM = c.mCost;
 			bestT = c.tCost;
 			bestV = c.value;
@@ -2398,7 +2404,7 @@ void PnMexGuards()
 	if (ai.frame >= gPnGuardLogAt) {
 		gPnGuardLogAt = ai.frame + 30 * SECOND;
 		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + "[r" + int(MexCoverR(r)) + covS + "]" + " g0=" + nG0 + " v0=" + nV0
-				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " dispS=" + int(bestDs) + " dispH=" + int(bestDh) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1));
+				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " bld=" + formatFloat(bestB, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " dispS=" + int(bestDs) + " dispH=" + int(bestDh) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1));
 	}
 }
 
