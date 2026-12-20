@@ -15,7 +15,7 @@ RULES = [
     (re.compile(r"\|\s*python[0-9.]*(?:\.exe)?\s+(?:-\S+\s+)*-(?:\s|$)", re.I),
      "Python fed on stdin. Write the script to a file, then run it."),
     (re.compile(r"(?:^|[;&|(]\s*)du(?:\s|$)", re.M),
-     "`du` undercounts here (it cannot descend a build dir). Use tools/reclaim.py."),
+     "`du` undercounts here (it cannot descend a build dir). Sum file sizes with a script instead."),
     (re.compile(r"taskkill[^\n]*?/im\s+\"?spring", re.I),
      "Killing spring by image name can end his live game. Stop engines by command line only."),
     (re.compile(r"(?:Stop-Process|kill|spps)\s+[^\n]*-Name\s+\"?spring", re.I),

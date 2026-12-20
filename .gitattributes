@@ -1,6 +1,3 @@
-# Keep everything LF in the repo. The AI config/script trees are diffed against
-# upstream BAR and CircuitAI checkouts, which are LF -- CRLF here turns every
-# comparison into a whole-file diff.
 * text=auto eol=lf
 
 *.png binary
@@ -9,4 +6,5 @@
 *.sd7 binary
 *.sdz binary
 *.sdfz binary
-nn-snapshots/** -text
+*.npz binary
+*.onnx binary

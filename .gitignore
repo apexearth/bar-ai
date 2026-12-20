@@ -1,18 +1,11 @@
-# Upstream source checkouts -- clone with tools/bootstrap_sources.py, never commit
+# Engine runs, recordings and training output
+runtime/
+matches/
+data/
+models/
 vendor/
 
-# Tournament results, and the engine scratch dirs (write dirs, archive
-# caches, demos) the harness runs matches in.
-tournaments/
-runtime/
-
-# Match harness output: start scripts, infologs, replays, result JSON.
-# matches/* rather than matches/ so the negation below actually applies -- git
-# does not descend into an ignored directory, so !matches/.gitkeep would be dead.
-matches/*
-!matches/.gitkeep
-
-# Build output for the C++ path
+# Build output
 build/
 dist/
 
@@ -29,33 +22,7 @@ venv/
 *.swp
 Thumbs.db
 desktop.ini
-
-# agent/session worktrees
-.claude/worktrees/
-scratch_*.log
-
-# tools/lane.py: per-session build/deploy slots, never committed
-/.barai-lane
-/.barai-lanes
-/ai/lane-*
-
-# release DLLs are build output (~200 MB each), never committed
-/ai/v*/engine-side/SkirmishAI.dll
-reference/within-reason/
-
-# Windows crash dumps from the shell
 *.stackdump
-reference/barandom/
 
-# Henry file transfers between machines
-/henry-inbox/
-/henry-outbox/
-
-# onnxruntime session profiles (enable_profiling)
-onnxruntime_profile__*.json
-
-# patch-apply backups
-*.orig
-
-# runs fetched from the Mac; todo/learn-army-from-replays.md cites them by this path (v0.5.18 gate)
-/matches-mac/
+.claude/worktrees/
+.claude/settings.local.json
