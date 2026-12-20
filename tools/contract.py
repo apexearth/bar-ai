@@ -71,7 +71,7 @@ KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air ru
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
         "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
-        "stockarmy-stat ", "elect ")
+        "stockarmy-stat ", "elect ", "pn-expect t=")
 
 
 def load(match: Path) -> list[Seat]:
@@ -1241,6 +1241,20 @@ def com_forward_neg(s: Seat):
         return None
     ks = [((x - s.start[0]) * ax + (z - s.start[1]) * az) / L2 for x, z in pts]
     return -sum(ks) / len(ks)
+
+
+LONG_WALK = re.compile(r" start \S+ dist=\d+ walk=(\d+)")
+
+
+def long_walks(s: Seat):
+    """12-19: constructors walk all over the map for extractors, often before the first lab, and are switched to
+    another far job before they arrive. Planned starts in minutes 0-10 whose walk is over a minute (4v4 Comet vs BARb
+    hard, one game each: today's build 216 over four seats, the build before 108, the end of 12-17 104). Seats with
+    no planner lines read None."""
+    rows = [(f, b) for f, b in s.lines["pn-expect t="] if f <= 10 * 1800]
+    if not rows:
+        return None
+    return sum(1 for _f, b in rows if (m := LONG_WALK.search(b)) and int(m.group(1)) > 60)
 
 
 def guns_on_the_middle_neg(s: Seat):
@@ -3246,6 +3260,7 @@ CHECKS = [
     ("commander lost anywhere", com_lost_any, "mean", 0.05, 0.0),
     ("commander about-turns, minutes 0-10", com_about_turns, "mean", 1.0, None),
     ("-commander forward share, min 4-10", com_forward_neg, "mean", 0.05, None),
+    ("constructor trips over a minute, min 0-10", long_walks, "mean", 2.0, None),
     ("mex lost to ticks by 10 min", mex_lost_to_ticks, "mean", 0.5, 0.0),  # one turret guards up to four extractors
     ("extractors with no turret reaching them", mex_unguarded_share, "mean", 0.10, None),
     ("outlying extractors with no turret", outlying_mex_unguarded_share, "mean", 0.10, 0.0),
