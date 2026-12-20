@@ -4385,45 +4385,15 @@ float SpotTeamShare(int si, float mySec)
 	return (tA + tMe > 0.f) ? (tA / (tA + tMe)) : 0.5f;
 }
 
-// THE HANDS OWED FOR A SPOT ARE OWED ONLY IF IT IS OURS TO TAKE: counted as every seat's, a 4v4 seat owed hands for all
-// 73 open spots, asked 13-28 constructors by minute 5, and put its commander on the lab from minute 1 while v0.5.28's
-// walked out to claim (Comet 12-19, alone among BARb teammates too). A spot an ally has claimed is theirs by their
-// claim; an unclaimed one is ours by how much nearer it is to us than to the nearest ally's plant or seat.
-array<AIFloat3> gPnAllyAnchor;
-int gPnAllyAnchorAt = -1000000;
+// THE HANDS OWED FOR A SPOT ARE OWED UNLESS A TEAMMATE'S HAND GETS THERE FIRST: an open spot is ours to race for
+// however near an ally stands (his 12-20: take what you can as soon as you can). Weighted by the nearer seat, a 16-AI
+// side made 10.8k metal by minute 10 per seat to v0.5.28's 18.0k on 17 extractors to its 30 (Flats and Forests).
 float PnOweShare(int si, const AIFloat3& in pos)
 {
 	if (!Builder::gHomeSet)
 		return 1.f;
-	const float dMe = Builder::gHomePos.distance2D(pos);
 	const float conSpd = ((gPnUd.length() > 0) && (Catalog::gSpeed[gPnUd[0]] > 1.f)) ? Catalog::gSpeed[gPnUd[0]] : 50.f;
-	const float c = SpotTeamShare(si, dMe / conSpd);
-	if (c < 1.f)
-		return c;
-	if (ai.frame - gPnAllyAnchorAt >= 10 * SECOND) {
-		gPnAllyAnchorAt = ai.frame;
-		gPnAllyAnchor.resize(0);
-		const array<float>@ ap = ai.GetAllyPlants();
-		for (uint k = 0; (ap !is null) && (k + 3 < ap.length()); k += 4)
-			gPnAllyAnchor.insertLast(AIFloat3(ap[k], 0.f, ap[k + 1]));
-		if (gFlMates is null)
-			@gFlMates = ai.GetTeamIds();
-		for (uint m = 0; (gFlMates !is null) && (m < gFlMates.length()); ++m) {
-			const int t = int(gFlMates[m]);
-			if ((t == ai.teamId) || (ai.ReadTeamValue(t, TV_FL_AT, -1.f) < 0.f))
-				continue;
-			gPnAllyAnchor.insertLast(AIFloat3(ai.ReadTeamValue(t, TV_FL_HX, -1.f), 0.f, ai.ReadTeamValue(t, TV_FL_HZ, -1.f)));
-		}
-	}
-	float dA = -1.f;
-	for (uint k = 0; k < gPnAllyAnchor.length(); ++k) {
-		if (gPnAllyAnchor[k].x < 0.f)
-			continue;
-		const float d = gPnAllyAnchor[k].distance2D(pos);
-		if ((dA < 0.f) || (d < dA))
-			dA = d;
-	}
-	return ((dA < 0.f) || (dA + dMe <= 0.f)) ? 1.f : (dA / (dA + dMe));
+	return SpotTeamShare(si, Builder::gHomePos.distance2D(pos) / conSpd);
 }
 
 void PnExpect(CCircuitUnit@ unit, PnProj@ p, bool help)
