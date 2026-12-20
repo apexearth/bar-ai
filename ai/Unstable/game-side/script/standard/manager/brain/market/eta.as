@@ -367,7 +367,7 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
 		const float rs = SpendRatioE();
 		const float cr = ConvRate();
 		gPoolMPerE = ((rs > 0.01f) && (1.f / rs > cr)) ? (1.f / rs) : cr;
-		const float fb = EffBP(0.f);
+		const float fb = EtaFleetBP();
 		gPoolSurvBP = (fb > 1.f) ? fb : 1.f;
 		const float mb = gPoolSurvBP * MobileBPShare();
 		gPoolMobBP = (mb > 1.f) ? mb : 1.f;
@@ -1140,8 +1140,11 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		const float stepS = StepSecWide(p.def[c], p.cost[c], P, bank, bpEach, eAvail, k, (wide > 0) ? wide : 1);
 		float rlat = lat;
 		if (p.mob[c] && (Catalog::gExtractsM[p.def[c]] > 0.f) && (gPoolSpotWalkS > 0.f)) {
-			const int workers = int(aiBuilderMgr.GetWorkerCount());
-			rlat += gPoolSpotWalkS / float((workers < 1) ? 1 : workers);
+			// ...SHARED BY THE HANDS THE PLAN HAS BY THEN, the ones it has made too: over today's alone, a lab's constructors
+			// shortened no walk, and the commander built a solar, an extractor and two towers before the lab at 1.1 min
+			// while v0.5.28's stood at 0.3 (25-29 extractors at minute 5 to our 13-21, 4v4 Comet 12-20)
+			const float walkers = float(aiBuilderMgr.GetWorkerCount()) + (tierRung ? tierMade : conMade);
+			rlat += gPoolSpotWalkS / ((walkers < 1.f) ? 1.f : walkers);
 		}
 		if (gLadderTrace)
 			gLadderTraceS += " " + Catalog::Def(p.def[c]).GetName() + "x" + k
@@ -1257,6 +1260,14 @@ float CeilingHandsBP()
 // a per-order guess, not lathe or feed -- the resolution two plans can be
 // told apart at.
 float gLadderLatS = 0.f;
+// THE PLAN IS LATHED BY THE FLEET'S OWN HANDS, not by the share of it that folds onto another's build (EffBP(0)): read
+// that way, one commander's 300 lathed every rung at 54, the lab read 95 s for his 16, and he built a solar, towers and an
+// extractor before it while v0.5.28's lab stood at 0.3 min (4v4 Comet 12-20)
+float EtaFleetBP()
+{
+	return BPCapacity() * (80.f / 7.f);
+}
+
 float RungBP(int d, float bp)
 {
 	const float eff = Requests::EffBPFor(d) + gLadderAddBP;
@@ -1280,7 +1291,7 @@ float EtaHeadSec(int d, float crewBP = 0.f)
 	float P = gEtaSnapOn ? gSnP : EcoPowerM();
 	if (P < 0.5f)
 		P = 0.5f;
-	float bp = gEtaSnapOn ? gSnBp : EffBP(0.f);
+	float bp = gEtaSnapOn ? gSnBp : EtaFleetBP();
 	if (bp < 1.f)
 		bp = 1.f;
 	float bp1 = ((crewBP > 1.f) && (crewBP < bp)) ? crewBP : RungBP(d, bp);
@@ -1377,7 +1388,7 @@ void EtaSnapTake()
 	gSnAt = ai.frame;
 	gSnBank = Eco::MCur();
 	gSnEBank = Eco::ECur() - gPnOwedE;
-	gSnBp = EffBP(0.f);
+	gSnBp = EtaFleetBP();
 	gSnMob = MobileBPShare();
 }
 array<float> gTailK;
@@ -1430,7 +1441,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	const float target = P0 * EtaMul();
 	const float rate = ConvRate();
 	float bank = gEtaSnapOn ? gSnBank : Eco::MCur();
-	float bp = gEtaSnapOn ? gSnBp : EffBP(0.f);
+	float bp = gEtaSnapOn ? gSnBp : EtaFleetBP();
 	if (bp < 1.f)
 		bp = 1.f;
 	float bpMob = bp * (gEtaSnapOn ? gSnMob : MobileBPShare());
@@ -1671,7 +1682,7 @@ float EtaHandsShareNow()
 	float P = EcoPowerM();
 	if (P < 0.5f)
 		P = 0.5f;
-	float bp = EffBP(0.f);
+	float bp = EtaFleetBP();
 	if (bp < 1.f)
 		bp = 1.f;
 	const float bpMob = (bp * MobileBPShare() > 1.f) ? (bp * MobileBPShare()) : 1.f;
