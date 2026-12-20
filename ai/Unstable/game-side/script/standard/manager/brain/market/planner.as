@@ -1669,7 +1669,7 @@ CCircuitUnit@ PnAssistLab(CCircuitUnit@ unit, float &out ratio, float &out durS)
 			continue;
 		const float dur = float(g) * Catalog::gBuildTime[con] / (lathe + myBP);
 		const float walk = at.distance2D(f.GetPos(ai.frame)) / spd;
-		const float r = Catalog::gBuildPower[con] * float(g + 1) / (2.f * lathe) * dur / (dur + walk);
+		const float r = Catalog::gBuildPower[con] * float(g + 1) / (2.f * lathe) * dur / (dur + walk) * PnLabFedShare(con, myBP);
 		if (r > ratio) {
 			ratio = r;
 			durS = dur;
@@ -1677,6 +1677,28 @@ CCircuitUnit@ PnAssistLab(CCircuitUnit@ unit, float &out ratio, float &out durS)
 		}
 	}
 	return best;
+}
+
+// ...AND ONLY AS FAR AS THE INCOME FEEDS IT: a hand on the lab draws the constructor's metal and energy at its own
+// power, and what the slack cannot pay makes nothing sooner, while the commander's own start was charged the same
+// shortage as a wait (PnScoreRaw's queue).
+float PnLabFedShare(int con, float myBP)
+{
+	const float bt = Catalog::gBuildTime[con];
+	if ((bt <= 0.f) || (myBP <= 0.f))
+		return 1.f;
+	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float lk = (look > 1.f) ? look : 30.f;
+	float f = 1.f;
+	const float dM = myBP * Catalog::gCostM[con] / bt;
+	const float dE = myBP * Catalog::gCostE[con] / bt;
+	const float slackM = Eco::MInc() + Eco::MCur() / lk - MPullSmooth();
+	const float slackE = Eco::EInc() - ConvUseE() + Eco::ECur() / lk - EPullSmooth();
+	if ((dM > 0.f) && (slackM / dM < f))
+		f = slackM / dM;
+	if ((dE > 0.f) && (slackE / dE < f))
+		f = slackE / dE;
+	return (f > 0.f) ? f : 0.f;
 }
 
 int gPnAssistN = 0, gPnAssistLogAt = 0;
