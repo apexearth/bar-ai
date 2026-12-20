@@ -2177,9 +2177,19 @@ float PnCheapBP(int d, float &out costM)
 int gPnGuardDef = -2;
 int gPnGuardStamp = -1;
 int gPnGuardLogAt = 0;
+array<string> gPnGuardPick;
+array<int> gPnGuardPickN;
 // OUR SIDE'S GUN, not the game's cheapest: Cortex and Legion were offered Armada's tower, which no hand of theirs builds,
 // so no guard, front-line gun or extractor pair ever stood for them (Comet 12-19: 0-285 metal of towers by minute 8
 // to v0.5.28's 750-945, one spot rebuilt four times)
+string PnGuardPicks()
+{
+	string o = "";
+	for (uint i = 0; i < gPnGuardPick.length(); ++i)
+		o += ((i > 0) ? "," : "") + gPnGuardPick[i] + ":" + gPnGuardPickN[i];
+	return o;
+}
+
 int PnGuardDef()
 {
 	if ((gPnGuardDef != -2) && (gPnGuardStamp == gOwnStamp))
@@ -2409,20 +2419,54 @@ void PnMexGuards()
 		const float hz = lost;
 		// ...AND THE BUILDINGS IN ITS REACH, lost at the raid rate the extractor is: credited the extractor alone, no seat
 		// guarded its base, and BARb's raiders took a lab, plants, 8 solars and nanos by minute 8 (4v4 Comet, 12-19)
-		const float bldKept = PfBldStakeAt(at, r) * BareMexHzAt(at) * held;
-		float gain = g * (1.f + growK * g / ((P > g) ? P : g)) * lost + bldKept;
+		// EVERY GUN WE CAN RAISE HERE, EACH CREDITED WITH WHAT ITS OWN REACH COVERS: offered only the cheapest tower at its
+		// range, a Punisher beside an extractor was worth that one extractor though it keeps every stream and building
+		// inside 1,245, and light towers were 86% of our guns (114 a game; v0.5.28, pricing reach as area, 51% with 11
+		// Punishers and 7.5 heavy lasers; 4v4 Comet 12-20)
+		// ...AND WITH THE SHARE OF THE RAID ITS OWN FIRE STOPS: credited with stopping all of it whatever it was, one light
+		// tower beat every gun on price and stood alone where the raid killed it (43 finished ones lost a game to v0.5.28's 10)
+		const array<int>@ guardGuns = PnLineGuns();
+		const float raidK = KnotWave(Catalog::gCostM[d]) * PfTowerKill(d) / Catalog::gCostM[d];
+		Want c;
+		float bldKept = 0.f, gain = 0.f;
+		const uint nGuns = (guardGuns.length() > 0) ? guardGuns.length() : 1;
+		for (uint gi = 0; gi < nGuns; ++gi) {
+			const int gd = (guardGuns.length() > 0) ? guardGuns[gi] : d;
+			const float rG = (Catalog::gLandRange[gd] > 0.f) ? Catalog::gLandRange[gd] : r;
+			const float sG = (rG > r) ? (MexStreamM(at, rG) / MexWorthHorizon()) : g;
+			const float bldG = PfBldStakeAt(at, rG) * BareMexHzAt(at) * held;
+			const float kG = PfTowerKill(gd);
+			const float stopG = (kG > 0.f) ? (kG / (kG + raidK)) : 0.f;
+			const float gainG = (sG * (1.f + growK * sG / ((P > sG) ? P : sG)) * lost + bldG) * stopG;
+			if (gainG <= 0.f)
+				continue;
+			float hcG = 0.f;
+			const float bpG = (gd == d) ? bp : PnStartBP(gd, hcG);
+			if (bpG <= 0.f)
+				continue;
+			Want cg;
+			cg.kind = WK_PROTECT;
+			@cg.def = Catalog::Def(gd);
+			cg.pos = at;
+			ValueOf(gd, gainG, 0.f, bpG, cg, false);
+			if (cg.value > c.value) {
+				c = cg;
+				gain = gainG;
+				bldKept = bldG;
+				c.keptM = (sG * lost + bldG) * stopG;
+			}
+		}
 		if ((gain <= 0.f) && (++nG0 > 0))
 			continue;
-		Want c;
-		c.kind = WK_PROTECT;
-		@c.def = def;
-		c.pos = at;
-		ValueOf(d, gain, 0.f, bp, c, false);
 		if ((c.value <= 0.f) && (++nV0 > 0))
 			continue;
-		c.keptM = g * lost + bldKept;
-		PnOffer(c, PN_ASK, -1, PN_GUARD_STEP);
+		PnOffer(WantCopy(c), PN_ASK, -1, PN_GUARD_STEP);
 		++n;
+		if (c.def !is null) {
+			const int pk = gPnGuardPick.find(c.def.GetName());
+			if (pk < 0) { gPnGuardPick.insertLast(c.def.GetName()); gPnGuardPickN.insertLast(1); }
+			else ++gPnGuardPickN[pk];
+		}
 		if (gain > bestG) {
 			bestG = gain;
 			bestHz = hz;
@@ -2437,7 +2481,10 @@ void PnMexGuards()
 	if (ai.frame >= gPnGuardLogAt) {
 		gPnGuardLogAt = ai.frame + 30 * SECOND;
 		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + "[r" + int(MexCoverR(r)) + covS + "]" + " g0=" + nG0 + " v0=" + nV0
-				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " bld=" + formatFloat(bestB, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " dispS=" + int(bestDs) + " dispH=" + int(bestDh) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1));
+				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " bld=" + formatFloat(bestB, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " dispS=" + int(bestDs) + " dispH=" + int(bestDh) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1)
+				+ " picks=" + PnGuardPicks());
+		gPnGuardPick.resize(0);
+		gPnGuardPickN.resize(0);
 	}
 }
 
