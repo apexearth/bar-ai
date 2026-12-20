@@ -1466,6 +1466,32 @@ bool ComLeashed(CCircuitUnit@ unit, Want@ w, const AIFloat3& in at)
 int gHotRoadHeld = 0;
 int gUnreachHeld = 0;
 int gUnreachLogN = 0;
+// Seconds until one of our standing plants could make this hand again; the horizon where none can.
+array<int> gHandRepAt;
+array<float> gHandRepS;
+float HandReplaceS(int ud, float horizon)
+{
+	if (gHandRepAt.length() <= uint(ud)) {
+		gHandRepAt.resize(ud + 1);
+		gHandRepS.resize(ud + 1);
+	}
+	if (gHandRepAt[ud] != ai.frame + 1) {
+		gHandRepAt[ud] = ai.frame + 1;
+		float bp = 0.f;
+		for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+			CCircuitUnit@ f = Factory::gFacUnits[fi];
+			if ((f is null) || (f.circuitDef is null))
+				continue;
+			const int fd = int(f.circuitDef.id);
+			if ((Catalog::gBuildPower[fd] > bp) && (Catalog::BuildsOf(fd).find(ud) >= 0))
+				bp = Catalog::gBuildPower[fd];
+		}
+		const float s = (bp > 0.f) ? (Catalog::gBuildTime[ud] / bp) : horizon;
+		gHandRepS[ud] = (s < horizon) ? s : horizon;
+	}
+	return gHandRepS[ud];
+}
+
 // What a hand's death costs. A commander lost is the game: everything we hold, and every second of the economy we
 // would have made over the horizon a job's worth is counted on; staked at holdings alone he was worth 874 metal at
 // minute 2 and walked to a spot priced at 58% death (Altair 12-15: 5 of 15 losses were his trips past mid-map).
@@ -1476,11 +1502,14 @@ float HandStakeM(CCircuitUnit@ unit)
 	// against an extractor's 900 s of income, every road read worth walking, and hands went one after another into a
 	// light tower seen at mid-map (12-18 1v1s: 280-660 metal of constructors killed on their half by minute 20, BARb
 	// 0-71)
+	// ...but only until a plant replaces it: over the whole horizon an early constructor was staked at ~3,900 metal
+	// against an extractor's ~1,400, any road with a raider on it read below zero, and the 12-17 to 12-18 drop vs
+	// v0.5.28 on six maps was this and the saving ramp (x1.28 -> x0.21 income at 20 min, bisected 12-19)
 	if (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
 		const int ud = int(unit.circuitDef.id);
 		const float all = EffBP(0.f);
 		const float sh = (all > 1.f) ? (Catalog::gBuildPower[ud] / all) : 1.f;
-		return Catalog::gCostM[ud] + EcoPowerM() * ((hRaw > 1.f) ? hRaw : 900.f) * ((sh < 1.f) ? sh : 1.f);
+		return Catalog::gCostM[ud] + EcoPowerM() * HandReplaceS(ud, (hRaw > 1.f) ? hRaw : 900.f) * ((sh < 1.f) ? sh : 1.f);
 	}
 	return gAssetsM + ArmyValue() + EcoPowerM() * ((hRaw > 1.f) ? hRaw : 900.f);
 }

@@ -1073,16 +1073,7 @@ Want@ LabAssistGuard(CCircuitUnit@ unit, const Want& in priced)
 		const float saved = R * drain / (B * (B + drain));
 		const float occ = R / (B + drain);
 		const float walkSec = (speed > 1.f) ? (me.distance2D(fp) / speed) : 60.f;
-		float over = (over0 > drain) ? drain : over0;
-		// THE OVERFLOW IS SPENT ONLY AS FAR AS THE ENERGY LEFT OVER PAYS ITS SHARE: with energy binding, the lab's draw
-		// comes out of the extractor and generator frames, and guards credited with the spilling metal won 14 of 16 bids by
-		// minute 4 on Full Metal Plate while extractors stood 5 against v0.5.28's 15 (12-18)
-		if ((over > 0.f) && (Catalog::gCostE[d] > 0.f)) {
-			const float eFree = Eco::EInc() - Eco::EPull();
-			const float eCan = (eFree > 0.f) ? (eFree * Catalog::gCostM[d] / Catalog::gCostE[d]) : 0.f;
-			if (over > eCan)
-				over = eCan;
-		}
+		const float over = (over0 > drain) ? drain : over0;
 		Want g;
 		g.kind = WK_ASSIST;
 		g.pos = fp;

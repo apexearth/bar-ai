@@ -1412,20 +1412,6 @@ float PnContactShare(PnProj@ p, int g)
 	return (slack >= ready) ? 0.f : (1.f - slack / ready);
 }
 
-// The share of an economy start's worth it earns: the seconds it saves the plan over the seconds its hands spend, to 1;
-// -1 where the plan's ratio stands in full (started work, plants, tech, or no plan)
-float PnSaveShare(PnProj@ p)
-{
-	const int k = p.w.kind;
-	if (!((p.t is null) || p.t.IsDead()) || (gPnEtaBase >= ETA_BIG) || !(p.eta > 0.f)
-			|| !((k == WK_MEX) || (k == WK_MEXUP) || (k == WK_ENERGY) || (k == WK_GEO) || (k == WK_NANO) || (k == WK_TECH))
-			|| ((k == WK_TECH) && PnTechRunning(p)))
-		return -1.f;
-	const float own = (p.w.buildSec > 1.f) ? p.w.buildSec : 1.f;
-	const float f = (gPnEtaBase + own - p.eta) / own;
-	return (f < 0.f) ? 0.f : ((f < 1.f) ? f : 1.f);
-}
-
 void PnScaleOne(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
@@ -1441,16 +1427,6 @@ void PnScaleOne(PnProj@ p)
 	} else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta) : (p.rowM * (PnEtaRef(0.f) / p.eta) + p.svA);
-		// A BUILD THAT BRINGS THE TARGET NO NEARER THAN NOT BUILDING IT IS WORTH NOTHING TO THE ECONOMY: read as a ratio to
-		// the best plan, any build landing near the plan as it stands scored close to the best whenever nothing shortened
-		// it much, and the seat raised winds and advanced solars past minute 30 at 0.8-0.9 with 9,000 E/s spilling. The
-		// ratio stands in full for a build that saves the plan at least the seconds its hands spend on it, and falls to
-		// nothing as the saving does. Read instead as its share of the best start's saving, every build but the best lost
-		// most of its worth and income at minute 8 fell 32 -> 21 (12-18). Plants and tech keep the ratio: a lab's plan reads
-		// slower than no start at minute 0, and scored by its saving no first lab stood in 15 of 16 games (12-17)
-		const float f = PnSaveShare(p);
-		if (f >= 0.f)
-			p.sv = p.rowM * (PnEtaRef(0.f) / p.eta) * f + p.svA;
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
