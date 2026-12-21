@@ -3051,6 +3051,52 @@ def lost_to_outranged(s: Seat):
     return lost * 10.0 / mins
 
 
+def guns_lost_outranged(s: Seat):
+    """His 12-21: a defence the enemy can kill from outside its reach only delays them, which is worth little, so guns
+    must be priced against the range they field and will field at T2. Metal of our finished ground guns an enemy ground
+    unit or turret with a longer ground weapon killed, per 10 minutes played."""
+    if not s.stats:
+        return None
+    mins = s.stats[-1]["frame"] / 1800.0
+    if mins < 5:
+        return None
+    _ground_range("")
+    done = set(s.done_deaths)
+    lost = 0.0
+    for f, unit, killer in s.deaths:
+        if (f, unit) not in done or (f, unit) not in s.foe_deaths or killer in _FLIES:
+            continue
+        if unit not in ADV_GUNS and not unit.endswith(("llt", "lht", "hlt", "hllt", "rl", "pun", "mg", "dtr", "maw", "claw")):
+            continue
+        own = _ground_range(unit)
+        if own > 0 and _ground_range(killer) > own:
+            lost += s.cost.get(unit, 0.0)
+    return lost * 10.0 / mins
+
+
+NANO_TURRET = re.compile(r"^(arm|cor|leg)nanotc(t2)?$")
+
+
+def guns_unrepaired_share(s: Seat):
+    """His 12-21: construction turrets behind the guns keep them healed, so an attack cannot slowly kill a defence and
+    has to come in large to break through. Share of our standing ground-gun metal with no construction turret within
+    its build reach (400 elmos), minutes 10-20, mean over the building snapshots; None with no gun standing."""
+    tot = bare = 0.0
+    for f in sorted(s.bld_snaps):
+        if f < 10 * 1800 or f > 20 * 1800:
+            continue
+        snap = s.bld_snaps[f]
+        nanos = [(x, z) for n, x, z in snap if NANO_TURRET.match(n)]
+        for n, x, z in snap:
+            if n not in ADV_GUNS and not n.endswith(("llt", "lht", "hlt", "hllt", "rl", "pun", "mg", "dtr", "maw", "claw")):
+                continue
+            m = s.cost.get(n, 0.0) or _air(n)[3]
+            tot += m
+            if not any((x - nx) ** 2 + (z - nz) ** 2 <= 400.0 ** 2 for nx, nz in nanos):
+                bare += m
+    return bare / tot if tot > 0 else None
+
+
 _AIR: dict[str, tuple[bool, float, float, float]] = {}   # unit -> (flies, ground range, anti-air range, metal)
 
 
@@ -3463,6 +3509,8 @@ CHECKS = [
     ("largest unit type, share of army metal", one_type_army_share, "mean", 0.05, None),
     ("standout share of army (neg)", standout_share_neg, "mean", 0.10, None),
     ("metal lost to shorter-ranged killers /10min", lost_to_outranged, "median", 250.0, 0.0),
+    ("gun metal lost to longer-ranged killers /10min", guns_lost_outranged, "mean", 100.0, None),
+    ("gun metal with no construction turret in reach, min 10-20", guns_unrepaired_share, "mean", 0.10, None),
 ]
 
 
