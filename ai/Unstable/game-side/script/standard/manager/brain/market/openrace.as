@@ -230,10 +230,33 @@ float OpenRaceFighterV(int fd, float lineBp, float H, float tR, float A, float a
 	}
 	const float deny = kills * perKill;
 	const float tP = (tR > tB) ? tR : tB;
-	const float prot = (tP < H) ? (holdF - hold0) * iTeam * (H - tP) : 0.f;
+	// it holds only while it lives (12-21): once their wave is on it, its share of their fire ends it; credited the
+	// whole horizon, one 43-metal raider held 354 of our income against a constructor's 175 of spots
+	float holdS = H - tP;
+	const float eDpsP = (gEbArmyAt + gEbRs * tP) * gEbQD + gEbComDps;
+	if ((eDpsP > 0.f) && (Catalog::gCostM[fd] > 0.f)) {
+		const float lifeP = Catalog::gHealth[fd] * (A + c) / (Catalog::gCostM[fd] * eDpsP);
+		if (lifeP < holdS)
+			holdS = lifeP;
+	}
+	const float prot = (tP < H) ? (holdF - hold0) * iTeam * holdS : 0.f;
 	terms = " tB=" + int(tB) + " tA=" + int(tA) + " str=" + int(c) + " holdF=" + NnF(holdF, 2) + " kills=" + NnF(kills, 1)
-		+ " deny=" + int(deny) + " prot=" + int(prot);
+		+ " deny=" + int(deny) + " holdS=" + int(holdS) + " prot=" + int(prot);
 	return deny + prot;
+}
+
+float OpenRaceComHoldM()
+{
+	const int bd = gSmhWalkDef;
+	if ((gPnComDef <= 0) || (bd <= 0) || (Builder::gComm is null))
+		return 0.f;
+	const float sBasic = Catalog::gSurfDps[bd] * Catalog::gHealth[bd];
+	if (sBasic <= 0.f)
+		return 0.f;
+	const float one = sqrt(Catalog::gSurfDps[gPnComDef] * Catalog::gHealth[gPnComDef] / sBasic) * Catalog::gCostM[bd];
+	array<Id>@ mates = ai.GetTeamIds();
+	const float n = ((mates is null) || (mates.length() == 0)) ? 1.f : float(mates.length());
+	return one * n;
 }
 
 // The race's clock: horizon, their raiders' arrival, our army and its hold against what arrives.
@@ -243,7 +266,10 @@ void OpenRaceClock(int fid, float &out H, float &out tR, float &out A, float &ou
 	PrTuneFill();
 	H = PayH();
 	arrive = gSmhArrive;
-	A = Military::TeamArmyCost() + ArmyInFlightM();
+	// EVERY SEAT'S COMMANDER HOLDS TOO (12-21): ~7 basic fighters in one body, standing in our base. Left out, our
+	// buildings read as lost to their first wave (hold0=0.01), a raider's protection read 700 to a constructor's 67,
+	// and every first lab built raiders while their side took two to four extractors a seat
+	A = Military::TeamArmyCost() + ArmyInFlightM() + OpenRaceComHoldM();
 	if (A < 0.f)
 		A = 0.f;
 	hold0 = (A + arrive > 1.f) ? A / (A + arrive) : 1.f;

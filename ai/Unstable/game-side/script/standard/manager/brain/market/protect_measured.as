@@ -247,14 +247,20 @@ float BareMexHzF(float f)
 	DefMeasuredOn();
 	// ...per extractor, as it was measured: divided over our bare count, it read home extractors 5-10 times safer than
 	// the 4v4 Comet deaths (rear 0.0010-0.0024/s each, prior 0.0014) and no seat guarded one before minute 6 (12-19)
-	float d = CbPrior(0, f) / CbPrior(0, 1.f), e = gDmH;
+	// ONE RATE, THE FRONT'S, READ FROM EVERY BAND (12-21): a bare second at home is a front second scaled by how much
+	// safer home is. Each band apart, a band we never built in read the prior forever (one death per two minutes),
+	// every spot past our base read keep=0 and minutes 2-4 went to towers and solars while neither side lost an
+	// extractor before minute 6 in three 4v4s
+	const float s1 = CbPrior(0, 1.f);
+	if (s1 <= 0.f)
+		return 0.f;
+	float d = 1.f, e = gDmH;
 	for (int b = 0; b < BM_BINS; ++b) {
-		const float u = (BM_F0 + (float(b) + 0.5f) * BM_W - f) / 0.15f;
-		const float k = 1.f / (1.f + u * u * u * u);
-		d += k * gBmDie[b];
-		e += k * gBmExp[b];
+		const float sb = CbPrior(0, BM_F0 + (float(b) + 0.5f) * BM_W) / s1;
+		d += gBmDie[b];
+		e += gBmExp[b] * sb;
 	}
-	return d / e * ThreatMul();
+	return d / e * (CbPrior(0, f) / s1) * ThreatMul();
 }
 
 float BareMexHzAt(const AIFloat3& in at)

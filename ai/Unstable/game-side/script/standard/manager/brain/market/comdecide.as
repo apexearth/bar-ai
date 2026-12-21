@@ -159,6 +159,83 @@ bool ComWins(float hp, float after)
 	return after >= COM_RETREAT_HEALTH * hp;
 }
 
+// WHAT A GROUP ON OUR BUILDINGS COSTS WHILE HE WORKS (his 12-21: one raider took the lab while he built beside it): he
+// weighed only what comes for him, so a group busy on the lab, a solar line or his forward extractor never entered it.
+// Staying loses what stands in its reach, at the share it beats the guns there; going costs his hand time out, through
+// the fight and back. He goes where he wins the fight and the first is the larger.
+bool gCsDefend = false;
+AIFloat3 gCsDefAt(-1.f, 0.f, -1.f);
+float gCsDefLost = 0.f, gCsDefCost = 0.f;
+int gCsDefN = 0, gCsDefLogAt = -999999;
+void ComDefendPick(CCircuitUnit@ u, const AIFloat3& in here, float hpMax)
+{
+	gCsDefend = false;
+	const int cd = int(u.circuitDef.id);
+	const float spd = (Catalog::gSpeed[cd] > 1.f) ? Catalog::gSpeed[cd] : 1.f;
+	const float rate = WalkRateWith(Catalog::gBuildPower[cd], Wage());
+	float bestNet = 0.f, topLost = -1.f, topCost = 0.f, topD = 0.f;
+	int seen = 0, staked = 0, lose = 0;
+	const int nG = aiEnemyMgr.GetEnemyGroupCount();
+	for (int gi = 0; gi < nG; ++gi) {
+		const AIFloat3 gp = aiEnemyMgr.GetEnemyGroupPos(gi);
+		if (!OnMap(gp))
+			continue;
+		float dps = 0.f, hpS = 0.f;
+		int n = 0, tier = 0;
+		const int nU = aiEnemyMgr.GetEnemyGroupUnitCount(gi);
+		for (int k = 0; k < nU; ++k) {
+			const int d = aiEnemyMgr.GetEnemyGroupUnitDef(gi, k);
+			if (!Catalog::ValidId(d) || !Catalog::gMobile[d] || Catalog::gFlyer[d]
+				|| (Catalog::gSurfT[d] <= 0.f) || (Catalog::gSurfDps[d] <= 0.f))
+				continue;
+			++n;
+			dps += ComFoeDps(d);
+			hpS += Catalog::gHealth[d];
+			const int t = DefTier(d);
+			if (t > tier)
+				tier = t;
+		}
+		if ((n == 0) || (dps <= 0.f))
+			continue;
+		const float stake = StakeAt(gp, GroupMobileReach(gi, false) + 64.f);
+		++seen;
+		if (stake <= 0.f)
+			continue;
+		++staked;
+		float gd = 0.f, gh = 0.f;
+		ComGunAt(gp, gd, gh);
+		const float tGuns = (gd > 0.f) ? (hpS / gd) : 1e6f;
+		const float tFoe = (gh > 0.f) ? (gh / dps) : 0.f;
+		const float lost = stake * tGuns / (tGuns + tFoe);
+		float secs = 0.f;
+		const float after = ComFightHpAfter(gCsHp, hpMax, gCsMyDps, gd, gh, dps, hpS, 0.f, n, secs);
+		if ((after <= 0.f) || (after < ComBar(u, gCsHp, tier))) {
+			++lose;
+			continue;
+		}
+		const float cost = (2.f * here.distance2D(gp) / spd + secs) * rate;
+		if ((topLost < 0.f) || (lost - cost > topLost - topCost)) {
+			topLost = lost;
+			topCost = cost;
+			topD = here.distance2D(gp);
+		}
+		if (lost - cost > bestNet) {
+			bestNet = lost - cost;
+			gCsDefend = true;
+			gCsDefAt = gp;
+			gCsDefLost = lost;
+			gCsDefCost = cost;
+		}
+	}
+	if ((staked > 0) && (ai.frame - gCsDefDbgAt >= 30 * SECOND)) {
+		gCsDefDbgAt = ai.frame;
+		AiLog(Factory::T() + "apex: com-defend-top t=" + ai.teamId + " groups=" + seen + " onStake=" + staked + " lose=" + lose
+			+ " lost=" + int(topLost) + " cost=" + int(topCost) + " d=" + int(topD) + " rate=" + formatFloat(rate, "", 0, 2)
+			+ " go=" + (gCsDefend ? 1 : 0));
+	}
+}
+int gCsDefDbgAt = -999999;
+
 // The health a fight must leave him for him to take it, by the tier he faces.
 float ComBar(CCircuitUnit@ u, float hp, int tier)
 {
@@ -251,6 +328,7 @@ float gCsFwd = 0.f;
 float gCsHpPrev = 1.f;
 int gCsHpPrevAt = -1;
 bool gCsHurtUnseen = false;
+float gCsHurtRate = 0.f;  // health share lost per second to what we cannot see
 AIFloat3 gCsSafe;
 AIFloat3 gCsFoeAt;
 AIFloat3 gCsHere;
@@ -412,6 +490,7 @@ void ComAssess(CCircuitUnit@ u)
 	gCsHere = here;
 	gCsHp = u.GetHealthPercent();
 	gCsHurtUnseen = (gCsHpPrevAt >= 0) && (gCsHp < gCsHpPrev - 0.005f);
+	gCsHurtRate = (gCsHurtUnseen && (ai.frame > gCsHpPrevAt)) ? (gCsHpPrev - gCsHp) * float(SECOND) / float(ai.frame - gCsHpPrevAt) : 0.f;
 	gCsHpPrev = gCsHp;
 	gCsHpPrevAt = ai.frame;
 	gCsMyDps = Catalog::gSurfDps[cd];
@@ -579,9 +658,21 @@ void ComAssess(CCircuitUnit@ u)
 	gCsTowersK = 0;
 	gCsBar = ComBar(u, gCsHp, gCsTier);
 	gCsWin = true;
+	// AN UNSEEN HIT IS PRICED BY ITS RATE (12-21): he leaves when, at the health it is taking per second, staying
+	// longer would cost him the walk out above his bar. Any scratch sent him home before -- 3% at 2.4 min, nothing in
+	// sight, a forward commander walked back from the line he was building
+	gCsHurtUnseen = gCsHurtUnseen && ((gCsHp - gCsBar) <= gCsHurtRate * gCsSafeS);
+	ComDefendPick(u, here, hpMax);
 	if (!gCsThreat) {
 		// Losing health with nothing seen is an attacker under the fog.
-		gCsRule = gCsHurtUnseen ? COM_RETREAT : COM_WORK;
+		gCsRule = gCsHurtUnseen ? COM_RETREAT : (gCsDefend ? COM_FIGHT : COM_WORK);
+		if (gCsDefend && (ai.frame - gCsDefLogAt >= 5 * SECOND)) {
+			gCsDefLogAt = ai.frame;
+			++gCsDefN;
+			AiLog(Factory::T() + "apex: com-defend t=" + ai.teamId + " at=" + int(gCsDefAt.x) + "," + int(gCsDefAt.z)
+				+ " d=" + int(here.distance2D(gCsDefAt)) + " lost=" + int(gCsDefLost) + " cost=" + int(gCsDefCost)
+				+ " hp=" + int(gCsHp * 100.f) + " n=" + gCsDefN);
+		}
 		// A retreat runs to where it was going while what sent him still chases: the threat drops
 		// out of his scan as he leaves, and turning back walked him into it again. Dead, walking
 		// off, or left behind, it no longer does (his 10-13: "cancel the walk home if they're
@@ -1014,7 +1105,7 @@ void ComEnforce(CCircuitUnit@ u)
 		if ((ty == int(Task::Type::RETREAT)) && !ship && !(gEfrOn && (gComDec == COM_FIGHT)))
 			return;
 		// a fight lets work within his reach go on; with the base going down, a gun only
-		if ((gComDec == COM_FIGHT) && (bt >= 0) && (bt != int(Task::BuildType::PATROL))
+		if ((gComDec == COM_FIGHT) && !(gCsDefend && !gCsThreat) && (bt >= 0) && (bt != int(Task::BuildType::PATROL))
 			&& (!ship || (bt == int(Task::BuildType::DEFENCE)))
 			&& (t.GetBuildPos().distance2D(gCsHere) <= u.circuitDef.GetBuildDistance() + 100.f))
 			return;
@@ -1142,8 +1233,10 @@ IUnitTask@ ComDecisionTask(CCircuitUnit@ u)
 		// The base's attackers are on our ground and busy with it: no chase.
 		const bool ship = gShip && OnMap(gShipAt);
 		const bool rush = gEfrOn && !gShip && OnMap(gEfrAt);   // comrush.as: the effigy pays for his death there
-		const bool close = rush || ship || (gCsThreat && OnMap(gCsFoeAt)
-			&& (gCsFoeSpd <= Catalog::gSpeed[int(u.circuitDef.id)]) && !ComFar(gCsFoeAt));
+		const bool onFoe = gCsThreat && OnMap(gCsFoeAt)
+			&& (gCsFoeSpd <= Catalog::gSpeed[int(u.circuitDef.id)]) && !ComFar(gCsFoeAt);
+		const bool defend = !gCsThreat && gCsDefend && OnMap(gCsDefAt);
+		const bool close = rush || ship || onFoe || defend;
 		const bool leaving = !close && onPatrol && OnMap(gComRetTo)
 			&& (held.GetBuildPos().distance2D(gComRetTo) < 300.f);
 		if (ship && Builder::gHomeSet) {
@@ -1166,7 +1259,7 @@ IUnitTask@ ComDecisionTask(CCircuitUnit@ u)
 			}
 		}
 		if (close || leaving) {
-			const AIFloat3 at = rush ? gEfrAt : (close ? gCsFoeAt : gCsHere);
+			const AIFloat3 at = rush ? gEfrAt : (defend ? gCsDefAt : (close ? gCsFoeAt : gCsHere));
 			if (close && onPatrol && (held.GetBuildPos().distance2D(at) < 300.f))
 				return held;
 			// A move, not a patrol: a patrolling builder repairs whatever is in reach, which

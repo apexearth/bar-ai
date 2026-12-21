@@ -18,6 +18,7 @@ final class PnProj {
 	int seen = 0;
 	int seenRound = 0;  // the census that last offered it
 	bool gone = false;  // off the list
+	bool movedLog = false;
 	int started = -1;
 	int askUd = -1;
 	int askStep = -1;
@@ -62,6 +63,8 @@ int PnGroup(int kind, int sc = -1)
 {
 	if ((kind == WK_SUPER) && ((sc == SC_GANTRY) || (sc == SC_AIRPLANT)))
 		return int(Brain::ARMY);
+	if ((kind == WK_NANO) && (sc == NS_FORT))
+		return int(Brain::DEFENCE);
 	if ((kind == WK_NANO) || (kind == WK_ASSIST))
 		return int(Brain::BUILDPOWER);
 	if ((kind == WK_PROTECT) || (kind == WK_SENSE) || (kind == WK_SUPER))
@@ -898,7 +901,7 @@ void PnPriceIn(PnProj@ p)
 		gPnBestKN[pc] = p.w.value;
 	p.etaN = ETA_BIG;
 	p.svAN = 0.f;
-	if ((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH) || (p.w.kind == WK_NANO) || (PnGroup(p.w.kind, p.w.spotId) == int(Brain::ARMY))) {
+	if ((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH) || ((p.w.kind == WK_NANO) && (p.w.spotId != NS_FORT)) || (PnGroup(p.w.kind, p.w.spotId) == int(Brain::ARMY))) {
 		// a started frame is not its own competition
 		const float ownRun = ((p.t !is null) && !p.t.IsDead()) ? (PnLatheRate(p) * (1.f - gPnArmyConShare)) : 0.f;
 		gPnArmyCap -= ownRun;
@@ -1162,7 +1165,7 @@ void PnDeps()
 		// metal was owed, and 20 extractors a game fell after minute 10 to 3 guns started)
 		if ((p.w.kind == WK_MEX) || (p.w.kind == WK_MEXUP))
 			mAdd = DPowerOf(p.w, d);
-		else if (p.w.kind == WK_PROTECT)
+		else if ((p.w.kind == WK_PROTECT) || ((p.w.kind == WK_NANO) && (p.w.spotId == NS_FORT)))
 			mAdd = p.w.keptM;
 		else if (p.w.kind == WK_CONVERT) {
 			mAdd = DPowerOf(p.w, d);
@@ -1793,6 +1796,111 @@ int PnFind(Want@ w)
 	return -1;
 }
 
+// A GUN KEEPS NOTHING UNTIL SOMETHING CAN REACH IT (his 12-21: solar, extractor, light tower, extractor, light tower,
+// then the lab, with their lab not yet up; our team 70 income at minute 4 to their 85). Their first armed unit reaches
+// this site once their commander raises a plant, builds the quickest unit and walks it here; a gun started earlier than
+// that less its own build holds metal idle that the economy could compound, so it is worth the share of its standing
+// time the slack does not cover. Guards were read as income from the moment they stood, and towers came before the lab
+// in every game since 12-19. Their plant is taken to start no sooner than ours did, as they start where we do: read as a
+// lab at the first second, the first raider was due at 50 s, while our first loss to them came at 2.4-4.0 minutes in
+// all of 12 games.
+float gPnFirstPlantS = -1.f;
+float PnArriveFrom()
+{
+	const float now = float(ai.frame) / float(SECOND);
+	if (gPnFirstPlantS < 0.f) {
+		for (uint i = 0; i < gPn.length(); ++i)
+			if ((gPn[i].w.kind == WK_PLANT) && (gPn[i].t !is null))
+				gPnFirstPlantS = now;
+		if (Factory::gFacUnits.length() > 0)
+			gPnFirstPlantS = now;
+	}
+	return (gPnFirstPlantS >= 0.f) ? gPnFirstPlantS : now;
+}
+// HOW LONG THE COMMANDER HOLDS A SITE: while his work keeps him in reach of it -- the job he is on and the jobs
+// queued for him there. 0 when he is out of reach
+float PnComStayS(const AIFloat3& in pos)
+{
+	CCircuitUnit@ com = Builder::gComm;
+	if ((gPnComDef <= 0) || (com is null) || (pos.distance2D(com.GetPos(ai.frame)) > Catalog::gMaxRange[gPnComDef]))
+		return 0.f;
+	const float bpC = (Catalog::gBuildPower[gPnComDef] > 1.f) ? Catalog::gBuildPower[gPnComDef] : 1.f;
+	float stayS = 0.f;
+	IUnitTask@ ct = com.task;
+	CCircuitUnit@ fr = (ct !is null) ? ct.target : null;
+	if ((fr !is null) && (fr.circuitDef !is null) && (ct.GetBuildPos().distance2D(pos) <= Catalog::gMaxRange[gPnComDef]))
+		stayS += (1.f - Requests::Progress(ct)) * Catalog::gBuildTime[int(fr.circuitDef.id)] / bpC;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ q = gPn[i];
+		if ((q.t is null) && (q.askUd == gPnComDef) && (q.w.def !is null) && (q.w.kind != WK_PROTECT)
+				&& (q.w.pos.distance2D(pos) <= Catalog::gMaxRange[gPnComDef]))
+			stayS += Catalog::gBuildTime[int(q.w.def.id)] / bpC;
+	}
+	return stayS;
+}
+
+float PnGuardOnTime(const Want@ w)
+{
+	PnArmFill();
+	const float dM = PnFoeDistAt(w.pos);
+	if ((dM < 0.f) || (gPnArmV[0].length() == 0))
+		return 1.f;
+	const float now = float(ai.frame) / float(SECOND);
+	const float from = PnArriveFrom();
+	float arrive = -1.f;
+	for (uint e = 0; e < gPnArmV[0].length(); ++e) {
+		if (gPnArmV[0][e] <= 0.f)
+			continue;
+		const float t = from + gPnArmLab[0][e] + gPnArmUnit[0][e] + dM / gPnArmV[0][e];
+		if ((arrive < 0.f) || (t < arrive))
+			arrive = t;
+	}
+	if (arrive < 0.f)
+		return 1.f;
+	// ...NOR WHILE THE COMMANDER STANDS THERE (his 12-21): the tower is due when he leaves
+	const float stayS = PnComStayS(w.pos);
+	if (now + stayS > arrive)
+		arrive = now + stayS;
+	float hc = 0.f;
+	float bp = PnStartBP(int(w.def.id), hc);
+	if (bp < 1.f)
+		bp = 100.f;
+	const float ready = gPnQueueS + Catalog::gBuildTime[int(w.def.id)] / bp;
+	const float slack = arrive - now - ready;
+	if (slack <= 0.f)
+		return 1.f;
+	return (slack >= ready) ? 0.f : (1.f - slack / ready);
+}
+
+// THE SITE THE MARKET CHOSE GETS THE GUN THAT HOLDS IT: every gun our hands can start, read on the kept-stream measure
+// there, the best value kept; taken with the market's type, a light tower stood wherever a site was offered.
+Want@ PnBestGunAt(Want@ w)
+{
+	const int d0 = int(w.def.id);
+	w.keptM = PnGunKeptAt(d0, w.pos);
+	if ((ProtClassOf(d0) != PROT_DEF) || (Catalog::gSurfT[d0] <= 0.01f))
+		return w;
+	const array<int>@ guns = PnLineGuns();
+	Want@ best = null;
+	for (uint gi = 0; gi < guns.length(); ++gi) {
+		const int gd = guns[gi];
+		float hc = 0.f;
+		const float bp = PnStartBP(gd, hc);
+		if (bp <= 0.f)
+			continue;
+		const float kept = (gd == d0) ? w.keptM : PnGunKeptAt(gd, w.pos);
+		if (kept <= 0.f)
+			continue;
+		Want@ cg = WantCopy(w);
+		@cg.def = Catalog::Def(gd);
+		ValueOf(gd, kept, 0.f, bp, cg, false);
+		cg.keptM = kept;
+		if ((best is null) || (cg.value > best.value))
+			@best = cg;
+	}
+	return (best is null) ? w : best;
+}
+
 // A project offered again keeps its place; an open one takes the newer price.
 int gPnUnbuildN = 0;
 int gPnUnbuildLogAt = 0;
@@ -1806,7 +1914,13 @@ void PnOffer(Want@ w, int src, int ud, int step)
 		}
 	}
 	if ((w.kind == WK_PROTECT) && (w.keptM <= 0.f) && (w.def !is null))
-		w.keptM = PnGunKeptAt(int(w.def.id), w.pos);
+		@w = PnBestGunAt(w);
+	if ((w.kind == WK_PROTECT) && (w.def !is null)) {
+		const float on = PnGuardOnTime(w);
+		w.keptM *= on;
+		w.gain *= on;
+		w.value *= on;
+	}
 	PnProj@ found = null;
 	if (PnSpotKey(w) >= 0) {
 		@found = PnSpotFind(w);
@@ -2246,6 +2360,71 @@ float PnFoeDistAt(const AIFloat3& in at)
 	return d;
 }
 
+// A GUN KEEPS ONLY WHAT THE ENEMY MEETS IT BEFORE (his 12-21: five towers inside a base whose extractor and solars
+// were the first thing an attacker reached). Coming from their side, an attacker is in the gun's reach before it has a
+// building in its own reach only for buildings no further toward them than the gun's reach less theirs; the rest it
+// shoots first whatever the gun does. Read over the whole circle, a tower behind the base counted every building in
+// front of it as kept, and towers stood inside the base.
+AIFloat3 PnFoeAt(const AIFloat3& in at)
+{
+	AIFloat3 best(-1.f, 0.f, -1.f);
+	float d = -1.f;
+	const AIFloat3 box = aiSetupMgr.GetEnemyBoxCentre();
+	if (OnMap(box)) {
+		best = box;
+		d = at.distance2D(box);
+	}
+	const AIFloat3 anc = Front::FoeAnchor();
+	if (OnMap(anc) && ((d < 0.f) || (at.distance2D(anc) < d)))
+		best = anc;
+	return best;
+}
+
+float PnFoeReach()
+{
+	float w = 0.f, m = 0.f;
+	for (uint d = 1; (gPnOutSeenM > 0.f) && (d < gPnOutSeen.length()); ++d) {
+		if (gPnOutSeen[d] <= 0.f)
+			continue;
+		w += gPnOutSeen[d] * Catalog::gLandRange[d];
+		m += gPnOutSeen[d];
+	}
+	if (m > 0.f)
+		return w / m;
+	PfFoeRangeBuild();
+	return (gPfFoeRange.length() > 0) ? gPfFoeRange[gPfFoeRange.length() / 2] : 0.f;
+}
+
+float PnFrontBldStakeAt(const AIFloat3& in pos, float r)
+{
+	const AIFloat3 foe = PnFoeAt(pos);
+	const float fd = OnMap(foe) ? pos.distance2D(foe) : 0.f;
+	if (fd <= 1.f)
+		return PfBldStakeAt(pos, r);
+	const float ux = (foe.x - pos.x) / fd, uz = (foe.z - pos.z) / fd;
+	const float lead = r - PnFoeReach();
+	PfRebuild();
+	float m = 0.f;
+	if (gPfGNX <= 0)
+		return m;
+	const int cx0 = PfCellLo(pos.x, r, gPfGX0, gPfGCell, gPfGNX);
+	const int cx1 = PfCellHi(pos.x, r, gPfGX0, gPfGCell, gPfGNX);
+	const int cz0 = PfCellLo(pos.z, r, gPfGZ0, gPfGCell, gPfGNZ);
+	const int cz1 = PfCellHi(pos.z, r, gPfGZ0, gPfGCell, gPfGNZ);
+	for (int cz = cz0; cz <= cz1; ++cz) {
+		const int row = cz * gPfGNX;
+		const int e = gPfGStart[uint(row + cx1 + 1)];
+		for (int k = gPfGStart[uint(row + cx0)]; k < e; ++k) {
+			const uint i = uint(gPfGItem[uint(k)]);
+			if (gPfIsMex[i] || (gPfPos[i].distance2D(pos) >= r))
+				continue;
+			if ((gPfPos[i].x - pos.x) * ux + (gPfPos[i].z - pos.z) * uz <= lead)
+				m += gPfWorth[i];
+		}
+	}
+	return m;
+}
+
 // THE SHARE OF ITS STREAM A BARE EXTRACTOR KEEPS over the horizon: until their first raider can reach it, then its
 // measured life exposed (prior: one loss per the exposure the measure starts from). A DEATH COSTS A REBUY, not the
 // rest of the horizon: its metal and energy and the yield missed while a hand walks out and lathes it again. Read as
@@ -2272,28 +2451,21 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 	if ((dM < 0.f) || (gPnArmV[0].length() == 0))
 		return 1.f;
 	float arrive = -1.f, dps = 0.f;
+	const float from = PnArriveFrom();
 	for (uint e = 0; e < gPnArmV[0].length(); ++e) {
-		const float t = gPnArmLab[0][e] + gPnArmUnit[0][e] + dM / gPnArmV[0][e];
+		const float t = from + gPnArmLab[0][e] + gPnArmUnit[0][e] + dM / gPnArmV[0][e];
 		if ((arrive < 0.f) || (t < arrive)) {
 			arrive = t;
 			dps = gPnArmDps[0][e];
 		}
 	}
-	// HIS GUN KEEPS IT ONLY WHILE HE STAYS: the rest of the job he stands at, over the horizon a tower is bought for. Read
-	// as cover for the whole horizon, the extractors beside him priced no guard, and when he walked out the base stood
-	// with none (his 12-16 watch)
-	CCircuitUnit@ com = Builder::gComm;
-	float cov = 0.f;
-	if ((gPnComDef > 0) && (com !is null) && (pos.distance2D(com.GetPos(ai.frame)) <= Catalog::gMaxRange[gPnComDef])) {
-		IUnitTask@ ct = com.task;
-		CCircuitUnit@ fr = (ct !is null) ? ct.target : null;
-		if ((fr !is null) && (fr.circuitDef !is null) && (ct.GetBuildPos().distance2D(pos) <= Catalog::gMaxRange[gPnComDef])) {
-			const int fd = int(fr.circuitDef.id);
-			const float bpC = Catalog::gBuildPower[gPnComDef];
-			const float stayS = (1.f - Requests::Progress(ct)) * Catalog::gBuildTime[fd] / ((bpC > 1.f) ? bpC : 1.f);
-			cov = (stayS >= H) ? 1.f : (stayS / H);
-		}
-	}
+	// HIS GUN KEEPS IT ONLY WHILE HE STAYS (his 12-16 watch), and while he stays nothing takes it (12-21: priced only
+	// on the job under his feet, the spots around a forward commander read keep=0 and his constructors built towers
+	// and solars in minutes 2-4 while neither side lost an extractor before minute 6): exposure starts when he leaves
+	const float stayS = PnComStayS(pos);
+	const float cov = 0.f;
+	if (now + stayS > arrive)
+		arrive = now + stayS;
 	const float hz = BareMexHzAt(pos);
 	const float wait = (arrive > now) ? (arrive - now) : 0.f;
 	const float life = wait + ((hz > 0.f) ? (1.f / hz) : H);
@@ -2368,6 +2540,311 @@ float PnHeldAt(const AIFloat3& in at, int lightD, float lightR)
 	return held * PnLineLets(at);
 }
 
+// THE WAVE A GUN FACES OVER ITS LIFE, AND HOW MUCH OF IT OUTRANGES IT (his 12-21): a defence the enemy can kill from
+// outside its reach only delays them, so a gun stops only the part of the wave it can fire back at. The wave is their
+// armed ground we have seen, by metal, and the advanced line each seen type leads to (the units of the advanced plant
+// its plant's constructors can raise: vehicles seen, advanced vehicles to come), weighted by the share of the gun's
+// life after their T2: now once one is seen, else when an economy like ours pays for that plant. Read against every
+// unit in the catalogue instead, light towers were two thirds of our guns and lost 265 metal a game per 10 minutes to
+// longer-ranged killers (4v4 Comet 12-21).
+array<float> gPnOutShare;
+array<int> gPnOutStamp;
+array<float> gPnOutSeen, gPnOutT2;
+array<array<int>> gPnT2Of;
+array<bool> gPnT2Done;
+int gPnOutAt = -999999;
+int gPnOutLogAt = 0;
+float gPnOutW = 0.f, gPnOutSeenM = 0.f, gPnOutT2M = 0.f, gPnOutT2S = 0.f;
+
+bool PnComPlant(int q)
+{
+	if ((gPnComDef <= 0) || (uint(gPnComDef) >= Catalog::gBuildsList.length()))
+		return false;
+	return Catalog::gBuildsList[gPnComDef].find(q) >= 0;
+}
+
+const array<int>@ PnT2Line(int u)
+{
+	const uint n = uint(Catalog::gDefCount + 1);
+	if (gPnT2Done.length() < n) {
+		gPnT2Done.resize(n);
+		gPnT2Of.resize(n);
+	}
+	if ((u <= 0) || (uint(u) >= n) || gPnT2Done[u] || (gPnComDef <= 0))
+		return gPnT2Of[(u > 0) && (uint(u) < n) ? u : 0];
+	gPnT2Done[u] = true;
+	array<int> line;
+	for (uint a = 0; a < Catalog::gBuiltBy[u].length(); ++a) {
+		const int pl = Catalog::gBuiltBy[u][a];
+		if (Catalog::gMobile[pl] || !PnComPlant(pl))
+			continue;
+		for (uint b = 0; b < Catalog::gBuildsList[pl].length(); ++b) {
+			const int c = Catalog::gBuildsList[pl][b];
+			if (!Catalog::gMobile[c] || !Catalog::gBuilder[c])
+				continue;
+			for (uint e = 0; e < Catalog::gBuildsList[c].length(); ++e) {
+				const int q = Catalog::gBuildsList[c][e];
+				if (Catalog::gMobile[q] || !Catalog::gBuilder[q] || PnComPlant(q) || !Catalog::gAvailable[q])
+					continue;
+				for (uint v = 0; v < Catalog::gBuildsList[q].length(); ++v) {
+					const int x = Catalog::gBuildsList[q][v];
+					if (Military::FmArmedGround(x) && Catalog::gAvailable[x] && !Catalog::gNeedWater[x] && !Catalog::gBuilder[x]
+							&& (line.find(x) < 0))
+						line.insertLast(x);
+				}
+			}
+		}
+	}
+	gPnT2Of[u] = line;
+	return gPnT2Of[u];
+}
+
+void PnOutUpdate()
+{
+	if (ai.frame - gPnOutAt < 10 * SECOND)
+		return;
+	gPnOutAt = ai.frame;
+	const int n = Catalog::gDefCount + 1;
+	array<float> seenM(n, 0.f), t2M(n, 0.f);
+	float seenT = 0.f, t2T = 0.f, planM = -1.f;
+	bool foeT2 = false;
+	for (uint k = 0; k < Military::gFmId.length(); ++k) {
+		if (Military::gFmId[k] < 0)
+			continue;
+		const int d = Military::gFmDef[k];
+		if (!Military::FmArmedGround(d) || (Catalog::gBuiltBy[d].length() == 0))
+			continue;
+		seenM[d] += Catalog::gCostM[d];
+		seenT += Catalog::gCostM[d];
+		bool t1 = false;
+		for (uint a = 0; a < Catalog::gBuiltBy[d].length(); ++a)
+			if (PnComPlant(Catalog::gBuiltBy[d][a]))
+				t1 = true;
+		if (!t1)
+			foeT2 = true;
+	}
+	for (int d = 1; d < n; ++d) {
+		if (seenM[d] <= 0.f)
+			continue;
+		const array<int>@ line = PnT2Line(d);
+		if (line.length() == 0)
+			continue;
+		const float per = seenM[d] / float(line.length());
+		for (uint v = 0; v < line.length(); ++v)
+			t2M[line[v]] += per;
+		t2T += seenM[d];
+		for (uint a = 0; a < Catalog::gBuiltBy[line[0]].length(); ++a) {
+			const int q = Catalog::gBuiltBy[line[0]][a];
+			if (!Catalog::gMobile[q] && ((planM < 0.f) || (Catalog::gCostM[q] < planM)))
+				planM = Catalog::gCostM[q];
+		}
+	}
+	const float now = float(ai.frame) / float(SECOND);
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float H = (hRaw > 1.f) ? hRaw : 900.f;
+	float tT2 = now;
+	if (!foeT2) {
+		const float inc = Eco::MInc();
+		tT2 = now + (((planM > 0.f) && (inc > 0.f)) ? (planM / inc) : H);
+	}
+	float w = (t2T > 0.f) ? ((now + H - tT2) / H) : 0.f;
+	w = (w < 0.f) ? 0.f : ((w > 1.f) ? 1.f : w);
+	gPnOutW = w;
+	gPnOutSeenM = seenT;
+	gPnOutT2M = t2T;
+	gPnOutT2S = tT2 - now;
+	gPnOutSeen = seenM;
+	gPnOutT2 = t2M;
+	if (ai.frame >= gPnOutLogAt) {
+		const array<int>@ guns = PnLineGuns();
+		string lg = "";
+		for (uint gi = 0; gi < guns.length(); ++gi)
+			lg += " " + Catalog::Def(guns[gi]).GetName() + "=" + formatFloat(PnOutShare(guns[gi]), "", 0, 2);
+		gPnOutLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: pn-outrange t=" + ai.teamId + " w=" + formatFloat(w, "", 0, 2) + " t2In=" + int(gPnOutT2S)
+			+ " foeT2=" + (foeT2 ? 1 : 0) + " seenM=" + int(seenT) + " t2M=" + int(t2T) + " |" + lg);
+	}
+}
+
+float PnOutShare(int g)
+{
+	PnOutUpdate();
+	const int n = Catalog::gDefCount + 1;
+	if ((g <= 0) || (g >= n) || (gPnOutSeen.length() < uint(n)))
+		return 0.f;
+	if (gPnOutShare.length() < uint(n)) {
+		gPnOutShare.resize(n);
+		gPnOutStamp.resize(n);
+	}
+	if (gPnOutStamp[g] == gPnOutAt + 1)
+		return gPnOutShare[g];
+	gPnOutStamp[g] = gPnOutAt + 1;
+	const float r = Catalog::gLandRange[g];
+	float o1 = 0.f, o2 = 0.f;
+	for (int d = 1; d < n; ++d) {
+		if (Catalog::gLandRange[d] <= r)
+			continue;
+		o1 += gPnOutSeen[d];
+		o2 += gPnOutT2[d];
+	}
+	o1 = (gPnOutSeenM > 0.f) ? (o1 / gPnOutSeenM) : 0.f;
+	o2 = (gPnOutT2M > 0.f) ? (o2 / gPnOutT2M) : 0.f;
+	gPnOutShare[g] = (1.f - gPnOutW) * o1 + gPnOutW * o2;
+	return gPnOutShare[g];
+}
+
+// A TURRET BEHIND THE GUNS KEEPS THEM STANDING (his 12-21): it heals the gun under fire, so a wave dealing D a second
+// fights guns D/(D - h) times as durable, and one that cannot out-damage the healing cannot wear them down at all. Its
+// worth is the share of the wave the knot then stops beyond what it stops now, on the stake behind the knot. Priced
+// only as lathe for a plant, no turret stood behind a gun: 74% of our gun metal had none in reach, minutes 10-20 (4v4
+// Comet 12-21).
+int gPnGnLogAt = 0;
+
+float PnFoeDpsPerMetal()
+{
+	float w = 0.f, m = 0.f;
+	for (uint d = 1; (gPnOutSeenM > 0.f) && (d < gPnOutSeen.length()); ++d) {
+		if ((gPnOutSeen[d] <= 0.f) || (Catalog::gCostM[d] <= 0.f))
+			continue;
+		w += gPnOutSeen[d] * Catalog::gSurfDps[d] / Catalog::gCostM[d];
+		m += gPnOutSeen[d];
+	}
+	if (m > 0.f)
+		return w / m;
+	array<float> r;
+	for (int d = 1; d <= Catalog::gDefCount; ++d)
+		if (Military::FmArmedGround(d) && !Catalog::gBuilder[d] && (Catalog::gCostM[d] > 1.f) && (Catalog::gSurfDps[d] > 0.f))
+			r.insertLast(Catalog::gSurfDps[d] / Catalog::gCostM[d]);
+	if (r.length() == 0)
+		return 0.f;
+	r.sortAsc();
+	return r[r.length() / 2];
+}
+
+void PnGunNanos()
+{
+	const int lightD = PnGuardDef();
+	if ((lightD < 0) || !Builder::gHomeSet || (Catalog::gCostM[lightD] <= 0.f))
+		return;
+	const int nd = NanoDefOf(null);
+	if (nd <= 0)
+		return;
+	const float reach = Catalog::gBuildDist[nd];
+	const float bpN = Catalog::gBuildPower[nd];
+	float hc = 0.f;
+	const float bpB = PnStartBP(nd, hc);
+	if ((reach <= 1.f) || (bpN <= 0.f) || (bpB <= 0.f))
+		return;
+	array<int> mexDefs;
+	PnExtractors(mexDefs);
+	if (mexDefs.length() == 0)
+		return;
+	PnOutUpdate();
+	KnotPrep();
+	const float waveM = KnotWave(Catalog::gCostM[lightD]);
+	const float raidK = waveM * PfTowerKill(lightD) / Catalog::gCostM[lightD];
+	const float D = waveM * PnFoeDpsPerMetal();
+	if ((D <= 0.f) || (raidK <= 0.f))
+		return;
+	const float now = float(ai.frame) / float(SECOND);
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float H = (hRaw > 1.f) ? hRaw : 900.f;
+	const AIFloat3 home = Builder::gHomePos;
+	const uint nGun = (gProtPos[PROT_DEF].length() < gProtDefId[PROT_DEF].length()) ? gProtPos[PROT_DEF].length() : gProtDefId[PROT_DEF].length();
+	int n = 0;
+	float bK = 0.f, bS0 = 0.f, bS1 = 0.f, bHave = 0.f, bV = 0.f;
+	for (uint j = 0; j < gKnX.length(); ++j) {
+		int a = -1;
+		float ad = 0.f;
+		for (uint i = 0; i < nGun; ++i) {
+			const int gd = gProtDefId[PROT_DEF][i];
+			if ((gd <= 0) || (Catalog::gSurfT[gd] <= 0.01f))
+				continue;
+			const float dx = gProtPos[PROT_DEF][i].x - gKnX[j], dz = gProtPos[PROT_DEF][i].z - gKnZ[j];
+			if ((a < 0) || (dx * dx + dz * dz < ad)) {
+				a = int(i);
+				ad = dx * dx + dz * dz;
+			}
+		}
+		if (a < 0)
+			continue;
+		const AIFloat3 g0 = gProtPos[PROT_DEF][a];
+		AIFloat3 site = g0;
+		const float hd = g0.distance2D(home);
+		if (hd > 1.f) {
+			const float sh = ((hd < 120.f) ? hd : 120.f) / hd;
+			site.x += (home.x - g0.x) * sh;
+			site.z += (home.z - g0.z) * sh;
+		}
+		float K = 0.f, kOut = 0.f, kHp = 0.f, kR = 0.f;
+		for (uint i = 0; i < nGun; ++i) {
+			const int gd = gProtDefId[PROT_DEF][i];
+			if ((gd <= 0) || (gProtPos[PROT_DEF][i].distance2D(site) > reach) || (Catalog::gBuildTime[gd] <= 0.f))
+				continue;
+			const float k = PfTowerKill(gd);
+			if (k <= 0.f)
+				continue;
+			K += k;
+			kOut += k * PnOutShare(gd);
+			kHp += k * Catalog::gHealth[gd] / Catalog::gBuildTime[gd];
+			kR += k * Catalog::gLandRange[gd];
+		}
+		if (K <= 0.f)
+			continue;
+		const float outS = kOut / K, hpBt = kHp / K, rK = kR / K;
+		float have = 0.f;
+		NanoNear(g0, NanoMaxReach());
+		for (uint q = 0; q < gNanoGrid.hit.length(); ++q) {
+			const uint ni = uint(gNanoGrid.hit[q]);
+			if ((ni < gOwnNanoPos.length()) && (ni < gOwnNanoReach.length()) && (ni < gOwnNanoBP.length())
+					&& (gOwnNanoPos[ni].distance2D(g0) <= gOwnNanoReach[ni]))
+				have += gOwnNanoBP[ni];
+		}
+		for (uint k = 0; k < gPn.length(); ++k) {
+			PnProj@ q = gPn[k];
+			if ((q.w.kind == WK_NANO) && (q.w.spotId == NS_FORT) && (q.t !is null) && !q.t.IsDead()
+					&& (q.w.pos.distance2D(g0) <= reach))
+				have += Catalog::gBuildPower[int(q.w.def.id)];
+		}
+		const float h0 = have * hpBt, h1 = (have + bpN) * hpBt;
+		const float s0 = K * D / (K * D + raidK * ((D > h0) ? (D - h0) : 0.f));
+		const float s1 = K * D / (K * D + raidK * ((D > h1) ? (D - h1) : 0.f));
+		if (s1 <= s0)
+			continue;
+		const float held = PnLineLets(g0);
+		const float lost = (1.f - PnBareKeep(g0, mexDefs[0], now, H, SpotM())) * held;
+		const float sG = MexStreamM(g0, rK) / MexWorthHorizon();
+		const float bldG = PnFrontBldStakeAt(g0, rK) * BareMexHzAt(g0) * held;
+		const float kept = (sG * lost + bldG) * (1.f - outS) * (s1 - s0);
+		if (kept <= 0.f)
+			continue;
+		Want w;
+		w.kind = WK_NANO;
+		w.spotId = NS_FORT;
+		@w.def = Catalog::Def(nd);
+		w.pos = site;
+		ValueOf(nd, kept, 0.f, bpB, w, false);
+		if (w.value <= 0.f)
+			continue;
+		w.keptM = kept;
+		PnOffer(WantCopy(w), PN_ASK, -1, PN_GUARD_STEP);
+		++n;
+		if (w.value > bV) {
+			bV = w.value;
+			bK = kept;
+			bS0 = s0;
+			bS1 = s1;
+			bHave = have;
+		}
+	}
+	if (ai.frame >= gPnGnLogAt) {
+		gPnGnLogAt = ai.frame + 30 * SECOND;
+		AiLog("apex: pn-gunnano t=" + ai.teamId + " nano=" + Catalog::Def(nd).GetName() + " offers=" + n + "/" + gKnX.length()
+			+ " waveM=" + int(waveM) + " D=" + int(D) + " best kept=" + formatFloat(bK, "", 0, 3) + " s0=" + formatFloat(bS0, "", 0, 2)
+			+ " s1=" + formatFloat(bS1, "", 0, 2) + " have=" + int(bHave) + " v=" + formatFloat(bV * 1000.f, "", 0, 1));
+	}
+}
+
 // WHAT A GUN AT A SITE KEEPS STANDING, metal a second, the extractor guards' own measure: the streams and buildings
 // inside its reach, at the raid rate there, times the share of the raid its fire stops. Every tower the market offers
 // is read on it, so a wall gun and a guard compete on one scale (v0.5.28's Punishers stood on wall slots at 0.55 of
@@ -2388,13 +2865,14 @@ float PnGunKeptAt(int gd, const AIFloat3& in at)
 	const float lost = (1.f - PnBareKeep(at, mexDefs[0], float(ai.frame) / float(SECOND), H, SpotM())) * held;
 	const float rG = (Catalog::gLandRange[gd] > 0.f) ? Catalog::gLandRange[gd] : lightR;
 	const float sG = MexStreamM(at, rG) / MexWorthHorizon();
-	const float bldG = PfBldStakeAt(at, rG) * BareMexHzAt(at) * held;
+	const float bldG = PnFrontBldStakeAt(at, rG) * BareMexHzAt(at) * held;
 	const float kG = PfTowerKill(gd);
 	const float raidK = KnotWave(Catalog::gCostM[lightD]) * PfTowerKill(lightD) / Catalog::gCostM[lightD];
-	const float stopG = (kG > 0.f) ? (kG / (kG + raidK)) : 0.f;
+	const float stopG = (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
 	return (sG * lost + bldG) * stopG;
 }
 
+string gPnGuardTrace = "";
 void PnMexGuards()
 {
 	const int d = PnGuardDef();
@@ -2461,14 +2939,26 @@ void PnMexGuards()
 		const float raidK = KnotWave(Catalog::gCostM[d]) * PfTowerKill(d) / Catalog::gCostM[d];
 		Want c;
 		float bldKept = 0.f, gain = 0.f;
+		string tr = "";
 		const uint nGuns = (guardGuns.length() > 0) ? guardGuns.length() : 1;
-		for (uint gi = 0; gi < nGuns; ++gi) {
+		const AIFloat3 foeG = PnFoeAt(at);
+		const float foeD = OnMap(foeG) ? at.distance2D(foeG) : 0.f;
+		for (uint gs = 0; gs < 2 * nGuns; ++gs) {
+			const uint gi = gs / 2;
 			const int gd = (guardGuns.length() > 0) ? guardGuns[gi] : d;
 			const float rG = (Catalog::gLandRange[gd] > 0.f) ? Catalog::gLandRange[gd] : r;
-			const float sG = (rG > r) ? (MexStreamM(at, rG) / MexWorthHorizon()) : g;
-			const float bldG = PfBldStakeAt(at, rG) * BareMexHzAt(at) * held;
+			AIFloat3 site = at;
+			if ((gs % 2) == 1) {
+				if (foeD <= 1.f)
+					continue;
+				const float step = ((0.5f * rG) < foeD) ? (0.5f * rG) : foeD;
+				site.x += (foeG.x - at.x) * step / foeD;
+				site.z += (foeG.z - at.z) * step / foeD;
+			}
+			const float sG = ((rG > r) || ((gs % 2) == 1)) ? (MexStreamM(site, rG) / MexWorthHorizon()) : g;
+			const float bldG = PnFrontBldStakeAt(site, rG) * BareMexHzAt(at) * held;
 			const float kG = PfTowerKill(gd);
-			const float stopG = (kG > 0.f) ? (kG / (kG + raidK)) : 0.f;
+			const float stopG = (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
 			const float gainG = (sG * (1.f + growK * sG / ((P > sG) ? P : sG)) * lost + bldG) * stopG;
 			if (gainG <= 0.f)
 				continue;
@@ -2479,8 +2969,10 @@ void PnMexGuards()
 			Want cg;
 			cg.kind = WK_PROTECT;
 			@cg.def = Catalog::Def(gd);
-			cg.pos = at;
+			cg.pos = site;
 			ValueOf(gd, gainG, 0.f, bpG, cg, false);
+			tr += " " + Catalog::Def(gd).GetName() + ":k" + formatFloat(kG, "", 0, 2) + "/s" + formatFloat(stopG, "", 0, 2)
+				+ "/g" + formatFloat(gainG, "", 0, 2) + "/m" + int(cg.mCost) + "/t" + int(cg.tCost) + "/v" + formatFloat(cg.value * 1000.f, "", 0, 2);
 			if (cg.value > c.value) {
 				c = cg;
 				gain = gainG;
@@ -2500,6 +2992,7 @@ void PnMexGuards()
 			else ++gPnGuardPickN[pk];
 		}
 		if (gain > bestG) {
+			gPnGuardTrace = "at=" + int(at.x) + "," + int(at.z) + " lost=" + formatFloat(lost, "", 0, 2) + " raidK=" + formatFloat(raidK, "", 0, 2) + " |" + tr;
 			bestG = gain;
 			bestHz = hz;
 			bestB = bldKept;
@@ -2515,6 +3008,7 @@ void PnMexGuards()
 		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + "[r" + int(MexCoverR(r)) + covS + "]" + " g0=" + nG0 + " v0=" + nV0
 				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " bld=" + formatFloat(bestB, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " dispS=" + int(bestDs) + " dispH=" + int(bestDh) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1)
 				+ " picks=" + PnGuardPicks());
+		AiLog("apex: pn-guntrace t=" + ai.teamId + " " + gPnGuardTrace);
 		gPnGuardPick.resize(0);
 		gPnGuardPickN.resize(0);
 	}
@@ -2540,7 +3034,7 @@ bool PnFrontSlotAt(const AIFloat3& in p)
 			return true;
 	return false;
 }
-AIFloat3 gPnFrontMid, gPnFrontAx;
+AIFloat3 gPnFrontMid, gPnFrontAx, gPnFrontBase;
 float gPnFrontHold = 0.f;
 // The share of an extractor's loss the line lets through: a raid passes at its weakest slot, so what stands behind
 // it is held by that slot's chance; in front of the line, or with no line, all of it (his 12-16: covered once the line
@@ -2636,24 +3130,34 @@ void PnFrontLine()
 	if (behind <= 0.f)
 		return;
 	CCircuitDef@ con = Catalog::Def(gPnUd[0]);
+	// TWO ROWS (his 12-21: as far forward as it can be built, otherwise closer): the middle, and halfway back to our
+	// seats. One row cut into lanes left a seat two slots, the first constructor out took both and the commander built
+	// solars at home; the near row is the constructors' walk, the far one his
 	array<AIFloat3> slots;
-	for (int side = -1; side <= 1; side += 2) {
-		for (int k = (side < 0) ? 0 : 1; k < 64; ++k) {
-			const AIFloat3 p = mid + across * (float(side * k) * pitch);
-			if (!OnMap(p))
-				break;
-			if ((con !is null) && ai.CanDefReach(con, home, p))
-				slots.insertLast(p);
+	int nRow0 = 0;
+	for (int row = 0; row < 2; ++row) {
+		const AIFloat3 c = (row == 0) ? mid : ((base + mid) * 0.5f);
+		for (int side = -1; side <= 1; side += 2) {
+			for (int k = (side < 0) ? 0 : 1; k < 64; ++k) {
+				const AIFloat3 p = c + across * (float(side * k) * pitch);
+				if (!OnMap(p))
+					break;
+				if ((con !is null) && ai.CanDefReach(con, home, p)) {
+					slots.insertLast(p);
+					if (row == 0)
+						++nRow0;
+				}
+			}
 		}
 	}
-	if (slots.length() == 0)
+	if ((slots.length() == 0) || (nRow0 == 0))
 		return;
 	PnArmFill();
 	const float now = float(ai.frame) / float(SECOND);
 	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
 	const float H = (hRaw > 1.f) ? hRaw : 900.f;
 	const int mexD = (gPnMexDefs.length() > 0) ? gPnMexDefs[0] : d;
-	const float share = behind / float(slots.length());
+	const float share = behind / float(nRow0);
 	const float cr = MexCoverR(r);
 	// THE LINE FACES THEIR ARMY, AND A GUN IS WORTH WHAT IT STOPS OF IT: every slot was credited with the whole leak
 	// whichever gun filled it, so the cheapest light tower won every slot on price and no advanced gun stood in a
@@ -2672,23 +3176,40 @@ void PnFrontLine()
 	string bestGun = "-", topGun = "-";
 	float topV = 0.f;
 	int nMine = 0;
+	// EACH SEAT HOLDS ITS LANE (his 12-21): the line is cut across the axis into one strip per seat, in the order the
+	// seats stand across it, and a seat fortifies the strip in front of it. By nearest start two back seats of four had
+	// no slot; with every seat pricing every slot all of them drifted to the middle and none went up the flanks
+	float aMin = 0.f, aMax = 0.f;
+	for (uint s = 0; s < slots.length(); ++s) {
+		const float a = (slots[s].x - mid.x) * across.x + (slots[s].z - mid.z) * across.z;
+		if ((s == 0) || (a < aMin))
+			aMin = a;
+		if ((s == 0) || (a > aMax))
+			aMax = a;
+	}
+	const float a0 = (seatX[0] - mid.x) * across.x + (seatZ[0] - mid.z) * across.z;
+	uint myRank = 0;
+	for (uint m = 1; m < seatX.length(); ++m) {
+		const float am = (seatX[m] - mid.x) * across.x + (seatZ[m] - mid.z) * across.z;
+		if ((am < a0) || ((am == a0) && (seatT[m] < ai.teamId)))
+			++myRank;
+	}
+	const float nSeats = float(seatX.length());
 	for (uint s = 0; s < slots.length(); ++s) {
 		const AIFloat3 at = slots[s];
-		uint near = 0;
-		for (uint m = 1; m < seatX.length(); ++m) {
-			const float dm = (seatX[m] - at.x) * (seatX[m] - at.x) + (seatZ[m] - at.z) * (seatZ[m] - at.z);
-			const float dn = (seatX[near] - at.x) * (seatX[near] - at.x) + (seatZ[near] - at.z) * (seatZ[near] - at.z);
-			if (dm < dn)
-				near = m;
-		}
-		if (near != 0)
+		const float a = (at.x - mid.x) * across.x + (at.z - mid.z) * across.z;
+		int strip = (aMax > aMin) ? int(floor((a - aMin) / (aMax - aMin) * nSeats)) : 0;
+		if (strip >= int(nSeats))
+			strip = int(nSeats) - 1;
+		if (strip != int(myRank))
 			continue;
 		++nMine;
 		const float lost = 1.f - PnBareKeep(at, mexD, now, H, SpotM());
 		float standK = 0.f;
-		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
-			if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
-				standK += PfTowerKill(gProtDefId[PROT_DEF][t]);
+		PfRebuild();
+		for (uint t = 0; t < gPfTwPos.length(); ++t)
+			if (gPfTwPos[t].distance2D(at) < cr)
+				standK += gPfTwKill[t];
 		float coverK = standK;
 		for (uint k = 0; k < gPn.length(); ++k) {
 			PnProj@ g2 = gPn[k];
@@ -2702,6 +3223,29 @@ void PnFrontLine()
 		if ((minHold < 0.f) || (hold < minHold))
 			minHold = hold;
 		const float leak = waveK / (coverK + waveK);
+		// THE OPEN GROUND IT HOLDS (his 12-21: territory, cut them off from most of the map): a gun keeps the open spots
+		// in its reach for whoever builds there, at their stream and the same leak it takes off; read only as what stands
+		// behind it, the line was worth two or three extractors' income at minute 3 and no seat went forward without the
+		// spend-share push, which put towers before extractors
+		array<float> openD, openY;
+		float gunR = 0.f;
+		for (uint gi = 0; gi < guns.length(); ++gi)
+			gunR = (Catalog::gLandRange[guns[gi]] > gunR) ? Catalog::gLandRange[guns[gi]] : gunR;
+		if ((gMsHeld.length() == gAllSpots.length()) && (gAllSpotInc.length() == gAllSpots.length())) {
+			for (uint q = 0; q < gAllSpots.length(); ++q) {
+				if (gMsHeld[q] != 0)
+					continue;
+				const float dq = gAllSpots[q].distance2D(at);
+				if (dq > gunR)
+					continue;
+				const float yq = gAllSpotInc[q] * IncomeMult() * Catalog::gExtractsM[mexD];
+				const float lq = 1.f - PnBareKeep(gAllSpots[q], mexD, now, H, yq);
+				if (yq * lq > 0.f) {
+					openD.insertLast(dq);
+					openY.insertLast(yq * lq);
+				}
+			}
+		}
 		Want best;
 		float bestGainHere = 0.f;
 		for (uint gi = 0; gi < guns.length(); ++gi) {
@@ -2719,8 +3263,12 @@ void PnFrontLine()
 			for (uint s2 = 0; s2 < slots.length(); ++s2)
 				if (slots[s2].distance2D(at) <= Catalog::gLandRange[g])
 					reachN += 1.f;
-			const float gain = share * ((reachN > 1.f) ? reachN : 1.f) * lost * (leak - waveK / (coverK + kG + waveK))
-					* TeamObsShare(g);
+			float openG = 0.f;
+			for (uint q = 0; q < openD.length(); ++q)
+				if (openD[q] <= Catalog::gLandRange[g])
+					openG += openY[q];
+			const float gain = (share * ((reachN > 1.f) ? reachN : 1.f) * lost + openG) * (leak - waveK / (coverK + kG + waveK))
+					* (1.f - PnOutShare(g)) * TeamObsShare(g);
 			if (gain <= 0.f)
 				continue;
 			Want c;
@@ -2756,6 +3304,7 @@ void PnFrontLine()
 	}
 	gPnFrontOk = true;
 	gPnFrontMid = mid;
+	gPnFrontBase = base;
 	gPnFrontSlots = slots;
 	gPnFrontAx = ax;
 	gPnFrontHold = hold;
@@ -2886,6 +3435,62 @@ void PnFieldMex(const array<int>@ mexDefs)
 	}
 }
 
+// A SPOT ONLY THE COMMANDER CAN REACH BEFORE THEIRS IS WORTH ITS STREAM TWICE (his 12-21: their commander walked
+// to our side and built an extractor and towers beside us while ours helped the lab, 70 income to their 85 at minute
+// 4): taken, it is ours and denied to them; left, theirs for the game. Their commander leaves home when ours did (the
+// first plant's start, mirrored) and walks; ours walks from where he stands; a constructor of ours comes after the lab,
+// its build and its walk. The share of that race only the commander wins is what taking it now adds; spots our
+// constructors reach in time, and spots their commander reaches first, gain nothing.
+float PnRaceShare(const AIFloat3& in pos)
+{
+	CCircuitUnit@ com = Builder::gComm;
+	if ((gPnComDef <= 0) || (com is null) || !Builder::gHomeSet || (Catalog::gSpeed[gPnComDef] <= 1.f))
+		return 0.f;
+	const float dFoe = PnFoeDistAt(pos);
+	if (dFoe < 0.f)
+		return 0.f;
+	const float now = float(ai.frame) / float(SECOND);
+	const float vC = Catalog::gSpeed[gPnComDef];
+	const float tThem = PnArriveFrom() + dFoe / vC;
+	const float tCom = now + com.GetPos(ai.frame).distance2D(pos) / vC;
+	if (tThem <= tCom)
+		return 0.f;
+	float tCon = -1.f;
+	for (uint i = 0; i < gPnUd.length(); ++i) {
+		const int ud = gPnUd[i];
+		if ((ud == gPnComDef) || (Catalog::gSpeed[ud] <= 1.f))
+			continue;
+		const float t = now + Builder::gHomePos.distance2D(pos) / Catalog::gSpeed[ud];
+		if ((tCon < 0.f) || (t < tCon))
+			tCon = t;
+	}
+	if (tCon < 0.f) {
+		int con = -1;
+		for (uint i = 0; i < Factory::gFacUnits.length() && (con < 0); ++i) {
+			CCircuitUnit@ f = Factory::gFacUnits[i];
+			if ((f is null) || (f.circuitDef is null))
+				continue;
+			const array<int>@ pr = Catalog::BuildsOf(int(f.circuitDef.id));
+			for (uint q = 0; q < pr.length(); ++q)
+				if (Catalog::gMobile[pr[q]] && Catalog::gBuilder[pr[q]] && (Catalog::gSpeed[pr[q]] > 1.f) && (pr[q] != gPnComDef)) {
+					con = pr[q];
+					break;
+				}
+		}
+		const float labS = (gPnArmLab[0].length() > 0) ? gPnArmLab[0][0] : 30.f;
+		const float conS = (con > 0) ? (Catalog::gBuildTime[con] / 100.f) : 30.f;
+		const float vCon = (con > 0) ? Catalog::gSpeed[con] : vC;
+		tCon = PnArriveFrom() + ((Factory::gFacUnits.length() > 0) ? 0.f : labS) + conS + Builder::gHomePos.distance2D(pos) / vCon;
+		if (tCon < now)
+			tCon = now + Builder::gHomePos.distance2D(pos) / vCon;
+	}
+	if (tThem >= tCon)
+		return 0.f;
+	if (tCon <= tCom)
+		return 0.f;
+	return (tCon - tThem) / (tCon - tCom);
+}
+
 int gPnMexDefLogAt = 0;
 string gPnMexDefLogS = "";
 int gPnPairLogAt = 0;
@@ -2915,6 +3520,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 		const float inc = gAllSpotInc[si] * incMul;
 		const bool gun = PnGunInReach(pos, guardR);
 		const float team = SpotTeamShare(int(si), Builder::gHomePos.distance2D(pos) / conSpd);
+		const float race = PnRaceShare(pos);
 		Want best;
 		for (uint k = 0; k < mexDefs.length(); ++k) {
 			const int d = mexDefs[k];
@@ -2934,7 +3540,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 			float gain = net * (1.f + growK * net / ((power > net) ? power : net));
 			const float surv = StreamSurvivalOver(pos, bSec);
 			const float risk = gPtRisk[si];
-			gain *= surv * (1.f - risk) * team;
+			gain *= surv * (1.f - risk) * team * (1.f + race);
 			const float real = MRealizeShare(raw, bSec);
 			gain *= real;
 			gain += IncomeAccelM(raw) * surv * (1.f - risk) * real;
@@ -3238,6 +3844,12 @@ void PnPrune()
 				p.framePos = p.t.target.GetPos(ai.frame);
 				p.framed = true;
 			}
+			if (!p.t.IsDead() && !p.movedLog && OnMap(p.t.GetBuildPos()) && (p.t.GetBuildPos().distance2D(p.w.pos) > 300.f)) {
+				p.movedLog = true;
+				AiLog(Factory::T() + "apex: pn-moved t=" + ai.teamId + " p=" + p.id + " " + p.w.def.GetName() + " asked="
+					+ int(p.w.pos.x) + "," + int(p.w.pos.z) + " built=" + int(p.t.GetBuildPos().x) + "," + int(p.t.GetBuildPos().z)
+					+ " crew=" + Requests::Workers(p.t) + " task=" + int(p.t.GetBuildType()));
+			}
 			if (!p.t.IsDead()) {
 				// AN ORDER NOBODY CARRIES AND NOTHING STANDS FOR is not a project under way: released, it is open again
 				// (up to 87 of these stood on 10 hands, each read as owed metal ahead of every new start)
@@ -3340,7 +3952,9 @@ void PlannerWork()
 			PnBuilders();
 			PnExtractors(gPnMexDefs);
 			PnMexGuards();
+			PnGunNanos();
 			PnFrontLine();
+			RestStandUpdate();
 			SpotTableFill();
 			Perf::Add("pn.prune", _p);
 			gPnPhase = 1;

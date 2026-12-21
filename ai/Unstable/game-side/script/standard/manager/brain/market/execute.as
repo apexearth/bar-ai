@@ -743,11 +743,14 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 					+ " role=" + (gEcoRole ? 1 : 0)
 					+ " danger=" + (EcoDangerNear() ? 1 : 0)
 					+ " streak=" + gEcoDangerStreak);
+		// BY THE DEF, NOT spotId: the planner's guns carry its own site ids, and as ENERGY builds they were packed
+		// flush against the base and their walk refused as a hot road
 		const int bt = (w.spotId == PROT_RADAR) ? int(Task::BuildType::RADAR)
-				: ((w.spotId == PROT_DEF) || (w.spotId == PROT_SHIELD)
+				: (w.spotId == PROT_ANTINUKE) ? int(Task::BuildType::BIG_GUN)
+				: (groundDef || (w.kind == WK_AIRDEF) || (w.spotId == PROT_DEF) || (w.spotId == PROT_SHIELD)
 					|| (w.spotId == PROT_AA) || (w.spotId == SPOT_SIGHT))
 					? int(Task::BuildType::DEFENCE)
-				: (w.spotId == PROT_ANTINUKE) ? int(Task::BuildType::BIG_GUN)
+				: (w.kind == WK_SENSE) ? int(Task::BuildType::RADAR)
 				: int(Task::BuildType::ENERGY);
 		// 600, not 300: the defence auction's best site jitters between
 		// neighbouring cluster centres as the 2s cache refills, and at 300 the
@@ -1085,7 +1088,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// we're building"). Re-sited at the neediest line first, a turret bought for a frame or for the spill went to a
 		// plant whenever any line read short: 64 of 114 turrets in a plant's reach at minute 20, 257 of 581 at 30.
 		const bool atWork = (w.spotId == NS_SINK) || (w.spotId == NS_FARM);
-		bool sited = (((w.spotId == NS_FLOOR) || (w.spotId == NS_LAB)) || atWork) && OnMap(w.pos);
+		bool sited = (((w.spotId == NS_FLOOR) || (w.spotId == NS_LAB) || (w.spotId == NS_FORT)) || atWork) && OnMap(w.pos);
 		// The line's pull is priced ONCE, in NeediestLine, so the turret is
 		// sited by the same arithmetic that bought it.
 		float worst = 0.f;

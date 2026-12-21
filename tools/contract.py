@@ -56,6 +56,7 @@ class Seat:
         self.mob_deaths: list[tuple[int, float, float, float, int]] = []  # (frame, x, z, cost, uid), finished mobiles
         self.mob_killed: list[tuple[int, str, str, float]] = []  # (frame, unit, killer, cost), finished mobiles an enemy killed
         self.foes: list["Seat"] = []                    # the other side's seats in this game
+        self.mates: list["Seat"] = []                   # our side's other seats in this game
         self.cost: dict[str, float] = {}                # unit name -> metal, from this game's death lines
         self.start: tuple[float, float] | None = None   # the commander's first army snapshot
         self.com_track: list[tuple[int, float, float]] = []  # (frame, x, z) of the first commander, every army snapshot
@@ -194,6 +195,7 @@ def load(match: Path) -> list[Seat]:
     for s_ in seats.values():
         s_.cost = cost_of
         s_.foes = [o for o in seats.values() if ally_of.get(o.team, o.team) != ally_of.get(s_.team, s_.team)]
+        s_.mates = [o for o in seats.values() if o is not s_ and ally_of.get(o.team, o.team) == ally_of.get(s_.team, s_.team)]
     return list(seats.values())
 
 
@@ -1243,6 +1245,63 @@ def com_forward_neg(s: Seat):
     return -sum(ks) / len(ks)
 
 
+def com_first_out(s: Seat):
+    """12-21: the commanders get to the front late, kept home helping the lab, so the first line is not theirs.
+    Minute the commander first stood a quarter of the way from his start to the enemy start; 10 when he never did by
+    minute 10."""
+    starts = [o.start for o in s.foes if o.start is not None]
+    if s.start is None or not starts:
+        return None
+    ex, ez = sum(p[0] for p in starts) / len(starts), sum(p[1] for p in starts) / len(starts)
+    ax, az = ex - s.start[0], ez - s.start[1]
+    L2 = ax * ax + az * az
+    if L2 <= 0:
+        return None
+    for f, x, z in s.com_track:
+        if f > 10 * 1800:
+            break
+        if ((x - s.start[0]) * ax + (z - s.start[1]) * az) / L2 >= 0.25:
+            return f / 1800.0
+    return 10.0
+
+
+def com_out_by_6(s: Seat):
+    """12-21: one commander walked up and the others stayed home; each seat should hold its own lane. 1 when this
+    seat's commander stood a quarter of the way to the enemy start by minute 6, else 0 (the mean is the share of
+    seats that went)."""
+    m = com_first_out(s)
+    if m is None:
+        return None
+    return 1.0 if m <= 6.0 else 0.0
+
+
+def com_left_base_bare_s(s: Seat):
+    """12-21: the commander left his start with no gun placed there, and it stood undefended for a while. Seconds
+    from when he first stood 1000 from his start until one of our ground guns was placed within 800 of it (counted to
+    minute 10); 0 when one was placed before he left; None when he never left."""
+    if s.start is None:
+        return None
+    sx, sz = s.start
+    left = next((f for f, x, z in s.com_track if f <= 10 * 1800 and (x - sx) ** 2 + (z - sz) ** 2 > 1000 ** 2), None)
+    if left is None:
+        return None
+    gun_at = None
+    for f, body in sorted(s.lines["placed t="]):
+        p = PLACED.match(body)
+        if not p:
+            continue
+        fl, gr, _aa, m = _air(p.group(1))
+        if fl or gr <= 0 or m <= 0:
+            continue
+        if (float(p.group(2)) - sx) ** 2 + (float(p.group(3)) - sz) ** 2 <= 800 ** 2:
+            gun_at = f
+            break
+    if gun_at is not None and gun_at <= left:
+        return 0.0
+    end = gun_at if gun_at is not None else 10 * 1800
+    return max(0.0, (end - left) / 30.0)
+
+
 LONG_WALK = re.compile(r" start \S+ dist=\d+ walk=(\d+)")
 
 
@@ -1460,6 +1519,35 @@ def army_in_pieces(s: Seat):
             there += sum(a0.values())
             later += sum(v for u, v in a1.items() if u not in a0)
     return later / (there + later) if there + later else None
+
+
+def army_guards_nothing(s: Seat):
+    """12-21: the army rests in the middle of the map, in front of no base, while the bases stand open. Share of the
+    army's snapshot metal from minute 5 standing farther than 900 from every building our side owns (ours and our
+    allies', their latest position snapshot at or before that frame)."""
+    if not s.army_snaps:
+        return None
+    side = [s] + list(s.mates)
+    known = sorted(v for v in s.cost.values() if v > 0)
+    dflt = known[len(known) // 2] if known else 100.0
+    R2 = 900.0 ** 2
+    tot = far = 0.0
+    for f, units in s.army_snaps.items():
+        if f < 9000 or not units:
+            continue
+        blds = []
+        for o in side:
+            fs = [g for g in o.bld_snaps if g <= f]
+            if fs:
+                blds.extend((x, z) for _, x, z in o.bld_snaps[max(fs)])
+        if not blds:
+            continue
+        for u, x, z, _ in units:
+            m = s.cost.get(s.army_def.get(u, ""), dflt)
+            tot += m
+            if all((x - bx) ** 2 + (z - bz) ** 2 > R2 for bx, bz in blds):
+                far += m
+    return far / tot if tot else None
 
 
 def army_off_the_line(s: Seat):
@@ -3265,6 +3353,24 @@ def adv_gun_share_neg(s: Seat):
     return -adv / tot if tot > 0 else None
 
 
+def guns_before_first_plant(s: Seat):
+    """His 12-21: the commander built two or three light towers before the lab, when no enemy could have reached us,
+    and the economy fell behind from the first minutes. Ground guns this seat placed before its first plant; None for a
+    seat that never placed a plant."""
+    n = 0
+    for f, body in sorted(s.lines["placed t="]):
+        p = PLACED.match(body)
+        if not p:
+            continue
+        name = p.group(1)
+        if re.match(r"^(arm|cor|leg)(lab|vp|ap|sy|hp|fhp|amsub|plat)$", name):
+            return n
+        fl, gr, _aa, m = _air(name)
+        if not fl and gr > 0 and m > 0:
+            n += 1
+    return None
+
+
 STOCK_TASKS = re.compile(r"units=(\d+) tasks=\[([A-Z=0-9 ]*)\]")
 
 
@@ -3351,6 +3457,9 @@ CHECKS = [
     ("commander lost anywhere", com_lost_any, "mean", 0.05, 0.0),
     ("commander about-turns, minutes 0-10", com_about_turns, "mean", 1.0, None),
     ("-commander forward share, min 4-10", com_forward_neg, "mean", 0.05, None),
+    ("minute the commander first stood a quarter of the way out", com_first_out, "mean", 1.0, None),
+    ("share of seats whose commander went a quarter of the way out by minute 6 (neg)", lambda s: (None if (v := com_out_by_6(s)) is None else -v), "mean", 0.25, None),
+    ("seconds the start stood with no gun after the commander left", com_left_base_bare_s, "mean", 20.0, None),
     ("their gun-minutes on our ground by 20", foe_gun_minutes_our_ground, "mean", 10.0, None),
     ("their extractors on our ground at minute 10", foe_mex_our_ground_at_10, "mean", 1.0, 0.0),
     ("constructor trips over a minute, min 0-10", long_walks, "mean", 2.0, None),
@@ -3434,6 +3543,7 @@ CHECKS = [
     ("buildings killed unanswered", breach_unanswered, "mean", 0.1, 0.0),  # they break in and our army does not come
     ("costly building metal lost with the army away", costly_buildings_lost_army_away, "mean", 0.1, 0.0),
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
+    ("army metal standing far from every building of our side", army_guards_nothing, "mean", 0.10, None),
     ("army idle in our base while their army is in it", army_idle_while_base_raided, "mean", 0.10, None),  # his 12-19 FMP watch
     ("planner offers of buildings we cannot build", unbuildable_offers, "mean", 1.0, 0.0),
     ("-advanced share of gun metal after T2", adv_gun_share_neg, "mean", 0.10, None),
@@ -3509,6 +3619,7 @@ CHECKS = [
     ("largest unit type, share of army metal", one_type_army_share, "mean", 0.05, None),
     ("standout share of army (neg)", standout_share_neg, "mean", 0.10, None),
     ("metal lost to shorter-ranged killers /10min", lost_to_outranged, "median", 250.0, 0.0),
+    ("ground guns placed before the first plant", guns_before_first_plant, "mean", 0.25, 0.0),
     ("gun metal lost to longer-ranged killers /10min", guns_lost_outranged, "mean", 100.0, None),
     ("gun metal with no construction turret in reach, min 10-20", guns_unrepaired_share, "mean", 0.10, None),
 ]
