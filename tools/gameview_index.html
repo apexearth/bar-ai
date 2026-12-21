@@ -18,13 +18,14 @@ td.batch{color:#999}
 let all=[];const errs={};
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
 function ago(t){const s=Math.max(0,Date.now()/1000-t);if(s<90)return Math.round(s)+'s ago';if(s<5400)return Math.round(s/60)+'m ago';if(s<172800)return Math.round(s/3600)+'h ago';return new Date(t*1000).toLocaleDateString()}
+const bon=(r,i)=>r.bonus&&r.bonus[i]!==''?` <span style="color:#9c9" title="resource bonus">+${esc(r.bonus[i])}%</span>`:'';
 function render(){
   const q=document.getElementById('q').value.toLowerCase();
   const rows=all.filter(r=>!q||[r.batch,r.name,r.map,r.a,r.b,r.where].join(' ').toLowerCase().includes(q)).slice(0,1500);
   document.getElementById('n').textContent=rows.length+' of '+all.length;
   document.getElementById('rows').innerHTML=rows.map(r=>`<tr class="g" data-id="${r.id}">
     <td>${r.kind==='live'?'<span class="live">● LIVE</span>'+(r.stop?'<button class="stop">Stop</button>':'')+'<span class="err">'+esc(errs[r.id]||'')+'</span>':''}</td><td class="batch">${esc(r.batch)}</td><td>${esc(r.name)}</td><td>${esc(r.map)}</td>
-    <td>${esc(r.a||'')}</td><td>${esc(r.b||'')}</td><td>${esc(r.patch||'')}</td>
+    <td>${esc(r.a||'')}${bon(r,0)}</td><td>${esc(r.b||'')}${bon(r,1)}</td><td>${esc(r.patch||'')}</td>
     <td class="${r.winner||''}">${r.kind==='live'?'':esc(r.winner)}</td><td>${r.min?(+r.min).toFixed(1):''}</td>
     <td class="${r.valid===false||r.crashed?'bad':''}">${esc(r.reason||'')}${r.crashed?' CRASH':''}${r.valid===false?' INVALID':''}</td><td>${ago(r.when)}</td></tr>`).join('');
 }
