@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>new match</title>
+<style>
+body{margin:0;background:#111;color:#ddd;font:13px/1.4 -apple-system,Helvetica,sans-serif}
+header{padding:10px 14px;border-bottom:1px solid #333;display:flex;gap:14px;align-items:center}
+a{color:#8ab4ff}
+main{padding:14px;max-width:1100px}
+h3{margin:18px 0 8px;font-size:13px;color:#9a9;text-transform:uppercase;letter-spacing:.06em}
+h4{margin:12px 0 4px;font-size:12px;color:#888;font-weight:500}
+.grid{display:grid;grid-template-columns:170px 1fr;gap:6px 12px;align-items:center}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.team{border:1px solid #333;border-radius:4px;padding:10px 12px}
+.team.A{border-top:3px solid #3b7bff}.team.B{border-top:3px solid #ff4a3d}
+label{color:#bbb}
+input,select,textarea{background:#222;color:#ddd;border:1px solid #444;border-radius:3px;padding:4px 8px;font:inherit;box-sizing:border-box}
+input[type=number]{width:110px}input[type=text],select{width:100%;max-width:420px}
+input[type=checkbox]{width:auto}
+textarea{width:100%;height:90px;font-family:Consolas,monospace}
+.hint{color:#777;font-size:12px}
+button{background:#243;color:#dfd;border:1px solid #475;border-radius:3px;padding:6px 18px;font:inherit;cursor:pointer}
+button.sec{background:#222;color:#ccc;border-color:#444}
+button:disabled{opacity:.5;cursor:default}
+#bar{margin-top:18px;display:flex;gap:12px;align-items:center}
+#err{color:#e55}
+#status{margin-top:12px;display:none}
+#runs{margin:6px 0}#runs .run{padding:2px 4px;border-left:3px solid transparent}#runs .run.on{border-left-color:#68a;background:#1c1c1c}
+#runs .rs{display:inline-block;min-width:150px;color:#aaa}#runs .rs.l{color:#6c6}#runs .rs.s{color:#dc6}#runs a{margin-right:8px}
+#status pre{background:#181818;border:1px solid #333;border-radius:3px;padding:8px;max-height:260px;overflow:auto;font:12px Consolas,monospace;white-space:pre-wrap}
+</style></head><body>
+<header><b>New match</b><a href="/">← games</a></header>
+<main>
+<h3>Match</h3>
+<div class="grid">
+  <label for="map">Map</label><div><input type="text" id="map" list="maps" autocomplete="off"><datalist id="maps"></datalist></div>
+  <label for="per_side">Bots per team</label><input type="number" id="per_side" min="1" max="8">
+  <label for="minutes">Game minutes</label><input type="number" id="minutes" min="1" max="180">
+  <label for="limit">Wall-clock limit, minutes</label><div><input type="number" id="limit" min="1" max="600"> <span class="hint">the match is ended after this much real time</span></div>
+  <label for="speed">Simulation speed</label><div><input type="number" id="speed" min="1" max="100" step="1"> <span class="hint">x real time, at most; a big late game runs slower than this</span></div>
+  <label for="seed">Seed</label><div><input type="number" id="seed" min="0"> <span class="hint">empty = a different game each time</span></div>
+  <label for="boxes">Start boxes</label><select id="boxes" style="max-width:220px"></select>
+  <label for="replay">Record replay</label><div><input type="checkbox" id="replay"></div>
+</div>
+<h3>Teams</h3>
+<div class="cols"><div class="team A" id="t0"></div><div class="team B" id="t1"></div></div>
+<h3>Game options</h3>
+<div class="hint">One key=value per line, as in the lobby's game options (for example <code>maxunits=4000</code>).</div>
+<textarea id="modoptions" spellcheck="false"></textarea>
+<div id="bar"><button id="go">Start match</button><button class="sec" id="reset">Defaults</button><span id="err"></span></div>
+<div id="status"><b id="stline"></b><div id="runs"></div><pre id="tail"></pre></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+let O=null, limitTouched=false;
+const teamOpts=[{}, {}];           // per team: {ai: {key: value}} so switching AI and back keeps what was set
+const BOXNAMES={'':'auto (the map\'s own)',lr:'left / right',tb:'top / bottom',trbl:'top-right / bottom-left',tlbr:'top-left / bottom-right'};
+
+function optControl(i,o,v){
+  const id=`o${i}_${o.key}`, t=esc(o.desc||'');
+  if(o.type==='section')return `<h4 title="${t}">${esc(o.name||o.key)}</h4>`;
+  let c;
+  if(o.type==='bool')c=`<input type="checkbox" id="${id}" ${v===true||v==='true'?'checked':''}>`;
+  else if(o.type==='number')c=`<input type="number" id="${id}" value="${esc(v)}" ${o.min!=null?`min="${o.min}"`:''} ${o.max!=null?`max="${o.max}"`:''} step="${o.step||'any'}">`;
+  else if(o.type==='list')c=`<select id="${id}">${o.items.map(it=>`<option value="${esc(it.key)}" title="${esc(it.desc)}" ${String(v)===it.key?'selected':''}>${esc(it.name)}</option>`).join('')}</select>`;
+  else c=`<input type="text" id="${id}" value="${esc(v)}">`;
+  return `<label for="${id}" title="${t}">${esc(o.name||o.key)}</label><div title="${t}">${c}</div>`;
+}
+function readOpts(i){
+  const ai=$(`ai${i}`).value, decl=O.ais[ai], out={};
+  if(!decl)return out;
+  for(const o of decl){if(o.type==='section')continue;const el=$(`o${i}_${o.key}`);if(!el)continue;out[o.key]=o.type==='bool'?el.checked:el.value}
+  return out;
+}
+function drawOpts(i){
+  const ai=$(`ai${i}`).value, decl=O.ais[ai], box=$(`opts${i}`);
+  if(!(ai in O.ais)){box.innerHTML='';return}
+  if(!decl){box.innerHTML=`<h4>Options</h4><div class="hint">This AI's options file could not be read as a list of options; type them as key=value lines.</div><textarea id="raw${i}" spellcheck="false">${esc((teamOpts[i]['raw:'+ai])||'')}</textarea>`;return}
+  const saved=teamOpts[i][ai]||{};
+  box.innerHTML='<div class="grid">'+decl.map(o=>{
+    const v=o.key in saved?saved[o.key]:o.def;
+    return o.type==='section'?`</div>${optControl(i,o)}<div class="grid">`:optControl(i,o,v??'')}).join('')+'</div>';
+}
+function drawTeam(i,t){
+  const el=$(`t${i}`);
+  el.innerHTML=`<div class="grid">
+    <label for="ai${i}">Team ${'AB'[i]} AI</label><select id="ai${i}"><option value="">choose…</option>${Object.keys(O.ais).map(a=>`<option ${a===t.ai?'selected':''}>${esc(a)}</option>`).join('')}</select>
+    <label for="fac${i}">Faction</label><select id="fac${i}">${O.factions.map(f=>`<option ${f===t.faction?'selected':''}>${f}</option>`).join('')}</select>
+    <label for="bonus${i}">Bonus %</label><input type="number" id="bonus${i}" min="0" max="1000" value="${esc(t.bonus)}">
+  </div><div id="opts${i}"></div>`;
+  teamOpts[i]={};
+  if(t.ai){teamOpts[i][t.ai]=t.opts||{};teamOpts[i]['raw:'+t.ai]=t.raw||''}
+  let cur=$(`ai${i}`).value;
+  $(`ai${i}`).onchange=()=>{keep(i,cur);cur=$(`ai${i}`).value;drawOpts(i)};
+  drawOpts(i);
+}
+function keep(i,ai){if(!ai)return;if(O.ais[ai])teamOpts[i][ai]=readOpts(i);else if($(`raw${i}`))teamOpts[i]['raw:'+ai]=$(`raw${i}`).value}
+function fill(s){
+  for(const k of ['map','per_side','minutes','limit','speed','seed','modoptions'])$(k).value=s[k]??'';
+  if(!O.maps.includes(s.map))$('map').value='';
+  $('replay').checked=!!s.replay;$('boxes').value=s.boxes||'';
+  s.teams.forEach((t,i)=>drawTeam(i,(t.ai in O.ais)?t:{...t,ai:''}));
+  // the limit follows the game minutes (3x) until it is set to something else by hand
+  limitTouched=+s.limit!==Math.min(600,3*+s.minutes);
+}
+function gather(){
+  return {map:$('map').value.trim(),per_side:$('per_side').value,minutes:$('minutes').value,limit:$('limit').value,
+    speed:$('speed').value,seed:$('seed').value,replay:$('replay').checked,boxes:$('boxes').value,modoptions:$('modoptions').value,
+    teams:[0,1].map(i=>({ai:$(`ai${i}`).value,faction:$(`fac${i}`).value,bonus:$(`bonus${i}`).value,opts:readOpts(i),raw:$(`raw${i}`)?$(`raw${i}`).value:''}))};
+}
+$('limit').oninput=()=>{limitTouched=true};
+$('minutes').oninput=()=>{if(!limitTouched)$('limit').value=Math.min(600,3*(+$('minutes').value||0))||''};
+$('reset').onclick=()=>{fill(O.defaults);limitTouched=false};
+async function post(path,body){
+  try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return await r.json()}
+  catch(e){return {error:'viewer not reachable'}}
+}
+$('go').onclick=async()=>{
+  $('err').textContent='';$('go').disabled=true;
+  const j=await post('/start',gather());
+  $('go').disabled=false;
+  if(j.error){$('err').textContent=j.error;return}
+  shown=j.id;watch();
+};
+$('runs').onclick=async e=>{
+  const c=e.target.closest('button[data-cancel]'),l=e.target.closest('a[data-log]');
+  if(c){const j=await post('/cancel',{id:c.dataset.cancel});$('err').textContent=j.error||'';watch()}
+  if(l){e.preventDefault();shown=l.dataset.log;watch()}
+};
+let timer=null,shown=null;   // shown: the launch whose output is in the box
+async function watch(){
+  clearTimeout(timer);
+  let st;try{st=await (await fetch('/launch')).json()}catch(e){timer=setTimeout(watch,2000);return}
+  const runs=st.runs||[],busy=runs.filter(r=>r.state==='running');
+  if(!runs.length){$('status').style.display='none';return}
+  $('status').style.display='block';
+  $('stline').textContent=`${busy.length} of ${st.cap} running`;
+  $('go').title=busy.length>=st.cap?`limit of ${st.cap} matches at once reached`:'';
+  if(!runs.some(r=>r.id===shown))shown=runs[runs.length-1].id;
+  $('runs').innerHTML=runs.slice().reverse().map(r=>{
+    const what=r.state==='exited'?(r.code===0?'finished':`ended, exit code ${r.code}`):r.live?'playing':'starting…';
+    return `<div class="run${r.id===shown?' on':''}"><span class="rs ${r.state==='exited'?'x':r.live?'l':'s'}">${what}</span> `
+      +`<a href="#" data-log="${r.id}" title="show its output below">${esc(r.name)}</a> `
+      +(r.live||r.state==='exited'?`<a href="/view?g=${r.id}" target="_blank">${r.live?'watch':'open'}</a>`:`<button class="sec" data-cancel="${r.id}">Cancel</button>`)+'</div>'}).join('');
+  const cur=runs.find(r=>r.id===shown);
+  const t=$('tail'),txt=(cur.tail||[]).join('\n');if(t.textContent!==txt){t.textContent=txt;t.scrollTop=1e9}
+  if(busy.length)timer=setTimeout(watch,1500);
+}
+(async()=>{
+  O=await (await fetch('/options')).json();
+  $('maps').innerHTML=O.maps.map(m=>`<option value="${esc(m)}">`).join('');
+  $('boxes').innerHTML=O.boxes.map(b=>`<option value="${b}">${BOXNAMES[b]||b}</option>`).join('');
+  fill(O.last);watch(false);
+})();
+</script></body></html>
