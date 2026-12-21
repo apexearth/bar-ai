@@ -641,6 +641,24 @@ def tok(p: Path) -> str:
     return hashlib.sha1(str(p).encode()).hexdigest()[:12]
 
 
+def side_bonus(d):
+    """[A, B]: each side's resource bonus as text ("100", or "50-100" when its seats differ), from the start script."""
+    try:
+        text = (Path(d) / "script.txt").read_text(errors="replace")
+    except OSError:
+        return ["", ""]
+    by = {}
+    for block in re.findall(r"\[TEAM\d+\]\s*\{([^}]*)\}", text, re.I):
+        al, hc = (re.search(r"%s\s*=\s*(-?[\d.]+)" % k, block, re.I) for k in ("AllyTeam", "Handicap"))
+        if al:
+            by.setdefault(int(al.group(1)), []).append(round(float(hc.group(1))) if hc else 0)
+    out = []
+    for al in (0, 1):
+        v = by.get(al) or []
+        out.append("" if not v else str(v[0]) if min(v) == max(v) else f"{min(v)}-{max(v)}")
+    return out
+
+
 def read_patch(d):
     """{AI short name: highest local patch number} as run_match.py recorded it at launch; {} for older games."""
     try:
@@ -694,7 +712,7 @@ class Library:
              "winner": "draw" if not win else ("A" if 0 in win else "B"), "reason": res.get("reason", ""),
              "min": res.get("game_minutes", 0), "seed": d.get("seed"), "sides": d.get("sides"),
              "valid": res.get("valid", True), "crashed": res.get("crashed", False),
-             "patch": " / ".join(str(v) for v in dict.fromkeys(read_patch(g).values()))}
+             "patch": " / ".join(str(v) for v in dict.fromkeys(read_patch(g).values())), "bonus": side_bonus(g)}
         self.info[g] = s
         return s
 
@@ -735,6 +753,7 @@ class Library:
                     row["map"] = Game._mapname(p / "script.txt") or ""
                     row["stop"] = t in self.headless
                     row["patch"] = " / ".join(str(v) for v in dict.fromkeys(read_patch(p).values()))
+                    row["bonus"] = side_bonus(p)
             except (OSError, ValueError):
                 continue
             rows.append(row)
