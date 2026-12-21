@@ -1805,6 +1805,8 @@ void PnOffer(Want@ w, int src, int ud, int step)
 			AiLog("apex: unbuildable t=" + ai.teamId + " n=" + gPnUnbuildN + " last=" + w.def.GetName() + " src=" + src + " kind=" + w.kind);
 		}
 	}
+	if ((w.kind == WK_PROTECT) && (w.keptM <= 0.f) && (w.def !is null))
+		w.keptM = PnGunKeptAt(int(w.def.id), w.pos);
 	PnProj@ found = null;
 	if (PnSpotKey(w) >= 0) {
 		@found = PnSpotFind(w);
@@ -2342,6 +2344,57 @@ bool PnGunInReach(const AIFloat3& in pos, float r)
 	return false;
 }
 
+// A GUARDED SPOT LOSES ONLY WHAT ITS GUNS CANNOT HOLD: guns standing or framed in reach, in metal against the raid
+// wave, and what the line in front lets through. Priced bare for every gun it wants, a second tower went up beside the
+// first while two extractors stood with none (his 12-16 BARb watch: turrets next to each other, the rest undefended)
+float PnHeldAt(const AIFloat3& in at, int lightD, float lightR)
+{
+	float held = 1.f;
+	const float cr = MexCoverR(lightR);
+	float coverM = 0.f;
+	for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t) {
+		if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
+			coverM += Catalog::gCostM[gProtDefId[PROT_DEF][t]];
+	}
+	for (uint k = 0; k < gPn.length(); ++k) {
+		PnProj@ g2 = gPn[k];
+		if ((g2.w.kind == WK_PROTECT) && (g2.t !is null) && !g2.t.IsDead() && (g2.t.GetBuildPos().distance2D(at) < cr))
+			coverM += g2.w.mCost;
+	}
+	if (coverM > 0.f) {
+		const float wave = KnotWave(Catalog::gCostM[lightD]);
+		held *= (coverM < wave) ? (1.f - coverM / wave) : 0.f;
+	}
+	return held * PnLineLets(at);
+}
+
+// WHAT A GUN AT A SITE KEEPS STANDING, metal a second, the extractor guards' own measure: the streams and buildings
+// inside its reach, at the raid rate there, times the share of the raid its fire stops. Every tower the market offers
+// is read on it, so a wall gun and a guard compete on one scale (v0.5.28's Punishers stood on wall slots at 0.55 of
+// the way across; here wall guns came in keeping nothing, scored 0.17-0.44 to a guard's 1.09 and none stood).
+float PnGunKeptAt(int gd, const AIFloat3& in at)
+{
+	const int lightD = PnGuardDef();
+	if ((gd <= 0) || (lightD < 0) || !OnMap(at) || (Catalog::gCostM[lightD] <= 0.f))
+		return 0.f;
+	array<int> mexDefs;
+	PnExtractors(mexDefs);
+	if (mexDefs.length() == 0)
+		return 0.f;
+	const float lightR = Brain::LightTowerRange();
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float H = (hRaw > 1.f) ? hRaw : 900.f;
+	const float held = PnHeldAt(at, lightD, lightR);
+	const float lost = (1.f - PnBareKeep(at, mexDefs[0], float(ai.frame) / float(SECOND), H, SpotM())) * held;
+	const float rG = (Catalog::gLandRange[gd] > 0.f) ? Catalog::gLandRange[gd] : lightR;
+	const float sG = MexStreamM(at, rG) / MexWorthHorizon();
+	const float bldG = PfBldStakeAt(at, rG) * BareMexHzAt(at) * held;
+	const float kG = PfTowerKill(gd);
+	const float raidK = KnotWave(Catalog::gCostM[lightD]) * PfTowerKill(lightD) / Catalog::gCostM[lightD];
+	const float stopG = (kG > 0.f) ? (kG / (kG + raidK)) : 0.f;
+	return (sG * lost + bldG) * stopG;
+}
+
 void PnMexGuards()
 {
 	const int d = PnGuardDef();
@@ -2393,28 +2446,7 @@ void PnMexGuards()
 			}
 		}
 		float lost = 1.f - PnBareKeep(at, mexD, now, H, gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])]);
-		float held = 1.f;
-		// A GUARDED EXTRACTOR LOSES ONLY WHAT ITS GUNS CANNOT HOLD: guns standing or framed in reach, in metal against
-		// the raid wave. Priced bare for every gun it wants, a second tower went up beside the first while two
-		// extractors stood with none (his 12-16 BARb watch: turrets next to each other, the rest undefended)
-		{
-			const float cr = MexCoverR(r);
-			float coverM = 0.f;
-			for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t) {
-				if (gProtPos[PROT_DEF][t].distance2D(at) < cr)
-					coverM += Catalog::gCostM[gProtDefId[PROT_DEF][t]];
-			}
-			for (uint k = 0; k < gPn.length(); ++k) {
-				PnProj@ g2 = gPn[k];
-				if ((g2.w.kind == WK_PROTECT) && (g2.t !is null) && !g2.t.IsDead() && (g2.t.GetBuildPos().distance2D(at) < cr))
-					coverM += g2.w.mCost;
-			}
-			if (coverM > 0.f) {
-				const float wave = KnotWave(Catalog::gCostM[d]);
-				held *= (coverM < wave) ? (1.f - coverM / wave) : 0.f;
-			}
-		}
-		held *= PnLineLets(at);
+		const float held = PnHeldAt(at, d, r);
 		lost *= held;
 		const float hz = lost;
 		// ...AND THE BUILDINGS IN ITS REACH, lost at the raid rate the extractor is: credited the extractor alone, no seat
