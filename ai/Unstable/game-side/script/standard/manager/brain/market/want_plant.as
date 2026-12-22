@@ -1979,6 +1979,89 @@ int YardFirstOwed()
 	return yfT;
 }
 
+// apex-patch (local) 99w: THE PLANT THAT MAKES MOBILE ANTI-NUKES (user 2026-12-10: "i don't see mobile ANs being
+// built"; 11 of 16 seats owed 3-6 and had none, because no plant of theirs could make one: Cortex seats owned the T2
+// bot lab, Legion seats no T2 vehicle plant). While land ones are owed and no plant of ours (standing or ordered)
+// makes one, the cheapest plant that does is owed, 99u's way: others wait, a builder that can build it proposes it.
+// 99u's owed yard goes first. Released after apex_an_plant_s owed with nothing started, until such a plant stands.
+int gApSince = -1;
+bool gApGave = false;
+int gApLogAt = 0;
+
+bool AnPlantMakes(int d)
+{
+	if (!Catalog::ValidId(d))
+		return false;
+	const array<int>@ apB = Catalog::gBuildsList[d];
+	for (uint i = 0; i < apB.length(); ++i) {
+		const int apD = apB[i];
+		if (Catalog::ValidId(apD) && Catalog::gAvailable[apD] && Catalog::gMobile[apD] && Catalog::gAntiNuke[apD]
+			&& !Catalog::gBuilder[apD] && !IsNavyDef(apD))
+			return true;
+	}
+	return false;
+}
+
+// The owed plant def (0 = none). Not cached: a second builder asked in the same frame must see the first one's order.
+int AnPlantOwed()
+{
+	if ((ai.GetTunable("apex_an_plant", TUNE_AN_PLANT) <= 0.f) || !MobAnOn() || EcoOnly() || EcoQuiet()
+		|| (MobAnOwedLand() <= MobAnHave(false))) {
+		gApSince = -1;   // review 99w: nothing owed, so a later debt starts its own clock and hold
+		gApGave = false;
+		return 0;
+	}
+	const array<int>@ apOwn = OwnedDefs();
+	for (uint oi = 0; oi < apOwn.length(); ++oi) {
+		const int apD = apOwn[oi];
+		if ((gOwnCount[apD] > 0) && !Catalog::gMobile[apD] && (Catalog::gBuildsList[apD].length() > 0)
+			&& AnPlantMakes(apD)) {
+			gApSince = -1;   // one stands: the clock and the give-up reset
+			gApGave = false;
+			return 0;
+		}
+	}
+	for (uint ci = 0; ci < ComLen(); ++ci) {
+		const int apC = gComDef[ci];
+		if ((gComState[ci] != CS_FINISHED) && Catalog::ValidId(apC) && !Catalog::gMobile[apC]
+			&& (Catalog::gBuildsList[apC].length() > 0) && AnPlantMakes(apC)) {
+			gApSince = -1;   // one is ordered
+			return 0;
+		}
+	}
+	if ((Factory::gFactoryCount == 0) || gApGave) {
+		if (!gApGave)
+			gApSince = -1;
+		return 0;   // a seat with no plant standing rebuilds its line first
+	}
+	int apBest = 0;
+	for (uint oi = 0; oi < apOwn.length(); ++oi) {
+		const int apU = apOwn[oi];
+		if ((gOwnCount[apU] <= 0) || !Catalog::gMobile[apU] || !Catalog::gBuilder[apU])
+			continue;
+		const array<int>@ apB = Catalog::BuildsOf(apU);
+		for (uint i = 0; i < apB.length(); ++i) {
+			const int apD = apB[i];
+			if (Catalog::gAvailable[apD] && !Catalog::gMobile[apD] && !Catalog::gSub[apD]
+				&& (Catalog::gBuildsList[apD].length() > 0) && AnPlantMakes(apD)
+				&& ((apBest == 0) || (Catalog::gCostM[apD] < Catalog::gCostM[apBest])))
+				apBest = apD;
+		}
+	}
+	if (apBest == 0) {
+		gApSince = -1;
+		return 0;
+	}
+	if (gApSince < 0) {
+		gApSince = ai.frame;
+	} else if (ai.frame - gApSince > int(ai.GetTunable("apex_an_plant_s", TUNE_AN_PLANT_S)) * SECOND) {
+		gApGave = true;   // owed too long with nothing started: other plants go ahead
+		AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " gave-up " + Catalog::Def(apBest).GetName());
+		return 0;
+	}
+	return apBest;
+}
+
 Want@ ProposePlant(CCircuitUnit@ unit)
 {
 	Want w;
@@ -2013,6 +2096,14 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		gYfLogAt = ai.frame + 30 * SECOND;
 		AiLog(Factory::T() + "apex: plant-yard-first t=" + ai.teamId + " owed=T" + yfOwed + " by="
 			+ unit.circuitDef.GetName() + " can=" + (yfMine ? 1 : 0) + " overflow=" + int(OverflowM()));
+	}
+	const int anOwed = (yfOwed > 0) ? 0 : AnPlantOwed();   // apex-patch (local) 99w: the yard first
+	const bool anMine = (anOwed > 0) && (Catalog::BuildsOf(int(unit.circuitDef.id)).find(anOwed) >= 0);
+	if ((anOwed > 0) && (ai.frame >= gApLogAt)) {
+		gApLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " def=" + Catalog::Def(anOwed).GetName() + " by="
+			+ unit.circuitDef.GetName() + " can=" + (anMine ? 1 : 0) + " land=" + MobAnOwedLand() + "/"
+			+ MobAnHave(false));
 	}
 	const int uid = int(unit.circuitDef.id);
 	const array<int>@ builds = Catalog::BuildsOf(uid);
@@ -2064,7 +2155,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	}
 	if (gapLeft < 0.f)
 		gapLeft = 0.f;
-	if ((stream + pipeTerm + prodHalf <= 0.05f) && !evOn) {
+	if ((stream + pipeTerm + prodHalf <= 0.05f) && !evOn && !yfMine && !anMine) {   // apex-patch (local) 99w: an owed plant is priced
 		{ PlantSkipNote(unit, -1, "noterm"); return w; }
 	}
 	// None of these varies with the candidate plant; the two flags and the
@@ -2084,6 +2175,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	string cand = "";
 	// his 10-13 test of the opening lab: 1 vehicles first, 2 bots first, 3 air first (his 10-20), 0 the market
 	const int firstLab = (Factory::gFactoryCount == 0) ? int(ai.GetTunable("apex_first_lab", TUNE_FIRST_LAB)) : 0;
+	bool wOwed = false;   // apex-patch (local) review 99w: the winner is an owed plant
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
 		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gSub[d])
@@ -2104,12 +2196,14 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		const bool evAir = evOn && (dClass == PC_AIR);
 		if ((yfOwed > 0) && ((dClass != PC_WATER) || !yfMine || ((PlantTier(d) >= 2) != (yfOwed >= 2))))
 			{ PlantSkipNote(unit, d, "yard-first"); continue; }   // apex-patch (local) 99u: the owed yard first
+		if ((anOwed > 0) && ((d != anOwed) || !anMine))
+			{ PlantSkipNote(unit, d, "an-first"); continue; }   // apex-patch (local) 99w: the owed anti-nuke plant first
 		// Past the line count a plant we do not run is not priced, and a copy of one we run keeps only its pad's
 		// production half: the spare-flow bound on it is the feed question the count stood in for.
 		float cBp = 0.f;
 		const float cThr = evAir ? -1.f : CopyLineMps(d, cBp);
 		const bool padCopy = cThr >= 0.f;
-		const bool overD = waterOnly && !evAir && ((dClass != PC_WATER) || !(navalEx || yfMine));   // 99u: yfMine
+		const bool overD = waterOnly && !evAir && !anMine && ((dClass != PC_WATER) || !(navalEx || yfMine));   // 99u/99w
 		if (overD && !padCopy)
 			{ PlantSkipNote(unit, d, "overline"); continue; }
 		// A naval lead with no hand that can reach its water buys the plant
@@ -2293,7 +2387,15 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// lab bought at gain 1.33 and a vehicle plant at 30 beside the air plants, 10-20).
 		if (EcoOnly())
 			prodOwn = 0.f;
-		const float gain = conHalf + prodOwn;
+		float gain = conHalf + prodOwn;
+		// apex-patch (local) 99w: an OWED plant (99u's yard, the anti-nuke plant) is not dropped as worthless: other
+		// plants are held for it, so a near-zero value left nothing proposed at all
+		const bool owedD = (yfMine && (dClass == PC_WATER) && PlantMakesShips(d)) || (anMine && (d == anOwed));
+		if (owedD) {
+			const float owedFloor = ai.GetTunable("apex_owed_plant_gain", TUNE_OWED_PLANT_GAIN);
+			if (gain < owedFloor)
+				gain = owedFloor;
+		}
 		if (Factory::gFactoryCount == 0) {
 			if (ai.frame >= gPlantHalvesNext) {
 				gPlantHalvesNext = ai.frame + 20 * SECOND;
@@ -2531,6 +2633,11 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		const AIFloat3 lands = OnMap(site) ? site : askAt;
 		Want c;
 		float plantG = dupGain * bestMob * PipeLatencyMult(d, Catalog::gBuildPower[uid]) * StandoutPlantPull(d);
+		if (owedD) {   // apex-patch (local) review 99w: the owed plant's floor reaches its value, not only the s2060 test
+			const float owedG = ai.GetTunable("apex_owed_plant_gain", TUNE_OWED_PLANT_GAIN);
+			if (plantG < owedG)
+				plantG = owedG;
+		}
 		if (((Factory::userData[d].attr & (Factory::Attr::T2 | Factory::Attr::T3)) != 0)
 			&& !EcoQuiet())
 			plantG *= RushMul(Catalog::gCostM[d]);
@@ -2584,7 +2691,10 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				+ ")";
 		}
 		PlantExpApply(d, c);
+		if (owedD && (c.value <= 0.f))
+			c.value = 0.01f;   // review 99w: the owed plant is the only candidate left; it is proposed
 		if (c.value > w.value) {
+			wOwed = owedD;
 			w = c;
 			w.kind = WK_PLANT;
 			@w.def = Catalog::Def(d);
@@ -2597,7 +2707,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	// complex won at v=0.00 -- 46 hours to repay -- and every ground lab beside the air plants at 0.02-0.07.
 	if (w.def !is null) {
 		const float h = PayH();
-		if ((h > 1.f) && (w.gain * h < w.mCost + w.tCost)) {
+		if ((h > 1.f) && !wOwed && (w.gain * h < w.mCost + w.tCost)) {   // review 99w: an owed plant is not cut
 			++gPlantPaybackCut;
 			if (ai.frame >= gPlantPaybackLogAt) {
 				gPlantPaybackLogAt = ai.frame + 30 * SECOND;

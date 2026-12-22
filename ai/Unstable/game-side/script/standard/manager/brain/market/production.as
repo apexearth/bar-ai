@@ -1901,6 +1901,9 @@ bool OtherPlantMakes(CCircuitUnit@ fac, int own)
 	return false;
 }
 
+// apex-patch (local) 99w: per lab (unit id), the forced order it gave last: 1 anti-air, 2 anti-nuke
+dictionary gAnAaLast;
+
 CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 {
 	if (fac is null)
@@ -2013,18 +2016,29 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	}
 	const int fid = int(fac.circuitDef.id);
 	const array<int>@ prods = Catalog::BuildsOf(fid);
-	if (AatOn() && !EcoOnly()) {
-		const int aad = AatLabOrder(prods);
+	// apex-patch (local) 99w: with both forced orders owed at one lab they take turns (t3's T2 vehicle plant gave all
+	// its decisions to anti-air while 5 mobile anti-nukes were owed)
+	const int aad = (AatOn() && !EcoOnly()) ? AatLabOrder(prods) : 0;
+	const int mad = !EcoOnly() ? MobAnLabOrder(prods) : 0;
+	const string aaKey = "" + fac.id;
+	bool anTurn = false;
+	if ((aad > 0) && (mad > 0) && (ai.GetTunable("apex_an_aa_turns", TUNE_AN_AA_TURNS) > 0.f)) {
+		int aaLast = 0;
+		gAnAaLast.get(aaKey, aaLast);
+		anTurn = (aaLast == 1);
+	}
+	if (!anTurn) {
 		if (aad > 0) {
+			gAnAaLast.set(aaKey, 1);
 			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
 				+ " #" + fac.id + " -> produce:" + Catalog::Def(aad).GetName()
 				+ " (aa-threat short=" + int(AatGroundShortM()) + ")");
 			return Catalog::Def(aad);
 		}
 	}
-	if (!EcoOnly()) {   // apex-patch (local) 99q: an owed mobile anti-nuke comes before the price ranking
-		const int mad = MobAnLabOrder(prods);
+	{   // apex-patch (local) 99q: an owed mobile anti-nuke comes before the price ranking
 		if (mad > 0) {
+			gAnAaLast.set(aaKey, 2);
 			const bool madNavy = IsNavyDef(mad);
 			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
 				+ " #" + fac.id + " -> produce:" + Catalog::Def(mad).GetName()

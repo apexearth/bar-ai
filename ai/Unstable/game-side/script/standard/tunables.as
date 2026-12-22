@@ -1573,6 +1573,15 @@ const float TUNE_LRPC_FWD_FULL = 90.f;
 const float TUNE_LRPC_FWD_MAX = 0.4f;
 // apex-patch (local) 99v: [toggle 0/1] the LRPC director shoots enemy T3 units anywhere in reach.
 const float TUNE_LRPC_T3_ANY = 1.f;
+// apex-patch (local) 99w: [toggle 0/1] while land mobile anti-nukes are owed and no plant of ours makes one, that
+//   plant is owed: other plants wait for it.
+const float TUNE_AN_PLANT = 1.f;
+// apex-patch (local) 99w: [s] the owed anti-nuke plant is released after this long owed with nothing started.
+const float TUNE_AN_PLANT_S = 300.f;
+// apex-patch (local) 99w: [gain] an owed plant (99u yard, 99w anti-nuke plant) is worth at least this.
+const float TUNE_OWED_PLANT_GAIN = 1.f;
+// apex-patch (local) 99w: [toggle 0/1] a lab owing both anti-air and a mobile anti-nuke alternates them.
+const float TUNE_AN_AA_TURNS = 1.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
