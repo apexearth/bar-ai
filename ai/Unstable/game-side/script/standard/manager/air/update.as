@@ -631,9 +631,92 @@ float RouteThreat(CCircuitUnit@ unit, const AIFloat3& in a, const AIFloat3& in b
 	return sum;
 }
 
+// apex-patch (local): the waypoint of approach pattern pat from orig to over: 0 direct, 1/2 the left/right flank at
+// half the span, 3 the map edge nearest the midpoint, 4 the opposite edge. Returns over itself when the pattern
+// does not fit (waypoint too near the midpoint, or a detour over 2.6x the direct line).
+AIFloat3 RoutePoint(const AIFloat3& in orig, const AIFloat3& in over, int pat)
+{
+	const AIFloat3 axis = over - orig;
+	const float span = axis.Length2D();
+	if ((pat <= 0) || (span < 1.f))
+		return over;
+	const float mw = float(AiTerrainWidth());
+	const float mh = float(AiTerrainHeight());
+	const AIFloat3 mid = orig + axis * 0.5f;
+	AIFloat3 w = mid;
+	if (pat <= 2) {
+		const AIFloat3 perp(-axis.z / span, 0.f, axis.x / span);
+		w = mid + perp * (0.5f * span * ((pat == 1) ? -1.f : 1.f));
+	} else {
+		int e = 0;
+		float m = mid.x;
+		if (mw - mid.x < m) { m = mw - mid.x; e = 1; }
+		if (mid.z < m) { m = mid.z; e = 2; }
+		if (mh - mid.z < m) { m = mh - mid.z; e = 3; }
+		if (pat == 4)
+			e = e ^ 1;
+		if (e == 0) w.x = 96.f;
+		else if (e == 1) w.x = mw - 96.f;
+		else if (e == 2) w.z = 96.f;
+		else w.z = mh - 96.f;
+	}
+	w.x = (w.x < 64.f) ? 64.f : ((w.x > mw - 64.f) ? mw - 64.f : w.x);
+	w.z = (w.z < 64.f) ? 64.f : ((w.z > mh - 64.f) ? mh - 64.f : w.z);
+	if ((w.distance2D(mid) < 500.f) || (orig.distance2D(w) + w.distance2D(over) > 2.6f * span))
+		return over;
+	return w;
+}
+
+// apex-patch (local): watch scouts on a waypoint go on to their destination once there; lost ones are dropped.
+void ScoutLegWatch()
+{
+	if ((gScWpId.length() == 0) || ((ai.frame % SECOND) != 0))
+		return;
+	for (uint i = 0; i < gScWpId.length(); ) {
+		CCircuitUnit@ u = ai.GetTeamUnit(gScWpId[i]);
+		bool done = (u is null);
+		if (!done && (u.GetPos(ai.frame).distance2D(gScWpVia[i]) < 300.f)) {
+			u.CmdMoveTo(gScWpTo[i]);
+			done = true;
+		}
+		if (done) {
+			gScWpId.removeAt(i); gScWpTo.removeAt(i); gScWpVia.removeAt(i);
+			continue;
+		}
+		++i;
+	}
+}
+
 AIFloat3 LookRoute(CCircuitUnit@ unit, const AIFloat3& in over)
 {
 	const AIFloat3 orig = unit.GetPos(ai.frame);
+	if (ai.GetTunable("apex_scout_routes", TUNE_SCOUT_ROUTES) > 0.f) {   // apex-patch (local)
+		// least threat over all five patterns, in rotation order so ties go to the least recently flown
+		float bestT = -1.f;
+		AIFloat3 bestW = over;
+		int bestP = 0, bestK = 0;
+		for (int k = 0; k < 5; ++k) {
+			const int pat = (gRouteN + k) % 5;
+			if (gRouteBad[pat]) {
+				gRouteBad[pat] = false;
+				continue;
+			}
+			const AIFloat3 w = RoutePoint(orig, over, pat);
+			if ((pat > 0) && (w.distance2D(over) < 1.f))
+				continue;
+			const float t = (pat == 0) ? RouteThreat(unit, orig, over)
+					: (RouteThreat(unit, orig, w) + RouteThreat(unit, w, over));
+			if ((bestT < 0.f) || (t < bestT)) {
+				bestT = t;
+				bestW = w;
+				bestP = pat;
+				bestK = k;
+			}
+		}
+		gRouteN += bestK + 1;
+		gLookPat = bestP;
+		return bestW;
+	}
 	AIFloat3 axis = over - orig;
 	const float span = axis.Length2D();
 	if (span < 1.f)
@@ -697,6 +780,8 @@ void LookWatch()
 		++gLookDelivered;
 	} else {
 		++gLookMiss;
+		if (scout is null)
+			gRouteBad[gLookPat] = true;   // apex-patch (local): this approach died blind -- skip it next time
 	}
 	AiLog(Factory::T() + "apex: air look " + ((scout is null) ? "lost" : "landed")
 		+ " #" + gLookScout + " structs=" + int(gLookSeen0) + "->" + int(seen)
@@ -820,7 +905,19 @@ void ScoutOverflight()
 				if (!OnMap(over))
 					over = at;
 			}
-			us[i].CmdMoveTo(over);
+			AIFloat3 via = over;
+			if (!trip && (ai.GetTunable("apex_scout_routes", TUNE_SCOUT_ROUTES) > 0.f)) {   // apex-patch (local)
+				via = RoutePoint(us[i].GetPos(ai.frame), over, gRouteN % 5);
+				++gRouteN;
+			}
+			if (via.distance2D(over) > 1.f) {
+				gScWpId.insertLast(us[i].id);
+				gScWpTo.insertLast(over);
+				gScWpVia.insertLast(via);
+				us[i].CmdMoveTo(via);
+			} else {
+				us[i].CmdMoveTo(over);
+			}
 			if (trip || (sent == 0))
 				Cover(us[i], over, trip ? "look-trip" : "overflight");
 			if (sent == 0)
@@ -843,6 +940,7 @@ void Update()
 	{ double _tA = Perf::T0(); AtomicWatch(); Perf::Add("air.AtomicWatch", _tA); }
 	{ double _tA = Perf::T0(); AtomicLookWatch(); Perf::Add("air.AtomicLookWatch", _tA); }
 	{ double _tA = Perf::T0(); LookWatch(); Perf::Add("air.LookWatch", _tA); }
+	ScoutLegWatch();   // apex-patch (local)
 	{ double _tA = Perf::T0(); FlightWatch(); Perf::Add("air.FlightWatch", _tA); }
 	{ double _tA = Perf::T0(); VanguardWatch(); Perf::Add("air.VanguardWatch", _tA); }
 	{ double _tA = Perf::T0(); ShareWing(); Perf::Add("air.ShareWing", _tA); }

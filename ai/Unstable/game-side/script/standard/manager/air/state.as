@@ -876,6 +876,13 @@ AIFloat3 gLookWay;        // the flank waypoint, when the straight line is worse
 int gLookLeg = 1;         // 0 flying to the waypoint, 1 to the target
 int gLookFlown = 0;
 int gLookDelivered = 0;
+// apex-patch (local): scout route rotation (update.as RoutePoint / LookRoute / ScoutLegWatch)
+int gRouteN = 0;                  // the next pattern in rotation
+int gLookPat = 0;                 // the pattern of the look in flight
+array<bool> gRouteBad(5, false);  // a pattern whose last look died blind: skipped once
+array<Id> gScWpId;                // watch scouts on their first leg
+array<AIFloat3> gScWpTo;          // ...their destination
+array<AIFloat3> gScWpVia;         // ...their waypoint
 
 bool LookOut() { return gLookScout >= 0; }
 

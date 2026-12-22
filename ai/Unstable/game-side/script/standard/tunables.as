@@ -1430,6 +1430,10 @@ const float TUNE_DEF_SETBACK = 250.f;
 //   position this often ("I don't see any scouts flying over their base"). See
 //   docs/tunables.md.
 const float TUNE_SCOUT_OVER_S = 45.f;
+// apex-patch (local): [toggle 0/1] scout planes vary their approach -- direct, left/right flank, along the nearer or
+//   the far map edge. Watch scouts rotate through them; look scouts take the least-threat one, ties to the least
+//   recently flown, skipping the one whose last look died blind. 0 = stock.
+const float TUNE_SCOUT_ROUTES = 1.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
