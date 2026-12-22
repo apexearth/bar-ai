@@ -55,6 +55,7 @@ canvas{display:block}
    <label><input type="checkbox" id="showT" checked> thoughts on map</label>
    <label><input type="checkbox" id="showC" checked> constructors</label>
    <label title="each Apex bot's main base (anchor and build radius) and its outposts"><input type="checkbox" id="showB" checked> bases</label>
+   <label title="solid square: where each Apex bot's army holds (its front), with a line to its push target; dashed square: a raid defence post"><input type="checkbox" id="showF" checked> fronts</label>
    <input type="range" id="slider" min="0" max="0" value="0">
    <input type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
    <span id="tfilter"></span>
@@ -120,12 +121,13 @@ function iconFor(name,team){
 }
 
 const bases={},OUTPOST_R=1200;   // an outpost is a group of extractors within 1,200 of their mean
-function base(t){return bases[t]=bases[t]||{at:[],r:[],op:[]}}
+const FRONT_SIDE=700,POST_SIDE=450;   // drawn sizes in elmos: the bot logs a point for each, not an area
+function base(t){return bases[t]=bases[t]||{at:[],r:[],op:[],fr:[],rp:{}}}
 const lastLE=(a,f)=>{let v=null;for(const x of a){if(x[0]>f)break;v=x}return v};
 function drawBases(){
-  if(!document.getElementById('showB').checked)return;
+  const showB=document.getElementById('showB').checked;
   ctx.save();ctx.font='11px sans-serif';ctx.textAlign='center';
-  for(const t in bases){if(teamOn[t]===false)continue;const b=bases[t],c=col(t);
+  for(const t in bases){if(!showB||teamOn[t]===false)continue;const b=bases[t],c=col(t);
     const sp=basePos(t),at=lastLE(b.at,F)||(sp&&[0,sp[0],sp[1]]),rr=lastLE(b.r,F);   // a finished game has no anchor line: the start position stands in
     if(at){const [sx,sy]=toS(at[1],at[2]),R=(rr?rr[1]:0)*cam.z;
       ctx.strokeStyle=c;ctx.fillStyle=c;ctx.lineWidth=2;ctx.setLineDash([]);
@@ -139,7 +141,24 @@ function drawBases(){
       ctx.globalAlpha=1;ctx.setLineDash([]);ctx.fillRect(sx-4,sy-4,8,8);
       label('outpost '+o.id+' T'+tech+(o.isle?' isle':''),sx,sy-8,c)}}
   ctx.restore();
-  function label(s,x,y,c){ctx.lineWidth=3;ctx.strokeStyle='#000c';ctx.setLineDash([]);ctx.strokeText(s,x,y);ctx.fillStyle=c;ctx.fillText(s,x,y)}
+}
+function label(s,x,y,c){ctx.lineWidth=3;ctx.strokeStyle='#000c';ctx.setLineDash([]);ctx.strokeText(s,x,y);ctx.fillStyle=c;ctx.fillText(s,x,y)}
+function box(sx,sy,h,c,w,dash){ctx.setLineDash(dash);ctx.strokeStyle='#000';ctx.lineWidth=w+2.5;ctx.strokeRect(sx-h,sy-h,2*h,2*h);ctx.strokeStyle=c;ctx.lineWidth=w;ctx.strokeRect(sx-h,sy-h,2*h,2*h);ctx.setLineDash([])}
+function drawFronts(){   // on top of the units, so a crowded map does not hide them
+  ctx.save();ctx.font='11px sans-serif';ctx.textAlign='center';
+  if(document.getElementById('showF').checked)for(const t in bases){if(teamOn[t]===false)continue;const b=bases[t],c=col(t);
+    const fr=lastLE(b.fr,F);
+    if(fr){const [sx,sy]=toS(fr[1],fr[2]),h=Math.max(7,FRONT_SIDE*cam.z/2);
+      ctx.globalAlpha=1;box(sx,sy,h,c,3,[]);ctx.fillStyle=c;
+      ctx.globalAlpha=0.10;ctx.fillRect(sx-h,sy-h,2*h,2*h);ctx.globalAlpha=1;
+      if(fr[4]>=0){const [tx,ty]=toS(fr[4],fr[5]);ctx.strokeStyle=c;ctx.lineWidth=1.5;ctx.globalAlpha=0.7;ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(tx,ty);ctx.stroke();
+        ctx.beginPath();ctx.arc(tx,ty,3,0,7);ctx.fill();ctx.globalAlpha=1}
+      label('front'+(fr[3]?' '+fr[3]:''),sx,sy-h-3,c)}
+    for(const key in b.rp){const p=lastLE(b.rp[key],F);if(!p)continue;
+      const [sx,sy]=toS(p[1],p[2]),h=Math.max(5,POST_SIDE*cam.z/2);
+      ctx.globalAlpha=1;box(sx,sy,h,c,2,[6,4]);
+      label('raid '+p[3],sx,sy-h-3,c)}}
+  ctx.restore();
 }
 function ingest(ev){
   const newT=[];
@@ -159,6 +178,8 @@ function ingest(ev){
     else if(k==='op'){const o=base(e[2]).op,id=e[4];
       if(e[3]==='found')o.push({id,x:e[5],z:e[6],f0:f,f1:null,tech:[[f,e[7]]],isle:e[8]});
       else{const p=o.filter(q=>q.id===id&&q.f1==null).pop();if(p){if(e[3]==='end'||e[3]==='home')p.f1=f;else p.tech.push([f,2])}}}
+    else if(k==='fr'){const a=base(e[2]).fr,l=a[a.length-1];if(!l||l[1]!==e[3]||l[2]!==e[4]||l[3]!==e[5]||l[4]!==e[6]||l[5]!==e[7])a.push([f,e[3],e[4],e[5],e[6],e[7]])}
+    else if(k==='rp'){const o=base(e[2]).rp;(o[e[3]]=o[e[3]]||[]).push([f,e[5],e[6],e[4],e[7]])}
     else if(k==='t'){newT.push(e)}
   }
   if(newT.length){for(const t of newT)thoughts.push(t);thoughts.sort((a,b)=>a[1]-b[1])}
@@ -204,6 +225,7 @@ function draw(){
   const pos={};
   const showC=document.getElementById('showC').checked;
   for(const id in mob){const m=mob[id];if(m.con&&!showC)continue;const p=mobPos(m,F);if(p){pos[id]=p;put(m.name,m.team,p[0],p[1],p[2],p[3],m.con)}}
+  drawFronts();
   // deaths: flash for 6 game-seconds
   const di=bsearchLE(deaths,F,d=>d[1]);
   for(let i=di;i>=0&&deaths[i][1]>F-180;i--){const d=deaths[i];if(teamOn[d[2]]===false)continue;
