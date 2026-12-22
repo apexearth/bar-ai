@@ -310,7 +310,8 @@ int EscortWant()
 	const int f = ScaledFighters();
 	const int w = EvEscortCap(IsAirLead() ? f : ((f + 1) / 2));
 	const int need = NaEscortNeedN();
-	return (need > w) ? need : w;
+	const int base = (need > w) ? need : w;
+	return int(ceil(float(base) * ai.GetTunable("apex_escort_mul", TUNE_ESCORT_MUL)));   // apex-patch (local)
 }
 
 // The run is over -- bring the survivors back so they mass with what was built

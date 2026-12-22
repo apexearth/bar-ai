@@ -224,7 +224,8 @@ int EvEscortThreatN(int f)
 // The escort the held wing waits for: its own bombers at the wing's ratio, not the wing it might grow into.
 int EvEscortWant()
 {
-	return EvEscortCap((HeldBombers() * AIR_FIGHTERS + AIR_BOMBERS - 1) / AIR_BOMBERS);
+	return int(ceil(float(EvEscortCap((HeldBombers() * AIR_FIGHTERS + AIR_BOMBERS - 1) / AIR_BOMBERS))
+			* ai.GetTunable("apex_escort_mul", TUNE_ESCORT_MUL)));   // apex-patch (local)
 }
 
 // The wing's escort at most what their known fighters call for, read for the fighter we would build.

@@ -1183,7 +1183,8 @@ int NaDecide(int kind, const string why)
 		&& NaEscortWaitPays(cs[bestI], best, escD, n, h, dps1, cost1, spd, obs);
 	int rule;
 	if (have)
-		rule = ((best.netM > gNaAskWait) && !escWait) ? NA_GO : NA_WAIT;
+		rule = ((best.netM > gNaAskWait + ((kind == 0) ? ai.GetTunable("apex_air_net_margin", TUNE_AIR_NET_MARGIN) * grpM : 0.f)) && !escWait)
+				? NA_GO : NA_WAIT;   // apex-patch (local): a bomber strike needs a margin, not just net > ask-wait
 	else
 		rule = legacy ? NA_GO : NA_WAIT;   // nothing of theirs known: the wing's own clock
 	array<float> st;
@@ -1269,7 +1270,7 @@ int NaDecide(int kind, const string why)
 	if (kind == 0) {
 		if (gNaWaitFrom < 0)
 			gNaWaitFrom = ai.frame;
-		if (have && (chosen == NA_WAIT) && ((best.netM >= 0.f) || (ai.GetTunable("apex_air_cadence_net", 1.f) <= 0.f)) && (ai.frame - gNaWaitFrom >= AIR_CADENCE)
+		if (have && (chosen == NA_WAIT) && ((best.netM >= ai.GetTunable("apex_air_net_margin", TUNE_AIR_NET_MARGIN) * grpM) || (ai.GetTunable("apex_air_cadence_net", 1.f) <= 0.f)) && (ai.frame - gNaWaitFrom >= AIR_CADENCE)
 			&& (CmdBomberMass() >= DeadlineBombBar()) && (CmdBomberMass() >= NaFinishBar()))
 		{
 			chosen = NA_GO;

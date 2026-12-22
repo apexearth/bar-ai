@@ -697,6 +697,11 @@ const float TUNE_INTERCEPT_MIN_FIGHTERS = 4.f;
 //   See docs/tunables.md.
 const float TUNE_AIR_COVER = 1.f;
 const float TUNE_AIR_VANGUARD_LATE = 0.f;   // [toggle 0/1] wave fighters guard the bombers and break ahead only when the bombers reach the target cell plus its AA reach (his 11-09: fighters sent at launch arrived first and gave the strike away)
+// apex-patch (local): [share of the wing's metal] a bomber strike goes, by rule or by the cadence, only when its priced
+//   net exceeds this share of the wing's cost, not merely zero. 0 = stock.
+const float TUNE_AIR_NET_MARGIN = 0.15f;
+// apex-patch (local): [ratio] the escort a bomber wave waits for, and asks the air plant for, times this. 1 = stock.
+const float TUNE_ESCORT_MUL = 1.5f;
 const float TUNE_AIR_ESCORT_PRICED = 1.f;   // apex-patch (local): on, so bombers wait for an escort sized to the fighters at the target. ACCEPTED: bombers may wait at home longer. Was: [toggle 0/1] a bomber strike counts its escort fighters against the fighters of theirs that reach the cell, and the escort asked of the plant covers those fighters (his 11-09: too few fighters went with the bombers)
 
 // [ratio] -- One-shot bombers (Legion Martyr) get their wanted count scaled by
@@ -1945,7 +1950,7 @@ const float TUNE_WING_BUILD = 1.f;   // [toggle 0/1] air/wing.as WingShort: the 
 const float TUNE_AIR_ARMY_CELLS = 0.f; // [toggle 0/1] air/nnair.as NaArmyCands: their ground army blobs are strike cells when no economy cell is in reach (12-03; 4v4 2-0-2, 1v1 2-4-2, left off)
 const float TUNE_AIR_AA_UNLOCK = 0.f; // [toggle 0/1] air/nnair.as NaAACands: seen AA clusters offered to the bombers at their metal plus the strike they unlock (his 11-07)
 const float TUNE_AIR_LATE_COPY = 0.f; // [toggle 0/1] want_plant.as AirLateCopy: a copy of the advanced air plant once its nano block is full while the wing waits (his 11-07)
-const float TUNE_AIR_FULL_LOSS = 0.f; // [toggle 0/1] air/nnair.as NaEval: a bomber run is priced at its whole wing's cost (his 11-07)
+const float TUNE_AIR_FULL_LOSS = 1.f; // apex-patch (local): on -- every bomber run is priced as losing the whole wing (players may hide fighters). ACCEPTED: bombers go only at targets worth more than the wing. Was 0. [toggle 0/1] air/nnair.as NaEval: a bomber run is priced at its whole wing's cost (his 11-07)
 const float TUNE_WING_RULE = 1.f;    // apex-patch (local): on, so the net cannot send bombers on a strike the rule prices as losing. ACCEPTED: bombers may wait at home longer. Was: [toggle 0/1] air/nnair.as NaDecide: the net may not turn the bomber rule's WAIT into GO (his 11-07)
 const float TUNE_AIR_HOLD_HOME = 1.f; // [toggle 0/1] air/update.as HoldHome: a held strike plane away from home with no orders flies home
 const float TUNE_SPAM_SUICIDAL = 1.f;
