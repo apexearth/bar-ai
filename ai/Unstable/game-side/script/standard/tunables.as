@@ -1447,6 +1447,11 @@ const float TUNE_LRPC_LOOK = 1.f;
 // apex-patch (local): [toggle 0/1] a commander refuses an abandoned job outside his leash (ComFar) and more than
 //   HERE_R from him. 0 = stock.
 const float TUNE_COM_ADOPT_LEASH = 1.f;
+// apex-patch (local): [toggle 0/1] the bomber wing's need counts only wings we can field within apex_air_finish_s
+//   (what we own plus what our air plants build in that time). 0 = stock.
+const float TUNE_AIR_REACH = 1.f;
+// apex-patch (local): [seconds] the plant time a wing may wait to be built (apex_air_reach).
+const float TUNE_AIR_FINISH_S = 240.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

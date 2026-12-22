@@ -1472,6 +1472,32 @@ void NaLegacy(const string why)
 	}
 }
 
+// apex-patch (local): THE WING WE CAN FIELD. How many of d we can hold within apex_air_finish_s: what we own, plus
+// what our air plants that list d build in that time at their own build power (nano towers not counted). At least
+// one more than we own while any plant of ours makes d. -1 (no cap) when none does: a type we cannot build yet
+// keeps its stock need, so the plant that makes it is still priced on it.
+int WingReach(int d)
+{
+	if (!Catalog::ValidId(d) || (Catalog::gBuildTime[d] <= 0.f))
+		return 0;
+	const int wrOwn = Have(Catalog::Def(d));
+	float wrRate = 0.f;
+	for (int wrJ = 0; wrJ < 2; ++wrJ) {
+		CCircuitDef@ wrPl = (wrJ == 0) ? gPlant1 : gPlant2;
+		if ((wrPl is null) || (Have(wrPl) <= 0))
+			continue;
+		const array<int>@ wrBl = Catalog::BuildsOf(int(wrPl.id));
+		if ((wrBl is null) || (wrBl.find(d) < 0))
+			continue;
+		wrRate += float(Have(wrPl)) * Catalog::gBuildPower[int(wrPl.id)] / Catalog::gBuildTime[d];
+	}
+	if (wrRate <= 0.f)
+		return -1;
+	const int wrMore = int(wrRate * ai.GetTunable("apex_air_finish_s", TUNE_AIR_FINISH_S));
+	return wrOwn + ((wrMore > 1) ? wrMore : 1);
+}
+int gWrLogAt = 0;   // apex-patch (local)
+
 // What the wing needs for the best cell, per bomber type: the smallest wing
 // that finishes the cell and still comes out ahead, and what that run nets.
 // Production prices bombers on it (StrikeGainFor).
@@ -1505,6 +1531,8 @@ void NaDemandStep()
 	Perf::Add("air.nd.pathaa", _tP);
 	gNdCandsN += int(cs.length());
 	const double _tE = Perf::T0();
+	const bool reachOn = ai.GetTunable("apex_air_reach", TUNE_AIR_REACH) > 0.f;   // apex-patch (local)
+	string wrLine = "";   // apex-patch (local)
 	for (int k = 0; k < 2; ++k) {
 		CCircuitDef@ cd = StrikeDef(k);
 		gNaNeedDef[k] = (cd is null) ? -1 : int(cd.id);
@@ -1519,6 +1547,11 @@ void NaDemandStep()
 		const float obs = ObsSurv(d);
 		gNaObsDmg = ObsDmg(d);
 		gNaObsLost = ObsLost(d);
+		// apex-patch (local): only a wing we can field within apex_air_finish_s sets the need (-1: no cap).
+		// ACCEPTED: nano towers assisting the plant are not counted, so the cap can read low.
+		const int reachK = reachOn ? WingReach(d) : -1;
+		if (reachOn)
+			wrLine += " " + cd.GetName() + "=" + Have(cd) + "/" + reachK;
 		for (uint i = 0; i < cs.length(); ++i) {
 			// no wing nets more than the cell holds
 			if (cs[i].v <= gNaNeedV[k])
@@ -1547,6 +1580,8 @@ void NaDemandStep()
 						lo = m + 1;
 					}
 				}
+				if ((reachK >= 0) && (need > reachK))   // apex-patch (local): a wing we cannot field in time
+					break;
 				if (v > gNaNeedV[k]) {
 					gNaNeedV[k] = v;
 					gNaNeedN[k] = need;
@@ -1559,6 +1594,10 @@ void NaDemandStep()
 	if (ai.frame >= gNdLogAt) {
 		gNdLogAt = ai.frame + 60 * SECOND;
 		AiLog("apex: nademand-size t=" + ai.teamId + " cands=" + cs.length() + " candsSum=" + gNdCandsN);
+	}
+	if (reachOn && (wrLine != "") && (ai.frame >= gWrLogAt)) {   // apex-patch (local)
+		gWrLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: wing-reach t=" + ai.teamId + wrLine);
 	}
 }
 int gNdCandsN = 0;
