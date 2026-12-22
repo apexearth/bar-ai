@@ -3703,6 +3703,28 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			why = "rushlab";
 		}
 	}
+	// apex-patch (local) 142 (spec docs/superpowers/specs/2026-12-19-apex-gantry-guard-crew-design.md): while the team's gantry rises, the host's commander helps
+	// build it, a neighbour seat's constructor sends a hand to it, and the host's own hands put up its towers (why
+	// gantcom, gantcrew, gantguard). Not over an air panic, the energy-stall answer or a hard stall.
+	if (!aaPanic && (why != "estall") && !HardEStall()) {
+		const bool ggcCom = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
+		Want@ ggcW = null;
+		if (ggcCom)
+			@ggcW = GgcComAssist(unit);
+		else {
+			@ggcW = ProposeGantCrew(unit);
+			if (ggcW.kind != WK_ASSIST)
+				@ggcW = GgcTowerWant(unit);
+		}
+		if ((ggcW !is null) && ((ggcW.kind == WK_ASSIST) || (ggcW.kind == WK_PROTECT))) {
+			ranked.insertAt(0, ggcW);
+			if (ggcW.kind == WK_PROTECT) {
+				why = "gantguard";
+				coverPush = true;
+			} else
+				why = ggcCom ? "gantcom" : "gantcrew";
+		}
+	}
 	Want@ top = (ranked.length() > 0) ? ranked[0] : null;
 	Want@ next = (ranked.length() > 1) ? ranked[1] : null;
 	// Only an emergency takes a hand off a job it is on: the stall, the
@@ -4081,7 +4103,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				gIncGun[int(unit.id)] = (depth == 0)
 						&& ((why == "cover") || (why == "aa") || (why == "defpanic")
 							// apex-patch (local) 118: the forced front-tower order, priced near 0, was dropped by the next election
-							|| (((why == "heavyfront") || (why == "heavyscreen") || (why == "leaktower"))
+							|| (((why == "heavyfront") || (why == "heavyscreen") || (why == "leaktower") || (why == "gantguard"))   // 142
 								&& (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_DEF)
 								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f)));
 				// The walk this job started with, so a later election can ask
@@ -4089,6 +4111,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				const AIFloat3 tp0 = t.GetBuildPos();
 				gIncWalk0[int(unit.id)] = OnMap(tp0) ? unit.GetPos(ai.frame).distance2D(tp0) : 0.f;
 			}
+			if ((depth == 0) && (why == "gantguard") && (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_DEF))
+				GgcTowerIssued(ranked[i].pos, ranked[i].def);   // apex-patch (local) 142 fixup: pending once issued
 			CrewPublish(unit, ranked);
 			return t;
 		}

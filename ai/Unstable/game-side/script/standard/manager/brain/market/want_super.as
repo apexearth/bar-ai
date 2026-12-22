@@ -1432,6 +1432,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		const double _tSp = Perf::T0();
 		at = ProbedSite(Catalog::Def(d), Catalog::Def(int(unit.circuitDef.id)), at);
 		Perf::Add("super.probe", _tSp);
+		if (sc == SC_GANTRY)   // apex-patch (local) 142: no further toward the enemy than the builder's own base
+			at = GgcGantSite(unit, Catalog::Def(d), at);
 		if (!OnMap(at))
 			{ GantryWhy(sc, "offmap"); continue; }
 		if ((sc == SC_LRPC) && LrBanned(d, at)) {   // review 99v: the probe can land back on a banned site

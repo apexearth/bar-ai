@@ -10,6 +10,7 @@ const string TV_TG_STATE = "tgstate";   // 0 none, 1 committed, 2 standing
 const string TV_TG_SHORT = "tgshort";
 const string TV_TG_PAID  = "tgpaid";
 const string TV_TG_INC   = "tginc";
+const string TV_TG_FRAME = "tgframe";   // apex-patch (local) 142: the host's gantry frame (unit id) while it rises, else -1
 const string TV_TG_READY = "tgready";   // apex-patch (local) 140: the host can afford the gantry on the team purse
 int gTgOn = -1;
 int gTgAt = 0;
@@ -208,6 +209,11 @@ void TeamGantTick()
 	const bool host = TeamGantIsHost();
 	ai.PublishTeamValue(TV_TG_SEAT, host ? 1.f : 0.f);
 	ai.PublishTeamValue(TV_TG_READY, (host && TgReadyNow()) ? 1.f : 0.f);   // 140
+	{   // apex-patch (local) 142: the host's gantry frame while it rises, for the neighbour seats' crews
+		AIFloat3 ggcFrAt;
+		Id ggcFrId = Id(-1);
+		ai.PublishTeamValue(TV_TG_FRAME, (host && OwnGantryRising(ggcFrAt, ggcFrId)) ? float(int(ggcFrId)) : -1.f);
+	}
 	gTgShort = 0.f;
 	if (host) {
 		float got = 0.f;
@@ -393,6 +399,178 @@ int GfhOwnAdv()
 	if ((gGfhOwn == 0) && Factory::gHaveT2)
 		gGfhOwn = 1;
 	return gGfhOwn;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 142: THE TEAM GANTRY IS BUILT AT HOME, GUARDED AND CREWED (user 2026-12-19: "it needs to be a bit
+// more protected, as it's being contested by enemy now"; spec docs/superpowers/specs/2026-12-19-apex-gantry-guard-crew-design.md). On Isthmus the
+// host's frame went 1,400 toward the enemy of its army (lathe site 5408,6608, the C++ mover to 5472,6816, then the
+// frame at 5856,7024) and nothing stood by it. Here: the site is bounded to the builder's own base (GgcGantSite,
+// GgcMoveBound), the host's army and towers stand at the frame (military/gantguard.as, GgcTowerWant), the
+// neighbour seats' constructors and the host's commander help build it (want_assist.as).
+// ACCEPTED: the C++ factory-site mover and the engine's last placement move the frame after the script has asked, with
+// no script step to bound; the ask is bounded and the guard covers the rest.
+//------------------------------------------------------------------------------
+// Our own gantry frame while it rises: framed in the ledger, not finished, the unit alive. Memoised for a second:
+// the ledger runs to thousands of rows and the guard, the crew and every host election ask.
+int gGgcRiseAt = -999999;
+bool gGgcRise = false;
+AIFloat3 gGgcRiseP;
+int gGgcRiseId = -1;
+bool OwnGantryRising(AIFloat3 &out ggcAt, Id &out ggcFrame)
+{
+	if (ai.frame - gGgcRiseAt >= SECOND) {
+		gGgcRiseAt = ai.frame;
+		gGgcRise = false;
+		for (uint ggcI = 0; ggcI < ComLen(); ++ggcI) {
+			if ((gComState[ggcI] != CS_FRAMED) || (int(gComId[ggcI]) < 0) || (SuperClassOf(gComDef[ggcI]) != SC_GANTRY))
+				continue;
+			CCircuitUnit@ ggcU = ai.GetTeamUnit(gComId[ggcI]);
+			if (ggcU is null)
+				continue;
+			gGgcRise = true;
+			gGgcRiseP = ggcU.GetPos(ai.frame);
+			gGgcRiseId = int(gComId[ggcI]);
+			break;
+		}
+	}
+	if (!gGgcRise)
+		return false;
+	ggcAt = gGgcRiseP;
+	ggcFrame = Id(gGgcRiseId);
+	return true;
+}
+
+int gGgcSiteLogAt = 0;
+int gGgcRefuseLogAt = 0;
+void GgcSiteLog(const AIFloat3& in ggcAsked, const AIFloat3& in ggcChose, const string &in ggcWhy, bool ggcForce)
+{
+	if (!ggcForce && (ai.frame < gGgcSiteLogAt))
+		return;
+	gGgcSiteLogAt = ai.frame + 20 * SECOND;
+	AiLog(Factory::T() + "apex: gant-site t=" + ai.teamId + " asked=" + int(ggcAsked.x) + "," + int(ggcAsked.z)
+		+ " chose=" + int(ggcChose.x) + "," + int(ggcChose.z)
+		+ " fwd=" + formatFloat(Military::ForwardFraction(ggcChose), "", 0, 2)
+		+ " anchor=" + formatFloat(Base::gAnchorSet ? Military::ForwardFraction(Base::gAnchor) : -9.f, "", 0, 2)
+		+ " why=" + ggcWhy);
+}
+
+// A gantry stands no further toward the enemy than its builder's own anchor: the lathe site when it does, else the
+// rearward flank of the base. Before the anchor is set today's site stands (no gantry is affordable that early).
+AIFloat3 GgcGantSite(CCircuitUnit@ ggcU, CCircuitDef@ ggcDef, const AIFloat3& in ggcAsk)
+{
+	if ((ai.GetTunable("apex_gant_site", TUNE_GANT_SITE) <= 0.f) || !Base::gAnchorSet || (ggcDef is null))
+		return ggcAsk;
+	AIFloat3 ggcChose = ggcAsk;
+	string ggcWhy = "lathe";
+	if (Military::ForwardFraction(ggcAsk) > Military::ForwardFraction(Base::gAnchor)) {
+		CCircuitDef@ ggcMover = Catalog::Def(int(ggcU.circuitDef.id));
+		AIFloat3 ggcHome = ProbedSite(ggcDef, ggcMover, InteriorSite(ggcU.GetPos(ai.frame), ggcMover));
+		// 142 fixup: the builder may itself stand forward; recheck, and fall back to the base's own interior
+		if (!OnMap(ggcHome) || (Military::ForwardFraction(ggcHome) > Military::ForwardFraction(Base::gAnchor)))
+			ggcHome = ProbedSite(ggcDef, ggcMover, InteriorSite(Builder::gHomePos, ggcMover));
+		if (OnMap(ggcHome)) {
+			ggcChose = ggcHome;
+			ggcWhy = "interior";
+		}
+	}
+	GgcSiteLog(ggcAsk, ggcChose, ggcWhy, false);
+	return ggcChose;
+}
+
+// The script's own nudges (spots, live factories) may move the ask at most 200 toward the enemy.
+AIFloat3 GgcMoveBound(const AIFloat3& in ggcAsked, const AIFloat3& in ggcMoved)
+{
+	if ((ai.GetTunable("apex_gant_site", TUNE_GANT_SITE) <= 0.f) || !Builder::gHomeSet)
+		return ggcMoved;
+	const AIFloat3 ggcFoe = Front::FoeAnchor();
+	const float ggcL = OnMap(ggcFoe) ? ggcFoe.distance2D(Builder::gHomePos) : 0.f;
+	if (ggcL < 1.f)
+		return ggcMoved;
+	const float ggcAhead = ((ggcMoved.x - ggcAsked.x) * (ggcFoe.x - Builder::gHomePos.x)
+		+ (ggcMoved.z - ggcAsked.z) * (ggcFoe.z - Builder::gHomePos.z)) / ggcL;
+	if (ggcAhead <= 200.f)
+		return ggcMoved;
+	if (ai.frame >= gGgcRefuseLogAt) {   // 142 fixup: its own 20 s gate, so a re-ask each election cannot flood the log
+		gGgcRefuseLogAt = ai.frame + 20 * SECOND;
+		GgcSiteLog(ggcAsked, ggcMoved, "move-refused", true);
+	}
+	return ggcAsked;
+}
+
+// The host's forced guard towers: up to apex_gant_guard_towers of the seat's best ground defence within 400 of the rising
+// frame, on the enemy side, priced near 0 and posted (decide.as hoists it, why gantguard).
+array<AIFloat3> gGgcTowAt;
+array<int> gGgcTowFrame;
+int gGgcTowTryAt = -999999;
+const int GGC_TOW_PEND = 180 * SECOND;
+Want@ GgcTowerWant(CCircuitUnit@ ggcU)
+{
+	Want@ ggcW = Want();
+	if (!TeamGantIsHost() || (ai.GetTunable("apex_gant_guard", TUNE_GANT_GUARD) <= 0.f)
+		|| (ai.frame - gGgcTowTryAt < 15 * SECOND) || ggcU.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		return ggcW;
+	gGgcTowTryAt = ai.frame;   // 142 fixup: every evaluation counts, so the cap-met steady state is throttled too
+	const int ggcCap = int(ai.GetTunable("apex_gant_guard_towers", TUNE_GANT_GUARD_TOWERS));
+	AIFloat3 ggcAt;
+	Id ggcFr = Id(-1);
+	if ((ggcCap <= 0) || !OwnGantryRising(ggcAt, ggcFr))
+		return ggcW;
+	CCircuitDef@ ggcDef = LwPick(ggcU);
+	if (ggcDef is null)
+		return ggcW;
+	LwIds();
+	array<AIFloat3> ggcStand;
+	HfStanding(gLwAllId, ggcAt, 400.f, ggcStand);
+	// an order counts for GGC_TOW_PEND, or until a tower stands near it
+	for (int ggcI = int(gGgcTowAt.length()) - 1; ggcI >= 0; --ggcI) {
+		bool ggcDrop = (ai.frame - gGgcTowFrame[uint(ggcI)] >= GGC_TOW_PEND);
+		for (uint ggcK = 0; !ggcDrop && (ggcK < ggcStand.length()); ++ggcK)
+			ggcDrop = (ggcStand[ggcK].distance2D(gGgcTowAt[uint(ggcI)]) <= 300.f);
+		if (ggcDrop) {
+			gGgcTowAt.removeAt(uint(ggcI));
+			gGgcTowFrame.removeAt(uint(ggcI));
+		}
+	}
+	int ggcPend = 0;
+	for (uint ggcI = 0; ggcI < gGgcTowAt.length(); ++ggcI)
+		if (gGgcTowAt[ggcI].distance2D(ggcAt) <= 400.f)
+			++ggcPend;
+	const int ggcHave = int(ggcStand.length()) + ggcPend;
+	if (ggcHave >= ggcCap)
+		return ggcW;
+	AIFloat3 ggcDir(1.f, 0.f, 0.f);
+	const AIFloat3 ggcFoe = Front::FoeAnchor();
+	const float ggcL = OnMap(ggcFoe) ? ggcFoe.distance2D(ggcAt) : 0.f;
+	if (ggcL >= 1.f) {
+		ggcDir = ggcFoe - ggcAt;
+		ggcDir.y = 0.f;
+		ggcDir = ggcDir * (1.f / ggcL);
+	}
+	const AIFloat3 ggcSide(-ggcDir.z, 0.f, ggcDir.x);
+	AIFloat3 ggcSite = ggcAt + ggcDir * 220.f + ggcSide * (((ggcHave % 2) == 0) ? 130.f : -130.f);
+	ggcSite.y = 0.f;
+	if (!OnMap(ggcSite))
+		ggcSite = ggcAt;
+	ggcW.kind = WK_PROTECT;
+	ggcW.spotId = PROT_DEF;
+	@ggcW.def = ggcDef;
+	ggcW.pos = ggcSite;
+	ggcW.posted = true;
+	const int ggcUd = int(ggcU.circuitDef.id);
+	const float ggcSpd = Catalog::gSpeed[ggcUd];
+	ValueOf(int(ggcDef.id), 1.f, (ggcSpd > 1.f) ? (ggcU.GetPos(ai.frame).distance2D(ggcSite) / ggcSpd) : 30.f,
+		Catalog::gBuildPower[ggcUd], ggcW, true);
+	return ggcW;
+}
+
+// 142 fixup: Decide calls this when Execute has issued the guard tower, and only then does it count as pending.
+void GgcTowerIssued(const AIFloat3& in ggcP, const CCircuitDef@ ggcDef)
+{
+	gGgcTowAt.insertLast(ggcP);
+	gGgcTowFrame.insertLast(ai.frame);
+	AiLog(Factory::T() + "apex: gant-guard t=" + ai.teamId + " tower def=" + ((ggcDef is null) ? "-" : ggcDef.GetName())
+		+ " at=" + int(ggcP.x) + "," + int(ggcP.z) + " pending=" + gGgcTowAt.length());
 }
 
 int gTgStatAt = 0;

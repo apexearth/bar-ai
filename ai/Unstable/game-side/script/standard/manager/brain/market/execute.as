@@ -1132,9 +1132,11 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			IUnitTask@ jg = JoinBig(unit, w);
 			if (jg !is null)
 				return jg;
+			AIFloat3 ggcAsk = ClearOfLiveFactories(ClearOfSpots(w.pos, 180.f));
+			if (w.spotId == SC_GANTRY)   // apex-patch (local) 142: the nudges move a gantry's ask 200 toward the enemy at most
+				ggcAsk = GgcMoveBound(w.pos, ggcAsk);
 			return Requests::Take(unit, w.def, Task::BuildType::FACTORY,
-					Task::Priority::NORMAL,
-					ClearOfLiveFactories(ClearOfSpots(w.pos, 180.f)), 256.f, 0.f);
+					Task::Priority::NORMAL, ggcAsk, 256.f, 0.f);
 		}
 		if (w.spotId == SC_LRPC)
 			LrSiteNote(int(w.def.id), w.pos);   // apex-patch (local) 99v
@@ -1167,6 +1169,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 					gAssistAllyId, w.pos, gAssistGuardS * SECOND));
 			if (ga !is null) {
 				AllyGuardNote(unit, gAssistAllyId);
+				GgcCrewSent(unit, gAssistAllyId);   // apex-patch (local) 142
 				AiLog("apex: ally-gantry t=" + ai.teamId + " " + unit.circuitDef.GetName()
 					+ " #" + unit.id + " -> " + w.def.GetName() + " #" + gAssistAllyId
 					+ " at=" + int(w.pos.x) + "," + int(w.pos.z) + " plan=" + NgName(gPlan)

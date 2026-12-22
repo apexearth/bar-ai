@@ -1093,4 +1093,135 @@ Want@ LabAssistGuard(CCircuitUnit@ unit, const Want& in priced)
 	return best;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 142: THE HOST'S GANTRY GETS HANDS (user 2026-12-19: "could nearby bots send one or two builders to
+// assist with the build as well? ... actually all bots that have a base near"; "the host should have the commander help
+// build the gantry as well"; spec docs/superpowers/specs/2026-12-19-apex-gantry-guard-crew-design.md). Stock ProposeUnlockAssist
+// holds its ally-gantry branch under !defence and both its callers pass true, so it never ran; this offers the one
+// branch that matters, with the same fields (gAssistAllyId, gAssistGuardS), so Execute issues the stock ally-assist
+// order (TaskB::GuardAlly) and logs its ally-gantry line.
+// ACCEPTED: AllyGuardsOn counts our own guards on the frame, so two seats can each send 2; a guard whose frame dies
+// ends on its timeout.
+//------------------------------------------------------------------------------
+int gGgcCrewUnit = -1;
+int gGgcComFrame = -1;
+
+// A constructor of a neighbour seat: a hand for the host's rising gantry, or an empty want.
+Want@ ProposeGantCrew(CCircuitUnit@ ggcU)
+{
+	Want@ ggcW = Want();
+	const int ggcN = int(ai.GetTunable("apex_gant_crew_n", TUNE_GANT_CREW_N));
+	if ((ggcN <= 0) || !TeamGantActive() || TeamGantIsHost() || !Builder::gHomeSet || (ggcU.circuitDef is null)
+		|| !ggcU.circuitDef.IsMobile() || ggcU.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		return ggcW;
+	const int ggcFrame = int(ai.ReadTeamValue(gTgSeat, TV_TG_FRAME, -1.f));
+	if (ggcFrame < 0)
+		return ggcW;
+	AIFloat3 ggcOwnAt;
+	Id ggcOwnId = Id(-1);
+	if (OwnGantryRising(ggcOwnAt, ggcOwnId))
+		return ggcW;   // a seat with its own gantry rising sends nobody
+	AllyGantScan();
+	int ggcRow = -1;
+	for (uint ggcI = 0; (ggcRow < 0) && (ggcI + 4 < gAllyGant.length()); ggcI += 5)
+		if (int(gAllyGant[ggcI + 3]) == ggcFrame)
+			ggcRow = int(ggcI);
+	if (ggcRow < 0)
+		return ggcW;
+	const uint ggcR = uint(ggcRow);
+	const int ggcDef = int(gAllyGant[ggcR + 2]);
+	const float ggcDone = gAllyGant[ggcR + 4];
+	if (!Catalog::ValidId(ggcDef) || !IsGantryDef(ggcDef) || (ggcDone >= 1.f))
+		return ggcW;
+	AIFloat3 ggcAt(gAllyGant[ggcR], 0.f, gAllyGant[ggcR + 1]);
+	ggcAt.y = ai.GetElevationAt(ggcAt);
+	if ((Builder::gHomePos.distance2D(ggcAt) > ai.GetTunable("apex_gant_crew_r", TUNE_GANT_CREW_R))
+		|| (AllyGuardsOn(ggcFrame) >= ggcN))
+		return ggcW;
+	// three constructors at least, and the asker is not the last one at home
+	int ggcCons = 0;
+	int ggcHome = 0;
+	for (uint ggcK = 0; ggcK < gWorkers.length(); ++ggcK) {
+		CCircuitUnit@ ggcO = gWorkers[ggcK];
+		if ((ggcO is null) || (ggcO.circuitDef is null) || !ggcO.circuitDef.IsMobile()
+			|| ggcO.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+			continue;
+		++ggcCons;
+		if ((ggcO.id != ggcU.id) && (ggcO.GetPos(ai.frame).distance2D(Builder::gHomePos) <= 1500.f))
+			++ggcHome;
+	}
+	if ((ggcCons < 3) || (ggcHome < 1))
+		return ggcW;
+	// the walk is shorter than our whole build power would take to raise it (as AllyGantryFor), and the ground is reachable
+	const int ggcUd = int(ggcU.circuitDef.id);
+	const AIFloat3 ggcHere = ggcU.GetPos(ai.frame);
+	const float ggcSpeed = Catalog::gSpeed[ggcUd];
+	const float ggcOwnS = (gOwnBpRaw > 0.f) ? (Catalog::gBuildTime[ggcDef] / gOwnBpRaw) : 1e9f;
+	if ((ggcSpeed <= 0.f) || (ggcHere.distance2D(ggcAt) / ggcSpeed > ggcOwnS)
+		|| !ai.CanDefReach(Catalog::Def(ggcUd), ggcHere, ggcAt))
+		return ggcW;
+	ggcW.kind = WK_ASSIST;
+	ggcW.pos = ggcAt;
+	ggcW.spotId = ggcFrame;
+	ggcW.gain = 1.f;
+	ggcW.mCost = 1.f;
+	ggcW.tCost = 1.f;
+	ggcW.value = 1.f;
+	@ggcW.def = Catalog::Def(ggcDef);
+	@gAssistTarget = null;
+	gAssistTargetId = -1;
+	gAssistAllyId = ggcFrame;
+	gAssistGuardS = int(Catalog::gCostM[ggcDef] * (1.f - ggcDone) / Requests::DRAIN) + 10;
+	gGgcCrewUnit = int(ggcU.id);
+	return ggcW;
+}
+
+// Execute sent the hand: one line per send.
+void GgcCrewSent(CCircuitUnit@ ggcU, int ggcFrame)
+{
+	if (gGgcCrewUnit != int(ggcU.id))
+		return;
+	gGgcCrewUnit = -1;
+	AiLog(Factory::T() + "apex: gant-crew t=" + ai.teamId + " -> host=t" + gTgSeat + " frame=#" + ggcFrame
+		+ " sent=" + AllyGuardsOn(ggcFrame));
+}
+
+// The host's commander helps build its own rising gantry, inside apex_gant_com_r and out of a fight.
+Want@ GgcComAssist(CCircuitUnit@ ggcU)
+{
+	Want@ ggcW = Want();
+	const float ggcR = ai.GetTunable("apex_gant_com_r", TUNE_GANT_COM_R);
+	if ((ggcR <= 0.f) || !TeamGantIsHost() || (ComDecision() != COM_WORK))
+		return ggcW;
+	AIFloat3 ggcAt;
+	Id ggcId = Id(-1);
+	if (!OwnGantryRising(ggcAt, ggcId))
+		return ggcW;
+	CCircuitUnit@ ggcFr = ai.GetTeamUnit(ggcId);
+	if ((ggcFr is null) || (ggcFr.circuitDef is null))
+		return ggcW;
+	const AIFloat3 ggcHere = ggcU.GetPos(ai.frame);
+	if ((ggcHere.distance2D(ggcAt) > ggcR) || !ai.CanDefReach(Catalog::Def(int(ggcU.circuitDef.id)), ggcHere, ggcAt))
+		return ggcW;
+	float ggcDone = ggcFr.GetHealthPercent();
+	ggcDone = (ggcDone < 0.f) ? 0.f : ((ggcDone > 1.f) ? 1.f : ggcDone);
+	const int ggcDef = int(ggcFr.circuitDef.id);
+	ggcW.kind = WK_ASSIST;
+	ggcW.pos = ggcAt;
+	ggcW.spotId = int(ggcFr.id);
+	ggcW.gain = 1.f;
+	ggcW.mCost = 1.f;
+	ggcW.tCost = 1.f;
+	ggcW.value = 1.f;
+	@ggcW.def = Catalog::Def(ggcDef);
+	@gAssistTarget = ggcFr;
+	gAssistTargetId = ggcFr.id;
+	gAssistGuardS = int(Catalog::gCostM[ggcDef] * (1.f - ggcDone) / Requests::DRAIN) + 10;
+	if (gGgcComFrame != int(ggcId)) {
+		gGgcComFrame = int(ggcId);
+		AiLog(Factory::T() + "apex: gant-crew t=" + ai.teamId + " com=1 frame=#" + int(ggcId));
+	}
+	return ggcW;
+}
+
 }  // namespace Market

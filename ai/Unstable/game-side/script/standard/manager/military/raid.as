@@ -1004,6 +1004,7 @@ void UpdateRaidAsk()
 {
 	SrTick();   // apex-patch (local) 105
 	HrTick();   // apex-patch (local) 127
+	GgcTick();   // apex-patch (local) 142
 	if (StockQuiet("raid"))
 		return;
 	if (ai.GetTunable("apex_raid_ask", TUNE_RAID_ASK) <= 0.f)

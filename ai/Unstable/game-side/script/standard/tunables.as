@@ -1805,6 +1805,14 @@ const float TUNE_TEAM_GANTRY_MIN = 5.f;   // apex-patch (local) 133: the fewest 
 const float TUNE_GANTRY_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 140: hold second advanced plants, LRPCs, silos and insurance anti-nukes while the team gantry is affordable and unordered; the host pushes it
 const float TUNE_GANTRY_FIRST_MAX_S = 240.f;   // apex-patch (local) 140: seconds before an unmet gantry-first hold lapses (until the host changes)
 const float TUNE_TG_RICH_MARGIN = 0.25f;   // apex-patch (local) 140: how much richer an eligible seat must be to take the team gantry host role
+const float TUNE_GANT_SITE = 1.f;   // [toggle 0/1] apex-patch (local) 142: a gantry is sited no further toward the enemy than its builder's own base
+const float TUNE_GANT_GUARD = 1.f;   // [toggle 0/1] apex-patch (local) 142: the host guards its rising gantry with part of its army and up to apex_gant_guard_towers towers
+const float TUNE_GANT_GUARD_MIN = 4.f;   // apex-patch (local) 142: the fewest units posted at the rising gantry
+const float TUNE_GANT_GUARD_SHARE = 0.5f;   // apex-patch (local) 142: the share of the host's ground army posted at it
+const float TUNE_GANT_GUARD_TOWERS = 2.f;   // apex-patch (local) 142: towers put up within 400 of the rising gantry
+const float TUNE_GANT_CREW_R = 4000.f;   // apex-patch (local) 142: a seat whose home is this near the host's rising gantry sends constructors to it
+const float TUNE_GANT_CREW_N = 2.f;   // apex-patch (local) 142: constructors our seats have on one ally gantry at most (0 off)
+const float TUNE_GANT_COM_R = 2500.f;   // apex-patch (local) 142: the host's commander helps its gantry within this reach (0 off)
 const float TUNE_TEAM_GANTRY = 1.f;   // [toggle 0/1] teamgant.as: a middle seat hosts the team's first gantry on the team's purse and the others pay what it is short (his 10-31)
 const float TUNE_TEAM_PAY = 1.f;   // [toggle 0/1] teamtech.as: the other seats pay the tech seat's shortfall while its advanced lab or its constructors for the team wait on metal (his 10-29); A/B gate, deleted with the result
 
