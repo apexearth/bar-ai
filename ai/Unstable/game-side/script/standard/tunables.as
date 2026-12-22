@@ -1434,6 +1434,9 @@ const float TUNE_SCOUT_OVER_S = 45.f;
 //   the far map edge. Watch scouts rotate through them; look scouts take the least-threat one, ties to the least
 //   recently flown, skipping the one whose last look died blind. 0 = stock.
 const float TUNE_SCOUT_ROUTES = 1.f;
+// apex-patch (local): [count] scout planes each seat keeps while their fighters are up (was 1). Every idle one flies
+//   each overflight (apex_scout_over_s), so this is roughly how many go out per pass. ACCEPTED: more of them die.
+const float TUNE_SCOUT_WATCH_N = 3.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
