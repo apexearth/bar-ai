@@ -1498,6 +1498,31 @@ int WingReach(int d)
 }
 int gWrLogAt = 0;   // apex-patch (local)
 
+// apex-patch (local): T1 BOMBERS THAT NO LONGER PAY. Set by NaDemandStep when it knew of target cells and found no
+// T1-bomber wing that comes out ahead at any of them; cleared the moment one does. Held apex_t2air_block_s, it owes
+// the side its T2 air plant (IntelPlantToBuild) and the air constructor that places it (T2AirConOrder).
+int gT1BlockFrom = -1;
+int gT2OwedLogAt = 0;
+bool T1StrikeBlocked()
+{
+	if ((ai.GetTunable("apex_t2air_unblock", TUNE_T2AIR_UNBLOCK) <= 0.f) || (gT1BlockFrom < 0))
+		return false;
+	return float(ai.frame - gT1BlockFrom) >= ai.GetTunable("apex_t2air_block_s", TUNE_T2AIR_BLOCK_S) * float(SECOND);
+}
+
+// apex-patch (local): the air constructor the T2 air plant needs (no ground constructor can build that plant), once,
+// from a plant that makes it, while T2 air is owed and none is held or queued. Null otherwise.
+CCircuitDef@ T2AirConOrder(const array<int>@ prods)
+{
+	if ((prods is null) || (gCon1 is null) || (gPlant2 is null) || !T1StrikeBlocked())
+		return null;
+	const int conD = int(gCon1.id);
+	if ((Have(gPlant2) > 0) || HaveAirCon() || !Catalog::gAvailable[conD] || (prods.find(conD) < 0)
+		|| (Brain::PendAnyOf(conD) > 0))
+		return null;
+	return gCon1;
+}
+
 // What the wing needs for the best cell, per bomber type: the smallest wing
 // that finishes the cell and still comes out ahead, and what that run nets.
 // Production prices bombers on it (StrikeGainFor).
@@ -1533,6 +1558,7 @@ void NaDemandStep()
 	const double _tE = Perf::T0();
 	const bool reachOn = ai.GetTunable("apex_air_reach", TUNE_AIR_REACH) > 0.f;   // apex-patch (local)
 	string wrLine = "";   // apex-patch (local)
+	bool t1Paid = false;   // apex-patch (local): some T1-bomber wing pays at some cell, before the reach cap
 	for (int k = 0; k < 2; ++k) {
 		CCircuitDef@ cd = StrikeDef(k);
 		gNaNeedDef[k] = (cd is null) ? -1 : int(cd.id);
@@ -1580,6 +1606,8 @@ void NaDemandStep()
 						lo = m + 1;
 					}
 				}
+				if (k == 1)   // apex-patch (local): gBomber1 in v0.5.28's numbering
+					t1Paid = true;
 				if ((reachK >= 0) && (need > reachK))   // apex-patch (local): a wing we cannot field in time
 					break;
 				if (v > gNaNeedV[k]) {
@@ -1598,6 +1626,14 @@ void NaDemandStep()
 	if (reachOn && (wrLine != "") && (ai.frame >= gWrLogAt)) {   // apex-patch (local)
 		gWrLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: wing-reach t=" + ai.teamId + wrLine);
+	}
+	// apex-patch (local): the T1 bomber (k = 1, gBomber1) with cells known and no paying wing (see T1StrikeBlocked)
+	// -- judged before the reach cap (t1Paid), so a wing we cannot field yet does not read as T1 bombers failing
+	if ((gBomber1 !is null) && (cs.length() > 0) && (gNaNeedDef[1] == int(gBomber1.id))) {
+		if (t1Paid)
+			gT1BlockFrom = -1;
+		else if (gT1BlockFrom < 0)
+			gT1BlockFrom = ai.frame;
 	}
 }
 int gNdCandsN = 0;

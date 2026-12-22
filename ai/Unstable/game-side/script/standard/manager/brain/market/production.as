@@ -1953,6 +1953,15 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			return scoutFl;
 		}
 	}
+	// apex-patch (local): the air constructor a T2 air plant needs, while T2 air is owed (Air::T1StrikeBlocked).
+	{
+		CCircuitDef@ t2Con = Air::T2AirConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (t2Con !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + t2Con.GetName() + " (t2air-con)");
+			return t2Con;
+		}
+	}
 	// THE ESCORT FLOOR, ahead of everything: a constructor working without a
 	// guard is a write-off waiting to happen, and the cheapest answer costs a
 	// few seconds of one line. It outranks the all-quiet gate and the

@@ -1461,6 +1461,11 @@ const float TUNE_ANTI_PER_NUKES = 3.f;
 // apex-patch (local): [toggle 0/1] an anti-nuke site takes the whole feedable crew while a nuke threat is known.
 //   0 = stock.
 const float TUNE_ANTI_CREW = 1.f;
+// apex-patch (local): [toggle 0/1] once T1 bombers have had no paying run for apex_t2air_block_s, the air mandate
+//   asks for the first T2 air plant (and the T1 air plant makes the air con to place it). 0 = stock.
+const float TUNE_T2AIR_UNBLOCK = 1.f;
+// apex-patch (local): [seconds] how long T1 bombers must have had no paying run before T2 air is owed.
+const float TUNE_T2AIR_BLOCK_S = 120.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

@@ -183,6 +183,18 @@ CCircuitDef@ IntelPlantToBuild()
 			return gPlant1;
 		return null;
 	}
+	// apex-patch (local): T2 AIR WHEN T1 BOMBERS STOP PAYING. Under apex_air_every the first advanced air plant was left
+	// to the plant market, which priced it on bombers that could not pay either and cut it (payback 2.7 against 14);
+	// Cortex fought whole late games on corshad into static AA with no Dragon. The mandate asks for it now.
+	if (T1StrikeBlocked() && (gPlant2 !is null) && gPlant2.IsAvailable(ai.frame) && (Have(gPlant1) > 0)
+		&& (Have(gPlant2) == 0) && HaveAirCon()) {
+		if (ai.frame >= gT2OwedLogAt) {
+			gT2OwedLogAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: t2air-owed t=" + ai.teamId + " " + gPlant2.GetName()
+				+ " blockedS=" + ((ai.frame - gT1BlockFrom) / SECOND) + " con=" + (Have(gCon1) + Have(gCon2)));
+		}
+		return gPlant2;
+	}
 	// The advanced plant, once an air con exists to place it (no ground
 	// constructor of any tier has it -- see FactoryToBuild's comment). This is
 	// where fighters and the advanced air constructors live; without it the
