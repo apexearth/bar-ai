@@ -1595,7 +1595,7 @@ const float TUNE_COM_FAR_HOME = 1.f;
 // apex-patch (local) 99zz: [toggle 0/1] a raid bomber ranks targets by value cut by distance and route air threat.
 const float TUNE_BOMB_NEAR = 1.f;
 // apex-patch (local) 99zz: [elmos] the distance at which a target counts half its value.
-const float TUNE_BOMB_NEAR_D = 400.f;
+const float TUNE_BOMB_NEAR_D = 250.f;   // 99zzzz: was 400 (33 picks averaged 834 away)
 // apex-patch (local) 99zz: [0-1] how much of its value the most AA-covered route loses.
 const float TUNE_BOMB_AA_W = 0.75f;
 // apex-patch (local) 99zz review: [threat] the route threat the AA cut is measured against at least (trace is not AA).
@@ -1603,6 +1603,9 @@ const float TUNE_BOMB_AA_FLOOR = 1.f;
 // apex-patch (local) 99zzz: [toggle 0/1] scout sortie slots rotate across sorties; shell looks take the edge farthest
 // from their army.
 const float TUNE_SCOUT_ROTATE = 1.f;
+// apex-patch (local) 99zzzz: [toggle 0/1] a raid bomber's candidates include eco buildings in sight within
+// apex_bomb_seek_r of him.
+const float TUNE_BOMB_SIGHT = 1.f;
 // apex-patch (local) 99zz: [count] the richest candidates scored per pick (bounds the threat reads).
 const float TUNE_BOMB_NEAR_N = 16.f;
 
