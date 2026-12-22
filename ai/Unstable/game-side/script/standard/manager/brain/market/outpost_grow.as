@@ -526,6 +526,7 @@ void OgrMakeHome(int s)
 	}
 	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=home id=" + gOpoId[s] + " mex=" + gOpoMex[s]);
 	gOpoLive[s] = false;
+	gOpoIsle[s] = false;   // apex-patch (local) 227
 	gOpoN[s] = 0;
 	gOpoBP[s] = 0.f;
 	gOpoMex[s] = 0;

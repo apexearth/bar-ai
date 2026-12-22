@@ -225,7 +225,7 @@ void OnvTickSlot(int s)
 	AIFloat3 onvAt(-1.f, 0.f, -1.f);
 	if (!MapHasWater()) {
 		onvWhy = "nowater";
-	} else if (IsRow() >= 0) {
+	} else if ((IsRow() >= 0) && !gOpoIsle[s]) {   // apex-patch (local) 227: an island outpost gets the yard
 		onvWhy = "isthmus";   // Supreme Isthmus keeps its own hand-tuned sea seats and island outposts (123, 126, 134, 163, 193)
 	} else {
 		const int onvSd = NavShipyardDef();

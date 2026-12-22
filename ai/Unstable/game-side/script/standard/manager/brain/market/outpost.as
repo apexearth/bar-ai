@@ -51,6 +51,20 @@ array<int> gOpoAdd(OPO_SLOTS, 0);       // joined since the last crew line
 array<int> gOpoRel(OPO_SLOTS, 0);       // released since the last crew line
 array<int> gOpoCoolTo(OPO_SLOTS, 0);   // no hand is added to the slot before this frame: its last hand found no job there
 array<int> gOpoLogAt(OPO_SLOTS, 0);
+// apex-patch (local) 227: SUPREME ISTHMUS ISLAND AND SEA OUTPOSTS AT 2 EXTRACTORS (spec 2026-12-22-apex-isthmus-isle-outposts-design.md).
+// Four fixed groups of 2 spots (two cut-off plateaus, two underwater pairs) may found an outpost from 2 extractors; such a slot ends only at 0
+// extractors and crews only builders the engine's path data says can reach it (no unknown-ground escape; members are re-tested).
+array<bool> gOpoIsle(OPO_SLOTS, false);     // 227: slot s is an island group
+array<int> gOpoIsleRelAt(OPO_SLOTS, 0);     // 227: next reach-release log line per slot
+int gIsleLatch = -1;                        // 227: -1 not decided, 0 off, 1 the Isthmus table applies
+array<float> gIsleTab = {      // 227: centre x, z, spot a x, z, spot b x, z
+	356.f, 1601.f, 177.f, 1544.f, 536.f, 1658.f,
+	11931.f, 10686.f, 11752.f, 10629.f, 12110.f, 10743.f,
+	3383.f, 6474.f, 3111.f, 6302.f, 3656.f, 6645.f,
+	8904.f, 5813.f, 8632.f, 5642.f, 9176.f, 5985.f };
+const uint ISLE_W = 6;
+const float ISLE_CENTRE_R = 100.f;   // 227: a group's mean lies this near a table centre
+const float ISLE_SPOT_R = 64.f;      // 227: a table spot lies this near a spot of the map
 array<int> gOpoDefLogAt(OPO_SLOTS, 0);
 array<int> gOpoDefAlly(OPO_SLOTS, 0);   // allied extractors within OPO_WORK_R of the outpost
 array<int> gOpoDefCov(OPO_SLOTS, 0);    // ...covered by a tower or standing at an allied plant
@@ -88,6 +102,48 @@ bool OpoPairOn()
 		gOpoPair = ai.GetTunable("apex_outpost_pair", TUNE_OUTPOST_PAIR) > 0.f;
 	}
 	return gOpoPair;
+}
+
+// apex-patch (local) 227: true once the map is Supreme Isthmus (size and all eight table spots); decided once gAllSpots is cached.
+bool IsleMap()
+{
+	if (gIsleLatch >= 0)
+		return gIsleLatch > 0;
+	if (ai.GetTunable("apex_outpost_isle", TUNE_OUTPOST_ISLE) <= 0.f) {
+		gIsleLatch = 0;
+		return false;
+	}
+	if (gAllSpots.length() == 0)
+		return false;   // CacheSpots has not run yet: decide on a later call
+	int islHit = 0;
+	if ((int(AiTerrainWidth()) == 12288) && (int(AiTerrainHeight()) == 12288)) {
+		for (uint islR = 0; islR < gIsleTab.length() / ISLE_W; ++islR) {
+			for (uint islK = 0; islK < 2; ++islK) {
+				const AIFloat3 islP(gIsleTab[islR * ISLE_W + 2 + islK * 2], 0.f, gIsleTab[islR * ISLE_W + 3 + islK * 2]);
+				bool islFound = false;
+				for (uint islS = 0; (islS < gAllSpots.length()) && !islFound; ++islS)
+					islFound = (gAllSpots[islS].distance2D(islP) <= ISLE_SPOT_R);
+				if (islFound)
+					++islHit;
+			}
+		}
+	}
+	gIsleLatch = (islHit == 8) ? 1 : 0;
+	AiLog(Factory::T() + "apex: outpost-isle t=" + ai.teamId + " ev=map ok=" + gIsleLatch + " spots=" + islHit);
+	return gIsleLatch > 0;
+}
+
+// The table group whose centre lies within ISLE_CENTRE_R of p, or -1 (always -1 off the Isthmus).
+int IsleRow(const AIFloat3& in islAt)
+{
+	if (!IsleMap())
+		return -1;
+	for (uint islR = 0; islR < gIsleTab.length() / ISLE_W; ++islR) {
+		const AIFloat3 islC(gIsleTab[islR * ISLE_W], 0.f, gIsleTab[islR * ISLE_W + 1]);
+		if (islC.distance2D(islAt) <= ISLE_CENTRE_R)
+			return int(islR);
+	}
+	return -1;
 }
 
 int OpoMaxN()
@@ -363,7 +419,10 @@ void OpoFound()
 	// apex-patch (local) 226: with the pair switch on, 2 extractors found an outpost on every map.
 	if (OpoPairOn() && (opMin > 2))
 		opMin = 2;
-	if (opRows.length() < uint(opMin))
+	int opEff = opMin;   // apex-patch (local) 227: on Supreme Isthmus a 2-spot island group may found from 2
+	if ((opEff > 2) && IsleMap())
+		opEff = 2;
+	if (opRows.length() < uint(opEff))
 		return;
 	const float opGap = ai.GetTunable("apex_outpost_gap", TUNE_OUTPOST_GAP);
 	const float opIncGate = ai.GetTunable("apex_outpost_income", TUNE_OUTPOST_INCOME);
@@ -382,6 +441,7 @@ void OpoFound()
 	int opBestN = 0;
 	float opBestInc = 0.f;
 	bool opBestAlly = false;
+	bool opBestIsl = false;   // 227
 	for (uint a = 0; a < opRows.length(); ++a) {
 		const uint opIa = uint(opRows[a]);
 		array<int> opMem;
@@ -393,7 +453,7 @@ void OpoFound()
 		// Drop the farthest from the mean until every one lies within OPO_CLUSTER_R of it.
 		bool opOk = false;
 		AIFloat3 opMean;
-		while (opMem.length() >= uint(opMin)) {
+		while (opMem.length() >= uint(opEff)) {
 			float opSx = 0.f, opSz = 0.f;
 			for (uint m = 0; m < opMem.length(); ++m) {
 				opSx += gLPos[uint(opMem[m])].x;
@@ -417,6 +477,9 @@ void OpoFound()
 		}
 		if (!opOk)
 			continue;
+		const bool opIsl = (IsleRow(opMean) >= 0);   // 227
+		if ((opMem.length() < uint(opMin)) && !((opMem.length() == 2) && opIsl))
+			continue;   // 227: under the minimum and not an island pair: dropped silently, as before
 		float opInc = 0.f;
 		for (uint m = 0; m < opMem.length(); ++m)
 			opInc += gLIncome[uint(opMem[m])] * opIncMul * gLExtract[uint(opMem[m])];
@@ -450,11 +513,13 @@ void OpoFound()
 			opBestN = opN;
 			opBestInc = opInc;
 			opBestAlly = opAlly;
+			opBestIsl = opIsl;
 		}
 	}
 	if ((opBestScore < 0.f) || (opFree < 0))
 		return;
 	gOpoLive[opFree] = true;
+	gOpoIsle[opFree] = opBestIsl;   // 227
 	gOpoId[opFree] = gOpoNextId;
 	++gOpoNextId;
 	gOpoX[opFree] = opBestAt.x;
@@ -472,7 +537,8 @@ void OpoFound()
 	gOpoDefLogAt[opFree] = ai.frame + OPO_LOG_S * SECOND;
 	OpoCount();
 	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=found id=" + gOpoId[opFree] + " x=" + int(opBestAt.x) + " z=" + int(opBestAt.z)
-		+ " mex=" + opBestN + " inc=" + NnF(opBestInc, 1) + " tech=" + gOpoTech[opFree] + " ally=" + (opBestAlly ? 1 : 0));
+		+ " mex=" + opBestN + " inc=" + NnF(opBestInc, 1) + " tech=" + gOpoTech[opFree] + " ally=" + (opBestAlly ? 1 : 0)
+			+ " isle=" + (opBestIsl ? 1 : 0));
 }
 
 //------------------------------------------------------------------------------
@@ -496,6 +562,7 @@ void OpoEnd(int s)
 	gOpoBanZ.insertLast(gOpoZ[s]);
 	gOpoBanTo.insertLast(ai.frame + OPO_BAN_S * SECOND);
 	gOpoLive[s] = false;
+	gOpoIsle[s] = false;   // 227
 	gOpoN[s] = 0;
 	gOpoBP[s] = 0.f;
 	gOpoMex[s] = 0;
@@ -523,7 +590,7 @@ void OpoRecount()
 		}
 		gOpoMex[s] = opN;
 		gOpoInc[s] = opInc;
-		if (opN >= opHold) {   // apex-patch (local) 226: was opN >= 2
+		if (opN >= (gOpoIsle[s] ? 1 : opHold)) {   // apex-patch (local) 226: was opN >= 2; 227: an island pair holds until it has none
 			gOpoLow[s] = -1;
 		} else if (gOpoLow[s] < 0) {
 			gOpoLow[s] = ai.frame;
@@ -543,6 +610,18 @@ bool OpoBusy(CCircuitUnit@ unit)
 	return (opT !is null) && (opT.GetType() == Task::Type::BUILDER) && (opT.target !is null);
 }
 
+// apex-patch (local) 227: strict reach for an island slot: the engine's path test from where the hand stands to the centre, with no
+// unknown-ground escape (FloorCanReach passes a unit on ground the area map does not know). Air has no mobile type and always passes.
+// ACCEPTED: the per-job reach test (decide.as) keeps its unknown-ground escape; only the join and the member re-test are strict.
+bool OpoIsleReach(CCircuitUnit@ u, int s)
+{
+	const AIFloat3 islC = OpoPos(s);
+	if (!OnMap(islC))
+		return false;
+	const int islD = int(u.circuitDef.id);
+	return ai.CanDefReachAt(Catalog::Def(islD), u.GetPos(ai.frame), islC, Catalog::gBuildDist[islD] + 64.f);
+}
+
 // The nearest home-crew hand that could join slot s (its job done, a commander never); a ceiling hand when wantCeil.
 CCircuitUnit@ OpoPick(int s, bool wantCeil)
 {
@@ -560,7 +639,7 @@ CCircuitUnit@ OpoPick(int s, bool wantCeil)
 		if ((Catalog::gBuildPower[opDef] <= 0.f) || (wantCeil && !ReachesCeiling(opDef)) || OpoBusy(u))
 			continue;
 		const float opD = u.GetPos(ai.frame).distance2D(opC);
-		if ((opD < opBestD) && FloorCanReach(u, opC)) {
+		if ((opD < opBestD) && (gOpoIsle[s] ? OpoIsleReach(u, s) : FloorCanReach(u, opC))) {   // 227
 			opBestD = opD;
 			@opBest = u;
 		}
@@ -644,7 +723,17 @@ void OpoRebalance()
 		if ((opId < 0) || (opId >= int(gCrewOf.length())))
 			continue;
 		const int opS = OpoSlotOf(u);
-		if (opS >= 0) {
+		if ((opS >= 0) && gOpoIsle[opS] && !OpoIsleReach(u, opS)) {
+			// 227: an island member that can no longer reach it goes home; the pick applies the same test, so it is not taken back.
+			gCrewOf[opId] = 0;
+			++gOpoRel[opS];
+			if (ReachesCeiling(opDef))
+				++opCeilHome;   // 227: it is a home hand from now on
+			if (ai.frame >= gOpoIsleRelAt[opS]) {
+				gOpoIsleRelAt[opS] = ai.frame + OPO_LOG_S * SECOND;
+				AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=release id=" + gOpoId[opS] + " unit=" + opId + " why=reach");
+			}
+		} else if (opS >= 0) {
 			++gOpoN[opS];
 			gOpoBP[opS] += opBp;
 			if (ReachesCeiling(opDef))

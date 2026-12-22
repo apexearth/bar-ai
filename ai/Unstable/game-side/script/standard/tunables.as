@@ -2864,3 +2864,5 @@ const float TUNE_OUTPOST_WET_R = 900.f;    // [elmos] apex-patch (local) 222: a 
 const float TUNE_LR_BEHIND_N = 5.f;
 // apex-patch (local) 223: ...this far from the turret, on the side away from the enemy
 const float TUNE_LR_BEHIND_D = 350.f;
+// apex-patch (local) 227: [toggle 0/1] Supreme Isthmus only: two cut-off plateaus and two underwater pairs of 2 extractors may found an outpost from 2, end at 0, crew only by path-data reach; 0 = 224 as installed
+const float TUNE_OUTPOST_ISLE = 1.f;
