@@ -885,6 +885,8 @@ void ScoutOverflight()
 	if (!OnMap(base))
 		base = foe;
 	// The first scouts fly the wanted looks (Military::LookTake), best first.
+	array<int> exTaken;   // apex-patch (local) 99o: cells explored this pass
+	const bool exOn = ai.GetTunable("apex_scout_explore", TUNE_SCOUT_EXPLORE) > 0.f;
 	int looked = 0;
 	int sent = 0;
 	string firstName = "";
@@ -911,11 +913,22 @@ void ScoutOverflight()
 				++looked;
 			} else {
 				const int k = sent - looked;
-				const AIFloat3 at = ((k % 2) == 0) ? foe : base;
+				// apex-patch (local) 99o: every other free scout explores the stalest cell (user 2026-12-10); the rest
+				// keep watching their army and base, the first still the army.
+				const int exCell = (exOn && ((k % 2) == 1)) ? SmPick(us[i].GetPos(ai.frame), exTaken) : -1;
+				if (exCell >= 0) {
+					exTaken.insertLast(exCell);
+					over = SmCentre(exCell);
+					AiLog(Factory::T() + "apex: scout-explore t=" + ai.teamId + " cell=" + int(over.x) + "," + int(over.z)
+						+ " age=" + ((gSmSeen[exCell] < 0) ? "never" : ("" + ((ai.frame - gSmSeen[exCell]) / SECOND)))
+						+ " edge=" + (SmEdge(exCell) ? 1 : 0) + " k=" + k);
+				} else {
+				const AIFloat3 at = (exOn ? ((k % 4) == 0) : ((k % 2) == 0)) ? foe : base;
 				const float ang = (float((ai.frame / SECOND) % 8) + float(k) * 2.4f) * 0.785398f;
 				over = at + AIFloat3(cos(ang), 0.f, sin(ang)) * (500.f * float(1 + (k / 2) % 3));
 				if (!OnMap(over))
 					over = at;
+				}
 			}
 			AIFloat3 via = over;
 			if (!trip && (ai.GetTunable("apex_scout_routes", TUNE_SCOUT_ROUTES) > 0.f)) {   // apex-patch (local)
@@ -959,6 +972,7 @@ void Update()
 	{ double _tA = Perf::T0(); AtomicLookWatch(); Perf::Add("air.AtomicLookWatch", _tA); }
 	{ double _tA = Perf::T0(); LookWatch(); Perf::Add("air.LookWatch", _tA); }
 	ScoutLegWatch();   // apex-patch (local)
+	SmTick();   // apex-patch (local) 99o
 	{ double _tA = Perf::T0(); FlightWatch(); Perf::Add("air.FlightWatch", _tA); }
 	{ double _tA = Perf::T0(); VanguardWatch(); Perf::Add("air.VanguardWatch", _tA); }
 	{ double _tA = Perf::T0(); ShareWing(); Perf::Add("air.ShareWing", _tA); }
@@ -1139,6 +1153,243 @@ void Update()
 				* ai.GetTunable("apex_air_payoff", TUNE_AIR_PAYOFF)))
 			+ " held=" + HeldBombers());
 	}
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 99o: SIGHT MEMORY. Scouts were sent only where we already believed they were (user 2026-12-10:
+// "scout around the edges as well, scout previously unscouted areas"). A grid of cells remembers the frame each
+// cell's centre was last in our or an ally's sight; every other free scout flies to the stalest, edges first.
+//------------------------------------------------------------------------------
+array<int> gSmSeen;   // last frame in sight, -1 never
+int gSmW = 0, gSmH = 0, gSmNext = 0, gSmTickAt = 0, gSmapLogAt = 0;
+float gSmCell = 1024.f;
+
+bool SmOn()
+{
+	return (ai.GetTunable("apex_scout_explore", TUNE_SCOUT_EXPLORE) > 0.f)
+		|| (ai.GetTunable("apex_strike_look", TUNE_STRIKE_LOOK) > 0.f);
+}
+
+void SmInit()
+{
+	if (gSmW > 0)
+		return;
+	gSmCell = ai.GetTunable("apex_sight_cell", TUNE_SIGHT_CELL);
+	if (gSmCell < 256.f)
+		gSmCell = 256.f;
+	const float smMw = float(AiTerrainWidth());
+	const float smMh = float(AiTerrainHeight());
+	gSmW = int(smMw / gSmCell);
+	if (float(gSmW) * gSmCell < smMw)
+		++gSmW;
+	gSmH = int(smMh / gSmCell);
+	if (float(gSmH) * gSmCell < smMh)
+		++gSmH;
+	if (gSmW < 1)
+		gSmW = 1;
+	if (gSmH < 1)
+		gSmH = 1;
+	gSmSeen.resize(uint(gSmW * gSmH));
+	for (uint c = 0; c < gSmSeen.length(); ++c)
+		gSmSeen[c] = -1;
+}
+
+// A cell's centre, kept on the map (the last row and column can be narrower than a cell).
+AIFloat3 SmCentre(int c)
+{
+	const float smMw = float(AiTerrainWidth());
+	const float smMh = float(AiTerrainHeight());
+	float x = (float(c % gSmW) + 0.5f) * gSmCell;
+	float z = (float(c / gSmW) + 0.5f) * gSmCell;
+	if (x > smMw - 64.f)
+		x = smMw - 64.f;
+	if (z > smMh - 64.f)
+		z = smMh - 64.f;
+	return AIFloat3(x, 0.f, z);
+}
+
+int SmCellOf(const AIFloat3& in p)
+{
+	int cx = int(p.x / gSmCell);
+	int cz = int(p.z / gSmCell);
+	cx = (cx < 0) ? 0 : ((cx >= gSmW) ? gSmW - 1 : cx);
+	cz = (cz < 0) ? 0 : ((cz >= gSmH) ? gSmH - 1 : cz);
+	return cz * gSmW + cx;
+}
+
+bool SmEdge(int c)
+{
+	const int cx = c % gSmW;
+	const int cz = c / gSmW;
+	return (cx == 0) || (cz == 0) || (cx == gSmW - 1) || (cz == gSmH - 1);
+}
+
+void SmTick()
+{
+	if (!SmOn())
+		return;
+	SmInit();
+	if (ai.frame < gSmTickAt)
+		return;
+	gSmTickAt = ai.frame + SECOND;
+	const int smN = int(gSmSeen.length());
+	for (int s = 0; s < 8; ++s) {
+		if (ai.IsPosInLos(SmCentre(gSmNext)))
+			gSmSeen[gSmNext] = ai.frame;
+		gSmNext = (gSmNext + 1) % smN;
+	}
+	if (ai.frame >= gSmapLogAt) {
+		gSmapLogAt = ai.frame + 60 * SECOND;
+		int seen = 0, never = 0, edgeNever = 0;
+		for (int c = 0; c < smN; ++c) {
+			if (gSmSeen[c] >= 0) {
+				++seen;
+			} else {
+				++never;
+				if (SmEdge(c))
+					++edgeNever;
+			}
+		}
+		AiLog(Factory::T() + "apex: sight-map t=" + ai.teamId + " seen=" + seen + "/" + smN + " never=" + never
+			+ " edgeNever=" + edgeNever + " cell=" + int(gSmCell));
+	}
+}
+
+// Seconds since the cell at p was last in sight: 0 when it is now, 1e9 never.
+float SmAgeAt(const AIFloat3& in p)
+{
+	if (ai.IsPosInLos(p))
+		return 0.f;
+	SmInit();
+	const int c = SmCellOf(p);
+	if (gSmSeen[c] < 0)
+		return 1.0e9f;
+	return float(ai.frame - gSmSeen[c]) / float(SECOND);
+}
+
+// The stalest cell for a scout at `from`, not in `taken`, not inside our base, not seen within a minute: never-seen
+// edge cells, then never-seen, then the longest unseen with edges x1.5; nearer first on ties. -1: none.
+int SmPick(const AIFloat3& in from, const array<int>& in taken)
+{
+	SmInit();
+	const float baseR = aiMilitaryMgr.GetBaseDefRange();
+	int pick = -1;
+	float pickS = 0.f;
+	for (int c = 0; c < int(gSmSeen.length()); ++c) {
+		if (taken.find(c) >= 0)
+			continue;
+		const AIFloat3 cp = SmCentre(c);
+		if (Builder::gHomeSet && (cp.distance2D(Builder::gHomePos) <= baseR))
+			continue;
+		const bool edge = SmEdge(c);
+		float sc;
+		if (gSmSeen[c] < 0) {
+			sc = 1.0e7f + (edge ? 1.0e6f : 0.f);
+		} else {
+			const float age = float(ai.frame - gSmSeen[c]) / float(SECOND);
+			if (age < 60.f)
+				continue;
+			sc = age * (edge ? 1.5f : 1.f);
+		}
+		sc -= cp.distance2D(from) * 0.001f;
+		if ((pick < 0) || (sc > pickS)) {
+			pick = c;
+			pickS = sc;
+		}
+	}
+	return pick;
+}
+
+// apex-patch (local) 99o: the nearest idle air look-scout flies straight at `at`; its id, -1 when none.
+int StrikeLookSend(const AIFloat3& in at)
+{
+	CCircuitUnit@ slBest = null;
+	float slD = 0.f;
+	const array<int>@ slOwned = Market::OwnedDefs();
+	for (uint oi = 0; oi < slOwned.length(); ++oi) {
+		const int d = slOwned[oi];
+		if (!IsLookDef(d))
+			continue;
+		array<CCircuitUnit@>@ us = Commanded(Catalog::Def(d), at, 0.f);
+		if (us is null)
+			continue;
+		for (uint i = 0; i < us.length(); ++i) {
+			if ((us[i] is null) || (us[i].CmdQueueSize() > 0) || (int(us[i].id) == gLookScout))
+				continue;
+			const float dd = us[i].GetPos(ai.frame).distance2D(at);
+			if ((slBest is null) || (dd < slD)) {
+				@slBest = us[i];
+				slD = dd;
+			}
+		}
+	}
+	if (slBest is null)
+		return -1;
+	slBest.CmdMoveTo(at);
+	Cover(slBest, at, "strike-look");
+	return int(slBest.id);
+}
+
+// apex-patch (local) 99o (+99p muster): ONE HOLD ON A BOMBER GO. Strike look (user 2026-12-10, "Both"): a cell not
+// in our sight within apex_strike_look_s gets the nearest idle scout and the launch waits up to
+// apex_strike_look_wait_s or until the cell is seen; a fresh cell launches at once with a scout flying ahead.
+// ACCEPTED: a strike scout that dies costs the full wait.
+int gLhLookFrom = -1;     // the look hold's start, -1 none
+bool gLhLeadSent = false;
+int gLhLookId = -1;
+AIFloat3 gNaBestAt;       // the last bomber decision's best cell (the wing's wanted look goes there)
+bool gNaBestHas = false;
+
+AIFloat3 WingLookAt()
+{
+	if (gNaBestHas && OnMap(gNaBestAt) && (ai.GetTunable("apex_strike_look", TUNE_STRIKE_LOOK) > 0.f))
+		return gNaBestAt;
+	return Front::FoeAnchor();
+}
+
+bool LhLookHolds(const AIFloat3& in at)
+{
+	if (ai.GetTunable("apex_strike_look", TUNE_STRIKE_LOOK) <= 0.f)
+		return false;
+	const float age = SmAgeAt(at);
+	if (age <= ai.GetTunable("apex_strike_look_s", TUNE_STRIKE_LOOK_S)) {
+		if (gLhLookFrom >= 0)
+			return false;   // seen while held: LhEnd logs the wait
+		if (!gLhLeadSent) {
+			gLhLeadSent = true;
+			const int lead = StrikeLookSend(at);
+			AiLog(Factory::T() + "apex: strike-look t=" + ai.teamId + " cell=" + int(at.x) + "," + int(at.z)
+				+ " age=" + int(age) + " scout=" + lead + " waited=0 go=1");
+		}
+		return false;
+	}
+	if (gLhLookFrom < 0) {
+		gLhLookId = StrikeLookSend(at);
+		if (gLhLookId < 0)
+			return false;   // nothing to look with: go
+		gLhLookFrom = ai.frame;
+		AiLog(Factory::T() + "apex: strike-look t=" + ai.teamId + " cell=" + int(at.x) + "," + int(at.z)
+			+ " age=" + ((age >= 1.0e8f) ? "never" : ("" + int(age))) + " scout=" + gLhLookId + " waited=0 go=0");
+	}
+	return ai.frame - gLhLookFrom < int(ai.GetTunable("apex_strike_look_wait_s", TUNE_STRIKE_LOOK_WAIT_S)) * SECOND;
+}
+
+// The hold is over: launched (go) or the decision went to WAIT for its own reasons.
+void LhEnd(bool go, const AIFloat3& in at)
+{
+	if (gLhLookFrom >= 0)
+		AiLog(Factory::T() + "apex: strike-look t=" + ai.teamId + " cell=" + int(at.x) + "," + int(at.z)
+			+ " age=" + int(SmAgeAt(at)) + " scout=" + gLhLookId
+			+ " waited=" + ((ai.frame - gLhLookFrom) / SECOND) + " go=" + (go ? 1 : 0));
+	gLhLookFrom = -1;
+	gLhLookId = -1;
+	gLhLeadSent = false;
+}
+
+// True: hold this GO.
+bool LhHolds(const AIFloat3& in at)
+{
+	return LhLookHolds(at);
 }
 
 }  // namespace Air

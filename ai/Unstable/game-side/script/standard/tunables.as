@@ -1485,6 +1485,16 @@ const float TUNE_AIR_IMPACT_S = 180.f;
 // apex-patch (local) 99n: [elmos] raid survivors with nothing left in their cell hunt in-sight eco and production
 //   buildings within this range, and the run goes on while they do. 0 = stock (cell cleared ends the run).
 const float TUNE_BOMB_SEEK_R = 1500.f;
+// apex-patch (local) 99o: [toggle 0/1] every other free scout explores the stalest map cell, edges first. 0 = stock.
+const float TUNE_SCOUT_EXPLORE = 1.f;
+// apex-patch (local) 99o: [elmos] the sight memory's cell size.
+const float TUNE_SIGHT_CELL = 1024.f;
+// apex-patch (local) 99o: [toggle 0/1] a scout looks at the strike cell; a stale cell holds the launch. 0 = stock.
+const float TUNE_STRIKE_LOOK = 1.f;
+// apex-patch (local) 99o: [s] a strike cell seen within this long is fresh.
+const float TUNE_STRIKE_LOOK_S = 60.f;
+// apex-patch (local) 99o: [s] the longest a launch waits for its look.
+const float TUNE_STRIKE_LOOK_WAIT_S = 45.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

@@ -409,7 +409,7 @@ void LookWing()
 	Air::ResolveDefs();
 	if (Air::LookOut())
 		return;
-	NoteLook(LOOK_WING, Front::FoeAnchor(), Air::WingLookWorth(), 12);
+	NoteLook(LOOK_WING, Air::WingLookAt(), Air::WingLookWorth(), 12);   // apex-patch (local) 99o: the planned cell
 }
 
 void LookLog()

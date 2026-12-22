@@ -1219,6 +1219,10 @@ int NaDecide(int kind, const string why)
 				+ " wingBuys=" + (WingBuys() ? 1 : 0) + " lead=" + (IsAirLead() ? 1 : 0) + " held=" + int(StandingHeldMass()));
 		}
 	}
+	if (have && (kind == 0)) {   // apex-patch (local) 99o: where the wing's wanted look goes
+		gNaBestAt = best.at;
+		gNaBestHas = true;
+	}
 	const bool escWait = have && (kind == 0) && (bestI < cs.length())
 		&& NaEscortWaitPays(cs[bestI], best, escD, n, h, dps1, cost1, spd, obs);
 	int rule;
@@ -1340,6 +1344,16 @@ int NaDecide(int kind, const string why)
 			+ " bombers=" + HomeBombers() + " cell=" + int(best.at.x) + "," + int(best.at.z) + " prize=" + int(best.v)
 			+ " net=" + int(best.netM) + " escNeedDps=" + int(gNaFtrNeed) + " escDps=" + int(NaEscortDps())
 			+ " n=" + gHoardGoN);
+	}
+	// apex-patch (local) 99o: one hold on a bomber GO (strike look; 99p adds the muster). Any other outcome ends it.
+	if (kind == 0) {
+		if ((chosen == NA_GO) && have && LhHolds(best.at)) {
+			chosen = NA_WAIT;
+			pr[NA_WAIT] = 1.f;
+			pr[NA_GO] = 0.f;
+		} else {
+			LhEnd(chosen == NA_GO, have ? best.at : gNaBestAt);
+		}
 	}
 	++gNaDecN;
 	if ((chosen != rule) && !gNaForced)
