@@ -1843,6 +1843,7 @@ const float TUNE_CONV_REPLACE = 1.f;   // [toggle 0/1] apex-patch (local) 156: a
 const float TUNE_PLOT_PROTECT = 1.f;   // [toggle 0/1] apex-patch (local) 156: a plot clears only T1 energy, T1 converters, spare T1 metal storage and walls, and a crowded plot grows the base (0 = off)
 const float TUNE_ESTORE_FLOOR = 1.f;   // [toggle 0/1] apex-patch (local) 157: from apex_estore_floor_s a seat with no energy storage gets one T1 energy storage, ahead of 147's floor (0 = off)
 const float TUNE_ESTORE_FLOOR_S = 180.f;   // apex-patch (local) 157: seconds into the game from which the energy storage is wanted
+const float TUNE_ESTORE_SCALE_S = 720.f;   // apex-patch (local) 162: game seconds before storage scaling starts, and only with a finished T2 lab or gantry (0 = as 157, scaling from the first store)
 const float TUNE_ESTORE_SECS = 15.f;   // apex-patch (local) 157: seconds of energy income the seat's energy storage buildings keep (the bank scales with what we make)
 const float TUNE_MSTORE_HOLD = 1.f;   // [toggle 0/1] apex-patch (local) 157: no new T1 metal storage while the seat has no energy storage standing or while metal is short (0 = off)
 const float TUNE_CONV_GAP_CAP = 1.f;   // [toggle 0/1] apex-patch (local) 158: while metal is short the converters in flight per tier are sized to the gap, and T1 hands help on a big one (0 = 155 and 156 as they were)

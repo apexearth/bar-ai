@@ -2214,6 +2214,19 @@ bool MStoreHeld()
 	return EMetalShortNow();
 }
 
+// apex-patch (local) 162 (spec docs/superpowers/specs/2026-12-19-apex-estore-tone-design.md): a finished T2 lab or gantry stands
+bool EStoreT2Done()
+{
+	for (uint esI = 0; esI < Factory::gFacUnits.length(); ++esI) {
+		CCircuitUnit@ esF = Factory::gFacUnits[esI];
+		if ((esF is null) || (esF.circuitDef is null) || (esF.GetHealthPercent() < 1.f))
+			continue;
+		if (PlantTier(int(esF.circuitDef.id)) >= 2)
+			return true;
+	}
+	return false;
+}
+
 int gEsWaitAt = 0;
 int gEsOrderAt = 0;
 Want@ EStoreFloorWant(CCircuitUnit@ unit)
@@ -2230,6 +2243,15 @@ Want@ EStoreFloorWant(CCircuitUnit@ unit)
 	const bool esScale = (EStoreStanding() > 0);
 	float esNeed = 0.f;
 	if (esScale) {
+		// 162: past the first store, scaling waits for a finished T2 lab or gantry and the scale clock
+		const float esScaleS = ai.GetTunable("apex_estore_scale_s", TUNE_ESTORE_SCALE_S);
+		if ((esScaleS > 0.f) && ((float(ai.frame) < esScaleS * float(SECOND)) || !EStoreT2Done())) {
+			if (ai.frame >= gEsWaitAt) {
+				gEsWaitAt = ai.frame + 60 * SECOND;
+				AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=" + EStoreStanding() + " ordered=" + esLive + " stage=wait-t2");
+			}
+			return null;
+		}
 		esNeed = ai.GetTunable("apex_estore_secs", TUNE_ESTORE_SECS) * Eco::EInc();
 		if (esNeed <= EStoreStandCap())
 			return null;
@@ -2239,7 +2261,7 @@ Want@ EStoreFloorWant(CCircuitUnit@ unit)
 	}
 	if (!esScale && (ai.frame >= gEsWaitAt)) {
 		gEsWaitAt = ai.frame + 60 * SECOND;
-		AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=0 ordered=" + esLive + " waiting");
+		AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=" + EStoreStanding() + " ordered=" + esLive + " stage=first waiting");
 	}
 	const int esU = int(unit.circuitDef.id);
 	const array<int>@ esB = Catalog::BuildsOf(esU);
@@ -2289,7 +2311,7 @@ Want@ EStoreFloorWant(CCircuitUnit@ unit)
 	esW.spotId = CV_FLOOR;   // the floor hoist and the one-at-a-time executor read it
 	if (ai.frame >= gEsOrderAt) {
 		gEsOrderAt = ai.frame + 15 * SECOND;
-		AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=0 ordered=" + esLive + " def=" + esW.def.GetName()
+		AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=" + EStoreStanding() + " ordered=" + esLive + " stage=" + (esScale ? "scale" : "first") + " def=" + esW.def.GetName()
 			+ " at=" + int(esSite.x) + "," + int(esSite.z) + " by=" + unit.circuitDef.GetName() + " want=" + int(esNeed) + " stor="
 			+ int(EStoreStandCap()) + " inc=" + int(Eco::EInc()));
 	}
