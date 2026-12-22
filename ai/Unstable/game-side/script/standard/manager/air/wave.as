@@ -498,6 +498,47 @@ float BsBaseR()
 	return bsR;
 }
 
+// apex-patch (local) 99n: a raid bomber with nothing left in its cell takes the richest eco or production building in
+// our sight now within apex_bomb_seek_r of it, by prize, preferring one its fellows' bombs do not already cover.
+int gBsSeeks = 0, gBsSeekLogN = 0, gBsSeekLogAt = 0;
+int BsSeek(CCircuitUnit@ u, const array<int>& in ids, const array<int>& in defs, const array<float>& in vals,
+	const array<AIFloat3>& in pos)
+{
+	const AIFloat3 skAt = u.GetPos(ai.frame);
+	const float skR = ai.GetTunable("apex_bomb_seek_r", TUNE_BOMB_SEEK_R);
+	int skBest = -1, skAny = -1;
+	for (uint skI = 0; skI < ids.length(); ++skI) {
+		if (pos[skI].distance2D(skAt) > skR)
+			continue;
+		if ((skAny < 0) || (vals[skI] > vals[skAny]))
+			skAny = int(skI);
+		float skDmg = 0.f;
+		for (uint skJ = 0; skJ < gBsTarget.length(); ++skJ) {
+			if (gBsTarget[skJ] == ids[skI])
+				skDmg += gBsAlpha[skJ];
+		}
+		if ((skDmg < Catalog::gHealth[defs[skI]]) && ((skBest < 0) || (vals[skI] > vals[skBest])))
+			skBest = int(skI);
+	}
+	// ACCEPTED: when every target in reach is already covered, the richest is still taken (overkill while hunting).
+	if (skBest < 0)
+		skBest = skAny;
+	if (skBest < 0)
+		return -1;
+	++gBsSeeks;
+	if (ai.frame >= gBsSeekLogAt) {
+		gBsSeekLogAt = ai.frame + 60 * SECOND;
+		gBsSeekLogN = 0;
+	}
+	if (gBsSeekLogN < 10) {
+		++gBsSeekLogN;
+		AiLog(Factory::T() + "apex: bomb-seek t=" + ai.teamId + " #" + int(u.id) + " -> "
+			+ Catalog::Def(defs[skBest]).GetName() + " prize=" + int(vals[skBest])
+			+ " d=" + int(pos[skBest].distance2D(skAt)) + " seeks=" + gBsSeeks);
+	}
+	return ids[skBest];
+}
+
 void BsTick()
 {
 	if (!BsOn()) {
@@ -545,6 +586,11 @@ void BsTick()
 	array<float> rKey;
 	array<int> dId, dDef;
 	array<float> dKey;
+	array<int> hId, hDef;   // apex-patch (local) 99n: in-sight eco targets for hunting survivors
+	array<float> hVal;
+	array<AIFloat3> hPos;
+	const bool seekOn = raidOn && (ai.GetTunable("apex_bomb_seek_r", TUNE_BOMB_SEEK_R) > 0.f);
+	const AIFloat3 skFoe = seekOn ? NaFoe() : Builder::gHomePos;
 	array<int> bsGone;   // buildings remembered where our sight now shows nothing: dead out of view
 	int invOwn = 0;
 	const int total = aiEnemyMgr.GetEnemyUnitTotal();
@@ -565,6 +611,12 @@ void BsTick()
 		}
 		if (raidOn && BsEcoDef(d) && (ep.distance2D(gStrikeAt) <= clR))
 			BsInsert(rId, rDef, rKey, eid, d, Catalog::gCostM[d]);
+		if (seekOn && ((los & 1) != 0) && BsEcoDef(d)) {
+			hId.insertLast(eid);
+			hDef.insertLast(d);
+			hVal.insertLast(NaPrizeOf(d, ep, skFoe, NaSpotInc()));
+			hPos.insertLast(ep);
+		}
 		if (Catalog::gFlyer[d] || ((los & 3) == 0))
 			continue;
 		// not worth a bomber: an unarmed builder (res bots, constructors) in a base (user 2026-12-10: "exclude them")
@@ -606,6 +658,8 @@ void BsTick()
 		CCircuitUnit@ u = ai.GetTeamUnit(Id(gBsUnit[k]));
 		gBsTarget[k] = -1;   // off the cover count while it picks
 		int nt = isDef ? BsPick(dId, dDef) : BsPick(rId, rDef);
+		if (!isDef && (nt < 0) && seekOn && (u !is null))   // apex-patch (local) 99n: hunt
+			nt = BsSeek(u, hId, hDef, hVal, hPos);
 		if ((u !is null) && (nt >= 0) && u.CmdAttackEnemy(nt)) {
 			gBsTarget[k] = nt;
 			++gBsReaims;
@@ -648,7 +702,7 @@ void BsTick()
 			+ " held=" + gBsUnit.length() + " raidHeld=" + nRaid + " raidT=" + rId.length()
 			+ " invaders=" + gBsInvN + " own=" + gBsInvOwn + " ally=" + gBsInvAlly + " bases=" + bases.length()
 			+ " taken=" + gBsTaken + " reaims=" + gBsReaims + " kills=" + gBsKills
-			+ " released=" + gBsReleased + " refused=" + gBsRefused);
+			+ " released=" + gBsReleased + " refused=" + gBsRefused + " seeks=" + gBsSeeks);
 	}
 }
 

@@ -461,6 +461,11 @@ void ReArm()
 			}
 		}
 	}
+	// apex-patch (local) 99n: SURVIVORS HUNT (user 2026-12-10: "if some survive they retarget others they see"): a
+	// cleared cell does not end the run while a held raid bomber is on a target (BsTick, 99m), here or seen nearby.
+	// ACCEPTED: the spent rule below still ends a hunting run; it is the stock safety for a wave nobody can see from.
+	if (cleared && BsRaidBusy() && (ai.GetTunable("apex_bomb_seek_r", TUNE_BOMB_SEEK_R) > 0.f))
+		cleared = false;
 	// A RUN DOES NOT TURN BACK BEFORE IT DROPS (his 11-14, watching: the bombers "are met by the enemy fighters and
 	// then we turn around and we just run ... we're just dying to enemy fighters"; his standing "Air bombing attacks
 	// should never retreat. You'll take 75% losses and achieve nothing"). Half the wave lost on the way IN recalled

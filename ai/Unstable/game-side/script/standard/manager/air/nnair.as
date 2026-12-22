@@ -249,6 +249,8 @@ bool NaEscortWaitPays(const NaCand@ c, NaPrice@ now, float escD, int n, float h,
 	}
 	return wait;
 }
+bool gHoardGo = false;   // apex-patch (local) 99n: this decision's GO is the hoard's
+int gHoardGoN = 0;
 
 // What a dead economy building costs them: its metal, and its output until one
 // of their constructors walks out from their base and builds it again.
@@ -262,9 +264,47 @@ float NaPrizeOf(int d, const AIFloat3& in at, const AIFloat3& in foe, float spot
 			+ Catalog::gConvCapacity[d] * Catalog::gConvRatio[d];
 	if (Catalog::gExtractsM[d] > 0.f)
 		rate += spotInc * Catalog::gExtractsM[d];
+	// apex-patch (local) 99n: A DEAD PRODUCER COSTS THEM AT LEAST apex_air_impact_s OF ITS OUTPUT (user 2026-12-10: "the
+	// cost is a combination of the cost of destroyed and impact to economy and production"), and a factory or nano its
+	// build power turned into army at their army's metal per build effort. 0 = stock (rebuild time, no production).
+	float npHold = rebuildS;
+	const float npImpS = ai.GetTunable("apex_air_impact_s", TUNE_AIR_IMPACT_S);
+	if (npImpS > 0.f) {
+		if (npHold < npImpS)
+			npHold = npImpS;
+		if (!Catalog::gMobile[d] && (Catalog::gBuildPower[d] > 0.f))
+			rate += Catalog::gBuildPower[d] * BpToM();
+	}
 	if (rate > 0.f)
-		v += rate * rebuildS;
+		v += rate * npHold;
 	return v;
+}
+
+// apex-patch (local) 99n: metal per second one unit of build power makes, as army: the median of cost / build time
+// over the catalog's armed mobile defs, computed once the catalog is loaded.
+float gBpToM = -1.f;
+float BpToM()
+{
+	if (gBpToM >= 0.f)
+		return gBpToM;
+	if (Catalog::gDefCount <= 0)
+		return 0.f;
+	array<float> bpR;
+	for (int bpD = 1; bpD <= Catalog::gDefCount; ++bpD) {
+		if (!Catalog::gMobile[bpD] || (Catalog::gMaxRange[bpD] <= 0.f) || (Catalog::gBuildTime[bpD] <= 0.f)
+			|| (Catalog::gCostM[bpD] <= 0.f))
+			continue;
+		bpR.insertLast(Catalog::gCostM[bpD] / Catalog::gBuildTime[bpD]);
+	}
+	// ACCEPTED: with no armed mobile defs the production term is 0 (every side has armed units).
+	if (bpR.length() == 0) {
+		gBpToM = 0.f;
+		return 0.f;
+	}
+	bpR.sortAsc();
+	gBpToM = bpR[bpR.length() / 2];
+	AiLog(Factory::T() + "apex: bp-to-m t=" + ai.teamId + " ratio=" + Market::NnF(gBpToM, 4) + " n=" + bpR.length());
+	return gBpToM;
 }
 
 float gNaSpotInc = -1.f;
@@ -1280,10 +1320,32 @@ int NaDecide(int kind, const string why)
 			gNaForced = true;
 		}
 	}
+	// apex-patch (local) 99n: A HOARD AT ITS BAR ALL GOES (user 2026-12-10: "once it accumulates to a certain amount they
+	// should go out"; "strategic bombings may cost more, but are valuable in longer term ... so first all will go"; the
+	// amount: Apex's own wing bar). Patch 50's margin charged the whole held group against each cell, so the larger the
+	// hoard the less it flew (t4, 8v8 2026-12-10: 304 decisions, 0 GO). No net, finish or escort test: the wing
+	// flies at the best cell it knows, by net, even a negative one.
+	if ((kind == 0) && have && (ai.GetTunable("apex_hoard_go", TUNE_HOARD_GO) > 0.f)
+		&& (CmdBomberMass() >= DeadlineBombBar()))
+	{
+		if (chosen == NA_WAIT) {
+			chosen = NA_GO;
+			pr[NA_WAIT] = 0.f;
+			pr[NA_GO] = 1.f;
+			gNaForced = true;
+		}
+		gHoardGo = true;
+		++gHoardGoN;
+		AiLog(Factory::T() + "apex: hoard-go t=" + ai.teamId + " mass=" + int(CmdBomberMass()) + " bar=" + int(DeadlineBombBar())
+			+ " bombers=" + HomeBombers() + " cell=" + int(best.at.x) + "," + int(best.at.z) + " prize=" + int(best.v)
+			+ " net=" + int(best.netM) + " escNeedDps=" + int(gNaFtrNeed) + " escDps=" + int(NaEscortDps())
+			+ " n=" + gHoardGoN);
+	}
 	++gNaDecN;
 	if ((chosen != rule) && !gNaForced)
 		++gNaDevN;
 	gNaForced = false;
+	gHoardGo = false;
 	if (!gNaHeader) {
 		gNaHeader = true;
 		AiLog("apex: nnair-schema v2 state=" + Market::NN_STATE + " air=" + NNA_AIR

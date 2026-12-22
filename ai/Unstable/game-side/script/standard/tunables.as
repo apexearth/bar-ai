@@ -1476,6 +1476,15 @@ const float TUNE_SPEND_FLOAT_S = 60.f;
 const float TUNE_BOMB_STICK = 1.f;
 // apex-patch (local) 99m: [share] how far from home toward the army front HeavyPatrolPoint lies (110's gun-guard).
 const float TUNE_HEAVY_PATROL_FRAC = 0.8f;
+// apex-patch (local) 99n: [toggle 0/1] held bombers at Apex's wing bar (DeadlineBombBar) all launch, at the best
+//   cell by net, past the price, patch 50's margin and the escort minimum. 0 = stock.
+const float TUNE_HOARD_GO = 1.f;
+// apex-patch (local) 99n: [s] a destroyed producer's output counts for at least this long in its prize, and
+//   factories and nanos count their build power as army. 0 = stock (rebuild time only).
+const float TUNE_AIR_IMPACT_S = 180.f;
+// apex-patch (local) 99n: [elmos] raid survivors with nothing left in their cell hunt in-sight eco and production
+//   buildings within this range, and the run goes on while they do. 0 = stock (cell cleared ends the run).
+const float TUNE_BOMB_SEEK_R = 1500.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
