@@ -851,6 +851,17 @@ int gChMissN = 0;         // apex-patch (local) 168: whole seconds in a row with
 
 bool ChOn() { return ai.GetTunable("apex_com_hunt", TUNE_COM_HUNT) > 0.f; }
 
+// apex-patch (local) 170 (spec docs/superpowers/specs/2026-12-20-apex-com-hunt-hold-design.md): THE HUNT RUNS TO THE SHOT. 22 of 29
+// hunts were ended by a builder job or the engine's hurt retreat, and the idle task he hunts on carries no D-gun action.
+// ACCEPTED: the action takes the best shot in range, so a lighter unit can take it on the way in.
+bool ChHoldOn() { return ai.GetTunable("apex_com_hunt_hold", TUNE_COM_HUNT_HOLD) > 0.f; }
+
+// While he hunts or steps away his elections wait (decide.as).
+bool ChHolds(CCircuitUnit@ chU)
+{
+	return (gChMode != CH_NONE) && (chU !is null) && (int(chU.id) == gChUnit) && ChHoldOn();
+}
+
 bool ChBanned(int chId)
 {
 	for (uint chI = gChBanId.length(); chI > 0; --chI) {
@@ -969,7 +980,8 @@ void ChLog(CCircuitUnit@ u, const string& in chEv, float chDist, float chDgr)
 void ChTake(CCircuitUnit@ u)
 {
 	IUnitTask@ chT = u.task;
-	if (chT !is null)
+	// apex-patch (local) 170: not off the idle task; that takes him off the list of units offered work, for good
+	if ((chT !is null) && (!ChHoldOn() || (int(chT.GetType()) != int(Task::Type::IDLE))))
 		chT.RemoveUnit(u);
 	u.SetScriptFree(true);
 	gChUnit = int(u.id);
@@ -984,6 +996,8 @@ void ChEnd(CCircuitUnit@ u, const string& in chEv, float chDist, float chDgr)
 		u.CmdCloak(false);
 		u.SetScriptFree(false);
 		u.CmdStop();
+		if (ChHoldOn())
+			ComWorkLine(u, false);   // apex-patch (local) 170: ComEnforce sets it again at its next run
 	}
 	++gChEndN;
 	ChLog(u, chEv, chDist, chDgr);
@@ -1583,6 +1597,10 @@ bool ChTick(CCircuitUnit@ u)
 		}
 		ChTake(u);
 		gChMode = CH_HUNT;
+		if (ChHoldOn()) {   // apex-patch (local) 170: no hurt retreat on the walk in, and a D-gun to fire at the end of it
+			ComWorkLine(u, true);
+			u.PushDGun(chDgr);
+		}
 		gChFiredAt = -1;
 		gChLastAt = chNewAt;   // apex-patch (local) 168
 		gChMissN = 0;
@@ -1631,10 +1649,22 @@ bool ChTick(CCircuitUnit@ u)
 	// review 109 (LIVE-CHECK): a builder task handed to him while script-free means the hold does not hold
 	IUnitTask@ chHas = u.task;
 	if ((chHas !is null) && (int(chHas.GetType()) != int(Task::Type::IDLE))) {
-		if (gChTarget >= 0)
-			ChBan(gChTarget, 60);
-		ChEnd(u, "retask" + int(chHas.GetType()), chDist, chDgr);
-		return false;
+		// apex-patch (local) 170: taken back off him and the hunt goes on; a step away gives up only a builder job
+		const int chTy = int(chHas.GetType());
+		const bool chKeep = ChHoldOn() && ((gChMode == CH_HUNT) ? (chTy != int(Task::Type::PLAYER))
+			: (chTy == int(Task::Type::BUILDER)));
+		if (!chKeep) {
+			if (gChTarget >= 0)
+				ChBan(gChTarget, 60);
+			ChEnd(u, "retask" + chTy, chDist, chDgr);
+			return false;
+		}
+		chHas.RemoveUnit(u);
+		if (gChMode == CH_HUNT) {
+			u.PushDGun(chDgr);   // the removal cleared his actions
+			u.CmdCloak(true);    // and a retreat handles the cloak itself
+		}
+		ChLog(u, "untask" + chTy, chDist, chDgr);
 	}
 	if ((gChMode == CH_HUNT) && (gChFiredAt < 0) && (u.DGunOrders() > gChDgo))
 		gChFiredAt = ai.frame;
@@ -1661,6 +1691,8 @@ bool ChTick(CCircuitUnit@ u)
 			ChEnd(u, "hurt", chDist, chDgr);
 		} else if (ChWet(chAt)) {
 			u.CmdCloak(false);
+			if (ChHoldOn())
+				ComWorkLine(u, false);   // apex-patch (local) 170: stepping away he may retreat
 			gChMode = CH_AWAY;
 			gChStartAt = ai.frame;
 			u.CmdMoveTo(ChAwayPos(chHere, chAt, chR));
@@ -1822,7 +1854,7 @@ bool CfFind(const AIFloat3& in cfHere, int &out cfDef, AIFloat3 &out cfAt, int &
 void CfTake(CCircuitUnit@ u)
 {
 	IUnitTask@ cfT = u.task;
-	if (cfT !is null)
+	if ((cfT !is null) && (int(cfT.GetType()) != int(Task::Type::IDLE)))   // apex-patch (local) 170: off the idle task he is never offered work again
 		cfT.RemoveUnit(u);
 	u.SetScriptFree(true);
 	gCfUnit = int(u.id);

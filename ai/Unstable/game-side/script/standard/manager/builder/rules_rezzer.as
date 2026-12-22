@@ -1211,6 +1211,8 @@ IUnitTask@ RezzerComRescue(CCircuitUnit@ unit)
 		}
 		if (blocked || !RezSiteOk(unit, at))   // apex-patch (local) 168: RezSiteOk (reach and site) stays; only RezThreat is replaced
 			continue;
+		if (ComRezTaken(t, unit))   // apex-patch (local) 170: the limit holds whatever apex_join_arrive says
+			continue;
 		const int endF = int(wf) + COM_WRECK_FRESH_S * SECOND;
 		if (Requests::JoinArriveOn()
 			&& (Requests::JoinSlackSec(Requests::JA_REZ, unit, at,
@@ -1219,9 +1221,8 @@ IUnitTask@ RezzerComRescue(CCircuitUnit@ unit)
 		IUnitTask@ rez = aiBuilderMgr.Enqueue(TaskB::Resurrect(
 				Task::Priority::HIGH, at, 100.f, 120 * SECOND, WRECK_RADIUS));
 		if (rez !is null) {
-			if (Requests::JoinArriveOn())
-				ComRezClaim(t, unit, endF);   // apex-patch (local) 168
 			Requests::JoinTaken(Requests::JA_REZ, unit, null, rez, at, endF);
+			ComRezClaim(t, unit, endF);   // apex-patch (local) 168, 170: after JoinTaken, which releases the bot's older claim
 			if (ai.frame >= gNextComRezLog) {
 				gNextComRezLog = ai.frame + 30 * SECOND;
 				AiLog("apex: com rescue t=" + ai.teamId + " "

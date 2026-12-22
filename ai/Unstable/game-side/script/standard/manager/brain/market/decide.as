@@ -2188,6 +2188,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		return null;
 	if (CfHolds(unit))   // apex-patch (local) 113: the commander at the front takes no job
 		return null;
+	if (ChHolds(unit))   // apex-patch (local) 170: nor does one on a hunt
+		return null;
 	WantTestOffer(unit);
 	EcoSeatStat();
 	ProdBrainStat();

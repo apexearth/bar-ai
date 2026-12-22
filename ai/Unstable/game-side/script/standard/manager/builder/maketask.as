@@ -114,7 +114,8 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 	{
 		CCircuitUnit@ tg = t.target;
 		gRzSharedPos = (tg !is null) ? tg.GetPos(ai.frame) : t.GetBuildPos();
-		@gRzShared = OnMap(gRzSharedPos) ? t : null;
+		// apex-patch (local) 170: a commander rescue is not handed on; each bot claims its own place (RezzerComRescue)
+		@gRzShared = (OnMap(gRzSharedPos) && (why != 0)) ? t : null;
 		gRzSharedAt = ai.frame;
 	}
 	if (InEnemyReach(unit.GetPos(ai.frame)))
