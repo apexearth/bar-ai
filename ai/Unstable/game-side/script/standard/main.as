@@ -197,6 +197,7 @@ void UpdateChunk(int c)
 	if (!ApexActive())
 		return;
 	{ double _t = Perf::T0(); Market::DefReclaimStep(UP_CHUNKS); Perf::Add("up.defrec", _t); }
+	Military::FrStepTick();   // apex-patch (local) 204: one step of the fronts' look, every chunk (3 frames); an early return when none is under way
 	if (c == 0) {
 		Market::WantTestTick();
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Builder::SampleWreckField(); Perf::Add("up.wreck", _t); }

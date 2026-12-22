@@ -217,6 +217,11 @@ void FalRead(int falL)
 			gFalSeat = int(falV + 0.5f);
 	}
 	gFalToOk = false;
+	gFrCallAtk = false;   // apex-patch (local) 204
+	if (FrOn()) {   // 204: every asking front is an alarm; this seat answers its own, else the nearest within reach (fronts.as)
+		FrAnswer();
+		return;
+	}
 	AIFloat3 falP;
 	if ((gFalSeat < 0) || !gHopAtOk || !FalPoint(gFalSeat, falP))
 		return;
@@ -230,8 +235,9 @@ void FalRead(int falL)
 	}
 }
 
-// a raid squad's ground unit that nothing else holds
-bool FalFree(CCircuitUnit@ falU)
+// a raid squad's ground unit that nothing else holds, wherever it is to go (apex-patch (local) 204: FalFree's tests apart from where the
+// call is, so fronts.as counts the units that can answer one; the tests and their order are 191's)
+bool FalTakable(CCircuitUnit@ falU)
 {
 	if ((falU is null) || !RsqDef(falU.circuitDef) || BtDef(falU.circuitDef))
 		return false;
@@ -245,6 +251,17 @@ bool FalFree(CCircuitUnit@ falU)
 		return false;
 	const AIFloat3 falP = falU.GetPos(ai.frame);
 	if (!OnMap(falP) || (gRsqLive && RsqPlace(falP)))   // a raid in our base: the new units there are for it (171)
+		return false;
+	return true;
+}
+
+// a raid squad's ground unit that nothing else holds, and that can walk to the call's place
+bool FalFree(CCircuitUnit@ falU)
+{
+	if (!FalTakable(falU))
+		return false;
+	const AIFloat3 falP = falU.GetPos(ai.frame);
+	if (gFrCallAtk && !FrMineAt(falP))   // apex-patch (local) 204: an attack takes only the units that stand at its front
 		return false;
 	return ai.GroundConnected(falP, gFalTo);
 }

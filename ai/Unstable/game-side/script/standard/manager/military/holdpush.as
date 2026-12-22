@@ -105,6 +105,15 @@ AIFloat3 gHopRezAt;                   // rez bots' place in a push
 bool gHopRezOk = false;
 int gHopRFree = 0;                    // no new group at a raid before this
 
+// apex-patch (local) 204: the team's own phase and target, apart from the ones this seat acts on. HopRead puts a front's attack, or
+// an alarm this seat answers, in place of the team's phase and target (fronts.as); HopLead gets the team's back before it decides.
+int gFrTeamPhase = HOP_HOLD;
+AIFloat3 gFrTeamTo;
+bool gFrTeamToOk = false;
+bool gFrOverTo = false;               // gHopTo and gHopToOk hold this seat's own values, not the team's
+int gFrBackAt = -1;                   // the team's ratio without the answering seats has been under HOP_BACK_AT since this frame
+bool gFrLeadGo = false;               // HopLead ran this tick: the fronts are decided with it
+
 // the group sent at a raid
 array<int> gHopRU;
 AIFloat3 gHopRAt;
@@ -136,7 +145,8 @@ int HopLeader()
 	return hopL;
 }
 
-bool HopPush() { return HopOn() && (gHopPhase != HOP_HOLD); }
+// apex-patch (local) 204: the team's push, not a front's (the spending follows the team); the same as gHopPhase with apex_local_push 0
+bool HopPush() { return HopOn() && (gFrTeamPhase != HOP_HOLD); }
 
 bool HopBehind() { return gHopBehind; }
 
@@ -488,19 +498,45 @@ void HopTarget(const AIFloat3& in hopFrom)
 // the deciding seat, every 5 s
 void HopLead()
 {
+	if (gFrOverTo) {   // apex-patch (local) 204: the team's target comes back first, as HopTarget keeps it and it is published
+		gHopTo = gFrTeamTo;
+		gHopToOk = gFrTeamToOk;
+		gFrOverTo = false;
+	}
 	if (ai.frame < gHopLeadAt)
 		return;
 	gHopLeadAt = ai.frame + 5 * SECOND;
+	gFrLeadGo = true;   // 204
 	if (!gHopWasLead) {   // took over: carry on from what the last leader told us
 		gHopWasLead = true;
-		gHopLeadPhase = gHopPhase;
+		gHopLeadPhase = gFrTeamPhase;   // 204: the team's phase, not a front's or an alarm's (the same as gHopPhase with apex_local_push 0)
 		gHopGatherAt = ai.frame;
 		gHopOverAt = -1;
 	}
-	const float hopOur = FalOurM();   // apex-patch (local) 191: the seats' own finished armies
-	const bool hopAlarm = FalAlarm();   // 191: an enemy army stands at a front of ours
+	const bool hopLoc = FrOn();   // apex-patch (local) 204
+	const float hopOurA = FalOurM();   // apex-patch (local) 191: the seats' own finished armies
+	// 204: the team's test leaves out the seats that answer an alarm, and an alarm no longer holds the team (every seat that does not
+	// answer goes on); published and spent on as before: the whole army's ratio
+	float hopOur = hopOurA;
+	if (hopLoc) {
+		hopOur = hopOurA - FrAnsM();
+		if (hopOur < 0.f)
+			hopOur = 0.f;
+	}
+	const bool hopAlarm = !hopLoc && FalAlarm();   // 191: an enemy army stands at a front of ours
 	const float hopFoe = FoeMemReady() ? FoeArmyM() : 0.f;
 	const float hopR = (hopFoe > 1.f) ? (hopOur / hopFoe) : -1.f;
+	const float hopRA = (hopFoe > 1.f) ? (hopOurA / hopFoe) : -1.f;
+	// 204: under HOP_BACK_AT without the answering seats alone ends the attack only after HOP_SURE_S (an alarm's coming and going
+	// must not flip it, and the alarm's own delays hold first); under it with them as well, at once as before
+	if (hopLoc && (hopR >= 0.f) && (hopR < HOP_BACK_AT)) {
+		if (gFrBackAt < 0)
+			gFrBackAt = ai.frame;
+	} else {
+		gFrBackAt = -1;
+	}
+	const bool hopBack = (hopR >= 0.f) && (hopR < HOP_BACK_AT)
+		&& (!hopLoc || (hopRA < HOP_BACK_AT) || (ai.frame - gFrBackAt >= HOP_SURE_S * SECOND));
 
 	float hopAll = 0.f, hopNear = 0.f, hopCx = 0.f, hopCz = 0.f;
 	array<Id>@ hopMates = ai.GetTeamIds();
@@ -530,7 +566,7 @@ void HopLead()
 			gHopLeadPhase = HOP_GATHER;
 			gHopGatherAt = ai.frame;
 		}
-	} else if ((hopR >= 0.f) && (hopR < HOP_BACK_AT)) {
+	} else if (hopBack) {   // 204: hopR under HOP_BACK_AT, as before, unless an alarm alone made it so for less than HOP_SURE_S
 		gHopLeadPhase = HOP_HOLD;
 	} else if (hopAll <= 1.f) {
 		gHopLeadPhase = HOP_HOLD;
@@ -544,7 +580,8 @@ void HopLead()
 		// the middle of groups at two fronts can lie on a cliff or in water
 		if (!OnMap(hopFrom) || (gHopAtOk && !ai.GroundConnected(hopFrom, gHopAt)))
 			hopFrom = gHopAtOk ? gHopAt : Builder::gHomePos;
-		HopTarget(hopFrom);
+		if (!FrTeamTarget(hopFrom))   // apex-patch (local) 204: the best front's target, else the nearest enemy as before
+			HopTarget(hopFrom);
 	} else {
 		gHopToOk = false;
 	}
@@ -553,7 +590,7 @@ void HopLead()
 			+ " ratio=" + formatFloat(hopR, "", 0, 2) + " ours=" + int(hopOur) + " theirs=" + int(hopFoe)
 			+ " mainM=" + int(hopAll) + " nearM=" + int(hopNear) + " alarm=" + (hopAlarm ? 1 : 0));
 	ai.PublishTeamValue(TV_HOPP, float(gHopLeadPhase));
-	ai.PublishTeamValue(TV_HOPR, hopR);
+	ai.PublishTeamValue(TV_HOPR, hopRA);   // 204: the whole army's ratio (the same as hopR with apex_local_push 0)
 	ai.PublishTeamValue(TV_HOPTX, gHopToOk ? gHopTo.x : -1.f);
 	ai.PublishTeamValue(TV_HOPTZ, gHopToOk ? gHopTo.z : -1.f);
 	ai.PublishTeamValue(TV_HOPCX, hopC.x);
@@ -565,6 +602,7 @@ void HopLead()
 void HopRead(int hopL)
 {
 	const int hopWas = gHopPhase;
+	const int hopTeamWas = gFrTeamPhase;   // apex-patch (local) 204
 	gHopPhase = HOP_HOLD;
 	gHopRatio = -1.f;
 	gHopMidOk = false;
@@ -585,11 +623,16 @@ void HopRead(int hopL)
 		}
 	}
 	gHopToOk = hopToOk;
-	// a push soon after the last one keeps its count, or the goal would grow each time
-	if ((hopWas == HOP_HOLD) && (gHopPhase != HOP_HOLD)
+	// apex-patch (local) 204: what the team says is kept, then a front's attack, or an alarm this seat answers, takes its place
+	gFrTeamPhase = gHopPhase;
+	gFrTeamTo = gHopTo;
+	gFrTeamToOk = gHopToOk;
+	FrApply(hopL);
+	// a push soon after the last one keeps its count, or the goal would grow each time (204: the team's pushes, not a front's)
+	if ((hopTeamWas == HOP_HOLD) && (gFrTeamPhase != HOP_HOLD)
 		&& ((gHopPushEnd < 0) || (ai.frame - gHopPushEnd >= 120 * SECOND)))
 		gHopRez0 = Market::RezFleetHave();
-	if ((hopWas != HOP_HOLD) && (gHopPhase == HOP_HOLD))
+	if ((hopTeamWas != HOP_HOLD) && (gFrTeamPhase == HOP_HOLD))
 		gHopPushEnd = ai.frame;
 	if ((hopWas != HOP_GO) && (gHopPhase == HOP_GO))
 	{
@@ -789,7 +832,8 @@ void HopOrders()
 			}
 		}
 		// 191: in an alarm this seat answers, its groups stand at the threatened front
-		if (gFalToOk && !HopHeavyIn(hopJ) && ai.GroundConnected(hopC, gFalTo)) {
+		// 204: not for an attack's call (gFrCallAtk): its late groups wait at the hold point and join as in a push
+		if (gFalToOk && !gFrCallAtk && !HopHeavyIn(hopJ) && ai.GroundConnected(hopC, gFalTo)) {
 			++gFalGroups;
 			if ((hopC.distance2D(gFalTo) > HOP_FREE) || !HopFoeNear(hopC, HOP_FIGHT))
 				gHopT[hopJ].SetNetMove(gFalTo, hopUntil, true);
@@ -1034,6 +1078,7 @@ void HopTick()
 		if (gHopPhase != HOP_HOLD)
 			ai.PublishTeamValue(TV_HOPB, -1.f);
 		gHopPhase = HOP_HOLD;
+		gFrTeamPhase = HOP_HOLD;   // apex-patch (local) 204
 		gHopRatio = -1.f;
 		gHopFirst = false;
 		gHopBehind = false;
@@ -1042,6 +1087,7 @@ void HopTick()
 		gHopRU.resize(0);
 		gHopGone.resize(0);
 		FalStop();   // apex-patch (local) 191
+		FrStop();   // apex-patch (local) 204
 		BtTick();   // apex-patch (local) 184: gives the heavies back
 		FlTick();   // apex-patch (local) 189: the fleet does not depend on the land push
 		return;
@@ -1053,6 +1099,10 @@ void HopTick()
 		FalSense();
 	else
 		FalStop();
+	if (FrOn())   // apex-patch (local) 204: this seat runs the patch
+		ai.PublishTeamValue(TV_LPB, float(ai.frame));
+	else
+		FrStop();
 	HopGroups();
 	float hopM = 0.f, hopN = 0.f, hopX = 0.f, hopZ = 0.f;
 	for (uint hopJ = 0; hopJ < gHopT.length(); ++hopJ) {
@@ -1095,12 +1145,16 @@ void HopTick()
 		if (hopFal)
 			FalLead();   // 191: first, so an alarm ends a push in the same tick
 		HopLead();
+		FrBeat();   // apex-patch (local) 204: this seat leads (the look of the fronts is stepped from main.as's chunks, FrStepTick)
 	} else {
 		gHopWasLead = false;
+		FrNotLead();   // 204
 	}
-	HopRead(hopL);
 	if (hopFal)
-		FalRead(hopL);
+		FalRead(hopL);   // 204: before HopRead, which needs to know whether this seat answers an alarm
+	HopRead(hopL);
+	FrCall();   // 204: a front's attack takes the raid squads' units, after the alarm's say
+	FrSense();   // 204: this seat's army at each front, and whether it answers an alarm
 	HopSeat();
 	HopRezPlace(hopW > 1.f, AIFloat3(hopPx, 0.f, hopPz));
 	HopRaidKeep();
