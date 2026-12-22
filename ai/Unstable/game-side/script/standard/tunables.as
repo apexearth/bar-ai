@@ -1873,6 +1873,10 @@ const float TUNE_HEAVY_WING_HP = 0.5f;   // apex-patch (local) 199: a plane of t
 const float TUNE_HEAVY_WING_BACK = 0.8f;   // apex-patch (local) 199: ...and rejoins the wing above this
 const float TUNE_HEAVY_WING_LEASH = 700.f;   // apex-patch (local) 199: a plane standing with the army is ordered again only when it is farther than this from its place
 const float TUNE_HEAVY_WING_FRONT_R = 1500.f;   // apex-patch (local) 199: the bot's main ground group counts as at the front within this of the army's front
+const float TUNE_HVY_TURN = 1.f;   // apex-patch (local) 206 [toggle 0/1] air/heavywing.as: the heavy wing turns back (and avoids the place for a while) when the planes waiting, or fighting at our front or an ally's home, would die within apex_hvy_turn_ttd seconds at their loss rate of the last 6 s; 0 = exactly as 199
+const float TUNE_HVY_TURN_TTD = 20.f;   // apex-patch (local) 206: seconds the group's remaining health may last at its loss rate before it turns back
+const float TUNE_HVY_HOT_S = 180.f;   // apex-patch (local) 206: seconds a place where the wing turned back stays marked hot
+const float TUNE_HVY_HOT_R = 1200.f;   // apex-patch (local) 206: radius of a hot mark
 const float TUNE_FTR_SPARE = 1.f;   // apex-patch (local) 188 [toggle 0/1] air/spare.as: in a quiet sky (no armed enemy plane seen by any seat for apex_ftr_quiet_s) the fighters but the home guard fly with the raids (own wave, or an ally's), draw the anti-air fire, and no fighter is bought past the guard plus the soak; 0 = exactly as before 188
 const float TUNE_FTR_QUIET_MIN = 20.f;   // apex-patch (local) 188: minutes of play before the sky can be quiet
 const float TUNE_FTR_QUIET_S = 300.f;   // apex-patch (local) 188: seconds with no armed enemy plane seen (in sight or on radar, identified) by any seat before the sky is quiet

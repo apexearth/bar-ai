@@ -20,6 +20,15 @@ namespace Air {
 // apex_heavy_wing 0 = exactly as before 199.
 // ACCEPTED: the wing stands within reach of enemy anti-air that comes to the front, and can lose planes there.
 // ACCEPTED: anti-air nobody has seen is not priced; a plane given away counts as a loss of the run.
+//
+// apex-patch (local) 206: THE WING TURNS BACK FROM HEAVY ANTI-AIR (user 2026-12-21: "in some situations it and those near it need to
+// turn around from the front as there is too much ground aa, and look for a different spot"; spec docs/superpowers/specs/
+// 2026-12-21-apex-hvy-turn-design.md). While the wing waits, or fights at our front or at an ally's home (never at our home, never
+// on a raid), the health each plane loses is read every 2 s. When the planes within 900 of each other would die within
+// apex_hvy_turn_ttd seconds at the rate of the last 6 s, the planes within 1500 of the middle of the losses fly back out of
+// reach, take no attack order for 10 s, and the place is marked hot for apex_hvy_hot_s seconds (radius apex_hvy_hot_r, 8 marks at
+// most). A stand point in a mark is moved to another front, an ally's army, or our hold point (else pulled back), and enemy
+// units inside a mark are no targets at our front or an ally's home. apex_hvy_turn 0 = exactly as 199.
 //------------------------------------------------------------------------------
 
 class HvyU {
@@ -39,6 +48,15 @@ class HvyU {
 	bool had = false;        // has had a raid target
 	float over = 0.f;        // seconds over its target with no sight of it
 	AIFloat3 tpos;           // where its raid target is
+	// apex-patch (local) 206: the turn-back's reading of it
+	float hvtD = 0.f;        // the health it lost since the last look (HvyHealth)
+	float hvtW0 = 0.f;       // its losses at the last 3 looks, newest first
+	float hvtW1 = 0.f;
+	float hvtW2 = 0.f;
+	bool hvtCnt = false;     // it counted at the last look
+	AIFloat3 hvtP;           // where it was then
+	float hvtFull = 0.f;     // its def's full health
+	int hvtNo = 0;           // no attack order before this frame (it has turned back)
 }
 
 array<HvyU@> gHvyU;
@@ -83,6 +101,16 @@ int gHvyPostSeen = -1;
 // the repair spot
 AIFloat3 gHvyRep;
 int gHvyRepAt = -1000000;
+
+// apex-patch (local) 206: the hot marks (where the wing was shot down fast), and the losses of planes that died
+array<float> gHvtX, gHvtZ, gHvtRr;
+array<int> gHvtT, gHvtLg;    // until which frame a mark holds; the frame before which a stand point moved off it is not logged again
+array<float> gHvtGx, gHvtGz, gHvtGl;   // a plane that died: where, and what it lost over its last looks
+array<int> gHvtGt;           // ...until which frame its loss counts
+int gHvtTurnAt = -1000000;   // the last turn
+AIFloat3 gHvtLastSpot;       // the middle of the losses of the last turn
+int gHvtLastAt = -1000000;
+int gHvtNhAt = 0;            // the frame before which a near-home refusal is not logged again
 
 bool HvyOn()
 {
@@ -226,6 +254,280 @@ void HvyQuiet()
 	gHvyLogState = "";
 }
 
+// ---- the turn-back (apex-patch (local) 206) ------------------------------------------------------
+
+bool HvtOn()
+{
+	return ai.GetTunable("apex_hvy_turn", TUNE_HVY_TURN) > 0.f;
+}
+
+// the first live mark that holds the point, else -1
+int HvtHotIx(const AIFloat3& in hvtP)
+{
+	for (uint hvtI = 0; hvtI < gHvtT.length(); ++hvtI) {
+		if ((ai.frame < gHvtT[hvtI]) && (hvtP.distance2D(AIFloat3(gHvtX[hvtI], 0.f, gHvtZ[hvtI])) <= gHvtRr[hvtI]))
+			return int(hvtI);
+	}
+	return -1;
+}
+
+// a mark holds, and the switch is on
+bool HvtAny()
+{
+	if (gHvtT.length() == 0)
+		return false;
+	if (!HvtOn())
+		return false;
+	for (uint hvtI = 0; hvtI < gHvtT.length(); ++hvtI) {
+		if (ai.frame < gHvtT[hvtI])
+			return true;
+	}
+	return false;
+}
+
+void HvtClear(HvyU@ hvtU)
+{
+	hvtU.hvtW0 = 0.f;
+	hvtU.hvtW1 = 0.f;
+	hvtU.hvtW2 = 0.f;
+	hvtU.hvtCnt = false;
+}
+
+// A plane that counted has died: what it lost over its last 3 looks stays in its group's window for 6 s. Under 10% of its full
+// health it leaves none (a plane given away, or killed in one look untouched).
+void HvtGhost(HvyU@ hvtU)
+{
+	const float hvtL = hvtU.hvtW0 + hvtU.hvtW1 + hvtU.hvtW2;
+	if ((hvtL <= 0.f) || (hvtL < 0.1f * hvtU.hvtFull))
+		return;
+	gHvtGx.insertLast(hvtU.hvtP.x);
+	gHvtGz.insertLast(hvtU.hvtP.z);
+	gHvtGl.insertLast(hvtL);
+	gHvtGt.insertLast(ai.frame + 6 * SECOND);
+}
+
+// The first point out of every mark, back from the spot toward home in steps of 300, at most 3,000 back; else home.
+AIFloat3 HvtPull(const AIFloat3& in hvtSp)
+{
+	const AIFloat3 hvtH = Builder::gHomePos;
+	const float hvtDist = hvtSp.distance2D(hvtH);
+	if (hvtDist < 1.f)
+		return hvtH;
+	const float hvtDx = (hvtH.x - hvtSp.x) / hvtDist;
+	const float hvtDz = (hvtH.z - hvtSp.z) / hvtDist;
+	for (int hvtS = 300; hvtS <= 3000; hvtS += 300) {
+		if (float(hvtS) >= hvtDist)
+			break;
+		const AIFloat3 hvtQ = hvtSp + AIFloat3(hvtDx, 0.f, hvtDz) * float(hvtS);
+		if (OnMap(hvtQ) && (HvtHotIx(hvtQ) < 0))
+			return hvtQ;
+	}
+	return hvtH;
+}
+
+// The known enemy anti-air (ground units and buildings that can hit a plane) within 2,500 of the spot: count and metal. For the log.
+void HvtAaNear(const AIFloat3& in hvtSp, int& out hvtN, float& out hvtM)
+{
+	hvtN = 0;
+	hvtM = 0.f;
+	const int hvtTotal = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int hvtE = 0; hvtE < hvtTotal; ++hvtE) {
+		const int hvtD = aiEnemyMgr.GetEnemyUnitDefAt(hvtE);
+		if (!Catalog::ValidId(hvtD) || Catalog::gFlyer[hvtD] || (Catalog::gAirT[hvtD] <= 0.01f))
+			continue;
+		const AIFloat3 hvtEp = aiEnemyMgr.GetEnemyUnitPosAt(hvtE);
+		if (!OnMap(hvtEp) || (hvtEp.distance2D(hvtSp) > 2500.f))
+			continue;
+		++hvtN;
+		hvtM += Catalog::gCostM[hvtD];
+	}
+}
+
+// Every tick (after HvyHealth, once the mode is known). hvtOn: the wing waits, or fights at our front or an ally's home, so the
+// losses of its planes count; else the windows are cleared. The group of planes within 900 of a plane that lost health turns when
+// its time to die (its remaining health over its loss per second of the last 6 s) is under apex_hvy_turn_ttd; one turn per 10 s.
+void HvyTurnStep(bool hvtOn)
+{
+	for (uint hvtI = gHvtT.length(); hvtI > 0; --hvtI) {   // the marks that have run out
+		if (ai.frame >= gHvtT[hvtI - 1]) {
+			gHvtX.removeAt(hvtI - 1);
+			gHvtZ.removeAt(hvtI - 1);
+			gHvtRr.removeAt(hvtI - 1);
+			gHvtT.removeAt(hvtI - 1);
+			gHvtLg.removeAt(hvtI - 1);
+		}
+	}
+	for (uint hvtG = gHvtGt.length(); hvtG > 0; --hvtG) {   // the losses of dead planes that have run out
+		if (ai.frame >= gHvtGt[hvtG - 1]) {
+			gHvtGx.removeAt(hvtG - 1);
+			gHvtGz.removeAt(hvtG - 1);
+			gHvtGl.removeAt(hvtG - 1);
+			gHvtGt.removeAt(hvtG - 1);
+		}
+	}
+	// who counts: not on repair, not on the raid; its loss goes into its window of 3 looks
+	array<uint> hvtIx;
+	array<float> hvtPx, hvtPz, hvtRem, hvtWin;
+	for (uint hvtK = 0; hvtK < gHvyU.length(); ++hvtK) {
+		HvyU@ hvtU = gHvyU[hvtK];
+		if (!hvtOn || hvtU.ret || hvtU.raid) {
+			if (hvtOn && hvtU.ret && hvtU.hvtCnt && (hvtU.hvtD > 0.f)) {   // it crossed the retreat bar this look: its loss stays, 6 s
+				gHvtGx.insertLast(hvtU.hvtP.x);
+				gHvtGz.insertLast(hvtU.hvtP.z);
+				gHvtGl.insertLast(hvtU.hvtW0 + hvtU.hvtW1 + hvtU.hvtD);
+				gHvtGt.insertLast(ai.frame + 6 * SECOND);
+			}
+			HvtClear(hvtU);
+			continue;
+		}
+		CCircuitUnit@ hvtC = ai.GetTeamUnit(Id(hvtU.id));
+		if ((hvtC is null) || (hvtC.circuitDef is null)) {
+			HvtClear(hvtU);
+			continue;
+		}
+		const AIFloat3 hvtPos = hvtC.GetPos(ai.frame);
+		if (!OnMap(hvtPos)) {
+			HvtClear(hvtU);
+			continue;
+		}
+		hvtU.hvtW2 = hvtU.hvtW1;
+		hvtU.hvtW1 = hvtU.hvtW0;
+		hvtU.hvtW0 = hvtU.hvtD;
+		hvtU.hvtCnt = true;
+		hvtU.hvtP = hvtPos;
+		hvtU.hvtFull = Catalog::gHealth[int(hvtC.circuitDef.id)];
+		hvtIx.insertLast(hvtK);
+		hvtPx.insertLast(hvtPos.x);
+		hvtPz.insertLast(hvtPos.z);
+		hvtRem.insertLast(hvtU.hp * hvtU.hvtFull);
+		hvtWin.insertLast(hvtU.hvtW0 + hvtU.hvtW1 + hvtU.hvtW2);
+	}
+	if (!hvtOn || (ai.frame < gHvtTurnAt + 10 * SECOND))
+		return;
+	// the group with the shortest time to die: round each plane that lost health, and round each dead one
+	const float hvtTtd = ai.GetTunable("apex_hvy_turn_ttd", TUNE_HVY_TURN_TTD);
+	const uint hvtNl = hvtIx.length();
+	const uint hvtNg = gHvtGt.length();
+	float hvtBestT = 1.0e9f;
+	float hvtBestL = 0.f;
+	int hvtBestN = 0;
+	bool hvtHave = false;
+	AIFloat3 hvtSpot;
+	for (uint hvtC0 = 0; hvtC0 < hvtNl + hvtNg; ++hvtC0) {
+		float hvtCx = 0.f;
+		float hvtCz = 0.f;
+		if (hvtC0 < hvtNl) {
+			if (hvtWin[hvtC0] <= 0.f)
+				continue;
+			hvtCx = hvtPx[hvtC0];
+			hvtCz = hvtPz[hvtC0];
+		} else {
+			hvtCx = gHvtGx[hvtC0 - hvtNl];
+			hvtCz = gHvtGz[hvtC0 - hvtNl];
+		}
+		float hvtHp = 0.f;
+		float hvtLoss = 0.f;
+		float hvtSx = 0.f;
+		float hvtSz = 0.f;
+		int hvtSc = 0;
+		int hvtGn = 0;
+		for (uint hvtJ = 0; hvtJ < hvtNl; ++hvtJ) {
+			const float hvtDx = hvtPx[hvtJ] - hvtCx;
+			const float hvtDz = hvtPz[hvtJ] - hvtCz;
+			if ((hvtDx * hvtDx + hvtDz * hvtDz) > 900.f * 900.f)
+				continue;
+			++hvtGn;
+			hvtHp += hvtRem[hvtJ];
+			hvtLoss += hvtWin[hvtJ];
+			if (hvtWin[hvtJ] > 0.f) {
+				hvtSx += hvtPx[hvtJ];
+				hvtSz += hvtPz[hvtJ];
+				++hvtSc;
+			}
+		}
+		for (uint hvtH = 0; hvtH < hvtNg; ++hvtH) {
+			const float hvtGx = gHvtGx[hvtH] - hvtCx;
+			const float hvtGz = gHvtGz[hvtH] - hvtCz;
+			if ((hvtGx * hvtGx + hvtGz * hvtGz) > 900.f * 900.f)
+				continue;
+			hvtLoss += gHvtGl[hvtH];
+			hvtSx += gHvtGx[hvtH];
+			hvtSz += gHvtGz[hvtH];
+			++hvtSc;
+		}
+		if ((hvtLoss <= 0.f) || (hvtSc <= 0))
+			continue;
+		// ACCEPTED: a group losing health to enemy fighters, not ground guns, turns too.
+		const float hvtT = hvtHp / (hvtLoss / 6.f);
+		if ((hvtT < hvtTtd) && (hvtT < hvtBestT)) {
+			hvtHave = true;
+			hvtBestT = hvtT;
+			hvtBestL = hvtLoss;
+			hvtBestN = hvtGn;
+			hvtSpot = AIFloat3(hvtSx / float(hvtSc), 0.f, hvtSz / float(hvtSc));
+		}
+	}
+	if (!hvtHave)
+		return;
+	// near home the pull-back is home itself, inside the mark: no mark, no turn (199's half-health retreat and home defence hold)
+	// ACCEPTED: a wing shot down fast within apex_hvy_hot_r + 300 of home does not turn back; it fights on there.
+	if (hvtSpot.distance2D(Builder::gHomePos) <= ai.GetTunable("apex_hvy_hot_r", TUNE_HVY_HOT_R) + 300.f) {
+		if (ai.frame >= gHvtNhAt) {
+			gHvtNhAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: hvy-turn t=" + ai.teamId + " n=" + hvtBestN + " ttd=" + int(hvtBestT) + " lost=" + int(hvtBestL)
+				+ " at=" + int(hvtSpot.x) + "," + int(hvtSpot.z) + " ev=near-home");
+		}
+		return;
+	}
+	// the turn: mark the place hot, fly the planes near it back out of every mark, no attack order for 10 s
+	// ACCEPTED: a mark is kept 180 s even if the guns there die sooner.
+	gHvtTurnAt = ai.frame;
+	gHvtLastSpot = hvtSpot;
+	gHvtLastAt = ai.frame;
+	if (gHvtT.length() >= 8) {   // at most 8 marks: the oldest goes
+		gHvtX.removeAt(0);
+		gHvtZ.removeAt(0);
+		gHvtRr.removeAt(0);
+		gHvtT.removeAt(0);
+		gHvtLg.removeAt(0);
+	}
+	gHvtX.insertLast(hvtSpot.x);
+	gHvtZ.insertLast(hvtSpot.z);
+	gHvtRr.insertLast(ai.GetTunable("apex_hvy_hot_r", TUNE_HVY_HOT_R));
+	gHvtT.insertLast(ai.frame + int(ai.GetTunable("apex_hvy_hot_s", TUNE_HVY_HOT_S)) * SECOND);
+	gHvtLg.insertLast(0);
+	const AIFloat3 hvtBack = HvtPull(hvtSpot);
+	int hvtOrdered = 0;
+	for (uint hvtL = 0; hvtL < hvtNl; ++hvtL) {
+		const float hvtOx = hvtPx[hvtL] - hvtSpot.x;
+		const float hvtOz = hvtPz[hvtL] - hvtSpot.z;
+		if ((hvtOx * hvtOx + hvtOz * hvtOz) > 1500.f * 1500.f)
+			continue;
+		HvyU@ hvtV = gHvyU[hvtIx[hvtL]];
+		CCircuitUnit@ hvtW = ai.GetTeamUnit(Id(hvtV.id));
+		if (hvtW is null)
+			continue;
+		// ACCEPTED: planes that turned may meet the same guns at the next place if they moved; they turn again there.
+		const AIFloat3 hvtPlace = HvyRing(hvtBack, hvtOrdered, 300.f, false, hvtBack);
+		++hvtOrdered;
+		hvtW.CmdMoveTo(hvtPlace);
+		hvtV.tgt = -1;
+		hvtV.ord = ai.frame;
+		hvtV.ordK = 0;
+		hvtV.ordP = hvtPlace;
+		hvtV.hvtNo = ai.frame + 10 * SECOND;
+	}
+	int hvtAaN;
+	float hvtAaM;
+	HvtAaNear(hvtSpot, hvtAaN, hvtAaM);
+	AIFloat3 hvtNew;
+	string hvtWhy;
+	HvyStandPoint(hvtNew, hvtWhy);
+	AiLog(Factory::T() + "apex: hvy-turn t=" + ai.teamId + " n=" + hvtBestN + " ttd=" + int(hvtBestT) + " lost=" + int(hvtBestL) + " at="
+		+ int(hvtSpot.x) + "," + int(hvtSpot.z) + " to=" + int(hvtBack.x) + "," + int(hvtBack.z) + " why=" + hvtWhy + " aa=" + hvtAaN
+		+ " aaM=" + int(hvtAaM));
+}
+
 // ---- places ---------------------------------------------------------------------
 
 // The hvK-th place round hvC, within hvMaxR of it. With hvRear the places lie in the half of the ring that faces hvRearTo (the
@@ -248,7 +550,8 @@ AIFloat3 HvyRing(const AIFloat3& in hvC, int hvK, float hvMaxR, bool hvRear, con
 }
 
 // Where the wing stands while it builds up: with our army at the front. Returns false (the point is home) with no front.
-bool HvyStandPoint(AIFloat3& out hvP, string& out hvWhy)
+// apex-patch (local) 206: this is the point of 199; HvyStandPoint below moves it off a hot mark.
+bool HvyStandBase(AIFloat3& out hvP, string& out hvWhy)
 {
 	hvP = Builder::gHomePos;
 	hvWhy = "home";
@@ -308,6 +611,76 @@ bool HvyStandPoint(AIFloat3& out hvP, string& out hvWhy)
 	if ((hvWhy == "ally") && (Military::ForwardFraction(hvP) > hvFf + 0.02f)) {
 		hvP = hvFront;
 		hvWhy = "front";
+	}
+	return true;
+}
+
+// apex-patch (local) 206 D4: the stand point of 199 is not used while it lies in a hot mark. The candidates, nearest to it first:
+// the places of our other fronts (204), the armies of allies at their hold, our hold point. The first out of every mark is the
+// stand point; with none, the point of the last turn pulled back out of the marks. Home (no front) is never moved.
+bool HvyStandPoint(AIFloat3& out hvP, string& out hvWhy)
+{
+	const bool hvRet = HvyStandBase(hvP, hvWhy);
+	if (!hvRet || !HvtAny())
+		return hvRet;
+	const int hvtIn = HvtHotIx(hvP);
+	if (hvtIn < 0)
+		return hvRet;
+	const AIFloat3 hvtWas = hvP;
+	array<AIFloat3> hvtCp;
+	array<string> hvtCw;
+	if (Military::FrOn()) {
+		for (uint hvtF = 0; (hvtF < Military::gFrRx.length()) && (hvtF < Military::gFrRz.length()); ++hvtF) {
+			if ((Military::gFrRx[hvtF] < 0.f) || (Military::gFrRz[hvtF] < 0.f))   // none
+				continue;
+			const AIFloat3 hvtFp(Military::gFrRx[hvtF], 0.f, Military::gFrRz[hvtF]);
+			if (OnMap(hvtFp)) {
+				hvtCp.insertLast(hvtFp);
+				hvtCw.insertLast("front");
+			}
+		}
+	}
+	array<Id>@ hvtMates = ai.GetTeamIds();
+	for (uint hvtM = 0; (hvtMates !is null) && (hvtM < hvtMates.length()); ++hvtM) {
+		const int hvtT = int(hvtMates[hvtM]);
+		if ((hvtT == ai.teamId) || !Military::HopFresh(hvtT, Military::TV_HOPB, 15))
+			continue;
+		if (ai.ReadTeamValue(hvtT, Military::TV_HOPM, 0.f) < Military::HOP_JOIN_M)
+			continue;
+		const AIFloat3 hvtA(ai.ReadTeamValue(hvtT, Military::TV_HOPX, -1.f), 0.f, ai.ReadTeamValue(hvtT, Military::TV_HOPZ, -1.f));
+		if (!OnMap(hvtA) || ((hvtA.x < 1.f) && (hvtA.z < 1.f)))
+			continue;
+		hvtCp.insertLast(hvtA);
+		hvtCw.insertLast("ally");
+	}
+	if (Military::HopOn() && Military::gHopAtOk && OnMap(Military::gHopAt)) {
+		hvtCp.insertLast(Military::gHopAt);
+		hvtCw.insertLast("hold");
+	}
+	int hvtBest = -1;
+	float hvtBestD = 1.0e9f;
+	for (uint hvtI = 0; hvtI < hvtCp.length(); ++hvtI) {
+		if (HvtHotIx(hvtCp[hvtI]) >= 0)
+			continue;
+		const float hvtD = hvtCp[hvtI].distance2D(hvtWas);
+		if (hvtD < hvtBestD) {
+			hvtBestD = hvtD;
+			hvtBest = int(hvtI);
+		}
+	}
+	if (hvtBest >= 0) {
+		hvP = hvtCp[uint(hvtBest)];
+		hvWhy = "alt-" + hvtCw[uint(hvtBest)];
+	} else if (ai.frame - gHvtLastAt < int(ai.GetTunable("apex_hvy_hot_s", TUNE_HVY_HOT_S)) * SECOND) {
+		hvP = HvtPull(gHvtLastSpot);
+		hvWhy = "back";
+	} else {
+		return hvRet;
+	}
+	if (ai.frame >= gHvtLg[uint(hvtIn)]) {
+		gHvtLg[uint(hvtIn)] = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: hvy-hot t=" + ai.teamId + " n=" + gHvyU.length() + " at=" + int(hvtWas.x) + "," + int(hvtWas.z)
+			+ " to=" + int(hvP.x) + "," + int(hvP.z) + " why=" + hvWhy);
 	}
 	return true;
 }
@@ -378,6 +751,8 @@ void HvyScan()
 		if (hvC is null) {   // dead or given away
 			if (gHvyRun && hvU.raid)
 				++gHvyLost;
+			if (hvU.hvtCnt)   // apex-patch (local) 206: what it lost stays in its group's window
+				HvtGhost(hvU);
 			HvyMark(hvU.id, false);
 			gHvyU.removeAt(hvI - 1);
 		} else if (HvyPlayer(hvC)) {   // the player took it: it is not ours to keep (no CmdStop)
@@ -451,7 +826,12 @@ void HvyHealth()
 		if (hvC is null)
 			continue;
 		const float hvHp = hvC.GetHealthPercent();
+		const float hvtPrev = hvU.hp;
 		hvU.hp = hvHp;
+		// apex-patch (local) 206 D1: the health it lost since the last look (a rise, a repair, counts 0)
+		hvU.hvtD = 0.f;
+		if ((hvHp < hvtPrev) && (hvC.circuitDef !is null))
+			hvU.hvtD = (hvtPrev - hvHp) * Catalog::gHealth[int(hvC.circuitDef.id)];
 		if (!hvU.ret) {
 			if ((hvLo > 0.f) && (hvHp < hvLo) && (ai.frame >= hvU.noRet) && !(gHvyRun && gHvyCommit && hvU.raid)) {
 				hvU.ret = true;
@@ -575,6 +955,7 @@ bool HvyDefFind(AIFloat3& out hvAt, int& out hvKind)
 	const uint hvNz = hvZ.length();
 	array<float> hvCost(hvNz, 0.f);
 	const bool hvBadOn = (ai.frame - gHvyBadAt) < 10 * SECOND;
+	const bool hvtMarks = HvtAny();   // apex-patch (local) 206 D4b
 	const int hvTotal = aiEnemyMgr.GetEnemyUnitTotal();
 	// the first look: what stands in each zone
 	for (int hvE = 0; hvE < hvTotal; ++hvE) {
@@ -588,7 +969,10 @@ bool HvyDefFind(AIFloat3& out hvAt, int& out hvKind)
 		const AIFloat3 hvP = aiEnemyMgr.GetEnemyUnitPosAt(hvE);
 		if (!OnMap(hvP))
 			continue;
+		const bool hvtHotIn = hvtMarks && (HvtHotIx(hvP) >= 0);   // apex-patch (local) 206 D4b
 		for (uint hvJ = 0; hvJ < hvNz; ++hvJ) {
+			if (hvtHotIn && (hvK[hvJ] != 0))   // a unit inside a mark counts for no zone but our home
+				continue;
 			if (hvP.distance2D(hvZ[hvJ]) <= hvR)
 				hvCost[hvJ] += Catalog::gCostM[hvD];
 		}
@@ -613,6 +997,9 @@ bool HvyDefFind(AIFloat3& out hvAt, int& out hvKind)
 		const AIFloat3 hvP = aiEnemyMgr.GetEnemyUnitPosAt(hvE);
 		if (!OnMap(hvP) || (hvP.distance2D(hvZc) > hvR))
 			continue;
+		// ACCEPTED: an enemy army that stands inside a mark at our front is left to the ground army for up to 180 s.
+		if (hvtMarks && (hvK[uint(hvSel)] != 0) && (HvtHotIx(hvP) >= 0))   // apex-patch (local) 206 D4b: not a target
+			continue;
 		const int hvId = int(aiEnemyMgr.GetEnemyUnitIdAt(hvE));
 		if (hvBadOn && (hvId == gHvyBadId))
 			continue;
@@ -635,7 +1022,7 @@ bool HvyDefFind(AIFloat3& out hvAt, int& out hvKind)
 // (their fire over 10 s against its health, the accounting of the raids); the rest take the next most expensive NEAR that
 // first one, so the wing stays together and does not zigzag through their army. A plane keeps its target while it stands on
 // the list; one whose order the engine dropped gets it again after 5 s.
-void HvyDefOrders()
+void HvyDefOrders(int hvtZoneKind)
 {
 	const int hvResend = int(ai.GetTunable("apex_raid_resend_s", TUNE_RAID_RESEND_S)) * SECOND;
 	const uint hvN = gHvyCId.length();
@@ -646,7 +1033,7 @@ void HvyDefOrders()
 	array<uint> hvWho;
 	for (uint hvI = 0; hvI < gHvyU.length(); ++hvI) {
 		HvyU@ hvU = gHvyU[hvI];
-		if (hvU.ret || hvU.raid)
+		if (hvU.ret || hvU.raid || ((hvtZoneKind != 0) && (hvU.hvtNo > ai.frame)))   // apex-patch (local) 206 D3: a plane that turned back gets no attack order for 10 s (not at our home)
 			continue;
 		CCircuitUnit@ hvC = ai.GetTeamUnit(Id(hvU.id));
 		if ((hvC is null) || (hvC.circuitDef is null))
@@ -1269,6 +1656,18 @@ void HvyTick()
 		gHvyDefSeenAt = ai.frame;
 	if (gHvyRun && hvDef && (hvDefKind == 0) && !gHvyCommit)   // the own base is attacked before the raid committed: it turns home
 		HvyEndRun("home");
+	// apex-patch (local) 206 D1: the losses count while the wing waits (also the planes left waiting while a raid is out), or fights at
+	// our front or an ally's home; not at our home, not while a zone is only being kept
+	if (HvtOn()) {
+		bool hvtCount = true;
+		if (gHvyRun)
+			hvtCount = !(hvDef && (hvDefKind == 0));
+		else if (hvDef)
+			hvtCount = (hvDefKind != 0);
+		else if (ai.frame - gHvyDefSeenAt < 5 * SECOND)
+			hvtCount = false;
+		HvyTurnStep(hvtCount);
+	}
 	int hvN;
 	float hvHp, hvDps, hvCost, hvSpd;
 	AIFloat3 hvCtr;
@@ -1300,7 +1699,7 @@ void HvyTick()
 			ai.PublishTeamValue("hvyn", 0.f);
 		}
 		if (!gHvyRun) {
-			HvyDefOrders();
+			HvyDefOrders(hvDefKind);
 			HvyLog("defend", hvDefAt, (hvDefKind == 0) ? "home" : ((hvDefKind == 1) ? "front" : "ally"));
 		}
 	} else if (ai.frame - gHvyDefSeenAt < 5 * SECOND) {
