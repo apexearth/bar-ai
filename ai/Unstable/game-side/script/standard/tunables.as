@@ -1870,6 +1870,13 @@ const float TUNE_INTERCEPT_MIN = 500.f;
 // [elmos] -- Radius around each home in which enemy air value is measured for
 //   the intercept decision.
 const float TUNE_INTERCEPT_R = 1400.f;
+// apex-patch (local): [metal] an air raid on any seat at least this big is a BIG raid: air plants build fighters
+//   first (v0.5.28's intercept already joins and diverts fighters on its own). Effectively off at a very large value.
+const float TUNE_RAID_BIG = 20000.f;
+// apex-patch (local): [x] fighter candidates' price in production while a big raid is live. 1 = stock.
+const float TUNE_RAID_FTR_MUL = 10.f;
+// apex-patch (local): [s] a big raid stays live this long after it last read big (no flapping).
+const float TUNE_RAID_HOLD_S = 30.f;
 
 // THE SEVERITY LADDER (apexearth: "keep cutting back until we've caught up"):
 //   every window still under the bar climbs it, every...
