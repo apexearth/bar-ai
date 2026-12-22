@@ -1536,6 +1536,9 @@ const float TUNE_AN_FRONT_BACK = 300.f;   // apex-patch (local) 99zzzzzz: elmos 
 const float TUNE_MOBILE_AN = 1.f;
 // apex-patch (local) 99q: [count] most mobile anti-nukes of a kind owed against nukes (silos + 1 up to this).
 const float TUNE_MOBILE_AN_MAX = 6.f;
+// apex-patch (local) 106: [s] a mobile anti-nuke trigger (enemy silo seen, nuke landed or intercepted, a silo of ours
+// or an ally's) holds this long after it was last true. 0 = a silo in sight now only, as 99q.
+const float TUNE_MOBILE_AN_MEM = 600.f;
 // apex-patch (local) 99q: [E/s] energy income per naval anti-nuke kept at our yards for its energy. 0 = none.
 const float TUNE_MOBILE_AN_ECO_E = 1500.f;
 // apex-patch (local) 99q: [count] most naval anti-nukes kept for energy.

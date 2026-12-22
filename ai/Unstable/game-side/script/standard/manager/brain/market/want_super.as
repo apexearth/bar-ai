@@ -1749,13 +1749,85 @@ bool MobAnOn()
 	return ai.GetTunable("apex_mobile_an", TUNE_MOBILE_AN) > 0.f;
 }
 
+// apex-patch (local) 106: THREE TRIGGERS, REMEMBERED (user 2026-12-11: "have it start building either when spotted,
+// when received/defended against a nuke or when bots team starts building nukes"). An enemy silo seen (its peak
+// count), an enemy nuke that landed on us or was intercepted, or a silo of ours or an ally's (finished or pending):
+// any one holds for apex_mobile_an_mem seconds, and owes silos + 1 (at least 2), up to apex_mobile_an_max.
+// ACCEPTED: a destroyed enemy silo still counts until the memory lapses; an ally's silo may count only once finished.
+int gMaTrigAt = -1000000, gMaSiloN = 0, gMaSiloAt = -1000000, gMaOursAt = -1000000, gMaHitAt = -1000000;
+int MobAnMemF()
+{
+	return int(ai.GetTunable("apex_mobile_an_mem", TUNE_MOBILE_AN_MEM) * float(SECOND));
+}
+void MobAnTrig()
+{
+	if (ai.frame - gMaTrigAt < 10 * SECOND)
+		return;
+	gMaTrigAt = ai.frame;
+	const int maMem = MobAnMemF();
+	const int maNow = Brain::EnemyNukeSilos();
+	if (ai.frame - gMaSiloAt > maMem)
+		gMaSiloN = 0;
+	if (maNow > 0) {
+		if (maNow > gMaSiloN)
+			gMaSiloN = maNow;
+		gMaSiloAt = ai.frame;
+	}
+	bool maOurs = false;
+	for (uint maD = 1; (maD < gOwnCount.length()) && !maOurs; ++maD) {
+		const int maDi = int(maD);
+		if (SuperClassOf(maDi) != SC_SILO)
+			continue;
+		maOurs = (gOwnCount[maD] + Brain::PendAnyOf(maDi)) > 0;
+	}
+	if (!maOurs) {
+		const array<float>@ maAl = ai.GetAllyStatics();
+		if (maAl !is null) {
+			for (uint k = 0; (k + 2 < maAl.length()) && !maOurs; k += 3) {
+				const int maAd = int(maAl[k + 2]);
+				maOurs = Catalog::ValidId(maAd) && (SuperClassOf(maAd) == SC_SILO);
+			}
+		}
+	}
+	if (maOurs)
+		gMaOursAt = ai.frame;
+	const uint maShots = Brain::gNpShotAt.length();   // review 106: our own copy, the nuke log is pruned sooner
+	if ((maShots > 0) && (Brain::gNpShotAt[maShots - 1] > gMaHitAt))
+		gMaHitAt = Brain::gNpShotAt[maShots - 1];
+}
+bool MobAnHitRecent()
+{
+	return ai.frame - gMaHitAt <= MobAnMemF();
+}
+string MobAnTrigNames()
+{
+	const int maMem = MobAnMemF();
+	string maS = "";
+	if ((gMaSiloN > 0) && (ai.frame - gMaSiloAt <= maMem))
+		maS += "seen,";
+	if ((maMem > 0) && MobAnHitRecent())
+		maS += "hit,";
+	if ((maMem > 0) && (ai.frame - gMaOursAt <= maMem))
+		maS += "ours,";
+	return (maS.length() > 0) ? maS.substr(0, maS.length() - 1) : "none";
+}
+
 int MobAnNukeShare()
 {
-	const int maSilos = Brain::EnemyNukeSilos();
-	if (maSilos <= 0)
-		return 0;
 	const int maMax = int(ai.GetTunable("apex_mobile_an_max", TUNE_MOBILE_AN_MAX));
-	return (maSilos + 1 < maMax) ? (maSilos + 1) : maMax;
+	const int maMem = MobAnMemF();
+	if (maMem <= 0) {
+		const int maSilos = Brain::EnemyNukeSilos();
+		if (maSilos <= 0)
+			return 0;
+		return (maSilos + 1 < maMax) ? (maSilos + 1) : maMax;
+	}
+	MobAnTrig();
+	const bool maSeen = (gMaSiloN > 0) && (ai.frame - gMaSiloAt <= maMem);
+	if (!maSeen && !MobAnHitRecent() && (ai.frame - gMaOursAt > maMem))
+		return 0;
+	const int maN = (maSeen ? gMaSiloN : 1) + 1;
+	return (maN < maMax) ? maN : maMax;
 }
 
 // A plant of ours builds a naval one.
@@ -1820,7 +1892,7 @@ int MobAnLabOrder(const array<int>@ prods)
 		gMaLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: mobile-an-owed t=" + ai.teamId + " land=" + MobAnOwedLand() + "/" + MobAnHave(false)
 			+ " navy=" + MobAnOwedNavy() + "/" + MobAnHave(true) + " silos=" + Brain::EnemyNukeSilos()
-			+ " eincome=" + int(Eco::EInc()));
+			+ " eincome=" + int(Eco::EInc()) + " trig=" + MobAnTrigNames() + " silosMem=" + gMaSiloN);   // 106
 	}
 	int maBest = 0;
 	for (uint i = 0; i < prods.length(); ++i) {
