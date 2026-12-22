@@ -39,7 +39,8 @@ bool GgcOther(int ggcId)
 	// SetScriptFree holds (comdecide.as), and a unit on a task (escort, lrpc guns, wave) is not idle or pooled anyway
 	if ((ggcId >= 0) && (ggcId < int(gSpamSentAt.length())) && (gSpamSentAt[uint(ggcId)] > 0))
 		return true;
-	return (gHrUnit.find(ggcId) >= 0) || (gSrUnit.find(ggcId) >= 0) || RsqHolds(ggcId);   // 171: or on its way to a raid
+	return (gHrUnit.find(ggcId) >= 0) || (gSrUnit.find(ggcId) >= 0) || RsqHolds(ggcId)   // 171: or on its way to a raid
+		|| BtHolds(ggcId);   // 184: or a heavy taken for the push
 }
 
 bool GgcHolds(CCircuitUnit@ ggcU)

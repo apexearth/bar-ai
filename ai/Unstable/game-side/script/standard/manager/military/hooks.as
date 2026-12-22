@@ -1085,6 +1085,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		return null;
 	if (RsqHolds(int(unit.id)))   // apex-patch (local) 171: on its way to a raid
 		return null;
+	if (BtHolds(int(unit.id)))   // apex-patch (local) 184: a heavy waiting for its group or walking into their base
+		return null;
 	if (HrTake(unit))   // apex-patch (local) 127 (review: first, as SrHolds): the Isthmus island hover raids hold
 		return null;   // a held hover is never re-elected, and stock control never takes one first
 	if (GgcTake(unit))   // apex-patch (local) 142: a guard of the host's rising gantry keeps its post, and one is taken while short

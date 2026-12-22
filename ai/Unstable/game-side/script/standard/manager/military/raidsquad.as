@@ -96,7 +96,7 @@ bool RsqFree(CCircuitUnit@ rsqU)
 	if ((rsqU is null) || !RsqDef(rsqU.circuitDef))
 		return false;
 	const int rsqId = int(rsqU.id);
-	if (RsqHolds(rsqId) || GgcHolds(rsqU) || GgcOther(rsqId))
+	if (RsqHolds(rsqId) || GgcHolds(rsqU) || GgcOther(rsqId) || BtHolds(rsqId))   // 184: a heavy taken for the push
 		return false;
 	IUnitTask@ rsqT = rsqU.task;
 	if (rsqT !is null) {

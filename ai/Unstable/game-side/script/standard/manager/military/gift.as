@@ -269,6 +269,8 @@ void UpdateGifts()
 			const AIFloat3 p = u.GetPos(ai.frame);
 			if (!OnMap(p) || (ai.GetUnitThreatAt(u, p) > 0.f))
 				continue;
+			if (BtHolds(int(u.id)))   // apex-patch (local) 184: a heavy taken for the push is not ours to give
+				continue;
 			// A gift has to be able to GET there: our water player's boat
 			// went to the frontline land player (his watch 2026-09-28).
 			float reachR = Catalog::gMaxRange[d];

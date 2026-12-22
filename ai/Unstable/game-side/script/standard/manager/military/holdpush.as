@@ -1017,6 +1017,7 @@ void HopTick()
 		gHopRezOk = false;
 		gHopRU.resize(0);
 		gHopGone.resize(0);
+		BtTick();   // apex-patch (local) 184: gives the heavies back
 		return;
 	}
 	ai.PublishTeamValue(TV_HOPB, float(ai.frame));
@@ -1030,10 +1031,34 @@ void HopTick()
 		if (gHopAtOk && (AIFloat3(gHopTX[hopJ], 0.f, gHopTZ[hopJ]).distance2D(gHopAt) <= HOP_NEAR))
 			hopN += gHopTM[hopJ];
 	}
+	// apex-patch (local) 184: the heavies breakthrough holds are in no group but are army: in the metal, and in the near
+	// figure when near the hold point (not twice when a group still has them). Only those waiting and the groups give
+	// the middle; with none of those, the heavies out do, so the team's middle is never the origin.
+	float hopW = hopM;
+	float hopOm = 0.f, hopOx = 0.f, hopOz = 0.f;
+	for (uint hopBi = 0; hopBi < gBtU.length(); ++hopBi) {
+		if (gHopUId.find(gBtU[hopBi].id) >= 0)
+			continue;
+		const float hopBc = Catalog::ValidId(gBtU[hopBi].def) ? Catalog::gCostM[gBtU[hopBi].def] : 0.f;
+		hopM += hopBc;
+		if (gHopAtOk && (gBtU[hopBi].last.distance2D(gHopAt) <= HOP_NEAR))
+			hopN += hopBc;
+		if (gBtU[hopBi].st == BT_WAIT) {
+			hopW += hopBc;
+			hopX += hopBc * gBtU[hopBi].last.x;
+			hopZ += hopBc * gBtU[hopBi].last.z;
+		} else {
+			hopOm += hopBc;
+			hopOx += hopBc * gBtU[hopBi].last.x;
+			hopOz += hopBc * gBtU[hopBi].last.z;
+		}
+	}
+	const float hopPx = (hopW > 1.f) ? (hopX / hopW) : ((hopOm > 1.f) ? (hopOx / hopOm) : 0.f);
+	const float hopPz = (hopW > 1.f) ? (hopZ / hopW) : ((hopOm > 1.f) ? (hopOz / hopOm) : 0.f);
 	ai.PublishTeamValue(TV_HOPM, hopM);
 	ai.PublishTeamValue(TV_HOPN, hopN);
-	ai.PublishTeamValue(TV_HOPX, (hopM > 1.f) ? (hopX / hopM) : 0.f);
-	ai.PublishTeamValue(TV_HOPZ, (hopM > 1.f) ? (hopZ / hopM) : 0.f);
+	ai.PublishTeamValue(TV_HOPX, hopPx);
+	ai.PublishTeamValue(TV_HOPZ, hopPz);
 	const int hopL = HopLeader();
 	if (hopL == ai.teamId)
 		HopLead();
@@ -1041,10 +1066,11 @@ void HopTick()
 		gHopWasLead = false;
 	HopRead(hopL);
 	HopSeat();
-	HopRezPlace(hopM > 1.f, AIFloat3((hopM > 1.f) ? (hopX / hopM) : 0.f, 0.f, (hopM > 1.f) ? (hopZ / hopM) : 0.f));
+	HopRezPlace(hopW > 1.f, AIFloat3(hopPx, 0.f, hopPz));
 	HopRaidKeep();
 	HopRaidAct();
 	HopOrders();
+	BtTick();   // apex-patch (local) 184: after the group orders, which it replaces for the heavies it holds
 	HopGift();
 	if (ai.frame >= gHopLogAt) {
 		gHopLogAt = ai.frame + 15 * SECOND;
