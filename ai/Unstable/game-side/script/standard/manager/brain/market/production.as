@@ -4356,7 +4356,7 @@ bool gT3Off = false;    // the rule suspended for a re-decision
 // review 125: a strong unit can still be refused by a later filter (reach, aff0, outclassed), so the weak ones it
 // skipped would leave the plant idle. A decision that ends with no order after the rule skipped something is made
 // once more without the rule.
-CCircuitDef@ ConOrderT3(CCircuitUnit@ t3Fu, int t3Line, int t3Slot)
+CCircuitDef@ ConOrderT3Pick(CCircuitUnit@ t3Fu, int t3Line, int t3Slot)
 {
 	gT3Skipped = 0;
 	gT3Off = false;
@@ -4371,6 +4371,70 @@ CCircuitDef@ ConOrderT3(CCircuitUnit@ t3Fu, int t3Line, int t3Slot)
 		+ t3Was + " pick=" + ((t3R !is null) ? t3R.GetName() : "-"));
 	return t3R;
 }
+// apex-patch (local) 146 (spec docs/superpowers/specs/2026-12-19-apex-t3-mix-design.md): HEAVIES PLUS A MIX (user 2026-12-19: "how come our AI only building
+// the heaviest T3, it doesn't even built T3 Arm units"; "Heavies plus a mix"). 125's skip of every T3 weaker than
+// apex_t3_match times the enemy's heaviest becomes a share: while lighter types are under their cap of the seat's recent
+// judged T3 orders, T3Weak skips nothing and the market prices them; at the cap it is 125 exactly.
+// ACCEPTED: the cap is a ceiling, not a quota, and the first orders of the ring swing it widely.
+array<int> gT3MixRing;   // 1 = light, 0 = heavy, the last apex_t3_mix_n judged T3 orders of this seat
+int gT3MixLogAt = 0;
+
+float T3MixCap()
+{
+	return BankRich() ? ai.GetTunable("apex_t3_mix_light_waste", TUNE_T3_MIX_LIGHT_WASTE)
+		: ai.GetTunable("apex_t3_mix_light", TUNE_T3_MIX_LIGHT);
+}
+
+float T3MixShare()
+{
+	if (gT3MixRing.length() == 0)
+		return 0.f;
+	int t3mL = 0;
+	for (uint t3mI = 0; t3mI < gT3MixRing.length(); ++t3mI)
+		t3mL += gT3MixRing[t3mI];
+	return float(t3mL) / float(gT3MixRing.length());
+}
+
+// lighter T3 is still under its share: no skip
+bool T3MixLightOk()
+{
+	if (ai.GetTunable("apex_t3_mix_light", TUNE_T3_MIX_LIGHT) <= 0.f)
+		return false;
+	return T3MixShare() < T3MixCap();
+}
+
+void T3MixRecord(CCircuitUnit@ t3mFac, CCircuitDef@ t3mDef)
+{
+	if ((t3mFac is null) || (t3mFac.circuitDef is null) || (t3mDef is null) || (PlantTier(int(t3mFac.circuitDef.id)) < 3)
+		|| !T3Judged(int(t3mDef.id)))
+		return;
+	const float t3mFoe = Military::FoeT3Combat();
+	const float t3mK = ai.GetTunable("apex_t3_match", TUNE_T3_MATCH);
+	if ((t3mFoe <= 0.f) || (t3mK <= 0.f))
+		return;
+	gT3MixRing.insertLast((Catalog::gCombat[int(t3mDef.id)] >= t3mK * t3mFoe) ? 0 : 1);
+	int t3mN = int(ai.GetTunable("apex_t3_mix_n", TUNE_T3_MIX_N));
+	if (t3mN < 1)
+		t3mN = 1;
+	while (int(gT3MixRing.length()) > t3mN)
+		gT3MixRing.removeAt(0);
+	if (ai.frame >= gT3MixLogAt) {
+		gT3MixLogAt = ai.frame + 60 * SECOND;
+		int t3mLight = 0;
+		for (uint t3mI = 0; t3mI < gT3MixRing.length(); ++t3mI)
+			t3mLight += gT3MixRing[t3mI];
+		AiLog(Factory::T() + "apex: t3-mix t=" + ai.teamId + " heavy=" + (int(gT3MixRing.length()) - t3mLight) + " light=" + t3mLight
+			+ " share=" + formatFloat(T3MixShare(), "", 0, 2) + " cap=" + formatFloat(T3MixCap(), "", 0, 2)
+			+ " waste=" + (BankRich() ? 1 : 0));
+	}
+}
+
+CCircuitDef@ ConOrderT3(CCircuitUnit@ t3Fu, int t3Line, int t3Slot)
+{
+	CCircuitDef@ t3mR = ConOrderT3Pick(t3Fu, t3Line, t3Slot);
+	T3MixRecord(t3Fu, t3mR);
+	return t3mR;
+}
 bool T3Judged(int t3D)
 {
 	return (DefTier(t3D) == 3) && Catalog::gMobile[t3D] && !Catalog::gFlyer[t3D] && !Catalog::gBuilder[t3D]
@@ -4383,6 +4447,8 @@ bool T3Weak(int t3D, int t3Fac, const array<int>@ t3Prods)
 		return false;
 	const float t3Foe = Military::FoeT3Combat();
 	if (t3Foe <= 0.f)
+		return false;
+	if (T3MixLightOk())   // apex-patch (local) 146: lighter T3 under its share is priced, not skipped
 		return false;
 	const float t3Need = t3K * t3Foe;
 	if (Catalog::gCombat[t3D] >= t3Need)

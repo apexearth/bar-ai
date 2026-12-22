@@ -1825,6 +1825,9 @@ const float TUNE_YARD_FLOOR_T1 = 9.f;   // apex-patch (local) 145: construction 
 const float TUNE_YARD_FLOOR_T2 = 18.f;   // apex-patch (local) 145: a T2 yard's turrets when the seat has no gantry to copy
 const float TUNE_SEA_AREA = 1200.f;   // apex-patch (local) 145: sea constructors' eco and defence work stays this near their yard
 const float TUNE_SEA_T2YARD_MAX = 3.f;   // apex-patch (local) 145: T2 yards the seat grows to while the bank is rich
+const float TUNE_T3_MIX_N = 12.f;   // apex-patch (local) 146: the last this many judged T3 orders are the mix ring
+const float TUNE_T3_MIX_LIGHT = 0.34f;   // apex-patch (local) 146: the share of a seat's T3 orders that may be lighter than 125's match (0 = 125 exactly)
+const float TUNE_T3_MIX_LIGHT_WASTE = 0.5f;   // apex-patch (local) 146: the same share while the bank is rich
 const float TUNE_TEAM_GANTRY = 1.f;   // [toggle 0/1] teamgant.as: a middle seat hosts the team's first gantry on the team's purse and the others pay what it is short (his 10-31)
 const float TUNE_TEAM_PAY = 1.f;   // [toggle 0/1] teamtech.as: the other seats pay the tech seat's shortfall while its advanced lab or its constructors for the team wait on metal (his 10-29); A/B gate, deleted with the result
 
