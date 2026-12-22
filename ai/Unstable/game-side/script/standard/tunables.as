@@ -1988,6 +1988,10 @@ const float TUNE_LOCAL_PUSH_REST_S = 60.f;   // [seconds] apex-patch (local) 211
 const float TUNE_HOLD_PUSH_BACK = 0.7f;   // apex-patch (local) 211: the team push ends when the army over the enemy's stays under this (207: 0.8)
 const float TUNE_HOLD_PUSH_REST_S = 60.f;   // [seconds] apex-patch (local) 211: after the team push turned back for being weaker, no new push for this long (0 = none, as in 207)
 const float TUNE_LOCAL_JOIN_R = 7000.f;   // [elmos] apex-patch (local) 211: a holding seat joins the attacking front with the best target within this of its hold point (207: 4500, the nearest)
+const float TUNE_ALARM_MAX_S = 120.f;   // [seconds] apex-patch (local) 212: an alarm a seat asks lasts at most this long, then it ends and that seat cannot ask again for apex_alarm_rest_s (0 = no limit, as in 207)
+const float TUNE_ALARM_REST_S = 60.f;   // [seconds] apex-patch (local) 212: a seat whose alarm timed out cannot ask again for this long
+const float TUNE_ALARM_SHARE = 0.5f;   // apex-patch (local) 212: of the seats that would answer one alarm at most this share (rounded up, the nearest first) answer (1 = all, as in 207)
+const float TUNE_HOLD_AHEAD_WIN = 600.f;   // [elmos] apex-patch (local) 212: a seat whose front is at 1.0 or more by the seen count, with no alarm, holds this far ahead of its forward-most tower (150 = as in 207)
 const float TUNE_SEEN_COUNT = 1.f;   // [toggle 0/1] apex-patch (local) 210: the attack decisions (the team push, the fronts, the alarm, the pressed test) count the enemy army seen now (in sight or on radar), radar dots at apex_blip_w, and only the towers that reach the front's route; production, anti-air and strikes keep the full estimate (0 = every reading as in 207)
 const float TUNE_SEEN_MEM_S = 0.f;   // [seconds] apex-patch (local) 210: an enemy unit that left our sight and radar still counts as seen this long
 const float TUNE_BLIP_W = 0.1f;   // apex-patch (local) 210: an unidentified radar dot counts this share of the mean armed ground unit (most dots are buildings, builders and rez bots)

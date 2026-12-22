@@ -36,6 +36,7 @@ const string TV_LPN = "lpn";       // + a front id: the part of that army within
 const string TV_LPQX = "lpqx";     // + id: the target an attack had just before it changed it (FR_OLD_S), -1 none
 const string TV_LPQZ = "lpqz";
 const string TV_LPQF = "lpqf";     // + id: the frame that old target stopped being the target
+const string TV_LPW = "lpw";       // + id: 1 = the front's army is at FR_WIN_AT or more of theirs and no alarm stands there (212: its seats hold ahead of their towers)
 
 const int FR_MAX = 8;              // fronts looked at, at most
 const int FR_CAND = 4;             // targets priced for a front, besides the one it has
@@ -61,6 +62,8 @@ const int FR_SURE_S = 10;
 const int FR_END_S = 5;
 const int FR_REST_S = 30;
 const float FR_END_AT = 1.f;       // 204's end line: ours over theirs under this for FR_END_S ended the attack (211: apex_local_push_back, 0.7; no longer read)
+const float FR_WIN_OFF = 0.8f;     // apex-patch (local) 212: ... and not winning any more under this (hysteresis)
+const float FR_WIN_AT = 1.f;       // apex-patch (local) 212: a front at this ratio or more, with no alarm, is winning: its seats hold ahead of their towers
 const float FR_NEAR_R = 800.f;     // the gathering: ours this near the front's place is "there" (172's HOP_NEAR)
 const float FR_FAR_R = 4500.f;     // their units this near the far half of the line to the target count at half weight
 const float FR_OLD_R = 2500.f;     // an attack that changed its target: ours and theirs still count this near the old one ...
@@ -89,6 +92,7 @@ class FrFront {
 	int shAt = -1;                 // since this frame another target is worth FR_SHIFT times as much
 	AIFloat3 shTo;
 	bool alarm = false;            // a seat of it asks for an alarm
+	bool win = false;              // apex-patch (local) 212: winning: on from FR_WIN_AT, off under FR_WIN_OFF or with an alarm
 	bool fresh = true;             // not yet in a log line
 	float ours = 0.f;
 	float theirs = 0.f;
@@ -120,9 +124,12 @@ array<float> gFrRx, gFrRz, gFrRtx, gFrRtz, gFrRox, gFrRoz;
 array<int> gFrRst, gFrRoa;
 int gFrMine = -1;                  // the front this seat stands in
 int gFrAtkId = -1;                 // the front whose attack it takes part in
+bool gFrWin = false;               // apex-patch (local) 212: the front it stands in is winning (TV_LPW)
 bool gFrLocal = false;             // it acts on a front's attack
 bool gFrCallAtk = false;           // gFalTo is that attack's target, not an alarm
 int gFrAnsSeat = -1;               // the seat whose alarm it answered at the last look
+int gFrAnsN = 0;                   // apex-patch (local) 212: how many seats may answer that alarm, and how many were willing (this seat included)
+int gFrAnsOf = 0;
 int gFrSenseAt = 0;
 array<int> gFrPub;                 // fronts it published an army at
 
@@ -204,6 +211,7 @@ void FrReadLead(int frL)
 	gFrRst.resize(0);
 	gFrMine = -1;
 	gFrAtkId = -1;
+	gFrWin = false;   // apex-patch (local) 212
 	if (!HopFresh(frL, TV_LPF, 15))
 		return;   // stale = hold, as for 172
 	const int frN = int(ai.ReadTeamValue(frL, TV_LPC, 0.f) + 0.5f);
@@ -223,8 +231,10 @@ void FrReadLead(int frL)
 		gFrRst.insertLast(int(ai.ReadTeamValue(frL, TV_LPS + frId, 0.f) + 0.5f));
 	}
 	const float frMi = ai.ReadTeamValue(frL, TV_LPM + ai.teamId, -1.f);
-	if (frMi >= 0.f)
+	if (frMi >= 0.f) {
 		gFrMine = int(frMi + 0.5f);
+		gFrWin = (ai.ReadTeamValue(frL, TV_LPW + gFrMine, 0.f) > 0.5f);   // 212
+	}
 	const float frAi = ai.ReadTeamValue(frL, TV_LPA + ai.teamId, -1.f);
 	if (frAi >= 0.f)
 		gFrAtkId = int(frAi + 0.5f);
@@ -309,6 +319,8 @@ void FrAnswer()
 {
 	const int frWas = gFrAnsSeat;
 	gFrAnsSeat = -1;
+	gFrAnsN = 0;   // apex-patch (local) 212
+	gFrAnsOf = 0;
 	if (!gHopAtOk)
 		return;
 	if (gFalAsk) {
@@ -339,6 +351,36 @@ void FrAnswer()
 	}
 	if (frBest < 0)
 		return;
+	// apex-patch (local) 212 D2: of the seats that would answer this alarm (a hold point within FAL_REACH of the asking one, not asking
+	// themselves) at most apex_alarm_share of them, rounded up, the nearest first, answer; the others go on as their front or the team does.
+	// Every seat reads the same published hold points, so each works out the same order. ACCEPTED: a seat counts as willing for the asker
+	// it is nearest to, not every one it could answer; a seat that answered last time ranks 300 nearer; at the edge of the share a rank
+	// can change when a hold point moves.
+	const float frShare = ai.GetTunable("apex_alarm_share", TUNE_ALARM_SHARE);
+	if (frShare < 1.f) {
+		const float frMyD = gHopAt.distance2D(frBp) - ((frBest == frWas) ? 300.f : 0.f);
+		int frOf = 1;       // this seat
+		int frRank = 0;     // willing seats ahead of it
+		for (uint frI = 0; (frMates !is null) && (frI < frMates.length()); ++frI) {
+			const int frT = int(frMates[frI]);
+			AIFloat3 frP;
+			if ((frT == ai.teamId) || (frT == frBest) || FalAsks(frT) || !FalPoint(frT, frP))
+				continue;
+			const float frD = frP.distance2D(frBp);
+			if (frD > FAL_REACH)
+				continue;
+			++frOf;
+			if ((frD < frMyD) || ((frD == frMyD) && (frT < ai.teamId)))
+				++frRank;
+		}
+		int frN = int(ceil(frShare * float(frOf)));
+		if (frN < 1)
+			frN = 1;
+		gFrAnsN = frN;
+		gFrAnsOf = frOf;
+		if (frRank >= frN)
+			return;
+	}
 	gFalTo = frBp;
 	gFalToOk = true;
 	gFrAnsSeat = frBest;
@@ -479,6 +521,7 @@ void FrStop()
 	gFrAnsSeat = -1;
 	gFrMine = -1;
 	gFrAtkId = -1;
+	gFrWin = false;   // apex-patch (local) 212
 	gFrBackAt = -1;
 	gFrRid.resize(0);
 	gFrRx.resize(0);
@@ -1351,6 +1394,34 @@ void FrJoin(bool frTeam)
 	}
 }
 
+// apex-patch (local) 212: true when no armed ground turret of theirs (a big gun is not in the list, 210) reaches, with its range and 100 more, the
+// point apex_hold_ahead_win - HOP_AHEAD further from the front's place towards the enemy anchor (about where the seats' hold point would stand)
+bool FrAheadSafe(const AIFloat3& in frP)
+{
+	const float frAhd = ai.GetTunable("apex_hold_ahead_win", TUNE_HOLD_AHEAD_WIN) - HOP_AHEAD;
+	const AIFloat3 frFoe = Front::FoeAnchor();
+	if ((frAhd <= 0.f) || !OnMap(frFoe))
+		return true;
+	const float frDx = frFoe.x - frP.x;
+	const float frDz = frFoe.z - frP.z;
+	const float frLen = sqrt(frDx * frDx + frDz * frDz);
+	if (frLen <= 1.f)
+		return true;
+	const float frPx = frP.x + frDx * (frAhd / frLen);
+	const float frPz = frP.z + frDz * (frAhd / frLen);
+	const float frGunR = ai.GetTunable("apex_front_gun_r", TUNE_FRONT_GUN_R);
+	for (uint frI = 0; (frI < gFrTx.length()) && (frI < gFrTz.length()) && (frI < gFrTr.length()); ++frI) {
+		if (gFrTr[frI] >= frGunR)
+			continue;
+		const float frTx = gFrTx[frI] - frPx;
+		const float frTz = gFrTz[frI] - frPz;
+		const float frReach = gFrTr[frI] + 100.f;
+		if (frTx * frTx + frTz * frTz <= frReach * frReach)
+			return false;
+	}
+	return true;
+}
+
 void FrPublish()
 {
 	const uint frN = gFrF.length();
@@ -1367,6 +1438,13 @@ void FrPublish()
 		ai.PublishTeamValue(TV_LPQX + frF.id, frOld ? frF.oldTo.x : -1.f);
 		ai.PublishTeamValue(TV_LPQZ + frF.id, frOld ? frF.oldTo.z : -1.f);
 		ai.PublishTeamValue(TV_LPQF + frF.id, float(frF.oldAt));
+		// apex-patch (local) 212: winning from FR_WIN_AT, until it falls under FR_WIN_OFF or an alarm stands; and only where no turret of theirs
+		// covers the point ahead
+		if (frF.alarm || (frF.ratio < FR_WIN_OFF))
+			frF.win = false;
+		else if (frF.ratio >= FR_WIN_AT)
+			frF.win = true;
+		ai.PublishTeamValue(TV_LPW + frF.id, (frF.win && FrAheadSafe(frF.at)) ? 1.f : 0.f);
 	}
 	array<Id>@ frMates = ai.GetTeamIds();
 	for (uint frI = 0; (frMates !is null) && (frI < frMates.length()); ++frI) {

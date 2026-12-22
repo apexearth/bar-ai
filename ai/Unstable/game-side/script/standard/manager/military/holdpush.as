@@ -84,8 +84,10 @@ int gHopLeadAt = 0;
 bool gHopWasLead = false;
 
 int gHopPointAt = 0;
-int gHopRestTo = 0;                   // apex-patch (local) 211: no team push before this frame (after one that turned back for being weaker)
+int gHopRestTo = 0;                  // apex-patch (local) 211: no team push before this frame (after one that turned back for being weaker)
 int gHopUnderPub = -1;                // ... the seen list's publication the team ratio was first under the end line on, -1 none
+bool gHopWinOn = false;               // apex-patch (local) 212: the hold point is apex_hold_ahead_win ahead of the towers
+int gHopWinAt = -1;                   // ... the state it should be in has differed since this frame, -1 none
 int gHopLogAt = 0;
 int gHopGiftAt = 0;
 int gHopGiftLogAt = 0;
@@ -387,6 +389,22 @@ void HopPoint()
 		return;
 	}
 	gHopAt = hopL;
+	// apex-patch (local) 212 D3: A FRONT THAT IS WINNING STANDS AHEAD OF ITS TOWERS (audit 2026-12-21: the army stood at its towers, so the front
+	// moved only when towers did). While this seat's front is at 1.0 or more by the seen count with no alarm (the deciding seat's flag, gFrWin)
+	// the hold point is apex_hold_ahead_win ahead of the forward-most tower, else HOP_AHEAD, after the state has held 10 s.
+	const float hopWinA = ai.GetTunable("apex_hold_ahead_win", TUNE_HOLD_AHEAD_WIN);
+	const bool hopWinRaw = gFrWin && (hopWinA > HOP_AHEAD);
+	if (hopWinRaw == gHopWinOn) {
+		gHopWinAt = -1;
+	} else if (gHopWinAt < 0) {
+		gHopWinAt = ai.frame;
+	} else if (ai.frame - gHopWinAt >= 10 * SECOND) {
+		gHopWinOn = hopWinRaw;
+		gHopWinAt = -1;
+		AiLog(Factory::T() + "apex: hold-point t=" + ai.teamId + " ahead=" + (gHopWinOn ? int(hopWinA) : int(HOP_AHEAD))
+			+ " front=" + gFrMine);
+	}
+	const float hopAhead = gHopWinOn ? hopWinA : HOP_AHEAD;
 	const AIFloat3 hopFoe = Front::FoeAnchor();
 	if (OnMap(hopFoe)) {
 		AIFloat3 hopG;
@@ -427,10 +445,15 @@ void HopPoint()
 			AIFloat3 hopStep = hopFoe - hopG;
 			const float hopLen = sqrt(hopStep.SqLength2D());
 			AIFloat3 hopP = hopG;
-			if (hopLen > HOP_AHEAD)
-				hopP = hopG + hopStep * (HOP_AHEAD / hopLen);
-			if (OnMap(hopP) && ai.GroundConnected(hopP, hopL))
+			if (hopLen > hopAhead)
+				hopP = hopG + hopStep * (hopAhead / hopLen);
+			if (OnMap(hopP) && ai.GroundConnected(hopP, hopL)) {
 				gHopAt = hopP;
+			} else if ((hopAhead > HOP_AHEAD) && (hopLen > HOP_AHEAD)) {   // 212: no ground way that far ahead: the 207 point
+				const AIFloat3 hopQ = hopG + hopStep * (HOP_AHEAD / hopLen);
+				if (OnMap(hopQ) && ai.GroundConnected(hopQ, hopL))
+					gHopAt = hopQ;
+			}
 		}
 	}
 	gHopAt.y = ai.GetElevationAt(gHopAt);

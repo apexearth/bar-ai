@@ -38,6 +38,8 @@ int gFalOrdAt = 0;
 array<int> gFalU;                  // unit ids held
 int gFalGroups = 0;                // main groups sent there this tick
 int gFalLogAt = 0;
+int gFalAskAt = 0;                 // apex-patch (local) 212: the frame this seat began to ask
+int gFalRestTo = 0;                // ... and it cannot ask again before this frame (after an alarm that timed out)
 
 bool FalOn()
 {
@@ -151,9 +153,19 @@ void FalSense()
 		if (HopFresh(falT, TV_HOPB, 15))
 			falOur += ai.ReadTeamValue(falT, TV_FALN + ai.teamId, 0.f);
 	}
+	// apex-patch (local) 212 D1: AN ALARM LASTS AT MOST apex_alarm_max_s (user 2026-12-21: t5 asked at 6.0 min and was still asking at 51.7).
+	// It ends then, and this seat cannot ask again for apex_alarm_rest_s; the seats that answered are released by FalRead as for any end.
+	const float falMaxS = ai.GetTunable("apex_alarm_max_s", TUNE_ALARM_MAX_S);
+	if (gFalAsk && (falMaxS > 0.f) && (ai.frame - gFalAskAt >= int(falMaxS) * SECOND)) {
+		AiLog(Factory::T() + "apex: front-alarm t=" + ai.teamId + " ev=off why=timeout secs=" + int(float(ai.frame - gFalAskAt) / float(SECOND))
+			+ " foe=" + int(falFoe) + " ours=" + int(falOur));
+		gFalAsk = false;
+		gFalSince = -1;
+		gFalRestTo = ai.frame + int(ai.GetTunable("apex_alarm_rest_s", TUNE_ALARM_REST_S)) * SECOND;
+	}
 	// a few stragglers are no army: without that, one tank at a lost front would stop every push
 	const bool falTurn = gFalAsk ? ((falFoe < FAL_CALM * falOur) || (falFoe < HOP_FOE_M))
-		: ((falFoe >= FAL_MIN_M) && (falFoe > falOur));
+		: ((falFoe >= FAL_MIN_M) && (falFoe > falOur) && (ai.frame >= gFalRestTo));
 	if (!falTurn) {
 		gFalSince = -1;
 	} else if (gFalSince < 0) {
@@ -161,6 +173,11 @@ void FalSense()
 	} else if (ai.frame - gFalSince >= (gFalAsk ? FAL_OFF_S : FAL_ON_S) * SECOND) {
 		gFalAsk = !gFalAsk;
 		gFalSince = -1;
+		if (gFalAsk)
+			gFalAskAt = ai.frame;
+		else
+			AiLog(Factory::T() + "apex: front-alarm t=" + ai.teamId + " ev=off why=calm secs=" + int(float(ai.frame - gFalAskAt) / float(SECOND))
+				+ " foe=" + int(falFoe) + " ours=" + int(falOur));
 	}
 	ai.PublishTeamValue(TV_FALM, falFoe);
 	ai.PublishTeamValue(TV_FALO, falOur);
@@ -353,7 +370,8 @@ void FalAct()
 			for (uint falI = 0; falI < gFalU.length(); ++falI)
 				falS += RsqCost(gFalU[falI]);
 			AiLog(Factory::T() + "apex: front-alarm t=" + ai.teamId + " ev=call n=" + gFalU.length() + " new=" + falNew
-				+ " m=" + int(falS) + " groups=" + gFalGroups + " at=" + int(gFalTo.x) + "," + int(gFalTo.z));
+				+ " m=" + int(falS) + " groups=" + gFalGroups + " at=" + int(gFalTo.x) + "," + int(gFalTo.z)
+				+ " ans=" + gFrAnsN + " of=" + gFrAnsOf);   // apex-patch (local) 212: seats that may answer this alarm, and seats that were willing
 		}
 	}
 }
