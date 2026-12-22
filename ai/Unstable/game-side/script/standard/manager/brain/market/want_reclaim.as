@@ -465,7 +465,7 @@ float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.
 	// its refund held a solar at zero for the whole game once an advanced
 	// fusion stood; the same per-cell dwarf test that refuses to build it
 	// says its output is had cheaper on the same ground.
-	const bool dwarfed = (Catalog::gMakeE[d] > 0.f) ? GenDwarfedByStanding(d)
+	const bool dwarfed = (Catalog::gMakeE[d] > 0.f) ? (GenDwarfedByStanding(d) || RecycleFor(d))   // apex-patch (local) 232
 			: ((Catalog::gConvCapacity[d] > 0.f) ? ConvObsoleteOnArrival(d)
 				: LatheObsoleteOnArrival(d));
 	const float trickle = dwarfed ? 0.f
@@ -558,6 +558,7 @@ float RetireValue(CCircuitUnit@ unit, CCircuitUnit@ tgt, int d, float ePM,
 // that makes wind edible.
 float gBestEcell = 0.f;
 float gBuildEcell = 0.f;
+float gBuildEpm = 0.f;   // apex-patch (local) 232: best energy per metal of a reactor a hand we own can raise
 array<float> gBuildGenEc;   // every generator a hand we own can raise: E per cell, metal
 array<int> gBuildGenD;
 float gBestMcell = 0.f;
@@ -586,6 +587,7 @@ void RefreshBestCells()
 	gBuildEcell = gBestEcell;
 	gBuildGenEc.resize(0);
 	gBuildGenD.resize(0);
+	gBuildEpm = 0.f;   // apex-patch (local) 232
 	const array<int>@ _own41 = OwnedDefs();
 	for (uint _oi41 = 0; _oi41 < _own41.length(); ++_oi41) {
 		const uint b = uint(_own41[_oi41]);
@@ -601,6 +603,8 @@ void RefreshBestCells()
 					/ float((Catalog::gAreaCells[gd] > 0) ? Catalog::gAreaCells[gd] : 1);
 			if (ec > gBuildEcell)
 				gBuildEcell = ec;
+			if (BigEcoDef(gd) && (Catalog::gCostM[gd] > 1.f) && (Catalog::gMakeE[gd] / Catalog::gCostM[gd] > gBuildEpm))   // apex-patch (local) 232: reactors only, never windy-map wind
+				gBuildEpm = Catalog::gMakeE[gd] / Catalog::gCostM[gd];   // apex-patch (local) 232
 			gBuildGenEc.insertLast(ec);
 			gBuildGenD.insertLast(gd);
 		}
@@ -651,6 +655,24 @@ bool GenDwarfedByStanding(int d)
 			/ float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
 	return (ec > 0.f) && (gBestEcell
 			>= ai.GetTunable("apex_obsolete_ratio", TUNE_OBSOLETE_RATIO) * ec);
+}
+
+// apex-patch (local) 232: RECYCLE WHILE METAL IS SHORT (misaprop 2026-12-22: "metal tied up in solar is not
+// efficiently used, reclaiming it while building fusions while running low on metal would allow to scale faster").
+// A small generator is worth its refund once a generator our hands can raise makes apex_recycle_epm times its
+// energy per metal -- an advanced fusion over an advanced solar (1.35-1.46), never a fusion (0.98-1.10). Reactors
+// stay (BigEcoDef): the advanced fusion also beats every fusion per metal. The energy gates of the generator loop
+// and RetireValue still decide whether the energy can be spared.
+bool RecycleFor(int d)
+{
+	const float rcyK = ai.GetTunable("apex_recycle_epm", TUNE_RECYCLE_EPM);
+	if ((rcyK <= 0.f) || (Catalog::gMakeE[d] <= 0.f) || (Catalog::gCostM[d] <= 1.f) || BigEcoDef(d)
+			|| (Catalog::gExtractsM[d] > 0.f))   // apex-patch (local) 232: an energy-making extractor (Legion) is no generator to retire
+		return false;
+	RefreshBestCells();
+	if (gBuildEpm < rcyK * Catalog::gMakeE[d] / Catalog::gCostM[d])
+		return false;
+	return MetalShort(0.f);
 }
 
 // one generator's seconds to the plan's target, built as the ladder would batch it; cached 5 s per def
@@ -1527,6 +1549,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			ownBestEcell = ec;
 	}
 	int nGen = 0, nGenDwarf = 0, nGenFree = 0, nGenPriced = 0;
+	int nGenRecyc = 0;   // apex-patch (local) 232
 	int nConv = 0, nConvDwarf = 0, nConvDenser = 0, nConvPriced = 0;
 	int nConvSwap = 0, nConvYoung = 0, nConvUnreach = 0;
 	float bestLostM = 0.f;
@@ -1546,8 +1569,11 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 		++nGen;
 		const float ec = Catalog::gMakeE[d]
 				/ float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
-		if (ownBestEcell < ratio * ec)
-			continue;   // not dwarfed: still pulling its weight per cell
+		if (ownBestEcell < ratio * ec) {   // apex-patch (local) 232
+			if (!RecycleFor(d))   // apex-patch (local) 232
+				continue;   // not dwarfed: still pulling its weight per cell
+			++nGenRecyc;   // apex-patch (local) 232
+		}   // apex-patch (local) 232
 		++nGenDwarf;
 		// Removing it must LEAVE a surplus -- reclaim never causes a stall.
 		// The margin is a share of the CANDIDATE'S own output, not of income:
@@ -1724,7 +1750,9 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			+ " best=" + ((bestLatheDef >= 0) ? Catalog::Def(bestLatheDef).GetName() : "-")
 			+ ":" + formatFloat(bestLatheV * 1000.f, "", 0, 2)
 			+ " bestLcell=" + formatFloat(gBestLcell, "", 0, 2)
-			+ " busyBP=" + int(BusyNanoBP()));
+			+ " busyBP=" + int(BusyNanoBP())
+			+ " recyc=" + nGenRecyc + " mShort=" + (MetalShort(0.f) ? 1 : 0)   // apex-patch (local) 232
+			+ " epmBest=" + formatFloat(gBuildEpm, "", 0, 3));   // apex-patch (local) 232
 	}
 	// Defences: dominated by a much stronger one covering the same ground.
 	// Neighbours from a grid, not every tower against every other: the

@@ -24,7 +24,7 @@ float RetiredDefMul(int d)
 	// proportional draw still wins its share; the bar is the dwarf test the
 	// retirement itself ran, so it lifts only when the thing stops being
 	// obsolete. The window discount below stays for everything else.
-	if (((Catalog::gMakeE[d] > 0.f) && GenObsoleteOnArrival(d))
+	if (((Catalog::gMakeE[d] > 0.f) && (GenObsoleteOnArrival(d) || RecycleFor(d)))   // apex-patch (local) 232
 		|| ((Catalog::gConvCapacity[d] > 0.f) && ConvObsoleteOnArrival(d)))
 		return 0.f;
 	const float win = ai.GetTunable("apex_replant_window_s", TUNE_REPLANT_WINDOW_S);

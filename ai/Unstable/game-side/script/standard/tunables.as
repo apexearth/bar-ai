@@ -2156,6 +2156,12 @@ const float TUNE_ANTINUKE_R = 2000.f;
 //   -- his "much better".
 const float TUNE_OBSOLETE_RATIO = 4.f;
 
+// RECYCLE_EPM: while metal is short, a small generator (not a reactor) may be
+//   reclaimed once a generator our constructors can build makes this many times
+//   its energy per metal (advanced fusion over advanced solar is 1.35-1.46,
+//   fusion over advanced solar 0.98-1.10). 0 = off, as before.
+const float TUNE_RECYCLE_EPM = 1.25f;   // apex-patch (local) 232
+
 // LATHE_OBSOLETE: 1 = a construction turret a denser one per cell of ground
 //   replaces is obsolete on arrival and a candidate for retirement; 0 = the
 //   basic turret is built and kept forever. See docs/tunables.md.
