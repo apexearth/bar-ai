@@ -335,7 +335,8 @@ AIFloat3 HighGroundNear(CCircuitDef@ def, const AIFloat3& in site, float r)
 		return site;
 	const int key = (int(site.x) / 64) * 4096 + (int(site.z) / 64);
 	for (uint i = 0; i < gHgDef.length(); ++i) {
-		if ((gHgDef[i] == int(def.id)) && (gHgKey[i] == key) && (ai.frame - gHgAt[i] < 10 * SECOND))
+		if ((gHgDef[i] == int(def.id)) && (gHgKey[i] == key) && (ai.frame - gHgAt[i] < 10 * SECOND)
+				&& !LrBanned(int(def.id), gHgPos[i]))   // 99v
 			return gHgPos[i];
 	}
 	const float h0 = ai.GetElevationAt(site);
@@ -373,7 +374,7 @@ AIFloat3 HighGroundNear(CCircuitDef@ def, const AIFloat3& in site, float r)
 			break;
 		tried[k] = true;
 		const AIFloat3 s = ai.FindBuildSiteNear(def, ps[k], 64.f);
-		if (OnMap(s) && (s.distance2D(ps[k]) <= 64.f) && !NearBlockedFor(s, int(def.id))) {
+		if (OnMap(s) && (s.distance2D(ps[k]) <= 64.f) && !NearBlockedFor(s, int(def.id)) && !LrBanned(int(def.id), s)) {
 			best = s;
 			break;
 		}
@@ -405,6 +406,11 @@ AIFloat3 SuperSite(CCircuitUnit@ unit, int sc, CCircuitDef@ def = null)
 		AIFloat3 flat = SuperSite(unit, SC_HEAVY);
 		if ((def !is null) && IsSuperGun(int(def.id)))   // apex-patch (local) 99r: reach two of their bases
 			flat = SuperGunSite(def, flat);
+		else if (def !is null) {   // apex-patch (local) 99v
+			const AIFloat3 ssStep = LrFwdSite(unit, int(def.id), flat);
+			if (ssStep.distance2D(flat) > 1.f)
+				return HighGroundNear(def, ssStep, 192.f);   // review 99v: high ground near the step, not 600 past it
+		}
 		return HighGroundNear(def, flat, 600.f);
 	}
 	if ((sc == SC_LRPC) || (sc == SC_HEAVY)) {
@@ -779,6 +785,169 @@ float LrpcPrizeRatio(const AIFloat3& in at, float reach)
 	return ratio;
 }
 
+// apex-patch (local) 99v: MORE LRPCS OVER TIME, SITED FORWARD (user 2026-12-10: "i want more and more lrpcs to be
+// built so by end game there is enough flying around to destroy solo T3 units and be dangerous enough for groups of
+// t3"; "building them closer to the front as the game goes on").
+bool LrPlain(int d)
+{
+	return Catalog::ValidId(d) && !Catalog::gMobile[d] && (SuperClassOf(d) == SC_LRPC) && !IsSuperGun(d);
+}
+
+// V1 SITES WHERE ORDERS KEEP DYING ARE DROPPED. 112 min into a 16-AI game one seat had 40 LRPC orders and one gun:
+// the same unreachable high ground was re-picked. Orders at a site are counted once a minute (builders joining one
+// order are one); apex_lrpc_site_fails within apex_lrpc_ban_s with no gun standing there bans it.
+array<AIFloat3> gLbPos;
+array<int> gLbFirst;
+array<int> gLbLast;
+array<int> gLbN;
+int gLbRestUntil = 0;   // review 99v
+
+void LrSiteNote(int d, const AIFloat3& in at)
+{
+	if (!LrPlain(d) || !OnMap(at))
+		return;
+	const int lbBan = int(ai.GetTunable("apex_lrpc_ban_s", TUNE_LRPC_BAN_S)) * SECOND;
+	for (uint i = 0; i < gLbPos.length(); ++i) {
+		if (gLbPos[i].distance2D(at) > 300.f)
+			continue;
+		if (ai.frame - gLbLast[i] < 60 * SECOND)
+			return;
+		if ((gLbN[i] >= int(ai.GetTunable("apex_lrpc_site_fails", TUNE_LRPC_SITE_FAILS)))
+				&& (ai.frame - gLbLast[i] <= lbBan))
+			return;   // review 99v: banned already; a note must not keep it banned forever
+		if (ai.frame - gLbFirst[i] > lbBan) {
+			gLbFirst[i] = ai.frame;
+			gLbN[i] = 0;
+		}
+		gLbLast[i] = ai.frame;
+		++gLbN[i];
+		if (gLbN[i] == int(ai.GetTunable("apex_lrpc_site_fails", TUNE_LRPC_SITE_FAILS)))
+			AiLog(Factory::T() + "apex: lrpc-ban t=" + ai.teamId + " at=" + int(gLbPos[i].x) + "," + int(gLbPos[i].z)
+				+ " n=" + gLbN[i]);
+		return;
+	}
+	gLbPos.insertLast(at);
+	gLbFirst.insertLast(ai.frame);
+	gLbLast.insertLast(ai.frame);
+	gLbN.insertLast(1);
+}
+
+bool LrBanned(int d, const AIFloat3& in at)
+{
+	if (!LrPlain(d) || !OnMap(at) || (ai.GetTunable("apex_lrpc_ban_s", TUNE_LRPC_BAN_S) <= 0.f))
+		return false;
+	const int lbBan = int(ai.GetTunable("apex_lrpc_ban_s", TUNE_LRPC_BAN_S)) * SECOND;
+	const int lbFails = int(ai.GetTunable("apex_lrpc_site_fails", TUNE_LRPC_SITE_FAILS));
+	for (uint i = 0; i < gLbPos.length(); ++i) {
+		if ((gLbN[i] < lbFails) || (ai.frame - gLbLast[i] > lbBan) || (gLbPos[i].distance2D(at) > 300.f))
+			continue;
+		bool lbLive = false;   // review 99v: an order or frame in the ledger at the site
+		for (uint ci = 0; ci < ComLen(); ++ci) {
+			if ((gComState[ci] != CS_FINISHED) && LrPlain(gComDef[ci]) && !ComIsOrphan(ci)
+					&& (gComPos[ci].distance2D(gLbPos[i]) <= 300.f)) {
+				lbLive = true;
+				break;
+			}
+		}
+		if (lbLive)
+			continue;
+		array<CCircuitUnit@>@ lbUs = ai.GetOwnUnitsOfDef(Catalog::Def(d), gLbPos[i], 300.f);
+		if ((lbUs !is null) && (lbUs.length() > 0))
+			continue;   // a gun (or its frame) stands there: the site works
+		return true;
+	}
+	return false;
+}
+
+// V2 ENEMY GROUND ARMY IN REACH, seen or on radar, armed at the surface; T3 counted apex_lrpc_t3_mul. Gathered every 2 s.
+int gLaAt = -1;
+array<AIFloat3> gLaPos;
+array<float> gLaM;
+
+float LrArmyIn(const AIFloat3& in at, float reach)
+{
+	if ((gLaAt < 0) || (ai.frame - gLaAt >= 2 * SECOND)) {
+		gLaAt = ai.frame;
+		gLaPos.resize(0);
+		gLaM.resize(0);
+		const float laT3 = ai.GetTunable("apex_lrpc_t3_mul", TUNE_LRPC_T3_MUL);
+		const int laTotal = aiEnemyMgr.GetEnemyUnitTotal();
+		for (int e = 0; e < laTotal; ++e) {
+			const int laD = aiEnemyMgr.GetEnemyUnitDefAt(e);
+			if (!Catalog::ValidId(laD) || !Catalog::gMobile[laD] || Catalog::gFlyer[laD] || (Catalog::gSurfT[laD] <= 0.01f))
+				continue;
+			const int laLos = aiEnemyMgr.GetEnemyUnitLosAt(e);
+			if ((laLos < 0) || ((laLos & (8 | 32 | 64)) != 0) || ((laLos & (1 | 2)) == 0))
+				continue;
+			gLaPos.insertLast(aiEnemyMgr.GetEnemyUnitPosAt(e));
+			gLaM.insertLast(Catalog::gCostM[laD] * ((DefTier(laD) >= 3) ? laT3 : 1.f));
+		}
+	}
+	float laSum = 0.f;
+	for (uint k = 0; k < gLaPos.length(); ++k) {
+		if (gLaPos[k].distance2D(at) <= reach)
+			laSum += gLaM[k];
+	}
+	return laSum;
+}
+
+// the late-game ramp: 1 until apex_lrpc_ramp_from minutes, then +1 per apex_lrpc_ramp_min minutes
+float LrRamp()
+{
+	const float lrMin = float(ai.frame) / float(60 * SECOND);
+	const float lrFrom = ai.GetTunable("apex_lrpc_ramp_from", TUNE_LRPC_RAMP_FROM);
+	const float lrPer = ai.GetTunable("apex_lrpc_ramp_min", TUNE_LRPC_RAMP_MIN);
+	if ((lrPer <= 0.f) || (lrMin <= lrFrom))
+		return 1.f;
+	const float lrRamp = 1.f + (lrMin - lrFrom) / lrPer;
+	const float lrMax = ai.GetTunable("apex_lrpc_ramp_max", TUNE_LRPC_RAMP_MAX);   // review 99v
+	return ((lrMax > 1.f) && (lrRamp > lrMax)) ? lrMax : lrRamp;
+}
+
+// V3 THE SITE STEPS FORWARD WITH THE GAME: from apex_lrpc_fwd_from minutes, along the line toward the enemy, to the
+// forward fraction that grows to apex_lrpc_fwd_max at apex_lrpc_fwd_full, stopping at the last point our builder
+// would call safe and that is not banned.
+int gLfLogAt = 0;
+
+AIFloat3 LrFwdSite(CCircuitUnit@ unit, int d, const AIFloat3& in flat)
+{
+	const float lfMin = float(ai.frame) / float(60 * SECOND);
+	const float lfFrom = ai.GetTunable("apex_lrpc_fwd_from", TUNE_LRPC_FWD_FROM);
+	const float lfFull = ai.GetTunable("apex_lrpc_fwd_full", TUNE_LRPC_FWD_FULL);
+	const float lfMax = ai.GetTunable("apex_lrpc_fwd_max", TUNE_LRPC_FWD_MAX);
+	if ((unit is null) || !OnMap(flat) || (lfMax <= 0.f) || (lfMin < lfFrom) || (lfFull <= lfFrom))
+		return flat;
+	float lfF = lfMax * (lfMin - lfFrom) / (lfFull - lfFrom);
+	if (lfF > lfMax)
+		lfF = lfMax;
+	AIFloat3 lfFoe;   // review 99v: the stable enemy axis ForwardFraction itself reads, not a moving army
+	if (!Front::FoeMid(lfFoe))
+		lfFoe = Front::FoeAnchor();
+	if (!OnMap(lfFoe) || ((lfFoe.x <= 1.f) && (lfFoe.z <= 1.f)) || (lfFoe.distance2D(flat) < 512.f))
+		return flat;
+	const float lfLen = lfFoe.distance2D(flat);
+	const float lfDx = (lfFoe.x - flat.x) / lfLen;
+	const float lfDz = (lfFoe.z - flat.z) / lfLen;
+	AIFloat3 lfStand = flat;
+	for (float lfS = 256.f; lfS < lfLen; lfS += 256.f) {
+		const AIFloat3 lfP(flat.x + lfDx * lfS, 0.f, flat.z + lfDz * lfS);
+		if (!OnMap(lfP) || (Military::ForwardFraction(lfP) > lfF))
+			break;
+		if (!ai.BuildSiteSafe(unit, lfP) || LrBanned(d, lfP))
+			break;
+		lfStand = lfP;
+	}
+	if (ai.frame >= gLfLogAt) {
+		gLfLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: lrpc-site t=" + ai.teamId + " fwd=" + formatFloat(Military::ForwardFraction(lfStand), "", 0, 2)
+			+ " want=" + formatFloat(lfF, "", 0, 2) + " step=" + int(lfStand.distance2D(flat))
+			+ " at=" + int(lfStand.x) + "," + int(lfStand.z));
+	}
+	return lfStand;
+}
+
+int gLgLogAt = 0;
+
 float LrpcGain(int d, const AIFloat3& in at, float &out inReachM)
 {
 	const float reach = Catalog::gMaxRange[d];
@@ -789,6 +958,7 @@ float LrpcGain(int d, const AIFloat3& in at, float &out inReachM)
 	const float hz = ai.GetTunable("apex_reclaim_amort", TUNE_RECLAIM_AMORT);
 	const float horizon = (hz > 1.f) ? hz : 300.f;
 	float killM = Catalog::gSurfDps[d] * StructMetalPerHp() * horizon;
+	const float lgKill1 = killM;   // 99v: one gun's grind over the horizon, before the structures cap it
 	// The next cannon grinds only what the standing ones leave: the count
 	// comes out of what is in reach, not out of a ladder on income.
 	float lrpcMul = ai.GetTunable("apex_lrpc_mul", TUNE_LRPC_MUL);   // apex-patch (local)
@@ -816,7 +986,24 @@ float LrpcGain(int d, const AIFloat3& in at, float &out inReachM)
 		f1 = (f1 < 1.f) ? f1 : 1.f;
 		counter = plasma * (f1 - f0) * 0.5f;
 	}
-	return killM * LrpcPrizeRatio(at, reach) / horizon + counter;
+	const float lgBase = killM * LrpcPrizeRatio(at, reach) / horizon + counter;
+	if (!LrPlain(d))
+		return lgBase;   // 99v: super guns as 99r left them
+	if (float(SuperHave(SC_LRPC)) >= ai.GetTunable("apex_lrpc_cap", TUNE_LRPC_CAP))
+		return 0.f;
+	// an army is not used up like a base: each gun's share of it, up to what one gun grinds
+	float lgArmy = LrArmyIn(at, reach) * ai.GetTunable("apex_lrpc_army_share", TUNE_LRPC_ARMY_SHARE);
+	if (lgArmy > lgKill1)
+		lgArmy = lgKill1;
+	const float lgRamp = LrRamp();
+	const float lgOut = (lgBase + lgArmy / horizon) * lgRamp;
+	if (ai.frame >= gLgLogAt) {
+		gLgLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: lrpc-gain t=" + ai.teamId + " struct=" + formatFloat(lgBase, "", 0, 1)
+			+ " army=" + formatFloat(lgArmy / horizon, "", 0, 1) + " ramp=" + formatFloat(lgRamp, "", 0, 2)
+			+ " have=" + SuperHave(SC_LRPC) + " at=" + int(at.x) + "," + int(at.z));
+	}
+	return lgOut;
 }
 
 // A LAUNCHER ANSWERS THE TURRETS OUR ARMY DIES TO (apexearth 2026-09-30):
@@ -1218,9 +1405,12 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			if (!SiegeSite(unit, d, at))
 				{ GantryWhy(sc, "no-site:" + gSiegeSiteWhy); continue; }
 		} else {
+			if (LrPlain(d) && (ai.frame < gLbRestUntil))
+				{ GantryWhy(sc, "lrpc-rest"); continue; }   // review 99v: a banned site was the answer just now
 			const double _tSs = Perf::T0();
 			const int sKey = -(d * 16 + sc + 1);
-			if (!SiteCacheOn() || !SiteCacheGet(sKey, at, ((sc == SC_LRPC) || (sc == SC_HEAVY)) ? MemoTtl() : -1)) {
+			if (!SiteCacheOn() || !SiteCacheGet(sKey, at, ((sc == SC_LRPC) || (sc == SC_HEAVY)) ? MemoTtl() : -1)
+					|| ((sc == SC_LRPC) && LrBanned(d, at))) {   // 99v
 				at = SuperSite(unit, sc, Catalog::Def(d));
 				if (SiteCacheOn())
 					SiteCachePut(sKey, at);
@@ -1240,6 +1430,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		Perf::Add("super.probe", _tSp);
 		if (!OnMap(at))
 			{ GantryWhy(sc, "offmap"); continue; }
+		if ((sc == SC_LRPC) && LrBanned(d, at)) {   // review 99v: the probe can land back on a banned site
+			gLbRestUntil = ai.frame + 30 * SECOND;
+			{ GantryWhy(sc, "lrpc-banned"); continue; }
+		}
 		// AFFORDABILITY IS THE GAIN. What is left of the budget once the bill
 		// is paid, as a share of it, times the slice of economic power this
 		// market may speak for -- so the same structure is worth nothing at the

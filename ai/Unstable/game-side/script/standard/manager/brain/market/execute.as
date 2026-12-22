@@ -968,6 +968,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 					Task::Priority::NORMAL,
 					ClearOfLiveFactories(ClearOfSpots(w.pos, 180.f)), 256.f, 0.f);
 		}
+		if (w.spotId == SC_LRPC)
+			LrSiteNote(int(w.def.id), w.pos);   // apex-patch (local) 99v
 		const int sbt = (w.spotId == SC_HEAVY) ? int(Task::BuildType::DEFENCE)
 				: int(Task::BuildType::BIG_GUN);
 		return Requests::Take(unit, w.def, Task::BuildType(sbt),

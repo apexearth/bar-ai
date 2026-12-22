@@ -47,6 +47,9 @@ bool LrWorth(int d, int los, const AIFloat3& in p)
 		return true;
 	if (Catalog::gFlyer[d] || (Catalog::gSurfT[d] <= 0.01f) || ((los & (1 | 2)) == 0))
 		return false;
+	// apex-patch (local) 99v: a T3 unit is a target anywhere in reach (user 2026-12-10: "destroy solo T3 units")
+	if ((ai.GetTunable("apex_lrpc_t3_any", TUNE_LRPC_T3_ANY) > 0.f) && (Market::DefTier(d) >= 3))
+		return true;
 	return Military::ForwardFraction(p) < 0.5f;
 }
 

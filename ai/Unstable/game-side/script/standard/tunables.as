@@ -1549,6 +1549,30 @@ const float TUNE_ANTI_GAP_MUL = 100.f;
 const float TUNE_YARD_FIRST = 1.f;
 // apex-patch (local) 99u: [s] owed this long with nothing started, other plants go ahead.
 const float TUNE_YARD_FIRST_S = 300.f;
+// apex-patch (local) 99v: [orders] LRPC orders at one site (a minute apart) with no gun standing there that ban it.
+const float TUNE_LRPC_SITE_FAILS = 2.f;
+// apex-patch (local) 99v: [s] how long such a site stays banned. 0 = no bans.
+const float TUNE_LRPC_BAN_S = 600.f;
+// apex-patch (local) 99v: [x] a T3 unit's metal in the LRPC army term.
+const float TUNE_LRPC_T3_MUL = 2.f;
+// apex-patch (local) 99v: [share] of the enemy ground army in reach each new LRPC is worth.
+const float TUNE_LRPC_ARMY_SHARE = 0.25f;
+// apex-patch (local) 99v: [min] the LRPC ramp starts here...
+const float TUNE_LRPC_RAMP_FROM = 20.f;
+// apex-patch (local) 99v: [min] ...and adds 1x per this many minutes. 0 = no ramp.
+const float TUNE_LRPC_RAMP_MIN = 30.f;
+// apex-patch (local) 99v: [x] the most the LRPC ramp reaches (review: unbounded it outbids every other want late).
+const float TUNE_LRPC_RAMP_MAX = 3.f;
+// apex-patch (local) 99v: [guns] no LRPC want at this many owned.
+const float TUNE_LRPC_CAP = 24.f;
+// apex-patch (local) 99v: [min] new LRPC sites start stepping forward here...
+const float TUNE_LRPC_FWD_FROM = 30.f;
+// apex-patch (local) 99v: [min] ...reaching apex_lrpc_fwd_max here.
+const float TUNE_LRPC_FWD_FULL = 90.f;
+// apex-patch (local) 99v: [fraction] the most forward an LRPC site steps (0.5 = the middle). 0 = off.
+const float TUNE_LRPC_FWD_MAX = 0.4f;
+// apex-patch (local) 99v: [toggle 0/1] the LRPC director shoots enemy T3 units anywhere in reach.
+const float TUNE_LRPC_T3_ANY = 1.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
