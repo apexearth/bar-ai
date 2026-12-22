@@ -1961,6 +1961,10 @@ int YardOwnN()
 int gIsSeat = -2;            // -2 not checked yet, -1 none, else the start position index
 bool gIsBackup = false;      // seats 5 and 4: the main yard was lost
 bool gIsStood = false;       // a yard of ours has stood since the current spot was taken
+bool gIsNear = false;        // 134: the backup spot is nearer home, so it is the first spot and main the rebuild
+bool gIsGo = false;          // 134: the base is up (or the time ran out): the first yard may go
+int gIsWaitLogAt = 0;
+int gIsEStallAt = -999999;   // 134: the last frame an energy stall was seen
 int gIsYardTries = 0;
 int gIsYardTryAt = -999999;
 bool gIsYardGaveUp = false;
@@ -1988,6 +1992,11 @@ int IsRow()
 				const AIFloat3 isS(gIsTab[ir * IS_W + 1], 0.f, gIsTab[ir * IS_W + 2]);
 				if (Builder::gHomePos.distance2D(isS) <= isR) {
 					gIsSeat = int(gIsTab[ir * IS_W]);
+					if (gIsTab[ir * IS_W + 7] >= 0.f) {   // 134: the nearer of the two spots first
+						const AIFloat3 isMain(gIsTab[ir * IS_W + 3], 0.f, gIsTab[ir * IS_W + 4]);
+						const AIFloat3 isBack(gIsTab[ir * IS_W + 7], 0.f, gIsTab[ir * IS_W + 8]);
+						gIsNear = Builder::gHomePos.distance2D(isBack) < Builder::gHomePos.distance2D(isMain);
+					}
 					AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=seat home="
 						+ int(Builder::gHomePos.x) + "," + int(Builder::gHomePos.z));
 				}
@@ -2006,7 +2015,7 @@ int IsRow()
 void IsSpot(int isRow, AIFloat3 &out isYard, AIFloat3 &out isShore)
 {
 	uint ib = uint(isRow) * IS_W + 3;   // apex-patch (local) 128: no `7u` literals in this AngelScript (bots failed to load)
-	if (gIsBackup && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f))
+	if ((gIsBackup != gIsNear) && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f))   // 134: gIsNear swaps the two
 		ib = uint(isRow) * IS_W + 7;
 	isYard = AIFloat3(gIsTab[ib], 0.f, gIsTab[ib + 1]);
 	isShore = AIFloat3(gIsTab[ib + 2], 0.f, gIsTab[ib + 3]);
@@ -2045,6 +2054,56 @@ void IsLossPoll(int isRow)
 		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=backup");
 	}
 }
+// apex-patch (local) 134 (user 2026-12-18: "start normally at its starting location ... not just metal, but also a
+// local lab and energy ... then expand to one of the two spots for sea"). The base is up when every metal spot within
+// apex_isth_base_r of home has a mex of ours, a land factory of ours stands, and no energy stall was seen for 30 s;
+// or at apex_isth_go_s. Latched.
+bool IsBaseUp()
+{
+	if (gIsGo)
+		return true;
+	CacheSpots();
+	const float ibR = ai.GetTunable("apex_isth_base_r", TUNE_ISTH_BASE_R);
+	int ibN = 0, ibHave = 0;
+	for (uint ibI = 0; ibI < gAllSpots.length(); ++ibI) {
+		if (gAllSpots[ibI].distance2D(Builder::gHomePos) > ibR)
+			continue;
+		++ibN;
+		if (OnMap(NearestMex(gAllSpots[ibI], 48.f)))
+			++ibHave;
+	}
+	bool ibLab = false;
+	const array<int>@ ibOwn = OwnedDefs();
+	for (uint ibO = 0; ibO < ibOwn.length(); ++ibO) {
+		const int ibD = ibOwn[ibO];
+		if ((gOwnCount[ibD] > 0) && !Catalog::gMobile[ibD] && (Catalog::gBuildsList[ibD].length() > 0)
+			&& (PlantClass(ibD) == PC_LAND))
+		{
+			ibLab = true;
+			break;
+		}
+	}
+	const bool ibE = (ai.frame - gIsEStallAt) >= 30 * SECOND;
+	const bool ibTime = ai.frame >= int(ai.GetTunable("apex_isth_go_s", TUNE_ISTH_GO_S)) * SECOND;
+	if ((ibHave >= ibN) && ibLab && ibE) {
+		gIsGo = true;
+		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=go why=base spots=" + ibHave
+			+ "/" + ibN);
+		return true;
+	}
+	if (ibTime) {
+		gIsGo = true;
+		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=go why=time spots=" + ibHave
+			+ "/" + ibN + " lab=" + (ibLab ? 1 : 0) + " estall=" + (ibE ? 0 : 1));
+		return true;
+	}
+	if (ai.frame >= gIsWaitLogAt) {
+		gIsWaitLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=wait spots=" + ibHave + "/" + ibN
+			+ " lab=" + (ibLab ? 1 : 0) + " estall=" + (ibE ? 0 : 1));
+	}
+	return false;
+}
 // The forced want for this builder, or null: the yard while we have none, then the shore turrets.
 Want@ IsSeaWant(CCircuitUnit@ isU)
 {
@@ -2052,11 +2111,15 @@ Want@ IsSeaWant(CCircuitUnit@ isU)
 	if (isRow < 0)
 		return null;
 	IsLossPoll(isRow);
+	if (!gIsGo && aiEconomyMgr.isEnergyStalling)   // 134: sampled on every builder's decision, not only the commander's
+		gIsEStallAt = ai.frame;
 	AIFloat3 isYard, isShore;
 	IsSpot(isRow, isYard, isShore);
 	const int isUd = int(isU.circuitDef.id);
 	if (YardOwnN() == 0) {
 		if (gIsYardGaveUp || !isU.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+			return null;
+		if (!gIsStood && !gIsBackup && !IsBaseUp())   // apex-patch (local) 134: the first yard waits for the base
 			return null;
 		if (gIsYardTries >= 3) {
 			gIsYardGaveUp = true;

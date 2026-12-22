@@ -3962,7 +3962,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 					++gIsNanoN;
 				AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev="
 					+ ((why == "isthsea") ? "yard" : "nano") + " n=" + gIsNanoN + " at=" + int(ranked[i].pos.x) + ","
-					+ int(ranked[i].pos.z) + (gIsBackup ? " backup" : ""));
+					+ int(ranked[i].pos.z) + ((gIsBackup != gIsNear) ? " backup" : ""));
 			}
 			if (ranked[i].kind == WK_MEXUP)
 				++gMuStarted;
