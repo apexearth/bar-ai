@@ -607,6 +607,87 @@ uint MaLeast(const array<AIFloat3>& in mlPts, CCircuitUnit@ unit, int& out mlCov
 	return mlBest;
 }
 
+// apex-patch (local) 99zzzzzz: EVERY MOBILE ANTI-NUKE FOLLOWS THE FRONT (his 12-11: "i want them to follow the front
+// and creep up"; "All follow the front"). Land ones stand apex_an_front_back behind a ground squad near the front,
+// spread over those squads by rank; ships all guard the fleet. ACCEPTED: a base with no static anti-nuke is bare.
+bool MobAnFrontOn()
+{
+	return ai.GetTunable("apex_an_front", TUNE_AN_FRONT) > 0.f;
+}
+
+bool MobAnFrontPost(CCircuitUnit@ unit, AIFloat3& out post)
+{
+	post = Builder::gHomePos;
+	if (!Builder::gHomeSet)
+		return false;
+	AIFloat3 mfFront;
+	const float mfFf = Builder::ArmyFront(mfFront);
+	if ((mfFf < 0.f) || !OnMap(mfFront))
+		return false;
+	array<AIFloat3> mfAt;
+	array<float> mfFwd;
+	for (uint mfI = 0; mfI < gSquads.length(); ++mfI) {
+		IUnitTask@ mfT = gSquads[mfI];
+		if ((mfT is null) || mfT.IsDead())
+			continue;
+		const int mfFt = mfT.GetFightType();
+		if ((mfFt != Task::FightType::ATTACK) && (mfFt != Task::FightType::RAID) && (mfFt != Task::FightType::DEFEND)
+			&& (mfFt != Task::FightType::SIEGE) && (mfFt != Task::FightType::ARTY) && (mfFt != Task::FightType::MELEE))
+			continue;
+		array<CCircuitUnit@>@ mfUs = mfT.GetUnits();
+		if (mfUs is null)
+			continue;
+		float mfSx = 0.f, mfSz = 0.f;
+		int mfN = 0;
+		bool mfWet = false;   // review 99zzzzzz: a fleet's centre is water, unreachable for a land anti-nuke
+		for (uint mfK = 0; mfK < mfUs.length(); ++mfK) {
+			if ((mfUs[mfK] is null) || (mfUs[mfK].circuitDef is null) || Catalog::gFlyer[int(mfUs[mfK].circuitDef.id)])
+				continue;
+			if (Market::IsNavyDef(int(mfUs[mfK].circuitDef.id))) {
+				mfWet = true;
+				break;
+			}
+			const AIFloat3 mfP = mfUs[mfK].GetPos(ai.frame);
+			mfSx += mfP.x;
+			mfSz += mfP.z;
+			++mfN;
+		}
+		if (mfWet || (mfN < 2))
+			continue;
+		const AIFloat3 mfCen(mfSx / float(mfN), 0.f, mfSz / float(mfN));
+		if (!OnMap(mfCen))
+			continue;
+		const float mfF = ForwardFraction(mfCen);
+		if (mfF < 0.5f * mfFf)
+			continue;
+		uint mfJ = 0;   // most forward first
+		while ((mfJ < mfFwd.length()) && (mfFwd[mfJ] >= mfF))
+			++mfJ;
+		mfFwd.insertAt(mfJ, mfF);
+		mfAt.insertAt(mfJ, mfCen);
+	}
+	if (mfAt.length() == 0)
+		return false;   // review 99zzzzzz: no land squad near the front -- home (the army front may be a fleet)
+	AIFloat3 mfC = mfAt[0];
+	{
+		uint mfRank = 0;   // by id among our living front-posted ones, so a death shifts only those above it
+		for (uint mfQ = 0; mfQ < gMaPostId.length(); ++mfQ) {
+			if ((gMaPostId[mfQ] < int(unit.id)) && (gMaPostTag[mfQ] == "front")
+				&& (ai.GetTeamUnit(Id(gMaPostId[mfQ])) !is null))
+				++mfRank;
+		}
+		mfC = mfAt[mfRank % mfAt.length()];
+	}
+	const float mfBack = ai.GetTunable("apex_an_front_back", TUNE_AN_FRONT_BACK);
+	const float mfD = mfC.distance2D(Builder::gHomePos);
+	if (mfD <= mfBack)
+		return true;
+	const float mfS = mfBack / mfD;
+	post.x = mfC.x + mfS * (Builder::gHomePos.x - mfC.x);
+	post.z = mfC.z + mfS * (Builder::gHomePos.z - mfC.z);
+	return OnMap(post);
+}
+
 // null holds the unit (idle, moved to its post); a task when it guards the fleet.
 IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 {
@@ -633,7 +714,7 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 	string maTag = "base";
 	if (maNavy) {
 		const int maFleetN = (Market::NavyValue() > 0.f) ? Market::MobAnNukeShare() : 0;
-		if ((maWas == "fleet") || ((maWas == "") && (maFleet < maFleetN))) {
+		if ((maWas == "fleet") || ((maWas == "") && (maFleet < maFleetN)) || MobAnFrontOn()) {   // 99zzzzzz: all
 			CCircuitUnit@ maVip = MobAnFlagship();
 			if (maVip !is null) {
 				IUnitTask@ maG = JwJoinable(aiMilitaryMgr.Enqueue(TaskF::Guard(maVip)), unit);
@@ -656,6 +737,12 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 			int maYc = 0;
 			maAt = maYards[MaLeast(maYards, unit, maYc)];   // 99t: the least-covered yard
 			maTag = "yard";
+		}
+	} else if (MobAnFrontOn()) {   // apex-patch (local) 99zzzzzz
+		AIFloat3 maPt;
+		if (MobAnFrontPost(unit, maPt)) {
+			maAt = maPt;
+			maTag = "front";
 		}
 	} else if ((maWas == "front") || ((maWas == "") && (maFront <= maSpread))) {
 		AIFloat3 maPt;

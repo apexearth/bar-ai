@@ -1508,6 +1508,8 @@ const float TUNE_FIGHTER_RESERVE = 1.f;
 // apex-patch (local) 99p: [s] after a run, fighters are rebuilt before bombers for at most this long. 0 = off.
 const float TUNE_REFIT_S = 180.f;
 // apex-patch (local) 99q: [toggle 0/1] mobile anti-nukes ordered when owed and posted. 0 = stock (never built).
+const float TUNE_AN_FRONT = 1.f;   // apex-patch (local) 99zzzzzz [toggle 0/1] military/hooks.as MobAnElect: every land mobile anti-nuke stands behind a ground squad near the front (spread by rank, following it), every anti-nuke ship guards the fleet; 0 = 99q's split
+const float TUNE_AN_FRONT_BACK = 300.f;   // apex-patch (local) 99zzzzzz: elmos a front-posted mobile anti-nuke stands behind its squad's centre, toward home
 const float TUNE_MOBILE_AN = 1.f;
 // apex-patch (local) 99q: [count] most mobile anti-nukes of a kind owed against nukes (silos + 1 up to this).
 const float TUNE_MOBILE_AN_MAX = 6.f;
