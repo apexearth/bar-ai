@@ -324,6 +324,39 @@ void DefMeasuredStep()
 	BareMexStep();
 }
 
+// apex-patch (local) 131: A SIGHTING IS AN ATTACK ONLY AS OFTEN AS SIGHTINGS COST US SOMETHING (user 2026-12-18:
+// "a lot of M wasted on defense which could be used on eco"). In team games armies, scouts and raiders pass the forward
+// extractors constantly: t3 counted 33 sightings against 4 losses by minute 8 and priced each extractor as attacked
+// every 30 s, so 1,500-metal batteries beat the economy. Sightings stay the input (the author's 11-15 4v4: losses
+// alone missed a real raid); they count at recent losses / recent sightings, floored at apex_def_sight_floor.
+int gDmShAt = -1;
+float gDmSh = 1.f;
+float DmLossShare()
+{
+	if (gDmShAt == ai.frame)
+		return gDmSh;
+	gDmShAt = ai.frame;
+	gDmSh = 1.f;
+	if (ai.GetTunable("apex_def_sight_share", TUNE_DEF_SIGHT_SHARE) <= 0.f)
+		return gDmSh;
+	DmDecay();
+	float dlsA = 0.f, dlsL = 0.f;
+	for (uint dlsI = 0; dlsI < gDmAN.length(); ++dlsI)
+		dlsA += gDmAN[dlsI];
+	for (uint dlsI = 0; dlsI < gDmLN.length(); ++dlsI)
+		dlsL += gDmLN[dlsI];
+	if (dlsA < 0.01f)
+		return gDmSh;
+	const float dlsF = ai.GetTunable("apex_def_sight_floor", TUNE_DEF_SIGHT_FLOOR);
+	float dlsQ = dlsL / dlsA;
+	if (dlsQ < dlsF)
+		dlsQ = dlsF;
+	if (dlsQ > 1.f)
+		dlsQ = 1.f;
+	gDmSh = dlsQ;
+	return gDmSh;
+}
+
 // What the enemy has shown anywhere, as a per-site rate: every arrival and
 // loss spread over our probes, plus their seen army against ours over the
 // time the nearest of it needs to reach us.
@@ -342,7 +375,8 @@ float DefMeasuredFloor()
 	for (uint i = 0; i < gDmLN.length(); ++i)
 		l += gDmLN[i];
 	const float np = float((gDmPX.length() > 0) ? gDmPX.length() : 1);
-	gDmFlSpread = ((a > l) ? a : l) / tau / np;
+	const float dmShA = a * DmLossShare();   // 131
+	gDmFlSpread = ((dmShA > l) ? dmShA : l) / tau / np;
 	const float seen = Military::EnemyArmyCost() * AnswerShare();
 	const float ours = Military::OurArmyNow();
 	gDmFlSeen = 0.f;
@@ -373,7 +407,8 @@ float DefMeasuredAt(const AIFloat3& in pos)
 		if (dx * dx + dz * dz < rr2)
 			l += gDmLN[i];
 	}
-	return ((a > l) ? a : l) / LossTau() * ThreatMul() + DefMeasuredFloor();
+	const float dmShA = a * DmLossShare();   // 131
+	return ((dmShA > l) ? dmShA : l) / LossTau() * ThreatMul() + DefMeasuredFloor();
 }
 
 // The chance an attack lands inside the exposure window, as a share of the
@@ -427,6 +462,7 @@ void DefMeasuredLog()
 		+ " meanRate=" + formatFloat(gDmMean, "", 0, 5)
 		+ " floor=" + formatFloat(gDmFlSpread, "", 0, 5) + "+" + formatFloat(gDmFlSeen, "", 0, 5)
 		+ " k=" + formatFloat(DefMeasuredPressure(gDmMean), "", 0, 3)
+		+ " share=" + formatFloat(DmLossShare(), "", 0, 3)   // 131
 		+ " target=" + int(gDmTgtRaw) + "->" + int(gDmTgtRaw * gDmTgtK)
 		+ " have=" + int(DefenceValue())
 		+ " arrivals=" + gDmArrN + " arrM=" + int(gDmArrM) + " arrMean=" + int(DmArriveMean()) + " capped=" + gPfArrCapN + " losses=" + gDmLossN

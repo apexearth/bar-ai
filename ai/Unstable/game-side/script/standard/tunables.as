@@ -1621,6 +1621,11 @@ const float TUNE_ISTH_HOVER_BAN_S = 300.f;
 const float TUNE_ISTH_AIR = 1.f;
 const float TUNE_ISTH_AIR_MUL = 3.f;
 const float TUNE_ISTH_AIR_R = 300.f;
+// apex-patch (local) 131: sightings count at the share that became losses ([on/off], [floor]); each T2+ gun
+// within a T2+ site's reach multiplies its value by apex_t2_spread (1 = off)
+const float TUNE_DEF_SIGHT_SHARE = 1.f;
+const float TUNE_DEF_SIGHT_FLOOR = 0.25f;
+const float TUNE_T2_SPREAD = 0.5f;
 const float TUNE_COM_FRONT = 1.f;
 const float TUNE_COM_FRONT_S = 600.f;
 const float TUNE_COM_FRONT_R = 3000.f;
