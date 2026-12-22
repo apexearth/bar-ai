@@ -1613,6 +1613,9 @@ const float TUNE_ISTH_NANO = 2.f;
 // this many seconds, and the metal counted is every spot within ISTH_BASE_R of home
 const float TUNE_ISTH_GO_S = 360.f;
 const float TUNE_ISTH_BASE_R = 1000.f;
+// apex-patch (local) 141: [s] an Isthmus sea seat starts no T2/T3 plant before its first yard is ordered, for at
+// most this long from the start (0 off)
+const float TUNE_ISTH_T2_HOLD_S = 600.f;
 // apex-patch (local) 126: Isthmus island outposts: [on/off], [count] armed ships before the constructor ship,
 // [s] rest after 3 failed tries, [metal] enemy armed value near an island that skips it
 const float TUNE_ISTH_ISLE = 1.f;

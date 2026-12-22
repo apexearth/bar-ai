@@ -2064,13 +2064,18 @@ bool IsBaseUp()
 		return true;
 	CacheSpots();
 	const float ibR = ai.GetTunable("apex_isth_base_r", TUNE_ISTH_BASE_R);
-	int ibN = 0, ibHave = 0;
+	int ibN = 0, ibHave = 0, ibAlly = 0;
+	CCircuitDef@ ibMex = SideDef3("armmex", "cormex", "legmex");   // 141
 	for (uint ibI = 0; ibI < gAllSpots.length(); ++ibI) {
 		if (gAllSpots[ibI].distance2D(Builder::gHomePos) > ibR)
 			continue;
 		++ibN;
 		if (OnMap(NearestMex(gAllSpots[ibI], 48.f)))
 			++ibHave;
+		else if ((ibMex !is null) && ai.MexAllyBlocked(ibMex, gAllSpots[ibI])) {
+			++ibHave;   // apex-patch (local) 141: an ally holds it (his Isthmus 12-19: t0 took one of t5's four)
+			++ibAlly;
+		}
 	}
 	bool ibLab = false;
 	const array<int>@ ibOwn = OwnedDefs();
@@ -2088,21 +2093,72 @@ bool IsBaseUp()
 	if ((ibHave >= ibN) && ibLab && ibE) {
 		gIsGo = true;
 		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=go why=base spots=" + ibHave
-			+ "/" + ibN);
+			+ "/" + ibN + " ally=" + ibAlly);
 		return true;
 	}
 	if (ibTime) {
 		gIsGo = true;
 		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=go why=time spots=" + ibHave
-			+ "/" + ibN + " lab=" + (ibLab ? 1 : 0) + " estall=" + (ibE ? 0 : 1));
+			+ "/" + ibN + " ally=" + ibAlly + " lab=" + (ibLab ? 1 : 0) + " estall=" + (ibE ? 0 : 1));
 		return true;
 	}
 	if (ai.frame >= gIsWaitLogAt) {
 		gIsWaitLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=wait spots=" + ibHave + "/" + ibN
-			+ " lab=" + (ibLab ? 1 : 0) + " estall=" + (ibE ? 0 : 1));
+			+ " ally=" + ibAlly + " lab=" + (ibLab ? 1 : 0) + " estall=" + (ibE ? 0 : 1));
 	}
 	return false;
+}
+// apex-patch (local) 141 (user 2026-12-19, spec docs/superpowers/specs/2026-12-19-apex-isthmus-sea-yard-design.md):
+// a request for the sea seat's T1 yard while it has none is not held by the request queue's concentration cap.
+bool IsSeaYardAsk(CCircuitDef@ syDef)
+{
+	if ((syDef is null) || (IsRow() < 0) || gIsYardGaveUp || (YardOwnN() > 0))
+		return false;
+	CCircuitDef@ syY = SideDef3("armsy", "corsy", "legsy");
+	return (syY !is null) && (int(syDef.id) == int(syY.id));
+}
+// apex-patch (local) 141: a sea seat starts no T2 or T3 plant before its first yard is ordered. Latched off once
+// the yard is ordered, the seat gives up or moves to its backup, or apex_isth_t2_hold_s has passed.
+int gIyhAt = -1;
+bool gIyhOn = false;
+bool gIyhDone = false;
+int gIyhLogAt = 0;
+int gIyhDropped = 0;
+bool IsthYardHold()
+{
+	if (gIyhAt == ai.frame)
+		return gIyhOn;
+	gIyhAt = ai.frame;
+	if (gIyhDone || (IsRow() < 0)) {
+		gIyhOn = false;
+		return false;
+	}
+	const float iyhCap = ai.GetTunable("apex_isth_t2_hold_s", TUNE_ISTH_T2_HOLD_S);
+	string iyhWhy = "";
+	if (YardOwnN() > 0)
+		iyhWhy = "yard";
+	else if (gIsYardGaveUp)
+		iyhWhy = "gave-up";
+	else if (gIsBackup)
+		iyhWhy = "backup";
+	else if ((iyhCap <= 0.f) || (ai.frame >= int(iyhCap) * SECOND))
+		iyhWhy = "time";
+	gIyhOn = (iyhWhy == "");
+	if (!gIyhOn) {
+		gIyhDone = true;
+		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=t2free why=" + iyhWhy
+			+ " dropped=" + gIyhDropped);
+	}
+	return gIyhOn;
+}
+void IsthYardHoldNote(int iyhN)
+{
+	gIyhDropped += iyhN;
+	if (ai.frame >= gIyhLogAt) {
+		gIyhLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=t2hold dropped=" + gIyhDropped);
+	}
 }
 // The forced want for this builder, or null: the yard while we have none, then the shore turrets.
 Want@ IsSeaWant(CCircuitUnit@ isU)

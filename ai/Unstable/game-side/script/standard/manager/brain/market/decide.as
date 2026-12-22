@@ -2761,6 +2761,25 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				++gfhI;
 		}
 	}
+	// apex-patch (local) 141: an Isthmus sea seat starts no T2 or T3 plant (gantry included) before its first yard is
+	// ordered (his 12-19: t5 put 3,865 metal into a T2 lab at 6.0 min with no yard). Assists are not touched.
+	if (!aaPanic && IsthYardHold()) {
+		int iyhN = 0;
+		for (uint iyhI = 0; iyhI < ranked.length(); ) {
+			const int iyhK = ranked[iyhI].kind;
+			if (((iyhK == WK_PLANT) || (iyhK == WK_TECH) || (iyhK == WK_SUPER)) && (ranked[iyhI].def !is null)
+				&& (GfhAdvPlant(int(ranked[iyhI].def.id)) || IsGantryDef(int(ranked[iyhI].def.id)))
+				// review 141: a sea seat that hosts the team gantry still builds it (140 caps the team's wait at 240 s)
+				&& !(IsGantryDef(int(ranked[iyhI].def.id)) && TeamGantIsHost()))
+			{
+				ranked.removeAt(iyhI);
+				++iyhN;
+			} else
+				++iyhI;
+		}
+		if (iyhN > 0)
+			IsthYardHoldNote(iyhN);
+	}
 	if (!aaPanic && !convertPush && (ai.GetTunable("apex_super_push", TUNE_SUPER_PUSH) > 0.f)) {
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
 			if (ranked[ri].kind != WK_SUPER)

@@ -320,6 +320,7 @@ int gCovered = 0;    // refused: this ground is already requested
 int gFull = 0;       // refused: the income cannot feed another of this def
 int gConcentrated = 0;   // held: the income cannot feed another site of anything
 int gDefExempt = 0;     // defence opened past the cap while short of its target
+int gSeaYardExempt = 0; // apex-patch (local) 141: the Isthmus sea seat's first yard opened past the cap
 bool gRefillAsk = false;  // the Take in flight is a refill (Market::RefillPropose)
 int gRefillExempt = 0;    // refills opened past the cap
 void SetRefillAsk(bool on) { gRefillAsk = on; }
