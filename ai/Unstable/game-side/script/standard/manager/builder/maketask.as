@@ -242,7 +242,7 @@ int gCiMinute = 0;
 
 bool ComIdleOn()
 {
-	return ai.frame <= COM_IDLE_MINUTES * 60 * SECOND;
+	return true;   // apex-patch (local) 160: the whole game
 }
 void ComIdleBegin()
 {
@@ -276,8 +276,6 @@ string ComIdleCauses(const array<int>& in n, const array<int>& in f)
 // the gap here, a second late at most.
 void ComIdleTick(bool onTask, bool walking)
 {
-	if (gCiMinute >= COM_IDLE_MINUTES)
-		return;
 	if (onTask)
 		ComIdleEnd();
 	if (walking)

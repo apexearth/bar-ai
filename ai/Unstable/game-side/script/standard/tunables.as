@@ -1853,6 +1853,12 @@ const float TUNE_RAIDMEM_HALF_S = 900.f;   // apex-patch (local) 159: half-life 
 const float TUNE_RAID_POST_M = 800.f;   // apex-patch (local) 159: metal lost in a sector and domain that qualifies it for a post (two raids also do)
 const float TUNE_RAID_POST_COVER = 1.5f;   // apex-patch (local) 159: the post wants tower metal near it of this x the sector's biggest raid
 const float TUNE_RAID_POST_MAX = 4.f;   // apex-patch (local) 159: towers per domain per post at most
+const float TUNE_COM_CLOAK_GUARD = 1.f;   // [toggle 0/1] apex-patch (local) 160: the commander cloaks while an armed T3 or a big armed unit is within apex_com_cloak_r x his D-gun range (0 = off)
+const float TUNE_COM_CLOAK_R = 3.f;   // apex-patch (local) 160: cloak guard reach, in D-gun ranges
+const float TUNE_COM_CLOAK_E = 300.f;   // apex-patch (local) 160: the guard cloaks at his D-gun cost plus this much energy, and drops it below the D-gun cost
+const float TUNE_COM_CLOAK_M = 1500.f;   // apex-patch (local) 160: an armed mobile enemy of this metal cost also draws the cloak
+const float TUNE_COM_BUSY = 1.f;   // [toggle 0/1] apex-patch (local) 160: an idle commander assists or guards inside the base (0 = off)
+const float TUNE_COM_BUSY_FROM_S = 180.f;   // apex-patch (local) 160: game seconds from which an idle commander is put to work
 const float TUNE_HANDS_RICH = 1.f;   // [toggle 0/1] apex-patch (local) 154: while the bank is rich, hands are bought by the metal pull, not held by the army share, and the converter floor pauses (0 = off)
 const float TUNE_HANDS_PULL_FRAC = 0.6f;   // apex-patch (local) 154: a rich bank buys hands while the metal pull is under this share of the income
 const float TUNE_ROTATE = 1.f;   // [toggle 0/1] apex-patch (local) 153: combat units' prices are scaled by a per-seat freshness that drops when ordered and recovers while not (0 = off)

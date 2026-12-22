@@ -958,6 +958,7 @@ void ChTake(CCircuitUnit@ u)
 	u.SetScriptFree(true);
 	gChUnit = int(u.id);
 	gChStartAt = ai.frame;
+	gCgSet = false;   // apex-patch (local) 160: the hunt owns the cloak from here
 }
 
 // Back to his rules: uncloaked, free, stopped, and decided again at once.
@@ -978,6 +979,236 @@ void ChEnd(CCircuitUnit@ u, const string& in chEv, float chDist, float chDgr)
 	gComNextAt = ai.frame;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 160 (spec docs/superpowers/specs/2026-12-19-apex-com-cloak-busy-design.md): THE COMMANDER CLOAKS BEFORE A T3 UNIT
+// IS NEAR, AND IS NEVER IDLE IN THE BASE (user 2026-12-19: "t7 just dgunned a juggernaught ... it didn't cloak"; "i don't want
+// commanders standing idle in the base"). The DLL's own D-gun walks in; 109's hunt cloaks only when it starts one. The guard keeps
+// the cloak on while such a unit is near, and uncloaks only a cloak it set itself.
+//------------------------------------------------------------------------------
+bool CgOn()
+{
+	return ai.GetTunable("apex_com_cloak_guard", TUNE_COM_CLOAK_GUARD) > 0.f;
+}
+
+bool gCgSet = false;   // the guard's own cloak
+int gCgUnit = -1;
+int gCgNearAt = 0;
+int gCgNextAt = 0;
+
+// The nearest armed enemy ground or sea unit within cgR of him that is a T3 or worth apex_com_cloak_m of metal.
+bool CgThreat(const AIFloat3& in cgHere, float cgR, int &out cgDef, float &out cgDist)
+{
+	cgDef = -1;
+	cgDist = cgR;
+	const float cgM = ai.GetTunable("apex_com_cloak_m", TUNE_COM_CLOAK_M);
+	const int cgN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int cgI = 0; cgI < cgN; ++cgI) {
+		const int cgD = aiEnemyMgr.GetEnemyUnitDefAt(cgI);
+		if (!Catalog::ValidId(cgD) || Catalog::gFlyer[cgD] || !Catalog::gMobile[cgD] || (Catalog::gMaxRange[cgD] <= 0.f))
+			continue;
+		if ((DefTier(cgD) < 3) && (Catalog::gCostM[cgD] < cgM))
+			continue;
+		if (!ChSeen(aiEnemyMgr.GetEnemyUnitLosAt(cgI)))
+			continue;
+		const AIFloat3 cgP = aiEnemyMgr.GetEnemyUnitPosAt(cgI);
+		const float cgK = cgP.distance2D(cgHere);
+		if ((cgK > cgDist) || !OnMap(cgP))
+			continue;
+		cgDist = cgK;
+		cgDef = cgD;
+	}
+	return cgDef >= 0;
+}
+
+void CgLog(bool cgOn, int cgDef, float cgDist)
+{
+	AiLog(Factory::T() + "apex: com-cloak t=" + ai.teamId + " on=" + (cgOn ? 1 : 0) + " tgt="
+		+ (Catalog::ValidId(cgDef) ? Catalog::Def(cgDef).GetName() : "-") + " d=" + int(cgDist) + " e=" + int(Eco::ECur()));
+}
+
+// Once a second from CommWatch, before the hunt and the front (a hunt in progress owns the cloak).
+void CgTick(CCircuitUnit@ cgU)
+{
+	if (int(cgU.id) != gCgUnit) {   // 160: a new commander; the old one, if alive, loses the cloak we set
+		if (gCgSet && (gCgUnit >= 0)) {
+			CCircuitUnit@ cgOld = ai.GetTeamUnit(Id(gCgUnit));
+			if (cgOld !is null)
+				cgOld.CmdCloak(false);
+		}
+		gCgUnit = int(cgU.id);
+		gCgSet = false;
+	}
+	if (gChMode != CH_NONE)
+		return;   // the hunt owns the cloak (ChTake cleared ours; ChEnd uncloaks)
+	if (ai.frame < gCgNextAt)
+		return;
+	gCgNextAt = ai.frame + SECOND;
+	const float cgRng = cgU.DGunRange();
+	if (!CgOn() || (cgRng <= 0.f)) {
+		if (gCgSet) {
+			cgU.CmdCloak(false);
+			gCgSet = false;
+		}
+		return;
+	}
+	const float cgR = ai.GetTunable("apex_com_cloak_r", TUNE_COM_CLOAK_R);
+	int cgDef = -1;
+	float cgDist = 0.f;
+	if (CgThreat(cgU.GetPos(ai.frame), (cgR + 1.f) * cgRng, cgDef, cgDist))
+		gCgNearAt = ai.frame;
+	const float cgCost = cgU.DGunCostE();
+	if (!gCgSet) {
+		if ((cgDef >= 0) && (cgDist <= cgR * cgRng) && (Eco::ECur() >= cgCost + ai.GetTunable("apex_com_cloak_e", TUNE_COM_CLOAK_E))) {
+			cgU.CmdCloak(true);
+			gCgSet = true;
+			CgLog(true, cgDef, cgDist);
+		}
+	} else if ((ai.frame - gCgNearAt >= 5 * SECOND) || (Eco::ECur() < cgCost)) {
+		cgU.CmdCloak(false);
+		gCgSet = false;
+		CgLog(false, cgDef, cgDist);
+	}
+}
+
+// A commander who is genuinely free (decision WORK, no threat near, no task, no orders, not lathing, not moving) for 5 s from
+// apex_com_busy_from_s guards what is being made inside the leash: a factory with work queued, or a plant, gantry or converter
+// frame being raised. Never a mobile hand; never over a move, patrol, hold or trap. The guard is re-checked every 30 s and
+// dropped when its target is done, gone or outside the leash, so his own rules elect again. A BUILDER task with a build def
+// stuck 120 s is dropped.
+int gCbUnit = -1;
+int gCbIdleFrom = -1;
+int gCbNextAt = 0;
+int gCbNoneLogAt = 0;
+int gCbGuardId = -1;      // the unit he guards for this reason, or -1
+bool gCbGuardFac = false; // that unit is a factory (else a frame)
+int gCbCheckAt = 0;
+void CbLog(float cbWas, const string& in cbNow, const string& in cbTarget)
+{
+	AiLog(Factory::T() + "apex: com-busy t=" + ai.teamId + " was=" + formatFloat(cbWas, "", 0, 1) + " now=" + cbNow
+		+ " target=" + cbTarget);
+}
+
+// the guarded unit still earns the guard: a factory with orders queued, or a frame not yet finished, inside the leash
+bool CbTargetOk(CCircuitUnit@ cbT, bool cbFac)
+{
+	if ((cbT is null) || (cbT.circuitDef is null) || !Base::gAnchorSet)
+		return false;
+	if (cbT.GetPos(ai.frame).distance2D(Base::gAnchor) > BaseR())
+		return false;
+	if (cbFac)
+		return (cbT.GetHealthPercent() >= 1.f) && (cbT.CmdQueueSize() > 0);
+	return cbT.GetHealthPercent() < 1.f;
+}
+
+void CbTick(CCircuitUnit@ cbU, const AIFloat3& in cbP, int cbTt, int cbQ, bool cbWorking, float cbMoved)
+{
+	if (int(cbU.id) != gCbUnit) {   // a new commander: nothing of the old one's state holds
+		gCbUnit = int(cbU.id);
+		gCbIdleFrom = -1;
+		gCbNextAt = 0;
+		gCbGuardId = -1;
+		gCbCheckAt = 0;
+	}
+	if (ai.GetTunable("apex_com_busy", TUNE_COM_BUSY) <= 0.f)
+		return;
+	if (float(ai.frame) < ai.GetTunable("apex_com_busy_from_s", TUNE_COM_BUSY_FROM_S) * float(SECOND))
+		return;
+	if ((gComDec != COM_WORK) || gCsThreat || (gChMode != CH_NONE)) {   // fighting, retreating, a turret post, a hunt: not free
+		gCbIdleFrom = -1;
+		gCbGuardId = -1;
+		return;
+	}
+	IUnitTask@ cbT = cbU.task;
+	if ((cbT !is null) && (cbT.buildDef !is null) && (cbTt == int(Task::Type::BUILDER)) && (gCwStillFrom >= 0)
+		&& (ai.frame - gCwStillFrom > 120 * SECOND) && !cbWorking && (ai.frame >= gCbNextAt)) {
+		gCbNextAt = ai.frame + 5 * SECOND;
+		cbT.RemoveUnit(cbU);   // a build task open 120 s with no progress is dropped
+		CbLog(float(ai.frame - gCwStillFrom) / float(SECOND), "drop", "-");
+		return;
+	}
+	if (gCbGuardId >= 0) {
+		const bool cbHeld = (cbTt < 0) || (cbTt == int(Task::Type::IDLE));
+		if (!cbHeld) {
+			gCbGuardId = -1;   // his own rules gave him a job: the guard is over
+		} else if (ai.frame >= gCbCheckAt) {
+			gCbCheckAt = ai.frame + 30 * SECOND;
+			if (!CbTargetOk(ai.GetTeamUnit(Id(gCbGuardId)), gCbGuardFac)) {
+				CbLog(0.f, "release", "-");
+				gCbGuardId = -1;
+				gCbIdleFrom = -1;
+				gCbNextAt = ai.frame + 5 * SECOND;
+				cbU.CmdStop();   // the election runs on his next idle second
+				return;
+			}
+		}
+		if (gCbGuardId >= 0)
+			return;
+	}
+	const bool cbIdle = ((cbTt < 0) || (cbTt == int(Task::Type::IDLE))) && (cbQ <= 0) && !cbWorking && (cbMoved < 8.f);
+	if (!cbIdle) {
+		gCbIdleFrom = -1;
+		return;
+	}
+	if (gCbIdleFrom < 0)
+		gCbIdleFrom = ai.frame;
+	if ((ai.frame - gCbIdleFrom < 5 * SECOND) || (ai.frame < gCbNextAt) || !Builder::gHomeSet || !Base::gAnchorSet)
+		return;
+	gCbNextAt = ai.frame + 5 * SECOND;
+	const float cbLeash = BaseR();
+	CCircuitUnit@ cbBest = null;
+	float cbBestD = cbLeash;
+	string cbNow = "assist";
+	bool cbFac = false;
+	// a plant, gantry or converter frame a hand of ours is raising inside the leash
+	for (uint cbI = 0; cbI < gWorkers.length(); ++cbI) {
+		CCircuitUnit@ cbW = gWorkers[cbI];
+		if ((cbW is null) || (cbW is cbU) || (cbW.circuitDef is null))
+			continue;
+		IUnitTask@ cbWt = cbW.task;
+		if ((cbWt is null) || (cbWt.buildDef is null) || (int(cbWt.GetType()) != int(Task::Type::BUILDER)))
+			continue;
+		const int cbD = int(cbWt.buildDef.id);
+		if (!IsPlant(cbD) && !BigEcoDef(cbD) && (Catalog::gConvCapacity[cbD] <= 0.f))
+			continue;
+		CCircuitUnit@ cbFr = cbWt.target;   // the frame itself, never the hand
+		if ((cbFr is null) || !CbTargetOk(cbFr, false))
+			continue;
+		const float cbK = cbFr.GetPos(ai.frame).distance2D(cbP);
+		if (cbK < cbBestD) {
+			cbBestD = cbK;
+			@cbBest = cbFr;
+		}
+	}
+	if (cbBest is null) {
+		cbNow = "guard";
+		cbBestD = cbLeash;
+		for (uint cbI = 0; cbI < Factory::gFacUnits.length(); ++cbI) {
+			CCircuitUnit@ cbF = Factory::gFacUnits[cbI];
+			if ((cbF is null) || !CbTargetOk(cbF, true))
+				continue;
+			const float cbK = cbF.GetPos(ai.frame).distance2D(cbP);
+			if (cbK < cbBestD) {
+				cbBestD = cbK;
+				@cbBest = cbF;
+				cbFac = true;
+			}
+		}
+	}
+	const float cbWas = float(ai.frame - gCbIdleFrom) / float(SECOND);
+	if (cbBest is null) {
+		if (ai.frame >= gCbNoneLogAt) {
+			gCbNoneLogAt = ai.frame + 30 * SECOND;
+			CbLog(cbWas, "none", "-");
+		}
+		return;
+	}
+	cbU.CmdGuard(cbBest);
+	gCbGuardId = int(cbBest.id);
+	gCbGuardFac = cbFac;
+	gCbCheckAt = ai.frame + 30 * SECOND;
+	gCbIdleFrom = -1;
+	CbLog(cbWas, cbNow, cbBest.circuitDef.GetName());
+}
 // True while a hunt or a step away holds him: CommWatch then leaves him alone.
 bool ChTick(CCircuitUnit@ u)
 {

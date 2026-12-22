@@ -109,6 +109,7 @@ void CommWatch()
 			+ " far=" + (ComFar(p) ? 1 : 0));
 	}
 	// apex-patch (local) 109: while he hunts a T3 unit, or steps away from one in water, his rules wait
+	CgTick(u);   // apex-patch (local) 160: before the early returns, so a cloak we set is always dropped in time
 	if (ChTick(u))
 		return;
 	if (CfTick(u))   // apex-patch (local) 113: walking to the front, fighting there, or home healing
@@ -180,6 +181,7 @@ void CommWatch()
 	Builder::ComIdleTick((tt >= 0) && (tt != int(Task::Type::IDLE)),
 		(tt == int(Task::Type::BUILDER)) && (q > 0) && (moved >= 8.f) && !working);
 	ComTaskWatch(u, p);
+	CbTick(u, p, tt, q, working, moved);   // apex-patch (local) 160
 	ComDecideTick(u);
 }
 
