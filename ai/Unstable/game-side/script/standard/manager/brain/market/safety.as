@@ -759,7 +759,7 @@ IUnitTask@ CommanderSafety(CCircuitUnit@ unit)
 		// is on the field.
 		const bool lastCom = LastCommander();
 		const bool t1Ok = !lastCom || ((unit.GetHealthPercent() >= COM_RETREAT_HEALTH));
-		const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+		const float leash = BaseR() /* apex-patch (local) 150 */;
 		// The enemy groups themselves, not the PUSH sensor: that one wants a
 		// closing formation of real size and never fired once in a 1v1 (0
 		// engagements, measured), while the raids actually eating our mexes are

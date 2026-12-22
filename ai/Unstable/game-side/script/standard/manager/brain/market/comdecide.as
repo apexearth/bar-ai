@@ -1123,7 +1123,7 @@ bool CfHolds(CCircuitUnit@ cfU)
 bool CfWorkAllows(const AIFloat3& in cfP)
 {
 	return (gCfMode == CF_WORK) && gCfPostOk
-		&& (cfP.distance2D(gCfPost) <= 0.5f * ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH));
+		&& (cfP.distance2D(gCfPost) <= 0.5f * BaseR() /* apex-patch (local) 150 */);
 }
 
 void CfLog(CCircuitUnit@ u, const string& in cfEv, const AIFloat3& in cfAt)
@@ -1346,7 +1346,7 @@ bool CfTick(CCircuitUnit@ u)
 			return true;
 		}
 		// drifted out of the post's leash with nothing to do (review 113: the same radius as ComFar's; once a minute)
-		if ((cfHere.distance2D(gCfPost) > 0.5f * ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH))
+		if ((cfHere.distance2D(gCfPost) > 0.5f * BaseR() /* apex-patch (local) 150 */)
 			&& (ai.frame >= gCfRegroupAt)) {
 			IUnitTask@ cfJob2 = u.task;
 			if ((cfJob2 is null) || (int(cfJob2.GetType()) == int(Task::Type::IDLE))) {

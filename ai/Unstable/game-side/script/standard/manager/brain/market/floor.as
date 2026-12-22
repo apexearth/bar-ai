@@ -283,7 +283,7 @@ bool ComFar(const AIFloat3& in p)
 		return false;
 	if (CfWorkAllows(p))   // apex-patch (local) 113: in the opening he works at the front post too
 		return false;
-	const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+	const float leash = BaseR() /* apex-patch (local) 150 */;
 	// Half the rear's leash in any direction. Not along the base axis: on
 	// Glacier Pass the axis ran perpendicular to the enemy and a teeth
 	// site 1,500 out read as home. The rim below can only tighten this,

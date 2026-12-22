@@ -244,6 +244,7 @@ void TaskRemovedInner(IUnitTask@ task, bool done)
 				gPlantNoSite[d] = (ai.frame < gPlantNoSiteAt[d] + 30 * SECOND * (1 + gPlantNoSite[d]))
 						? (gPlantNoSite[d] + 1) : 1;
 				gPlantNoSiteAt[d] = ai.frame;
+				Market::BaseNoteSearch(d, task.GetBuildPos(), false);   // apex-patch (local) 150: the order died before its frame stood
 				if ((gPlantNoSite[d] <= 5) || (gPlantNoSite[d] % 50 == 0))
 					AiLog("apex: plant-nosite t=" + ai.teamId + " " + Catalog::Def(d).GetName()
 						+ " n=" + gPlantNoSite[d] + " odds=" + formatFloat(PlantSiteOdds(d), "", 0, 3));

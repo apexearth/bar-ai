@@ -198,6 +198,7 @@ void TgElect()
 
 void TeamGantTick()
 {
+	BaseStatusTick();   // apex-patch (local) 150
 	if (!TeamGantOn() || (ai.frame < gTgAt))
 		return;
 	gTgAt = ai.frame + 5 * SECOND;
@@ -384,6 +385,77 @@ bool GfhAdvPlant(int d)
 	return (Factory::userData[d].attr & (Factory::Attr::T2 | Factory::Attr::T3)) != 0;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 150: EVERY SEAT ITS OWN GANTRY (user 2026-12-19: "why are the other bots so slow to get t3 they can all
+// afford them"). Only the team's host ever ordered one; every other seat's gantry deferred to the host's or priced under its
+// own purse. Once the team gantry stands (or no host is elected, or the host's hold lapsed) a seat with a T2 plant and no
+// gantry hoists its own, when its bank pays for it (or half of it while the bank is rich). Land seats price land gantries;
+// a water gantry is a candidate only for a seat with a standing yard and a wet plant site.
+//------------------------------------------------------------------------------
+int gOt3At = 0;
+float gOt3Base = -1.f;
+int gOt3LogAt = 0;
+
+bool OwnT3On()
+{
+	return ai.GetTunable("apex_own_t3", TUNE_OWN_T3) > 0.f;
+}
+
+// the team gantry stands, or there is no host, or its hold lapsed
+bool OwnT3Open()
+{
+	if (!TeamGantActive())
+		return true;
+	if (gTgState == 2)
+		return true;
+	for (uint ot3I = 0; ot3I < gTgRoster.length(); ++ot3I)
+		if (ai.ReadTeamValue(gTgRoster[ot3I], TV_TG_STATE, 0.f) > 1.5f)
+			return true;
+	return (gGfhSeat == gTgSeat) && (gGfhUsed > int(ai.GetTunable("apex_gantry_first_max_s", TUNE_GANTRY_FIRST_MAX_S)
+		* float(SECOND)));
+}
+
+bool OwnT3Eligible()
+{
+	if (!OwnT3On() || !Factory::gHaveT2 || !OwnT3Open())
+		return false;
+	int ot3D = -1;
+	return TgOwnState(ot3D) == 0;
+}
+
+// a ship yard of ours stands
+bool OwnT3SeatYard()
+{
+	for (uint ot3I = 0; ot3I < Factory::gFacUnits.length(); ++ot3I) {
+		CCircuitUnit@ ot3F = Factory::gFacUnits[ot3I];
+		if ((ot3F is null) || (ot3F.circuitDef is null))
+			continue;
+		const int ot3Fd = int(ot3F.circuitDef.id);
+		if ((PlantClass(ot3Fd) == PC_WATER) && PlantMakesShips(ot3Fd))
+			return true;
+	}
+	return false;
+}
+
+// the own-gantry path only: a water gantry is dropped when the seat can build a land one (unless it has a yard and a wet
+// site); a seat with no land gantry needs only a standing ship yard
+bool OwnT3WetBlocked(int ot3D, const array<int>@ ot3Builds)
+{
+	if (!OwnT3Eligible() || (PlantClass(ot3D) != PC_WATER))
+		return false;
+	bool ot3Land = false;
+	for (uint ot3I = 0; (ot3Builds !is null) && (ot3I < ot3Builds.length()); ++ot3I)
+		if (IsGantryDef(ot3Builds[ot3I]) && (PlantClass(ot3Builds[ot3I]) != PC_WATER))
+			ot3Land = true;
+	if (!OwnT3SeatYard())
+		return true;
+	return ot3Land && !OnMap(gWetPlantSite);
+}
+
+bool OwnT3Afford(float ot3Bill)
+{
+	return (Eco::MCur() >= ot3Bill) || (BankRich() && (Eco::MCur() >= 0.5f * ot3Bill));
+}
 // our advanced plants: standing, framed or ordered (a released order aside); at least 1 once we own one
 int gGfhOwnAt = -1;
 int gGfhOwn = 0;

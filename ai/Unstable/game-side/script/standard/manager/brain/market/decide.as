@@ -1385,7 +1385,7 @@ bool YardOnlyCom(Want@ w, const AIFloat3& in at)
 	// another constructor asked for a yard site and found none it can reach, and none has found one since
 	if ((gWetOtherFailAt <= 0) || (ai.frame - gWetOtherFailAt > 2 * MINUTE) || (ai.frame - gWetOtherAt <= 2 * MINUTE))
 		return false;
-	if (at.distance2D(Builder::gHomePos) > ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH))
+	if (at.distance2D(Builder::gHomePos) > BaseR() /* apex-patch (local) 150 */)
 		return false;
 	// the leash's own rule stands: nothing forward of the base rim once their army has been seen
 	if (Military::FoeArmySeen() && gPfRimOk && (PfCoreRimDist(at) > 0.f) && (Military::ForwardFraction(at) > 0.1f))
@@ -2826,6 +2826,32 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 					+ " by=" + unit.circuitDef.GetName() + " #" + unit.id);
 			}
 			break;
+		}
+	}
+	// apex-patch (local) 150: a seat's own first gantry, once the team gantry stands (teamgant.as OwnT3Eligible)
+	if (!aaPanic && !superPush && OwnT3Eligible()
+		&& ((gOt3Base < 0.f) || ((BaseR() > gOt3Base) && (ai.frame >= gOt3At)))) {
+		bool ot3Found = false;
+		for (uint ot3I = 0; ot3I < ranked.length(); ++ot3I) {
+			if ((ranked[ot3I].kind != WK_SUPER) || (ranked[ot3I].spotId != SC_GANTRY) || (ranked[ot3I].def is null))
+				continue;
+			if (ot3I > 0) {
+				Want@ ot3W = ranked[ot3I];
+				ranked.removeAt(ot3I);
+				ranked.insertAt(0, ot3W);
+			}
+			superPush = true;
+			why = "ownt3";
+			gOt3Base = BaseR();   // once per seat; again only after the base has grown and rested 2 minutes
+			gOt3At = ai.frame + 2 * MINUTE;
+			ot3Found = true;
+			AiLog(Factory::T() + "apex: own-t3 t=" + ai.teamId + " def=" + ranked[0].def.GetName() + " why=ownt3 by="
+				+ unit.circuitDef.GetName() + " #" + unit.id);
+			break;
+		}
+		if (!ot3Found && (ai.frame >= gOt3LogAt)) {
+			gOt3LogAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: own-t3 t=" + ai.teamId + " def=- why=wait gantry=" + gGantryWhy);
 		}
 	}
 	// COVER WHAT YOU JUST BUILT. A constructor that has just finished a mex is

@@ -1834,6 +1834,9 @@ const float TUNE_CONV_FLOOR_INFLIGHT = 2.f;   // apex-patch (local) 147: convert
 const float TUNE_CONV_FLOOR_WALK_S = 40.f;   // apex-patch (local) 147: the floor want is not offered to a constructor farther than this many seconds' walk from its site
 const float TUNE_RICH_LINES = 1.f;   // [toggle 0/1] apex-patch (local) 148: while the bank is rich each working plant counts its share of the spare bank as army demand, and a T3 plant never idles (0 = off)
 const float TUNE_SEA_T2 = 1.f;   // [toggle 0/1] apex-patch (local) 149: every sea seat gets a T2 yard once it has a T2 plant, its T2 sea constructors upgrade naval eco, and no T1 naval converter or tidal is eaten before its T2 kind stands (0 = off)
+const float TUNE_OWN_T3 = 1.f;   // [toggle 0/1] apex-patch (local) 150: once the team gantry stands (or no host / the host role lapsed) a seat with a T2 plant that can afford one hoists its own land gantry (0 = off)
+const float TUNE_BASE_GROW = 1.f;   // [toggle 0/1] apex-patch (local) 150: the base radius doubles, up to the map, while building-site searches keep failing (0 keeps it at apex_eco_leash)
+const float TUNE_BASE_GROW_FAILS = 3.f;   // apex-patch (local) 150: failed site searches in 2 minutes (and at least half of the searches) that double the base radius
 const float TUNE_TEAM_GANTRY = 1.f;   // [toggle 0/1] teamgant.as: a middle seat hosts the team's first gantry on the team's purse and the others pay what it is short (his 10-31)
 const float TUNE_TEAM_PAY = 1.f;   // [toggle 0/1] teamtech.as: the other seats pay the tech seat's shortfall while its advanced lab or its constructors for the team wait on metal (his 10-29); A/B gate, deleted with the result
 

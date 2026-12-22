@@ -1303,6 +1303,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			{ GantryWhy(sc, "eco-role"); continue; }
 		if (Catalog::gFloater[d] || Catalog::gSub[d])
 			{ GantryWhy(sc, "floater"); continue; }
+		if ((sc == SC_GANTRY) && OwnT3WetBlocked(d, builds))   // apex-patch (local) 150: a land seat prices the land gantry
+			{ GantryWhy(sc, "wet-gantry"); continue; }
 		// AFFORDABILITY IS TWO ARRAY READS; the tests under it walk the live
 		// register and the whole commitment ledger. Same test as the one
 		// below, taken first for every class whose budget IS the plain one --
@@ -1349,7 +1351,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				AIFloat3 agAt;
 				int agDef = -1;
 				float agDone = 0.f;
-				if ((SuperHave(SC_GANTRY) == 0) && !MetalWasting()
+				if ((SuperHave(SC_GANTRY) == 0) && !MetalWasting() && !OwnT3Eligible()   // apex-patch (local) 150: its own, not the ally's
 					&& (AllyGantryFor(unit, agAt, agDef, agDone) >= 0))
 				{
 					AdvDeferLog("gantry(ally's)");
@@ -1386,6 +1388,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		}
 		// A cannon's price is its time to afford (ValueOf), not this cut; so is an anti against nukes we know of (its gain is
 		// the loss it prevents).
+		if ((sc == SC_GANTRY) && (bill >= classBudget) && OwnT3Eligible() && OwnT3Afford(bill))   // apex-patch (local) 150: the bank pays for it
+			classBudget = bill * 1.5f;
 		if ((sc != SC_LRPC) && !AntiThreatKnown(sc) && (bill >= classBudget))
 			{ GantryWhy(sc, "afford"); continue; }   // cannot afford it; nothing else about it matters
 		AIFloat3 at;

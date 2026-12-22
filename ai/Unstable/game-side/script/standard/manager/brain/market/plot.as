@@ -516,7 +516,7 @@ void PlotSearchStep()
 	const float apron = IsPlant(bd) ? 48.f : 16.f;
 	const float hx = float(Catalog::gFootX[bd]) * 8.f + apron, hz = float(Catalog::gFootZ[bd]) * 8.f + apron;
 	const float r = sqrt(hx * hx + hz * hz) + 120.f + PlotApronFront(bd);
-	const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+	const float leash = BaseR() /* apex-patch (local) 150 */;
 	const bool doorPlant = !AirPlant(bd) && (Catalog::gBuildsList[bd].length() > 0);
 	if (gPlsPhase == 1) {
 		if (!gPlsGrid)
@@ -714,6 +714,7 @@ bool PlotSite(int d, AIFloat3& out site)
 				+ " at=" + int(cell.x) + "," + int(cell.z));
 		}
 		p.occ.resize(0);
+		BaseNoteSearch(d, p.at, true);   // apex-patch (local) 150
 		site = cell;
 		return true;
 	}
@@ -760,6 +761,7 @@ bool PlotSite(int d, AIFloat3& out site)
 	AiLog("apex: plot-nofit t=" + ai.teamId + " " + Catalog::Def(d).GetName() + " at=" + int(p.at.x) + ","
 		+ int(p.at.z) + " cell=" + int(cell.x) + "," + int(cell.z) + " cellMoved=" + int(cell.distance2D(p.at))
 		+ " lane=" + (ai.InAnyBaseLane(p.at) ? 1 : 0) + " why=" + ai.PlaceWhy(Catalog::Def(d), p.at));
+	BaseNoteSearch(d, p.at, false);   // apex-patch (local) 150
 	PlotDrop(p, "cleared-no-fit");
 	return false;
 }

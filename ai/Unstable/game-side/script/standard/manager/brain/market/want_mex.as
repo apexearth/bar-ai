@@ -1109,7 +1109,7 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 	const float share = gPtShare;
 	const bool ecoOn = EcoQuiet() && Builder::gHomeSet;
 	const bool comm = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
-	const float ecoLeash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+	const float ecoLeash = BaseR() /* apex-patch (local) 150 */;
 	const float incMul = IncomeMult();
 	// One sweep's composition, kept for mexdiag.
 	gSwTotal = 0; gSwLedger = 0; gSwPast = 0; gSwCand = 0; gSwHot = 0; gSwAlly = 0;

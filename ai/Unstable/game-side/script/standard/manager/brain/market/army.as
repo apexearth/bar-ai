@@ -2047,7 +2047,7 @@ bool EcoFar(const AIFloat3& in p)
 {
 	return EcoQuiet() && Builder::gHomeSet
 		&& (p.distance2D(Builder::gHomePos)
-			> ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH));
+			> BaseR() /* apex-patch (local) 150 */);
 }
 
 int gEcoStatusAt = 0;
