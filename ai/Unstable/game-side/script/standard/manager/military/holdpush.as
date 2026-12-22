@@ -37,7 +37,7 @@ const int HOP_GATHER = 1;
 const int HOP_GO = 2;
 
 const float HOP_PUSH_AT = 1.f;
-const float HOP_BACK_AT = 0.8f;
+const float HOP_BACK_AT = 0.8f;       // 207's end line; 211: apex_hold_push_back (0.7), no longer read
 const float HOP_MIN_M = 2000.f;       // no push under this much army
 const int HOP_SURE_S = 10;            // the ratio holds this long first
 const int HOP_GATHER_S = 45;
@@ -84,6 +84,8 @@ int gHopLeadAt = 0;
 bool gHopWasLead = false;
 
 int gHopPointAt = 0;
+int gHopRestTo = 0;                   // apex-patch (local) 211: no team push before this frame (after one that turned back for being weaker)
+int gHopUnderPub = -1;                // ... the seen list's publication the team ratio was first under the end line on, -1 none
 int gHopLogAt = 0;
 int gHopGiftAt = 0;
 int gHopGiftLogAt = 0;
@@ -532,16 +534,31 @@ void HopLead()
 	const float hopR = (hopEst > 1.f) ? (hopOur / hopDiv) : -1.f;
 	const float hopRA = (hopEst > 1.f) ? (hopOurA / hopDiv) : -1.f;
 	// 210: the full estimate "theirs" in the log lines; the ratio is against hopFoe (the army seen now with apex_seen_count)
-	// 204: under HOP_BACK_AT without the answering seats alone ends the attack only after HOP_SURE_S (an alarm's coming and going
+	// apex-patch (local) 211: the push ends under apex_hold_push_back (HOP_BACK_AT, 0.8, in 207; now 0.7)
+	const float hopBackAt = ai.GetTunable("apex_hold_push_back", TUNE_HOLD_PUSH_BACK);
+	// 204: under hopBackAt without the answering seats alone ends the attack only after HOP_SURE_S (an alarm's coming and going
 	// must not flip it, and the alarm's own delays hold first); under it with them as well, at once as before
-	if (hopLoc && (hopR >= 0.f) && (hopR < HOP_BACK_AT)) {
+	if (hopLoc && (hopR >= 0.f) && (hopR < hopBackAt)) {
 		if (gFrBackAt < 0)
 			gFrBackAt = ai.frame;
 	} else {
 		gFrBackAt = -1;
 	}
-	const bool hopBack = (hopR >= 0.f) && (hopR < HOP_BACK_AT)
-		&& (!hopLoc || (hopRA < HOP_BACK_AT) || (ai.frame - gFrBackAt >= HOP_SURE_S * SECOND));
+	// apex-patch (local) 211: with the seen count the list is renewed once a registry sweep (FoeMemStep runs once per AiUpdate, 30 frames, and
+	// takes a fifth of the registry each: about 5 s, more when the slow update is stretched), so the turn-back needs the ratio under the line
+	// on two different publications of it, not one stale one (hopStale)
+	bool hopStale = false;
+	if (SeenOn() && (hopR >= 0.f) && (hopR < hopBackAt)) {
+		if (gHopUnderPub < 0)
+			gHopUnderPub = gFmPublishedAt;
+		hopStale = (gFmPublishedAt == gHopUnderPub);
+	} else {
+		gHopUnderPub = -1;
+	}
+	const bool hopBack = (hopR >= 0.f) && (hopR < hopBackAt) && !hopStale
+		&& (!hopLoc || (hopRA < hopBackAt) || (ai.frame - gFrBackAt >= HOP_SURE_S * SECOND));
+	string hopWhy = "-";
+	int hopRestS = 0;
 
 	float hopAll = 0.f, hopNear = 0.f, hopCx = 0.f, hopCz = 0.f;
 	array<Id>@ hopMates = ai.GetTeamIds();
@@ -567,12 +584,17 @@ void HopLead()
 	if (hopAlarm) {
 		gHopLeadPhase = HOP_HOLD;
 	} else if (gHopLeadPhase == HOP_HOLD) {
-		if ((gHopOverAt >= 0) && (ai.frame - gHopOverAt >= HOP_SURE_S * SECOND) && (hopOur >= HOP_MIN_M) && (hopAll > 1.f)) {
+		if ((gHopOverAt >= 0) && (ai.frame - gHopOverAt >= HOP_SURE_S * SECOND) && (hopOur >= HOP_MIN_M) && (hopAll > 1.f)
+			&& (ai.frame >= gHopRestTo))   // 211: not within apex_hold_push_rest_s of a push that turned back for being weaker
+		{
 			gHopLeadPhase = HOP_GATHER;
 			gHopGatherAt = ai.frame;
 		}
 	} else if (hopBack) {   // 204: hopR under HOP_BACK_AT, as before, unless an alarm alone made it so for less than HOP_SURE_S
 		gHopLeadPhase = HOP_HOLD;
+		hopWhy = "weak";   // 211: a rest before the next push (0 = none, as in 207)
+		hopRestS = int(ai.GetTunable("apex_hold_push_rest_s", TUNE_HOLD_PUSH_REST_S));
+		gHopRestTo = ai.frame + hopRestS * SECOND;
 	} else if (hopAll <= 1.f) {
 		gHopLeadPhase = HOP_HOLD;
 	} else if ((gHopLeadPhase == HOP_GATHER)
@@ -593,7 +615,8 @@ void HopLead()
 	if (gHopLeadPhase != hopWas)
 		AiLog(Factory::T() + "apex: hold-push t=" + ai.teamId + " ev=" + hopWas + "->" + gHopLeadPhase
 			+ " ratio=" + formatFloat(hopR, "", 0, 2) + " ours=" + int(hopOur) + " theirs=" + int(hopEst) + " foeSeen=" + int(FoeSeenM())   // 210
-			+ " mainM=" + int(hopAll) + " nearM=" + int(hopNear) + " alarm=" + (hopAlarm ? 1 : 0));
+			+ " mainM=" + int(hopAll) + " nearM=" + int(hopNear) + " alarm=" + (hopAlarm ? 1 : 0)
+				+ " why=" + hopWhy + " rest=" + hopRestS);   // 211
 	ai.PublishTeamValue(TV_HOPP, float(gHopLeadPhase));
 	ai.PublishTeamValue(TV_HOPR, hopRA);   // 204: the whole army's ratio (the same as hopR with apex_local_push 0)
 	ai.PublishTeamValue(TV_HOPTX, gHopToOk ? gHopTo.x : -1.f);

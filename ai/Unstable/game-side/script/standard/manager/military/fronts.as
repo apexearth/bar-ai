@@ -31,7 +31,7 @@ const string TV_LPS = "lps";       // + id: its state, HOP_HOLD, HOP_GATHER or H
 const string TV_LPM = "lpm";       // + a seat: the id of the front it stands in, -1 none
 const string TV_LPA = "lpa";       // + a seat: the id of the front whose attack it takes part in, -1 none
 const string TV_LPO = "lpo";       // + a front id: this seat's finished ground army counted at that front
-const string TV_LPY = "lpy";       // 1 = this seat answers an alarm (its army is out of the team's test)
+const string TV_LPY = "lpy";       // 1 = this seat answers an alarm at another front (its army is out of the team's test; 211)
 const string TV_LPN = "lpn";       // + a front id: the part of that army within FR_NEAR_R of the front's place (the gathering)
 const string TV_LPQX = "lpqx";     // + id: the target an attack had just before it changed it (FR_OLD_S), -1 none
 const string TV_LPQZ = "lpqz";
@@ -60,7 +60,7 @@ const float FR_MIN_M = 5000.f;     // D5: ours at a front at least this much to 
 const int FR_SURE_S = 10;
 const int FR_END_S = 5;
 const int FR_REST_S = 30;
-const float FR_END_AT = 1.f;       // ours over theirs under this for FR_END_S ends the attack
+const float FR_END_AT = 1.f;       // 204's end line: ours over theirs under this for FR_END_S ended the attack (211: apex_local_push_back, 0.7; no longer read)
 const float FR_NEAR_R = 800.f;     // the gathering: ours this near the front's place is "there" (172's HOP_NEAR)
 const float FR_FAR_R = 4500.f;     // their units this near the far half of the line to the target count at half weight
 const float FR_OLD_R = 2500.f;     // an attack that changed its target: ours and theirs still count this near the old one ...
@@ -83,6 +83,7 @@ class FrFront {
 	int startAt = 0;               // frame the attack began, the gathering in
 	int sureAt = -1;               // frame the ratio began to hold at the start line
 	int underAt = -1;              // frame it fell under the end line
+	int underPub = -1;             // apex-patch (local) 211: the seen list's publication that look read (the turn-back needs a second one)
 	int restTo = 0;                // no attack before this frame
 	int logAt = 0;
 	int shAt = -1;                 // since this frame another target is worth FR_SHIFT times as much
@@ -148,6 +149,7 @@ array<int> gFrFoa;
 array<bool> gFrFhas, gFrFho, gFrQL;
 // the look (one call each step, from each chunk of the slow update, on the arrays of the same look; no unit handle is kept): 0 none,
 // 1 their units, 2 their buildings (a cursor), 3 prices one front per call, 4 counts (a cursor), 5 decides and publishes
+int gFrLookPub = -1;               // apex-patch (local) 211: the seen list's publication (gFmPublishedAt) the look under way reads
 int gFrStep = 0;
 int gFrCur = 0;                    // the point the count is at (their units, then their turrets)
 int gFrRegPos = 0;                 // the registry entry the scan is at
@@ -390,12 +392,26 @@ bool FrCanObey(CCircuitUnit@ frU)
 	return FalTakable(frU);
 }
 
+// apex-patch (local) 211 D4: this seat answers an alarm at ANOTHER front: its army is out of every front's count and of the team's test.
+// A seat that asks itself, or answers an alarm at its own front (one front, or two seats of it), still counts its army there: 207 took
+// all of them out, so with every seat in one front answering one alarm the front counted about an eighth of its army.
+bool FrAwayNow()
+{
+	if (!gFalToOk || gFrCallAtk || (gFrAnsSeat == ai.teamId))
+		return false;
+	if (gFrAnsSeat < 0)
+		return true;
+	const float frAf = ai.ReadTeamValue(HopLeader(), TV_LPM + gFrAnsSeat, -1.f);   // the front the asking seat stands in, as the deciding seat published it
+	return !((gFrMine >= 0) && (frAf >= 0.f) && (int(frAf + 0.5f) == gFrMine));
+}
+
 // every tick: whether this seat answers an alarm; every 5 s: its finished ground army at each front that can answer an attack there
 void FrSense()
 {
 	if (!FrOn())
 		return;
-	ai.PublishTeamValue(TV_LPY, (gFalToOk && !gFrCallAtk) ? 1.f : 0.f);
+	const bool frAway = FrAwayNow();   // answering an alarm at another front: out of every front's test (211: not at its own front)
+	ai.PublishTeamValue(TV_LPY, frAway ? 1.f : 0.f);
 	if (ai.frame < gFrSenseAt)
 		return;
 	gFrSenseAt = ai.frame + 5 * SECOND;
@@ -403,7 +419,6 @@ void FrSense()
 	// apex_local_push 0 and the alarm's own delays stay exactly 191's; the two differ at the edges only.
 	array<float> frM(gFrRid.length(), 0.f);
 	array<float> frNr(gFrRid.length(), 0.f);
-	const bool frAway = gFalToOk && !gFrCallAtk && (gFrAnsSeat != ai.teamId);   // answering an alarm elsewhere: out of every front's test
 	for (uint frI = 0; (frI < gCombatId.length()) && !frAway; ++frI) {
 		CCircuitUnit@ frU = ai.GetTeamUnit(Id(gCombatId[frI]));
 		if ((frU is null) || (frU.circuitDef is null))
@@ -540,8 +555,10 @@ void FrEnd(FrFront@ frF, const string &in frWhy, bool frRest)
 	frF.falaPrev = -1.f;
 	frF.lostM = 0.f;
 	frF.kills = 0;
-	if (frRest)
-		frF.restTo = ai.frame + FR_REST_S * SECOND;
+	if (frRest) {   // apex-patch (local) 211: after turning back for being weaker the rest is apex_local_push_rest_s (207: the same 30 s as for any end)
+		const int frRestS = (frWhy == "weak") ? int(ai.GetTunable("apex_local_push_rest_s", TUNE_LOCAL_PUSH_REST_S)) : FR_REST_S;
+		frF.restTo = ai.frame + frRestS * SECOND;
+	}
 }
 
 // D1: the seats that run the patch and have a hold point form fronts: points within FR_JOIN_R of one another (FR_KEEP_R for two that
@@ -697,6 +714,7 @@ void FrScanUnits()
 	// apex-patch (local) 210: with the seen count their units are the list foemem keeps of those in sight or on radar now (all counted as
 	// seen; none remembered, none placed at their base), so the registry loop below is skipped
 	const bool frSnOn = SeenOn();
+	gFrLookPub = gFmPublishedAt;   // apex-patch (local) 211
 	const uint frNSlots = frSnOn ? uint(0) : gFmId.length();
 	for (uint frS = 0; frS < frNSlots; ++frS) {
 		if (gFmId[frS] < 0)
@@ -1199,6 +1217,7 @@ bool FrCountStep()
 void FrDecide(bool frEst, bool frTeam)
 {
 	const float frAt = ai.GetTunable("apex_local_push_at", TUNE_LOCAL_PUSH_AT);
+	const float frBackAt = ai.GetTunable("apex_local_push_back", TUNE_LOCAL_PUSH_BACK);   // apex-patch (local) 211: the end line (FR_END_AT in 207)
 	for (uint frI = 0; frI < gFrF.length(); ++frI) {
 		FrFront@ frF = gFrF[frI];
 		float frFala = 0.f;
@@ -1250,14 +1269,18 @@ void FrDecide(bool frEst, bool frTeam)
 			frWhy = "noest";
 		else if (frF.ours <= 1.f)   // the army alone decides, main groups or raid squads: none left ends it
 			frWhy = "noarmy";
-		if (frR < FR_END_AT) {
-			if (frF.underAt < 0)
+		if (frR < frBackAt) {
+			if (frF.underAt < 0) {
 				frF.underAt = ai.frame;
+				frF.underPub = gFrLookPub;
+			}
 		} else {
 			frF.underAt = -1;
 		}
-		if ((frWhy == "") && (frF.underAt >= 0) && (ai.frame - frF.underAt >= FR_END_S * SECOND))
-			frWhy = "ratio";
+		// 211: with the seen count the list is renewed once a registry sweep (about 5 s), so the turn-back needs two looks on two publications
+		if ((frWhy == "") && (frF.underAt >= 0) && (ai.frame - frF.underAt >= FR_END_S * SECOND)
+			&& (!SeenOn() || (gFrLookPub != frF.underPub)))
+			frWhy = "weak";   // apex-patch (local) 211: was "ratio"
 		if (frWhy != "") {
 			FrEnd(frF, frWhy, true);
 			continue;
@@ -1270,12 +1293,15 @@ void FrDecide(bool frEst, bool frTeam)
 	}
 }
 
-// D5: a seat of another front whose point is within FAL_REACH of an attacking front joins it while its own front, without that seat's
-// army, is still at the start line (the end line once it has joined) or has no enemy; and no alarm stands at its own front
+// D5: a seat of another front whose point is within apex_local_join_r (211; FAL_REACH in 207) of an attacking front joins it while its own
+// front, without that seat's army, is still at the start line (the end line once it has joined) or has no enemy; and no alarm stands
+// at its own front
 void FrJoin(bool frTeam)
 {
 	const uint frNs = gFrSId.length();
 	const float frAt = ai.GetTunable("apex_local_push_at", TUNE_LOCAL_PUSH_AT);
+	const float frBackAt = ai.GetTunable("apex_local_push_back", TUNE_LOCAL_PUSH_BACK);   // apex-patch (local) 211: the line a joined seat's own front must stay over
+	const float frJoinR = ai.GetTunable("apex_local_join_r", TUNE_LOCAL_JOIN_R);   // 211: FAL_REACH in 207
 	gFrSA.resize(0);
 	for (uint frI = 0; frI < frNs; ++frI)
 		gFrSA.insertLast(-1);
@@ -1299,11 +1325,14 @@ void FrJoin(bool frTeam)
 			if ((frA.st != HOP_GO) || (frA.id == frO.id))
 				continue;
 			const float frD = AIFloat3(gFrSX[frI], 0.f, gFrSZ[frI]).distance2D(frA.at);
-			if (frD > ((frPrev == frA.id) ? 1.2f : 1.f) * FAL_REACH)
+			if (frD > ((frPrev == frA.id) ? 1.2f : 1.f) * frJoinR)
 				continue;
-			if ((frBest is null) || (frD < frBd)) {
+			// apex-patch (local) 211: the best target value, not the nearest front (the front it joined last time wins unless another is
+			// worth FR_SHIFT times as much); 207 took the nearest within FAL_REACH
+			const float frSc = frA.val * ((frPrev == frA.id) ? FR_SHIFT : 1.f);
+			if ((frBest is null) || (frSc > frBd)) {
 				@frBest = frA;
-				frBd = frD;
+				frBd = frSc;
 			}
 		}
 		if (frBest is null)
@@ -1311,9 +1340,14 @@ void FrJoin(bool frTeam)
 		float frRest = frO.ours - ai.ReadTeamValue(gFrSId[frI], TV_LPO + frO.id, 0.f);
 		if (frRest < 0.f)
 			frRest = 0.f;
-		const float frNeed = (frPrev == frBest.id) ? FR_END_AT : frAt;
-		if ((frO.seenM + frO.remM + frO.turM < 1.f) || (frRest / ((frO.theirs > 1.f) ? frO.theirs : 1.f) >= frNeed))
+		const float frNeed = (frPrev == frBest.id) ? frBackAt : frAt;
+		const float frOwnR = frRest / ((frO.theirs > 1.f) ? frO.theirs : 1.f);
+		if ((frO.seenM + frO.remM + frO.turM < 1.f) || (frOwnR >= frNeed)) {
 			gFrSA[frI] = frBest.id;
+			if (frPrev != frBest.id)   // 211: a seat joins another front's attack
+				AiLog(Factory::T() + "apex: front t=" + ai.teamId + " ev=join seat=" + gFrSId[frI] + " from=" + frO.id + " to=" + frBest.id
+					+ " ownRatio=" + formatFloat(frOwnR, "", 0, 2));
+		}
 	}
 }
 
