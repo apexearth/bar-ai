@@ -1539,6 +1539,13 @@ const float TUNE_MOBILE_AN_MAX = 6.f;
 // apex-patch (local) 106: [s] a mobile anti-nuke trigger (enemy silo seen, nuke landed or intercepted, a silo of ours
 // or an ally's) holds this long after it was last true. 0 = a silo in sight now only, as 99q.
 const float TUNE_MOBILE_AN_MEM = 600.f;
+// apex-patch (local) 107: [toggle 0/1] late game, more T2 air constructors (a floor by energy income), every other one
+// an expander that takes a safe free metal spot first; a T2 air constructor judges spots as a flyer. 0 = as before.
+const float TUNE_AIRCON_EXPAND = 1.f;
+const float TUNE_AIRCON_FROM_E = 10000.f;   // 107: [E/s] energy income from which T2 air constructors are owed
+const float TUNE_AIRCON_PER_E = 10000.f;   // 107: [E/s] one more owed per this much energy income (2 + income / this)
+const float TUNE_AIRCON_MAX = 10.f;   // 107: [count] most T2 air constructors owed
+const float TUNE_AIRCON_SAFE_THR = 0.05f;   // 107: most threat to the flyer at a spot it may take
 // apex-patch (local) 99q: [E/s] energy income per naval anti-nuke kept at our yards for its energy. 0 = none.
 const float TUNE_MOBILE_AN_ECO_E = 1500.f;
 // apex-patch (local) 99q: [count] most naval anti-nukes kept for energy.

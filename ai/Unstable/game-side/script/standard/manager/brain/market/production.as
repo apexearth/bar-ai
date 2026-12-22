@@ -1697,6 +1697,9 @@ int ConFleetHave()
 // and blocked every advanced constructor while basic ones stood about.
 bool ConStandsIdle(bool flyer, int tier = 1)
 {
+	// apex-patch (local) 107: T2 air constructors are refused only once a quarter of them stand idle (at least one).
+	const bool xaN = flyer && (tier >= 2) && (XaWant() > 0);
+	int xaIdle = 0, xaAll = 0;
 	for (uint i = 0; i < gWorkers.length(); ++i) {
 		CCircuitUnit@ w = gWorkers[i];
 		if ((w is null) || (w.circuitDef is null))
@@ -1706,9 +1709,20 @@ bool ConStandsIdle(bool flyer, int tier = 1)
 			|| w.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
 			|| (Catalog::gFlyer[wd] != flyer) || ((tier >= 2) && !Catalog::gAdvHand[wd]))
 			continue;
+		if (xaN)
+			++xaAll;
 		IUnitTask@ t = w.task;
-		if ((t is null) || (t.GetType() == Task::Type::IDLE))
-			return true;
+		if ((t is null) || (t.GetType() == Task::Type::IDLE)) {
+			if (!xaN)
+				return true;
+			++xaIdle;
+		}
+	}
+	if (xaN) {
+		int xaNeed = int(ceil(0.25f * float(xaAll)));
+		if (xaNeed < 1)
+			xaNeed = 1;
+		return xaIdle >= xaNeed;
 	}
 	return false;
 }
@@ -3675,6 +3689,14 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				+ " have=" + CeilingConsOwned()
 				+ " inflight=" + CeilingConsInFlight()
 				+ " inc=" + formatFloat(Eco::MInc(), "", 0, 1) + " bare=" + (ceilBare ? 1 : 0) + ")");
+			return Catalog::Def(d);
+		}
+		// apex-patch (local) 107: late, our T2 air plant keeps the T2 air constructors owed, one at a time.
+		if (!ftrOwed && !foeOutguns && XaFloorWants(d) && FloorUnderCap(d) && UpkeepFloorPasses(d, fac, slot)
+			&& Brain::BudgetHoldPasses(Brain::BDH_T2CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97)) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
+				+ " (aircon floor want=" + XaWant() + " have=" + gXaHaveN + " einc=" + int(Eco::EInc()) + ")");
 			return Catalog::Def(d);
 		}
 		// The quiet rear caps LAND con production at its keep-fleet (+2 for

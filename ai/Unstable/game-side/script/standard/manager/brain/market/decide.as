@@ -1186,6 +1186,8 @@ bool StepSkip(int step, CCircuitUnit@ unit)
 	// being asked for at all.
 	if ((step == 1) || (step == 13) || (step == 3) || (step == 6) || (step == 8))
 		return false;
+	if ((step == 0) && XaExpander(unit))   // apex-patch (local) 107: an expander keeps asking for spots
+		return false;
 	const int d = int(unit.circuitDef.id);
 	if ((d < 0) || (d > Catalog::gDefCount) || (gStepElec.length() == 0))
 		return false;
@@ -3351,10 +3353,16 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		openPush = true;
 		why = "open";
 	}
+	bool xaFirst = false;   // apex-patch (local) 107: an expander's safe free spot goes first
+	if (!defRole && !aaPanic && !superPush && !coverPush && !openPush && !floorPush && !convertPush
+		&& XaMexFirst(unit, ranked)) {   // review 107: never over another hoist's obligation
+		xaFirst = true;
+		why = "aircon-expand";
+	}
 	Perf::Add("dec.roles", _tRoles);
 	const double _tDraw = Perf::T0();
 	@gDrawDefJoin = edDj;
-	if ((ranked.length() > 1) && !aaPanic && !superPush && !coverPush && !floorPush && !convertPush && !openPush)
+	if ((ranked.length() > 1) && !aaPanic && !superPush && !coverPush && !floorPush && !convertPush && !openPush && !xaFirst)   // apex-patch (local) 107
 		if (CategoryDraw(unit, ranked, 0, elecAt))
 			why = gDrawLadderTaken ? "ladder" : "draw";
 	// A hoisted nano or defence want pays the budget hold; held, the election is the draw.
