@@ -177,6 +177,7 @@ bool gCsThreat = false;
 bool gCsWin = false;
 bool gCsDgReady = false;
 bool gCsT2 = false;
+bool gCsFarRet = false;   // 99z: this RETREAT is the leash rule's (far from home at T2)
 int gCsTier = 0;
 int gCsN = 0;
 int gCsJob = -1;
@@ -499,6 +500,7 @@ void ComAssess(CCircuitUnit@ u)
 	gCsTowersK = 0;
 	gCsBar = ComBar(u, gCsHp, gCsTier);
 	gCsWin = true;
+	gCsFarRet = false;
 	if (!gCsThreat) {
 		// Losing health with nothing seen is an attacker under the fog.
 		gCsRule = gCsHurtUnseen ? COM_RETREAT : COM_WORK;
@@ -555,8 +557,10 @@ void ComAssess(CCircuitUnit@ u)
 	}
 	// Home from T2 is where he works; T1 he beats that reaches him out there is
 	// fought, never fled (a lone Tick sent him home).
-	if (gCsT2 && ComFar(here) && !(gCsWin && (gCsTier <= 1)))
+	if (gCsT2 && ComFar(here) && !(gCsWin && (gCsTier <= 1))) {
 		gCsRule = COM_RETREAT;
+		gCsFarRet = true;   // 99z
+	}
 	else if (gCsWin)
 		// Engaged and winning, he stays in it while the threat lasts: the arrival
 		// against tower-time test only decides whether to start, and its wobble
@@ -1013,11 +1017,21 @@ IUnitTask@ ComDecisionTask(CCircuitUnit@ u)
 	if (gComDec == COM_RETREAT) {
 		const AIFloat3 here = u.GetPos(ai.frame);
 		AIFloat3 to = (!gCsThreat && OnMap(gComRetTo)) ? gComRetTo : gCsSafe;   // a held retreat keeps its goal
+		// 99z: sent home by the leash, he goes home, not to the back corner that is itself past the leash
+		// (red's commanders sat 3,000 out at full health for 40 minutes), unless home is worse for him.
+		bool cfHome = false;
+		if (gCsThreat && gCsFarRet && (ai.GetTunable("apex_com_far_home", TUNE_COM_FAR_HOME) > 0.f)
+			&& Builder::gHomeSet && OnMap(Builder::gHomePos)
+			&& (ai.GetUnitThreatAt(u, Builder::gHomePos) <= ai.GetUnitThreatAt(u, here)))
+		{
+			to = Builder::gHomePos;
+			cfHome = true;
+		}
 		bool evade = false;
 		if (!OnMap(to) || (here.distance2D(to) <= u.circuitDef.GetBuildDistance())) {
 			// At the back of the base and still losing: step away from them
 			// once they are in reach.
-			if (!gCsThreat || !OnMap(gCsFoeAt) || (gCsArrive > gCsTowerS))
+			if (!gCsThreat || !OnMap(gCsFoeAt) || (gCsArrive > gCsTowerS) || cfHome)
 				return null;
 			to = ComEvadePos(u, here);
 			if (to.distance2D(here) < 1.f)
@@ -1048,7 +1062,7 @@ IUnitTask@ ComDecisionTask(CCircuitUnit@ u)
 			AiLog(Factory::T() + "apex: com-retreat t=" + ai.teamId + (evade ? " evade" : "")
 				+ " to=" + int(to.x) + "," + int(to.z)
 				+ " d=" + int(here.distance2D(to)) + " gunDps=" + int(gd) + " evades=" + gComEvadeN + " keptRetreat=" + gComRetKeptN
-				+ " voids=" + gComVoidN);
+				+ " voids=" + gComVoidN + " home=" + (cfHome ? 1 : 0));
 		}
 		return pt;
 	}

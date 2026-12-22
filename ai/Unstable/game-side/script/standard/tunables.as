@@ -1589,6 +1589,9 @@ const float TUNE_AN_CHAIN = 1.f;
 const float TUNE_AN_ASK_S = 60.f;
 // apex-patch (local) 99y: [count] constructors ordered for the chain per owed episode.
 const float TUNE_AN_CON_MAX = 2.f;
+// apex-patch (local): [toggle 0/1] a commander retreating because he is past his leash at T2 walks home
+// (Builder::gHomePos), not to the safe point, unless home is more threatened for him than where he stands.  // 99z
+const float TUNE_COM_FAR_HOME = 1.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
