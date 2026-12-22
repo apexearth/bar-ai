@@ -1063,8 +1063,11 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		IUnitTask@ sTask = null;
 		bool sMade = false;
 		if (fRoute == 1) {
+			gOtSkip = true;   // apex-patch (local) 173: a gun built at home and flown up is not one of a front's
 			@sTask = Requests::Take(unit, w.def, Task::BuildType(bt),
 					Task::Priority::NORMAL, fHome, 150.f, SQUARE_SIZE * 16.f);
+			gOtSkip = false;
+			OtFerryNote(sTask);
 			FerryCommit(sTask !is null);
 		} else {
 			// A hoist's post is distinct by construction (one per gap mex, one

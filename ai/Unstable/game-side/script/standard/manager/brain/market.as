@@ -46,6 +46,7 @@
 #include "market/plannet.as"        // the team plan net; allies build one gantry together
 #include "market/planprice.as"      // every team plan priced and logged (step 1: acts on nothing)
 #include "market/strike.as"         // the RUSH plan as build-up, strike together, tech during the strike
+#include "market/oneturret.as"      // apex-patch (local) 173: a big turret rising near is finished before another is started
 #include "market/joinnet.as"        // join a same-def site already rising, or open a new one
 #include "market/army.as"           // the army model, eco role, targets, StallWatch
 #include "market/persona.as"        // per-seat personality dials inside the team style (apex_persona)

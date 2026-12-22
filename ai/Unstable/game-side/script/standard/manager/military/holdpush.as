@@ -799,10 +799,12 @@ bool HopBuildsGun(CCircuitUnit@ hopU)
 		|| hopU.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || Builder::IsRezzer(hopU))
 		return false;
 	IUnitTask@ hopK = hopU.task;
-	if ((hopK is null) || (hopK.GetType() != Task::Type::BUILDER) || (hopK.buildDef is null))
+	if ((hopK is null) || (hopK.GetType() != Task::Type::BUILDER))
 		return false;
-	const int hopD = int(hopK.buildDef.id);
 	const AIFloat3 hopP = hopK.GetBuildPos();
+	if (hopK.buildDef is null)   // apex-patch (local) 173: a hand helping a big turret stays like its builder
+		return Market::OtHelps(hopU) && OnMap(hopP) && (hopU.GetPos(ai.frame).distance2D(hopP) <= 600.f);
+	const int hopD = int(hopK.buildDef.id);
 	return !Catalog::gMobile[hopD] && (Catalog::gPower[hopD] > 1.f) && OnMap(hopP)
 		&& (hopU.GetPos(ai.frame).distance2D(hopP) <= 600.f);
 }

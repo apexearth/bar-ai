@@ -1870,6 +1870,10 @@ const float TUNE_HOLD_PUSH = 1.f;   // [toggle 0/1] apex-patch (local) 172: one 
 const float TUNE_HOLD_PUSH_ARMY = 1.25f;   // apex-patch (local) 172: the army row's planned weight while pushing
 const float TUNE_HOLD_PUSH_REZ = 1.5f;   // apex-patch (local) 172: rez bots wanted in a push, times those owned when it began
 const float TUNE_BUILD_STAND = 0.5f;   // apex-patch (local) 172: a builder stays on an armed static while our army between the site and theirs is at least this share of theirs (0 = off; needs apex_hold_push)
+const float TUNE_ONE_TURRET = 1.f;   // [toggle 0/1] apex-patch (local) 173: a builder helps finish a big turret of the same class rising near its site, a teammate's too, before it starts its own (0 = off)
+const float TUNE_ONE_TURRET_M = 600.f;   // apex-patch (local) 173: metal cost from which a turret counts as big
+const float TUNE_ONE_TURRET_R = 600.f;   // apex-patch (local) 173: how near the rising turret stands to the wanted site
+const float TUNE_ONE_TURRET_CREW = 8.f;   // apex-patch (local) 173: hands on one such turret at most, over the team
 const float TUNE_COM_REZ_MAX = 4.f;   // apex-patch (local) 168: rez bots across the team that may hold a commander-corpse rescue at once (1 = the old behaviour)
 const float TUNE_HOST_SHORT_SPEED = 0.98f;   // apex-patch (local) 169: the sim speed (x the bar) under which the elections run at their average budget (GameLagging; was apex_lag_speed 0.98)
 const float TUNE_UPKEEP_BANK_FREE = 0.9f;   // apex-patch (local) 169: [share of storage] the unit-upkeep price is 0 while our metal bank is at or above this (2 = off)

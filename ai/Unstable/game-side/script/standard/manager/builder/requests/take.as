@@ -65,6 +65,16 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 	if (Gate(G_BADREQ, (want is null) || !OnMap(spot)))
 		return null;
 	SweepDead();
+	// apex-patch (local) 173: a big turret rising near, ours or an ally's, is finished first. Ahead of the two gates
+	// below: a hand that cannot place the def, or is held off it, can still lathe a standing frame.
+	{
+		bool otRise = false;
+		IUnitTask@ otHelp = Market::OtInstead(unit, want, spot, otRise, "help");
+		if (otRise) {
+			Log(want, (otHelp is null) ? "one-turret-held" : "one-turret");
+			return otHelp;
+		}
+	}
 	// THE one chokepoint every request rule passes through: an asker that
 	// cannot build the def gets null BEFORE any task is enqueued, so the rule
 	// falls through to its next option instead of leaving an orphan task and a
