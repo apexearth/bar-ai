@@ -1063,37 +1063,123 @@ int gNextComRezLog = 0;
 array<int> gComRezMates;
 bool gComRezMatesSet = false;
 
-// One rez bot per fallen commander, team-wide: the claimer publishes the frame
-// its corpse rots ("comrz<team>"), and a claim lapses with that frame or with
-// the bot leaving the job (Requests::JoinArriveTick).
-array<int> gComRzBot(256, -1);
-bool ComRezTaken(int t, CCircuitUnit@ unit)
+// apex-patch (local) 168: up to apex_com_rez_max rez bots per fallen commander, team-wide (was one). Each team keeps its bots
+// in COM_RZ_SLOTS slots per corpse and publishes "comrz<team>" (the frame the corpse rots, while any claim lives) and
+// "comrzn<team>" (how many claims it holds). A claim lapses with that frame or with the bot leaving the job
+// (Requests::JoinArriveTick -> ComRezRelease, on its death or when it finishes).
+const uint COM_RZ_SLOTS = 8;
+array<int> gComRzBot(256 * COM_RZ_SLOTS, -1);
+array<int> gComRzEnd(256, -1);
+
+int ComRezMax()
 {
+	int mx = int(ai.GetTunable("apex_com_rez_max", TUNE_COM_REZ_MAX));
+	if (mx < 1)
+		mx = 1;
+	if (mx > int(COM_RZ_SLOTS))
+		mx = int(COM_RZ_SLOTS);
+	return mx;
+}
+
+// Live claims on corpse t across the team, not counting this unit's own.
+int ComRezCount(int t, CCircuitUnit@ unit)
+{
+	int cnt = 0;
 	for (uint i = 0; i < gComRezMates.length(); ++i) {
 		const int m = gComRezMates[i];
 		if (ai.ReadTeamValue(m, "comrz" + t, -1.f) <= float(ai.frame))
 			continue;
-		if (m != ai.teamId)
-			return true;
-		if ((t < 0) || (t >= int(gComRzBot.length())) || (gComRzBot[t] < 0)
-			|| (gComRzBot[t] == int(unit.id)))
+		if (m != ai.teamId) {
+			cnt += int(ai.ReadTeamValue(m, "comrzn" + t, 1.f));
 			continue;
-		if (ai.GetTeamUnit(Id(gComRzBot[t])) !is null)
-			return true;
+		}
+		if ((t < 0) || (t >= 256))
+			continue;
+		for (uint k = 0; k < COM_RZ_SLOTS; ++k) {
+			const int b = gComRzBot[uint(t) * COM_RZ_SLOTS + k];
+			if ((b < 0) || ((unit !is null) && (b == int(unit.id))))
+				continue;
+			if (ai.GetTeamUnit(Id(b)) !is null)
+				++cnt;
+		}
 	}
-	return false;
+	return cnt;
+}
+
+bool ComRezTaken(int t, CCircuitUnit@ unit)
+{
+	return ComRezCount(t, unit) >= ComRezMax();
+}
+
+// Publishes our claims on corpse t: its rot frame and the count, or -1 when none is left.
+void ComRezPublish(int t)
+{
+	int cnt = 0;
+	for (uint k = 0; k < COM_RZ_SLOTS; ++k) {
+		if (gComRzBot[uint(t) * COM_RZ_SLOTS + k] >= 0)
+			++cnt;
+	}
+	ai.PublishTeamValue("comrz" + t, (cnt > 0) ? float(gComRzEnd[t]) : -1.f);
+	ai.PublishTeamValue("comrzn" + t, float(cnt));
 }
 
 void ComRezRelease(int unitId)
 {
-	for (uint t = 0; t < gComRzBot.length(); ++t) {
-		if (gComRzBot[t] != unitId)
-			continue;
-		gComRzBot[t] = -1;
-		ai.PublishTeamValue("comrz" + t, -1.f);
+	for (uint t = 0; t < 256; ++t) {
+		bool had = false;
+		for (uint k = 0; k < COM_RZ_SLOTS; ++k) {
+			if (gComRzBot[t * COM_RZ_SLOTS + k] != unitId)
+				continue;
+			gComRzBot[t * COM_RZ_SLOTS + k] = -1;
+			had = true;
+		}
+		if (had)
+			ComRezPublish(int(t));
 	}
 }
 
+void ComRezClaim(int t, CCircuitUnit@ unit, int endF)
+{
+	if ((t < 0) || (t >= 256))
+		return;
+	int slot = -1;
+	for (uint k = 0; k < COM_RZ_SLOTS; ++k) {
+		const int b = gComRzBot[uint(t) * COM_RZ_SLOTS + k];
+		if (b == int(unit.id))
+			return;
+		if ((slot < 0) && ((b < 0) || (ai.GetTeamUnit(Id(b)) is null)))
+			slot = int(k);
+	}
+	if (slot < 0)
+		return;
+	gComRzBot[uint(t) * COM_RZ_SLOTS + uint(slot)] = int(unit.id);
+	gComRzEnd[t] = endF;
+	ComRezPublish(t);
+}
+
+// apex-patch (local) 168: the nearest seen, armed, mobile enemy ground or sea unit to at; -1 when there is none.
+float ComRezNear(const AIFloat3& in at)
+{
+	float best = -1.f;
+	const int n = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int i = 0; i < n; ++i) {
+		const int d = aiEnemyMgr.GetEnemyUnitDefAt(i);
+		if (!Catalog::ValidId(d) || Catalog::gFlyer[d] || !Catalog::gMobile[d] || (Catalog::gMaxRange[d] <= 0.f))
+			continue;
+		const int los = aiEnemyMgr.GetEnemyUnitLosAt(i);   // LOS 1, RADAR 2, HIDDEN 4, IGNORE 8, DYING 32, DEAD 64
+		if ((los < 0) || ((los & (4 | 8 | 32 | 64)) != 0) || ((los & 3) == 0))
+			continue;
+		const AIFloat3 p = aiEnemyMgr.GetEnemyUnitPosAt(i);
+		if (!OnMap(p))
+			continue;
+		const float k = p.distance2D(at);
+		if ((best < 0.f) || (k < best))
+			best = k;
+	}
+	return best;
+}
+
+int gNextComWaitLog = 0;
 IUnitTask@ RezzerComRescue(CCircuitUnit@ unit)
 {
 	if (!IsRezzer(unit))
@@ -1115,7 +1201,15 @@ IUnitTask@ RezzerComRescue(CCircuitUnit@ unit)
 				ai.ReadTeamValue(t, "comwz", -1.f));
 		if (!OnMap(at))
 			continue;
-		if ((RezThreat(unit, at) > CON_THREAT_VETO) || !RezSiteOk(unit, at))
+		// apex-patch (local) 168: the threat map reads 0 while enemies stand on the spot; the enemy list does not
+		const float nearD = ComRezNear(at);
+		const bool blocked = (nearD >= 0.f) && (nearD < ai.GetTunable("apex_com_rez_clear_r", TUNE_COM_REZ_CLEAR_R));
+		if (ai.frame >= gNextComWaitLog) {
+			gNextComWaitLog = ai.frame + 30 * SECOND;
+			AiLog(Factory::T() + "apex: com-rez t=" + ai.teamId + " corpse=" + t + " at=" + int(at.x) + "," + int(at.z)
+				+ " bots=" + ComRezCount(t, null) + "/" + ComRezMax() + " blocked=" + (blocked ? 1 : 0) + " near=" + int(nearD));
+		}
+		if (blocked || !RezSiteOk(unit, at))   // apex-patch (local) 168: RezSiteOk (reach and site) stays; only RezThreat is replaced
 			continue;
 		const int endF = int(wf) + COM_WRECK_FRESH_S * SECOND;
 		if (Requests::JoinArriveOn()
@@ -1125,10 +1219,8 @@ IUnitTask@ RezzerComRescue(CCircuitUnit@ unit)
 		IUnitTask@ rez = aiBuilderMgr.Enqueue(TaskB::Resurrect(
 				Task::Priority::HIGH, at, 100.f, 120 * SECOND, WRECK_RADIUS));
 		if (rez !is null) {
-			if (Requests::JoinArriveOn() && (t >= 0) && (t < int(gComRzBot.length()))) {
-				gComRzBot[t] = int(unit.id);
-				ai.PublishTeamValue("comrz" + t, float(endF));
-			}
+			if (Requests::JoinArriveOn())
+				ComRezClaim(t, unit, endF);   // apex-patch (local) 168
 			Requests::JoinTaken(Requests::JA_REZ, unit, null, rez, at, endF);
 			if (ai.frame >= gNextComRezLog) {
 				gNextComRezLog = ai.frame + 30 * SECOND;

@@ -846,6 +846,8 @@ int gChFiredAt = -1;      // review 109: the D-gun order rose; he keeps on it 2 
 int gChAwayUntil = 0;     // review 109: after a step away, no step away for 60 s (a T3 fleet off the coast)
 array<int> gChBanId;
 array<int> gChBanUntil;
+AIFloat3 gChLastAt;       // apex-patch (local) 168: where the target was last seen
+int gChMissN = 0;         // apex-patch (local) 168: whole seconds in a row with no T3 in sight
 
 bool ChOn() { return ai.GetTunable("apex_com_hunt", TUNE_COM_HUNT) > 0.f; }
 
@@ -884,6 +886,20 @@ bool ChWhere(int chId, AIFloat3 &out chAt)
 			return false;
 		chAt = aiEnemyMgr.GetEnemyUnitPosAt(chI);
 		return OnMap(chAt);
+	}
+	return false;
+}
+
+// apex-patch (local) 168: why a sighting failed. Returns whether the unit is in the enemy list; chLos is its raw flags (-1 when absent).
+bool ChProbe(int chId, int &out chLos)
+{
+	chLos = -1;
+	const int chN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int chI = 0; chI < chN; ++chI) {
+		if (int(aiEnemyMgr.GetEnemyUnitIdAt(chI)) != chId)
+			continue;
+		chLos = aiEnemyMgr.GetEnemyUnitLosAt(chI);
+		return true;
 	}
 	return false;
 }
@@ -1568,6 +1584,8 @@ bool ChTick(CCircuitUnit@ u)
 		ChTake(u);
 		gChMode = CH_HUNT;
 		gChFiredAt = -1;
+		gChLastAt = chNewAt;   // apex-patch (local) 168
+		gChMissN = 0;
 		gChDgo = u.DGunOrders();
 		u.CmdCloak(true);
 		u.SetDGunClose(true);
@@ -1577,7 +1595,38 @@ bool ChTick(CCircuitUnit@ u)
 		return true;
 	}
 	AIFloat3 chAt;
-	const bool chSeen = ChWhere(gChTarget, chAt);
+	bool chSeen = ChWhere(gChTarget, chAt);
+	bool chHold = false;   // apex-patch (local) 168: a miss inside the grace: he walks on to the last sighting after the retask/hurt/timeout checks
+	if (gChMode == CH_HUNT) {   // apex-patch (local) 168: a missed sighting does not end the hunt (spec 2026-12-19-apex-com-hunt-rez-design.md)
+		if (chSeen) {
+			gChLastAt = chAt;
+			gChMissN = 0;
+		} else {
+			int chMissLos;
+			const bool chMissIn = ChProbe(gChTarget, chMissLos);
+			int chReId, chReDef;
+			AIFloat3 chReAt;
+			int chGrace = int(ai.GetTunable("apex_com_hunt_grace", TUNE_COM_HUNT_GRACE));
+			if (chGrace > 5)
+				chGrace = 5;   // at most 5 s
+			const bool chReFound = (chGrace > 1) && ChFind(gChLastAt, 2.f * chDgr, chReId, chReDef, chReAt);   // grace 1 = the old behaviour: no reacquire
+			AiLog(Factory::T() + "apex: com-hunt t=" + ai.teamId + " ev=miss id=" + gChTarget
+				+ " inList=" + (chMissIn ? 1 : 0) + " los=" + chMissLos
+				+ " d=" + int(gChLastAt.distance2D(chHere)) + " reacq=" + (chReFound ? chReId : -1)
+				+ " miss=" + (gChMissN + 1));
+			if (chReFound) {
+				gChTarget = chReId;
+				gChTargetDef = chReDef;
+				gChLastAt = chReAt;
+				gChMissN = 0;
+				chAt = chReAt;
+				chSeen = true;
+			} else {
+				++gChMissN;
+				chHold = (gChMissN < chGrace) && OnMap(gChLastAt);
+			}
+		}
+	}
 	const float chDist = chSeen ? chAt.distance2D(chHere) : -1.f;
 	// review 109 (LIVE-CHECK): a builder task handed to him while script-free means the hold does not hold
 	IUnitTask@ chHas = u.task;
@@ -1591,7 +1640,18 @@ bool ChTick(CCircuitUnit@ u)
 		gChFiredAt = ai.frame;
 	if (gChMode == CH_HUNT) {
 		if (!chSeen) {
-			ChEnd(u, (gChFiredAt >= 0) ? "fired-gone" : "gone", chDist, chDgr);
+			if (chHold && (ai.frame - gChStartAt > 20 * SECOND)) {   // apex-patch (local) 168
+				ChBan(gChTarget, 60);
+				ChEnd(u, "timeout", chDist, chDgr);
+			} else if (chHold && (chHp < 0.25f)) {
+				ChEnd(u, "hurt", chDist, chDgr);
+			} else if (chHold) {
+				u.SetDGunClose(true);
+				u.CmdMoveTo(gChLastAt);
+				return true;
+			} else {
+				ChEnd(u, (gChFiredAt >= 0) ? "fired-gone" : "gone", chDist, chDgr);
+			}
 		} else if ((gChFiredAt >= 0) && (ai.frame - gChFiredAt >= 2 * SECOND)) {
 			ChEnd(u, "fired", chDist, chDgr);
 		} else if (ai.frame - gChStartAt > 20 * SECOND) {
