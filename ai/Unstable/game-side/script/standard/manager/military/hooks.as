@@ -410,7 +410,8 @@ void SpamShellLog(CCircuitUnit@ unit, const AIFloat3& in to, bool redirect)
 int SpamSend(CCircuitUnit@ unit, const CCircuitDef@ cdef)
 {
 	// while the T1 lab is still the ground army (no T2 land plant), its Pawns and Grunts are the army, not spam
-	if (!SpamSendOn() || !SpamPhase() || (Market::TopOwnLandPlantTier() < 2) || !IsFodder(cdef))
+	// apex-patch (local) 214: a T1 land unit a floating seat finishes goes the same way (Market::FcySends), the fodder cost bar aside.
+	if (!SpamSendOn() || !SpamPhase() || (Market::TopOwnLandPlantTier() < 2) || !(IsFodder(cdef) || Market::FcySends(cdef)))
 		return 0;
 	const int id = int(unit.id);
 	if (id < 0)
@@ -427,7 +428,8 @@ int SpamSend(CCircuitUnit@ unit, const CCircuitDef@ cdef)
 		if (!SpamPick(unit, here, 0, to))
 			return 0;
 	}
-	NotePostureDef(cdef, true);
+	if (IsFodder(cdef))   // apex-patch (local) 214: a unit sent only because its seat floats does not turn its def into fodder
+		NotePostureDef(cdef, true);
 	// Under the stock army a combat def's script orders are dropped (StockDropUnit): both first tests sent nothing.
 	unit.SetScriptFree(true);
 	unit.CmdMoveTo(to);
@@ -1095,6 +1097,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		return null;
 	if (HrTake(unit))   // apex-patch (local) 127 (review: first, as SrHolds): the Isthmus island hover raids hold
 		return null;   // a held hover is never re-elected, and stock control never takes one first
+	if (FhrTake(unit))   // apex-patch (local) 214: a seat with a hover plant holds its armed hovers for raid packs on any map (raid.as)
+		return null;
 	if (GgcTake(unit))   // apex-patch (local) 142: a guard of the host's rising gantry keeps its post, and one is taken while short
 		return null;
 	if (MobAnMine(unit))   // apex-patch (local) 99q: posted, never elected into squads or support

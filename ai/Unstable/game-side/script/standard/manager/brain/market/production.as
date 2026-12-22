@@ -2246,12 +2246,184 @@ CCircuitDef@ SpamLineDef(CCircuitUnit@ fac)
 	return Catalog::Def(best);
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 214 (spec docs/superpowers/specs/2026-12-21-apex-float-aggression-design.md D3): THE FLOAT CYCLES. While the seat
+// floats (want_energy.as FloatOn), once a T2 plant stands, every T1 land plant builds each armed land unit it can make in turn (the
+// units are sent into an enemy base by hooks.as SpamSend), every T1 shipyard its armed subs, its AA ship and its two dearest armed
+// ships (the fleet and the sub packs take them), and every hover plant its armed hovers (hover raid packs, raid.as). A constructor, a
+// resurrection unit, a scout or an unarmed unit the normal rules want is built in between.
+// ACCEPTED: a plant of the cycle ignores the army gap and the unit rotation; the cycle is the order while it floats.
+//------------------------------------------------------------------------------
+array<int> gFcyKind;      // per plant def id: 1 + kind (0 not worked out yet); kind 0 none, 1 T1 land, 2 T1 shipyard, 3 hover plant
+array<int> gFcyHov;       // per def id: 1 + (hover ? 1 : 0), 0 not worked out yet
+array<int> gFcyCur;       // per plant (unit id): the next place in its cycle
+int gFcyLogAt = 0;
+
+bool FcyIsHover(int fcD)
+{
+	if (int(gFcyHov.length()) <= Catalog::gDefCount)
+		gFcyHov.resize(uint(Catalog::gDefCount + 1));
+	if (gFcyHov[uint(fcD)] == 0)
+		gFcyHov[uint(fcD)] = IsHoverDef(fcD) ? 2 : 1;
+	return gFcyHov[uint(fcD)] == 2;
+}
+
+// an armed fighting unit that does not fly, fixed by its def alone (no availability or reach)
+bool FcyArmedAny(int fcD)
+{
+	return Catalog::ValidId(fcD) && Catalog::gMobile[fcD] && !Catalog::gBuilder[fcD] && !Catalog::gRezzer[fcD]
+		&& !Catalog::gFlyer[fcD] && !Catalog::gKamikaze[fcD] && (Catalog::gDps[fcD] > 0.f) && (Catalog::gCostM[fcD] > 0.f);
+}
+
+// ...and it hits ground
+bool FcyArmedShape(int fcD)
+{
+	return FcyArmedAny(fcD) && Catalog::gHitsLand[fcD] && (Catalog::gSurfDps[fcD] > 0.f);
+}
+
+// the armed land unit a T1 land plant cycles and SpamSend sends in: not a hover (the packs take those) and not a boat
+bool FcyLandShape(int fcD)
+{
+	return FcyArmedShape(fcD) && !Catalog::gFloater[fcD] && !Catalog::gSub[fcD] && (DefTier(fcD) == 1) && !FcyIsHover(fcD);
+}
+
+// hooks.as SpamSend: this finished unit goes into an enemy base because its seat floats
+bool FcySends(const CCircuitDef@ fcCd)
+{
+	return (fcCd !is null) && FloatOn() && FcyLandShape(int(fcCd.id));
+}
+
+// 1 a T1 land plant, 2 a T1 shipyard, 3 a hover plant (most of its armed units hover), 0 none
+int FcyKind(int fcFd)
+{
+	if (!Catalog::ValidId(fcFd) || Catalog::gMobile[fcFd] || (Catalog::gBuildsList[fcFd].length() == 0))
+		return 0;
+	if (int(gFcyKind.length()) <= Catalog::gDefCount)
+		gFcyKind.resize(uint(Catalog::gDefCount + 1));
+	if (gFcyKind[uint(fcFd)] != 0)
+		return gFcyKind[uint(fcFd)] - 1;
+	int fcHov = 0;
+	int fcAll = 0;
+	const array<int>@ fcB = Catalog::gBuildsList[fcFd];
+	for (uint fcI = 0; fcI < fcB.length(); ++fcI) {
+		if (!FcyArmedShape(fcB[fcI]))
+			continue;
+		++fcAll;
+		if (FcyIsHover(fcB[fcI]))
+			++fcHov;
+	}
+	int fcK = 0;
+	if (AirPlant(fcFd))
+		fcK = 0;   // a seaplane platform or an air plant is not a cycle plant
+	else if ((fcHov > 0) && (2 * fcHov >= fcAll))
+		fcK = 3;
+	else if (PlantTier(fcFd) == 1) {
+		if (PlantClass(fcFd) == PC_WATER)
+			fcK = 2;
+		else if ((PlantClass(fcFd) == PC_LAND) && !AirPlant(fcFd))
+			fcK = 1;
+	}
+	gFcyKind[uint(fcFd)] = fcK + 1;
+	return fcK;
+}
+
+// the defs this plant cycles now, in build-list order (ships: subs, then the AA ship, then the two dearest armed ships)
+array<int> FcyList(int fcFd, int fcKind)
+{
+	array<int> fcOut;
+	const array<int>@ fcB = Catalog::gBuildsList[fcFd];
+	int fcAa = -1, fcTop1 = -1, fcTop2 = -1;
+	for (uint fcI = 0; fcI < fcB.length(); ++fcI) {
+		const int fcD = fcB[fcI];
+		if (!FcyArmedAny(fcD) || !Catalog::gAvailable[fcD] || ReachDead(fcD))
+			continue;
+		if (fcKind == 1) {
+			if (!FcyArmedShape(fcD))
+				continue;
+			if (FcyLandShape(fcD))
+				fcOut.insertLast(fcD);
+		} else if (fcKind == 3) {
+			if (FcyArmedShape(fcD) && FcyIsHover(fcD))
+				fcOut.insertLast(fcD);
+		} else if (Catalog::gSub[fcD]) {
+			fcOut.insertLast(fcD);
+		} else if (Catalog::gFloater[fcD]) {
+			if (Catalog::gRole[fcD] == int(Unit::Role::AA.type)) {
+				if ((fcAa < 0) || (Catalog::gCostM[fcD] > Catalog::gCostM[fcAa]))
+					fcAa = fcD;
+			} else if ((fcTop1 < 0) || (Catalog::gCostM[fcD] > Catalog::gCostM[fcTop1])) {
+				fcTop2 = fcTop1;
+				fcTop1 = fcD;
+			} else if ((fcTop2 < 0) || (Catalog::gCostM[fcD] > Catalog::gCostM[fcTop2])) {
+				fcTop2 = fcD;
+			}
+		}
+	}
+	if (fcAa >= 0)
+		fcOut.insertLast(fcAa);
+	if (fcTop1 >= 0)
+		fcOut.insertLast(fcTop1);
+	if (fcTop2 >= 0)
+		fcOut.insertLast(fcTop2);
+	return fcOut;
+}
+
+CCircuitDef@ FcyOrder(CCircuitUnit@ fcFac, int fcLine, int fcSlot)
+{
+	if ((fcFac is null) || (fcFac.circuitDef is null) || !FloatOn() || EcoOnly())
+		return null;
+	const int fcFd = int(fcFac.circuitDef.id);
+	const int fcKind = FcyKind(fcFd);
+	if (fcKind == 0)
+		return null;
+	// the cycles start once a T2 plant stands, as the spam line did (SpamPhase); the land cycle needs the send to run
+	if (fcKind == 1) {
+		if (!Military::SpamSendOn() || !Military::SpamPhase() || (TopOwnLandPlantTier() < 2))
+			return null;
+	} else if ((TopOwnLandPlantTier() < 2) && (TopOwnWaterPlantTier() < 2)) {
+		return null;
+	}
+	if (HardEStall() || (Brain::YardSlot(fcFac.id) >= 0) || (Perf::LagSeverity() > 0.f))
+		return null;
+	// the seat's own base is under a raid (197): the units defend, normal production
+	if (Military::RhfOn() && Military::gRsqLive && (Military::gRsqRank == 1))
+		return null;
+	const array<int> fcL = FcyList(fcFd, fcKind);
+	const int fcId = int(fcFac.id);
+	if ((fcL.length() == 0) || (fcId < 0))
+		return null;
+	// what the normal rules want and the cycle leaves alone: a constructor, a rez unit, a scout, an unarmed unit, and a forced
+	// order (anti-air, an owed anti-nuke or stockpile unit)
+	CCircuitDef@ fcOwn = ConOrderT3(fcFac, fcLine, fcSlot);
+	if (fcOwn !is null) {
+		const int fcOd = int(fcOwn.id);
+		if (Catalog::gBuilder[fcOd] || Catalog::gRezzer[fcOd] || (Catalog::gDps[fcOd] <= 0.f) || IsLateScout(fcOd)
+			|| (Catalog::gRole[fcOd] == int(Unit::Role::AA.type)) || Catalog::gAntiNuke[fcOd] || Catalog::gStock[fcOd])
+			return fcOwn;
+	}
+	if (fcId >= int(gFcyCur.length()))
+		gFcyCur.resize(uint(fcId + 1024));
+	const int fcPick = fcL[uint(gFcyCur[uint(fcId)] % int(fcL.length()))];
+	++gFcyCur[uint(fcId)];
+	if (ai.frame >= gFcyLogAt) {
+		gFcyLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: float-cycle t=" + ai.teamId + " " + fcFac.circuitDef.GetName() + " #" + fcId + " kind=" + fcKind
+			+ " pick=" + Catalog::Def(fcPick).GetName() + " of=" + fcL.length());
+	}
+	return Catalog::Def(fcPick);
+}
+
 // THE SPAM LAB KEEPS WHAT ONLY IT MAKES: its own pick first; a rez bot or a constructor keeps the order (the T1 bot
 // lab is often the only source of both), anything else is spam
 CCircuitDef@ ConOrderFor(CCircuitUnit@ fac, int line, int slot)
 {
 	if (fac is null)
 		return null;
+	{   // apex-patch (local) 214: a seat that floats cycles its T1 land / sea / hover plants (above)
+		CCircuitDef@ fcyDef = FcyOrder(fac, line, slot);
+		if (fcyDef !is null)
+			return fcyDef;
+	}
 	CCircuitDef@ sp = SpamLineDef(fac);
 	if (sp is null)
 		return ConOrderT3(fac, line, slot);
@@ -2533,7 +2705,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	const float richGap = RichArmyGapM();
 	const float waterGap = WaterArmyGap(int(fac.circuitDef.id));
 	const bool t3sxOvf = T3sxOverflow() && !EcoRoleGrowing();   // apex-patch (local) 181: overflowing metal builds army at every plant, also with the target met
-	if (!t3sxOvf && (ceilNeed <= 0) && !gMexOpen && (upD <= 0.5f) && (bpGap <= 0.5f)
+	const bool flgOn = FloatOn();   // apex-patch (local) 214: a seat that floats makes every plant work (the gate, the yield, the gap floor, the skips below)
+	if (!t3sxOvf && !flgOn && (ceilNeed <= 0) && !gMexOpen && (upD <= 0.5f) && (bpGap <= 0.5f)
 		&& (armyT0 - armyHave <= 0.5f)
 		&& (AARoleGap(false, armyT0) <= 0.5f) && (AARoleGap(true, armyT0) <= 0.5f)
 		&& (richGap <= 0.5f) && (waterGap <= 0.5f)
@@ -2673,8 +2846,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	const bool airLine = AirPlant(fid);
 	// apex_air_yield: one rule for every plant, compared on what hits the ground.
 	const bool yieldAll = PlantYieldAll();
-	if (wasting || t3sxOvf) {   // apex-patch (local) 181: overflow ends the yield too
-		gYieldLog = wasting ? " yield=off(wasting)" : " yield=off(overflow)";
+	if (wasting || t3sxOvf || flgOn) {   // apex-patch (local) 181: overflow ends the yield too; 214: so does floating
+		gYieldLog = wasting ? " yield=off(wasting)" : (flgOn ? " yield=off(float)" : " yield=off(overflow)");
 	} else if (airLine && !yieldAll) {
 		gYieldLog = " yield=off(air)";
 	} else {
@@ -2747,7 +2920,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	// apex-patch (local) 181: a lower land lab over its share of the metal delivered takes no army unit, but the cover gap and the raid
 	// answer (RaidGapM below) stay open; while metal overflows every plant is owed army worth its own build rate over the fill window.
 	// ACCEPTED: the energy rules still decide what is built while metal overflows.
-	const bool t3sxHold = !t3sxOvf && !airLine && T3sxHolds(fid);
+	const bool t3sxHold = !t3sxOvf && !flgOn && !airLine && T3sxHolds(fid);   // apex-patch (local) 214: not while floating
 	if (t3sxHold) {
 		float t3sxKeep = Military::CoverNeedM() - armyFlight0;
 		if (t3sxKeep < 0.f)
@@ -2758,7 +2931,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		}
 		richBal = 0.f;
 		gYieldLog += " t3share=hold";
-	} else if (t3sxOvf) {
+	} else if (t3sxOvf || flgOn) {   // apex-patch (local) 214: floating is overflow for every plant, a gantry or not
 		const float t3sxFloor = FacMetalRate(fac) * armyFillS;
 		if (armyGap < t3sxFloor) {
 			armyGap = t3sxFloor;
@@ -3468,6 +3641,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			const float nmShort = NmShort(d, nmCapD);
 			if ((ai.GetTunable("apex_record_bite", TUNE_RECORD_BITE) > 0.f)
 				&& (nmShort <= 0.f)   // apex-patch (local) 105: a kind the fleet is short of is not dropped on its record
+				&& !flgOn   // apex-patch (local) 214: a losing trade beats throwing the metal away, at every plant
 				&& !(spill && (TopOwnLandPlantTier() - DefTier(d) <= 1))   // rich at T2 masses T1; at T3 it is only unit count (his 10-19: T1 Janus at T3)
 				&& (RecordRaw(d) < 1.f)
 				&& (ai.RecordCount(Catalog::Def(d), -1) > 0)
@@ -3480,12 +3654,12 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 			// A full bank does not bring the outgrown tier back (his 10-19: "fewer stronger units is what I've always
 			// advocated for"): lifted, his Odderon army at minute 38 was Thugs, Garpikes and Hammers beside a Krow.
-			if (!(spill && (ai.GetTunable("apex_spill_outgrown", TUNE_SPILL_OUTGROWN) > 0.f) && (TopOwnLandPlantTier() - DefTier(d) <= 1)) && Outgrown(d) && !BeatsHigherTiers(d)) {
+			if (!flgOn && !(spill && (ai.GetTunable("apex_spill_outgrown", TUNE_SPILL_OUTGROWN) > 0.f) && (TopOwnLandPlantTier() - DefTier(d) <= 1)) && Outgrown(d) && !BeatsHigherTiers(d)) {   // apex-patch (local) 214: floating lifts the tier limit
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":outgrown";
 				continue;
 			}
-			if (T3Weak(d, fid, prods)) {   // apex-patch (local) 125: match their heaviest T3
+			if (!flgOn && T3Weak(d, fid, prods)) {   // apex-patch (local) 125: match their heaviest T3; 214: not while floating
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":t3weak";
 				continue;

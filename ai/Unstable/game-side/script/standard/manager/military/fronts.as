@@ -1259,8 +1259,9 @@ bool FrCountStep()
 // D5: the state of each front
 void FrDecide(bool frEst, bool frTeam)
 {
-	const float frAt = ai.GetTunable("apex_local_push_at", TUNE_LOCAL_PUSH_AT);
-	const float frBackAt = ai.GetTunable("apex_local_push_back", TUNE_LOCAL_PUSH_BACK);   // apex-patch (local) 211: the end line (FR_END_AT in 207)
+	const float frAtBase = ai.GetTunable("apex_local_push_at", TUNE_LOCAL_PUSH_AT);
+	const float frAt = FlgPushAtOr(frAtBase);   // apex-patch (local) 214: the float bar while the team floats
+	const float frBackAt = FlgPushBackOr(ai.GetTunable("apex_local_push_back", TUNE_LOCAL_PUSH_BACK));   // apex-patch (local) 211: the end line (FR_END_AT in 207); 214: the float one
 	for (uint frI = 0; frI < gFrF.length(); ++frI) {
 		FrFront@ frF = gFrF[frI];
 		float frFala = 0.f;
@@ -1300,6 +1301,9 @@ void FrDecide(bool frEst, bool frTeam)
 				frF.kills = 0;
 				frF.falaPrev = -1.f;
 				FrLog(frF, "gather");
+				if ((frAt < frAtBase) && (frR < frAtBase))   // apex-patch (local) 214: the lower bar of a floating team started it
+					AiLog(Factory::T() + "apex: float-push t=" + ai.teamId + " kind=front ratio=" + formatFloat(frR, "", 0, 2)
+						+ " at=" + formatFloat(frAt, "", 0, 2) + " ours=" + int(frF.ours) + " theirs=" + int(frF.theirs));
 			}
 			continue;
 		}
@@ -1342,8 +1346,8 @@ void FrDecide(bool frEst, bool frTeam)
 void FrJoin(bool frTeam)
 {
 	const uint frNs = gFrSId.length();
-	const float frAt = ai.GetTunable("apex_local_push_at", TUNE_LOCAL_PUSH_AT);
-	const float frBackAt = ai.GetTunable("apex_local_push_back", TUNE_LOCAL_PUSH_BACK);   // apex-patch (local) 211: the line a joined seat's own front must stay over
+	const float frAt = FlgPushAtOr(ai.GetTunable("apex_local_push_at", TUNE_LOCAL_PUSH_AT));   // apex-patch (local) 214: the float bar while the team floats
+	const float frBackAt = FlgPushBackOr(ai.GetTunable("apex_local_push_back", TUNE_LOCAL_PUSH_BACK));   // apex-patch (local) 211: the line a joined seat's own front must stay over; 214: the float one
 	const float frJoinR = ai.GetTunable("apex_local_join_r", TUNE_LOCAL_JOIN_R);   // 211: FAL_REACH in 207
 	gFrSA.resize(0);
 	for (uint frI = 0; frI < frNs; ++frI)

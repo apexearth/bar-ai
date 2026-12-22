@@ -1993,6 +1993,19 @@ const float TUNE_ALARM_REST_S = 60.f;   // [seconds] apex-patch (local) 212: a s
 const float TUNE_ALARM_SHARE = 0.5f;   // apex-patch (local) 212: of the seats that would answer one alarm at most this share (rounded up, the nearest first) answer (1 = all, as in 207)
 const float TUNE_ALARM_PER_FRONT = 1.f;   // [toggle 0/1] apex-patch (local) 213: one alarm clock per front: the age counts from the earliest ask start among the front's seats, and at apex_alarm_max_s every seat of the front ends and rests (0 = each seat on its own clock, as in 212)
 const float TUNE_ALARM_SURGE = 2.f;   // [ratio] apex-patch (local) 213: in a front's rest a seat may ask when the enemy seen at its hold point is this many times what it saw when the rest began (0 = never in a rest)
+const float TUNE_FLOAT_AGGR = 1.f;   // [toggle 0/1] apex-patch (local) 214: a seat that throws metal away (bank at apex_float_on of storage for apex_float_on_s) makes every plant produce, cycles its T1 land / sea / hover plants and sends the units out, and the team pushes earlier while it floats (0 = 213 exactly)
+const float TUNE_FLOAT_ON = 0.9f;   // [share of storage] apex-patch (local) 214: the metal bank at or over this share, held apex_float_on_s, starts floating
+const float TUNE_FLOAT_ON_S = 30.f;   // [seconds] apex-patch (local) 214: the bank must stay over apex_float_on this long
+const float TUNE_FLOAT_FROM_S = 120.f;   // [seconds] apex-patch (local) 214: no floating before this game time (the start bank is full and not thrown away)
+const float TUNE_FLOAT_OFF = 0.5f;   // [share of storage] apex-patch (local) 214: floating ends when the metal bank is under this share
+const float TUNE_FLOAT_TEAM = 0.8f;   // [share of storage] apex-patch (local) 214: the team floats when the mean metal bank share of its fresh seats is at least this (it ends 0.1 under)
+const float TUNE_FLOAT_PUSH_AT = 0.8f;   // [ratio] apex-patch (local) 214: while the team floats the push (and a front's attack) starts at this ratio of ours over theirs (1.0 otherwise)
+const float TUNE_FLOAT_PUSH_BACK = 0.5f;   // [ratio] apex-patch (local) 214: while the team floats the push (and a front's attack) turns back under this ratio (apex_hold_push_back and apex_local_push_back otherwise)
+const float TUNE_HOVER_RAID = 1.f;   // [toggle 0/1] apex-patch (local) 214: a seat that owns a hover plant holds its armed hovers at a rally and raids with packs on any map (127's table stays on Supreme Isthmus at its seats; 0 = 127 only)
+const float TUNE_HOVER_RAID_MIN = 4.f;   // [units] apex-patch (local) 214: the smallest hover pack that launches (half of it, at least 2, while the seat floats)
+const float TUNE_HOVER_RAID_MARGIN = 1.5f;   // [ratio] apex-patch (local) 214: the pack's metal over the enemy's armed metal within 1000 of the target that launches it
+const float TUNE_HOVER_RAID_KEEP = 0.5f;   // [share] apex-patch (local) 214: a pack under this share of its launch count goes back
+const float TUNE_HOVER_RAID_BAN_S = 300.f;   // [seconds] apex-patch (local) 214: a target the pack could get no nearer to in 60 s is banned this long
 const float TUNE_HOLD_AHEAD_WIN = 600.f;   // [elmos] apex-patch (local) 212: a seat whose front is at 1.0 or more by the seen count, with no alarm, holds this far ahead of its forward-most tower (150 = as in 207)
 const float TUNE_SEEN_COUNT = 1.f;   // [toggle 0/1] apex-patch (local) 210: the attack decisions (the team push, the fronts, the alarm, the pressed test) count the enemy army seen now (in sight or on radar), radar dots at apex_blip_w, and only the towers that reach the front's route; production, anti-air and strikes keep the full estimate (0 = every reading as in 207)
 const float TUNE_SEEN_MEM_S = 0.f;   // [seconds] apex-patch (local) 210: an enemy unit that left our sight and radar still counts as seen this long

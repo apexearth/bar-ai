@@ -136,6 +136,61 @@ bool HopFresh(int hopT, const string &in hopKey, int hopS)
 	return (hopF >= 0.f) && (ai.frame - int(hopF) <= hopS * SECOND);
 }
 
+// apex-patch (local) 214 (spec docs/superpowers/specs/2026-12-21-apex-float-aggression-design.md D5): THE TEAM FLOATS when the mean metal bank
+// share (Market::TV_FLGK) of the fresh seats is at least apex_float_team (it ends 0.1 under, so the line does not flip); then the push
+// starts at apex_float_push_at and turns back under apex_float_push_back, and so do a front's attack and its turn-back (fronts.as).
+// ACCEPTED: pushes at that ratio will sometimes lose more army; the alternative is metal thrown away.
+int gFlgTeamAt = -1;
+bool gFlgTeam = false;
+bool FlgTeam()
+{
+	if (ai.GetTunable("apex_float_aggr", TUNE_FLOAT_AGGR) <= 0.f)
+		return false;
+	if (ai.frame < gFlgTeamAt)
+		return gFlgTeam;
+	gFlgTeamAt = ai.frame + SECOND;
+	float flgSum = 0.f;
+	int flgN = 0;
+	array<Id>@ flgMates = ai.GetTeamIds();
+	for (uint flgI = 0; (flgMates !is null) && (flgI < flgMates.length()); ++flgI) {
+		const int flgT = int(flgMates[flgI]);
+		if (!HopFresh(flgT, TV_HOPB, 15))
+			continue;
+		flgSum += ai.ReadTeamValue(flgT, Market::TV_FLGK, 0.f);
+		++flgN;
+	}
+	const float flgMean = (flgN > 0) ? (flgSum / float(flgN)) : 0.f;
+	const float flgAt = ai.GetTunable("apex_float_team", TUNE_FLOAT_TEAM);
+	const bool flgWas = gFlgTeam;
+	gFlgTeam = (flgN > 0) && (flgMean >= (flgWas ? (flgAt - 0.1f) : flgAt));
+	if (gFlgTeam != flgWas)
+		AiLog(Factory::T() + "apex: float-aggr t=" + ai.teamId + " ev=team-" + (gFlgTeam ? "on" : "off") + " mean=" + formatFloat(flgMean, "", 0, 2)
+			+ " seats=" + flgN);
+	return gFlgTeam;
+}
+
+// the team push's start ratio: apex_float_push_at while the team floats, else 1.0 as before
+float HopPushAt()
+{
+	return FlgPushAtOr(HOP_PUSH_AT);
+}
+
+// a front's start (or turn-back) ratio: the float one while the team floats, else the base the caller read
+float FlgPushAtOr(float flgBase)
+{
+	if (!FlgTeam())
+		return flgBase;
+	const float flgV = ai.GetTunable("apex_float_push_at", TUNE_FLOAT_PUSH_AT);
+	return (flgV < flgBase) ? flgV : flgBase;
+}
+float FlgPushBackOr(float flgBase)
+{
+	if (!FlgTeam())
+		return flgBase;
+	const float flgV = ai.GetTunable("apex_float_push_back", TUNE_FLOAT_PUSH_BACK);
+	return (flgV < flgBase) ? flgV : flgBase;
+}
+
 // the lowest living seat of ours
 int HopLeader()
 {
@@ -161,7 +216,7 @@ void HopSeat()
 {
 	gHopEco = Market::EcoRoleGrowing();
 	// from under 1x until over 1.1x, so the spending does not flip at the line
-	gHopBehind = (gHopRatio >= 0.f) && (gHopRatio < (gHopBehind ? 1.1f : HOP_PUSH_AT));
+	gHopBehind = (gHopRatio >= 0.f) && (gHopRatio < (gHopBehind ? 1.1f : HopPushAt()));   // apex-patch (local) 214: the float line while the team floats (the spending follows the push)
 	gHopMul = (HopPush() && !gHopEco) ? ai.GetTunable("apex_hold_push_army", TUNE_HOLD_PUSH_ARMY) : 1.f;
 	gHopFirst = (HopPush() || HopBehind()) && !gHopEco && (Factory::gFactoryCount > 0)
 		&& (float(Market::ConsOwnedAny()) >= ai.GetTunable("apex_con_base", TUNE_CON_BASE));
@@ -558,7 +613,8 @@ void HopLead()
 	const float hopRA = (hopEst > 1.f) ? (hopOurA / hopDiv) : -1.f;
 	// 210: the full estimate "theirs" in the log lines; the ratio is against hopFoe (the army seen now with apex_seen_count)
 	// apex-patch (local) 211: the push ends under apex_hold_push_back (HOP_BACK_AT, 0.8, in 207; now 0.7)
-	const float hopBackAt = ai.GetTunable("apex_hold_push_back", TUNE_HOLD_PUSH_BACK);
+	const float hopBackAt = FlgPushBackOr(ai.GetTunable("apex_hold_push_back", TUNE_HOLD_PUSH_BACK));   // apex-patch (local) 214: apex_float_push_back while the team floats
+	const float hopPushAt = HopPushAt();   // 214: the start line
 	// 204: under hopBackAt without the answering seats alone ends the attack only after HOP_SURE_S (an alarm's coming and going
 	// must not flip it, and the alarm's own delays hold first); under it with them as well, at once as before
 	if (hopLoc && (hopR >= 0.f) && (hopR < hopBackAt)) {
@@ -600,7 +656,7 @@ void HopLead()
 		hopC = AIFloat3(hopCx / hopAll, 0.f, hopCz / hopAll);
 
 	const int hopWas = gHopLeadPhase;
-	if (hopAlarm || (hopR < 0.f) || (hopR < HOP_PUSH_AT))
+	if (hopAlarm || (hopR < 0.f) || (hopR < hopPushAt))
 		gHopOverAt = -1;
 	else if (gHopOverAt < 0)
 		gHopOverAt = ai.frame;
@@ -612,6 +668,9 @@ void HopLead()
 		{
 			gHopLeadPhase = HOP_GATHER;
 			gHopGatherAt = ai.frame;
+			if ((hopPushAt < HOP_PUSH_AT) && (hopR < HOP_PUSH_AT))   // 214: the lower bar of a floating team is what starts it
+				AiLog(Factory::T() + "apex: float-push t=" + ai.teamId + " kind=team ratio=" + formatFloat(hopR, "", 0, 2)
+					+ " at=" + formatFloat(hopPushAt, "", 0, 2) + " ours=" + int(hopOur) + " theirs=" + int(hopEst));
 		}
 	} else if (hopBack) {   // 204: hopR under HOP_BACK_AT, as before, unless an alarm alone made it so for less than HOP_SURE_S
 		gHopLeadPhase = HOP_HOLD;
@@ -928,6 +987,7 @@ void HopGift()
 	if (ai.frame < gHopGiftAt)
 		return;
 	gHopGiftAt = ai.frame + 5 * SECOND;
+	Market::FloatOn();   // apex-patch (local) 214: the seat's float state and its published bank share are read at least every 5 s
 	const float hopSt = Eco::MStor();
 	const float hopCur = Eco::MCur();
 	const float hopFill = (hopSt > 1.f) ? (hopCur / hopSt) : 1.f;

@@ -1474,6 +1474,62 @@ float BkSpareM()
 	return gBkSpare;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 214 (spec docs/superpowers/specs/2026-12-21-apex-float-aggression-design.md): A SEAT THAT FLOATS (user 2026-12-21:
+// "we are wasting metal in that game, our aggression should increase ... all factories producing and sending units to the front").
+// Floating starts when the metal bank has been at apex_float_on of storage for apex_float_on_s and ends under apex_float_off. Read by
+// production (every plant works, the cycles), the spam send, the plant retire law and the team push; published to the team.
+//------------------------------------------------------------------------------
+const string TV_FLGON = "flgon";   // 1 while this seat floats, else 0
+const string TV_FLGK = "flgk";     // its metal bank, share of storage
+int gFlgFrame = -1;
+bool gFlgOn = false;
+int gFlgOverAt = -1;
+int gFlgPubAt = 0;
+
+void FlgRefresh()
+{
+	if (gFlgFrame == ai.frame)
+		return;
+	gFlgFrame = ai.frame;
+	if (ai.GetTunable("apex_float_aggr", TUNE_FLOAT_AGGR) <= 0.f) {
+		gFlgOn = false;
+		gFlgOverAt = -1;
+		return;
+	}
+	const float flgSt = Eco::MStor();
+	const float flgShare = (flgSt > 1.f) ? (Eco::MCur() / flgSt) : 0.f;
+	if (!gFlgOn) {
+		if ((ai.frame >= int(ai.GetTunable("apex_float_from_s", TUNE_FLOAT_FROM_S)) * SECOND)   // ACCEPTED: the start bank is full and is not thrown away
+			&& (flgShare >= ai.GetTunable("apex_float_on", TUNE_FLOAT_ON))) {
+			if (gFlgOverAt < 0) {
+				gFlgOverAt = ai.frame;
+			} else if (ai.frame - gFlgOverAt >= int(ai.GetTunable("apex_float_on_s", TUNE_FLOAT_ON_S)) * SECOND) {
+				gFlgOn = true;
+				AiLog(Factory::T() + "apex: float-aggr t=" + ai.teamId + " ev=on bank=" + int(Eco::MCur()) + " stor=" + int(flgSt));
+			}
+		} else {
+			gFlgOverAt = -1;
+		}
+	} else if (flgShare < ai.GetTunable("apex_float_off", TUNE_FLOAT_OFF)) {
+		gFlgOn = false;
+		gFlgOverAt = -1;
+		AiLog(Factory::T() + "apex: float-aggr t=" + ai.teamId + " ev=off bank=" + int(Eco::MCur()) + " stor=" + int(flgSt));
+	}
+	if (ai.frame >= gFlgPubAt) {
+		gFlgPubAt = ai.frame + 5 * SECOND;
+		ai.PublishTeamValue(TV_FLGON, gFlgOn ? 1.f : 0.f);
+		ai.PublishTeamValue(TV_FLGK, flgShare);
+	}
+}
+
+// this seat floats now
+bool FloatOn()
+{
+	FlgRefresh();
+	return gFlgOn;
+}
+
 // THE BANK IS PINNED: we are producing more energy than we consume, right now,
 // whatever the surplus arithmetic says.
 //
