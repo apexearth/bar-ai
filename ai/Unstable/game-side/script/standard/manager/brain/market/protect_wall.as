@@ -1411,7 +1411,40 @@ Want@ CfLltWant(CCircuitUnit@ clU)
 	return clW;
 }
 // The free wall slot in the zone nearest the foe: no heavy (standing or ordered) within 350.
-bool HfSlot(AIFloat3& out hfAt)
+// apex-patch (local) 118: SKIP A SPOT WE JUST FAILED AT. A quarter of the front no-paths were followed by a new order
+// within 250 of the same spot; the block marks (sites.as BlockPoll) knew, the slot pickers never asked.
+int gHfMarkSkip = 0;
+bool HfSpotMarked(const AIFloat3& in hfP, int hfD)
+{
+	if (ai.GetTunable("apex_front_skip_mark", TUNE_FRONT_SKIP_MARK) <= 0.f)
+		return false;
+	if (!NearBlockedDef(hfP, hfD))
+		return false;
+	++gHfMarkSkip;
+	return true;
+}
+// 118: a block mark on a front tower, and what stands around it (is the site walled in by towers?)
+void HfMarkLog(const AIFloat3& in fmkP, int fmkD)
+{
+	HfIds();
+	if ((fmkD <= 0) || ((gHfHeavyId.find(fmkD) < 0) && (gHfScreenId.find(fmkD) < 0)))
+		return;
+	int fmkTow = 0;
+	const array<float>@ fmkAd = ai.GetAllyDefences();
+	if (fmkAd !is null) {
+		for (uint fmkK = 0; fmkK + 2 < fmkAd.length(); fmkK += 3) {
+			const AIFloat3 fmkQ(fmkAd[fmkK], 0.f, fmkAd[fmkK + 1]);
+			if (fmkQ.distance2D(fmkP) <= 200.f)
+				++fmkTow;
+		}
+	}
+	array<AIFloat3> fmkH, fmkS;
+	HfStanding(gHfHeavyId, fmkP, 200.f, fmkH);
+	HfStanding(gHfScreenId, fmkP, 200.f, fmkS);
+	AiLog(Factory::T() + "apex: front-mark t=" + ai.teamId + " def=" + Catalog::Def(fmkD).GetName()
+		+ " at=" + int(fmkP.x) + "," + int(fmkP.z) + " towers=" + fmkTow + " own=" + (fmkH.length() + fmkS.length()));
+}
+bool HfSlot(AIFloat3& out hfAt, int hfD)
 {
 	hfAt = gHfFront;
 	const float hfR = ai.GetTunable("apex_hfront_r", TUNE_HFRONT_R);
@@ -1426,9 +1459,9 @@ bool HfSlot(AIFloat3& out hfAt)
 			hfFree = gHfHeavyAt[hfK].distance2D(hfP) > 350.f;
 		if (!hfFree)
 			continue;
-		const float hfD = hfP.distance2D(gHfFoe);
-		if (hfD < hfBest) {
-			hfBest = hfD;
+		const float hfFd = hfP.distance2D(gHfFoe);
+		if ((hfFd < hfBest) && !HfSpotMarked(hfP, hfD)) {   // 118
+			hfBest = hfFd;
 			hfAt = hfP;
 			hfOk = true;
 		}
@@ -1437,7 +1470,7 @@ bool HfSlot(AIFloat3& out hfAt)
 }
 // The first empty screen point in front of the heavy nearest the foe.
 int gHscLogAt = 0;   // apex-patch (local) 117
-bool HfScreenSpot(AIFloat3& out hfAt)
+bool HfScreenSpot(AIFloat3& out hfAt, int hfD)
 {
 	hfAt = gHfFront;
 	const int hfN = int(ai.GetTunable("apex_hfront_screen", TUNE_HFRONT_SCREEN));
@@ -1493,7 +1526,7 @@ bool HfScreenSpot(AIFloat3& out hfAt)
 			bool hfFull = HfOrdNear(hfP, hscFill, false);   // 117: was 120
 			for (uint hfS = 0; (hfS < gHfScreenAt.length()) && !hfFull; ++hfS)
 				hfFull = gHfScreenAt[hfS].distance2D(hfP) <= hscFill;
-			if (!hfFull) {
+			if (!hfFull && !HfSpotMarked(hfP, hfD)) {   // 118
 				hfAt = hfP;
 				return true;
 			}
@@ -1676,7 +1709,7 @@ void HfLog(const string& in hfEv, const string& in hfDef, const AIFloat3& in hfP
 	gHfLogAt = ai.frame + 60 * SECOND;
 	AiLog(Factory::T() + "apex: " + hfEv + " t=" + ai.teamId + " def=" + hfDef + " have=" + HfHave() + " want="
 		+ HfWant() + " pressed=" + (gHfPressed ? 1 : 0) + " foeM=" + int(gHfFoeM) + " ourM=" + int(gHfOurM)
-		+ " at=" + int(hfP.x) + "," + int(hfP.z));
+		+ " at=" + int(hfP.x) + "," + int(hfP.z) + " markSkip=" + gHfMarkSkip);   // 118
 }
 
 // Ground guns that reach our base edge, by Military::DgStr; for the danger pass.

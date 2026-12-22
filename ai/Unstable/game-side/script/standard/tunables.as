@@ -1559,6 +1559,12 @@ const float TUNE_HFRONT_SCREEN_D = 300.f;   // 108: [elmos] how far in front of 
 // allies') reach apex_hfront_screen x the heavies there (98 placed against 13 heavies, 2026-12-11)
 const float TUNE_HFRONT_SCREEN_CAP = 1.f;
 const float TUNE_HFRONT_SCREEN_FILL = 180.f;   // 117: [elmos] a screen this near a spot fills it (was 120)
+// apex-patch (local) 118: [toggle 0/1] a builder on a forced front-tower order (heavyfront, heavyscreen, leaktower)
+// keeps it on re-election like a cover gun; only an emergency or a hot site takes it off (124 of 281 unstarted
+// front orders were dropped by the next routine election, 2026-12-11)
+const float TUNE_FRONT_HOLD = 1.f;
+// 118: [toggle 0/1] the heavy slot and screen spot skip a point carrying a fresh no-path / blocked mark for that tower
+const float TUNE_FRONT_SKIP_MARK = 1.f;
 // apex-patch (local) 108c: [s] a front heavy or screen tower may cost up to this many seconds of our economic power
 // (the base-front 10 s refused a 3,000 m Bulwark until 35 min, game of 2026-12-11).
 const float TUNE_HFRONT_AFFORD_S = 90.f;

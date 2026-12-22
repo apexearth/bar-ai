@@ -2948,7 +2948,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 						{ hfWhy = "energy:" + int(hfEFlow) + "<" + int(Catalog::gCostE[hfHd]); gHfPoorAt = ai.frame; }
 					else if (HardEStall())
 						{ hfWhy = "estall"; gHfPoorAt = ai.frame; }
-					else if (!HfSlot(hfAt))
+					else if (!HfSlot(hfAt, hfHd))   // 118: the def, for the marks
 						hfWhy = "noslot";
 					else {
 						@hfGun = hfH;
@@ -2959,7 +2959,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			if ((hfGun is null) && (HfHave() >= HfWant())) {
 				CCircuitDef@ hfS = HfPick(unit, false);
 				if ((hfS !is null) && !HardEStall() && (Catalog::gCostM[int(hfS.id)] <= hfCap)
-					&& (hfEFlow >= Catalog::gCostE[int(hfS.id)]) && HfScreenSpot(hfAt))   // 108d: as the heavy
+					&& (hfEFlow >= Catalog::gCostE[int(hfS.id)]) && HfScreenSpot(hfAt, int(hfS.id)))   // 108d: as the heavy; 118: def
 					@hfGun = hfS;
 			}
 			if (hfGun !is null) {
@@ -3955,7 +3955,11 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				gIncVal[int(unit.id)] = ranked[i].value / ranked[i].nnMult;
 				gIncGain[int(unit.id)] = ranked[i].gain;
 				gIncGun[int(unit.id)] = (depth == 0)
-						&& ((why == "cover") || (why == "aa") || (why == "defpanic"));
+						&& ((why == "cover") || (why == "aa") || (why == "defpanic")
+							// apex-patch (local) 118: the forced front-tower order, priced near 0, was dropped by the next election
+							|| (((why == "heavyfront") || (why == "heavyscreen") || (why == "leaktower"))
+								&& (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_DEF)
+								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f)));
 				// The walk this job started with, so a later election can ask
 				// how much of it has already been paid.
 				const AIFloat3 tp0 = t.GetBuildPos();

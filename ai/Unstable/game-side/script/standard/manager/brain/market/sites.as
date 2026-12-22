@@ -1554,8 +1554,10 @@ void BlockPoll()
 	AIFloat3 b(-1.f, 0.f, -1.f);
 	int def = -1;
 	for (int n = 0; (n < 16) && ai.PopBlockedBuild(b, def); ++n) {
-		if (OnMap(b))
+		if (OnMap(b)) {
 			BlockAdd(b, def);
+			HfMarkLog(b, def);   // apex-patch (local) 118
+		}
 	}
 }
 
