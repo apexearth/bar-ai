@@ -3859,7 +3859,10 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		// Not a job where he already stands: the leash guards the walk out,
 		// and refusing it sent him home from the water with the tube unbuilt.
 		// ...except a claim where nothing can kill him (his 2026-10-05), escorted.
-		if (isComm && ComLeashed(unit, ranked[i], ranked[i].pos)) {
+		// apex-patch (local) 129: 123's sea yard is at a spot the user named, up to 2,600 from home (seat 5): the leash
+		// refused all three tries and seat 5 never opened at sea (2026-12-18 game).
+		const bool isSeaYard = (depth == 0) && (why == "isthsea");
+		if (isComm && !isSeaYard && ComLeashed(unit, ranked[i], ranked[i].pos)) {
 			if (ai.frame >= gComFwdLogAt + 30 * SECOND) {
 				gComFwdLogAt = ai.frame;
 				AiLog("apex: com-fwd skip t=" + ai.teamId + " "
