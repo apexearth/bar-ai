@@ -455,6 +455,24 @@ bool BaOn()
 	return BsOn() && (ai.GetTunable("apex_bomb_area", TUNE_BOMB_AREA) > 0.f);
 }
 
+// apex-patch (local) 102: RAIDS THAT STALL SHORT OF THE CELL COMMIT (user 2026-12-11: "large dragon fleets circling just
+// outside the enemy base"). A wave bomber within apex_bomb_commit_r of the strike point is held on a target in the
+// area, so it flies straight in instead of waiting on the stock bomb task's AA judgement outside.
+// ACCEPTED: it flies the straight line through the AA on it, without the approach pattern or the decoys' lead.
+int gBcN = 0, gBcLogAt = 0;
+float gBcFar = 0.f;
+void BcNote(float bcAt)
+{
+	++gBcN;
+	if (bcAt > gBcFar)
+		gBcFar = bcAt;
+	if (ai.frame >= gBcLogAt) {
+		gBcLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: bomb-commit t=" + ai.teamId + " n=" + gBcN + " d=" + int(bcAt)
+			+ " far=" + int(gBcFar));
+	}
+}
+
 int BaPick(CCircuitUnit@ u, const array<int>& in pBI, const array<int>& in pBD, const array<float>& in pBK,
 	const array<AIFloat3>& in pBP, const array<int>& in pUI, const array<int>& in pUD, const array<float>& in pUK,
 	const array<AIFloat3>& in pUP)
@@ -775,6 +793,9 @@ void BsTick()
 		}
 	}
 	const float clR = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
+	float bcR = ai.GetTunable("apex_bomb_commit_r", TUNE_BOMB_COMMIT_R);   // apex-patch (local) 102
+	if (bcR < clR)
+		bcR = clR;
 	const float baseR = BsBaseR();
 	// The bases defended: ours first, then each Apex ally's published home, nearest first.
 	// ACCEPTED: a human ally publishes no home and is not covered; a dead ally's home stays covered (harmless).
@@ -920,6 +941,27 @@ void BsTick()
 			BsRelease(k);
 		}
 	}
+	// apex-patch (local) 102 (review): the ring commits only when half the wave is inside it, so the wave goes in together
+	bool bcGo = false;
+	if (raidOn && (bcR > clR)) {
+		int bcIn = 0, bcAll = 0;
+		for (int bcS = 0; bcS < 3; ++bcS) {   // v0.5.28: StrikeDef 0-2 are the bombers
+			CCircuitDef@ bcSd = StrikeDef(bcS);
+			if (bcSd is null)
+				continue;
+			array<CCircuitUnit@>@ bcUs = Commanded(bcSd, Builder::gHomePos, 0.f);
+			if (bcUs is null)
+				continue;
+			for (uint bcK = 0; bcK < bcUs.length(); ++bcK) {
+				if ((bcUs[bcK] is null) || !InWave(bcUs[bcK].id))
+					continue;
+				++bcAll;
+				if (bcUs[bcK].GetPos(ai.frame).distance2D(gStrikeAt) <= bcR)
+					++bcIn;
+			}
+		}
+		bcGo = (bcAll > 0) && (bcIn * 2 >= bcAll);
+	}
 	// New holds: wave bombers that reached the cell; bombers at home while a base is invaded. The bomber slots
 	// only (v0.5.28: StrikeDef 0-2; 3 and 4 are fighters), and only planes the model commands.
 	for (int s = 0; s < 3; ++s) {
@@ -936,12 +978,21 @@ void BsTick()
 			const AIFloat3 up = u.GetPos(ai.frame);
 			const bool inWave = gStrike && InWave(u.id);
 			if (inWave) {
-				if (raidOn && (rId.length() > 0) && (up.distance2D(gStrikeAt) <= clR))
-					BsTake(u, 0, BsPickNear(u, rId, rDef, rKey, rPos, siId, siDef, siKey, siPos));   // 99zz, 99zzzz
-				else if (baOn && (up.distance2D(gStrikeAt) <= clR)) {   // apex-patch (local) 101
+				// apex-patch (local) 102: from the approach ring (apex_bomb_commit_r), not only inside the area
+				const float bcD = up.distance2D(gStrikeAt);
+				const bool bcOk = (bcD <= clR) || (bcGo && (bcD <= bcR));
+				const int bcProg = gBaProgAt;   // review 102: a hold from the ring is not progress (101's keep-alive)
+				if (raidOn && (rId.length() > 0) && bcOk) {
+					if (BsTake(u, 0, BsPickNear(u, rId, rDef, rKey, rPos, siId, siDef, siKey, siPos)) && (bcD > clR)) {   // 99zz, 99zzzz
+						BcNote(bcD);
+						gBaProgAt = bcProg;
+					}
+				} else if (baOn && bcOk) {   // apex-patch (local) 101
 					const int baTk = BaPick(u, baBId, baBDef, baBKey, baBPos, baUId, baUDef, baUKey, baUPos);
-					if (baTk >= 0)
-						BsTake(u, 0, baTk);
+					if ((baTk >= 0) && BsTake(u, 0, baTk) && (bcD > clR)) {
+						BcNote(bcD);
+						gBaProgAt = bcProg;
+					}
 				}
 				continue;
 			}
@@ -975,6 +1026,29 @@ void BsTick()
 // front. v0.5.23 patrolled the heavy bomber tier there; v0.5.28 flies heavies as gunships, so only the point
 // stays (110's gun-guard uses it).
 //------------------------------------------------------------------------------
+int gHpPtAt = -1;   // apex-patch (local) 102: the AA-checked patrol point, cached
+AIFloat3 gHpPtC;
+bool gHpPtOk = false;
+float gHpPtF = 0.f, gHpPtT = 0.f, gHpF = 0.f, gHpThr = -1.f;
+int gHpPtSince = 0;   // when the cached point last changed (it moves outward only after apex 20 s clean there)
+// v0.5.28: heavies fly as gunships on raid or defend squads; any one of ours is the AA probe. Null with none.
+CCircuitUnit@ GunProbe()
+{
+	for (uint i = 0; i < Military::gSquads.length(); ++i) {
+		IUnitTask@ t = Military::gSquads[i];
+		if ((t is null) || t.IsDead())
+			continue;
+		array<CCircuitUnit@>@ on = t.GetUnits();
+		if (on is null)
+			continue;
+		for (uint j = 0; j < on.length(); ++j) {
+			if ((on[j] !is null) && (on[j].circuitDef !is null) && IsGunshipDef(int(on[j].circuitDef.id)))
+				return on[j];
+		}
+	}
+	return null;
+}
+
 bool HeavyPatrolPoint(AIFloat3 &out pt)
 {
 	pt = Builder::gHomePos;
@@ -986,6 +1060,82 @@ bool HeavyPatrolPoint(AIFloat3 &out pt)
 	const float hpF = ai.GetTunable("apex_heavy_patrol_frac", TUNE_HEAVY_PATROL_FRAC);
 	pt.x = Builder::gHomePos.x + hpF * (hpFront.x - Builder::gHomePos.x);
 	pt.z = Builder::gHomePos.z + hpF * (hpFront.z - Builder::gHomePos.z);
+	gHpF = hpF;
+	gHpThr = -1.f;
+	// apex-patch (local) 102: OUTSIDE THEIR AA (user 2026-12-11: "large dragon fleets circling just outside the enemy
+	// base"). From hpF toward home in 0.1 steps, the first point whose air threat to one of our heavies is at most
+	// apex_heavy_patrol_thr, else the least threatened. Cached 5 s; with no heavy alive, the fixed point.
+	// ACCEPTED: the threat map knows only the AA we have seen.
+	const float hsThr = ai.GetTunable("apex_heavy_patrol_thr", TUNE_HEAVY_PATROL_THR);
+	if (hsThr < 0.f)
+		return OnMap(pt);
+	if (gHpPtOk && (gHpPtAt >= 0) && (ai.frame < gHpPtAt + 5 * SECOND)) {
+		pt = gHpPtC;
+		gHpF = gHpPtF;
+		gHpThr = gHpPtT;
+		return OnMap(pt);
+	}
+	CCircuitUnit@ hsProbe = GunProbe();   // v0.5.28: heavies are gunships
+	if (hsProbe is null)
+		return OnMap(pt);
+	int hsBest = -1;
+	float hsBestT = 0.f, hsBestF = hpF, hsPickF = -1.f, hsPickT = 0.f;
+	AIFloat3 hsBestP = pt, hsPickP = pt;
+	for (int hsI = 0; hsI < 10; ++hsI) {
+		const float hsF = hpF - 0.1f * float(hsI);
+		if (hsF < 0.099f)
+			break;
+		AIFloat3 hsP = Builder::gHomePos;
+		hsP.x = Builder::gHomePos.x + hsF * (hpFront.x - Builder::gHomePos.x);
+		hsP.z = Builder::gHomePos.z + hsF * (hpFront.z - Builder::gHomePos.z);
+		if (!OnMap(hsP))
+			continue;
+		const float hsT = CellAA(hsProbe, hsP, 1400.f);   // review 102: the cell around it, not its centre
+		if ((hsBest < 0) || (hsT < hsBestT)) {
+			hsBest = hsI;
+			hsBestT = hsT;
+			hsBestF = hsF;
+			hsBestP = hsP;
+		}
+		if (hsT <= hsThr) {
+			hsPickF = hsF;
+			hsPickT = hsT;
+			hsPickP = hsP;
+			break;
+		}
+	}
+	if (hsBest < 0)
+		return OnMap(pt);
+	// review 102: OUT SLOWLY, IN AT ONCE. A point further out than the current one is taken only after the current one
+	// has stood clean for 20 s: AA that drops off the threat map unseen does not pull the patrol in and out.
+	const float hsNewF = (hsPickF >= 0.f) ? hsPickF : hsBestF;
+	if (gHpPtOk && (hsNewF > gHpPtF + 0.01f) && (ai.frame - gHpPtSince < 20 * SECOND)) {
+		const float hsOldT = CellAA(hsProbe, gHpPtC, 1400.f);
+		if (hsOldT <= hsThr) {
+			pt = gHpPtC;
+			gHpF = gHpPtF;
+			gHpThr = hsOldT;
+			gHpPtT = hsOldT;
+			gHpPtAt = ai.frame;
+			return OnMap(pt);
+		}
+	}
+	if (!gHpPtOk || (hsNewF < gHpPtF - 0.01f) || (hsNewF > gHpPtF + 0.01f))
+		gHpPtSince = ai.frame;
+	if (hsPickF >= 0.f) {
+		pt = hsPickP;
+		gHpF = hsPickF;
+		gHpThr = hsPickT;
+	} else {
+		pt = hsBestP;
+		gHpF = hsBestF;
+		gHpThr = hsBestT;
+	}
+	gHpPtAt = ai.frame;
+	gHpPtC = pt;
+	gHpPtF = gHpF;
+	gHpPtT = gHpThr;
+	gHpPtOk = true;
 	return OnMap(pt);
 }
 
