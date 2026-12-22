@@ -1274,6 +1274,43 @@ float RecordMean()
 	return gRecordMean;
 }
 
+// apex-patch (local) 125: THE RECORD PER METAL (user 2026-12-18: "Judge per metal"; spec docs/superpowers/specs/
+// 2026-12-18-apex-record-per-metal-design.md). The DLL's ratio is damage dealt over the unit's own health, which
+// prices a 3x sniper and a 0.68x Titan by armour, not by the metal's worth. Times health over metal cost it is
+// damage per metal. Only RecordMul reads it; RecordRaw keeps its scale for the :losing rule and the plant check.
+// -1 = no record (no deaths, or no cost).
+float RecordPM(int d)
+{
+	const CCircuitDef@ cdef = Catalog::Def(d);
+	if ((cdef is null) || (Catalog::gCostM[d] < 1.f) || (ai.RecordCount(cdef, -1) <= 0))
+		return -1.f;
+	return ai.RecordRatioMix(cdef) * Catalog::gHealth[d] / Catalog::gCostM[d];
+}
+float gRecordPMMean = 1.f;
+int gRecordPMMeanAt = -1;
+// The mean over the buildable army that has a record (30 s), so the army's average price is unchanged.
+float RecordPMMean()
+{
+	if ((gRecordPMMeanAt >= 0) && (ai.frame < gRecordPMMeanAt + 30 * SECOND))
+		return gRecordPMMean;
+	gRecordPMMeanAt = ai.frame;
+	float pmSum = 0.f;
+	int pmN = 0;
+	for (int i = 1; i <= Catalog::gDefCount; ++i) {
+		if (!Catalog::ValidId(i) || !Catalog::gAvailable[i] || !WorthScorable(i) || AirOnlyAA(i))
+			continue;
+		const float pmI = RecordPM(i);
+		if (pmI < 0.f)
+			continue;
+		pmSum += pmI;
+		++pmN;
+	}
+	gRecordPMMean = (pmN > 0) ? (pmSum / float(pmN)) : 1.f;
+	if (gRecordPMMean < 0.001f)
+		gRecordPMMean = 0.001f;
+	return gRecordPMMean;
+}
+
 bool gRecordTiersSet = false;
 array<float> gRecordMulLast;
 float RecordMul(int d)
@@ -1290,7 +1327,9 @@ float RecordMul(int d)
 				ai.RecordSetTier(Catalog::Def(i), DefTier(i));
 	}
 	const float bar = RecordBar(LineClassOf(d));
-	const float m = RecordRaw(d) / RecordMean();
+	const float rmPM = RecordPM(d);   // apex-patch (local) 125
+	const bool rmPMOn = ai.GetTunable("apex_record_per_metal", TUNE_RECORD_PER_METAL) > 0.f;
+	const float m = !rmPMOn ? (RecordRaw(d) / RecordMean()) : ((rmPM < 0.f) ? 1.f : (rmPM / RecordPMMean()));
 	// The proof that the record reaches a price: logged when it moves.
 	if (int(gRecordMulLast.length()) <= Catalog::gDefCount)
 		gRecordMulLast.resize(Catalog::gDefCount + 1);
@@ -1303,7 +1342,8 @@ float RecordMul(int d)
 			+ " n=" + ai.RecordCount(cdef, -1)
 			+ " t1=" + formatFloat(ai.RecordRatio(cdef, 1), "", 0, 2)
 			+ " t2=" + formatFloat(ai.RecordRatio(cdef, 2), "", 0, 2)
-			+ " t3=" + formatFloat(ai.RecordRatio(cdef, 3), "", 0, 2));
+			+ " t3=" + formatFloat(ai.RecordRatio(cdef, 3), "", 0, 2)
+			+ " pm=" + formatFloat(rmPM, "", 0, 3) + " pmMean=" + formatFloat(RecordPMMean(), "", 0, 3));
 	}
 	return m;
 }

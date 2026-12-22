@@ -1987,8 +1987,8 @@ CCircuitDef@ ConOrderFor(CCircuitUnit@ fac, int line, int slot)
 		return null;
 	CCircuitDef@ sp = SpamLineDef(fac);
 	if (sp is null)
-		return ConOrderForInner(fac, line, slot);
-	CCircuitDef@ own = ConOrderForInner(fac, line, slot);
+		return ConOrderT3(fac, line, slot);
+	CCircuitDef@ own = ConOrderT3(fac, line, slot);
 	if ((own !is null) && (Catalog::gRezzer[int(own.id)] || Catalog::gBuilder[int(own.id)])
 		&& !OtherPlantMakes(fac, int(own.id)))
 		return own;
@@ -3045,6 +3045,11 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			if (!(spill && (ai.GetTunable("apex_spill_outgrown", TUNE_SPILL_OUTGROWN) > 0.f) && (TopOwnLandPlantTier() - DefTier(d) <= 1)) && Outgrown(d) && !BeatsHigherTiers(d)) {
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":outgrown";
+				continue;
+			}
+			if (T3Weak(d, fid, prods)) {   // apex-patch (local) 125: match their heaviest T3
+				if (prankNow)
+					prank += " " + Catalog::Def(d).GetName() + ":t3weak";
 				continue;
 			}
 			if (IsLateScout(d) && (ScoutFleetHave() >= ScoutFleetCap())) {
@@ -4311,4 +4316,68 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 }
 
 
+// apex-patch (local) 125: MATCH THEIR HEAVIEST T3 (spec docs/superpowers/specs/2026-12-18-apex-record-per-metal-
+// design.md). At a T3 plant, while an enemy T3 is remembered (Military::FoeT3Combat), a T3 mobile ground combat type
+// weaker (Catalog::gCombat) than apex_t3_match times it is skipped -- unless none of the plant's such types is strong
+// enough, when only the strongest is kept. Constructors, AA and other unscored types are never judged.
+int gT3LogAt = -999999;
+int gT3Skipped = 0;     // T3Weak skips during the current decision
+bool gT3Off = false;    // the rule suspended for a re-decision
+// review 125: a strong unit can still be refused by a later filter (reach, aff0, outclassed), so the weak ones it
+// skipped would leave the plant idle. A decision that ends with no order after the rule skipped something is made
+// once more without the rule.
+CCircuitDef@ ConOrderT3(CCircuitUnit@ t3Fu, int t3Line, int t3Slot)
+{
+	gT3Skipped = 0;
+	gT3Off = false;
+	CCircuitDef@ t3R = ConOrderForInner(t3Fu, t3Line, t3Slot);
+	if ((t3R !is null) || (gT3Skipped == 0))
+		return t3R;
+	const int t3Was = gT3Skipped;
+	gT3Off = true;
+	@t3R = ConOrderForInner(t3Fu, t3Line, t3Slot);
+	gT3Off = false;
+	AiLog(Factory::T() + "apex: t3-match t=" + ai.teamId + " fac=" + t3Fu.circuitDef.GetName() + " ev=fallback skipped="
+		+ t3Was + " pick=" + ((t3R !is null) ? t3R.GetName() : "-"));
+	return t3R;
+}
+bool T3Judged(int t3D)
+{
+	return (DefTier(t3D) == 3) && Catalog::gMobile[t3D] && !Catalog::gFlyer[t3D] && !Catalog::gBuilder[t3D]
+		&& WorthScorable(t3D) && !AirOnlyAA(t3D);
+}
+bool T3Weak(int t3D, int t3Fac, const array<int>@ t3Prods)
+{
+	const float t3K = ai.GetTunable("apex_t3_match", TUNE_T3_MATCH);
+	if (gT3Off || (t3K <= 0.f) || (PlantTier(t3Fac) < 3) || !T3Judged(t3D))
+		return false;
+	const float t3Foe = Military::FoeT3Combat();
+	if (t3Foe <= 0.f)
+		return false;
+	const float t3Need = t3K * t3Foe;
+	if (Catalog::gCombat[t3D] >= t3Need)
+		return false;
+	bool t3Any = false;
+	int t3Best = -1;
+	for (uint t3I = 0; t3I < t3Prods.length(); ++t3I) {
+		const int t3P = t3Prods[t3I];
+		if (!Catalog::gAvailable[t3P] || !T3Judged(t3P))
+			continue;
+		if (Catalog::gCombat[t3P] >= t3Need)
+			t3Any = true;
+		if ((t3Best < 0) || (Catalog::gCombat[t3P] > Catalog::gCombat[t3Best]))
+			t3Best = t3P;
+	}
+	if (!t3Any && (t3Best == t3D))
+		return false;   // none is strong enough: the strongest stays
+	++gT3Skipped;
+	if (ai.frame >= gT3LogAt + 60 * SECOND) {   // ACCEPTED (review 125): one throttle for all plants, not per plant
+		gT3LogAt = ai.frame;
+		AiLog(Factory::T() + "apex: t3-match t=" + ai.teamId + " fac=" + Catalog::Def(t3Fac).GetName()
+			+ " foe=" + Military::gFoeT3Name + " foeCombat=" + formatFloat(t3Foe, "", 0, 0)
+			+ " skip=" + Catalog::Def(t3D).GetName() + " combat=" + formatFloat(Catalog::gCombat[t3D], "", 0, 0)
+			+ " any=" + (t3Any ? 1 : 0) + " best=" + ((t3Best >= 0) ? Catalog::Def(t3Best).GetName() : "-"));
+	}
+	return true;
+}
 }  // namespace Market

@@ -79,6 +79,29 @@ void NoteFoeDef(float costM, const CCircuitDef@ edef)
 	const int t = Market::DefTier(int(edef.id));
 	if ((t >= 1) && (t < int(gFoeTierM.length())))
 		gFoeTierM[t] += costM;
+	if ((t == 3) && !edef.IsAbleToFly() && Catalog::ValidId(int(edef.id))) {   // apex-patch (local) 125: their heaviest T3
+		const float ftT3Fc = Catalog::gCombat[int(edef.id)];
+		if ((FoeT3Combat() <= 0.f) || (ftT3Fc >= gFoeT3Combat)) {
+			gFoeT3Combat = ftT3Fc;
+			gFoeT3Name = edef.GetName();
+			gFoeT3At = ai.frame;
+		}
+	}
+}
+
+// apex-patch (local) 125: MATCH THEIR HEAVIEST T3 (user 2026-12-18: "when fighting T3, the bots need to aim to build
+// T3 units that are as strong or stronger as their competitors"; spec docs/superpowers/specs/
+// 2026-12-18-apex-record-per-metal-design.md). The strongest (Catalog::gCombat) mobile ground T3 enemy def met, kept
+// while met again at that strength or above within apex_t3_match_forget_s; then forgotten.
+float gFoeT3Combat = 0.f;
+string gFoeT3Name = "";
+int gFoeT3At = -1;
+float FoeT3Combat()
+{
+	if ((gFoeT3At < 0) || (ai.frame - gFoeT3At
+			> int(ai.GetTunable("apex_t3_match_forget_s", TUNE_T3_MATCH_FORGET_S)) * SECOND))
+		return 0.f;
+	return gFoeT3Combat;
 }
 
 // Share of the enemy metal we have IDENTIFIED that outranks this tier.
