@@ -1871,6 +1871,7 @@ const float TUNE_RAID_SQUAD = 1.f;   // [toggle 0/1] apex-patch (local) 171: a r
 const float TUNE_HOLD_PUSH = 1.f;   // [toggle 0/1] apex-patch (local) 172: one team decision on our army against their estimated one: hold before the forward turrets, or push together; army spending first while behind or pushing (0 = the edge posts and stock attack groups, as before)
 const float TUNE_HOLD_PUSH_ARMY = 1.25f;   // apex-patch (local) 172: the army row's planned weight while pushing
 const float TUNE_HOLD_PUSH_REZ = 1.5f;   // apex-patch (local) 172: rez bots wanted in a push, times those owned when it began
+const float TUNE_HOLD_LANE_R = 3500.f;   // [elmos] apex-patch (local) 179: a bot whose own lane is no real front holds a teammate's only within this of its base (0 = any distance and no wait before a change, as in 172)
 const float TUNE_BUILD_STAND = 0.5f;   // apex-patch (local) 172: a builder stays on an armed static while our army between the site and theirs is at least this share of theirs (0 = off; needs apex_hold_push)
 const float TUNE_ONE_TURRET = 1.f;   // [toggle 0/1] apex-patch (local) 173: a builder helps finish a big turret of the same class rising near its site, a teammate's too, before it starts its own (0 = off)
 const float TUNE_ONE_TURRET_M = 400.f;   // apex-patch (local) 173: metal cost from which a turret counts as big (174: 400, was 600; takes in the 440-480 heavy laser turrets)

@@ -55,6 +55,8 @@ const int HOP_RAID_CAP_S = 120;
 const float HOP_GIFT_KEEP = 0.3f;
 const float HOP_GIFT_TO = 0.2f;
 const float HOP_GIFT_GUN = 0.9f;      // 178: a seat building a super cannon takes gifts up to this
+const float HOP_LANE_JUMP = 600.f;    // 179
+const int HOP_LANE_S = 20;
 const float HOP_STAND_R = 2500.f;     // an enemy army this near a turret site is the one our army stands against
 
 int gHopPhase = HOP_HOLD;
@@ -65,6 +67,11 @@ AIFloat3 gHopMid;                     // middle of the team's main groups
 bool gHopMidOk = false;
 AIFloat3 gHopAt;                      // this seat's hold point
 bool gHopAtOk = false;
+AIFloat3 gHopLaneCur;                 // 179: the lane point in use
+bool gHopLaneOk = false;
+AIFloat3 gHopLaneNew;                 // ... one more than HOP_LANE_JUMP from it that wants its place
+int gHopLaneNewAt = -1;               // ... since this frame, -1 none
+string gHopLaneSrc = "own";
 int gHopRez0 = 0;                     // rez bots when the push began
 bool gHopEco = false;                 // an economy seat; read once a tick, as the budget asks from inside the economy's own sums
 bool gHopFirst = false;               // army first
@@ -255,35 +262,102 @@ bool HopAnyIn(uint hopG, const array<int>& in hopL)
 	return false;
 }
 
-// This seat's lane when it is a real front, else a teammate's real front nearest our base, else the lane as it is.
-bool HopLane(AIFloat3& out hopP)
+// A teammate's fresh lane point; false when it has none.
+bool HopMateLane(int hopT, AIFloat3& out hopP)
 {
+	if ((hopT == ai.teamId) || !HopFresh(hopT, TV_LANEF, 30))
+		return false;
+	hopP = AIFloat3(ai.ReadTeamValue(hopT, TV_LANEX, -1.f), 0.f, ai.ReadTeamValue(hopT, TV_LANEZ, -1.f));
+	return OnMap(hopP) && (hopP.SqLength2D() >= 1.f);
+}
+
+// apex-patch (local) 179: EVERY BOT HOLDS ITS OWN FRONT (user 2026-12-20: "we have a big army pooling at kek's geo ... it's not
+// at the front"). The line was pushed back, most lanes no longer passed as real fronts, and every seat took the one that
+// did, on the far west side. This seat's lane when it is a real front; else a teammate's real front nearest our base,
+// within apex_hold_lane_r of it; else the one nearest the enemy of our lane and the teammates' within that; else our lane.
+bool HopLanePick(AIFloat3& out hopP)
+{
+	const bool hopOwn = OnMap(gLaneAt) && (gLaneAt.SqLength2D() >= 1.f);
+	gHopLaneSrc = "own";
 	if (RsqRealLane(gLaneAt)) {
 		hopP = gLaneAt;
 		return true;
 	}
-	bool hopOk = false;
+	const float hopMax = ai.GetTunable("apex_hold_lane_r", TUNE_HOLD_LANE_R);
+	const AIFloat3 hopFoe = Front::FoeAnchor();
+	const bool hopFoeOk = OnMap(hopFoe) && (hopMax > 0.f);
+	bool hopOk = false, hopFwdOk = hopOwn && hopFoeOk;
 	float hopBd = 0.f;
+	float hopFd = hopFwdOk ? gLaneAt.distance2D(hopFoe) : 0.f;
+	AIFloat3 hopFwd = gLaneAt;
+	bool hopFwdMate = false;
 	array<Id>@ hopMates = ai.GetTeamIds();
 	for (uint hopI = 0; Builder::gHomeSet && (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
-		const int hopT = int(hopMates[hopI]);
-		if ((hopT == ai.teamId) || !HopFresh(hopT, TV_LANEF, 30))
-			continue;
-		const AIFloat3 hopL(ai.ReadTeamValue(hopT, TV_LANEX, -1.f), 0.f, ai.ReadTeamValue(hopT, TV_LANEZ, -1.f));
-		if (!RsqRealLane(hopL))
+		AIFloat3 hopL;
+		if (!HopMateLane(int(hopMates[hopI]), hopL))
 			continue;
 		const float hopD = hopL.distance2D(Builder::gHomePos);
-		if (!hopOk || (hopD < hopBd)) {
+		if ((hopMax > 0.f) && (hopD > hopMax))
+			continue;
+		if (RsqRealLane(hopL) && (!hopOk || (hopD < hopBd))) {
 			hopOk = true;
 			hopBd = hopD;
 			hopP = hopL;
 		}
+		if (!hopFoeOk)
+			continue;
+		const float hopE = hopL.distance2D(hopFoe);
+		if (!hopFwdOk || (hopE < hopFd)) {
+			hopFwdOk = true;
+			hopFwdMate = true;
+			hopFd = hopE;
+			hopFwd = hopL;
+		}
 	}
-	if (hopOk)
+	if (hopOk) {
+		gHopLaneSrc = "mate";
 		return true;
-	if (!OnMap(gLaneAt) || (gLaneAt.SqLength2D() < 1.f))
+	}
+	if (hopFwdOk) {
+		if (hopFwdMate)
+			gHopLaneSrc = "fwd";
+		hopP = hopFwd;
+		return true;
+	}
+	if (!hopOwn)
 		return false;
 	hopP = gLaneAt;
+	return true;
+}
+
+// ... and no marching between fronts: one more than HOP_LANE_JUMP away is taken after it has been the pick for HOP_LANE_S.
+bool HopLane(AIFloat3& out hopP)
+{
+	AIFloat3 hopN;
+	const string hopSrc = gHopLaneSrc;   // the log names the lane in use, not the one waiting
+	if (!HopLanePick(hopN)) {
+		gHopLaneNewAt = -1;   // the lane in use is kept, so one failed pick does not skip the wait
+		return false;
+	}
+	const bool hopWait = gHopLaneOk && (ai.GetTunable("apex_hold_lane_r", TUNE_HOLD_LANE_R) > 0.f)
+		&& (hopN.distance2D(gHopLaneCur) > HOP_LANE_JUMP);
+	if (!hopWait)
+		gHopLaneNewAt = -1;
+	else {
+		if ((gHopLaneNewAt < 0) || (hopN.distance2D(gHopLaneNew) > HOP_LANE_JUMP)) {
+			gHopLaneNewAt = ai.frame;
+			gHopLaneNew = hopN;
+		}
+		if (ai.frame - gHopLaneNewAt < HOP_LANE_S * SECOND) {
+			gHopLaneSrc = hopSrc;
+			hopP = gHopLaneCur;
+			return true;
+		}
+		gHopLaneNewAt = -1;
+	}
+	gHopLaneOk = true;
+	gHopLaneCur = hopN;
+	hopP = hopN;
 	return true;
 }
 
@@ -977,6 +1051,7 @@ void HopTick()
 		AiLog(Factory::T() + "apex: hold-push t=" + ai.teamId + " lead=t" + hopL + " phase=" + gHopPhase
 			+ " ratio=" + formatFloat(gHopRatio, "", 0, 2) + " ours=" + int(OurArmyM()) + " theirs=" + int(FoeArmyM())
 			+ " hold=" + (gHopAtOk ? (int(gHopAt.x) + "," + int(gHopAt.z)) : "-")
+			+ " lane=" + gHopLaneSrc
 			+ " to=" + (gHopToOk ? (int(gHopTo.x) + "," + int(gHopTo.z)) : "-")
 			+ " groups=" + gHopT.length() + " mainM=" + int(hopM) + " nearM=" + int(hopN)
 			+ " armyFirst=" + (HopArmyFirst() ? 1 : 0) + " rezShort=" + (HopRezShort() ? 1 : 0));
