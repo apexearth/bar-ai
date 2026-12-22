@@ -2005,7 +2005,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		&& (armyT0 - armyHave <= 0.5f)
 		&& (AARoleGap(false, armyT0) <= 0.5f) && (AARoleGap(true, armyT0) <= 0.5f)
 		&& (richGap <= 0.5f) && (waterGap <= 0.5f)
-		&& !Air::AnswerFighterOwed(Catalog::BuildsOf(int(fac.circuitDef.id))))
+		&& !Air::AnswerFighterOwed(Catalog::BuildsOf(int(fac.circuitDef.id)))
+		&& (MobAnLabOrder(Catalog::BuildsOf(int(fac.circuitDef.id))) <= 0))   // apex-patch (local) 99q
 	{
 		gNoOrder = "all-quiet";
 		return null;
@@ -2019,6 +2020,16 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				+ " #" + fac.id + " -> produce:" + Catalog::Def(aad).GetName()
 				+ " (aa-threat short=" + int(AatGroundShortM()) + ")");
 			return Catalog::Def(aad);
+		}
+	}
+	if (!EcoOnly()) {   // apex-patch (local) 99q: an owed mobile anti-nuke comes before the price ranking
+		const int mad = MobAnLabOrder(prods);
+		if (mad > 0) {
+			const bool madNavy = IsNavyDef(mad);
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(mad).GetName()
+				+ " (mobile-an owed=" + (madNavy ? MobAnOwedNavy() : MobAnOwedLand()) + " have=" + MobAnHave(madNavy) + ")");
+			return Catalog::Def(mad);
 		}
 	}
 	// Each product priced, best value ordered. A constructor's gain: the

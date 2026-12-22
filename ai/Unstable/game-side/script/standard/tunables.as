@@ -1507,6 +1507,14 @@ const float TUNE_EDGE_FIRST = 1.f;
 const float TUNE_FIGHTER_RESERVE = 1.f;
 // apex-patch (local) 99p: [s] after a run, fighters are rebuilt before bombers for at most this long. 0 = off.
 const float TUNE_REFIT_S = 180.f;
+// apex-patch (local) 99q: [toggle 0/1] mobile anti-nukes ordered when owed and posted. 0 = stock (never built).
+const float TUNE_MOBILE_AN = 1.f;
+// apex-patch (local) 99q: [count] most mobile anti-nukes of a kind owed against nukes (silos + 1 up to this).
+const float TUNE_MOBILE_AN_MAX = 6.f;
+// apex-patch (local) 99q: [E/s] energy income per naval anti-nuke kept at our yards for its energy. 0 = none.
+const float TUNE_MOBILE_AN_ECO_E = 1500.f;
+// apex-patch (local) 99q: [count] most naval anti-nukes kept for energy.
+const float TUNE_MOBILE_AN_ECO_MAX = 4.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
