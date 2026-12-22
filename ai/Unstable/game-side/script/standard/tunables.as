@@ -1828,6 +1828,10 @@ const float TUNE_SEA_T2YARD_MAX = 3.f;   // apex-patch (local) 145: T2 yards the
 const float TUNE_T3_MIX_N = 12.f;   // apex-patch (local) 146: the last this many judged T3 orders are the mix ring
 const float TUNE_T3_MIX_LIGHT = 0.34f;   // apex-patch (local) 146: the share of a seat's T3 orders that may be lighter than 125's match (0 = 125 exactly)
 const float TUNE_T3_MIX_LIGHT_WASTE = 0.5f;   // apex-patch (local) 146: the same share while the bank is rich
+const float TUNE_CONV_FLOOR = 1.f;   // [toggle 0/1] apex-patch (local) 147: converters are a floor want while the energy bank averages above the conversion slider (0 = today's pricing)
+const float TUNE_CONV_FLOOR_BAND = 0.03f;   // apex-patch (local) 147: the bank must average this share of storage above the slider to switch the floor on (it switches off at the slider)
+const float TUNE_CONV_FLOOR_INFLIGHT = 2.f;   // apex-patch (local) 147: converters of one tier in flight at most while the floor is on
+const float TUNE_CONV_FLOOR_WALK_S = 40.f;   // apex-patch (local) 147: the floor want is not offered to a constructor farther than this many seconds' walk from its site
 const float TUNE_TEAM_GANTRY = 1.f;   // [toggle 0/1] teamgant.as: a middle seat hosts the team's first gantry on the team's purse and the others pay what it is short (his 10-31)
 const float TUNE_TEAM_PAY = 1.f;   // [toggle 0/1] teamtech.as: the other seats pay the tech seat's shortfall while its advanced lab or its constructors for the team wait on metal (his 10-29); A/B gate, deleted with the result
 

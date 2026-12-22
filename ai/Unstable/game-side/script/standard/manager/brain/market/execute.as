@@ -1929,7 +1929,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 				// inside one sim frame.
 				if (wantC > 16)
 					wantC = 16;   // two rows of eight (his 2x8 block)
-				if (wantC > 1) {
+				if ((wantC > 1) && (w.spotId != CV_FLOOR)) {   // apex-patch (local) 147: the floor is one at a time
 					const double _tC = Perf::T0();
 					array<AIFloat3> packC;
 					PackSlots(cvd, cAt, -1, wantC - 1, packC);

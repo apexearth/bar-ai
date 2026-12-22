@@ -266,6 +266,7 @@ void NanoReclaimAssist()
 		// EVERY TURRET IN REACH, NOT ONLY THE IDLE ONES (rich13: "priced and still standing" on nearly every seat -- a rich
 		// base's turrets are all on an assist): the dwarfed converters this pass may take, then TurretsReclaim splits the
 		// turrets around each over all of them, working ones included.
+		const bool cvfObsHold = ConvFloorEatBlock();   // apex-patch (local) 147
 		array<CCircuitUnit@> obs;
 		for (uint i = 0; (i < gOwnConv.length()) && (obs.length() < OBS_PASS_MAX); ++i) {
 			CCircuitUnit@ cv = gOwnConv[i];
@@ -273,7 +274,7 @@ void NanoReclaimAssist()
 				continue;
 			const int d = int(cv.circuitDef.id);
 			const float capD = Catalog::gConvCapacity[d];
-			if ((capD <= 0.f) || !ConvObsoleteOnArrival(d) || BuiltYoung(cv))
+			if ((capD <= 0.f) || cvfObsHold || !ConvObsoleteOnArrival(d) || BuiltYoung(cv))   // apex-patch (local) 147
 				continue;
 			// still converting (rich14: every converter busy on a huge surplus, so 20-40 dwarfed basics waited on idle
 			// capacity until minute 25): its output is lost until a denser one stands, priced as the market prices it
@@ -1578,6 +1579,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 	// converters all over the place not being reclaimed. That's a huge issue,
 	// we have no space"). Removing one must leave the metal it was making
 	// affordable to lose, which is what its own gain term already prices.
+	const bool cvfEatHold = ConvFloorEatBlock();   // apex-patch (local) 147: nothing converting is eaten above the slider
 	float ownBestMcell = 0.f;
 	for (uint i = 0; i < gOwnConv.length(); ++i) {
 		if (gOwnConv[i] is null)
@@ -1599,6 +1601,8 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 				/ float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
 		if (mc <= 0.f)
 			continue;
+		if (cvfEatHold)
+			continue;   // apex-patch (local) 147
 		++nConv;
 		// Against what our hands can build, as the build side reads it: owned
 		// only, the first advanced waited on surplus the basics were chewing.

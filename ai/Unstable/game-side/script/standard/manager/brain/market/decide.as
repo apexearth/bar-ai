@@ -1190,6 +1190,8 @@ bool StepSkip(int step, CCircuitUnit@ unit)
 		return false;
 	if ((step == 0) && XaExpander(unit))   // apex-patch (local) 107: an expander keeps asking for spots
 		return false;
+	if ((step == 4) && ConvFloorOn())   // apex-patch (local) 147: a floor whose want was skipped cannot fire
+		return false;
 	const int d = int(unit.circuitDef.id);
 	if ((d < 0) || (d > Catalog::gDefCount) || (gStepElec.length() == 0))
 		return false;
@@ -3511,7 +3513,33 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	}
 	// Not while energy is the bottleneck (his 11-02 watch game: the first constructor started a nano at 1:17 in an
 	// energy stall and every hand slowed with it); the priced draw buys the generator, and the floor returns after.
+	bool cvfPush = false;   // apex-patch (local) 147: the converter floor, ahead of the nano floor
 	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !HardEStall()) {
+		for (uint cvfRi = 0; cvfRi < ranked.length(); ++cvfRi) {
+			if ((ranked[cvfRi].kind != WK_CONVERT) || (ranked[cvfRi].spotId != CV_FLOOR))
+				continue;
+			if (cvfRi > 0) {
+				Want@ cvfHw = ranked[cvfRi];
+				ranked.removeAt(cvfRi);
+				ranked.insertAt(0, cvfHw);
+			}
+			for (uint cvfNi = 1; cvfNi < ranked.length(); ++cvfNi) {   // the nano floor stays next, should the converter's Take fail
+				if ((ranked[cvfNi].kind != WK_NANO) || (ranked[cvfNi].spotId != NS_FLOOR))
+					continue;
+				if (cvfNi > 1) {
+					Want@ cvfNw = ranked[cvfNi];
+					ranked.removeAt(cvfNi);
+					ranked.insertAt(1, cvfNw);
+				}
+				break;
+			}
+			floorPush = true;
+			cvfPush = true;
+			why = "convfloor";
+			break;
+		}
+	}
+	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !cvfPush && !HardEStall()) {
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
 			if ((ranked[ri].kind != WK_NANO) || (ranked[ri].spotId != NS_FLOOR))
 				continue;

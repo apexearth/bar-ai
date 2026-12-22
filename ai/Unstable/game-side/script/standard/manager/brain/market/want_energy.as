@@ -1458,6 +1458,182 @@ bool EnergyPinned()
 			&& (Eco::EInc() >= aiEconomyMgr.energy.usage);
 }
 
+// apex-patch (local) 147 (spec docs/superpowers/specs/2026-12-19-apex-energy-to-slider-design.md): hold energy at the
+// conversion slider. His 12-19 game: banks at 10,800-21,000 (95-99%) with 700-4,474 E/s of excess and 5-8 T1 converters
+// reclaimed a seat, because a T1 hand's only converter was obsolete beside the T2 one and the converter want waited on
+// a surplus the bank had already hidden. While the bank averages above mmLevel plus a band, converters are a floor.
+const int CV_FLOOR = 9100;   // spotId of the floor want: the hoist and the executor read it
+array<float> gCvfBankS(20, 0.f);
+array<float> gCvfExcS(20, 0.f);
+int gCvfAt = -999999;
+int gCvfIdx = 0;
+int gCvfN = 0;
+float gCvfBank = 0.f;   // 20 s average of ECur / EStor
+float gCvfExc = 0.f;    // 20 s average of the excess, E/s
+bool gCvfOn = false;
+int gCvfLogAt = 0;
+
+bool ConvFloorEnabled()
+{
+	return ai.GetTunable("apex_conv_floor", TUNE_CONV_FLOOR) > 0.f;
+}
+
+void ConvFloorLog()
+{
+	AiLog("apex: conv-floor t=" + ai.teamId
+		+ " bank%=" + int(100.f * gCvfBank)
+		+ " level=" + formatFloat(ConvLevel(), "", 0, 2)
+		+ " excess=" + int(gCvfExc)
+		+ " cap=" + int(ConvCapE())
+		+ " want=" + int(ConvCapE() + gCvfExc)
+		+ " inflight=" + int(ConvCapInFlight())
+		+ (gCvfOn ? " on" : " off"));
+}
+
+// The one 1 s sampler. A reader that comes back after 20 s of silence starts the window over.
+void ConvFloorTick()
+{
+	if (!ConvFloorEnabled()) {
+		gCvfOn = false;
+		gCvfN = 0;
+		return;
+	}
+	if (ai.frame < gCvfAt + SECOND)
+		return;
+	if (ai.frame > gCvfAt + 20 * SECOND) {
+		gCvfN = 0;
+		gCvfIdx = 0;
+	}
+	gCvfAt = ai.frame;
+	const float cvfSt = Eco::EStor();
+	const float cvfFrac = (cvfSt > 1.f) ? (Eco::ECur() / cvfSt) : 0.f;
+	float cvfX = aiEconomyMgr.energy.excess;
+	if (cvfX < 0.f)
+		cvfX = 0.f;
+	if (cvfFrac >= 0.98f) {
+		const float cvfSp = Eco::EInc() - Eco::EPull();
+		if (cvfSp > 0.f)
+			cvfX += cvfSp;
+	}
+	gCvfBankS[gCvfIdx] = cvfFrac;
+	gCvfExcS[gCvfIdx] = cvfX;
+	gCvfIdx = (gCvfIdx + 1) % 20;
+	if (gCvfN < 20)
+		++gCvfN;
+	float cvfSumB = 0.f, cvfSumX = 0.f;
+	for (int cvfK = 0; cvfK < gCvfN; ++cvfK) {
+		cvfSumB += gCvfBankS[cvfK];
+		cvfSumX += gCvfExcS[cvfK];
+	}
+	gCvfBank = cvfSumB / float(gCvfN);
+	gCvfExc = cvfSumX / float(gCvfN);
+	const float cvfLevel = ConvLevel();
+	const bool cvfWas = gCvfOn;
+	if (!gCvfOn && (gCvfN >= 10)
+		&& (gCvfBank > cvfLevel + ai.GetTunable("apex_conv_floor_band", TUNE_CONV_FLOOR_BAND)))
+		gCvfOn = true;
+	else if (gCvfOn && (gCvfBank <= cvfLevel))
+		gCvfOn = false;
+	if ((gCvfOn != cvfWas) || (ai.frame >= gCvfLogAt)) {
+		gCvfLogAt = ai.frame + 30 * SECOND;
+		ConvFloorLog();
+	}
+}
+
+bool ConvFloorOn()
+{
+	ConvFloorTick();
+	return gCvfOn;
+}
+
+// No converter is eaten while the bank averages above the slider.
+bool ConvFloorEatBlock()
+{
+	ConvFloorTick();
+	return ConvFloorEnabled() && (gCvfN > 0) && (gCvfBank > ConvLevel());
+}
+
+// 2 = an advanced converter (T2 hands), 1 = a basic one, 0 = neither (the T3 converter keeps its own pricing)
+int ConvFloorTier(int cvfD)
+{
+	const float cvfC = Catalog::gConvCapacity[cvfD];
+	if (cvfC >= 1500.f)
+		return 0;
+	if (cvfC >= 300.f)
+		return 2;
+	return (cvfC > 0.f) ? 1 : 0;
+}
+
+int ConvFloorInFlight(int cvfTier)
+{
+	int cvfCount = 0;
+	for (uint cvfI = 0; cvfI < Requests::gLive.length(); ++cvfI) {
+		IUnitTask@ cvfT = Requests::gLive[cvfI];
+		if ((cvfT is null) || cvfT.IsDead() || (cvfT.buildDef is null))
+			continue;
+		if (ConvFloorTier(int(cvfT.buildDef.id)) == cvfTier)
+			++cvfCount;
+	}
+	return cvfCount;
+}
+
+// Short while standing plus coming capacity is under what the fleet converts plus what it throws away.
+bool ConvFloorShort()
+{
+	if (!ConvFloorOn())
+		return false;
+	return (gCvfExc - ConvCapInFlight()) >= 30.f;
+}
+
+// The floor want of one builder: the best advanced converter it can raise while fewer than apex_conv_floor_inflight
+// stand ordered, else the best basic one on the same cap. Priced at the metal the excess it absorbs would make.
+Want@ ConvFloorWant(CCircuitUnit@ unit)
+{
+	if (!ConvFloorShort())
+		return null;
+	const int cvfU = int(unit.circuitDef.id);
+	const array<int>@ cvfB = Catalog::BuildsOf(cvfU);
+	int cvfAdv = -1;
+	int cvfBas = -1;
+	for (uint cvfI = 0; cvfI < cvfB.length(); ++cvfI) {
+		const int cvfD = cvfB[cvfI];
+		if (!Catalog::gAvailable[cvfD] || Catalog::gMobile[cvfD] || Catalog::gFloater[cvfD]
+			|| Catalog::gSub[cvfD])
+			continue;   // as ProposeConvert: no floaters on land
+		const int cvfTr = ConvFloorTier(cvfD);
+		if ((cvfTr == 2) && ((cvfAdv < 0) || (Catalog::gConvCapacity[cvfD] > Catalog::gConvCapacity[cvfAdv])))
+			cvfAdv = cvfD;
+		else if ((cvfTr == 1) && ((cvfBas < 0) || (Catalog::gConvCapacity[cvfD] > Catalog::gConvCapacity[cvfBas])))
+			cvfBas = cvfD;
+	}
+	const int cvfMax = int(ai.GetTunable("apex_conv_floor_inflight", TUNE_CONV_FLOOR_INFLIGHT));
+	int cvfPick = -1;
+	if ((cvfAdv >= 0) && (ConvFloorInFlight(2) < cvfMax))
+		cvfPick = cvfAdv;
+	else if ((cvfBas >= 0) && (ConvFloorInFlight(1) < cvfMax))
+		cvfPick = cvfBas;
+	if (cvfPick < 0)
+		return null;
+	if (CrewIsField(unit))
+		return null;   // a constructor on field or front duty is not pulled home
+	const AIFloat3 cvfSite = EcoSiteFor(unit);
+	const float cvfWalk = WalkSecTo(unit, cvfSite);
+	if (cvfWalk > ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S))
+		return null;
+	float cvfChew = Catalog::gConvCapacity[cvfPick];
+	if (cvfChew > gCvfExc)
+		cvfChew = gCvfExc;
+	Want cvfW;
+	ValueOf(cvfPick, cvfChew * Catalog::gConvRatio[cvfPick], cvfWalk,
+		Catalog::gBuildPower[cvfU], cvfW, true, 0.f, EcoHorizonOn() || EcoReturnOn());
+	if (cvfW.value <= 0.f)
+		return null;
+	cvfW.kind = WK_CONVERT;
+	@cvfW.def = Catalog::Def(cvfPick);
+	cvfW.pos = cvfSite;
+	cvfW.spotId = CV_FLOOR;
+	return cvfW;
+}
 int gCwCalls = 0;      // ProposeConvert entries
 int gCwBank = 0;       // ...refused: the energy bank is not near full
 int gCwNoSurplus = 0;  // ...refused: nothing left after what is ordered
@@ -1588,6 +1764,11 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 				return gsW;
 		}
 	}
+	{   // apex-patch (local) 147: the converter floor
+		Want@ cvfFw = ConvFloorWant(unit);
+		if (cvfFw !is null)
+			return cvfFw;
+	}
 	// Converters recycle OVERFLOW only: the conversion ratio IS the energy
 	// floor price, so converting non-overflowing E is value-neutral by our
 	// own definitions -- a converter never outbids a slightly-longer mex
@@ -1706,7 +1887,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		// only question is how many). Watched: standing=0, 4-5k E/s excess,
 		// T1 hands refusing the basic as obsolete-on-arrival while the T2
 		// hands priced the advanced one out.
-		if (ConvObsoleteFor(unit, d)) {
+		if (ConvObsoleteFor(unit, d) && !ConvFloorShort()) {   // apex-patch (local) 147: no hand is refused its converter while the floor is on
 			const bool starved = EnergyPinned()
 					&& (DenserConvStandingE(d) + ConvCapInFlight() < eSurplus);
 			if (!starved) {
