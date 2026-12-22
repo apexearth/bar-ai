@@ -860,6 +860,19 @@ def run(args) -> int:
     )
     script_path = outdir / "script.txt"
     script_path.write_text(script, encoding="utf-8")
+    # Which local patch each AI's scripts carry (highest "apex-patch (local) N" marker), for the viewer.
+    patches = {}
+    for spec in list(ais) + [e[0] for e in extras]:
+        top, root = 0, env.engine_dir / "AI" / "Skirmish" / spec.short_name / spec.version / "script"
+        for f in (root.rglob("*.as") if root.is_dir() else ()):
+            try:
+                for m in re.finditer(r"apex-patch \(local\) (\d+)", f.read_text(encoding="utf-8", errors="replace")):
+                    top = max(top, int(m.group(1)))
+            except OSError:
+                pass
+        if top:
+            patches[spec.short_name] = top
+    (outdir / "patch.json").write_text(json.dumps(patches), encoding="utf-8")
 
     print(f"map      {map_name}")
     print(f"game     {game_name}")
