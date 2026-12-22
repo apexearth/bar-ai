@@ -3063,6 +3063,109 @@ bool KitVarietyFor(int kvD)
 	}
 	return false;
 }
+//------------------------------------------------------------------------------
+// apex-patch (local) 152 (spec docs/superpowers/specs/2026-12-19-apex-vehicle-line-design.md): VEHICLES AS THE SECOND LINE
+// (user 2026-12-19: "vehicles are not very well prioritised, need to give them similar weightings to bots so a wider variety
+// of army is used"). 11 of 14 seats opened with a bot lab and then skipped the vehicle plant as "overline" 30-44 times,
+// so the T2 vehicle plant (reached only by vehicle constructors) was never ordered.
+//------------------------------------------------------------------------------
+bool LineMixOn()
+{
+	return ai.GetTunable("apex_mix_lines", TUNE_MIX_LINES) > 0.f;
+}
+
+// 1 the T1 bot lab, 2 the T1 vehicle plant, 0 anything else
+int LineMixKindOf(int lmD)
+{
+	if (!Catalog::ValidId(lmD))
+		return 0;
+	const string lmN = Catalog::Def(lmD).GetName();
+	if ((lmN == Factory::armlab) || (lmN == Factory::corlab) || (lmN == Factory::leglab))
+		return 1;
+	if ((lmN == Factory::armvp) || (lmN == Factory::corvp) || (lmN == Factory::legvp))
+		return 2;
+	return 0;
+}
+
+// our place in the team roster (ai.GetTeamIds, ordered by team id, self included): no publish dependency, so it is the
+// same at frame 1
+int LineMixSeatIdx()
+{
+	array<Id>@ lmTeam = ai.GetTeamIds();
+	if (lmTeam is null)
+		return 0;
+	for (uint lmI = 0; lmI < lmTeam.length(); ++lmI)
+		if (int(lmTeam[lmI]) == ai.teamId)
+			return int(lmI);
+	return 0;
+}
+
+bool gLmOpenLogged = false;
+// The opener where the map suits bots and vehicles alike: odd seats open with the vehicle plant (1), even with the bot lab
+// (2). 0 leaves the choice to the market.
+int LineMixOpener(const array<int>@ lmBuilds)
+{
+	if (!LineMixOn() || (lmBuilds is null))
+		return 0;
+	float lmBot = -1.f;
+	float lmVeh = -1.f;
+	for (uint lmI = 0; lmI < lmBuilds.length(); ++lmI) {
+		const int lmD = lmBuilds[lmI];
+		if (!Catalog::gAvailable[lmD])
+			continue;
+		const int lmK = LineMixKindOf(lmD);
+		if (lmK == 0)
+			continue;
+		const float lmC = LineCoverage(lmD);
+		if (lmK == 1) {
+			if (lmC > lmBot)
+				lmBot = lmC;
+		} else if (lmC > lmVeh)
+			lmVeh = lmC;
+	}
+	if ((lmBot <= 0.f) || (lmVeh <= 0.f))
+		return 0;
+	const float lmHi = (lmBot > lmVeh) ? lmBot : lmVeh;
+	const float lmLo = (lmBot > lmVeh) ? lmVeh : lmBot;
+	const bool lmClose = (lmHi - lmLo) <= ai.GetTunable("apex_mix_open_band", TUNE_MIX_OPEN_BAND) * lmHi;
+	if (!gLmOpenLogged) {
+		gLmOpenLogged = true;
+		AiLog(Factory::T() + "apex: line-mix t=" + ai.teamId + " bots=" + formatFloat(lmBot, "", 0, 1) + " vehicles="
+			+ formatFloat(lmVeh, "", 0, 1) + " why=" + (lmClose ? "open" : "kept") + " seat=" + LineMixSeatIdx());
+	}
+	if (!lmClose)
+		return 0;
+	return ((LineMixSeatIdx() % 2) == 1) ? 1 : 2;
+}
+
+int gLmSecondLogged = 0;
+// A T1 land plant of a class we run none of is no "over the line" while we run a T1 plant of the other class
+bool LineMixSecond(int lsD)
+{
+	if (!LineMixOn())
+		return false;
+	const int lsK = LineMixKindOf(lsD);
+	if (lsK == 0)
+		return false;
+	int lsRun1 = 0;
+	int lsRun2 = 0;
+	for (uint lsI = 0; lsI < ComLen(); ++lsI) {
+		const int lsR = LineMixKindOf(gComDef[lsI]);
+		if ((lsR == 0) || ComAbandoned(lsI) || ((gComState[lsI] != CS_FINISHED) && (gComState[lsI] != CS_FRAMED)))
+			continue;
+		if (lsR == 1)
+			++lsRun1;
+		else
+			++lsRun2;
+	}
+	const bool lsEx = (lsK == 1) ? ((lsRun1 == 0) && (lsRun2 > 0)) : ((lsRun2 == 0) && (lsRun1 > 0));
+	if (lsEx && ((gLmSecondLogged & lsK) == 0)) {
+		gLmSecondLogged |= lsK;
+		AiLog(Factory::T() + "apex: line-mix t=" + ai.teamId + " bots=" + lsRun1 + " vehicles=" + lsRun2 + " why=second def="
+			+ Catalog::Def(lsD).GetName());
+	}
+	return lsEx;
+}
 Want@ ProposePlant(CCircuitUnit@ unit)
 {
 	Want w;
@@ -3179,7 +3282,11 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			&& (ai.frame >= gNextPlantCandLog);
 	string cand = "";
 	// his 10-13 test of the opening lab: 1 vehicles first, 2 bots first, 3 air first (his 10-20), 0 the market
-	const int firstLab = (Factory::gFactoryCount == 0) ? int(ai.GetTunable("apex_first_lab", TUNE_FIRST_LAB)) : 0;
+	int firstLab = (Factory::gFactoryCount == 0) ? int(ai.GetTunable("apex_first_lab", TUNE_FIRST_LAB)) : 0;
+	// apex-patch (local) 152: the tunable still wins; on a land seat where bots and vehicles suit the map alike, seats alternate
+	if ((firstLab == 0) && (Factory::gFactoryCount == 0) && (yfOwed <= 0) && (anOwed <= 0) && !LandLocked()
+		&& !(MapHasWater() && NavalLead()) && !Air::IsAirLead() && !gEcoRole && !EcoQuiet())
+		firstLab = LineMixOpener(builds);
 	bool wOwed = false;   // apex-patch (local) review 99w: the winner is an owed plant
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
@@ -3208,7 +3315,8 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		float cBp = 0.f;
 		const float cThr = evAir ? -1.f : CopyLineMps(d, cBp);
 		const bool padCopy = cThr >= 0.f;
-		const bool overD = waterOnly && !evAir && !anMine && ((dClass != PC_WATER) || !(navalEx || yfMine));   // 99u/99w
+		const bool overD = waterOnly && !evAir && !anMine && ((dClass != PC_WATER) || !(navalEx || yfMine))
+			&& !LineMixSecond(d);   // 99u/99w; apex-patch (local) 152: the other land class is a second line, not over it
 		if (overD && !padCopy)
 			{ PlantSkipNote(unit, d, "overline"); continue; }
 		// A naval lead with no hand that can reach its water buys the plant

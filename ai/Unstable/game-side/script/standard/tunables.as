@@ -1834,6 +1834,8 @@ const float TUNE_CONV_FLOOR_INFLIGHT = 2.f;   // apex-patch (local) 147: convert
 const float TUNE_CONV_FLOOR_WALK_S = 40.f;   // apex-patch (local) 147: the floor want is not offered to a constructor farther than this many seconds' walk from its site
 const float TUNE_RICH_LINES = 1.f;   // [toggle 0/1] apex-patch (local) 148: while the bank is rich each working plant counts its share of the spare bank as army demand, and a T3 plant never idles (0 = off)
 const float TUNE_SEA_T2 = 1.f;   // [toggle 0/1] apex-patch (local) 149: every sea seat gets a T2 yard once it has a T2 plant, its T2 sea constructors upgrade naval eco, and no T1 naval converter or tidal is eaten before its T2 kind stands (0 = off)
+const float TUNE_MIX_LINES = 1.f;   // [toggle 0/1] apex-patch (local) 152: a seat adds a T1 plant of the other land class as its second line, and seats alternate bot / vehicle openers where the map suits both (0 = off)
+const float TUNE_MIX_OPEN_BAND = 0.10f;   // apex-patch (local) 152: the terrain scores of the bot lab and the vehicle plant count as close within this share
 const float TUNE_KIT = 1.f;   // [toggle 0/1] apex-patch (local) 151: every seat keeps a T2 constructor of each team faction (gifts) and prices a second T2 lab or gantry of another faction as variety (0 = off)
 const float TUNE_KIT_SPARE = 3.f;   // apex-patch (local) 151: own-faction T2 constructors a seat must hold before it gives one to a teammate missing the faction
 const float TUNE_KIT_REST_S = 60.f;   // apex-patch (local) 151: seconds of rest after each faction-kit gift
