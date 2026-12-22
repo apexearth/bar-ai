@@ -1929,6 +1929,72 @@ bool YardBuilder(int ybU, int ybTier)
 	return false;
 }
 
+// apex-patch (local) 112: CONTEST THE SEA (his 2026-12-11: "how come the normal barbs build sea so much better than
+// APEX"). The enemy had 5 yards and 16-19 ships; one of our eight seats had a yard, priced near zero everywhere else
+// (yard-gain reach=0.05 dominated=1) and 99u's owed yard waits on overflow and stops at one per team. While the enemy
+// has a navy, each seat with a reachable shore near home owes its OWN T1 yard until the team matches their count.
+// Our own yards, standing or ordered by the commander, any tier: YardHave without the allies.
+int YardOwnN()
+{
+	int soN = 0;
+	const array<int>@ soOwn = OwnedDefs();
+	for (uint oi = 0; oi < soOwn.length(); ++oi) {
+		const int soD = soOwn[oi];
+		if ((gOwnCount[soD] > 0) && !Catalog::gMobile[soD] && (Catalog::gBuildsList[soD].length() > 0)
+			&& (PlantClass(soD) == PC_WATER) && PlantMakesShips(soD))
+			soN += gOwnCount[soD];
+	}
+	for (uint ci = 0; ci < ComLen(); ++ci) {
+		const int soC = gComDef[ci];
+		if ((gComState[ci] != CS_FINISHED) && Catalog::ValidId(soC) && !Catalog::gMobile[soC]
+			&& (Catalog::gBuildsList[soC].length() > 0) && (PlantClass(soC) == PC_WATER) && PlantMakesShips(soC))
+			++soN;
+	}
+	return soN;
+}
+// A yard site within apex_sea_shore_r of home that a yard builder of ours can reach from home (30 s cache).
+int gScShoreAt = -999999;
+bool gScShore = false;
+bool ScShore()
+{
+	if (ai.frame < gScShoreAt + 30 * SECOND)
+		return gScShore;
+	gScShoreAt = ai.frame;
+	gScShore = false;
+	const int scY = NavShipyardDef();
+	if (!Builder::gHomeSet || !Catalog::ValidId(scY))
+		return false;
+	const float scR = ai.GetTunable("apex_sea_shore_r", TUNE_SEA_SHORE_R);
+	const array<int>@ scOwn = OwnedDefs();
+	for (uint oi = 0; (oi < scOwn.length()) && !gScShore; ++oi) {
+		const int scD = scOwn[oi];
+		if ((gOwnCount[scD] <= 0) || !Catalog::gMobile[scD] || !Catalog::gBuilder[scD] || !YardBuilder(scD, 1))
+			continue;
+		const AIFloat3 scAt = WetPlantSiteFor(Catalog::Def(scY), Builder::gHomePos, scD, Builder::gHomePos);
+		gScShore = OnMap(scAt) && (scAt.distance2D(Builder::gHomePos) <= scR);
+	}
+	return gScShore;
+}
+// The sea contest owes this seat a T1 yard of its own.
+int gScLogAt = 0;
+int gScGaveAt = -999999;
+int gScGaveN = 0;   // review 112: sea give-ups; after two the seat stops owing
+bool ScOwed()
+{
+	if (!SeaContested())
+		return false;
+	const int scOwnN = YardOwnN();
+	const int scTeamN = YardHave(1) + YardHave(2);
+	const int scFoeN = (gWcFoeYards > 1) ? gWcFoeYards : 1;
+	const bool scOwe = (scOwnN == 0) && (scTeamN < scFoeN) && ScShore();
+	if (ai.frame >= gScLogAt) {
+		gScLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: sea-contest t=" + ai.teamId + " foeYards=" + gWcFoeYards + " foeShips=" + gWcFoeShips
+			+ " teamYards=" + scTeamN + " own=" + scOwnN + " shore=" + (gScShore ? 1 : 0) + " owed=" + (scOwe ? 1 : 0));
+	}
+	return scOwe;
+}
+
 // The owed yard tier (0 = none), team-wide for us: needs a builder of ours that can build it.
 int YardFirstOwed()
 {
@@ -1942,6 +2008,14 @@ int YardFirstOwed()
 		yfNeed = 1;
 	else if ((TopOwnPlantTier() >= 2) && (YardHave(2) == 0))
 		yfNeed = 2;
+	const bool yfSea = ScOwed();   // apex-patch (local) 112: the enemy's navy owes this seat its own T1 yard
+	if (yfSea)
+		yfNeed = 1;
+	if (yfSea && (gYfGaveTier == 1) && (gScGaveN < 2)
+		&& (ai.frame - gScGaveAt > int(ai.GetTunable("apex_sea_retry_s", TUNE_SEA_RETRY_S)) * SECOND)) {
+		gYfGaveTier = 0;   // 112: a sea give-up re-arms
+		gYfSince = -1;
+	}
 	if (yfNeed == 0) {   // the yard stands: the clock and the give-up reset
 		gYfSince = -1;
 		gYfGaveTier = 0;
@@ -1951,7 +2025,7 @@ int YardFirstOwed()
 	// review 99u: a seat with no plant standing rebuilds its line first; a tier given up stays given up until a yard
 	// of it stands (overflow flapping round the waiver bar must not re-arm the hold)
 	int yfT = yfNeed;
-	if ((Factory::gFactoryCount == 0) || !WealthWaiver() || (gYfGaveTier == yfNeed))
+	if ((Factory::gFactoryCount == 0) || (!WealthWaiver() && !yfSea) || (gYfGaveTier == yfNeed))   // 112: sea, no waiver
 		yfT = 0;
 	if (yfT > 0) {
 		bool yfCan = false;
@@ -1971,6 +2045,9 @@ int YardFirstOwed()
 			gYfSince = ai.frame;
 		} else if (ai.frame - gYfSince > int(ai.GetTunable("apex_yard_first_s", TUNE_YARD_FIRST_S)) * SECOND) {
 			gYfGaveTier = yfT;   // owed too long with nothing started: other plants go ahead
+			gScGaveAt = ai.frame;   // apex-patch (local) 112
+			if (yfSea)
+				++gScGaveN;
 			AiLog(Factory::T() + "apex: plant-yard-first t=" + ai.teamId + " gave-up T" + yfT);
 			yfT = 0;
 		}
@@ -2447,7 +2524,9 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			// While the loss is fresh the next yard waits for a water gun
 			// covering its shore; the water-defence want sites one there.
 			if ((dClass == PC_WATER) && (ai.frame - gYardLostAt < 3 * MINUTE)
-				&& !WaterGunCovers(site, 500.f)) {
+				&& !WaterGunCovers(site, 500.f)
+				&& !(SeaContested() && (ai.frame - gYardLostAt >= 90 * SECOND)   // apex-patch (local) 112 (+review: 90 s)
+					&& (ai.GetEnemyArmedCostNear(site, 1500.f) <= 0.f))) {
 				if (ai.frame >= gNextYardHoldLog) {
 					gNextYardHoldLog = ai.frame + 30 * SECOND;
 					AiLog(Factory::T() + "apex: yard-hold t=" + ai.teamId + " "

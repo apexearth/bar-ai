@@ -1623,6 +1623,13 @@ const float TUNE_ANTI_GAP_MUL = 100.f;
 const float TUNE_YARD_FIRST = 1.f;
 // apex-patch (local) 99u: [s] owed this long with nothing started, other plants go ahead.
 const float TUNE_YARD_FIRST_S = 300.f;
+// apex-patch (local) 112: contest the sea -- once the enemy has a yard (or apex_sea_ships warships), each seat with a
+// reachable shore within apex_sea_shore_r of home owes its own T1 yard, up to the enemy's yard count; a give-up
+// re-arms after apex_sea_retry_s; a sunk yard is rebuilt without waiting for a water gun when no enemy is near.
+const float TUNE_SEA_CONTEST = 1.f;
+const float TUNE_SEA_SHIPS = 3.f;
+const float TUNE_SEA_SHORE_R = 2500.f;
+const float TUNE_SEA_RETRY_S = 300.f;
 // apex-patch (local) 99v: [orders] LRPC orders at one site (a minute apart) with no gun standing there that ban it.
 const float TUNE_LRPC_SITE_FAILS = 2.f;
 // apex-patch (local) 99v: [s] how long such a site stays banned. 0 = no bans.

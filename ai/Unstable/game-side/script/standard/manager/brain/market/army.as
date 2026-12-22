@@ -408,6 +408,8 @@ void WaterSamplesBuild()
 // slow clock -- the water census runs only for the naval lead.
 int gWcFoeWet = 0;
 float gWcFoeWetM = 0.f;
+// apex-patch (local) 112: the water-control census, kept for the sea contest
+int gWcFoeYards = 0, gWcFoeShips = 0;
 int gWetCountAt = -999999;
 int EnemyWetCount()
 {
@@ -485,6 +487,8 @@ bool WaterControlled()
 			foeShips += c;
 	}
 	gWcHeld = (scouted >= 0.9f) && (foeYards == 0) && (foeShips == 0);
+	gWcFoeYards = foeYards;   // apex-patch (local) 112
+	gWcFoeShips = foeShips;
 
 	if (ai.frame >= gWcLogAt) {
 		gWcLogAt = ai.frame + 60 * SECOND;
@@ -493,6 +497,15 @@ bool WaterControlled()
 			+ " samples=" + n + " foeYards=" + foeYards + " foeShips=" + foeShips);
 	}
 	return gWcHeld;
+}
+
+// apex-patch (local) 112: the enemy has a navy -- a yard seen, or apex_sea_ships warships.
+bool SeaContested()
+{
+	if ((ai.GetTunable("apex_sea_contest", TUNE_SEA_CONTEST) <= 0.f) || !MapHasWater())
+		return false;
+	WaterControlled();   // refreshes the census (5 s cache)
+	return (gWcFoeYards >= 1) || (float(gWcFoeShips) >= ai.GetTunable("apex_sea_ships", TUNE_SEA_SHIPS));
 }
 
 // The water's share of the map where our land cannot reach the enemy, else 0:
