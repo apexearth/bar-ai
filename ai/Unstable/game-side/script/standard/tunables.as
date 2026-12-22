@@ -1833,6 +1833,7 @@ const float TUNE_CONV_FLOOR_BAND = 0.03f;   // apex-patch (local) 147: the bank 
 const float TUNE_CONV_FLOOR_INFLIGHT = 2.f;   // apex-patch (local) 147: converters of one tier in flight at most while the floor is on
 const float TUNE_CONV_FLOOR_WALK_S = 40.f;   // apex-patch (local) 147: the floor want is not offered to a constructor farther than this many seconds' walk from its site
 const float TUNE_RICH_LINES = 1.f;   // [toggle 0/1] apex-patch (local) 148: while the bank is rich each working plant counts its share of the spare bank as army demand, and a T3 plant never idles (0 = off)
+const float TUNE_SEA_T2 = 1.f;   // [toggle 0/1] apex-patch (local) 149: every sea seat gets a T2 yard once it has a T2 plant, its T2 sea constructors upgrade naval eco, and no T1 naval converter or tidal is eaten before its T2 kind stands (0 = off)
 const float TUNE_TEAM_GANTRY = 1.f;   // [toggle 0/1] teamgant.as: a middle seat hosts the team's first gantry on the team's purse and the others pay what it is short (his 10-31)
 const float TUNE_TEAM_PAY = 1.f;   // [toggle 0/1] teamtech.as: the other seats pay the tech seat's shortfall while its advanced lab or its constructors for the team wait on metal (his 10-29); A/B gate, deleted with the result
 

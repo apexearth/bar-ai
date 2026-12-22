@@ -1852,6 +1852,11 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		return null;
 	}
 	if (w.kind == WK_CONVERT) {
+		if (w.spotId == SEA_UP) {   // apex-patch (local) 149: a naval upgrade is built at the site it was priced at
+			if (Catalog::gMakeE[int(w.def.id)] > 0.f)
+				return Requests::Take(unit, w.def, Task::BuildType::ENERGY, Task::Priority::NORMAL, w.pos, 256.f, 0.f);
+			return Requests::Take(unit, w.def, Task::BuildType::CONVERT, Task::Priority::NORMAL, w.pos, 256.f, 0.f);
+		}
 		AIFloat3 slot = gFarmSet ? FarmSlot(int(w.def.id), unit) : w.pos;
 		// The same deadlock the energy branch probes for: the farm slot is
 		// deterministic, and a seat whose farm sits past a cliff lost every

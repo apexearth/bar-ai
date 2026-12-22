@@ -3753,6 +3753,17 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				why = ggcCom ? "gantcom" : "gantcrew";
 		}
 	}
+	if (!aaPanic && !superPush && !coverPush && (why != "estall") && !HardEStall()) {   // apex-patch (local) 149: the T2 yard and naval upgrades
+		Want@ sevW = SeaT2YardWant(unit);
+		const bool sevYard = (sevW !is null);
+		if (sevW is null)
+			@sevW = SeaUpWant(unit);
+		if (sevW !is null) {
+			ranked.insertAt(0, sevW);
+			why = sevYard ? "seat2" : "seaup";
+			coverPush = true;
+		}
+	}
 	if (!aaPanic && !superPush && !coverPush && (why != "estall") && !HardEStall()) {   // apex-patch (local) 145: sea growth while the bank is rich
 		Want@ sgW = SeaGrowWant(unit);
 		if (sgW !is null) {

@@ -336,6 +336,7 @@ bool LabInheritOn()
 }
 
 int gMuDiagAt = 0;
+bool gMuNaval = false;   // apex-patch (local) 149: ProposeMexUp looks at wet spots only
 float gMuSurv = -1.f;
 bool gMuAlly = false;
 float gMuRaw = 0.f;
@@ -410,6 +411,8 @@ Want@ ProposeMexUp(CCircuitUnit@ unit)
 		// dry one a land extractor: an air con offered a land moho for a
 		// naval mex, reclaimed the mex and could not build (his watch).
 		const bool wet = ai.GetElevationAt(uPos[li]) < 0.f;
+		if (gMuNaval && !wet)
+			continue;   // apex-patch (local) 149
 		for (uint i = 0; i < builds.length(); ++i) {
 			const int d = builds[i];
 			if (!Catalog::gAvailable[d] || (Catalog::gExtractsM[d] <= uExt[li]))

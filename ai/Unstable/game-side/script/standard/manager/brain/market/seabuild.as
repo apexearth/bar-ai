@@ -368,4 +368,232 @@ Want@ SeaGrowWant(CCircuitUnit@ sbU)
 	return sbW;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 149 (spec docs/superpowers/specs/2026-12-19-apex-naval-t2-design.md): NAVAL T2 (user 2026-12-19:
+// "t2 naval constructions should be built if not already and updated naval mexes and other t2 naval buildings"). A seat
+// with a T1 yard and any T2 plant gets a T2 yard (why=seat2); its T2 sea constructors upgrade naval eco first (why=seaup:
+// the mex through the existing mex-upgrade path, a T2 naval converter beside T1 floating ones, an underwater fusion beside
+// tidals); and a T1 floating converter or tidal is eaten only after its T2 kind stands. Naval kinds are found by NAME.
+// ACCEPTED: the by-name lists are today's three sides; a def not in them is not touched. Plot reclaim for room is not held.
+//------------------------------------------------------------------------------
+const int SEA_UP = 9200;   // spotId of a naval upgrade want, read by the executor
+
+bool SeaT2On()
+{
+	return ai.GetTunable("apex_sea_t2", TUNE_SEA_T2) > 0.f;
+}
+
+// 1 a T1 floating converter, 2 a T2 naval converter, 3 a tidal generator, 4 an underwater fusion, 5 a T2 naval mex, 9 none
+array<int> gSeaKind;
+int SeaKindOf(int sbD)
+{
+	if ((sbD < 1) || (sbD > Catalog::gDefCount))
+		return 9;
+	if (gSeaKind.length() == 0)
+		gSeaKind.resize(uint(Catalog::gDefCount + 1));
+	if (gSeaKind[uint(sbD)] == 0) {
+		int sbR = 9;
+		const string sbNm = Catalog::Def(sbD).GetName();
+		if ((sbNm == "armfmkr") || (sbNm == "corfmkr") || (sbNm == "legfmkr"))
+			sbR = 1;
+		else if ((sbNm == "armuwmmm") || (sbNm == "coruwmmm") || (sbNm == "leguwmmm"))
+			sbR = 2;
+		else if ((sbNm == "armtide") || (sbNm == "cortide") || (sbNm == "legtide"))
+			sbR = 3;
+		else if ((sbNm == "armuwfus") || (sbNm == "coruwfus") || (sbNm == "leguwfus"))
+			sbR = 4;
+		else if ((sbNm == "armuwmme") || (sbNm == "coruwmme") || (sbNm == "leguwmme"))
+			sbR = 5;
+		gSeaKind[uint(sbD)] = sbR;
+	}
+	return gSeaKind[uint(sbD)];
+}
+
+// the capacity a naval def brings: conversion for the converters, energy for the generators
+float SeaDefCap(int sbD)
+{
+	const int sbK = SeaKindOf(sbD);
+	if ((sbK == 1) || (sbK == 2))
+		return Catalog::gConvCapacity[sbD];
+	if ((sbK == 3) || (sbK == 4))
+		return Catalog::gMakeE[sbD];
+	return 0.f;
+}
+
+// completed capacity by kind (finished units only), and the most T1 capacity the seat has stood; once a frame
+array<float> gSeaCap(6, 0.f);
+array<float> gSeaPeak(6, 0.f);
+array<int> gSeaN(6, 0);
+int gSeaCapAt = -1;
+void SeaCapRefresh()
+{
+	if (gSeaCapAt == ai.frame)
+		return;
+	gSeaCapAt = ai.frame;
+	for (uint sbK = 0; sbK < 6; ++sbK) {
+		gSeaCap[sbK] = 0.f;
+		gSeaN[sbK] = 0;
+	}
+	for (int sbD = 1; (sbD <= Catalog::gDefCount) && (sbD < int(gOwnCount.length())); ++sbD) {
+		if (gOwnCount[uint(sbD)] <= 0)
+			continue;
+		const int sbK = SeaKindOf(sbD);
+		if (sbK > 5)
+			continue;
+		gSeaCap[uint(sbK)] += SeaDefCap(sbD) * float(gOwnCount[uint(sbD)]);
+		gSeaN[uint(sbK)] += gOwnCount[uint(sbD)];
+	}
+	if (gSeaCap[1] > gSeaPeak[1])
+		gSeaPeak[1] = gSeaCap[1];
+	if (gSeaCap[3] > gSeaPeak[3])
+		gSeaPeak[3] = gSeaCap[3];
+}
+
+// a T1 floating converter or tidal is held until a completed T2 of its kind covers what has been eaten of the T1s plus this one
+// (144's peak rule, by kind)
+bool SeaEatHold(int sbD)
+{
+	if (!SeaT2On())
+		return false;
+	const int sbK = SeaKindOf(sbD);
+	if ((sbK != 1) && (sbK != 3))
+		return false;
+	SeaCapRefresh();
+	return !((gSeaPeak[uint(sbK)] - gSeaCap[uint(sbK)] + SeaDefCap(sbD)) <= gSeaCap[uint(sbK + 1)]);
+}
+
+int gSeaT2LogAt = 0;
+void SeaT2Log()
+{
+	if (ai.frame < gSeaT2LogAt)
+		return;
+	gSeaT2LogAt = ai.frame + 60 * SECOND;
+	SeaCapRefresh();
+	int sbYards = 0;
+	for (int sbD = 1; (sbD <= Catalog::gDefCount) && (sbD < int(gOwnCount.length())); ++sbD)
+		if ((gOwnCount[uint(sbD)] > 0) && (SbGrowKind(sbD) == 1))
+			sbYards += gOwnCount[uint(sbD)];
+	int sbCons = 0;
+	for (uint sbI = 0; sbI < gWorkers.length(); ++sbI) {
+		CCircuitUnit@ sbU = gWorkers[sbI];
+		if ((sbU is null) || (sbU.circuitDef is null) || !SbConDef(int(sbU.circuitDef.id)))
+			continue;
+		if (SbConTier(int(sbU.circuitDef.id)) >= 2)
+			++sbCons;
+	}
+	AiLog(Factory::T() + "apex: sea-t2 t=" + ai.teamId + " yard=" + sbYards + " cons=" + sbCons + " mexup=" + gSeaN[5]
+		+ " convup=" + gSeaN[2] + " fusion=" + gSeaN[4]);
+}
+
+// part 1: a completed T1 yard, no T2 yard standing or framed and a completed T2 plant of any kind: the side's T2 yard
+int gSbT2At = 0;
+Want@ SeaT2YardWant(CCircuitUnit@ sbU)
+{
+	if (!SeaT2On() || (SbCon1() <= 0) || (ai.frame < gSbT2At) || (sbU.circuitDef is null) || MetalShort(0.f))   // apex-patch (local) 149: not while metal is short
+		return null;
+	const int sbUd = int(sbU.circuitDef.id);
+	if (!SbConDef(sbUd))
+		return null;
+	SeaT2Log();
+	int sbY1 = 0;
+	int sbY2 = 0;
+	bool sbPlant2 = false;
+	for (uint sbI = 0; sbI < Factory::gFacUnits.length(); ++sbI) {
+		CCircuitUnit@ sbF = Factory::gFacUnits[sbI];
+		if ((sbF is null) || (sbF.circuitDef is null))
+			continue;
+		const int sbFd = int(sbF.circuitDef.id);
+		if (PlantTier(sbFd) >= 2)
+			sbPlant2 = true;
+		if ((PlantClass(sbFd) == PC_WATER) && PlantMakesShips(sbFd)) {
+			if (PlantTier(sbFd) >= 2)
+				++sbY2;
+			else
+				++sbY1;
+		}
+	}
+	if ((sbY1 <= 0) || (sbY2 > 0) || !sbPlant2)
+		return null;
+	PlantFrames();
+	for (uint sbI = 0; sbI < gPlantFrameDef.length(); ++sbI)
+		if (SbGrowKind(gPlantFrameDef[sbI]) == 1)
+			return null;
+	CCircuitDef@ sbDef = null;
+	const array<int>@ sbB = Catalog::BuildsOf(sbUd);
+	for (uint sbI = 0; (sbDef is null) && (sbI < sbB.length()); ++sbI) {
+		const int sbD = sbB[sbI];
+		if (Catalog::gAvailable[sbD] && (SbGrowKind(sbD) == 1))
+			@sbDef = Catalog::Def(sbD);
+	}
+	if ((sbDef is null) || Requests::LiveOfDef(sbDef))
+		return null;
+	CCircuitUnit@ sbY = SbYardOf(sbU.GetPos(ai.frame));
+	if (sbY is null)
+		return null;
+	const AIFloat3 sbSite = ai.FindBuildSiteNear(sbDef, sbY.GetPos(ai.frame), 700.f);
+	if (!OnMap(sbSite))
+		return null;
+	Want@ sbW = Want();
+	sbW.kind = WK_PLANT;
+	@sbW.def = sbDef;
+	sbW.pos = sbSite;
+	sbW.posted = true;
+	ValueOf(int(sbDef.id), 1.f, WalkSecTo(sbU, sbSite), Catalog::gBuildPower[sbUd], sbW);
+	gSbT2At = ai.frame + 20 * SECOND;
+	AiLog(Factory::T() + "apex: sea-grow t=" + ai.teamId + " def=" + sbDef.GetName() + " why=seat2 at=" + int(sbSite.x) + ","
+		+ int(sbSite.z));
+	return sbW;
+}
+
+// part 3: a T2 sea constructor upgrades naval eco first: a naval mex (the existing upgrade path), then a T2 naval converter
+// beside T1 floating ones, then an underwater fusion beside tidals; one at a time, sited within apex_sea_area of the yard
+int gSbUpAt = 0;
+Want@ SeaUpWant(CCircuitUnit@ sbU)
+{
+	if (!SeaT2On() || (SbCon1() <= 0) || (sbU.circuitDef is null) || MetalShort(0.f))   // apex-patch (local) 149: not while metal is short
+		return null;
+	const int sbUd = int(sbU.circuitDef.id);
+	if (!SbConDef(sbUd) || (SbConTier(sbUd) < 2))
+		return null;
+	CCircuitUnit@ sbY = SbYardOf(sbU.GetPos(ai.frame));
+	if (sbY is null)
+		return null;
+	if (ai.frame >= gSbUpAt) {
+		gSbUpAt = ai.frame + 5 * SECOND;
+		gMuNaval = true;   // the best NAVAL upgrade, not the best of all (a land mex hid it)
+		Want@ sbMx = ProposeMexUp(sbU);
+		gMuNaval = false;
+		if ((sbMx !is null) && (sbMx.kind == WK_MEXUP) && (sbMx.value > 0.f) && (sbMx.def !is null)
+			&& (Catalog::gFloater[int(sbMx.def.id)] || Catalog::gSub[int(sbMx.def.id)]))
+			return sbMx;
+	}
+	SeaCapRefresh();
+	const array<int>@ sbB = Catalog::BuildsOf(sbUd);
+	for (int sbK = 1; sbK <= 3; sbK += 2) {
+		if ((gSeaPeak[uint(sbK)] <= 0.f) || (gSeaCap[uint(sbK + 1)] >= gSeaPeak[uint(sbK)]))
+			continue;
+		CCircuitDef@ sbDef = null;
+		for (uint sbI = 0; (sbDef is null) && (sbI < sbB.length()); ++sbI) {
+			const int sbD = sbB[sbI];
+			if (Catalog::gAvailable[sbD] && (SeaKindOf(sbD) == sbK + 1))
+				@sbDef = Catalog::Def(sbD);
+		}
+		if ((sbDef is null) || Requests::LiveOfDef(sbDef))
+			continue;
+		const AIFloat3 sbSite = ai.FindBuildSiteNear(sbDef, sbY.GetPos(ai.frame), ai.GetTunable("apex_sea_area", TUNE_SEA_AREA));
+		if (!OnMap(sbSite))
+			continue;
+		const int sbDd = int(sbDef.id);
+		const float sbGain = (sbK == 1) ? (Catalog::gConvCapacity[sbDd] * Catalog::gConvRatio[sbDd])
+			: (Catalog::gMakeE[sbDd] * EPrice());
+		Want@ sbW = Want();
+		sbW.kind = WK_CONVERT;
+		@sbW.def = sbDef;
+		sbW.pos = sbSite;
+		sbW.spotId = SEA_UP;
+		ValueOf(sbDd, (sbGain > 1.f) ? sbGain : 1.f, WalkSecTo(sbU, sbSite), Catalog::gBuildPower[sbUd], sbW);
+		return sbW;
+	}
+	return null;
+}
 }  // namespace Market
