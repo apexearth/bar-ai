@@ -1582,6 +1582,13 @@ const float TUNE_AN_PLANT_S = 300.f;
 const float TUNE_OWED_PLANT_GAIN = 1.f;
 // apex-patch (local) 99w: [toggle 0/1] a lab owing both anti-air and a mobile anti-nuke alternates them.
 const float TUNE_AN_AA_TURNS = 1.f;
+// apex-patch (local) 99y: [toggle 0/1] the anti-nuke plant chain: the constructor that can build it, else the plant
+//   that makes that constructor. 0 = 99w only.
+const float TUNE_AN_CHAIN = 1.f;
+// apex-patch (local) 99y: [s] an owed anti-nuke plant no able builder has asked for this long gets a new constructor.
+const float TUNE_AN_ASK_S = 60.f;
+// apex-patch (local) 99y: [count] constructors ordered for the chain per owed episode.
+const float TUNE_AN_CON_MAX = 2.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

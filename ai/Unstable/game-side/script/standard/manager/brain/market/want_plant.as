@@ -1987,6 +1987,13 @@ int YardFirstOwed()
 int gApSince = -1;
 bool gApGave = false;
 int gApLogAt = 0;
+int gApTarget = 0;      // 99y: the def the clock runs for (plant, constructor or lab)
+int gApAskAt = -1;      // 99y: last frame a builder able to build the owed plant asked
+int gApConDef = 0;      // 99y: the constructor owed now (0 none)
+int gApConN = 0;        // 99y: constructors ordered this episode
+int gApNoneLogAt = 0;
+int gApConAt = -1;      // review 99y: frame of the last constructor order
+string gApStep = "none";
 
 bool AnPlantMakes(int d)
 {
@@ -2009,6 +2016,9 @@ int AnPlantOwed()
 		|| (MobAnOwedLand() <= MobAnHave(false))) {
 		gApSince = -1;   // review 99w: nothing owed, so a later debt starts its own clock and hold
 		gApGave = false;
+		gApConDef = 0;   // 99y: the episode ends
+		gApConN = 0;
+		gApTarget = 0;
 		return 0;
 	}
 	const array<int>@ apOwn = OwnedDefs();
@@ -2018,6 +2028,9 @@ int AnPlantOwed()
 			&& AnPlantMakes(apD)) {
 			gApSince = -1;   // one stands: the clock and the give-up reset
 			gApGave = false;
+			gApConDef = 0;   // 99y
+			gApConN = 0;
+			gApTarget = 0;
 			return 0;
 		}
 	}
@@ -2026,14 +2039,16 @@ int AnPlantOwed()
 		if ((gComState[ci] != CS_FINISHED) && Catalog::ValidId(apC) && !Catalog::gMobile[apC]
 			&& (Catalog::gBuildsList[apC].length() > 0) && AnPlantMakes(apC)) {
 			gApSince = -1;   // one is ordered
+			gApConDef = 0;   // 99y
 			return 0;
 		}
 	}
-	if ((Factory::gFactoryCount == 0) || gApGave) {
-		if (!gApGave)
-			gApSince = -1;
+	if (Factory::gFactoryCount == 0) {
+		gApSince = -1;
+		gApConDef = 0;
 		return 0;   // a seat with no plant standing rebuilds its line first
 	}
+	gApConDef = 0;
 	int apBest = 0;
 	for (uint oi = 0; oi < apOwn.length(); ++oi) {
 		const int apU = apOwn[oi];
@@ -2048,23 +2063,173 @@ int AnPlantOwed()
 				apBest = apD;
 		}
 	}
-	if (apBest == 0) {
+	// apex-patch (local) 99y: THE CHAIN. With no builder of ours able to build an anti-nuke plant, the constructor
+	// that can (step=con, made by a plant of ours, nothing held), else the plant that makes that constructor
+	// (step=lab, owed like the anti-nuke plant).
+	const bool apChain = ai.GetTunable("apex_an_chain", TUNE_AN_CHAIN) > 0.f;
+	int apTgt = apBest;
+	string apStep = "plant";
+	if ((apBest == 0) && apChain) {
+		const int apCon = AnConFor(0);
+		if (apCon > 0) {
+			apStep = "con";
+			apTgt = apCon;
+		} else {
+			for (uint oi = 0; oi < apOwn.length(); ++oi) {
+				const int apU = apOwn[oi];
+				if ((gOwnCount[apU] <= 0) || !Catalog::gMobile[apU] || !Catalog::gBuilder[apU])
+					continue;
+				const array<int>@ apB = Catalog::BuildsOf(apU);
+				for (uint i = 0; i < apB.length(); ++i) {
+					const int apD = apB[i];
+					if (Catalog::gAvailable[apD] && !Catalog::gMobile[apD] && !Catalog::gSub[apD]
+						&& (Catalog::gBuildsList[apD].length() > 0) && AnLabMakesCon(apD)
+						&& ((apStep != "lab") || (Catalog::gCostM[apD] < Catalog::gCostM[apTgt]))) {
+						apStep = "lab";
+						apTgt = apD;
+					}
+				}
+			}
+		}
+	}
+	gApStep = (apTgt > 0) ? apStep : "none";
+	if (apTgt == 0) {
 		gApSince = -1;
+		if (apChain && (ai.frame >= gApNoneLogAt)) {
+			gApNoneLogAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " step=none land=" + MobAnOwedLand() + "/"
+				+ MobAnHave(false));
+		}
 		return 0;
 	}
+	if (apTgt != gApTarget) {   // 99y: each step gets its own clock and give-up
+		gApTarget = apTgt;
+		gApSince = -1;
+		gApGave = false;
+		gApConN = 0;   // review 99y: and its own constructor budget
+	}
+	// review 99y: a step under way (its lab framed or ordered, its constructor queued) does not run the clock out
+	bool apBusy = (apStep == "con") && (Brain::PendAnyOf(apTgt) > 0);
+	for (uint ci = 0; !apBusy && (apStep == "lab") && (ci < ComLen()); ++ci)
+		apBusy = (gComState[ci] != CS_FINISHED) && (gComDef[ci] == apTgt);
+	if (apBusy && !gApGave)
+		gApSince = ai.frame;
+	if (gApGave)
+		return 0;
 	if (gApSince < 0) {
 		gApSince = ai.frame;
 	} else if (ai.frame - gApSince > int(ai.GetTunable("apex_an_plant_s", TUNE_AN_PLANT_S)) * SECOND) {
 		gApGave = true;   // owed too long with nothing started: other plants go ahead
-		AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " gave-up " + Catalog::Def(apBest).GetName());
+		AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " gave-up " + Catalog::Def(apTgt).GetName()
+			+ " step=" + apStep);
 		return 0;
 	}
-	return apBest;
+	if (apStep == "con") {
+		gApConDef = apTgt;
+		return 0;   // nothing held while the constructor is made
+	}
+	// 99y: an owed plant that no builder able to build it has asked for in apex_an_ask_s gets a fresh constructor
+	// that can (a new one asks at once; the able one may be busy for minutes)
+	if (apChain && (apStep == "plant")) {
+		const int apRef = (gApAskAt > gApSince) ? gApAskAt : gApSince;
+		if (ai.frame - apRef > int(ai.GetTunable("apex_an_ask_s", TUNE_AN_ASK_S)) * SECOND)
+			gApConDef = AnConFor(apTgt);
+	}
+	return apTgt;
+}
+
+// apex-patch (local) 99y: per def, cached: 1 yes, 2 no, 0 unknown.
+array<int> gApMk;   // a plant that makes an available land mobile anti-nuke
+array<int> gApCk;   // a mobile builder that builds such a plant
+
+bool AnPlantMakesC(int d)
+{
+	if (!Catalog::ValidId(d))
+		return false;
+	if (gApMk.length() <= uint(d))
+		gApMk.resize(Catalog::gDefCount + 1);
+	if ((gApMk[d] == 0) || ((gApMk[d] >= 2) && (ai.frame - (gApMk[d] - 2) > 30 * SECOND)))
+		gApMk[d] = AnPlantMakes(d) ? 1 : (ai.frame + 2);   // review 99y: a "no" is the frame it was found, +2
+	return gApMk[d] == 1;
+}
+
+// A mobile builder that can build the given plant (0: any anti-nuke plant).
+bool AnConBuilds(int c, int plantD)
+{
+	if (!Catalog::ValidId(c) || !Catalog::gAvailable[c] || !Catalog::gMobile[c] || !Catalog::gBuilder[c])
+		return false;
+	if (plantD > 0)
+		return Catalog::BuildsOf(c).find(plantD) >= 0;
+	if (gApCk.length() <= uint(c))
+		gApCk.resize(Catalog::gDefCount + 1);
+	if ((gApCk[c] == 0) || ((gApCk[c] >= 2) && (ai.frame - (gApCk[c] - 2) > 30 * SECOND))) {
+		gApCk[c] = ai.frame + 2;   // review 99y: a "no" is re-asked after 30 s
+		const array<int>@ acB = Catalog::BuildsOf(c);
+		for (uint i = 0; i < acB.length(); ++i) {
+			const int acD = acB[i];
+			if (Catalog::ValidId(acD) && Catalog::gAvailable[acD] && !Catalog::gMobile[acD] && !Catalog::gSub[acD]
+				&& (Catalog::gBuildsList[acD].length() > 0) && AnPlantMakesC(acD)) {
+				gApCk[c] = 1;
+				break;
+			}
+		}
+	}
+	return gApCk[c] == 1;
+}
+
+// A plant whose products include a constructor that can build an anti-nuke plant.
+bool AnLabMakesCon(int d)
+{
+	if (!Catalog::ValidId(d))
+		return false;
+	const array<int>@ alP = Catalog::gBuildsList[d];
+	for (uint i = 0; i < alP.length(); ++i) {
+		if (AnConBuilds(alP[i], 0))
+			return true;
+	}
+	return false;
+}
+
+// The cheapest constructor a standing plant of ours makes that can build plantD (0: any anti-nuke plant); 0 none.
+int AnConFor(int plantD)
+{
+	int acBest = 0;
+	const array<int>@ acOwn = OwnedDefs();
+	for (uint oi = 0; oi < acOwn.length(); ++oi) {
+		const int acF = acOwn[oi];
+		if ((gOwnCount[acF] <= 0) || Catalog::gMobile[acF] || (Catalog::gBuildsList[acF].length() == 0))
+			continue;
+		const array<int>@ acP = Catalog::gBuildsList[acF];
+		for (uint i = 0; i < acP.length(); ++i) {
+			const int acC = acP[i];
+			if (AnConBuilds(acC, plantD) && ((acBest == 0) || (Catalog::gCostM[acC] < Catalog::gCostM[acBest])))
+				acBest = acC;
+		}
+	}
+	return acBest;
+}
+
+// apex-patch (local) 99y: the owed constructor for this lab's products (production.as), at most apex_an_con_max per
+// owed episode, none while one is pending.
+CCircuitDef@ AnConOrder(const array<int>@ prods)
+{
+	if ((prods is null) || EcoOnly() || (ai.GetTunable("apex_an_chain", TUNE_AN_CHAIN) <= 0.f))
+		return null;
+	AnPlantOwed();   // refreshes gApConDef (ProposePlant may not have run: an in-flight plant returns before it)
+	if ((gApConDef <= 0) || (prods.find(gApConDef) < 0) || (Brain::PendAnyOf(gApConDef) > 0)
+		|| (float(gApConN) >= ai.GetTunable("apex_an_con_max", TUNE_AN_CON_MAX))
+		|| ((gApConAt >= 0) && (ai.frame - gApConAt < 30 * SECOND)))
+		return null;
+	gApConAt = ai.frame;   // review 99y: two labs asking in one frame, or a decision not queued, do not spend both
+	++gApConN;
+	return Catalog::Def(gApConDef);
 }
 
 Want@ ProposePlant(CCircuitUnit@ unit)
 {
 	Want w;
+	if ((gApTarget > 0) && (gApStep == "plant") && (Catalog::BuildsOf(int(unit.circuitDef.id)).find(gApTarget) >= 0))
+		gApAskAt = ai.frame;   // apex-patch (local) review 99y: asked
 	// The MARGINAL plant: worth anything only if income supports another
 	// line (~50 m/s each, apexearth's number). Not a cap -- a price of zero
 	// past what the economy can feed, of any lab type.
@@ -2099,11 +2264,13 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	}
 	const int anOwed = (yfOwed > 0) ? 0 : AnPlantOwed();   // apex-patch (local) 99w: the yard first
 	const bool anMine = (anOwed > 0) && (Catalog::BuildsOf(int(unit.circuitDef.id)).find(anOwed) >= 0);
+	if (anMine)
+		gApAskAt = ai.frame;   // 99y
 	if ((anOwed > 0) && (ai.frame >= gApLogAt)) {
 		gApLogAt = ai.frame + 30 * SECOND;
 		AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " def=" + Catalog::Def(anOwed).GetName() + " by="
 			+ unit.circuitDef.GetName() + " can=" + (anMine ? 1 : 0) + " land=" + MobAnOwedLand() + "/"
-			+ MobAnHave(false));
+			+ MobAnHave(false) + " step=" + gApStep + ((gApConDef > 0) ? (" con=" + Catalog::Def(gApConDef).GetName()) : ""));
 	}
 	const int uid = int(unit.circuitDef.id);
 	const array<int>@ builds = Catalog::BuildsOf(uid);

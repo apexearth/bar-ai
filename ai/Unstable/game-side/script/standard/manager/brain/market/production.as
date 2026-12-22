@@ -1956,6 +1956,15 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			return scoutFl;
 		}
 	}
+	// apex-patch (local) 99y: the constructor the mobile anti-nuke chain needs (want_plant.as AnConOrder).
+	{
+		CCircuitDef@ anCon = AnConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (anCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + anCon.GetName() + " (an-con)");
+			return anCon;
+		}
+	}
 	// apex-patch (local): the air constructor a T2 air plant needs, while T2 air is owed (Air::T1StrikeBlocked).
 	{
 		CCircuitDef@ t2Con = Air::T2AirConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
