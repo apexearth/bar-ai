@@ -688,6 +688,159 @@ bool MobAnFrontPost(CCircuitUnit@ unit, AIFloat3& out post)
 	return OnMap(post);
 }
 
+// apex-patch (local) 121: MOBILE ANTI-NUKES COVER THE DEFENDED FRONT LINE (user 2026-12-18: "post to the defended
+// front line, but only enough that their coverage covers the front, so they are not too close and susceptible to
+// raids"). 99zzzzzz followed a squad at least half as far out as the army's furthest tenth, which the raiders set:
+// most squads failed the bar and the anti-nuke walked home (t0 changed post 54 times). Each land one now takes a
+// share of our own sector of the front line (Front: the territory edge facing the enemy, stamped from buildings),
+// split by sideways position and rank, and stands as far back from it as its interception radius still covers the
+// share, never closer than apex_an_line_min_back; with no line it keeps its last post.
+// Spec: docs/superpowers/specs/2026-12-18-apex-an-line-design.md.
+// ACCEPTED: static and allied anti-nukes are not counted; more anti-nukes than front cells share a group.
+array<int> gAlId;
+array<string> gAlWhy;
+array<AIFloat3> gAlAt;
+array<int> gAlLogAt;
+
+bool MobAnLineOn()
+{
+	return ai.GetTunable("apex_an_line", TUNE_AN_LINE) > 0.f;
+}
+
+// The post for this unit's share of the line; false when there is no usable line, radius or post.
+bool MobAnLinePost(CCircuitUnit@ unit, AIFloat3& out post, string& out why, string& out info)
+{
+	post = Builder::gHomePos;
+	why = "home";
+	info = "";
+	if (!Builder::gHomeSet)
+		return false;
+	const float alR = Catalog::gAntiR[int(unit.circuitDef.id)];
+	if (alR <= 0.f)
+		return false;
+	array<AIFloat3> alCells;
+	AIFloat3 alFwd = Front::gFoeMid - Front::gOurMid;
+	alFwd.y = 0.f;
+	if (Front::gFoeKnown && (alFwd.SqLength2D() >= 1.f)) {
+		const uint alN = Front::gPerim.length();
+		for (uint alK = 0; (alK < alN) && (alK < Front::gEdge.length()) && (alK < Front::gMine.length()); ++alK)
+			if ((Front::gEdge[alK] == int(Front::Edge::FRONT)) && Front::gMine[alK])
+				alCells.insertLast(Front::gPerim[alK]);
+	}
+	bool alLane = false;
+	if (alCells.length() == 0) {
+		AIFloat3 alL;
+		if (!Front::LaneFront(alL))
+			return false;
+		alCells.insertLast(alL);
+		alLane = true;
+		alFwd = alL - Builder::gHomePos;
+		alFwd.y = 0.f;
+		if (alFwd.SqLength2D() < 1.f)
+			return false;
+	}
+	alFwd.SafeNormalize2D();
+	const AIFloat3 alSide(-alFwd.z, 0.f, alFwd.x);
+	// rank by id among our living land mobile anti-nukes (navy ones are posted fleet or yard)
+	uint alRank = 0, alCount = 1;
+	for (uint alQ = 0; alQ < gMaPostId.length(); ++alQ) {
+		if (gMaPostId[alQ] == int(unit.id))
+			continue;
+		CCircuitUnit@ alO = ai.GetTeamUnit(Id(gMaPostId[alQ]));
+		if ((alO is null) || (alO.circuitDef is null) || Market::IsNavyDef(int(alO.circuitDef.id)))
+			continue;   // review 121: by def, not tag (a ship with no yard is posted "base")
+		++alCount;
+		if (gMaPostId[alQ] < int(unit.id))
+			++alRank;
+	}
+	// the cells in sideways order, cut into contiguous groups, one per anti-nuke
+	array<float> alKey;
+	array<AIFloat3> alSorted;
+	for (uint alK = 0; alK < alCells.length(); ++alK) {
+		const float alS = alCells[alK].x * alSide.x + alCells[alK].z * alSide.z;
+		uint alJ = 0;
+		while ((alJ < alKey.length()) && (alKey[alJ] <= alS))
+			++alJ;
+		alKey.insertAt(alJ, alS);
+		alSorted.insertAt(alJ, alCells[alK]);
+	}
+	const uint alCellN = alSorted.length();
+	const uint alGroups = (alCount < alCellN) ? alCount : alCellN;
+	const uint alG = alRank % alGroups;
+	const uint alFrom = (alG * alCellN) / alGroups;
+	const uint alTo = ((alG + 1) * alCellN) / alGroups;
+	float alCx = 0.f, alCz = 0.f;
+	for (uint alK = alFrom; alK < alTo; ++alK) {
+		alCx += alSorted[alK].x;
+		alCz += alSorted[alK].z;
+	}
+	const float alGn = float(alTo - alFrom);
+	const AIFloat3 alC(alCx / alGn, 0.f, alCz / alGn);
+	float alW = 0.f;
+	for (uint alK = alFrom; alK < alTo; ++alK) {
+		const float alD = alSorted[alK].distance2D(alC);
+		if (alD > alW)
+			alW = alD;
+	}
+	const float alRc = alR * ai.GetTunable("apex_an_line_cover", TUNE_AN_LINE_COVER);
+	const float alMin = ai.GetTunable("apex_an_line_min_back", TUNE_AN_LINE_MIN_BACK);
+	// home already covers the share: stay home
+	bool alHomeCov = true;
+	for (uint alK = alFrom; (alK < alTo) && alHomeCov; ++alK)
+		alHomeCov = alSorted[alK].distance2D(Builder::gHomePos) <= alRc;
+	// review 121: how far the share's centre stands ahead of home along the forward axis; no post goes behind home
+	const AIFloat3 alAhead = alC - Builder::gHomePos;
+	const float alHomeBack = alAhead.x * alFwd.x + alAhead.z * alFwd.z;
+	float alBack = alMin;
+	if (alHomeCov) {
+		post = Builder::gHomePos;
+		why = "homecov";
+		alBack = (alHomeBack > 0.f) ? alHomeBack : 0.f;
+	} else {
+		why = alLane ? "lane" : "line";
+		if (alW < alRc)
+			alBack = sqrt(alRc * alRc - alW * alW);
+		else
+			why = "part";
+		if (alBack < alMin)
+			alBack = alMin;
+		if ((alHomeBack > alMin) && (alBack > alHomeBack))
+			alBack = alHomeBack;
+		post = alC - alFwd * alBack;
+		post.y = 0.f;
+		if (!OnMap(post))
+			return false;
+	}
+	int alCov = 0;
+	for (uint alK = alFrom; alK < alTo; ++alK)
+		if (alSorted[alK].distance2D(post) <= alR)
+			++alCov;
+	info = " rank=" + alRank + "/" + alCount + " cells=" + (alTo - alFrom) + "/" + alCellN + " w=" + int(alW)
+		+ " R=" + int(alR) + " back=" + int(alBack) + " cov=" + alCov + "/" + (alTo - alFrom);
+	return true;
+}
+
+// 121: one line per unit when its post moves over 300 or its reason changes, at most every 20 s
+void MobAnLineLog(CCircuitUnit@ unit, const string& in why, const AIFloat3& in at, const string& in info)
+{
+	int alI = gAlId.find(int(unit.id));
+	if (alI < 0) {
+		gAlId.insertLast(int(unit.id));
+		gAlWhy.insertLast("");
+		gAlAt.insertLast(AIFloat3(-1.f, 0.f, -1.f));
+		gAlLogAt.insertLast(0);
+		alI = int(gAlId.length()) - 1;
+	}
+	const uint alU = uint(alI);
+	if ((ai.frame < gAlLogAt[alU]) || ((gAlWhy[alU] == why) && (gAlAt[alU].distance2D(at) <= 300.f)))
+		return;
+	gAlWhy[alU] = why;
+	gAlAt[alU] = at;
+	gAlLogAt[alU] = ai.frame + 20 * SECOND;
+	AiLog(Factory::T() + "apex: an-line t=" + ai.teamId + " id=" + unit.id + info + " at=" + int(at.x) + ","
+		+ int(at.z) + " why=" + why);
+}
+
 // null holds the unit (idle, moved to its post); a task when it guards the fleet.
 IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 {
@@ -738,6 +891,24 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 			maAt = maYards[MaLeast(maYards, unit, maYc)];   // 99t: the least-covered yard
 			maTag = "yard";
 		}
+	} else if (MobAnLineOn()) {   // apex-patch (local) 121: the line; else the last post; else 99zzzzzz's squad
+		AIFloat3 maPt;
+		string maWhy, maInfo;
+		if (MobAnLinePost(unit, maPt, maWhy, maInfo)) {
+			maAt = maPt;
+			maTag = "front";
+		} else if ((maWas == "front") && (maMine >= 0) && (uint(maMine) < gMaPostAt.length())) {
+			maAt = gMaPostAt[uint(maMine)];
+			maTag = "front";
+			maWhy = "keep";
+		} else if (MobAnFrontPost(unit, maPt)) {
+			maAt = maPt;
+			maTag = "front";
+			maWhy = "squad";
+		} else {
+			maWhy = "home";
+		}
+		MobAnLineLog(unit, maWhy, maAt, maInfo);
 	} else if (MobAnFrontOn()) {   // apex-patch (local) 99zzzzzz
 		AIFloat3 maPt;
 		if (MobAnFrontPost(unit, maPt)) {

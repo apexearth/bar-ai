@@ -1535,6 +1535,13 @@ const float TUNE_BOMB_AREA_IDLE_S = 90.f;   // apex-patch (local) 101: a raid ho
 const float TUNE_AIR_SOAK = 1.f;   // apex-patch (local) 100 [toggle 0/1] air/wave.as SoakWantN, air/nnair.as NaEval: fighters are held for the bombers held (apex_air_soak_frac of their metal) and bought, whether or not their fighters are seen; half fly with the wave guarding a bomber each, and the raid price splits the AA between bombers and fighters by health; 0 = stock
 const float TUNE_AIR_SOAK_FRAC = 0.4f;   // apex-patch (local) 100: fighter metal held per metal of bombers held at home (half flies under apex_fighter_reserve)
 const float TUNE_AIR_SOAK_MAX = 60.f;   // apex-patch (local) 100: most fighters held for the soak
+// apex-patch (local) 121: [toggle 0/1] military/hooks.as MobAnElect: every land mobile anti-nuke covers its share of
+// our sector of the front line from as far back as its radius allows; 0 = 99zzzzzz's squad post
+const float TUNE_AN_LINE = 1.f;
+// apex-patch (local) 121: [fraction] of the interception radius a line post plans with (a margin for drift)
+const float TUNE_AN_LINE_COVER = 0.8f;
+// apex-patch (local) 121: [elmos] the least distance a line post stands behind the line
+const float TUNE_AN_LINE_MIN_BACK = 400.f;
 const float TUNE_AN_FRONT_BACK = 300.f;   // apex-patch (local) 99zzzzzz: elmos a front-posted mobile anti-nuke stands behind its squad's centre, toward home
 const float TUNE_MOBILE_AN = 1.f;
 // apex-patch (local) 99q: [count] most mobile anti-nukes of a kind owed against nukes (silos + 1 up to this).
