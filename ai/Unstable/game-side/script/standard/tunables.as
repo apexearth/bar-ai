@@ -1874,6 +1874,7 @@ const float TUNE_ONE_TURRET = 1.f;   // [toggle 0/1] apex-patch (local) 173: a b
 const float TUNE_ONE_TURRET_M = 400.f;   // apex-patch (local) 173: metal cost from which a turret counts as big (174: 400, was 600; takes in the 440-480 heavy laser turrets)
 const float TUNE_ONE_TURRET_R = 600.f;   // apex-patch (local) 173: how near the rising turret stands to the wanted site
 const float TUNE_ONE_TURRET_CREW = 8.f;   // apex-patch (local) 173: hands on one such turret at most, over the team
+const float TUNE_FLOOR_STAND = 1.f;   // [toggle 0/1] apex-patch (local) 175: idle help goes only to a builder or plant the hand can reach where it stands (0 = the job site alone is tested, a plant not at all)
 const float TUNE_COM_REZ_MAX = 4.f;   // apex-patch (local) 168: rez bots across the team that may hold a commander-corpse rescue at once (1 = the old behaviour)
 const float TUNE_HOST_SHORT_SPEED = 0.98f;   // apex-patch (local) 169: the sim speed (x the bar) under which the elections run at their average budget (GameLagging; was apex_lag_speed 0.98)
 const float TUNE_UPKEEP_BANK_FREE = 0.9f;   // apex-patch (local) 169: [share of storage] the unit-upkeep price is 0 while our metal bank is at or above this (2 = off)

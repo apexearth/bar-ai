@@ -1224,6 +1224,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 				return jt;
 			}
 		}
+		if (!FloorStandOk(unit, gAssistTarget.GetPos(ai.frame)))   // apex-patch (local) 175: the engine would drop it a second later
+			return null;
 		// join-arrive: priced by its proposer (ProposeUnlockAssist, DefJoinOffer, ProposeAssist, AssistEcoPick)
 		IUnitTask@ gt = aiBuilderMgr.Enqueue(TaskB::Guard(Task::Priority::LOW,
 				gAssistTarget, false, gAssistGuardS * SECOND));

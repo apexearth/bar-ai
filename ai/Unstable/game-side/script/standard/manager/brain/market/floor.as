@@ -529,6 +529,56 @@ bool FloorCanReach(CCircuitUnit@ unit, const AIFloat3& in at)
 	return !ai.CanDefReachAt(Catalog::Def(uid), up, up, r) || ai.CanDefReachAt(Catalog::Def(uid), up, at, r);
 }
 
+// apex-patch (local) 175: A GUARD GOES TO WHERE ITS BOSS STANDS, not to the boss's job. The site was tested and the boss
+// was not, nor a plant at all: two ship cons were sent to a land con still inland and to a bot lab 989 from their water,
+// 52 guards killed as unreach in 16 min (Isthmus 12-20). C++ tests a guard at the bare build distance, so does this.
+int gFsSkip = 0;
+int gFsLogAt = 0;
+bool FloorStandOk(CCircuitUnit@ fsU, const AIFloat3& in fsAt)
+{
+	if (ai.GetTunable("apex_floor_stand", TUNE_FLOOR_STAND) <= 0.f)
+		return true;
+	if (!OnMap(fsAt))
+		return false;
+	const int fsD = int(fsU.circuitDef.id);
+	const AIFloat3 fsP = fsU.GetPos(ai.frame);
+	const float fsR = Catalog::gBuildDist[fsD];
+	if (!ai.CanDefReachAt(Catalog::Def(fsD), fsP, fsP, fsR) || ai.CanDefReachAt(Catalog::Def(fsD), fsP, fsAt, fsR))
+		return true;
+	++gFsSkip;
+	if (ai.frame >= gFsLogAt) {
+		gFsLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: floor-stand t=" + ai.teamId + " " + fsU.circuitDef.GetName() + " #" + fsU.id
+			+ " cannot reach " + int(fsAt.x) + "," + int(fsAt.z) + " skipped=" + gFsSkip);
+	}
+	return false;
+}
+
+// Where an idle hand patrols: the farm, or the nearest plant of ours it can reach when the farm is across water or land
+// it cannot cross (a ship sent to a farm inland sat at the shore for the 20 s).
+bool FloorPatrolAt(CCircuitUnit@ fpU, AIFloat3& out fpAt)
+{
+	fpAt = gFarmPos;
+	if (gFarmSet && FloorStandOk(fpU, gFarmPos))
+		return true;
+	if (!gFarmSet)
+		return false;
+	const AIFloat3 fpP = fpU.GetPos(ai.frame);
+	float fpBest = -1.f;
+	for (uint fpI = 0; fpI < Factory::gFacUnits.length(); ++fpI) {
+		CCircuitUnit@ fpF = Factory::gFacUnits[fpI];
+		if (fpF is null)
+			continue;
+		const AIFloat3 fpQ = fpF.GetPos(ai.frame);
+		const float fpK = fpQ.distance2D(fpP);
+		if (((fpBest >= 0.f) && (fpK >= fpBest)) || !FloorStandOk(fpU, fpQ))
+			continue;
+		fpBest = fpK;
+		fpAt = fpQ;
+	}
+	return fpBest >= 0.f;
+}
+
 CCircuitUnit@ BestJobBoss(CCircuitUnit@ unit)
 {
 	@gBossJob = null;
@@ -556,9 +606,10 @@ CCircuitUnit@ BestJobBoss(CCircuitUnit@ unit)
 	if ((on is null) || (on.length() == 0))
 		return null;
 	for (uint i = 0; i < on.length(); ++i) {
-		if ((on[i] !is null) && (on[i].id != unit.id))
+		if ((on[i] !is null) && (on[i].id != unit.id) && FloorStandOk(unit, on[i].GetPos(ai.frame)))   // 175
 			return on[i];
 	}
+	@gBossJob = null;   // 175 review: no boss in reach, so no job for the caller to price
 	return null;
 }
 
@@ -588,7 +639,7 @@ CCircuitUnit@ FloorBoss(CCircuitUnit@ unit, bool nearOnly)
 		{
 			const bool open = (bt == int(Task::BuildType::NANO)) ? (nano is null)
 					: ((bt == int(Task::BuildType::FACTORY)) ? (fac is null) : (any is null));
-			if (open && !FloorCanReach(unit, w.task.GetBuildPos()))
+			if (open && (!FloorCanReach(unit, w.task.GetBuildPos()) || !FloorStandOk(unit, w.GetPos(ai.frame))))   // 175: and the boss itself
 				continue;
 		}
 		if (Requests::JoinArriveOn() && (w.task.buildDef !is null)) {
@@ -626,7 +677,7 @@ CCircuitUnit@ FloorBoss(CCircuitUnit@ unit, bool nearOnly)
 			continue;
 		if (leashed && EcoFar(f.GetPos(ai.frame)))
 			continue;
-		if (f.CountQueued(null) > 0)
+		if ((f.CountQueued(null) > 0) && FloorStandOk(unit, f.GetPos(ai.frame)))   // 175
 			return f;
 	}
 	return null;
@@ -764,9 +815,10 @@ IUnitTask@ IdleFloor(CCircuitUnit@ unit, const string &in why)
 	}
 	// Last resort: sit on the farm, where a patrol auto-assists anything
 	// that starts there rather than standing wherever it stopped.
-	if (gFarmSet) {
+	AIFloat3 farmAt;
+	if (FloorPatrolAt(unit, farmAt)) {   // 175: the farm, or a plant in reach
 		IUnitTask@ pt = aiBuilderMgr.Enqueue(TaskB::Patrol(Task::Priority::LOW,
-				gFarmPos, 20 * SECOND));
+				farmAt, 20 * SECOND));
 		if (pt !is null) {
 			if (logIt) {
 				gNextFloorLog = ai.frame + 30 * SECOND;

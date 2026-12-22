@@ -343,7 +343,7 @@ Want@ ProposeAssist(CCircuitUnit@ unit)
 			const bool isNano = (bt == int(Task::BuildType::NANO));
 			if (!isFac && !(isNano && (firstNano is null)))
 				continue;
-			if (EcoFar(wf.GetPos(ai.frame)))
+			if (EcoFar(wf.GetPos(ai.frame)) || !FloorStandOk(unit, wf.GetPos(ai.frame)))   // apex-patch (local) 175
 				continue;
 			if (isFac) {
 				@boss = wf;
@@ -354,15 +354,18 @@ Want@ ProposeAssist(CCircuitUnit@ unit)
 		if (boss is null)
 			@boss = firstNano;
 	}
-	if (boss is null)
+	if (boss is null) {
 		@boss = NextServingCon();
+		if ((boss !is null) && !FloorStandOk(unit, boss.GetPos(ai.frame)))   // apex-patch (local) 175
+			@boss = null;
+	}
 	if ((boss !is null) && ((boss.task is null)
 			|| (boss.task.GetType() != Task::Type::BUILDER)))
 		@boss = null;
 	if (boss is null) {
 		for (uint i = 0; i < Brain::gFQFac.length(); ++i) {
 			CCircuitUnit@ f = Brain::gFQFac[i];
-			if ((f !is null) && (f.CountQueued(null) > 0)) {
+			if ((f !is null) && (f.CountQueued(null) > 0) && FloorStandOk(unit, f.GetPos(ai.frame))) {   // apex-patch (local) 175
 				@boss = f;
 				break;
 			}
