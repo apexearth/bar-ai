@@ -1376,6 +1376,9 @@ bool CnAssign(CCircuitUnit@ cnU, const AIFloat3& in cnPos)
 		const float cnK = cnWp.distance2D(cnPos);
 		if (cnK > cnR)
 			continue;
+		IUnitTask@ cnWt = cnW.task;
+		if ((cnWt !is null) && YardRefuse(cnU, cnWt.buildDef, cnWt.GetBuildPos()))   // 163: not a wet yard it cannot reach
+			continue;
 		const int cnH = CnHelpers(int(cnW.id), 1);
 		if (cnH >= cnMax)
 			continue;

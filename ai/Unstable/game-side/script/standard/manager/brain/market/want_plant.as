@@ -2013,11 +2013,98 @@ int IsRow()
 	}
 	return -1;
 }
+// apex-patch (local) 163 (spec docs/superpowers/specs/2026-12-19-apex-sea-yard-reach-design.md): A WET YARD IS WORKED ONLY BY A HAND THAT
+// CAN REACH IT. Isthmus 12-19: a land-only corcv held the commander's yard order at (3256,6476) and died unreach-safe twice (gap 756,
+// range 196), then the seat gave up for good and never tried its second spot.
+bool gIsAlt = false;            // 163: the other of the seat's two spots is the one in use
+int gIsYardWaitTo = 0;          // 163: both spots failed twice; no new try before this frame
+int gYrLogAt = 0;
+bool SeaYardOn()
+{
+	return ai.GetTunable("apex_sea_yard_reach", TUNE_SEA_YARD_REACH) > 0.f;
+}
+// a plant that makes ships and stands on water
+bool IsWetYardDef(CCircuitDef@ iwD)
+{
+	if (iwD is null)
+		return false;
+	const int iwId = int(iwD.id);
+	return !Catalog::gMobile[iwId] && (Catalog::gBuildsList[iwId].length() > 0) && (PlantClass(iwId) == PC_WATER) && PlantMakesShips(iwId);
+}
+// commander, amphibious, ship, hover, submarine or air: matched by def properties
+bool YardHandOk(CCircuitUnit@ yhU)
+{
+	const CCircuitDef@ yhD = yhU.circuitDef;   // 163 fix: circuitDef is const
+	const int yhId = int(yhD.id);
+	return yhD.IsRoleAny(Unit::Role::COMM.mask) || Catalog::gAmphib[yhId] || Catalog::gFloater[yhId] || Catalog::gSub[yhId]
+		|| Catalog::gFlyer[yhId];
+}
+// the hand can stand within its build range of the site (unknown ground counts as reachable, as decide.as)
+bool YardReachOk(CCircuitUnit@ yrU, const AIFloat3& in yrAt)
+{
+	const int yrId = int(yrU.circuitDef.id);
+	const float yrRange = Catalog::gBuildDist[yrId] - 16.f;   // 163 review: as the C++ unreach test
+	const AIFloat3 yrUp = yrU.GetPos(ai.frame);
+	if (!ai.CanDefReachAt(Catalog::Def(yrId), yrUp, yrUp, yrRange))
+		return true;
+	return ai.CanDefReachAt(Catalog::Def(yrId), yrUp, yrAt, yrRange);
+}
+// true when this hand may not be given this wet yard task
+bool YardRefuse(CCircuitUnit@ yfU, CCircuitDef@ yfD, const AIFloat3& in yfAt)
+{
+	if ((yfU is null) || (yfU.circuitDef is null) || !SeaYardOn() || !OnMap(yfAt) || !IsWetYardDef(yfD) || YardHandOk(yfU))
+		return false;
+	if (YardReachOk(yfU, yfAt))
+		return false;
+	if (ai.frame >= gYrLogAt) {
+		gYrLogAt = ai.frame + 10 * SECOND;
+		AiLog(Factory::T() + "apex: yard-refuse t=" + ai.teamId + " u=" + yfU.id + " at=" + int(yfAt.x) + "," + int(yfAt.z)
+			+ " gap=" + int(yfU.GetPos(ai.frame).distance2D(yfAt)) + " range=" + int(Catalog::gBuildDist[int(yfU.circuitDef.id)]));   // gap: straight line
+	}
+	return true;
+}
+// 163 review: a yard order no hand has worked for 120 s is dropped, so the seat's try logic issues it again
+int gYodAt = 0;
+void YardOrphanDrop()
+{
+	if (ai.frame < gYodAt)
+		return;
+	gYodAt = ai.frame + 10 * SECOND;
+	for (uint yoI = 0; yoI < Requests::gLive.length(); ++yoI) {
+		IUnitTask@ yoT = Requests::gLive[yoI];
+		if ((yoT is null) || yoT.IsDead() || !IsWetYardDef(yoT.buildDef))
+			continue;
+		if ((Requests::Workers(yoT) == 0) && (ai.frame - Requests::gLiveAt[yoI] > 120 * SECOND)) {
+			AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=orphan-drop");
+			yoT.Abort();
+			break;
+		}
+	}
+}
+// the yard moved toward the shore: buildable, within 600 of the spot, and in the hand's reach
+bool YardSnap(CCircuitUnit@ ysU, CCircuitDef@ ysD, const AIFloat3& in ysFrom, const AIFloat3& in ysShore, AIFloat3& out ysOut)
+{
+	ysOut = ysFrom;
+	for (int ysI = 1; ysI <= 8; ++ysI) {
+		const float ysT = float(ysI) * 0.125f;
+		const AIFloat3 ysP(ysFrom.x + (ysShore.x - ysFrom.x) * ysT, 0.f, ysFrom.z + (ysShore.z - ysFrom.z) * ysT);
+		if (!OnMap(ysP))
+			continue;
+		const AIFloat3 ysS = ai.FindBuildSiteNear(ysD, ysP, 150.f);
+		if (!OnMap(ysS) || (ysS.distance2D(ysFrom) > 600.f) || NearBlockedFor(ysS, int(ysD.id)))
+			continue;
+		if (YardReachOk(ysU, ysS)) {
+			ysOut = ysS;
+			return true;
+		}
+	}
+	return false;
+}
 // Our current yard spot and its shore point.
 void IsSpot(int isRow, AIFloat3 &out isYard, AIFloat3 &out isShore)
 {
 	uint ib = uint(isRow) * IS_W + 3;   // apex-patch (local) 128: no `7u` literals in this AngelScript (bots failed to load)
-	if ((gIsBackup != gIsNear) && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f))   // 134: gIsNear swaps the two
+	if (((gIsBackup != gIsNear) != gIsAlt) && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f))   // 134: gIsNear swaps the two; 163: gIsAlt swaps back
 		ib = uint(isRow) * IS_W + 7;
 	isYard = AIFloat3(gIsTab[ib], 0.f, gIsTab[ib + 1]);
 	isShore = AIFloat3(gIsTab[ib + 2], 0.f, gIsTab[ib + 3]);
@@ -2049,6 +2136,16 @@ void IsLossPoll(int isRow)
 	gIsStood = false;
 	gIsYardTries = 0;
 	gIsYardGaveUp = false;
+	gIsAlt = false;   // 163
+	gIsYardWaitTo = 0;
+	if (SeaYardOn()) {
+		// 163 review: after a loss the seat goes back to its primary spot, not to the one that just died; the spot flags reset together
+		gIsBackup = false;
+		gIsNanoN = 0;
+		gIsNanoTries = 0;
+		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=lost spot=primary");
+		return;
+	}
 	if (!gIsBackup && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f)) {
 		gIsBackup = true;
 		gIsNanoN = 0;
@@ -2175,11 +2272,30 @@ Want@ IsSeaWant(CCircuitUnit@ isU)
 	IsSpot(isRow, isYard, isShore);
 	const int isUd = int(isU.circuitDef.id);
 	if (YardOwnN() == 0) {
-		if (gIsYardGaveUp || !isU.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		// 163 review: an amphibious constructor may take a new yard order too; an orphaned yard task is dropped so the retry re-issues it
+		if (gIsYardGaveUp || !(isU.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || (SeaYardOn() && Catalog::gAmphib[isUd])))
 			return null;
+		YardOrphanDrop();
 		if (!gIsStood && !gIsBackup && !IsBaseUp())   // apex-patch (local) 134: the first yard waits for the base
 			return null;
-		if (gIsYardTries >= 3) {
+		if (SeaYardOn()) {
+			// 163: two tries at a spot, then the seat's other spot; both twice, then wait and begin again (never given up for good)
+			if (ai.frame < gIsYardWaitTo)
+				return null;
+			if (gIsYardTries >= 2) {
+				gIsYardTries = 0;
+				if (!gIsAlt && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f)) {
+					gIsAlt = true;
+					AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=switch spot=secondary");
+				} else {
+					gIsAlt = false;
+					gIsYardWaitTo = ai.frame + int(ai.GetTunable("apex_sea_yard_retry_s", TUNE_SEA_YARD_RETRY_S)) * SECOND;
+					AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=wait why=both-failed");
+					return null;
+				}
+				IsSpot(isRow, isYard, isShore);
+			}
+		} else if (gIsYardTries >= 3) {
 			gIsYardGaveUp = true;
 			AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=gave-up what=yard at="
 				+ int(isYard.x) + "," + int(isYard.z));
@@ -2195,12 +2311,25 @@ Want@ IsSeaWant(CCircuitUnit@ isU)
 		}
 		gIsYardTryAt = ai.frame;
 		++gIsYardTries;
+		// 163: the asker must reach the spot; if not, the yard is moved toward the shore, else left to the commander
+		AIFloat3 isAt = isYard;
+		string isReach = "ok";
+		if (SeaYardOn() && !YardHandOk(isU) && !YardReachOk(isU, isYard)) {   // 163 review: only a land-only asker gets a snapped site
+			AIFloat3 isSn;
+			if (YardSnap(isU, isY, isYard, isShore, isSn)) {
+				isAt = isSn;
+				isReach = "snap";
+			} else {
+				isReach = "none";
+			}
+		}
 		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=try n=" + gIsYardTries + " at="
-			+ int(isYard.x) + "," + int(isYard.z) + " from=" + int(isU.GetPos(ai.frame).distance2D(isYard)));
+			+ int(isAt.x) + "," + int(isAt.z) + " from=" + int(isU.GetPos(ai.frame).distance2D(isAt))
+			+ " spot=" + (gIsAlt ? "secondary" : "primary") + " by=" + isU.circuitDef.GetName() + " reach=" + isReach);
 		Want@ isW = Want();
 		isW.kind = WK_PLANT;
 		@isW.def = isY;
-		isW.pos = isYard;
+		isW.pos = isAt;
 		isW.posted = true;
 		ValueOf(int(isY.id), 1.f, 0.f, Catalog::gBuildPower[isUd], isW);
 		return isW;

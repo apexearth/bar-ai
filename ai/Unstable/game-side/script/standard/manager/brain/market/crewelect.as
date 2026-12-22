@@ -141,6 +141,8 @@ IUnitTask@ CrewTake(CCircuitUnit@ unit)
 		if (s.taken[i] >= s.cap[i])
 			continue;
 		Want@ w = s.list[i];
+		if (YardRefuse(unit, w.def, w.pos))   // apex-patch (local) 163
+			continue;
 		if (!((w.kind == WK_MEX) && ExpandFarOn())
 			&& Builder::SiteLiveHot(w.pos) && !Builder::EscortCovers(unit, w.pos)) {
 			++gCsBrkDanger;

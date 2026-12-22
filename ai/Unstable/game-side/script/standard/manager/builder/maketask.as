@@ -429,6 +429,11 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 				@held = null;
 			}
 		}
+		// apex-patch (local) 163: a land-only hand holding a wet yard it cannot reach lets it go (Isthmus 12-19: corcv gap=756)
+		if ((held !is null) && (held.buildDef !is null) && Market::YardRefuse(unit, held.buildDef, held.GetBuildPos())) {
+			held.RemoveUnit(unit);
+			@held = null;
+		}
 		if (held !is null)
 			return held;
 	}
@@ -447,6 +452,9 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	IUnitTask@ dec = Brain::Decide(unit);
 	Perf::Add("bld.decide", _tD);
 	Market::ElecSpendRest(ai.ClockUs() - _tD);
+	// 163: the backstop for every route that hands a hand an existing task (crew, join, adopt, assist)
+	if ((dec !is null) && (dec.buildDef !is null) && Market::YardRefuse(unit, dec.buildDef, dec.GetBuildPos()))
+		@dec = null;
 	if (isCom)
 		NoteCommDecide(unit, dec, gComBounce != bounce0);
 	return dec;

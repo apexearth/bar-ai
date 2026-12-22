@@ -1426,6 +1426,11 @@ void ChargeTrip(Want@ w, CCircuitUnit@ unit)
 		return;
 	if (w.kind == WK_MEX)
 		return;
+	// apex-patch (local) 163 review: a wet yard this hand cannot reach is refused in the election, so the hand falls through to its next want
+	if (YardRefuse(unit, w.def, w.pos)) {
+		w.value = 0.f;
+		return;
+	}
 	const float c = w.mCost + w.tCost;
 	if ((c <= 0.f) || (w.value <= 0.f))
 		return;

@@ -774,6 +774,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		Perf::Add("xw.orph", _tOr);
 		if ((orph0 !is null) && !Requests::StandsInFor(w.def, w.pos, orph0.GetBuildPos()))
 			@orph0 = null;
+		if ((orph0 !is null) && YardRefuse(unit, w.def, orph0.GetBuildPos()))   // apex-patch (local) 163 review: a refused hand adopts no wet yard
+			@orph0 = null;
 		const bool xfClaim = (orph0 !is null) && (w.kind == WK_MEX) && ExpandFarOn()
 				&& (orph0.target is null);
 		if ((orph0 !is null) && (xfClaim ? ExpandFarAdoptOrphan(unit, w, orph0)

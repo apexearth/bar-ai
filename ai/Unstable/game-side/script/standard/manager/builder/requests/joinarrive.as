@@ -219,6 +219,8 @@ float JoinWorthTask(int path, CCircuitUnit@ unit, IUnitTask@ job, float rate,
 bool JoinOkTask(int path, CCircuitUnit@ unit, IUnitTask@ job, float rate,
 		bool full = false, float arriveSec = -1.f, float handBP = -1.f)
 {
+	if ((job !is null) && Market::YardRefuse(unit, job.buildDef, job.GetBuildPos()))   // apex-patch (local) 163
+		return false;
 	const float w = JoinWorthTask(path, unit, job, rate, full, arriveSec, handBP);
 	if (w <= 0.f)
 		return false;

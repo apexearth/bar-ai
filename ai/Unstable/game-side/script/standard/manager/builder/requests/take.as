@@ -458,7 +458,7 @@ IUnitTask@ JoinAny(CCircuitUnit@ unit)
 		if (!unit.circuitDef.CanBuild(cand.buildDef) && (cand.target is null))
 			continue;
 		const AIFloat3 where = cand.GetBuildPos();
-		if (!OnMap(where))
+		if (!OnMap(where) || Market::YardRefuse(unit, cand.buildDef, where))   // apex-patch (local) 163
 			continue;
 		const float dist = here.distance2D(where);
 		const bool orphan = (busy == 0);
