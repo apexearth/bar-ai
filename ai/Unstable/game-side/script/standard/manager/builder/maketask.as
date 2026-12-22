@@ -96,6 +96,7 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 	Perf::Add("rz.rescue", _tR);
 	int why = 0;
 	if (t is null) { _tR = Perf::T0(); @t = RezzerMedic(unit); why = 1; Perf::Add("rz.medic", _tR); }
+	if (t is null) { _tR = Perf::T0(); @t = RezzerRezPick(unit); why = 4; Perf::Add("rz.rezpick", _tR); }   // apex-patch (local) 135
 	if (t is null) { _tR = Perf::T0(); @t = RezzerFrontSalvage(unit); why = 2; Perf::Add("rz.salvage", _tR); }
 	if (t is null) { _tR = Perf::T0(); @t = RezzerEatCorpse(unit); why = 3; Perf::Add("rz.eat", _tR); }
 	if (t is null) { _tR = Perf::T0(); @t = RezzerRezOrEat(unit); why = 4; Perf::Add("rz.rezeat", _tR); }
@@ -155,7 +156,7 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 				bots += Market::gOwnCount[d];
 		AiLog(Factory::T() + "apex: rez-time bots=" + bots
 			+ " rescue=" + gRzRule[0] + " medic=" + gRzRule[1] + " salvage=" + gRzRule[2]
-			+ " eat=" + gRzRule[3] + " rez=" + gRzRule[4] + " retire=" + gRzRule[8] + "+" + gRzBlindToRetire + " repair=" + gRzRule[5]
+			+ " eat=" + gRzRule[3] + " rez=" + gRzRule[4] + " rezpick=" + gRpPickN + " pool=" + gRpPoolN + " retire=" + gRzRule[8] + "+" + gRzBlindToRetire + " repair=" + gRzRule[5]
 			+ " idleRule=" + gRzRule[6] + " none=" + gRzRule[7]
 			+ " gate=" + gRzGate + " frontVeto=" + gRzFrontVeto + " blocked=" + gRzVetoBlocked + " handoff=" + gRzHandOff
 			+ " hurtOk=" + gRzOkHurt + "/" + (gRzOkHurt + gRzVetoHurt)

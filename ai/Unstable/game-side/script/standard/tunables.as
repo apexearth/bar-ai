@@ -2291,6 +2291,18 @@ const float TUNE_REZ_FLEE_S = 20.f;
 //   docs/tunables.md.
 const float TUNE_REZ_SCAN_S = 1.f;
 
+// apex-patch (local) 135: rez bots resurrect when quick or safe and pool on one corpse: [on/off], [s] the quick
+// limit, [elmo] reach slack for very safe, [elmo] join radius, [bots] per corpse, [s] a pooled corpse's target time,
+// corpse metal as a share of the unit's cost, [s] game time per extra rez bot while safe corpses wait
+const float TUNE_REZ_PICK = 1.f;
+const float TUNE_REZ_QUICK_S = 60.f;
+const float TUNE_REZ_SAFE_SLACK = 500.f;
+const float TUNE_REZ_POOL_R = 1000.f;
+const float TUNE_REZ_POOL_MAX = 4.f;
+const float TUNE_REZ_POOL_S = 15.f;
+const float TUNE_REZ_WRECK_SHARE = 0.6f;
+const float TUNE_REZ_GROW_S = 300.f;
+
 // [seconds] -- how much of the enemy's own walking counts as being in range
 //   already: a rez bot backs away while the nearest enemy is still this long
 //   short of its firing envelope, and refuses work inside it. See docs/tunables.md.

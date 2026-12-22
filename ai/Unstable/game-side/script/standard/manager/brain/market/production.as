@@ -4003,6 +4003,20 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			else if (rezEat * eFeedA * ((hRez > 1.f) ? hRez : 900.f) > gainM)
 				gainM = rezEat * eFeedA * ((hRez > 1.f) ? hRez : 900.f);
 		}
+		// apex-patch (local) 135: very-safe corpses waiting grow the fleet over time, one more bot per apex_rez_grow_s
+		// of game while they wait, valued at the unit the corpse raises
+		const float rgWait = Builder::RzSafeWaitM();
+		if (rgWait > 0.f) {
+			const float rgStep = ai.GetTunable("apex_rez_grow_s", TUNE_REZ_GROW_S);
+			const int rgCap = 1 + ai.frame / (((rgStep > 1.f) ? int(rgStep) : 300) * SECOND);
+			const int rgHave = RezFleetHave();
+			const float rgShare = ai.GetTunable("apex_rez_wreck_share", TUNE_REZ_WRECK_SHARE);
+			float rgGain = rgWait / ((rgShare > 0.05f) ? rgShare : 0.05f);
+			if (ArmyOneCurrencyOn())
+				rgGain /= 60.f;
+			if ((rgHave < rgCap) && (rgHave < RezFleetCap()) && (gainM < rgGain))
+				gainM = rgGain;
+		}
 		const float vM = gainM / Catalog::gCostM[rezDef] * bdhKeep;
 		if (gainM > 0.01f) {
 			candDef.insertLast(rezDef);
