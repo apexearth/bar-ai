@@ -1845,6 +1845,8 @@ const float TUNE_ESTORE_FLOOR = 1.f;   // [toggle 0/1] apex-patch (local) 157: f
 const float TUNE_ESTORE_FLOOR_S = 180.f;   // apex-patch (local) 157: seconds into the game from which the energy storage is wanted
 const float TUNE_ESTORE_SECS = 15.f;   // apex-patch (local) 157: seconds of energy income the seat's energy storage buildings keep (the bank scales with what we make)
 const float TUNE_MSTORE_HOLD = 1.f;   // [toggle 0/1] apex-patch (local) 157: no new T1 metal storage while the seat has no energy storage standing or while metal is short (0 = off)
+const float TUNE_CONV_GAP_CAP = 1.f;   // [toggle 0/1] apex-patch (local) 158: while metal is short the converters in flight per tier are sized to the gap, and T1 hands help on a big one (0 = 155 and 156 as they were)
+const float TUNE_CONV_T1_RELIEF_N = 2.f;   // apex-patch (local) 158: T1 hands may build converters while the gap is the T2 in flight plus this many advanced converters
 const float TUNE_HANDS_RICH = 1.f;   // [toggle 0/1] apex-patch (local) 154: while the bank is rich, hands are bought by the metal pull, not held by the army share, and the converter floor pauses (0 = off)
 const float TUNE_HANDS_PULL_FRAC = 0.6f;   // apex-patch (local) 154: a rich bank buys hands while the metal pull is under this share of the income
 const float TUNE_ROTATE = 1.f;   // [toggle 0/1] apex-patch (local) 153: combat units' prices are scaled by a per-seat freshness that drops when ordered and recovers while not (0 = off)

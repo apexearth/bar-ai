@@ -1650,7 +1650,11 @@ bool ConvSerialNow()
 
 bool ConvSerialBlocked(int csTier)
 {
-	return (csTier > 0) && ConvSerialNow() && (ConvSerialInFlight(csTier) >= 1);
+	if ((csTier <= 0) || !ConvSerialNow())
+		return false;
+	// a gap under the floor's 30 E/s keeps the old one per tier
+	const bool csGap = ConvGapCapOn() && ((gCvfExc - ConvCapInFlight()) >= 30.f);
+	return ConvSerialInFlight(csTier) >= (csGap ? ConvGapCap(csTier) : 1);   // apex-patch (local) 158
 }
 
 // unconverted energy is the shortage: no new energy while it stands above one converter, a stall aside
@@ -1881,6 +1885,66 @@ float ConvT1RefCell()
 	return crBest;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 158 (spec docs/superpowers/specs/2026-12-19-apex-conv-gap-cap-design.md): CONVERTER THROUGHPUT SIZED TO THE GAP
+// (Isthmus 12-19, 25 min: 18,772 / 6,554 / 2,462 E/s unconverted at inflight=600, one T2 converter, while 155's one-per-tier rule and
+// 156's T2-first lock-out left every T1 hand idle: convwhy cand=2070 nodef=2065).
+//------------------------------------------------------------------------------
+bool ConvGapCapOn()
+{
+	return ai.GetTunable("apex_conv_gap_cap", TUNE_CONV_GAP_CAP) > 0.f;
+}
+
+// the best converter capacity of the tier a hand of ours can build (read every 10 s)
+int gCgUnitAt = -999999;
+float gCgUnit1 = 0.f;
+float gCgUnit2 = 0.f;
+float ConvUnitCap(int ucTier)
+{
+	if (ai.frame - gCgUnitAt >= 300) {
+		gCgUnitAt = ai.frame;
+		gCgUnit1 = 0.f;
+		gCgUnit2 = 0.f;
+		for (int ucD = 1; ucD <= Catalog::gDefCount; ++ucD) {
+			if (!Catalog::gAvailable[ucD] || Catalog::gMobile[ucD] || Catalog::gFloater[ucD] || Catalog::gSub[ucD])
+				continue;
+			const int ucT = ConvFloorTier(ucD);
+			if ((ucT == 1) && (Catalog::gConvCapacity[ucD] > gCgUnit1))
+				gCgUnit1 = Catalog::gConvCapacity[ucD];
+			else if ((ucT == 2) && (Catalog::gConvCapacity[ucD] > gCgUnit2))
+				gCgUnit2 = Catalog::gConvCapacity[ucD];
+		}
+	}
+	return (ucTier == 2) ? gCgUnit2 : gCgUnit1;
+}
+
+// converters of the tier the whole gap (gCvfExc, before anything in flight) would take, held to the tier's tunable (at
+// least one); callers compare it with ConvSerialInFlight(tier), the count that skips stuck orders
+int ConvGapCap(int gcTier)
+{
+	const float gcUnit = ConvUnitCap(gcTier);
+	const int gcMax = (gcTier == 2) ? int(ai.GetTunable("apex_conv_floor_t2_inflight", TUNE_CONV_FLOOR_T2_INFLIGHT))
+			: int(ai.GetTunable("apex_conv_floor_inflight", TUNE_CONV_FLOOR_INFLIGHT));
+	int gcN = 1;
+	if ((gcUnit > 0.f) && (gCvfExc > 0.f))
+		gcN = int(ceil(gCvfExc / gcUnit));
+	if (gcN > gcMax)
+		gcN = gcMax;
+	return (gcN < 1) ? 1 : gcN;
+}
+
+// the gap is the T2 in flight plus a few advanced converters: T1 hands may help
+bool ConvT1Relief()
+{
+	if (!ConvGapCapOn())
+		return false;
+	const float rlUnit = ConvUnitCap(2);
+	if (rlUnit <= 0.f)
+		return false;
+	// apex-patch (local) 158: T1 hands already on the way count against the gap too
+	const float rlGap = gCvfExc - float(ConvSerialInFlight(2)) * rlUnit - float(ConvSerialInFlight(1)) * ConvUnitCap(1);
+	return rlGap >= ai.GetTunable("apex_conv_t1_relief_n", TUNE_CONV_T1_RELIEF_N) * rlUnit;
+}
 int gCtLogAt = 0;
 void ConvTierLog()
 {
@@ -1889,8 +1953,10 @@ void ConvTierLog()
 	gCtLogAt = ai.frame + 60 * SECOND;
 	ConvTierRefresh();
 	AiLog(Factory::T() + "apex: conv-tier t=" + ai.teamId + " t1=" + gCvN1 + " t2=" + gCvN2 + " t2cap=" + int(gCvT2)
-		+ " floorT1=" + (ConvT2Only() ? 0 : 1) + " lapse=" + (gCtLapse ? 1 : 0));
+		+ " floorT1=" + (ConvT2Only() ? 0 : 1) + " lapse=" + (gCtLapse ? 1 : 0) + " gap=" + int(gCvfExc - ConvCapInFlight())
+		+ " cap1=" + ConvGapCap(1) + " cap2=" + ConvGapCap(2) + " t1relief=" + (ConvT1Relief() ? 1 : 0));
 }
+
 int ConvFloorInFlight(int cvfTier)
 {
 	int cvfCount = 0;
@@ -1957,10 +2023,14 @@ Want@ ConvFloorWant(CCircuitUnit@ unit)
 		if ((cvfMax2 > 1) && ConvSerialNow())
 			cvfMax2 = 1;
 	}
+	if (ConvGapCapOn() && ConvSerialNow()) {   // apex-patch (local) 158: sized to the gap, not one per tier
+		cvfMax = ConvGapCap(1);
+		cvfMax2 = ConvGapCap(2);
+	}
 	int cvfPick = -1;
 	if ((cvfAdv >= 0) && (ConvSerialAwareInFlight(2) < cvfMax2))
 		cvfPick = cvfAdv;
-	else if (!cvfT2o && (cvfBas >= 0) && (ConvSerialAwareInFlight(1) < cvfMax))
+	else if ((!cvfT2o || ConvT1Relief()) && (cvfBas >= 0) && (ConvSerialAwareInFlight(1) < cvfMax))
 		cvfPick = cvfBas;
 	if (cvfPick < 0)
 		return null;
@@ -2416,7 +2486,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		++gCwCand;
 		if (ConvSerialBlocked(ConvFloorTier(d)))
 			continue;   // apex-patch (local) 155: metal is short and one of this tier is already on its way
-		if ((ConvFloorTier(d) == 1) && ConvT2Only() && ConvFloorShortRaw())
+		if ((ConvFloorTier(d) == 1) && ConvT2Only() && !ConvT1Relief() && ConvFloorShortRaw())
 			continue;   // apex-patch (local) 156: a T2 hand stands, so no basic converter while the floor is short
 		// Same law as the generator ladder: never build a converter the
 		// per-cell dwarf test already marks edible.
