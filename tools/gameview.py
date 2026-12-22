@@ -46,6 +46,9 @@ KV = re.compile(r"(\w+)=(\S+)")
 BASE_AT = re.compile(r"base frame anchor=(-?\d+),(-?\d+)")
 BASE_R = re.compile(r"base-grow t=\d+ r=(\d+)")
 OUTPOST = re.compile(r"outpost t=\d+ ev=")
+HOLD = re.compile(r"hold-push t=\d+ ")          # where the seat's army holds: its front
+RAID_POST = re.compile(r"raid-mem t=\d+ sec=")  # a raided sector's defence post
+XZ = re.compile(r"^(-?\d+),(-?\d+)$")
 
 
 class Tail:
@@ -137,7 +140,7 @@ class Game:
             if "[BARAI_" not in line:
                 # A finished game keeps no per-seat bot logs; its base and outpost lines are in the infolog.
                 j = -1 if self.live else line.find("apex: ")
-                if j >= 0 and ("apex: outpost t=" in line or "apex: base-grow t=" in line):
+                if j >= 0 and line.startswith(("outpost t=", "base-grow t=", "hold-push t=", "raid-mem t="), j + 6):
                     mf = LINE_F.search(line)
                     if mf and int(mf.group(1)) >= 0:
                         base_ev(line[j + 6:].strip(), int(mf.group(1)), None, out)
@@ -692,14 +695,24 @@ def read_patch(d):
 
 def base_ev(text, f, team, out):
     """Main base (anchor, grow radius) and outpost events from one 'apex: ' line, for the map overlay."""
-    mb = BASE_AT.match(text) or BASE_R.match(text) or OUTPOST.match(text)
+    mb = BASE_AT.match(text) or BASE_R.match(text) or OUTPOST.match(text) or HOLD.match(text) or RAID_POST.match(text)
     if not mb:
         return
     kv = dict(KV.findall(text))
     try:
         if team is None:
             team = int(kv["t"])     # a finished game: the line comes from the infolog, the seat is in the line
-        if mb.re is BASE_AT:
+        if mb.re is HOLD:
+            at, to = XZ.match(kv["hold"]), XZ.match(kv.get("to", "-"))
+            if at and (int(at.group(1)) or int(at.group(2))):
+                out.append(["fr", f, team, int(at.group(1)), int(at.group(2)), kv.get("lane", ""),
+                            int(to.group(1)) if to else -1, int(to.group(2)) if to else -1])
+        elif mb.re is RAID_POST:
+            at = XZ.match(kv["post"])
+            if at:
+                out.append(["rp", f, team, kv["sec"] + kv.get("dom", ""), kv.get("dom", ""),
+                            int(at.group(1)), int(at.group(2)), kv.get("ev", "")])
+        elif mb.re is BASE_AT:
             out.append(["ba", f, team, int(mb.group(1)), int(mb.group(2))])
         elif mb.re is BASE_R:
             out.append(["br", f, team, int(mb.group(1))])
