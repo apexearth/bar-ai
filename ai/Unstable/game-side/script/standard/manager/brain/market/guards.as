@@ -1130,18 +1130,28 @@ bool HardEStallWith(float addM, float addE)
 array<CCircuitUnit@> gWorkers;
 array<Id> gWorkerIds;
 array<int> gWorkerBorn;   // first-seen frame: the age gate for reclaim
+// apex-patch (local) 192: Decide asks WorkerSeen once per election, and a late
+// game has 100+ workers. A per-id flag makes the common hit O(1) instead of a
+// scan of every worker; WorkerGone clears it, including when Spring reuses an id.
+array<bool> gWorkerSeen(32001, false);
 void WorkerSeen(CCircuitUnit@ u)
 {
-	for (uint i = 0; i < gWorkerIds.length(); ++i) {
-		if (gWorkerIds[i] == u.id)
-			return;
-	}
+	const int wid = int(u.id);
+	if ((wid >= 0) && (wid < int(gWorkerSeen.length())) && gWorkerSeen[wid])
+		return;
+	if ((wid >= 0) && (wid >= int(gWorkerSeen.length())))
+		gWorkerSeen.resize(wid + 1);
 	gWorkers.insertLast(u);
 	gWorkerIds.insertLast(u.id);
 	gWorkerBorn.insertLast(ai.frame);
+	if (wid >= 0)
+		gWorkerSeen[wid] = true;
 }
 void WorkerGone(Id id)
 {
+	const int wid = int(id);
+	if ((wid >= 0) && (wid < int(gWorkerSeen.length())))
+		gWorkerSeen[wid] = false;
 	for (uint i = 0; i < gWorkerIds.length(); ++i) {
 		if (gWorkerIds[i] == id) {
 			CrewForget(int(id));
