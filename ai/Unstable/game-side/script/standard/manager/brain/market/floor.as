@@ -281,6 +281,8 @@ bool ComFar(const AIFloat3& in p)
 {
 	if (!Builder::gHomeSet)
 		return false;
+	if (CfWorkAllows(p))   // apex-patch (local) 113: in the opening he works at the front post too
+		return false;
 	const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
 	// Half the rear's leash in any direction. Not along the base axis: on
 	// Glacier Pass the axis ran perpendicular to the enemy and a teeth

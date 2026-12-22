@@ -1083,6 +1083,312 @@ bool ChTick(CCircuitUnit@ u)
 	return true;
 }
 
+// apex-patch (local) 113: THE COMMANDER'S EARLY FRONT (his 2026-12-11: "bring their commanders front to fight the
+// light T1 units for the first 10 or so minutes, they are to retreat back to base to heal up if they fall below half
+// health"; and: "he can build structures while at front like LLT, mexes and e as well as assist other builders if no
+// enemy near by, otherwise he can fight. if he is building an llt he doesn't need to stop it to fight one or two
+// enemy units, but may need to retreat if there are a lot").
+// GO walks him to the front post (script-free); WORK leaves him to his rules with the leash measured from the post
+// as well as home (ComFar); FIGHT attack-moves on light enemies near him (script-free); HEAL walks him home.
+// A hunt (109) outranks it; the window is the opening.
+const int CF_NONE = 0;
+const int CF_GO = 1;
+const int CF_WORK = 2;
+const int CF_FIGHT = 3;
+const int CF_HEAL = 4;
+int gCfMode = CF_NONE;
+int gCfUnit = -1;
+int gCfNextAt = 0;
+int gCfAt = 0;
+int gCfHomeAt = -1;
+int gCfChN = 0;
+int gCfTgtDef = -1;
+int gCfTakeN = 0;
+int gCfHealN = 0;
+AIFloat3 gCfPost;
+bool gCfPostOk = false;
+int gCfPostAt = -999999;
+int gCfGoAt = 0;          // review 113: after a danger or crowd retreat, no walk out for 60 s
+int gCfRegroupAt = 0;     // review 113: one regroup a minute
+bool gCfHealDanger = false;
+
+// Script-free states: his elections wait (decide.as).
+bool CfHolds(CCircuitUnit@ cfU)
+{
+	return ((gCfMode == CF_GO) || (gCfMode == CF_FIGHT) || (gCfMode == CF_HEAL)) && (cfU !is null)
+		&& (int(cfU.id) == gCfUnit);
+}
+
+// While he works at the front, a site near the post is not far (floor.as ComFar).
+bool CfWorkAllows(const AIFloat3& in cfP)
+{
+	return (gCfMode == CF_WORK) && gCfPostOk
+		&& (cfP.distance2D(gCfPost) <= 0.5f * ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH));
+}
+
+void CfLog(CCircuitUnit@ u, const string& in cfEv, const AIFloat3& in cfAt)
+{
+	AiLog(Factory::T() + "apex: com-front t=" + ai.teamId + " ev=" + cfEv
+		+ " tgt=" + (Catalog::ValidId(gCfTgtDef) ? Catalog::Def(gCfTgtDef).GetName() : "-")
+		+ " hp=" + int(u.GetHealthPercent() * 100.f) + " at=" + int(cfAt.x) + "," + int(cfAt.z)
+		+ " post=" + (gCfPostOk ? (int(gCfPost.x) + "," + int(gCfPost.z)) : "-")
+		+ " takes=" + gCfTakeN + " heals=" + gCfHealN);
+}
+
+// The front post, refreshed every 30 s: our army's front, else his tower's site, else the rim toward them.
+bool CfPostRefresh()
+{
+	if (ai.frame < gCfPostAt + 30 * SECOND)
+		return gCfPostOk;
+	gCfPostAt = ai.frame;
+	AIFloat3 cfF;
+	if ((Builder::ArmyFront(cfF) >= 0.f) && OnMap(cfF) && (Military::ForwardFraction(cfF) <= 0.6f)) {
+		gCfPost = cfF;
+		gCfPostOk = true;
+	} else if (gCfLltSiteOk) {
+		gCfPost = gCfLltSite;
+		gCfPostOk = true;
+	} else {
+		CCircuitDef@ cfL = SideDef3("armllt", "corllt", "leglht");
+		gCfPostOk = (cfL !is null) && CfTowerSite(int(cfL.id), cfF);
+		if (gCfPostOk)
+			gCfPost = cfF;
+	}
+	return gCfPostOk;
+}
+
+// Light enemies (armed, mobile, ground, tier 1, not a commander, not in water, not deep in their ground) near our
+// home or an ally's: the nearest to him (cfAt), how many within 600 of him (cfNear); and whether a T2+ unit or a
+// commander of theirs is within 700 of him.
+bool CfFind(const AIFloat3& in cfHere, int &out cfDef, AIFloat3 &out cfAt, int &out cfNear, bool &out cfDanger)
+{
+	cfDef = -1;
+	cfAt = cfHere;
+	cfNear = 0;
+	cfDanger = false;
+	array<AIFloat3> cfZone;
+	cfZone.insertLast(Builder::gHomePos);
+	if (gCfPostOk)
+		cfZone.insertLast(gCfPost);
+	array<Id>@ cfMates = ai.GetTeamIds();
+	for (uint cfM = 0; (cfMates !is null) && (cfM < cfMates.length()); ++cfM) {
+		const int cfMate = int(cfMates[cfM]);
+		if (cfMate == ai.teamId)
+			continue;
+		const float cfHx = ai.ReadTeamValue(cfMate, "homex", -1.f);
+		const float cfHz = ai.ReadTeamValue(cfMate, "homez", -1.f);
+		if ((cfHx >= 0.f) && (cfHz >= 0.f))
+			cfZone.insertLast(AIFloat3(cfHx, 0.f, cfHz));
+	}
+	const float cfR = ai.GetTunable("apex_com_front_r", TUNE_COM_FRONT_R);
+	float cfBest = 1e9f;
+	const int cfN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int cfI = 0; cfI < cfN; ++cfI) {
+		const int cfD = aiEnemyMgr.GetEnemyUnitDefAt(cfI);
+		if (!Catalog::ValidId(cfD) || Catalog::gFlyer[cfD] || !Catalog::gMobile[cfD] || (Catalog::gMaxRange[cfD] <= 0.f))
+			continue;
+		if (!ChSeen(aiEnemyMgr.GetEnemyUnitLosAt(cfI)))
+			continue;
+		const AIFloat3 cfP = aiEnemyMgr.GetEnemyUnitPosAt(cfI);
+		if (!OnMap(cfP))
+			continue;
+		const float cfDist = cfP.distance2D(cfHere);
+		if (Catalog::Def(cfD).IsRoleAny(Unit::Role::COMM.mask) || (DefTier(cfD) >= 2)) {
+			if (cfDist < 700.f)
+				cfDanger = true;
+			continue;
+		}
+		if (ChWet(cfP) || (Military::ForwardFraction(cfP) > 0.6f))
+			continue;
+		if (cfDist <= 600.f)
+			++cfNear;
+		if (cfDist >= cfBest)
+			continue;
+		bool cfIn = false;
+		for (uint cfZ = 0; (cfZ < cfZone.length()) && !cfIn; ++cfZ)
+			cfIn = (cfZone[cfZ].distance2D(cfP) <= cfR);
+		if (!cfIn)
+			continue;
+		cfBest = cfDist;
+		cfDef = cfD;
+		cfAt = cfP;
+	}
+	return cfDef >= 0;
+}
+
+// Off his task and under script orders.
+void CfTake(CCircuitUnit@ u)
+{
+	IUnitTask@ cfT = u.task;
+	if (cfT !is null)
+		cfT.RemoveUnit(u);
+	u.SetScriptFree(true);
+	gCfUnit = int(u.id);
+	gCfChN = gChStartN;
+}
+
+// Script-free -> his rules (WORK keeps the mode; NONE ends it), decided again at once.
+void CfFree(CCircuitUnit@ u, int cfTo, const string& in cfEv)
+{
+	if (CfHolds(u)) {
+		u.SetScriptFree(false);
+		u.CmdStop();
+	}
+	gCfMode = cfTo;
+	gCfAt = ai.frame;
+	CfLog(u, cfEv, u.GetPos(ai.frame));
+	if (cfTo == CF_NONE) {
+		gCfTgtDef = -1;
+		gCfNextAt = ai.frame + 10 * SECOND;
+	}
+	gComAssessAt = -1;
+	gComNextAt = ai.frame;
+}
+
+void CfHeal(CCircuitUnit@ u, const string& in cfEv)
+{
+	if (!CfHolds(u))
+		CfTake(u);
+	gCfMode = CF_HEAL;
+	gCfAt = ai.frame;
+	gCfHomeAt = -1;
+	gCfHealDanger = (cfEv != "heal");
+	++gCfHealN;
+	u.CmdMoveTo(Builder::gHomePos);
+	CfLog(u, cfEv, u.GetPos(ai.frame));
+}
+
+// True while a script-free state holds him: CommWatch then leaves him alone.
+bool CfTick(CCircuitUnit@ u)
+{
+	if ((gCfMode != CF_NONE) && ((int(u.id) != gCfUnit) || (gChStartN != gCfChN))) {   // a new commander, or a hunt took him
+		gCfMode = CF_NONE;
+		gCfTgtDef = -1;
+	}
+	if (ai.frame < gCfNextAt)
+		return CfHolds(u);
+	gCfNextAt = ai.frame + 2 * SECOND;
+	const bool cfLate = ai.frame >= int(ai.GetTunable("apex_com_front_s", TUNE_COM_FRONT_S)) * SECOND;
+	if ((ai.GetTunable("apex_com_front", TUNE_COM_FRONT) <= 0.f) || !Builder::gHomeSet
+		|| (cfLate && (gCfMode != CF_HEAL))) {
+		if (gCfMode != CF_NONE)
+			CfFree(u, CF_NONE, cfLate ? "timeout" : "off");
+		return false;
+	}
+	const AIFloat3 cfHere = u.GetPos(ai.frame);
+	const float cfHp = u.GetHealthPercent();
+	const float cfOut = ai.GetTunable("apex_com_front_hp_out", TUNE_COM_FRONT_HP_OUT);
+	const float cfBack = ai.GetTunable("apex_com_front_hp_back", TUNE_COM_FRONT_HP_BACK);
+	if (CfHolds(u)) {   // a job handed to him while script-free is taken back off him
+		IUnitTask@ cfHas = u.task;
+		if ((cfHas !is null) && (int(cfHas.GetType()) != int(Task::Type::IDLE)))
+			cfHas.RemoveUnit(u);
+	}
+	if (gCfMode == CF_HEAL) {
+		const float cfHomeD = cfHere.distance2D(Builder::gHomePos);
+		if ((cfHomeD <= 300.f) && (gCfHomeAt < 0))
+			gCfHomeAt = ai.frame;
+		// review 113: a retreat from danger or a crowd lasts 30 s at least, and he waits 60 s before walking out again
+		const bool cfMinDone = !gCfHealDanger || (ai.frame - gCfAt >= 30 * SECOND);
+		if ((cfMinDone && (cfHp >= cfBack)) || cfLate || ((gCfHomeAt >= 0) && (ai.frame - gCfHomeAt > 120 * SECOND))
+			|| (ai.frame - gCfAt > 240 * SECOND)) {
+			if (gCfHealDanger)
+				gCfGoAt = ai.frame + 60 * SECOND;
+			CfFree(u, CF_NONE, "back");
+			return false;
+		}
+		if (cfHomeD > 300.f)
+			u.CmdMoveTo(Builder::gHomePos);
+		return true;
+	}
+	CfPostRefresh();
+	int cfTgt, cfNear;
+	AIFloat3 cfTo;
+	bool cfDanger;
+	const bool cfFound = CfFind(cfHere, cfTgt, cfTo, cfNear, cfDanger);
+	const int cfMany = int(ai.GetTunable("apex_com_front_many", TUNE_COM_FRONT_MANY));
+	if (gCfMode == CF_NONE) {
+		if ((cfHp < cfBack) || (gChMode != CH_NONE) || !gCfPostOk || cfDanger || (cfNear >= cfMany)
+			|| (ai.frame < gCfGoAt))
+			return false;
+		const bool cfTowerUp = (gCfLltAt >= 0) && (ai.frame - gCfLltAt > 45 * SECOND);
+		if (!cfTowerUp && (ai.frame < 240 * SECOND))
+			return false;
+		CfTake(u);
+		gCfMode = CF_GO;
+		gCfAt = ai.frame;
+		++gCfTakeN;
+		u.CmdMoveTo(gCfPost);
+		CfLog(u, "go", gCfPost);
+		return true;
+	}
+	// Half health, a heavy or their commander near him, or a lot of them: home to heal.
+	if ((cfHp < cfOut) || cfDanger || (cfNear >= cfMany)) {
+		CfHeal(u, (cfHp < cfOut) ? "heal" : (cfDanger ? "danger" : ("many" + cfNear)));
+		return true;
+	}
+	const float cfEngage = ai.GetTunable("apex_com_front_engage", TUNE_COM_FRONT_ENGAGE);
+	const bool cfFoeClose = cfFound && (cfTo.distance2D(cfHere) <= cfEngage);
+	if (gCfMode == CF_WORK) {
+		if (cfFoeClose) {
+			// A tower going up is not dropped for one or two of them: it will shoot them itself.
+			IUnitTask@ cfJob = u.task;
+			const bool cfGun = (cfJob !is null) && (cfJob.GetType() == Task::Type::BUILDER)
+				&& (cfJob.GetBuildType() == Task::BuildType::DEFENCE);
+			if (cfGun && (cfNear <= 2))
+				return false;
+			CfTake(u);
+			gCfMode = CF_FIGHT;
+			gCfAt = ai.frame;
+			gCfTgtDef = cfTgt;
+			u.CmdFightTo(cfTo);
+			CfLog(u, "fight", cfTo);
+			return true;
+		}
+		// drifted out of the post's leash with nothing to do (review 113: the same radius as ComFar's; once a minute)
+		if ((cfHere.distance2D(gCfPost) > 0.5f * ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH))
+			&& (ai.frame >= gCfRegroupAt)) {
+			IUnitTask@ cfJob2 = u.task;
+			if ((cfJob2 is null) || (int(cfJob2.GetType()) == int(Task::Type::IDLE))) {
+				gCfRegroupAt = ai.frame + 60 * SECOND;
+				CfTake(u);
+				gCfMode = CF_GO;
+				gCfAt = ai.frame;
+				u.CmdMoveTo(gCfPost);
+				CfLog(u, "regroup", gCfPost);
+				return true;
+			}
+		}
+		return false;
+	}
+	if (gCfMode == CF_FIGHT) {
+		// review 113: out of the fight only past engage + 200, and not within 6 s of joining it
+		const bool cfStillClose = cfFound && (cfTo.distance2D(cfHere) <= cfEngage + 200.f);
+		if (!cfStillClose && (ai.frame - gCfAt >= 6 * SECOND)) {
+			CfFree(u, CF_WORK, "work");
+			return false;
+		}
+		gCfTgtDef = cfTgt;
+		u.CmdFightTo(cfTo);
+		return true;
+	}
+	// CF_GO: fight what meets him on the way; at the post, to work.
+	if (cfFoeClose) {
+		gCfMode = CF_FIGHT;
+		gCfAt = ai.frame;
+		gCfTgtDef = cfTgt;
+		u.CmdFightTo(cfTo);
+		CfLog(u, "fight", cfTo);
+		return true;
+	}
+	if ((cfHere.distance2D(gCfPost) <= 300.f) || (ai.frame - gCfAt > 90 * SECOND)) {
+		CfFree(u, CF_WORK, "work");
+		return false;
+	}
+	u.CmdMoveTo(gCfPost);
+	return true;
+}
+
 void ComDecideTick(CCircuitUnit@ u)
 {
 	if ((u is null) || (u.circuitDef is null) || !CommRules() || (u.GetHealthPercent() <= 0.f))

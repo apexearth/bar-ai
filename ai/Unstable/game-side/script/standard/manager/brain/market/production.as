@@ -2630,6 +2630,12 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				prank += " " + Catalog::Def(d).GetName() + ":ecoseat";
 			continue;
 		}
+		if (Air::IsBomberDef(d) && !BombPauseKeeps(d) && BombPauseNow()) {   // apex-patch (local) 113
+			BombPauseNote(d);
+			if (prankNow)
+				prank += " " + Catalog::Def(d).GetName() + ":bombpause";
+			continue;
+		}
 		if (Air::IsBomberDef(d) && Air::RefitOn()) {   // apex-patch (local) 99p: fighters first after a raid
 			if (prankNow)
 				prank += " " + Catalog::Def(d).GetName() + ":refit";

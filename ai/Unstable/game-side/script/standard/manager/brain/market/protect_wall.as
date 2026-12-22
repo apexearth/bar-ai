@@ -1273,7 +1273,8 @@ int HfWant()
 // 109 of 110 heavy-front hoists in the 2026-12-11 game ended on economy work, while supers went up).
 bool HfKeepWhy(const string& in hkWhy)
 {
-	return (hkWhy == "heavyfront") || (hkWhy == "heavyscreen") || (hkWhy == "leaktower");
+	return (hkWhy == "heavyfront") || (hkWhy == "heavyscreen") || (hkWhy == "leaktower")
+		|| (hkWhy == "comllt");   // apex-patch (local) 113
 }
 // apex-patch (local) 108f: while a heavy is owed at a pressed front and this hand can build one, it starts no super.
 int gHfSuperLogAt = 0;
@@ -1296,6 +1297,118 @@ bool HfSuperHold(CCircuitUnit@ hsU)
 			+ " by=" + hsU.circuitDef.GetName());
 	}
 	return true;
+}
+// apex-patch (local) 113: BOMBERS WAIT WHILE THE FRONT IS PRESSED (his 2026-12-11: "a lot of resources are wasted
+// using bombers as defense when pressed"; ~28,800 metal of bombers lost after the fronts were pressed). Fighters,
+// gunships, Dragon and Tyrannus are still built.
+int gBpPressedAt = -999999;
+int gBpLogAt = 0;
+bool BombPauseNow()
+{
+	if (ai.GetTunable("apex_bomb_pause", TUNE_BOMB_PAUSE) <= 0.f)
+		return false;
+	if (HfPressedNow())
+		gBpPressedAt = ai.frame;
+	return ai.frame - gBpPressedAt <= int(ai.GetTunable("apex_bomb_pause_hold_s", TUNE_BOMB_PAUSE_HOLD_S)) * SECOND;
+}
+bool BombPauseKeeps(int bpD)
+{
+	const string bpN = Catalog::Def(bpD).GetName();
+	return (bpN == "corcrwh") || (bpN == "legfort");
+}
+void BombPauseNote(int bpD)
+{
+	if (ai.frame < gBpLogAt)
+		return;
+	gBpLogAt = ai.frame + 30 * SECOND;
+	AiLog(Factory::T() + "apex: bomb-pause t=" + ai.teamId + " dropped=" + Catalog::Def(bpD).GetName()
+		+ " pressedAgo=" + ((ai.frame - gBpPressedAt) / SECOND));
+}
+// apex-patch (local) 113: THE COMMANDER'S FIRST TOWER FACES THEM (his 2026-12-11: "commanders build a LLT tower in
+// base to cover expected attack vector from enemy"). Once, after the first plant is ordered: the base rim on the line
+// from the base toward the enemy reference, snapped to a wall slot; pushed out 150 at a time past the interior rule.
+bool gCfLltDone = false;
+int gCfLltAt = -1;
+int gCfLltTries = 0;
+int gCfLltTryAt = -999999;
+AIFloat3 gCfLltSite;
+bool gCfLltSiteOk = false;
+bool CfTowerSite(int ctD, AIFloat3 &out ctAt)
+{
+	ctAt = Builder::gHomePos;
+	AIFloat3 ctFoe;
+	if (!Builder::gHomeSet || !FoeRef(ctFoe))
+		return false;
+	const AIFloat3 ctMid = gPfRimOk ? gPfMid : Builder::gHomePos;
+	float ctR = PfHullRadius();
+	if (ctR < 300.f)
+		ctR = 500.f;
+	AIFloat3 ctDir = ctFoe - ctMid;
+	if (ctDir.SqLength2D() < 1.f)
+		return false;
+	ctDir.SafeNormalize2D();
+	for (int ctK = 0; ctK < 4; ++ctK) {
+		const AIFloat3 ctP = ctMid + ctDir * (ctR + 150.f * float(ctK));
+		if (!OnMap(ctP))
+			return false;
+		float ctBest = 300.f;
+		AIFloat3 ctS = ctP;
+		for (uint ctI = 0; ctI < gWallP.length(); ++ctI) {
+			const float ctDd = gWallP[ctI].distance2D(ctP);
+			if (ctDd < ctBest) {
+				ctBest = ctDd;
+				ctS = gWallP[ctI];
+			}
+		}
+		if (!InteriorGunSite(ctD, ctS)) {
+			ctAt = ctS;
+			return true;
+		}
+		if (!InteriorGunSite(ctD, ctP)) {
+			ctAt = ctP;
+			return true;
+		}
+	}
+	return false;
+}
+// The commander's want for it, or null. Three tries 20 s apart, then given up; booked done when it executes.
+Want@ CfLltWant(CCircuitUnit@ clU)
+{
+	if (gCfLltDone || (ai.GetTunable("apex_com_llt", TUNE_COM_LLT) <= 0.f)
+		|| !clU.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		return null;
+	if ((ai.frame > 10 * MINUTE) || (gCfLltTries >= 3)) {
+		gCfLltDone = true;
+		AiLog(Factory::T() + "apex: com-llt t=" + ai.teamId + " ev=gave-up tries=" + gCfLltTries);
+		return null;
+	}
+	if (ai.frame - gCfLltTryAt < 20 * SECOND)
+		return null;
+	if ((Factory::gFactoryCount == 0) && (Requests::LiveCountOf(int(Task::BuildType::FACTORY)) == 0))
+		return null;
+	CCircuitDef@ clL = SideDef3("armllt", "corllt", "leglht");
+	if ((clL is null) || (Catalog::BuildsOf(int(clU.circuitDef.id)).find(int(clL.id)) < 0)) {
+		gCfLltDone = true;
+		return null;
+	}
+	const int clD = int(clL.id);
+	if ((Eco::ECur() < Catalog::gCostE[clD]) || HardEStall())
+		return null;
+	AIFloat3 clAt;
+	if (!CfTowerSite(clD, clAt))
+		return null;
+	gCfLltTryAt = ai.frame;
+	++gCfLltTries;
+	Want@ clW = Want();
+	clW.kind = WK_PROTECT;
+	clW.spotId = PROT_DEF;
+	@clW.def = clL;
+	clW.pos = clAt;
+	clW.posted = true;
+	ValueOf(clD, 1.f, 0.f, Catalog::gBuildPower[int(clU.circuitDef.id)], clW);
+	AiLog(Factory::T() + "apex: com-llt t=" + ai.teamId + " ev=try n=" + gCfLltTries + " at=" + int(clAt.x) + ","
+		+ int(clAt.z) + " fwd=" + formatFloat(Military::ForwardFraction(clAt), "", 0, 2));
+	return clW;
 }
 // The free wall slot in the zone nearest the foe: no heavy (standing or ordered) within 350.
 bool HfSlot(AIFloat3& out hfAt)

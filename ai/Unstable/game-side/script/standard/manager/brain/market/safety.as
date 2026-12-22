@@ -111,6 +111,8 @@ void CommWatch()
 	// apex-patch (local) 109: while he hunts a T3 unit, or steps away from one in water, his rules wait
 	if (ChTick(u))
 		return;
+	if (CfTick(u))   // apex-patch (local) 113: walking to the front, fighting there, or home healing
+		return;
 	IUnitTask@ t = u.task;
 	const int tt = (t is null) ? -1 : int(t.GetType());
 	const int q = u.CmdQueueSize();

@@ -2177,6 +2177,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 {
 	if ((unit is null) || !unit.circuitDef.IsBuilder() || !unit.circuitDef.IsMobile())
 		return null;
+	if (CfHolds(unit))   // apex-patch (local) 113: the commander at the front takes no job
+		return null;
 	WantTestOffer(unit);
 	EcoSeatStat();
 	ProdBrainStat();
@@ -2798,6 +2800,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				gComStayUntil = 0;
 				break;
 			}
+		}
+	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 113: his tower facing them
+		Want@ clW = CfLltWant(unit);
+		if (clW !is null) {
+			ranked.insertAt(0, clW);
+			why = "comllt";
+			coverPush = true;
 		}
 	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush) {
@@ -3482,7 +3492,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	if ((bdhSnap.length() > 1) && (ranked.length() > 0) && (why != "draw") && (why != "ladder")
 		&& (why != "estall") && (why != "aa") && (why != "defpanic") && (why != "penned")
 		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen")   // 108: a floor, not a ticket
-		&& (why != "leaktower"))   // 111: likewise
+		&& (why != "leaktower") && (why != "comllt"))   // 111: likewise; review 113: his tower too
 	{
 		const int hk = ranked[0].kind;
 		if (((hk == WK_NANO) && !Brain::BudgetHoldPasses(Brain::BDH_BPHOIST, Brain::BUILDPOWER, uint(unit.id)))
@@ -3886,6 +3896,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			T2EcoNoteExec(unit, ranked[i], (depth == 0) ? why : "fall");
 			if ((depth == 0) && ((why == "heavyfront") || (why == "heavyscreen")))   // apex-patch (local) 108f
 				HfNoteOrder(ranked[i].pos, why == "heavyfront");
+			if ((depth == 0) && (why == "comllt")) {   // apex-patch (local) 113
+				gCfLltDone = true;
+				gCfLltAt = ai.frame;
+				gCfLltSite = ranked[i].pos;
+				gCfLltSiteOk = true;
+				AiLog(Factory::T() + "apex: com-llt t=" + ai.teamId + " ev=exec at=" + int(ranked[i].pos.x) + ","
+					+ int(ranked[i].pos.z));
+			}
 			if (ranked[i].kind == WK_MEXUP)
 				++gMuStarted;
 			// The execution just changed the counts that priced this kind --

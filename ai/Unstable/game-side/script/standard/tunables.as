@@ -1561,6 +1561,18 @@ const float TUNE_HFRONT_AFFORD_S = 90.f;
 const float TUNE_HFRONT_AFFORD_PRESSED_S = 180.f;
 // apex-patch (local) 108f: no super (LRPC and the like) for a hand that could build an owed heavy at a pressed front
 const float TUNE_HFRONT_SUPER_WAIT = 1.f;
+// apex-patch (local) 113: bombers pause while the front is pressed (and apex_bomb_pause_hold_s after); Dragon and
+// Tyrannus are kept. The commander's early tower facing the enemy, and his front fight for the opening.
+const float TUNE_BOMB_PAUSE = 1.f;
+const float TUNE_BOMB_PAUSE_HOLD_S = 60.f;
+const float TUNE_COM_LLT = 1.f;
+const float TUNE_COM_FRONT = 1.f;
+const float TUNE_COM_FRONT_S = 600.f;
+const float TUNE_COM_FRONT_R = 3000.f;
+const float TUNE_COM_FRONT_HP_OUT = 0.5f;
+const float TUNE_COM_FRONT_HP_BACK = 0.9f;
+const float TUNE_COM_FRONT_MANY = 5.f;      // light enemies within 600 of him: too many, home
+const float TUNE_COM_FRONT_ENGAGE = 900.f;  // a light enemy this close turns his work into a fight
 // apex-patch (local) 109: [toggle 0/1] the commander cloaks, walks up to an enemy T3 unit near him and D-guns it; from
 // one in water he steps away. 0 = as before.
 const float TUNE_COM_HUNT = 1.f;
