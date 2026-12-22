@@ -659,6 +659,28 @@ def side_bonus(d):
     return out
 
 
+def side_ais(d):
+    """[A, B]: each side's AI as "ShortName:Version", from the start script (a live game has no result.json yet)."""
+    try:
+        text = (Path(d) / "script.txt").read_text(errors="replace")
+    except OSError:
+        return ["", ""]
+    ally = {}
+    for t, block in re.findall(r"\[TEAM(\d+)\]\s*\{([^}]*)\}", text, re.I):
+        al = re.search(r"AllyTeam\s*=\s*(\d+)", block, re.I)
+        if al:
+            ally[t] = int(al.group(1))
+    out = {}
+    for block in re.findall(r"\[AI\d+\]\s*\{([^}]*)\}", text, re.I):
+        sn, ver, tm = (re.search(r"\b%s\s*=\s*([^;]+);" % k, block, re.I) for k in ("ShortName", "Version", "Team"))
+        if sn and tm and tm.group(1).strip() in ally:
+            name = sn.group(1).strip() + (":" + ver.group(1).strip() if ver else "")
+            names = out.setdefault(ally[tm.group(1).strip()], [])
+            if name not in names:
+                names.append(name)
+    return [", ".join(out.get(al, [])) for al in (0, 1)]
+
+
 def read_patch(d):
     """{AI short name: highest local patch number} as run_match.py recorded it at launch; {} for older games."""
     try:
@@ -754,6 +776,7 @@ class Library:
                     row["stop"] = t in self.headless
                     row["patch"] = " / ".join(str(v) for v in dict.fromkeys(read_patch(p).values()))
                     row["bonus"] = side_bonus(p)
+                    row["a"], row["b"] = side_ais(p)
             except (OSError, ValueError):
                 continue
             rows.append(row)
