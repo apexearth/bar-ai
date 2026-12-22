@@ -365,6 +365,7 @@ void UnitFinishedInner(CCircuitUnit@ unit, bool produced = true)
 	Market::NoteFinished(unit);
 	Market::LiftNoteFinished(unit);
 	Market::ComUnitFinished(unit);
+	Market::LbhNoteFinished(unit);   // apex-patch (local) 223
 	Market::NoteFarm(unit);
 	Market::CalibNoteBorn(unit);
 	Brain::NoteSiloFinished(unit, produced);

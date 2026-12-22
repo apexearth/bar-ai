@@ -2856,3 +2856,7 @@ const float TUNE_OUTPOST_SUPERS = 1.f;
 const float TUNE_OUTPOST_NAVAL = 1.f;
 const float TUNE_OUTPOST_WET_INC = 10.f;   // [metal/s] apex-patch (local) 222: the outpost's own metal income needed before it buys a yard
 const float TUNE_OUTPOST_WET_R = 900.f;    // [elmos] apex-patch (local) 222: a yard site must lie this near the outpost's centre
+// apex-patch (local) 223: a seat's first this-many long-range cannons (plain and super) stand behind one of its own turrets; 0 = the old site rules
+const float TUNE_LR_BEHIND_N = 5.f;
+// apex-patch (local) 223: ...this far from the turret, on the side away from the enemy
+const float TUNE_LR_BEHIND_D = 350.f;

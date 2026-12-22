@@ -408,11 +408,200 @@ AIFloat3 HighGroundNear(CCircuitDef@ def, const AIFloat3& in site, float r)
 	return best;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 223 (spec docs/superpowers/specs/2026-12-21-apex-cannons-behind-turrets-design.md): A SEAT'S FIRST FIVE
+// LONG-RANGE CANNONS STAND BEHIND ITS TURRETS (user 2026-12-21: "they should be behind our T2 turrets for the first 5 per
+// bot, after that original rules can apply"; with no T2 turret "use any turret, T1 included"; plain and super cannons).
+// The site is apex_lr_behind_d straight away from the enemy's centre from one of this seat's own armed ground turrets: tier 2+ first,
+// then tier 1, each kind nearest the site the old rules give. No high ground and no forward step for these.
+// ACCEPTED: a seat with no armed ground turret, or no base anchor, uses the old site; a turret that dies after the site
+// was chosen leaves the cannon where a turret was; the five are counted over the game and not given back when lost.
+//------------------------------------------------------------------------------
+int gLbhDone = 0;        // long-range cannons this seat has finished
+int gLbhLogAt = 0;
+
+void LbhNoteFinished(CCircuitUnit@ unit)
+{
+	if ((unit is null) || (unit.circuitDef is null))
+		return;
+	const int d = int(unit.circuitDef.id);
+	if (LrPlain(d) || IsSuperGun(d))
+		++gLbhDone;
+}
+
+// A turret's tier is the lowest plant tier whose builders can raise it; a turret only commanders raise is tier 1.
+// TreeTier knows plants only, so this walks builder -> the plant that makes the builder.
+array<int> gLbhTier;
+
+int LbhTier(int d)
+{
+	if (!Catalog::ValidId(d))
+		return 1;
+	if (int(gLbhTier.length()) <= Catalog::gDefCount)
+		gLbhTier.resize(Catalog::gDefCount + 1);
+	if (gLbhTier[d] != 0)
+		return gLbhTier[d];
+	int lbT = 99;
+	const array<int>@ lbBy = Catalog::gBuiltBy[d];
+	for (uint i = 0; i < lbBy.length(); ++i) {
+		const int lbB = lbBy[i];
+		if (!Catalog::ValidId(lbB))
+			continue;
+		int lbBt = 99;
+		const array<int>@ lbPl = Catalog::gBuiltBy[lbB];
+		for (uint k = 0; k < lbPl.length(); ++k) {
+			const int lbPt = TreeTier(lbPl[k]);
+			if ((lbPt > 0) && (lbPt < lbBt))
+				lbBt = lbPt;
+		}
+		if (lbBt == 99)   // a hand no plant makes (a commander, upgraded ones included: those raise T2 turrets) says nothing about the tier
+			continue;
+		if (lbBt < lbT)
+			lbT = lbBt;
+	}
+	if (lbT == 99)
+		lbT = 1;
+	gLbhTier[d] = lbT;
+	const CCircuitDef@ lbCd = Catalog::Def(d);
+	AiLog(Factory::T() + "apex: lr-tier t=" + ai.teamId + " def=" + ((lbCd is null) ? "?" : lbCd.GetName()) + " tier=" + lbT + " builders=" + lbBy.length());
+	return lbT;
+}
+
+bool LbhGun(const CCircuitDef@ d)
+{
+	return (d !is null) && !d.IsMobile() && (d.GetSurfThreat() > 0.f);
+}
+
+// the rule holds for the next cannon: under the count, an anchor to be behind toward, and a turret of ours standing
+bool LbhActive()
+{
+	if (float(gLbhDone) >= ai.GetTunable("apex_lr_behind_n", TUNE_LR_BEHIND_N))
+		return false;
+	if (!Base::gAnchorSet)
+		return false;
+	for (uint i = 0; (i < Military::gFencePos.length()) && (i < Military::gFenceDef.length()); ++i) {
+		if (LbhGun(Military::gFenceDef[i]))
+			return true;
+	}
+	return false;
+}
+
+// their bases, as SuperGunSite groups them: known factories within 2,500 of one another
+void LbhBases(array<AIFloat3>& lbB)
+{
+	array<float> lbW;
+	const int lbTot = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int e = 0; e < lbTot; ++e) {
+		const int ed = aiEnemyMgr.GetEnemyUnitDefAt(e);
+		if ((ed <= 0) || (ed > Catalog::gDefCount) || Catalog::gMobile[ed] || (Catalog::gBuildsList[ed].length() == 0))
+			continue;
+		const int lbLos = aiEnemyMgr.GetEnemyUnitLosAt(e);
+		if ((lbLos < 0) || ((lbLos & (8 | 32 | 64)) != 0))
+			continue;
+		const AIFloat3 lbEp = aiEnemyMgr.GetEnemyUnitPosAt(e);
+		if (!OnMap(lbEp))
+			continue;
+		int lbNear = -1;
+		for (uint b = 0; b < lbB.length(); ++b) {
+			if (lbB[b].distance2D(lbEp) < 2500.f) {
+				lbNear = int(b);
+				break;
+			}
+		}
+		if (lbNear < 0) {
+			lbB.insertLast(lbEp);
+			lbW.insertLast(1.f);
+		} else {
+			const uint lbN = uint(lbNear);
+			AIFloat3 lbMid = lbB[lbN];
+			lbMid.x = (lbMid.x * lbW[lbN] + lbEp.x) / (lbW[lbN] + 1.f);
+			lbMid.z = (lbMid.z * lbW[lbN] + lbEp.z) / (lbW[lbN] + 1.f);
+			lbB[lbN] = lbMid;
+			lbW[lbN] += 1.f;
+		}
+	}
+}
+
+// The point behind a turret, or an off-map point when no turret gives one. Called only while LbhActive().
+AIFloat3 LbhSite(CCircuitUnit@ unit, CCircuitDef@ def, const AIFloat3& in stock)
+{
+	const AIFloat3 lbNone(-1.f, 0.f, -1.f);
+	const int lbD = int(def.id);
+	const bool lbSuper = IsSuperGun(lbD);
+	const float lbBack = ai.GetTunable("apex_lr_behind_d", TUNE_LR_BEHIND_D);
+	const AIFloat3 lbRef = OnMap(stock) ? stock : Base::gAnchor;
+	array<AIFloat3> lbBases;
+	if (lbSuper)
+		LbhBases(lbBases);
+	const float lbReach = 0.9f * Catalog::gMaxRange[lbD];
+	AIFloat3 lbFoe;   // the steady enemy centre LrFwdSite reads
+	if (!Front::FoeMid(lbFoe))
+		lbFoe = Front::FoeAnchor();
+	const bool lbFoeOk = OnMap(lbFoe) && ((lbFoe.x > 1.f) || (lbFoe.z > 1.f));
+	const float lbFwdMax = ai.GetTunable("apex_super_gun_fwd", TUNE_SUPER_GUN_FWD);
+	AIFloat3 lbBest = lbNone;
+	int lbBestTier = 0;
+	string lbBestName = "-";
+	int lbSeen = 0;
+	for (int lbPass = 0; (lbPass < 2) && !OnMap(lbBest); ++lbPass) {   // tier 2+ turrets, then tier 1
+		float lbBd = 0.f;
+		for (uint i = 0; (i < Military::gFencePos.length()) && (i < Military::gFenceDef.length()); ++i) {
+			const CCircuitDef@ lbT = Military::gFenceDef[i];
+			if (!LbhGun(lbT))
+				continue;
+			const int lbTier = LbhTier(int(lbT.id));
+			if ((lbPass == 0) != (lbTier >= 2))
+				continue;
+			++lbSeen;
+			const AIFloat3 lbTp = Military::gFencePos[i];
+			// behind = the turret stands between the cannon and the enemy: step straight away from their centre. (Toward our
+			// anchor was the first try: for a turret behind the base that points at the enemy, and cannons stood in front.)
+			AIFloat3 lbP;
+			if (lbFoeOk) {
+				const float lbLen = lbTp.distance2D(lbFoe);
+				if (lbLen < 1.f)
+					continue;
+				lbP = AIFloat3(lbTp.x + (lbTp.x - lbFoe.x) / lbLen * lbBack, 0.f, lbTp.z + (lbTp.z - lbFoe.z) / lbLen * lbBack);
+			} else {   // no enemy known yet: toward our anchor
+				const float lbLen = lbTp.distance2D(Base::gAnchor);
+				if (lbLen < 1.f)
+					continue;
+				const float lbS = (lbBack < lbLen) ? lbBack : lbLen * 0.5f;
+				lbP = AIFloat3(lbTp.x + (Base::gAnchor.x - lbTp.x) / lbLen * lbS, 0.f, lbTp.z + (Base::gAnchor.z - lbTp.z) / lbLen * lbS);
+			}
+			if (!OnMap(lbP) || !ai.BuildSiteSafe(unit, lbP))
+				continue;
+			if (BgOn() && (Military::ForwardFraction(lbP) > lbFwdMax))   // 203's final test would refuse it: try the next turret
+				continue;
+			if (lbSuper ? BgBanned(lbP) : LrBanned(lbD, lbP))
+				continue;
+			if (lbSuper && (SgCount(lbBases, lbP, lbReach) <= 0))   // 203: a super cannon in reach of no base is no cannon
+				continue;
+			const float lbDd = lbP.distance2D(lbRef);
+			if (!OnMap(lbBest) || (lbDd < lbBd)) {
+				lbBest = lbP;
+				lbBd = lbDd;
+				lbBestTier = lbTier;
+				lbBestName = lbT.GetName();
+			}
+		}
+	}
+	if (ai.frame >= gLbhLogAt) {
+		gLbhLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: lr-behind t=" + ai.teamId + " def=" + def.GetName() + " n=" + gLbhDone + " turret=" + lbBestName
+			+ " tier=" + lbBestTier + " at=" + int(lbBest.x) + "," + int(lbBest.z) + " stock=" + int(stock.x) + "," + int(stock.z)
+			+ " turrets=" + lbSeen + " why=" + (OnMap(lbBest) ? "ok" : "none"));
+	}
+	return lbBest;
+}
+
 AIFloat3 SuperSite(CCircuitUnit@ unit, int sc, CCircuitDef@ def = null)
 {
 	const AIFloat3 here = unit.GetPos(ai.frame);
 	if (sc == SC_LRPC) {
 		AIFloat3 flat = SuperSite(unit, SC_HEAVY);
+		if ((def !is null) && LbhActive())   // apex-patch (local) 223: behind one of our turrets, or no site
+			return LbhSite(unit, def, flat);
 		if ((def !is null) && IsSuperGun(int(def.id))) {   // apex-patch (local) 99r: reach two of their bases
 			flat = SuperGunSite(def, flat);
 			if (BgOn()) {   // apex-patch (local) 203: no site is no site; high ground only while it stays inside the limit
@@ -1502,6 +1691,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			if (!SiteCacheOn() || !SiteCacheGet(sKey, at, ((sc == SC_LRPC) || (sc == SC_HEAVY)) ? MemoTtl() : -1)
 					|| ((sc == SC_LRPC) && LrBanned(d, at))) {   // 99v
 				at = SuperSite(unit, sc, Catalog::Def(d));
+				if ((sc == SC_LRPC) && !OnMap(at) && !BgOn() && LbhActive())   // apex-patch (local) 223: no point behind a turret is no site
+					{ GantryWhy(sc, "lr-behind-none"); continue; }
 				if ((sc == SC_LRPC) && BgOn() && !OnMap(at)) {   // apex-patch (local) 203: no point in reach of a base
 					if (!bgOrph) {
 						BgRestDef(d);
@@ -1516,7 +1707,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			// turrets our army dies to.
 			AIFloat3 foe, siege;
 			float foeR = 0.f, foeM = 0.f;
-			if ((sc == SC_LRPC) && !IsSuperGun(d) && Military::TurretTarget(foe, foeR, foeM)   // 99r
+			if ((sc == SC_LRPC) && !IsSuperGun(d) && !LbhActive() && Military::TurretTarget(foe, foeR, foeM)   // 99r; 223: the first five stay behind the turret
 					&& (at.distance2D(foe) > Catalog::gMaxRange[d])
 					&& SiegeSite(unit, d, siege))
 				at = HighGroundNear(Catalog::Def(d), siege, 600.f);
@@ -1542,7 +1733,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			// cannon whose moved site fails tries the home site once. The builder's own tests (safe, reach) are decide.as's, per builder:
 			// this want is memoed for every builder of the def.
 			string bgWhy = BgSiteWhy(null, d, at);
-			if ((bgWhy != "") && LrPlain(d)) {
+			if ((bgWhy != "") && LrPlain(d) && !LbhActive()) {   // apex-patch (local) 223: the first five do not fall back to the home site
 				const AIFloat3 bgHome = ProbedSite(Catalog::Def(d), Catalog::Def(uid), SuperSite(unit, SC_HEAVY));
 				if (BgSiteWhy(null, d, bgHome) == "") {
 					at = bgHome;
