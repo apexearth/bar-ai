@@ -1926,7 +1926,7 @@ const float TUNE_CONV_SLIDER_MARGIN = 0.03f;   // apex-patch (local) 164: the ba
 const float TUNE_SEA_YARD_REACH = 1.f;   // [toggle 0/1] apex-patch (local) 163: a wet yard is worked only by a hand that can reach it, the site moves shoreward for a land asker, and the sea seat tries its second spot (0 = as before)
 const float TUNE_SEA_YARD_RETRY_S = 180.f;   // apex-patch (local) 163: seconds the sea seat waits after both spots failed twice before it starts again at the first
 const float TUNE_ESTORE_SCALE_S = 720.f;   // apex-patch (local) 162: game seconds before storage scaling starts, and only with a finished T2 lab or gantry (0 = as 157, scaling from the first store)
-const float TUNE_ESTORE_SECS = 15.f;   // apex-patch (local) 157: seconds of energy income the seat's energy storage buildings keep (the bank scales with what we make)
+const float TUNE_ESTORE_SECS = 3.f;   // apex-patch (local) 195 (was 157's 15): seconds of energy income the seat's energy storage keeps (user, 2026-12-20: "lower it to 3 for now")
 const float TUNE_MSTORE_HOLD = 1.f;   // [toggle 0/1] apex-patch (local) 157: no new T1 metal storage while the seat has no energy storage standing or while metal is short (0 = off)
 const float TUNE_CONV_GAP_CAP = 1.f;   // [toggle 0/1] apex-patch (local) 158: while metal is short the converters in flight per tier are sized to the gap, and T1 hands help on a big one (0 = 155 and 156 as they were)
 const float TUNE_CONV_T1_RELIEF_N = 2.f;   // apex-patch (local) 158: T1 hands may build converters while the gap is the T2 in flight plus this many advanced converters
