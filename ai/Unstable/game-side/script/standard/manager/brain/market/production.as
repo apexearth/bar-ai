@@ -3077,6 +3077,10 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// spills flows to the teammates at the front.
 			const float sinkGap = (ovfHands || ecoGrowing) ? 0.f : (richBal * roleMul);
 			float effGap = (armyGap > sinkGap) ? armyGap : sinkGap;
+		if (RichLineM() * armyFillS > effGap)   // apex-patch (local) 148: a rich bank keeps the lines producing, whatever overflow buys (metal: m/s over the fill window)
+			effGap = RichLineM() * armyFillS;
+		if (gRlWaive && (effGap < 1.f + BkSpareM() * armyFillS))   // apex-patch (local) 148: the idle pass waives the gap test
+			effGap = 1.f + BkSpareM() * armyFillS;
 			// THE ESCORT GAP IS ARMY GAP (his 10-13: "the flash is a good escort for
 			// cons"; "rovers are not good escorts"): an escort-worthy unit bids for
 			// the cons short of a guard at its own cost, priced like the rest of
@@ -4429,9 +4433,71 @@ void T3MixRecord(CCircuitUnit@ t3mFac, CCircuitDef@ t3mDef)
 	}
 }
 
+// apex-patch (local) 148 (spec docs/superpowers/specs/2026-12-19-apex-rich-lines-design.md): A RICH BANK KEEPS THE LINES PRODUCING
+// (user 2026-12-19: "t5 has a lot of M and E, but gantry is not working"). 14 of t5's 16 gantry idles were no-candidate
+// beside a 18,007 / 19,050 metal bank: sinkGap is 0 whenever overflow buys hands, and gap0 refused the whole T3 list.
+bool gRlWaive = false;   // the idle pass is running: the gap test is waived
+int gRlHeavy = 0;        // 0 either class, 1 only T3 as strong as 125 asks, 2 only the lighter ones
+int gRlAt = -1;
+float gRlLine = 0.f;
+int gRlLogAt = -999999;
+
+bool RichLinesOn()
+{
+	return ai.GetTunable("apex_rich_lines", TUNE_RICH_LINES) > 0.f;
+}
+
+// each working plant's share of the spare bank, m/s, once a frame
+float RichLineM()
+{
+	if (gRlAt == ai.frame)
+		return gRlLine;
+	gRlAt = ai.frame;
+	gRlLine = 0.f;
+	if (!RichLinesOn() || !BankRich())
+		return 0.f;
+	int rlN = 0;
+	for (uint rlI = 0; rlI < Factory::gFacUnits.length(); ++rlI) {
+		if (LabNanoServes(Factory::gFacUnits[rlI]))
+			++rlN;
+	}
+	if (rlN > 0)
+		gRlLine = BkSpareM() / float(rlN);
+	return gRlLine;
+}
+
+// A T3 plant never idles on a rich bank: the decision, 125's fallback included, found nothing, so once more with the T3 rule
+// and the gap test waived. 146's preferred class first (the heavy once the light share is at its cap, else a light), then
+// the other. Reach, upkeep and unbuildable refusals stand.
+CCircuitDef@ ConOrderRichIdle(CCircuitUnit@ rlFu, int rlLine, int rlSlot)
+{
+	if (!RichLinesOn() || !BankRich() || (rlFu is null) || (rlFu.circuitDef is null)
+		|| (PlantTier(int(rlFu.circuitDef.id)) < 3))
+		return null;
+	const bool rlHeavyFirst = !T3MixLightOk();
+	gRlWaive = true;
+	gT3Off = true;
+	gRlHeavy = rlHeavyFirst ? 1 : 2;
+	CCircuitDef@ rlR = ConOrderForInner(rlFu, rlLine, rlSlot);
+	if (rlR is null) {
+		gRlHeavy = rlHeavyFirst ? 2 : 1;
+		@rlR = ConOrderForInner(rlFu, rlLine, rlSlot);
+	}
+	gRlWaive = false;
+	gT3Off = false;
+	gRlHeavy = 0;
+	if (ai.frame >= gRlLogAt) {
+		gRlLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: t3-rich t=" + ai.teamId + " fac=" + rlFu.circuitDef.GetName()
+			+ " pick=" + ((rlR !is null) ? rlR.GetName() : "-") + " why=idle");
+	}
+	return rlR;
+}
 CCircuitDef@ ConOrderT3(CCircuitUnit@ t3Fu, int t3Line, int t3Slot)
 {
 	CCircuitDef@ t3mR = ConOrderT3Pick(t3Fu, t3Line, t3Slot);
+	if (t3mR is null)
+		@t3mR = ConOrderRichIdle(t3Fu, t3Line, t3Slot);   // apex-patch (local) 148
 	T3MixRecord(t3Fu, t3mR);
 	return t3mR;
 }
@@ -4442,6 +4508,11 @@ bool T3Judged(int t3D)
 }
 bool T3Weak(int t3D, int t3Fac, const array<int>@ t3Prods)
 {
+	if (gRlWaive && (gRlHeavy != 0) && (PlantTier(t3Fac) >= 3) && T3Judged(t3D)) {   // apex-patch (local) 148: the idle pass takes one class
+		const float rlFoe = Military::FoeT3Combat();
+		const bool rlStrong = (rlFoe <= 0.f) || (Catalog::gCombat[t3D] >= ai.GetTunable("apex_t3_match", TUNE_T3_MATCH) * rlFoe);
+		return (gRlHeavy == 1) ? !rlStrong : rlStrong;
+	}
 	const float t3K = ai.GetTunable("apex_t3_match", TUNE_T3_MATCH);
 	if (gT3Off || (t3K <= 0.f) || (PlantTier(t3Fac) < 3) || !T3Judged(t3D))
 		return false;

@@ -1377,6 +1377,7 @@ int gBkLogAt = 0;
 int gBkFrame = -1;
 bool gBkRich = false;
 float gBkVal = 0.f;
+float gBkSpare = 0.f;   // apex-patch (local) 148: the spare-bank term alone, m/s
 // the income term as it was before 144: income over pull, real only once the bank is filling (80% of storage)
 float OverflowLegacyM()
 {
@@ -1406,6 +1407,7 @@ void BkRefresh()
 		bkSpare = (Eco::MCur() - bkF * bkSt) / ((bkS > 1.f) ? bkS : 60.f);
 	}
 	gBkVal = bkLegacy + bkSpare;
+	gBkSpare = bkSpare;   // apex-patch (local) 148
 	if ((bkF > 0.f) && (ai.frame >= gBkLogAt)) {
 		gBkLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: bank-spend t=" + ai.teamId + " cur=" + int(Eco::MCur()) + " stor=" + int(bkSt)
@@ -1423,6 +1425,13 @@ float OverflowM()
 {
 	BkRefresh();
 	return gBkVal;
+}
+
+// apex-patch (local) 148: 144's spare-bank term alone: (MCur - floor x MStor) / apex_bank_spend_s, m/s; 0 unless BankRich
+float BkSpareM()
+{
+	BkRefresh();
+	return gBkSpare;
 }
 
 // THE BANK IS PINNED: we are producing more energy than we consume, right now,
