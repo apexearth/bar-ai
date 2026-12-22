@@ -1658,7 +1658,13 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 	// apex-patch (local): THE SPEND MANDATE (see SpendMandateLive). One copy of the best land factory, halfway
 	// between home and the army front, priced at the metal it stops wasting; one factory in flight at a time.
 	if (SpendMandateLive()) {
-		const int smD = SpendPlantDef();
+		int smD = SpendPlantDef();
+		bool smAlt = false;
+		// apex-patch (local) 169: the best plant this builder cannot build is not the best it can; take the best it can
+		if ((smD >= 0) && !unit.circuitDef.CanBuild(Catalog::Def(smD)) && (ai.GetTunable("apex_spend_any_plant", TUNE_SPEND_ANY_PLANT) > 0.f)) {
+			smD = SpendPlantDefFor(int(unit.circuitDef.id));
+			smAlt = true;
+		}
 		CCircuitDef@ smDef = (smD >= 0) ? Catalog::Def(smD) : null;
 		string smWhy = "ok";
 		AIFloat3 smAt(-1.f, 0.f, -1.f);
@@ -1702,6 +1708,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 					@w.def = smDef;
 					w.pos = smAt;
 					w.spotId = SC_SPEND;
+					if (smAlt) {   // apex-patch (local) 169: the waiver of the alternative plant starts only when its want is chosen
+						gSpendAltDef = smD;
+						gSpendAltAt = ai.frame;
+					}
 				}
 			}
 		}

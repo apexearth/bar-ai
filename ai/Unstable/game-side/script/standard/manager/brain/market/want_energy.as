@@ -1433,6 +1433,9 @@ bool HandsRichOn()
 // the metal pull (Eco::MPull, the economy manager's pull) is under apex_hands_pull_frac of the income
 bool HandsRichPull()
 {
+	// apex-patch (local) 169: a nearly full bank buys whatever the pull is (the builder caps still apply)
+	if (HandsRichOn() && (Eco::MStor() > 1.f) && (Eco::MCur() >= ai.GetTunable("apex_hands_full", TUNE_HANDS_FULL) * Eco::MStor()))
+		return true;
 	return HandsRichOn() && (Eco::MPull() < ai.GetTunable("apex_hands_pull_frac", TUNE_HANDS_PULL_FRAC) * Eco::MInc());
 }
 

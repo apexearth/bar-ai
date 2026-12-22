@@ -993,12 +993,42 @@ int SpendPlantDef()
 	return spBest;
 }
 
+// apex-patch (local) 169: the plant the spend mandate chose for a builder that cannot build the best one; its copy is waived too, for 30 s
+int gSpendAltDef = -1;
+int gSpendAltAt = -999999;
+
+// SpendPlantDef's ranking, over the plants the builder (a def id) can build; -1 when it can build none.
+int SpendPlantDefFor(int spBuilder)
+{
+	int spBest = -1;
+	int spTier = 0;
+	for (uint spI = 0; spI < Factory::gFacUnits.length(); ++spI) {
+		CCircuitUnit@ spF = Factory::gFacUnits[spI];
+		if (spF is null)
+			continue;
+		const int spD = int(spF.circuitDef.id);
+		if (!Catalog::ValidId(spD) || AirPlant(spD) || Catalog::gFloater[spD]
+			|| (Catalog::gBuildsList[spD].length() == 0) || PlantOutclassed(spD))
+			continue;
+		if (Catalog::gBuildsList[spBuilder].find(spD) < 0)
+			continue;
+		const int spT = PlantTier(spD);
+		if ((spT >= 3) || (spT <= spTier))
+			continue;
+		spBest = spD;
+		spTier = spT;
+	}
+	return spBest;
+}
+
 bool CopyWaived(int d)
 {
 	// No waiver buys a copy of an outclassed plant: the retire law reclaims those for their ground (want_reclaim.as).
 	if (PlantOutclassed(d))
 		return false;
 	if (SpendMandateLive() && (d == SpendPlantDef()))   // apex-patch (local): the spend mandate's copy
+		return true;
+	if ((d == gSpendAltDef) && (ai.frame - gSpendAltAt < 30 * SECOND) && SpendMandateLive())   // apex-patch (local) 169
 		return true;
 	if (AirPlantOwed(d) || (ai.GetTunable("apex_plant_free", TUNE_PLANT_FREE) > 0.f) || AirLateCopy(d))
 		return true;

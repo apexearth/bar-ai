@@ -1865,6 +1865,10 @@ const float TUNE_RAIDMEM_AIR_SEEN_S = 10.f;   // apex-patch (local) 166: ...in t
 const float TUNE_AIR_PLAN_T1_MAX = 1.f;   // apex-patch (local) 167: T1 air labs the AIR plan owes at most (3 = the net's whole count, as before); the rest of the net's count goes to T2 labs
 const float TUNE_COM_HUNT_GRACE = 3.f;   // apex-patch (local) 168: whole seconds the commander's hunt keeps on a target it cannot see before it ends (1 = the old behaviour)
 const float TUNE_COM_REZ_MAX = 4.f;   // apex-patch (local) 168: rez bots across the team that may hold a commander-corpse rescue at once (1 = the old behaviour)
+const float TUNE_HOST_SHORT_SPEED = 0.98f;   // apex-patch (local) 169: the sim speed (x the bar) under which the elections run at their average budget (GameLagging; was apex_lag_speed 0.98)
+const float TUNE_UPKEEP_BANK_FREE = 0.9f;   // apex-patch (local) 169: [share of storage] the unit-upkeep price is 0 while our metal bank is at or above this (2 = off)
+const float TUNE_SPEND_ANY_PLANT = 1.f;   // [toggle 0/1] apex-patch (local) 169: the spend mandate picks the best plant the asking builder can build, not only the best plant (0 = off)
+const float TUNE_HANDS_FULL = 0.95f;   // apex-patch (local) 169: [share of storage] at or above this the hands-rich pull test is waived (2 = off)
 const float TUNE_COM_REZ_CLEAR_R = 700.f;   // apex-patch (local) 168: a commander corpse is raised only with no seen, armed, mobile enemy ground or sea unit this near
 const float TUNE_RAID_POST_M = 800.f;   // apex-patch (local) 159: metal lost in a sector and domain that qualifies it for a post (two raids also do)
 const float TUNE_RAID_POST_COVER = 1.5f;   // apex-patch (local) 159: the post wants tower metal near it of this x the sector's biggest raid
@@ -2338,7 +2342,7 @@ const float TUNE_RAID_HOLD_S = 30.f;
 
 // THE SEVERITY LADDER (apexearth: "keep cutting back until we've caught up"):
 //   every window still under the bar climbs it, every...
-const float TUNE_LAG_SPEED = 0.98f;
+const float TUNE_LAG_SPEED = 0.3f;   // apex-patch (local) 169: was 0.98; lag is a measured sim speed under this x the bar
 const float TUNE_FTR_TEAM = 1.f;   // [toggle 0/1] every.as EveryFighterGainFor: fighters (and an air plant for them) priced on the team's whole shortfall against the team's fighters, not this seat's army share (his 11-01)
 const float TUNE_FOE_AIR_MEM = 1.f;   // [toggle 0/1] foemem.as: their armed planes counted once by id and kept until seen dying; the fighter answer sizes on that memory, not on what is in sight (11-01 mirror 4v4s)
 const float TUNE_LAG_BEHIND = 1.f;   // [toggle 0/1] perf.as BehindS: the lag ladder holds and deepens while the measured order lag says we are behind the server, not only while the sim is under 1x (his 10-31)
