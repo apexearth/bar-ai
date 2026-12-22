@@ -970,7 +970,10 @@ bool ScoutsDie()
 // Planes past the look are the stock scout task's.
 float WatchGainFor(int d, float fillSec)
 {
-	if (!IsLookDef(d) || ScoutsDie())
+	// apex-patch (local): ScoutsDie() no longer zeroes the watch outright; it
+	// only stops a second plane of this def (see below). ACCEPTED: a lone
+	// scout may die quickly behind their fighters.
+	if (!IsLookDef(d))
 		return 0.f;
 	float foeEst = Military::FoeBelievedM();
 	foeEst = (Market::ArmyValue() > foeEst) ? Market::ArmyValue() : foeEst;
@@ -979,12 +982,17 @@ float WatchGainFor(int d, float fillSec)
 		return 0.f;
 	array<CCircuitUnit@>@ up = Commanded(Catalog::Def(d), Builder::gHomePos, 0.f);
 	const float n = float((up is null) ? 0 : up.length()) + float(Brain::PendAnyOf(d));
+	if (ScoutsDie() && (n >= 1.f))
+		return 0.f;   // apex-patch (local): one watch plane per seat while their fighters are up
 	return unseen / ((fillSec > 1.f) ? fillSec : 180.f) * Military::ScoutMult() / (1.f + n) * LifeShare(d, (fillSec > 1.f) ? fillSec : 180.f);
 }
 
 float LookGainFor(int d, float fillSec)
 {
-	if (!IsLookDef(d) || ScoutsDie())
+	// apex-patch (local): the one look scout before a strike is bought even
+	// while their fighters are up (still one at most, and only when LookPays).
+	// ACCEPTED: it may die before it looks.
+	if (!IsLookDef(d))
 		return 0.f;
 	if ((gLookScout >= 0) || (Brain::PendAnyOf(d) > 0))
 		return 0.f;
