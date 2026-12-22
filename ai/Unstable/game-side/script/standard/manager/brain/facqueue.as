@@ -423,6 +423,7 @@ IUnitTask@ FactoryQueueTask(CCircuitUnit@ fac)
 		Market::OpenRaceNoteOrder(o);
 		Market::CounterMixNoteOrder(o);
 		Air::AnsNoteOrder(o);
+		Air::NukeNoteOrder(o);   // apex-patch (local) 185: the team's Liche share counts this order at once
 		if (lineHave > 0)
 			lineSec += Catalog::BuildSecondsAt(int(o.id), lineBp);
 		++lineHave;

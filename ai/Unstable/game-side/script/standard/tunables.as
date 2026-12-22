@@ -1796,6 +1796,24 @@ const float TUNE_SCOUT_ROTATE = 1.f;
 const float TUNE_BOMB_SIGHT = 1.f;
 // apex-patch (local) 99zz: [count] the richest candidates scored per pick (bounds the threat reads).
 const float TUNE_BOMB_NEAR_N = 16.f;
+const float TUNE_NUKE_VOLLEY = 1.f;   // apex-patch (local) 185 [toggle 0/1] air/volley.as: a fifth of the Armada's advanced bombers are Liches that fly with the wing; a wave of enough of them stages outside fixed anti-air and opens with a volley; 0 = solo Liche runs (atomic.as)
+const float TUNE_NUKE_SHARE = 0.2f;   // apex-patch (local) 185: the share of the team's Liches plus Phoenixes (standing and on order) that are Liches
+const float TUNE_NUKE_PER = 3.f;   // apex-patch (local) 185 [count]: at most this many Liches on one target in the first volley
+const float TUNE_NUKE_MIN_N = 3.f;   // apex-patch (local) 185 [count]: Liches in a launched wave that make it stage and volley
+const float TUNE_NUKE_AA_PAD = 400.f;   // apex-patch (local) 185: elmos beyond a known fixed anti-air gun's range that the staging line keeps
+const float TUNE_NUKE_GAP = 350.f;   // apex-patch (local) 185: elmos between two Liches' places on the staging line
+const float TUNE_NUKE_STAGE_S = 25.f;   // apex-patch (local) 185: seconds on the line at most
+const float TUNE_NUKE_ARRIVE_R = 400.f;   // apex-patch (local) 185: a staged plane is there within this of its place
+const float TUNE_NUKE_ARRIVE_F = 0.8f;   // apex-patch (local) 185: the volley starts when this share of the staged planes is there
+const float TUNE_NUKE_REACH = 2400.f;   // apex-patch (local) 185: the volley's targets are enemy buildings within this of the strike point
+const float TUNE_NUKE_SPLASH = 250.f;   // apex-patch (local) 185: a building this near a target already taken is skipped (the blast takes it)
+const float TUNE_NUKE_MIN_M = 300.f;   // apex-patch (local) 185: metal a building must cost to be a volley target
+const float TUNE_NUKE_LIFE_S = 40.f;   // apex-patch (local) 185: seconds a Liche stays on its volley target at most
+const float TUNE_NUKE_PHX_S = 2.f;   // apex-patch (local) 185: seconds after the volley that the other planes leave the line
+const float TUNE_NUKE_PAY_S = 240.f;   // apex-patch (local) 185: a seat buys a Liche only if its metal income pays the Liche in this many seconds
+const float TUNE_NUKE_STAGE_MAX_S = 90.f;   // apex-patch (local) 185: the whole staging, flight to the line included, ends by this many seconds
+const float TUNE_NUKE_RANK_D = 200.f;   // apex-patch (local) 185: depth each launching seat's line is set back from the one before it
+const float TUNE_NUKE_PLANE_GAP = 150.f;   // apex-patch (local) 185: spacing of the non-Liche planes behind the Liche line, and between ranks
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

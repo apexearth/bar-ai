@@ -563,10 +563,22 @@ int BsPickNearIn(CCircuitUnit@ u, const array<int>& in ids, const array<int>& in
 {
 	if ((u is null) || (ai.GetTunable("apex_bomb_near", TUNE_BOMB_NEAR) <= 0.f))
 		return BsPick(ids, defs);
-	uint bnN = ids.length();
+	// apex-patch (local) 185: a plane that is not a Liche leaves the volley's targets to the Liches that are on them; they
+	// are left out BEFORE the cap, so that the cap is not filled with targets it cannot take
+	const bool bnVolley = (gBsMode.find(2) >= 0) && !IsAtomicDef(int(u.circuitDef.id));
 	const int bnCap = int(ai.GetTunable("apex_bomb_near_n", TUNE_BOMB_NEAR_N));
-	if ((bnCap > 0) && (bnN > uint(bnCap)))
-		bnN = uint(bnCap);
+	array<int> bnIds, bnDefs;
+	array<float> bnKeys;
+	array<AIFloat3> bnPos;
+	for (uint bnK = 0; (bnK < ids.length()) && ((bnCap <= 0) || (bnIds.length() < uint(bnCap))); ++bnK) {
+		if (bnVolley && NukeTargetHeld(ids[bnK]))
+			continue;
+		bnIds.insertLast(ids[bnK]);
+		bnDefs.insertLast(defs[bnK]);
+		bnKeys.insertLast(keys[bnK]);
+		bnPos.insertLast(pos[bnK]);
+	}
+	const uint bnN = bnIds.length();
 	if (bnN == 0)
 		return -1;
 	const AIFloat3 bnHere = u.GetPos(ai.frame);
@@ -576,7 +588,7 @@ int BsPickNearIn(CCircuitUnit@ u, const array<int>& in ids, const array<int>& in
 	array<float> bnThr(bnN);
 	float bnMax = 0.f;
 	for (uint bnI = 0; bnI < bnN; ++bnI) {
-		bnThr[bnI] = (OnMap(bnHere) && OnMap(pos[bnI])) ? RouteThreat(u, bnHere, pos[bnI]) : 0.f;
+		bnThr[bnI] = (OnMap(bnHere) && OnMap(bnPos[bnI])) ? RouteThreat(u, bnHere, bnPos[bnI]) : 0.f;
 		if (bnThr[bnI] > bnMax)
 			bnMax = bnThr[bnI];
 	}
@@ -585,7 +597,7 @@ int BsPickNearIn(CCircuitUnit@ u, const array<int>& in ids, const array<int>& in
 	int bnBest = -1, bnAny = -1;
 	float bnBestS = -1.f, bnAnyS = -1.f;
 	for (uint bnI = 0; bnI < bnN; ++bnI) {
-		float bnS = keys[bnI] / (1.f + pos[bnI].distance2D(bnHere) / bnD0);
+		float bnS = bnKeys[bnI] / (1.f + bnPos[bnI].distance2D(bnHere) / bnD0);
 		if (bnRef > 0.f) {
 			const float bnF = 1.f - bnW * bnThr[bnI] / bnRef;
 			bnS = (bnF > 0.f) ? (bnS * bnF) : 0.f;
@@ -596,10 +608,10 @@ int BsPickNearIn(CCircuitUnit@ u, const array<int>& in ids, const array<int>& in
 		}
 		float bnDmg = 0.f;
 		for (uint bnJ = 0; bnJ < gBsTarget.length(); ++bnJ) {
-			if (gBsTarget[bnJ] == ids[bnI])
+			if (gBsTarget[bnJ] == bnIds[bnI])
 				bnDmg += gBsAlpha[bnJ];
 		}
-		if ((bnDmg < Catalog::gHealth[defs[bnI]]) && (bnS > bnBestS)) {
+		if ((bnDmg < Catalog::gHealth[bnDefs[bnI]]) && (bnS > bnBestS)) {
 			bnBestS = bnS;
 			bnBest = int(bnI);
 		}
@@ -616,12 +628,12 @@ int BsPickNearIn(CCircuitUnit@ u, const array<int>& in ids, const array<int>& in
 	if (gBnLogN < 10) {
 		++gBnLogN;
 		AiLog(Factory::T() + "apex: bomb-near t=" + ai.teamId + " #" + int(u.id) + " -> "
-			+ Catalog::Def(defs[bnBest]).GetName() + " key=" + int(keys[bnBest])
-			+ " d=" + int(pos[bnBest].distance2D(bnHere)) + " thr=" + formatFloat(bnThr[bnBest], "", 0, 2) + " of=" + formatFloat(bnMax, "", 0, 2)
+			+ Catalog::Def(bnDefs[bnBest]).GetName() + " key=" + int(bnKeys[bnBest])
+			+ " d=" + int(bnPos[bnBest].distance2D(bnHere)) + " thr=" + formatFloat(bnThr[bnBest], "", 0, 2) + " of=" + formatFloat(bnMax, "", 0, 2)
 			+ " cands=" + bnN + " picks=" + gBnPicks
-			+ " src=" + ((cellIds.find(ids[bnBest]) >= 0) ? "cell" : "sight"));
+			+ " src=" + ((cellIds.find(bnIds[bnBest]) >= 0) ? "cell" : "sight"));
 	}
-	return ids[bnBest];
+	return bnIds[bnBest];
 }
 
 // apex-patch (local) 99zzzz: A RAID BOMBER ALSO WEIGHS THE RICH BUILDINGS IT CAN SEE (user 2026-12-11: "aiming for
@@ -710,7 +722,7 @@ void BsReleaseAll(int mode, const string& in why)
 {
 	int bsN = 0;
 	for (uint i = gBsUnit.length(); i > 0; --i) {
-		if ((mode < 0) || (gBsMode[i - 1] == mode)) {
+		if ((mode < 0) || (gBsMode[i - 1] == mode) || ((mode == 0) && (gBsMode[i - 1] == 2))) {   // apex-patch (local) 185: the volley (mode 2) ends with the raid
 			BsRelease(i - 1);
 			++bsN;
 		}
@@ -723,7 +735,7 @@ void BsReleaseAll(int mode, const string& in why)
 // Any raid bomber still held on a target (99n keeps the run going while one is).
 bool BsRaidBusy()
 {
-	return gBsMode.find(0) >= 0;
+	return (gBsMode.find(0) >= 0) || (gBsMode.find(2) >= 0);   // apex-patch (local) 185: a volley Liche on its target keeps the run alive
 }
 
 // The radius a base is defended in: where HoldHome gathers bombers.
@@ -928,6 +940,16 @@ void BsTick()
 			alive = false;
 			baLeft = true;
 		}
+		// apex-patch (local) 185: a volley Liche (mode 2) whose target is gone, which has passed over it or whose 40 s are out
+		// is a raid bomber from here (mode 0): it picks as the others do (BsPickNear below), and its kill counts as any.
+		const int vlEnd = (gBsMode[k] == 2) ? NukeVolleyEnd(k, alive) : 0;
+		if (vlEnd > 0) {
+			gBsMode[k] = 0;
+			if (alive) {
+				alive = false;
+				baLeft = true;
+			}
+		}
 		if (alive && (!isDef || (dId.find(gBsTarget[k]) >= 0))) {
 			// an order the engine dropped (rearm, a ghost, no path) is given again, or the hold ends
 			CCircuitUnit@ ku = ai.GetTeamUnit(Id(gBsUnit[k]));
@@ -968,7 +990,7 @@ void BsTick()
 			if (bcUs is null)
 				continue;
 			for (uint bcK = 0; bcK < bcUs.length(); ++bcK) {
-				if ((bcUs[bcK] is null) || !InWave(bcUs[bcK].id))
+				if ((bcUs[bcK] is null) || !InWave(bcUs[bcK].id) || NukeVolleyHeld(int(bcUs[bcK].id)))   // 185: a volley Liche flies its own way
 					continue;
 				++bcAll;
 				if (bcUs[bcK].GetPos(ai.frame).distance2D(gStrikeAt) <= bcR)
@@ -1016,12 +1038,15 @@ void BsTick()
 			}
 			const bool inWave = gStrike && InWave(u.id);
 			if (inWave) {
+				if (NukeStaged(int(u.id)))   // apex-patch (local) 185: staged on the line, outside their anti-air: no raid hold yet
+					continue;
 				// apex-patch (local) 102: from the approach ring (apex_bomb_commit_r), not only inside the area
 				const float bcD = up.distance2D(gStrikeAt);
 				const bool bcOk = (bcD <= clR) || (bcGo && (bcD <= bcR));
 				const int bcProg = gBaProgAt;   // review 102: a hold from the ring is not progress (101's keep-alive)
 				if (raidOn && (rId.length() > 0) && bcOk) {
-					if (BsTake(u, 0, BsPickNear(u, rId, rDef, rKey, rPos, siId, siDef, siKey, siPos)) && (bcD > clR)) {   // 99zz, 99zzzz
+					const int vlPk = BsPickNear(u, rId, rDef, rKey, rPos, siId, siDef, siKey, siPos);   // 99zz, 99zzzz
+					if ((vlPk >= 0) && BsTake(u, 0, vlPk) && (bcD > clR)) {   // apex-patch (local) 185: -1 when every candidate is the volley's
 						BcNote(bcD);
 						gBaProgAt = bcProg;
 					}
@@ -1048,7 +1073,7 @@ void BsTick()
 		gBsLogAt = ai.frame + 60 * SECOND;
 		int nRaid = 0;
 		for (uint i = 0; i < gBsMode.length(); ++i)
-			if (gBsMode[i] == 0)
+			if ((gBsMode[i] == 0) || (gBsMode[i] == 2))   // apex-patch (local) 185: the volley's holds are raid holds
 				++nRaid;
 		AiLog(Factory::T() + "apex: bomb-stick t=" + ai.teamId
 			+ " mode=" + ((gBsInvN > 0) ? "defend" : "raid")

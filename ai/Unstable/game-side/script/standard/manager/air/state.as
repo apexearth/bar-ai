@@ -673,6 +673,18 @@ bool WingGrowing()
 // player, the economy carries air, and the next plane still pays.
 float StrikeGainFor(int d, float fillSec, float armyGap)
 {
+	// apex-patch (local) 185: THE LICHE TAKES THE PLACE OF A PHOENIX ORDER while the team's Liches are under a fifth of its
+	// Liches and Phoenixes (NukeWant): it is priced as the Phoenix it replaces, so only a seat that would order a bomber
+	// orders it, and the Phoenix is not drawn beside it. With the share met a Liche is not bought (no solo runs).
+	if (NukeOn()) {
+		if (IsAtomicDef(d)) {
+			if (!NukeWant())
+				return 0.f;
+			d = int(gBomber.id);
+		} else if ((int(gBomber.id) == d) && NukeWant()) {
+			return 0.f;
+		}
+	}
 	const float old = StrikeGainWing(d, fillSec);
 	const float tgt = IsAtomicDef(d) ? 0.f : NaTargetGain(d, fillSec, armyGap);
 	const float g = (tgt > old) ? tgt : old;
@@ -719,6 +731,10 @@ string StrikeWhy(int d)
 {
 	if (!WingBuys())
 		return (ai.frame < AIR_FROM) ? "early" : "eco";
+	if (NukeOn() && IsAtomicDef(d))   // apex-patch (local) 185
+		return NukeWant() ? "nuke-seat" : "nuke-share";
+	if (NukeOn() && (int(gBomber.id) == d) && NukeWant())   // apex-patch (local) 185
+		return "nuke-liche";
 	if (IsAtomicDef(d))
 		return IsAirLead() ? "atomic" : "atomic-notlead";
 	int held = HeldBombers();

@@ -55,9 +55,11 @@ bool HoldsUnit(CCircuitUnit@ unit)
 	// A STRIKE OWNS ONLY WHAT IT LAUNCHED WITH. A plane finished while the wave
 	// is out keeps holding: joining a run already in progress arrives alone,
 	// after the surprise, into the AA the wave woke up.
+	if (gStrike && NukeStageHolds(unit))   // apex-patch (local) 185: staged on the line, outside their anti-air
+		return true;
 	if (gStrike)
 		return InWave(unit.id) ? false : HoldHome(unit);
-	if (IsAtomicDef(id))
+	if (IsAtomicDef(id) && !NukeOn())   // apex-patch (local) 185: with the volley on a Liche waits with the wing
 		return AtomicHold(unit);
 	if (TairOn())
 		return true;
@@ -419,6 +421,7 @@ void Release(const string& in why)
 		+ " structs=" + int(aiEnemyMgr.GetEnemyStructCost())
 		+ " scaled=" + ScaledBombers()
 		+ " cellAA=" + formatFloat(gStrikeAA, "", 0, 1));
+	NukeStageStart();   // apex-patch (local) 185: a wave of enough Liches stages first
 }
 
 // Re-arm once the run is over. Two ways it ends, and neither is a clock:
@@ -1003,6 +1006,7 @@ void Update()
 	{ double _tA = Perf::T0(); NaUpdate(); Perf::Add("air.NaUpdate", _tA); }
 	}
 	TairUpdate();
+	NukePublish(false);   // apex-patch (local) 185: this seat's Liches and Phoenixes, for the team's share
 	EveryStat();
 	AnswerStat();
 	ai.PublishTeamValue(TV_AIRINC, Eco::MInc());
@@ -1020,6 +1024,7 @@ void Update()
 	// of air if the enemy has flak trucks."
 	if (airCtl) {
 		BsTick();   // apex-patch (local) 99m
+		NukeTick();   // apex-patch (local) 185
 		// apex-patch (local) 99m: defend while an invader stands in our or an ally's base, regardless of AA (user
 		// 2026-12-10); the stock test read influence at the home point only, against the map-wide AA.
 		const bool defendHome = BsOn() ? (gBsInvN > 0) : (Military::BaseContested()
