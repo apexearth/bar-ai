@@ -1287,6 +1287,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		const int sc = SuperClassOf(d);
 		if (sc < 0)
 			continue;
+		// apex-patch (local) 140: the team builds its first gantry first (teamgant.as GantFirstHold)
+		if (GantFirstHold() && ((sc == SC_LRPC) || (sc == SC_SILO) || ((sc == SC_ANTINUKE) && !AntiThreatKnown(sc))
+				|| ((sc != SC_GANTRY) && GfhAdvPlant(d) && (GfhOwnAdv() >= 1))))
+			{ GfhNoteHeld(SuperName(sc) + ":" + Catalog::Def(d).GetName()); continue; }
 		if ((sc == SC_GANTRY) && StrikeBuilding())
 			continue;   // a tier-up waits for the strike (strike.as)
 		// ...and no big gun or heavy turret either: they are the military
@@ -1611,6 +1615,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		CCircuitDef@ ap = StrikeBuilding() ? null : Air::IntelPlantToBuild();
 		if ((ap !is null) && DuelAirTechHeld(int(ap.id)))
 			@ap = null;
+		if ((ap !is null) && GantFirstHold() && GfhAdvPlant(int(ap.id)) && (GfhOwnAdv() >= 1)) {   // 140
+			GfhNoteHeld("airplant:" + ap.GetName());
+			@ap = null;
+		}
 		if ((ap !is null) && unit.circuitDef.CanBuild(ap)
 			&& !Requests::LiveOfDef(ap) && !PlantCopyRefusable(int(ap.id)))
 		{
@@ -1653,6 +1661,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			smWhy = "nodef";
 		else if (!unit.circuitDef.CanBuild(smDef))
 			smWhy = "cantbuild";
+		else if (GantFirstHold() && GfhAdvPlant(smD) && (GfhOwnAdv() >= 1))   // 140
+			smWhy = "gantfirst";
 		else if (AnyPlantInFlight())
 			smWhy = "inflight";
 		else if (Requests::LiveOfDef(smDef))
@@ -1699,6 +1709,11 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				+ " front=" + (smFrontOk ? 1 : 0) + " why=" + smWhy);
 		}
 	}
+	// apex-patch (local) 140: a gantry is never pushable, so any pushable want hid it from the host's draw; while the
+	// team holds for it the host offers the gantry, unless an anti-nuke against a known nuke threat is on offer
+	if ((wIns.def !is null) && (wIns.spotId == SC_GANTRY) && TeamGantIsHost() && GantFirstHold()
+		&& !((w.def !is null) && (w.spotId == SC_ANTINUKE) && AntiThreatKnown(SC_ANTINUKE)))
+		w = wIns;
 	GantryWhyLog(unit, gGantryWhy, gGantryV, w);
 	if ((w.def is null) && (wIns.def !is null))
 		w = wIns;

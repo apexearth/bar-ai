@@ -1799,6 +1799,9 @@ const float TUNE_ECO_LATCH = 1.f;
 //   of those hands the handouts cover. His 10-15. See docs/tunables.md.
 const float TUNE_TEAM_TECH = 1.f;
 const float TUNE_TEAM_GANTRY_MIN = 5.f;   // apex-patch (local) 133: the fewest seats for the team gantry (was 6; a five-bot team never elected a host)
+const float TUNE_GANTRY_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 140: hold second advanced plants, LRPCs, silos and insurance anti-nukes while the team gantry is affordable and unordered; the host pushes it
+const float TUNE_GANTRY_FIRST_MAX_S = 240.f;   // apex-patch (local) 140: seconds before an unmet gantry-first hold lapses (until the host changes)
+const float TUNE_TG_RICH_MARGIN = 0.25f;   // apex-patch (local) 140: how much richer an eligible seat must be to take the team gantry host role
 const float TUNE_TEAM_GANTRY = 1.f;   // [toggle 0/1] teamgant.as: a middle seat hosts the team's first gantry on the team's purse and the others pay what it is short (his 10-31)
 const float TUNE_TEAM_PAY = 1.f;   // [toggle 0/1] teamtech.as: the other seats pay the tech seat's shortfall while its advanced lab or its constructors for the team wait on metal (his 10-29); A/B gate, deleted with the result
 

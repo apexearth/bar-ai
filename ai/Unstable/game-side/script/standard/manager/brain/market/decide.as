@@ -254,6 +254,8 @@ int MemoKey(int slot, CCircuitUnit@ unit, bool flags = true)
 	// spot evicts the answers naming it (MemoEvictKind).
 	if (slot == 8)
 		k = k * 31 + gLFreeStamp;
+	if (slot == 12)   // apex-patch (local) 140: the gantry-first hold changes what ProposeSuper offers
+		k = k * 2 + (GantFirstHold() ? 1 : 0);
 	if (MemoPosSlot(slot)) {
 		if (gMemoCell <= 1.f)
 			gMemoCell = Brain::LightTowerRange();
@@ -2735,10 +2737,28 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// super (his 2026-12-11: "APEX bots are building LRPCs before building heavy T2 static defense").
 	if (!aaPanic && HfSuperHold(unit)) {
 		for (uint hsI = 0; hsI < ranked.length(); ) {
-			if ((ranked[hsI].kind == WK_SUPER) && (ranked[hsI].spotId != SC_ANTINUKE) && (ranked[hsI].spotId != SC_SPEND))
+			if ((ranked[hsI].kind == WK_SUPER) && (ranked[hsI].spotId != SC_ANTINUKE) && (ranked[hsI].spotId != SC_SPEND)
+				&& !((ranked[hsI].spotId == SC_GANTRY) && TeamGantIsHost() && GantFirstHold()))   // 140
 				ranked.removeAt(hsI);
 			else
 				++hsI;
+		}
+	}
+	// apex-patch (local) 140: while the team holds for its first gantry, no second advanced plant (teamgant.as)
+	// ...and no LRPC, silo or insurance anti-nuke, whatever path offered them (review 140)
+	if (!aaPanic && GantFirstHold()) {
+		for (uint gfhI = 0; gfhI < ranked.length(); ) {
+			const int gfhK = ranked[gfhI].kind;
+			const int gfhSc = ranked[gfhI].spotId;
+			const bool gfhCls = (gfhK == WK_SUPER) && ((gfhSc == SC_LRPC) || (gfhSc == SC_SILO)
+				|| ((gfhSc == SC_ANTINUKE) && !AntiThreatKnown(gfhSc)));
+			const bool gfhAdv = ((gfhK == WK_PLANT) || (gfhK == WK_TECH) || (gfhK == WK_SUPER)) && (ranked[gfhI].def !is null)
+				&& GfhAdvPlant(int(ranked[gfhI].def.id)) && (GfhOwnAdv() >= 1);
+			if ((gfhCls || gfhAdv) && (ranked[gfhI].def !is null)) {
+				GfhNoteHeld((gfhAdv ? "adv:" : (SuperName(gfhSc) + ":")) + ranked[gfhI].def.GetName());
+				ranked.removeAt(gfhI);
+			} else
+				++gfhI;
 		}
 	}
 	if (!aaPanic && !convertPush && (ai.GetTunable("apex_super_push", TUNE_SUPER_PUSH) > 0.f)) {
@@ -2762,6 +2782,28 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				+ SuperName(ranked[0].spotId) + ":"
 				+ ((ranked[0].def is null) ? "?" : ranked[0].def.GetName())
 				+ " by " + unit.circuitDef.GetName() + " #" + unit.id);
+			break;
+		}
+	}
+	// apex-patch (local) 140: the host commits to the team's gantry while the team holds for it. Unlike the super-push
+	// it does not yield to an owed T2 eco upgrade: the hold is capped, and the gantry is what the team is waiting on.
+	if (!aaPanic && !superPush && TeamGantIsHost() && GantFirstHold()) {
+		for (uint gfpI = 0; gfpI < ranked.length(); ++gfpI) {
+			if ((ranked[gfpI].kind != WK_SUPER) || (ranked[gfpI].spotId != SC_GANTRY))
+				continue;
+			if (gfpI > 0) {
+				Want@ gfpW = ranked[gfpI];
+				ranked.removeAt(gfpI);
+				ranked.insertAt(0, gfpW);
+			}
+			superPush = true;
+			why = "gantfirst";
+			if (ai.frame >= gGfhPushAt) {
+				gGfhPushAt = ai.frame + 30 * SECOND;
+				AiLog(Factory::T() + "apex: gant-first t=" + ai.teamId + " push gantry:"
+					+ ((ranked[0].def is null) ? "?" : ranked[0].def.GetName())
+					+ " by=" + unit.circuitDef.GetName() + " #" + unit.id);
+			}
 			break;
 		}
 	}

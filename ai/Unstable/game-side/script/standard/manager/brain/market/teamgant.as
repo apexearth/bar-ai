@@ -10,6 +10,7 @@ const string TV_TG_STATE = "tgstate";   // 0 none, 1 committed, 2 standing
 const string TV_TG_SHORT = "tgshort";
 const string TV_TG_PAID  = "tgpaid";
 const string TV_TG_INC   = "tginc";
+const string TV_TG_READY = "tgready";   // apex-patch (local) 140: the host can afford the gantry on the team purse
 int gTgOn = -1;
 int gTgAt = 0;
 int gTgSeat = -1;
@@ -129,23 +130,24 @@ void TgElect()
 		gTgLatched = true;   // 133
 		return;
 	}
-	// apex-patch (local) 136: A HOST ONCE DECLARED STAYS. Every bot follows the lowest-numbered live roster seat that
-	// publishes itself host (TV_TG_SEAT) and is not an eco seat, so two self-elected hosts settle on one within a tick.
-	int tsDecl = -1;
-	for (uint tsI = 0; tsI < gTgRoster.length(); ++tsI) {
-		if ((ai.ReadTeamValue(gTgRoster[tsI], TV_TG_SEAT, 0.f) > 0.5f) && !TgEcoSeat(gTgRoster[tsI])
-			&& ((tsDecl < 0) || (gTgRoster[tsI] < tsDecl)))
-			tsDecl = gTgRoster[tsI];
+	// apex-patch (local) 140: THE RICHEST SEAT HOSTS (user 2026-12-18: "i want the richest bot to be the gantry host";
+	// eco seats excluded). 136 kept the first declared host, and on Glitters that was our poorest seat (t7 at 138-267
+	// m/s against t3's 513), which priced the gantry under a Big Bertha all game. Every bot reads the same published
+	// incomes (TV_TG_INC), so all elect the same seat; a declared host keeps the role until another eligible seat earns
+	// apex_tg_rich_margin more. Two declared hosts settle on the richer of them.
+	int tgrInc = -1;
+	float tgrIncM = 0.f;
+	for (uint tgrI = 0; tgrI < gTgRoster.length(); ++tgrI) {
+		const int tgrId = gTgRoster[tgrI];
+		if ((ai.ReadTeamValue(tgrId, TV_TG_SEAT, 0.f) <= 0.5f) || TgEcoSeat(tgrId))
+			continue;
+		const float tgrM = ai.ReadTeamValue(tgrId, TV_TG_INC, 0.f);
+		if ((tgrInc < 0) || (tgrM > tgrIncM) || ((tgrM == tgrIncM) && (tgrId < tgrInc))) {
+			tgrInc = tgrId;
+			tgrIncM = tgrM;
+		}
 	}
-	if (tsDecl >= 0) {
-		gTgSeat = tsDecl;
-		return;
-	}
-	// Undeclared: only the seat itself keeps it (it declares on its next publish); everyone else re-elects, which is
-	// deterministic over the same roster, so a chain of bots each holding another never leaves the team with no host.
-	if ((gTgSeat == ai.teamId) && TtAlive(gTgSeat) && !TgEcoSeat(gTgSeat))
-		return;
-	if ((gTgRoster.length() < mates.length()) && (ai.frame < 30 * SECOND))
+	if ((tgrInc < 0) && (gTgRoster.length() < mates.length()) && (ai.frame < 30 * SECOND))
 		return;
 	float cx = 0.f, cz = 0.f;
 	for (uint i = 0; i < hx.length(); ++i) {
@@ -157,25 +159,40 @@ void TgElect()
 	const float ex = float(AiTerrainWidth()) - cx;
 	const float ez = float(AiTerrainHeight()) - cz;
 	array<float>@ sh = EcoShelter(hx, hz, ex, ez);
-	// the most sheltered seat that is not an eco seat, the nearer the team's middle the better on a tie (every ally
-	// reads the same roster in the same order, so all elect the same seat)
+	// the richest seat that is not an eco seat; within 1 m/s the most sheltered, then the nearer the team's middle (an
+	// early game with every income at 0 elects as before)
 	int best = -1;
 	float bestD = 0.f;
+	float tgrBestM = 0.f;
 	for (uint i = 0; i < hx.length(); ++i) {
 		if (TgEcoSeat(ids[i]))
 			continue;
+		const float tgrCm = ai.ReadTeamValue(ids[i], TV_TG_INC, 0.f);
 		const float d = (hx[i] - cx) * (hx[i] - cx) + (hz[i] - cz) * (hz[i] - cz);
-		if ((best < 0) || (sh[i] > sh[uint(best)]) || ((sh[i] == sh[uint(best)]) && (d < bestD))) {
+		bool tgrBetter = (best < 0) || (tgrCm > tgrBestM + 1.f);
+		if (!tgrBetter && (tgrCm >= tgrBestM - 1.f))
+			tgrBetter = (sh[i] > sh[uint(best)]) || ((sh[i] == sh[uint(best)]) && (d < bestD));
+		if (tgrBetter) {
 			best = int(i);
 			bestD = d;
+			tgrBestM = tgrCm;
 		}
 	}
-	if (best < 0)
+	if (best < 0) {
+		if (tgrInc >= 0)
+			gTgSeat = tgrInc;
 		return;
-	if (gTgSeat != ids[uint(best)])
-		AiLog(Factory::T() + "apex: teamgant-elect t=" + ai.teamId + " seat=t" + ids[uint(best)]
+	}
+	int tgrPick = ids[uint(best)];
+	const float tgrMargin = ai.GetTunable("apex_tg_rich_margin", TUNE_TG_RICH_MARGIN);
+	if ((tgrInc >= 0) && (tgrBestM <= tgrIncM * (1.f + tgrMargin)))
+		tgrPick = tgrInc;
+	if (gTgSeat != tgrPick)
+		AiLog(Factory::T() + "apex: teamgant-elect t=" + ai.teamId + " seat=t" + tgrPick
+			+ " inc=" + int(ai.ReadTeamValue(tgrPick, TV_TG_INC, 0.f))
+			+ " was=t" + gTgSeat + " incWas=" + int((gTgSeat >= 0) ? ai.ReadTeamValue(gTgSeat, TV_TG_INC, 0.f) : 0.f)
 			+ " seats=" + gTgRoster.length() + " shelter=" + int(sh[uint(best)]) + " fromMid=" + int(sqrt(bestD)));
-	gTgSeat = ids[uint(best)];
+	gTgSeat = tgrPick;
 }
 
 void TeamGantTick()
@@ -190,6 +207,7 @@ void TeamGantTick()
 	TgElect();
 	const bool host = TeamGantIsHost();
 	ai.PublishTeamValue(TV_TG_SEAT, host ? 1.f : 0.f);
+	ai.PublishTeamValue(TV_TG_READY, (host && TgReadyNow()) ? 1.f : 0.f);   // 140
 	gTgShort = 0.f;
 	if (host) {
 		float got = 0.f;
@@ -234,6 +252,147 @@ void TeamGantTick()
 		gTgPaid += amt;
 		ai.PublishTeamValue(TV_TG_PAID, gTgPaid);
 	}
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 140: GANTRY FIRST (user 2026-12-18: "why are my bots prioritising second T2 lab over a T3
+// gantry"). On Glitters every seat but the host bought its own luxuries -- second T2 labs, Big Berthas, anti-nukes --
+// while the host priced the gantry under a Bertha, and the team's first gantry was unordered at 21 min. Once the host
+// can afford it on the team's purse it publishes TV_TG_READY, and until a seat orders a gantry every seat holds its
+// second advanced plant, its long-range cannons and silos and its insurance anti-nuke, and the host pushes the gantry.
+// The hold lapses once a bot has held apex_gantry_first_max_s for that host, until the host changes.
+//------------------------------------------------------------------------------
+int gGfhOn = -1;
+bool GfhOn()
+{
+	if (gGfhOn < 0)
+		gGfhOn = (ai.GetTunable("apex_gantry_first", TUNE_GANTRY_FIRST) > 0.f) ? 1 : 0;
+	return gGfhOn > 0;
+}
+
+// a seat of the roster (or we) has a gantry ordered, framed or standing
+bool TgAnyCommitted()
+{
+	if (gTgState > 0)
+		return true;
+	for (uint tacI = 0; tacI < gTgRoster.length(); ++tacI)
+		if (ai.ReadTeamValue(gTgRoster[tacI], TV_TG_STATE, 0.f) > 0.5f)
+			return true;
+	return false;
+}
+
+// the cheapest gantry we can field, or -1
+float TgGantBill()
+{
+	float tgbBest = -1.f;
+	for (int tgbD = 1; tgbD <= Catalog::gDefCount; ++tgbD) {
+		if (!Catalog::gAvailable[tgbD] || !IsGantryDef(tgbD))
+			continue;
+		const float tgbB = SuperBill(tgbD);
+		if ((tgbBest < 0.f) || (tgbB < tgbBest))
+			tgbBest = tgbB;
+	}
+	return tgbBest;
+}
+
+// The host's ready test: ProposeSuper's host purse (own income plus the payers') affords the bill inside
+// apex_gantry_afford_s, as its own affordability cut does.
+bool TgReadyNow()
+{
+	if (!GfhOn() || TgAnyCommitted() || !Factory::gHaveT2)
+		return false;
+	// review 140: the host's ProposeSuper offers no gantry on these, so ready would hold the team for nothing
+	if ((SuperBudget() <= 0.f) || StrikeBuilding())
+		return false;
+	const float tgnBill = TgGantBill();
+	if (tgnBill <= 0.f)
+		return false;
+	TrackIncome();
+	const float tgnPurse = ((gIncEma > 0.f) ? gIncEma : Eco::MInc()) + TgPayersInc();
+	const float tgnSec = ai.GetTunable("apex_gantry_afford_s", TUNE_GANTRY_AFFORD_S);
+	return tgnBill < tgnPurse * ((tgnSec > 1.f) ? tgnSec : 100.f) * PlanMul(SC_GANTRY);
+}
+
+int gGfhSeat = -1;
+int gGfhUsed = 0;   // frames held for gGfhSeat (review 140: held time, not wall time)
+int gGfhPrevAt = -1;
+int gGfhAt = -1;
+bool gGfhHold = false;
+bool gGfhWas = false;
+int gGfhLogAt = 0;
+int gGfhPushAt = 0;
+string gGfhHeld = "";
+bool GantFirstHold()
+{
+	if (gGfhAt == ai.frame)
+		return gGfhHold;
+	gGfhAt = ai.frame;
+	string gfhWhy = "";
+	bool gfhOn = false;
+	if (!GfhOn() || !TeamGantActive())
+		gfhWhy = "inactive";
+	else if (TgAnyCommitted())
+		gfhWhy = "ordered";
+	else if (ai.ReadTeamValue(gTgSeat, TV_TG_READY, 0.f) <= 0.5f)
+		gfhWhy = "notready";
+	else {
+		if (gGfhSeat != gTgSeat) {
+			gGfhSeat = gTgSeat;
+			gGfhUsed = 0;
+		} else if (gGfhWas && (gGfhPrevAt >= 0))
+			gGfhUsed += ai.frame - gGfhPrevAt;
+		const float gfhMax = ai.GetTunable("apex_gantry_first_max_s", TUNE_GANTRY_FIRST_MAX_S);
+		if (gGfhUsed > int(gfhMax * float(SECOND)))
+			gfhWhy = "lapsed";
+		else
+			gfhOn = true;
+	}
+	const int gfhAge = gGfhUsed / SECOND;
+	if (gfhOn && (!gGfhWas || (ai.frame >= gGfhLogAt))) {
+		gGfhLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: gant-first t=" + ai.teamId + " on host=t" + gTgSeat + " age=" + gfhAge
+			+ " held=" + ((gGfhHeld.length() > 0) ? gGfhHeld : "none"));
+		gGfhHeld = "";
+	} else if (!gfhOn && gGfhWas) {
+		AiLog(Factory::T() + "apex: gant-first t=" + ai.teamId + " off why=" + gfhWhy + " host=t" + gTgSeat
+			+ " age=" + gfhAge + " held=" + ((gGfhHeld.length() > 0) ? gGfhHeld : "none"));
+		gGfhHeld = "";
+	}
+	gGfhWas = gfhOn;
+	gGfhPrevAt = ai.frame;
+	gGfhHold = gfhOn;
+	return gfhOn;
+}
+
+void GfhNoteHeld(const string &in what)
+{
+	if ((gGfhHeld.findFirst(what) < 0) && (gGfhHeld.length() < uint(300)))
+		gGfhHeld += ((gGfhHeld.length() > 0) ? "," : "") + what;
+}
+
+// an advanced (T2/T3) production plant that is not a gantry
+bool GfhAdvPlant(int d)
+{
+	if (!Catalog::ValidId(d) || Catalog::gMobile[d] || (Catalog::gBuildsList[d].length() == 0) || IsGantryDef(d))
+		return false;
+	return (Factory::userData[d].attr & (Factory::Attr::T2 | Factory::Attr::T3)) != 0;
+}
+
+// our advanced plants: standing, framed or ordered (a released order aside); at least 1 once we own one
+int gGfhOwnAt = -1;
+int gGfhOwn = 0;
+int GfhOwnAdv()
+{
+	if (gGfhOwnAt == ai.frame)
+		return gGfhOwn;
+	gGfhOwnAt = ai.frame;
+	gGfhOwn = 0;
+	for (uint gfoI = 0; gfoI < ComLen(); ++gfoI)
+		if (GfhAdvPlant(gComDef[gfoI]) && !ComAbandoned(gfoI))
+			++gGfhOwn;
+	if ((gGfhOwn == 0) && Factory::gHaveT2)
+		gGfhOwn = 1;
+	return gGfhOwn;
 }
 
 int gTgStatAt = 0;
