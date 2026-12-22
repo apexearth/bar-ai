@@ -1038,14 +1038,18 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	// whole cost; what it destroys is still the drop of the planes that reach the cell (lostIn and the cell's AA
 	// above), so a wing that loses a fixed few on the way in pays only when it is big enough to drop on what matters.
 	if (back && (ai.GetTunable("apex_air_full_loss", TUNE_AIR_FULL_LOSS) > 0.f))
-		lossN = N;
+		lossN = N * RfyLossShare();   // apex-patch (local) 187: the worst loss share of the last three scored raids (at least 0.5); the whole wing with none, as before
 	// a building half-shot is repaired: only the ones finished count
 	if ((killF < 1.f) && (c.n > 0))
 		killF = float(int(killF * float(c.n))) / float(c.n);
 	// ...and a scored run of this type caps what a plane sent actually destroys
 	float got = c.v * killF;
-	if ((gNaObsDmg >= 0.f) && (got > gNaObsDmg * N))
-		got = gNaObsDmg * N;
+	// apex-patch (local) 187: a bomber wing's cap is the best damage per arrived bomber of the last three scored raids; with none the run's own record
+	float obsCap = gNaObsDmg;
+	if (back && (RfyBestDmg() >= 0.f))
+		obsCap = RfyBestDmg();
+	if ((obsCap >= 0.f) && (got > obsCap * N))
+		got = obsCap * N;
 	if (res !is null) {
 		res.at = c.at; res.v = c.v; res.hp = c.hp; res.n = c.n; res.aaT = c.aaT; res.army = c.army;
 		res.aaPath = pathAAx; res.aaFtr = ftrA; res.flyS = flyS; res.killS = tk;

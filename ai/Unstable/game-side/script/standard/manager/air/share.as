@@ -70,6 +70,8 @@ void ShareWing()
 	if (give.length() == 0)
 		return;
 	// join-arrive: row 18, the receiver's wave launches them (not routed here)
+	for (uint gvI = 0; gvI < give.length(); ++gvI)
+		RfyNoteGiven(int(give[gvI].id));   // apex-patch (local) 187: a bomber given away is not a loss of a flown raid
 	ai.GiveUnits(give, to);
 	gShareGiven += int(give.length());
 	AiLog(Factory::T() + "apex: air share " + give.length() + " bombers -> t=" + to

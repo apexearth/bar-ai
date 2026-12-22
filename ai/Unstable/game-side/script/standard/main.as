@@ -271,6 +271,7 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Market::KeepOutUpdate(); Perf::Add("up.keepout", _t); }
 		{ double _t = Perf::T0(); Market::ShelledUpdate(); Perf::Add("up.shelled", _t); }
 		if (UpEvery(4, 2)) { double _t = Perf::T0(); Air::Update(); Perf::Add("up.air", _t); }
+		else { double _t = Perf::T0(); Air::RaidStep(); Perf::Add("up.airraid", _t); }   // apex-patch (local) 187
 	} else if (c == 8) {
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Air::ScoutOverflight(); Perf::Add("up.overfly", _t); }
 		if (UpEvery(4, 2)) { double _t = Perf::T0(); Front::Update(); Perf::Add("up.front", _t); }

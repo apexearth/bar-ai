@@ -497,6 +497,7 @@ bool  gWaveArrived = false;  // a bomber of the wave has reached the cell it was
 void NoteEnemyDeath(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 {
 	GunRunNoteDeath(edef, pos);
+	RfyNoteDeath(edef, pos);   // apex-patch (local) 187: the raid's own count, within the near radius, while it is out
 	if ((gRunDef < 0) || (edef is null) || edef.IsMobile())
 		return;
 	if (!OnMap(pos) || !OnMap(gRunAt))
@@ -1139,6 +1140,8 @@ void SettleStrike()
 {
 	if (Military::StockQuietAir("air"))
 		return;
+	if (RfyLive())   // apex-patch (local) 187: a raid the script flies is scored when it ends (RfyFinish), not 90 s after the launch
+		return;
 	if ((gRunDef < 0) || (ai.frame < gRunSettleAt))
 		return;
 	const int sent = gRunSent;
@@ -1152,10 +1155,16 @@ void SettleStrike()
 			+ " home=" + left + " taken=" + gRunTaken);
 		return;
 	}
+	ObsRecord(d, sent, left, gRunKilled);
+}
+
+// apex-patch (local) 187: one scored run into the measured record of its type (was the tail of SettleStrike; the raid the
+// script flies scores through it too).
+void ObsRecord(int d, int sent, int left, float dmg)
+{
 	float surv = float(left) / float(sent);
 	if (surv < 0.f) surv = 0.f;
 	if (surv > 1.f) surv = 1.f;
-	const float dmg = gRunKilled;
 	const float per = dmg / float(sent);
 	if ((d < 0) || (d >= int(gObsSurv.length())))
 		return;

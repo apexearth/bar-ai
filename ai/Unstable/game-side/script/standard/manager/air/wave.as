@@ -388,6 +388,7 @@ int EscortWant()
 void RecallWave()
 {
 	BsReleaseAll(0, "run end");   // apex-patch (local) 99m: raid holds end before the recall orders
+	RfyReleaseRun();   // apex-patch (local) 187: the holds of mode 3 end here too (a run that ended on idleness lets those on a standing target finish it)
 	if (!Builder::gHomeSet)
 		return;
 	int kept = 0;
@@ -428,7 +429,7 @@ void RecallWave()
 //------------------------------------------------------------------------------
 array<int> gBsUnit;       // held bomber ids
 array<int> gBsTarget;     // the enemy id each is on
-array<int> gBsMode;       // 0 raid, 1 defend
+array<int> gBsMode;       // 0 raid, 1 defend, 2 volley (185), 3 flown raid (187: target -1 while flying in)
 array<float> gBsAlpha;    // its damage per pass, for the cover count
 int gBsNextAt = 0;
 int gBsLogAt = 0;
@@ -735,7 +736,13 @@ void BsReleaseAll(int mode, const string& in why)
 // Any raid bomber still held on a target (99n keeps the run going while one is).
 bool BsRaidBusy()
 {
-	return (gBsMode.find(0) >= 0) || (gBsMode.find(2) >= 0);   // apex-patch (local) 185: a volley Liche on its target keeps the run alive
+	if ((gBsMode.find(0) >= 0) || (gBsMode.find(2) >= 0))   // apex-patch (local) 185: a volley Liche on its target keeps the run alive
+		return true;
+	for (uint bsI = 0; bsI < gBsMode.length(); ++bsI) {   // apex-patch (local) 187: so does a flown raid bomber on a target (mode 3)
+		if ((gBsMode[bsI] == 3) && (gBsTarget[bsI] >= 0))
+			return true;
+	}
+	return false;
 }
 
 // The radius a base is defended in: where HoldHome gathers bombers.
@@ -931,6 +938,8 @@ void BsTick()
 	// Held bombers: kept while the target stands (a defender's also while it is still inside a defended base).
 	for (uint i = gBsUnit.length(); i > 0; --i) {
 		const uint k = i - 1;
+		if (gBsMode[k] == 3)   // apex-patch (local) 187: a raid bomber the script flies (raidfly.as) keeps its target until it is dead; RfyTick owns it
+			continue;
 		const bool isDef = (gBsMode[k] == 1);
 		bool alive = BsAlive(gBsTarget[k]) && (bsGone.find(gBsTarget[k]) < 0);
 		// apex-patch (local) 101 (review): a raid hold on a unit that left the area, or our sight and radar, re-picks
@@ -944,6 +953,11 @@ void BsTick()
 		// is a raid bomber from here (mode 0): it picks as the others do (BsPickNear below), and its kill counts as any.
 		const int vlEnd = (gBsMode[k] == 2) ? NukeVolleyEnd(k, alive) : 0;
 		if (vlEnd > 0) {
+			if (RfyFlies(gBsUnit[k])) {   // apex-patch (local) 187: it joins the flown raid: no target yet, RfyTick gives it one
+				gBsMode[k] = 3;
+				gBsTarget[k] = -1;
+				continue;
+			}
 			gBsMode[k] = 0;
 			if (alive) {
 				alive = false;
@@ -1010,7 +1024,7 @@ void BsTick()
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
 			CCircuitUnit@ u = us[k];
-			if ((u is null) || BsHolds(u))
+			if ((u is null) || BsHolds(u) || RfyFlies(int(u.id)))   // apex-patch (local) 187: a flown raid bomber is RfyTick's
 				continue;
 			const AIFloat3 up = u.GetPos(ai.frame);
 			// apex-patch (local) 110: a big invader near it comes before the raid or the muster
@@ -1073,7 +1087,7 @@ void BsTick()
 		gBsLogAt = ai.frame + 60 * SECOND;
 		int nRaid = 0;
 		for (uint i = 0; i < gBsMode.length(); ++i)
-			if ((gBsMode[i] == 0) || (gBsMode[i] == 2))   // apex-patch (local) 185: the volley's holds are raid holds
+			if ((gBsMode[i] == 0) || (gBsMode[i] == 2) || (gBsMode[i] == 3))   // apex-patch (local) 185: the volley's holds are raid holds; 187: so are the flown raid's
 				++nRaid;
 		AiLog(Factory::T() + "apex: bomb-stick t=" + ai.teamId
 			+ " mode=" + ((gBsInvN > 0) ? "defend" : "raid")

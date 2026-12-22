@@ -1841,6 +1841,15 @@ const float TUNE_NUKE_PAY_S = 240.f;   // apex-patch (local) 185: a seat buys a 
 const float TUNE_NUKE_STAGE_MAX_S = 90.f;   // apex-patch (local) 185: the whole staging, flight to the line included, ends by this many seconds
 const float TUNE_NUKE_RANK_D = 200.f;   // apex-patch (local) 185: depth each launching seat's line is set back from the one before it
 const float TUNE_NUKE_PLANE_GAP = 150.f;   // apex-patch (local) 185: spacing of the non-Liche planes behind the Liche line, and between ranks
+const float TUNE_RAID_FLY = 1.f;   // apex-patch (local) 187 [toggle 0/1] air/raidfly.as: the script flies a launched wave itself (every bomber taken at the launch, one place each), the first one under fire commits it, a raid bomber keeps its target until it is dead, a run ends on time and is scored on the bombers that arrived; 0 = exactly as before 187
+const float TUNE_RAID_MUL_MAX = 2.f;   // apex-patch (local) 187: the most the go-anyway bar is multiplied by after raids that arrived and did not clear their cell (was 4)
+const float TUNE_RAID_LATE_S = 240.f;   // apex-patch (local) 187: a run ends this many seconds after its launch (the volley's go with 185) when no bomber has arrived
+const float TUNE_RAID_GHOST_S = 20.f;   // apex-patch (local) 187: seconds a raid bomber may stand over a remembered target it cannot see before the target counts as dead
+const float TUNE_RAID_PICK_R = 1500.f;   // apex-patch (local) 187: a raid bomber whose target died picks the next one within this of itself first
+const float TUNE_RAID_TIE = 0.25f;   // apex-patch (local) 187: targets within this share of the best value are tied; the one ahead and nearest wins
+const float TUNE_RAID_PLACE = 150.f;   // apex-patch (local) 187: spacing of the places a launched wave flies to
+const float TUNE_RAID_RESEND_S = 5.f;   // apex-patch (local) 187: seconds a flying raid bomber may stand with no order before it gets one again
+const float TUNE_RAID_CAP_S = 360.f;   // apex-patch (local) 187: a flown raid ends this long after its launch at the latest, and so does a bomber's hold on a standing target
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

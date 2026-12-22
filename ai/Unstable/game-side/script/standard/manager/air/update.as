@@ -57,6 +57,8 @@ bool HoldsUnit(CCircuitUnit@ unit)
 	// after the surprise, into the AA the wave woke up.
 	if (gStrike && NukeStageHolds(unit))   // apex-patch (local) 185: staged on the line, outside their anti-air
 		return true;
+	if (gStrike && RfyPendingHold(unit))   // apex-patch (local) 187: a flown raid's bomber 185 has just let go hovers until RfyTick takes it; the wave never goes through the election
+		return true;
 	if (gStrike)
 		return InWave(unit.id) ? false : HoldHome(unit);
 	if (IsAtomicDef(id) && !NukeOn())   // apex-patch (local) 185: with the volley on a Liche waits with the wing
@@ -422,6 +424,7 @@ void Release(const string& in why)
 		+ " scaled=" + ScaledBombers()
 		+ " cellAA=" + formatFloat(gStrikeAA, "", 0, 1));
 	NukeStageStart();   // apex-patch (local) 185: a wave of enough Liches stages first
+	RfyStart();   // apex-patch (local) 187: the script flies the wave: every bomber taken (or, when 185 stages it, taken as it is let go)
 }
 
 // Re-arm once the run is over. Two ways it ends, and neither is a clock:
@@ -451,8 +454,17 @@ void ReArm()
 	// ...or the cell it was sent at is cleared and the wave is over it: the run
 	// committed to the cell, and the bomb task otherwise hunts on until half the
 	// wave is dead (two Dragons, 10,200 metal, after a cell worth 9,066).
+	// apex-patch (local) 187: a flown raid ends by its own rules (raidfly.as RfyEndWhy: empty, clear, cap, idle, late), not by the cell,
+	// the half lost or the bigger force at home
+	const bool rfyRun = RfyLive();
+	if (rfyRun) {
+		const string rfyWhy = RfyEndWhy(have);
+		if (rfyWhy == "")
+			return;
+		RfyFinish(rfyWhy);
+	}
 	bool cleared = false;
-	if (gNaCellOn) {
+	if (gNaCellOn && !rfyRun) {
 		const float cr = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
 		for (uint i = 0; (i < gWave.length()) && !gWaveArrived; ++i) {
 			CCircuitUnit@ wu = ai.GetTeamUnit(gWave[i]);
@@ -482,7 +494,7 @@ void ReArm()
 	// 38 of 39 bombers recalled before any reached the cell).
 	// apex-patch (local) 101: ...nor does a raid bomber still holding on a target in the area (user 2026-12-11: "until
 	// they are dead or all enemy is dead"): half lost or outweighed does not end it.
-	if (!cleared && (have > 0) && (pressOn || ((have * 2 >= gWaveLaunched) && (float(held) <= gWaveMass))
+	if (!rfyRun && !cleared && (have > 0) && (pressOn || ((have * 2 >= gWaveLaunched) && (float(held) <= gWaveMass))
 		|| (BaOn() && BsRaidBusy()
 			&& (ai.frame - gBaProgAt < int(ai.GetTunable("apex_bomb_area_idle_s", TUNE_BOMB_AREA_IDLE_S)) * SECOND))))
 		return;
@@ -982,6 +994,18 @@ void ScoutOverflight()
 			+ " army=" + int(foe.x) + "," + int(foe.z) + " base=" + int(base.x) + "," + int(base.z));
 }
 
+// apex-patch (local) 187: Update runs only every fourth cycle (about 4 s, main.as), which left a raid bomber whose target
+// had died up to 4 s without a new one. The holds, the volley and the raid keep their own 1 and 2 s clocks: they are asked
+// on the cycles between as well.
+void RaidStep()
+{
+	if (Military::StockQuietAir("air"))
+		return;
+	BsTick();
+	NukeTick();
+	RfyTick();
+}
+
 void Update()
 {
 	{ double _tA = Perf::T0(); SettleStrike(); Perf::Add("air.SettleStrike", _tA); }
@@ -1025,6 +1049,7 @@ void Update()
 	if (airCtl) {
 		BsTick();   // apex-patch (local) 99m
 		NukeTick();   // apex-patch (local) 185
+		RfyTick();   // apex-patch (local) 187
 		// apex-patch (local) 99m: defend while an invader stands in our or an ally's base, regardless of AA (user
 		// 2026-12-10); the stock test read influence at the home point only, against the map-wide AA.
 		const bool defendHome = BsOn() ? (gBsInvN > 0) : (Military::BaseContested()
@@ -1050,6 +1075,8 @@ void Update()
 		}
 		// A held force does not hover through a base invasion -- gDefendHome
 		// opens HoldsUnit directly, without pretending a strike is under way.
+	} else {
+		RfyQuiet();   // apex-patch (local) 187: the stock army has the air: no flown raid and no tail stays script-free
 	}
 
 	// A NON-LEAD player's wave: mass at home, then strike together. Half the
@@ -1560,13 +1587,17 @@ void RunEndAdjust()
 	if (gNaCellOn && (ai.GetTunable("apex_raid_grow", TUNE_RAID_GROW) > 0.f)) {
 		const float rgR = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
 		const bool rgClear = aiEnemyMgr.GetEnemyStructCostAt(gNaCellAt, rgR) <= 1.f;
-		if (rgClear)
+		// apex-patch (local) 187: after a flown raid the bar moves only when at least half of it arrived (D6), up to apex_raid_mul_max
+		const float rgMax = gRfyAdj ? ai.GetTunable("apex_raid_mul_max", TUNE_RAID_MUL_MAX) : 4.f;
+		const bool rgHold = gRfyAdj && !gRfyAdjHalf;   // an unscored flown raid: the bar stays
+		if (!rgHold && rgClear)
 			gRaidMul = (gRaidMul * 0.8f < 1.f) ? 1.f : gRaidMul * 0.8f;
-		else
-			gRaidMul = (gRaidMul * 1.5f > 4.f) ? 4.f : gRaidMul * 1.5f;
+		else if (!rgHold)
+			gRaidMul = (gRaidMul * 1.5f > rgMax) ? rgMax : gRaidMul * 1.5f;
 		AiLog(Factory::T() + "apex: raid-size t=" + ai.teamId + " mul=" + Market::NnF(gRaidMul, 2)
 			+ " cleared=" + (rgClear ? 1 : 0));
 	}
+	gRfyAdj = false;   // apex-patch (local) 187: read once
 	if ((ai.GetTunable("apex_refit_s", TUNE_REFIT_S) > 0.f) && (Fighters() < gRefitAtLaunch)) {
 		gRefitFrom = ai.frame;
 		gRefitTarget = gRefitAtLaunch;
