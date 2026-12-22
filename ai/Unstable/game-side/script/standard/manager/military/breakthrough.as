@@ -38,6 +38,18 @@ const uint BT_MAXV = 96;           // valuable buildings looked at, at most (the
 const int BT_LOST_S = 20;          // in range of a target out of our sight this long: it is given up
 const int BT_SKIP_S = 120;         // ... and not picked again for this long
 const int BT_IDLE_S = 60;          // out with no target and nowhere to walk this long: given back
+// apex-patch (local) 202: THE HEAVIES NEVER STOP WALKING (user 2026-12-20: "they are not walking to attack, they are standing still";
+// "walk in a path that is near valuable targets so they keep firing while walking until the valuable things are killed or they are
+// killed"; "Never stop walking"; "Add DLL aiming"; spec docs/superpowers/specs/2026-12-20-apex-heavy-walk-design.md). 184's attack
+// order walked a unit to the edge of its longest range and stopped it there, firing a tenth of its guns. With apex_bt_walk a heavy
+// with a target walks a ring of 8 points round it at apex_bt_ring of its main gun's range, with move orders only, and the DLL's
+// CmdAimAt keeps its guns on that building. ACCEPTED: several heavies on one ring may meet (the blocked one skips a point); a
+// building repaired as fast as it is shot is walked round until one of them dies; turrets near the target shoot the heavy meanwhile.
+const int BT_RING_PTS = 8;         // points on a ring
+const float BT_RING_NEAR = 0.6f;   // within this share of the ring's radius of its point, the next point is ordered
+const float BT_RING_REACH = 1.2f;  // within this share of the ring's radius of the centre, the unit is on its ring
+const int BT_AIM_S = 10;           // the aim order is sent again this often
+const float BT_SHUT_REACH = 2.1f;  // with fewer than 3 ring points: on its ring (for the unseen clock) within this share of the radius
 
 class BtUnit {
 	int id = 0;
@@ -57,6 +69,19 @@ class BtUnit {
 	int fightUntil = -1;
 	int rangeSince = -1;           // since when it stands in range of a target it cannot see
 	int idleSince = -1;            // since when it has no target and is at its heading, or has none
+	// apex-patch (local) 202: the ring walk; ordKind 4 = a move to a ring point (or to the target itself)
+	int ringIdx = -1;              // the ring point it walks to: -1 no ring built yet, -2 built, no point reachable,
+	                               // -3 fewer than 3 points reachable: it walks to and fro between shA and shB instead
+	AIFloat3 shA;                  // the two places of that walk, the one it goes to now (shGoal 0 = shA, 1 = shB)
+	AIFloat3 shB;
+	bool shHasB = false;           // false: no second place found, it goes to shA only and the blocked rule takes over
+	int shGoal = 0;
+	int ringDir = 1;               // +1 or -1 round the ring
+	AIFloat3 ringC;                // the ring's centre: its target, or the heading
+	int ringAt = -1;               // frame it reached its ring round its target, -1 not yet
+	int aimTid = -1;               // the target it was last told to aim at, and when
+	int aimAt = 0;
+	int blk = 0;                   // 1 after a window with too little moved
 }
 
 array<BtUnit@> gBtU;
@@ -82,6 +107,10 @@ int gBtKills = 0;
 float gBtKillM = 0.f;
 int gBtLostN = 0;
 float gBtLostM = 0.f;
+int gBtAimN = 0;                   // apex-patch (local) 202: aim orders sent, ring points skipped when blocked, fight-moves when blocked twice
+int gBtPtSkip = 0;
+int gBtFightN = 0;
+bool gBtAimSaid = false;           // the log line that says whether the DLL has the aim order
 
 bool BtOn()
 {
@@ -246,6 +275,10 @@ void BtForget()
 		btB.last = btU.GetPos(ai.frame);
 		IUnitTask@ btT = btU.task;
 		if ((btT !is null) && (btT.GetType() != Task::Type::IDLE)) {
+			// 202: a unit that was told to aim keeps that set target when handed back; only that is cancelled, as a stop would
+			// also drop the orders its new task has given it
+			if ((btB.aimTid >= 0) && (ai.GetTunable("apex_bt_walk", TUNE_BT_WALK) > 0.f))
+				BtAimAt(btU, -1);
 			btU.SetScriptFree(false);
 			BtLog("back taken", btB.id, btB.def, btB.last, 0.f);
 			gBtU.removeAt(uint(btI));
@@ -542,7 +575,328 @@ void BtKill(BtUnit@ btB, const AIFloat3& in btP)
 		if (Catalog::ValidId(btB.tDef))
 			gBtKillM += Catalog::gCostM[btB.tDef];
 	}
-	BtLog("kill", btB.id, btB.tDef, btB.tPos, btP.distance2D(btB.tPos));
+	// apex-patch (local) 202: the seconds since it reached its ring (ringAt is only set with apex_bt_walk)
+	string btRs = "";
+	if (btB.ringAt >= 0)
+		btRs = " rs=" + ((ai.frame - btB.ringAt) / SECOND);
+	BtLog("kill" + btRs, btB.id, btB.tDef, btB.tPos, btP.distance2D(btB.tPos));
+}
+
+// apex-patch (local) 202: does the DLL have the aim order. The word is defined by the DLL's script builder (aimorder.patch); without it
+// the block is left out, the bots load, and the guns choose for themselves.
+bool BtAimHas()
+{
+	bool btHas = false;
+#if APEX_AIM_ORDER
+	btHas = true;
+#endif
+	return btHas;
+}
+
+// keep the unit's guns on one enemy while it walks; false when the DLL lacks the order or refuses it.
+// btTid -1 cancels the unit's set target (the DLL: a negative id; the gadget leaves the move order alone)
+bool BtAimAt(CCircuitUnit@ btU, int btTid)
+{
+	if ((btU is null) || (btTid < -1))
+		return false;
+	bool btOk = false;
+#if APEX_AIM_ORDER
+	btOk = btU.CmdAimAt(btTid);
+#endif
+	return btOk;
+}
+
+// the ring's radius for a heavy whose main gun reaches btRng
+float BtRingR(float btRng)
+{
+	float btF = ai.GetTunable("apex_bt_ring", TUNE_BT_RING);
+	if (btF < 0.1f)
+		btF = 0.1f;
+	if (btF > 0.9f)
+		btF = 0.9f;
+	return btF * btRng;
+}
+
+AIFloat3 BtRingPt(const AIFloat3& in btC, float btR, int btK)
+{
+	const float btA = float(btK) * (6.2831853f / float(BT_RING_PTS));
+	return AIFloat3(btC.x + btR * cos(btA), 0.f, btC.z + btR * sin(btA));
+}
+
+// the next point from btFrom in direction btDir that is on the map and reachable on the ground from btP; -1 none
+// (a full turn ends at btFrom itself, so a lone reachable point is returned again)
+int BtRingNext(const AIFloat3& in btC, float btR, const AIFloat3& in btP, int btFrom, int btDir)
+{
+	for (int btS = 1; btS <= BT_RING_PTS; ++btS) {
+		const int btK = (((btFrom + btDir * btS) % BT_RING_PTS) + BT_RING_PTS) % BT_RING_PTS;
+		const AIFloat3 btQ = BtRingPt(btC, btR, btK);
+		if (OnMap(btQ) && ai.GroundConnected(btP, btQ))
+			return btK;
+	}
+	return -1;
+}
+
+// a new ring round btC: it enters at the reachable point nearest to the unit and goes the way that needs the smaller turn
+void BtRingBuild(BtUnit@ btB, const AIFloat3& in btP, const AIFloat3& in btC, float btR)
+{
+	btB.ringC = btC;
+	btB.ordKind = 0;
+	btB.posAt = btP;
+	btB.posFrame = ai.frame;
+	btB.blk = 0;
+	int btE = -1;
+	float btEd = 0.f;
+	int btCnt = 0;
+	int btR1 = -1;
+	int btR2 = -1;
+	for (int btK = 0; btK < BT_RING_PTS; ++btK) {
+		const AIFloat3 btQ = BtRingPt(btC, btR, btK);
+		if (!OnMap(btQ) || !ai.GroundConnected(btP, btQ))
+			continue;
+		++btCnt;
+		if (btR1 < 0)
+			btR1 = btK;
+		else if (btR2 < 0)
+			btR2 = btK;
+		const float btD = btQ.distance2D(btP);
+		if ((btE < 0) || (btD < btEd)) {
+			btE = btK;
+			btEd = btD;
+		}
+	}
+	if (btCnt == 0) {
+		btB.ringIdx = -2;   // the walk to the target itself; the blocked rule (window never reset there) can still fire
+		return;
+	}
+	if (btCnt < 3) {
+		// one or two points: no ring to walk round (one point is a place to stand, two flip every step). Walk to and fro between
+		// the nearest point and a second place instead: the same bearing at 1.8 R (0.81 of the range when R is 0.45), else the
+		// other point's bearing, else where the unit is now when that is 0.8 R from the first. The two arrival circles
+		// (BtShutArr) may not overlap, or the place is not used.
+		btB.ringIdx = -3;
+		btB.shGoal = 0;
+		btB.shHasB = false;
+		btB.shA = BtRingPt(btC, btR, btE);
+		const float btArr = BtShutArr(btR);
+		const int btOth = (btE == btR1) ? btR2 : btR1;
+		for (int btTry = 0; (btTry < 3) && !btB.shHasB; ++btTry) {
+			AIFloat3 btCand = btP;
+			if (btTry == 0) {
+				btCand = BtRingPt(btC, 1.8f * btR, btE);
+			} else if (btTry == 1) {
+				if (btOth < 0)
+					continue;
+				btCand = BtRingPt(btC, 1.8f * btR, btOth);
+			} else if ((btCand.distance2D(btB.shA) < 0.8f * btR) || (btCand.distance2D(btC) > 1.8f * btR)) {
+				continue;   // too near the first place, or so far out that it would walk away from the target
+			}
+			if ((btTry < 2) && (!OnMap(btCand) || !ai.GroundConnected(btP, btCand)))
+				continue;
+			if (btCand.distance2D(btB.shA) <= 2.f * btArr)
+				continue;
+			btB.shB = btCand;
+			btB.shHasB = true;
+		}
+		return;
+	}
+	btB.ringIdx = btE;
+	btB.ringDir = 1;
+	const AIFloat3 btEp = BtRingPt(btC, btR, btE);
+	const float btVx = btEp.x - btP.x;
+	const float btVz = btEp.z - btP.z;
+	const float btVl = sqrt(btVx * btVx + btVz * btVz);
+	if (btVl < 1.f)
+		return;
+	float btBestCos = -2.f;
+	for (int btS = 0; btS < 2; ++btS) {
+		const int btDir = (btS == 0) ? 1 : -1;
+		const int btN = BtRingNext(btC, btR, btP, btE, btDir);
+		if (btN < 0)
+			continue;
+		const AIFloat3 btNp = BtRingPt(btC, btR, btN);
+		const float btWx = btNp.x - btEp.x;
+		const float btWz = btNp.z - btEp.z;
+		const float btWl = sqrt(btWx * btWx + btWz * btWz);
+		if (btWl < 1.f)
+			continue;
+		const float btCos = (btVx * btWx + btVz * btWz) / (btVl * btWl);
+		if (btCos > btBestCos) {
+			btBestCos = btCos;
+			btB.ringDir = btDir;
+		}
+	}
+}
+
+// the arrival radius of the to-and-fro walk: 0.3 R, at least 100 (a step covers at most 90, so a step lands inside it)
+float BtShutArr(float btR)
+{
+	const float btA = 0.3f * btR;
+	return (btA > 100.f) ? btA : 100.f;
+}
+
+// the next ring point. true: it is another point, and the window restarts. When there is none other the window is not touched
+// (so the blocked rule can fire), whoever asks.
+bool BtRingAdvance(BtUnit@ btB, const AIFloat3& in btP, float btR)
+{
+	const int btN = BtRingNext(btB.ringC, btR, btP, btB.ringIdx, btB.ringDir);
+	if ((btN < 0) || (btN == btB.ringIdx))
+		return false;
+	btB.ringIdx = btN;
+	btB.posAt = btP;
+	btB.posFrame = ai.frame;
+	return true;
+}
+
+// a new target, or none: nothing of the old ring, aim or window is kept
+void BtWalkReset(BtUnit@ btB, const AIFloat3& in btP)
+{
+	btB.ringIdx = -1;
+	btB.ringAt = -1;
+	btB.aimTid = -1;
+	btB.blk = 0;
+	btB.posAt = btP;
+	btB.posFrame = ai.frame;
+}
+
+// the idle test, shared by 184's rule and the ring walk: true after BT_IDLE_S of being idle
+bool BtIdleFor(BtUnit@ btB, bool btIdle)
+{
+	if (!btIdle) {
+		btB.idleSince = -1;
+		return false;
+	}
+	if (btB.idleSince < 0)
+		btB.idleSince = ai.frame;
+	return ai.frame - btB.idleSince >= BT_IDLE_S * SECOND;
+}
+
+// apex-patch (local) 202: the walk of one unit out. With a target: a ring round it; with none: the heading, and the ring round the
+// heading once it is there. Move orders only, the ordered point always changes before the unit gets to the old one.
+// true: it was sent to fight-move (blocked twice running), the step ends
+bool BtWalkStep(BtUnit@ btB, CCircuitUnit@ btU, const AIFloat3& in btP, float btRng)
+{
+	const float btR = BtRingR(btRng);
+	const bool btRingMode = (btB.tId >= 0) || (gBtHeadOk && (btP.distance2D(gBtHead) <= BT_RING_REACH * btR));
+	if (!btRingMode && !gBtHeadOk) {
+		btB.ringIdx = -1;      // nothing to walk to: the window is not counted
+		btB.posAt = btP;
+		btB.posFrame = ai.frame;
+		return false;
+	}
+	AIFloat3 btC = gBtHead;
+	if (btB.tId >= 0)
+		btC = btB.tPos;
+	if (!btRingMode)
+		btB.ringIdx = -1;
+	else if ((btB.ringIdx == -1) || (btB.ringC.distance2D(btC) > 200.f))
+		BtRingBuild(btB, btP, btC, btR);   // a new target or heading: a new ring and window
+	const float btDist = btP.distance2D(btC);
+	if ((btB.tId >= 0) && (btB.ringAt < 0) && (btDist <= BT_RING_REACH * btR)) {
+		btB.ringAt = ai.frame;
+		BtLog("ring", btB.id, btB.def, btB.tPos, btDist);
+	}
+	// the guns on the building, once per target and again every BT_AIM_S in case it was dropped. Only an order the DLL took is
+	// remembered (aimTid, aimAt) and counted; a refusal is tried again next step, and the old DLL (BtAimHas false) is not asked.
+	if (BtAimHas() && (btB.tId >= 0) && (btDist <= btRng)
+		&& ((btB.aimTid != btB.tId) || (ai.frame - btB.aimAt >= BT_AIM_S * SECOND)))
+	{
+		if (BtAimAt(btU, btB.tId)) {
+			btB.aimTid = btB.tId;
+			btB.aimAt = ai.frame;
+			++gBtAimN;
+		}
+	}
+	// blocked: under BT_STUCK_M moved in a full window. First the next ring point (or the walk again); the second window running,
+	// a fight-move for BT_CLEAR_S. Being in range of the target does not matter.
+	if (ai.frame - btB.posFrame >= BT_STUCK_S * SECOND) {
+		if (btP.distance2D(btB.posAt) >= BT_STUCK_M) {
+			btB.blk = 0;
+			btB.posAt = btP;
+			btB.posFrame = ai.frame;
+		} else if (btB.blk == 0) {
+			btB.blk = 1;
+			if ((btB.ringIdx >= 0) && BtRingAdvance(btB, btP, btR)) {
+				++gBtPtSkip;
+			} else if ((btB.ringIdx == -3) && btB.shHasB) {
+				// the other place, unless the unit stands at it: that would read as an arrival below and restart the window
+				AIFloat3 btOp = btB.shA;
+				if (btB.shGoal == 0)
+					btOp = btB.shB;
+				if (btP.distance2D(btOp) > BtShutArr(btR)) {
+					btB.shGoal = 1 - btB.shGoal;
+					++gBtPtSkip;
+				}
+			}
+			btB.posAt = btP;   // a new window either way; with no other point or place the walk is ordered again
+			btB.posFrame = ai.frame;
+			btB.ordKind = 0;
+			BtLog("blocked", btB.id, btB.def, btC, btDist);
+		} else {
+			btB.blk = 0;
+			btB.posAt = btP;
+			btB.posFrame = ai.frame;
+			AIFloat3 btFt = btC;
+			btFt.y = ai.GetElevationAt(btFt);
+			btU.CmdFightTo(btFt);
+			btB.fightUntil = ai.frame + BT_CLEAR_S * SECOND;
+			btB.ordKind = 3;
+			++gBtFightN;
+			BtLog("stuck", btB.id, btB.def, btFt, btDist);
+			return true;
+		}
+	}
+	const int btQ = btU.CmdQueueSize();
+	if (!btRingMode) {
+		// the walk to the heading, as in 184
+		if ((btB.ordKind != 1) || (btB.ordAt.distance2D(gBtHead) > 200.f)
+			|| ((btQ == 0) && (btP.distance2D(gBtHead) > 150.f)))
+		{
+			if ((btB.ordKind == 1) && (btB.ordAt.distance2D(gBtHead) > 200.f)) {
+				btB.posAt = btP;   // a new heading: the window restarts
+				btB.posFrame = ai.frame;
+				btB.blk = 0;
+			}
+			AIFloat3 btTo = gBtHead;
+			btTo.y = ai.GetElevationAt(btTo);
+			btU.CmdMoveTo(btTo);
+			btB.ordKind = 1;
+			btB.ordAt = gBtHead;
+		}
+		return false;
+	}
+	// on the ring: the next point is ordered before the unit gets to this one (0.6 of the radius; the fastest unit covers 90 in a step)
+	// (an advance that finds no other point leaves the window alone)
+	if ((btB.ringIdx >= 0) && (btP.distance2D(BtRingPt(btB.ringC, btR, btB.ringIdx)) <= BT_RING_NEAR * btR)) {
+		if (BtRingAdvance(btB, btP, btR))
+			btB.blk = 0;
+	}
+	AIFloat3 btGo = btC;   // no point reachable: the centre itself
+	if (btB.ringIdx >= 0) {
+		btGo = BtRingPt(btB.ringC, btR, btB.ringIdx);
+	} else if (btB.ringIdx == -3) {
+		// to and fro between two places: at the one it was sent to, the other is ordered (arrival circle BtShutArr, a step lands
+		// inside it); with no second place nothing changes on arrival and the window is not reset, so the blocked rule fires
+		btGo = btB.shA;
+		if (btB.shGoal != 0)
+			btGo = btB.shB;
+		if (btB.shHasB && (btP.distance2D(btGo) <= BtShutArr(btR))) {
+			btB.shGoal = 1 - btB.shGoal;
+			btB.blk = 0;
+			btB.posAt = btP;
+			btB.posFrame = ai.frame;
+			btGo = btB.shA;
+			if (btB.shGoal != 0)
+				btGo = btB.shB;
+		}
+	}
+	btGo.y = ai.GetElevationAt(btGo);
+	// a unit that attacked before (ordKind 2) has ordKind != 4, so the move below replaces its attack order
+	if ((btB.ordKind != 4) || (btB.ordAt.distance2D(btGo) > 1.f) || ((btQ == 0) && (btP.distance2D(btGo) > 100.f))) {
+		btU.CmdMoveTo(btGo);
+		btB.ordKind = 4;
+		btB.ordAt = btGo;
+	}
+	return false;
 }
 
 // one unit out: keep its target or pick the most valuable building in its reach; attack it, else walk the heading
@@ -556,6 +910,7 @@ bool BtUnitStep(BtUnit@ btB)
 	if (!OnMap(btP))
 		return false;
 	const float btRng = BtRange(btB.def);
+	const bool btWalk = ai.GetTunable("apex_bt_walk", TUNE_BT_WALK) > 0.f;   // apex-patch (local) 202: 0 = 184 exactly
 	if (btB.fightUntil >= 0) {
 		if (ai.frame < btB.fightUntil)
 			return false;
@@ -564,6 +919,7 @@ bool BtUnitStep(BtUnit@ btB)
 		btB.posAt = btP;
 		btB.posFrame = ai.frame;
 	}
+	bool btDrop = false;   // 202: it had a target it was told to aim at, and that target is gone or given up this step
 	// its target stays until it is destroyed or turns out to be gone; nothing better elsewhere changes it
 	// (asked of the enemy list itself: one that only fell off our capped list is still its target)
 	if ((btB.tId >= 0) && BtTargetGone(btB.tId, btB.tPos)) {
@@ -571,10 +927,18 @@ bool BtUnitStep(BtUnit@ btB)
 		btB.tId = -1;
 		btB.ordKind = 0;
 		btB.rangeSince = -1;
+		if (btWalk) {
+			btDrop = btDrop || (btB.aimTid >= 0);
+			BtWalkReset(btB, btP);   // 202: a new target or heading, and the window restarts
+		}
 	}
 	// a target we cannot see, shot at for BT_LOST_S from within range, may be dead unseen: given up, the walk goes on
+	// (202: the clock starts when the unit is on its ring round it, within BT_RING_REACH of the ring's radius, not at its gun range)
+	float btSee = btRng;
+	if (btWalk)
+		btSee = ((btB.ringIdx == -3) ? BT_SHUT_REACH : BT_RING_REACH) * BtRingR(btRng);   // to and fro: it is 1.8 R out at times
 	if (btB.tId >= 0) {
-		if ((btP.distance2D(btB.tPos) <= btRng) && !ai.IsPosInLos(btB.tPos)) {
+		if ((btP.distance2D(btB.tPos) <= btSee) && !ai.IsPosInLos(btB.tPos)) {
 			if (btB.rangeSince < 0) {
 				btB.rangeSince = ai.frame;
 			} else if (ai.frame - btB.rangeSince >= BT_LOST_S * SECOND) {
@@ -584,6 +948,10 @@ bool BtUnitStep(BtUnit@ btB)
 				btB.tId = -1;
 				btB.ordKind = 0;
 				btB.rangeSince = -1;
+				if (btWalk) {
+					btDrop = btDrop || (btB.aimTid >= 0);
+					BtWalkReset(btB, btP);
+				}
 			}
 		} else {
 			btB.rangeSince = -1;
@@ -622,8 +990,25 @@ bool BtUnitStep(BtUnit@ btB)
 			btB.tPos = gBtVPos[uint(btPick)];
 			btB.ordKind = 0;
 			btB.rangeSince = -1;
+			if (btWalk)
+				BtWalkReset(btB, btP);   // 202: a new ring, aim and window for the new target
 			BtLog("target", btB.id, btB.tDef, btB.tPos, btP.distance2D(btB.tPos));
 		}
+	}
+	// apex-patch (local) 202: with apex_bt_walk the unit walks a ring and aims; 184's attack order and stuck rule below are skipped
+	if (btWalk) {
+		// the old target was killed or given up and no new one was picked: its set target is cancelled once (the gadget never
+		// expires a building; the DLL's CmdAimAt with -1; the move order stays)
+		if (btDrop && (btB.tId < 0))
+			BtAimAt(btU, -1);
+		if (!gBtAimSaid) {
+			gBtAimSaid = true;
+			AiLog(Factory::T() + "apex: breakthrough t=" + ai.teamId + " ev=aimorder aim=" + (BtAimHas() ? 1 : 0));
+		}
+		if (BtWalkStep(btB, btU, btP, btRng))
+			return false;
+		const float btWr = BtRingR(btRng);
+		return BtIdleFor(btB, (btB.tId < 0) && (!gBtHeadOk || (btP.distance2D(gBtHead) <= BT_RING_REACH * btWr)));
 	}
 	// stuck: little moved, and not at its target or its heading
 	if (ai.frame - btB.posFrame >= BT_STUCK_S * SECOND) {
@@ -707,7 +1092,9 @@ void BtStep(bool btForce)
 		AiLog(Factory::T() + "apex: breakthrough t=" + ai.teamId + " ev=stat out=" + btOut + " m=" + int(btM)
 			+ " kills=" + gBtKills + " killM=" + int(gBtKillM) + " lost=" + gBtLostN + " lostM=" + int(gBtLostM)
 			+ " valuable=" + gBtVId.length() + " head=" + (gBtHeadOk ? (int(gBtHead.x) + "," + int(gBtHead.z)) : "-")
-			+ (gBtHeadFall ? " (mid)" : ""));
+			+ (gBtHeadFall ? " (mid)" : "")
+			+ ((ai.GetTunable("apex_bt_walk", TUNE_BT_WALK) > 0.f)   // 202: the aim and ring numbers of this minute's log
+				? (" aim=" + (BtAimHas() ? 1 : 0) + " aims=" + gBtAimN + " ptskip=" + gBtPtSkip + " fightmoves=" + gBtFightN) : ""));
 	}
 }
 
