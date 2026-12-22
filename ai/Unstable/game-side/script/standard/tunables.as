@@ -801,7 +801,7 @@ const float TUNE_DECIDE_LOG = 1.f;
 const float TUNE_NN_RECORD = 0.f;   // [toggle 0/1] the `apex: nn` training record per election; the trainer reads only harness games, so a hosted game can set 0 (nnlog.as NnRecord)
 const float TUNE_GIFT_STAKE = 0.f;   // [toggle 0/1] gift.as: a seat asks for gifted army only while its standing economy plus a living commander outweighs the gap it asks to cover (his 10-19)
 const float TUNE_LAB_BEST = 0.f;   // [toggle 0/1] production.as: a lab builds its best-priced unit, not a value-weighted draw (his 10-19)
-const float TUNE_ANTI_AT_ONCE = 6.f;   // [count] nukes one anti stops at once (his 10-19: "about 6"); the worst salvo / this = antis a target needs
+const float TUNE_ANTI_AT_ONCE = 2.f;   // apex-patch (local): was 6. Players landed nukes through single antis (nukepress landed, countNeed=1 against salvos of 3-6), so plan for 2 stopped per anti: about 3x the antis over each target. [count] nukes one anti stops at once (his 10-19: "about 6"); the worst salvo / this = antis a target needs
 const float TUNE_LAB_INHERIT = 1.f;   // [toggle 0/1] want_tech.as: the advanced lab's gain is its upgrades at their own prices, its time a horizon share (his 10-19)
 const float TUNE_AIR_FEED_CAP = 1.f;   // [toggle 0/1] want_plant.as: a new air plant's production yield is capped at the metal nothing spends while an air plant stands (his 10-19; first or replacement air plant uncapped since his 11-05)
 const float TUNE_NANO_UPGRADE = 1.f;   // [toggle 0/1] want_reclaim.as: a patrolling nano turret in reach of a rising mex upgrade guards it (his 10-19)
