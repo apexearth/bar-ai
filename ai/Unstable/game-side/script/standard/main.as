@@ -613,6 +613,7 @@ void AiEnemyDestroyed(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 	if (edef.IsMobile())
 		Builder::NoteWreckField(pos, edef.costM);
 	Air::NoteEnemyDeath(edef, pos, byUs);
+	Brain::NukeNoteAntiDeath(edef, pos);   // apex-patch (local) 99t
 	Market::AatNoteEnemyDeath(edef, byUs);
 	Air::TairNoteKill(edef, pos);
 	Military::NrNoteEnemyDeath(edef, pos, byUs);

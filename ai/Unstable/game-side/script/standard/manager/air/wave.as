@@ -399,11 +399,21 @@ bool BsHolds(CCircuitUnit@ unit)
 // A raid target: a building that extracts, generates, converts, stores or builds.
 bool BsEcoDef(int d)
 {
-	if (!Catalog::ValidId(d) || Catalog::gMobile[d])
+	if (!Catalog::ValidId(d))
+		return false;
+	if (Catalog::gAntiNuke[d] && !Catalog::gFlyer[d] && Brain::AntiHuntOn())
+		return true;   // apex-patch (local) 99t: bombs stick to and seek anti-nukes too
+	if (Catalog::gMobile[d])
 		return false;
 	return (Catalog::gExtractsM[d] > 0.f) || (Catalog::gMakeM[d] > 0.f) || (Catalog::gMakeE[d] > 0.f)
 		|| (Catalog::gConvCapacity[d] > 0.f) || (Catalog::gStoreM[d] > 0.f) || (Catalog::gStoreE[d] > 0.f)
 		|| (Catalog::gBuildsList[d].length() > 0) || (Catalog::gBuildPower[d] > 0.f);
+}
+
+// apex-patch (local) 99t: an anti-nuke while the team hunts them is worth apex_anti_hunt_mul its cost.
+float BsAntiMul(int d)
+{
+	return (Catalog::gAntiNuke[d] && Brain::AntiHuntOn()) ? ai.GetTunable("apex_anti_hunt_mul", TUNE_ANTI_HUNT_MUL) : 1.f;
 }
 
 // Still in our enemy list and not marked dead (the flags military/foemem.as drops on).
@@ -623,16 +633,18 @@ void BsTick()
 		const int eid = int(aiEnemyMgr.GetEnemyUnitIdAt(e));
 		// a geo killed out of our sight stays in the list as a ghost; held on it, a bomber attacked empty ground
 		// (user 2026-12-10). Seen ground without the building in sight means it is gone.
+		if (Catalog::gMobile[d] && Catalog::gAntiNuke[d] && ((los & 3) == 0))
+			continue;   // review 99t: a mobile anti-nuke out of sight and radar is not where we remember it
 		if (!Catalog::gMobile[d] && ((los & 1) == 0) && ai.IsPosInLos(ep)) {
 			bsGone.insertLast(eid);
 			continue;
 		}
 		if (raidOn && BsEcoDef(d) && (ep.distance2D(gStrikeAt) <= clR))
-			BsInsert(rId, rDef, rKey, eid, d, Catalog::gCostM[d]);
+			BsInsert(rId, rDef, rKey, eid, d, Catalog::gCostM[d] * BsAntiMul(d));   // x: 99t
 		if (seekOn && ((los & 1) != 0) && BsEcoDef(d)) {
 			hId.insertLast(eid);
 			hDef.insertLast(d);
-			hVal.insertLast(NaPrizeOf(d, ep, skFoe, NaSpotInc()));
+			hVal.insertLast(NaPrizeOf(d, ep, skFoe, NaSpotInc()) * BsAntiMul(d));   // x: 99t
 			hPos.insertLast(ep);
 		}
 		if (Catalog::gFlyer[d] || ((los & 3) == 0))

@@ -349,6 +349,19 @@ void NaSnapEnemy(const AIFloat3& in foe)
 		const int los = aiEnemyMgr.GetEnemyUnitLosAt(i);
 		if ((los < 0) || ((los & (8 | 32 | 64)) != 0))
 			continue;
+		// apex-patch (local) 99t: past apex_anti_hunt_silos team silos an enemy anti-nuke is a bomber prize, x
+		// apex_anti_hunt_mul its cost (user 2026-12-10: "bombing runs should prioritise ANs").
+		if (Catalog::gAntiNuke[d] && !Catalog::gFlyer[d] && Brain::AntiHuntOn()) {
+			if (Catalog::gMobile[d] && ((los & 3) == 0))
+				continue;   // review 99t: a mobile one last seen elsewhere is not there now
+			const AIFloat3 nhP = aiEnemyMgr.GetEnemyUnitPosAt(i);
+			if (Catalog::gFloater[d] || !(Catalog::gSub[d] || (nhP.y < -16.f))) {
+				gNaEcoP.insertLast(nhP);
+				gNaEcoD.insertLast(d);
+				gNaEcoV.insertLast(Catalog::gCostM[d] * ai.GetTunable("apex_anti_hunt_mul", TUNE_ANTI_HUNT_MUL));
+			}
+			continue;
+		}
 		const float aDps = NaAirDps(d);
 		if ((aDps > 0.f) && (Catalog::gMaxRange[d] > 0.f)) {
 			if (Catalog::gFlyer[d] && Catalog::gMobile[d]) {

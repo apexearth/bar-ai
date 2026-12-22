@@ -310,9 +310,126 @@ void ShareSilos()
 		+ " missiles -> t=" + to + " (income " + int(mine) + " vs " + int(best) + ")");
 }
 
+// apex-patch (local) 99t: THE NUKE WAR (user 2026-12-10: "once the team has more than 10 nuke launchers, bombing
+// runs should prioritise ANs and AI should recognise destroyed ANs and nuke in that vicinity").
+// T1 team silos: ours plus allied silo buildings, cached 10 s.
+int gTsAt = -1;
+bool gTsOn = false;
+int gTsN = 0;
+
+int TeamSilos()
+{
+	if ((gTsAt >= 0) && (ai.frame < gTsAt + 10 * SECOND))
+		return gTsN;
+	gTsAt = ai.frame;
+	int tsN = Market::SuperHave(Market::SC_SILO);
+	Market::AllyStaticsSync();
+	for (uint s = 0; s < Market::gAllyStDef.length(); ++s) {
+		const int tsD = Market::gAllyStDef[s];
+		if (Catalog::ValidId(tsD) && !Catalog::gMobile[tsD] && (Market::SuperClassOf(tsD) == Market::SC_SILO))
+			++tsN;
+	}
+	gTsN = tsN;
+	gTsOn = float(tsN) > ai.GetTunable("apex_anti_hunt_silos", TUNE_ANTI_HUNT_SILOS);
+	return gTsN;
+}
+
+bool AntiHuntOn()
+{
+	TeamSilos();
+	return gTsOn;
+}
+
+// T2 enemy anti-nukes counted here, from the enemy list: every anti-nuke def (static and mobile), dead and gone
+// skipped, and a building our sight shows missing skipped (99m's ghost rule). Gathered once a frame.
+int gAcAt = -1;
+array<AIFloat3> gAcPos;
+
+void AntiGather()
+{
+	if (gAcAt == ai.frame)
+		return;
+	gAcAt = ai.frame;
+	gAcPos.resize(0);
+	const int acTotal = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int e = 0; e < acTotal; ++e) {
+		const int acD = aiEnemyMgr.GetEnemyUnitDefAt(e);
+		if (!Catalog::ValidId(acD) || !Catalog::gAntiNuke[acD])
+			continue;
+		const int acLos = aiEnemyMgr.GetEnemyUnitLosAt(e);
+		if ((acLos < 0) || ((acLos & (8 | 32 | 64)) != 0))
+			continue;
+		const AIFloat3 acP = aiEnemyMgr.GetEnemyUnitPosAt(e);
+		if (!Catalog::gMobile[acD] && ((acLos & 1) == 0) && ai.IsPosInLos(acP))
+			continue;
+		gAcPos.insertLast(acP);
+	}
+}
+
+// T3 gaps: where an enemy anti-nuke died, for apex_anti_gap_s.
+array<AIFloat3> gAgPos;
+array<int> gAgAt;
+int gAgLogAt = 0;
+
+void NukeNoteAntiDeath(CCircuitDef@ edef, const AIFloat3& in pos)
+{
+	if ((edef is null) || !Catalog::ValidId(int(edef.id)) || !Catalog::gAntiNuke[int(edef.id)] || !OnMap(pos))
+		return;
+	gAgPos.insertLast(pos);
+	gAgAt.insertLast(ai.frame);
+	AiLog(Factory::T() + "apex: anti-dead t=" + ai.teamId + " def=" + edef.GetName()
+		+ " at=" + int(pos.x) + "," + int(pos.z) + " silos=" + TeamSilos());
+}
+
+// The age in seconds of the youngest live gap covering pos, or -1.
+int NukeGapAge(const AIFloat3& in pos)
+{
+	const int agLife = int(ai.GetTunable("apex_anti_gap_s", TUNE_ANTI_GAP_S)) * SECOND;
+	for (int g = int(gAgAt.length()) - 1; g >= 0; --g) {
+		if (ai.frame - gAgAt[uint(g)] > agLife) {
+			gAgAt.removeAt(uint(g));
+			gAgPos.removeAt(uint(g));
+		}
+	}
+	const float agR = ai.GetTunable("apex_anti_cover", TUNE_ANTI_COVER);
+	int agBest = -1;
+	for (uint g = 0; g < gAgPos.length(); ++g) {
+		if (gAgPos[g].distance2D(pos) > agR)
+			continue;
+		const int agAge = (ai.frame - gAgAt[g]) / SECOND;
+		if ((agBest < 0) || (agAge < agBest))
+			agBest = agAge;
+	}
+	return agBest;
+}
+
+float NukeGapMul(const AIFloat3& in pos)
+{
+	// review 99t: only where no anti-nuke still covers it, so a boosted target never needs a salvo we cannot fire
+	return ((NukeGapAge(pos) >= 0) && (AntisCovering(pos) == 0))
+		? ai.GetTunable("apex_anti_gap_mul", TUNE_ANTI_GAP_MUL) : 1.f;
+}
+
 // Antinukes covering pos, all three factions' defs. 2500 is the interceptor
 // coverage radius in this game tree, close enough for "is this spot shielded".
 int AntisCovering(const AIFloat3 &in pos)
+{
+	const float r = ai.GetTunable("apex_anti_cover", TUNE_ANTI_COVER);
+	if (ai.GetTunable("apex_anti_count_script", TUNE_ANTI_COUNT_SCRIPT) > 0.f) {   // apex-patch (local) 99t
+		AntiGather();
+		int acN = 0;
+		for (uint k = 0; k < gAcPos.length(); ++k) {
+			if (gAcPos[k].distance2D(pos) <= r)
+				++acN;
+		}
+		if (gNkIgnoreGrp >= 0)   // v0.5.28's counter map: price the ground as if that group were gone
+			acN -= GroupAntisNear(gNkIgnoreGrp, pos, r);
+		return (acN > 0) ? acN : 0;
+	}
+	return AntisCoveringEngine(pos);
+}
+
+int AntisCoveringEngine(const AIFloat3 &in pos)
 {
 	const float r = ai.GetTunable("apex_anti_cover", TUNE_ANTI_COVER);
 	int n = 0;
@@ -677,6 +794,7 @@ float NukeRank(int ignoreGrp, AIFloat3 &out bestPos, int &out bestAntis, float &
 			for (int h = 0; h < hits; ++h)
 				score *= decay;
 		}
+		score *= NukeGapMul(aim);   // apex-patch (local) 99t: a dead anti's ground ranks first
 		if (score > bestScore) {
 			bestScore = score;
 			bestPos = aim;
@@ -720,6 +838,7 @@ float NukeRank(int ignoreGrp, AIFloat3 &out bestPos, int &out bestAntis, float &
 				hits = 6;
 			for (int h = 0; h < hits; ++h)
 				score *= decayE;
+			score *= NukeGapMul(aim);   // apex-patch (local) 99t
 			if (score > bestScore) {
 				bestScore = score;
 				bestPos = aim;
@@ -978,6 +1097,15 @@ void UpdateNukes()
 	// 7 missiles in their silos for 17 minutes while catapults closed. If an
 	// unseen anti eats part of a lean volley, the re-sight rules price the
 	// ground correctly next time.
+	{   // apex-patch (local) 99t: the target sits in a dead anti's gap; the script and engine counts side by side
+		const int ngAge = NukeGapAge(bestPos);
+		if ((ngAge >= 0) && (ai.frame >= gAgLogAt)) {
+			gAgLogAt = ai.frame + 30 * SECOND;
+			AiLog(Factory::T() + "apex: nuke-gap t=" + ai.teamId + " at=" + int(bestPos.x) + "," + int(bestPos.z)
+				+ " age=" + ngAge + " kind=" + bestKind + " antis=" + AntisCovering(bestPos)
+				+ " engine=" + AntisCoveringEngine(bestPos) + " stock=" + stock);
+		}
+	}
 	int needed = 1 + AntisCovering(bestPos)
 			* int(ai.GetTunable("apex_nuke_per_anti", TUNE_NUKE_PER_ANTI));
 	if (bestBreach)

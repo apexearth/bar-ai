@@ -1535,6 +1535,16 @@ const float TUNE_GUN_RATE_E_ARMVULC = 25000.f;
 const float TUNE_GUN_RATE_E_CORBUZZ = 24000.f;
 const float TUNE_GUN_RATE_E_LEGSTARFALL = 25714.f;
 const float TUNE_GUN_RATE_E_OTHER = 25000.f;
+// apex-patch (local) 99t: [silos] past this many team silos (ours + allies'), bombers hunt enemy anti-nukes.
+const float TUNE_ANTI_HUNT_SILOS = 10.f;
+// apex-patch (local) 99t: [x cost] an enemy anti-nuke's bomber value while hunting.
+const float TUNE_ANTI_HUNT_MUL = 5.f;
+// apex-patch (local) 99t: [toggle 0/1] enemy anti-nukes counted in script (all defs, mobile too, dead skipped). 0 = engine.
+const float TUNE_ANTI_COUNT_SCRIPT = 1.f;
+// apex-patch (local) 99t: [s] a dead enemy anti-nuke's ground stays a gap this long.
+const float TUNE_ANTI_GAP_S = 180.f;
+// apex-patch (local) 99t: [x score] a nuke target in a gap.
+const float TUNE_ANTI_GAP_MUL = 100.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

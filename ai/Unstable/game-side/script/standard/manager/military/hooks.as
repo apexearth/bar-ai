@@ -505,11 +505,14 @@ bool MobAnMine(CCircuitUnit@ unit)
 void MobAnNote(CCircuitUnit@ unit, const string& in tag, const AIFloat3& in at)
 {
 	const int maI = gMaPostId.find(int(unit.id));
+	if ((maI >= 0) && (uint(maI) < gMaPostAt.length()))
+		gMaPostAt[uint(maI)] = at;   // 99t
 	if ((maI >= 0) && (gMaPostTag[uint(maI)] == tag))
 		return;
 	if (maI < 0) {
 		gMaPostId.insertLast(int(unit.id));
 		gMaPostTag.insertLast(tag);
+		gMaPostAt.insertLast(at);   // 99t
 	} else {
 		gMaPostTag[uint(maI)] = tag;
 	}
@@ -541,6 +544,69 @@ CCircuitUnit@ MobAnFlagship()
 	return maFs;
 }
 
+// apex-patch (local) 99t: THE SPREAD SHARE GOES WHERE THERE IS NO COVER (user 2026-12-10: "used to try to cover AN
+// gaps where allied units are without coverage"). Anti-nukes near each point: our static ones, allies' static ones,
+// and our other mobile ones at their posts.
+array<AIFloat3> gMaPostAt;
+
+int MaCover(const AIFloat3& in at, int selfId)
+{
+	const float mcR = ai.GetTunable("apex_anti_cover", TUNE_ANTI_COVER);
+	int mcN = 0;
+	const array<int>@ mcOwn = Market::OwnedDefs();
+	for (uint oi = 0; oi < mcOwn.length(); ++oi) {
+		const int mcD = mcOwn[oi];
+		if (!Catalog::gAntiNuke[mcD] || Catalog::gMobile[mcD])
+			continue;
+		array<CCircuitUnit@>@ mcUs = ai.GetOwnUnitsOfDef(Catalog::Def(mcD), at, mcR);
+		if (mcUs !is null)
+			mcN += int(mcUs.length());
+	}
+	for (uint s = 0; s < Market::gAllyStPos.length(); ++s) {
+		const int mcSd = Market::gAllyStDef[s];
+		if (Catalog::ValidId(mcSd) && Catalog::gAntiNuke[mcSd] && !Catalog::gMobile[mcSd]
+			&& (Market::gAllyStPos[s].distance2D(at) <= mcR))
+			++mcN;
+	}
+	for (uint q = 0; q < gMaPostId.length(); ++q) {
+		if ((gMaPostId[q] == selfId) || (q >= gMaPostAt.length()) || (ai.GetTeamUnit(Id(gMaPostId[q])) is null))
+			continue;
+		if (gMaPostAt[q].distance2D(at) <= mcR)
+			++mcN;
+	}
+	return mcN;
+}
+
+// The least-covered point; the unit's own post wins ties (no flapping), then slot order by unit id.
+uint MaLeast(const array<AIFloat3>& in mlPts, CCircuitUnit@ unit, int& out mlCov)
+{
+	Market::AllyStaticsSync();
+	const int mlSelf = int(unit.id);
+	const int mlI = gMaPostId.find(mlSelf);
+	const bool mlHad = (mlI >= 0) && (uint(mlI) < gMaPostAt.length());
+	const uint mlN = mlPts.length();
+	uint mlBest = uint(mlSelf) % mlN;
+	int mlBestC = MaCover(mlPts[mlBest], mlSelf);
+	for (uint k = 1; k < mlN; ++k) {
+		const uint mlJ = (uint(mlSelf) + k) % mlN;
+		const int mlC = MaCover(mlPts[mlJ], mlSelf);
+		if (mlC < mlBestC) {
+			mlBest = mlJ;
+			mlBestC = mlC;
+		}
+	}
+	if (mlHad) {
+		for (uint k = 0; k < mlN; ++k) {
+			if ((mlPts[k].distance2D(gMaPostAt[uint(mlI)]) < 300.f) && (MaCover(mlPts[k], mlSelf) <= mlBestC)) {
+				mlBest = k;
+				break;
+			}
+		}
+	}
+	mlCov = MaCover(mlPts[mlBest], mlSelf);
+	return mlBest;
+}
+
 // null holds the unit (idle, moved to its post); a task when it guards the fleet.
 IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 {
@@ -557,7 +623,7 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 			continue;
 		if (gMaPostTag[q] == "front")
 			++maFront;
-		else if ((gMaPostTag[q] == "base") || (gMaPostTag[q] == "ally"))
+		else if ((gMaPostTag[q] == "base") || (gMaPostTag[q] == "ally") || (gMaPostTag[q] == "gap"))
 			++maSpread;
 		else if (gMaPostTag[q] == "fleet")
 			++maFleet;
@@ -587,7 +653,8 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 				maYards.insertLast(maF.GetPos(ai.frame));
 		}
 		if (maYards.length() > 0) {
-			maAt = maYards[maSlotId % maYards.length()];
+			int maYc = 0;
+			maAt = maYards[MaLeast(maYards, unit, maYc)];   // 99t: the least-covered yard
 			maTag = "yard";
 		}
 	} else if ((maWas == "front") || ((maWas == "") && (maFront <= maSpread))) {
@@ -614,9 +681,10 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 			if (!maNear)
 				maBases.insertLast(Market::gAllyStPos[s]);
 		}
-		const uint maSlot = maSlotId % maBases.length();
+		int maCov = 0;
+		const uint maSlot = MaLeast(maBases, unit, maCov);   // 99t: the least-covered base
 		maAt = maBases[maSlot];
-		maTag = (maSlot == 0) ? "base" : "ally";
+		maTag = (maCov == 0) ? "gap" : ((maSlot == 0) ? "base" : "ally");
 	}
 	MobAnNote(unit, maTag, maAt);
 	// One order per post: re-sent only when the post moved (300) or 10 s passed (review 99q: an unreachable post
