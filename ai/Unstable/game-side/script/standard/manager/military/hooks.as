@@ -1085,6 +1085,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		return null;
 	if (RsqHolds(int(unit.id)))   // apex-patch (local) 171: on its way to a raid
 		return null;
+	if (FalHolds(int(unit.id)))   // apex-patch (local) 191: called to a threatened front
+		return null;
 	if (BtHolds(int(unit.id)))   // apex-patch (local) 184: a heavy waiting for its group or walking into their base
 		return null;
 	if (FlHolds(int(unit.id)))   // apex-patch (local) 189: a ship of the bot's fleet is never re-elected; the fleet orders it

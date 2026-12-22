@@ -270,6 +270,8 @@ void UpdateGifts()
 			const AIFloat3 p = u.GetPos(ai.frame);
 			if (!OnMap(p) || (ai.GetUnitThreatAt(u, p) > 0.f))
 				continue;
+			if (Military::FalHolds(int(u.id)))   // apex-patch (local) 191: nor one called to a threatened front
+				continue;
 			if (BtHolds(int(u.id)))   // apex-patch (local) 184: a heavy taken for the push is not ours to give
 				continue;
 			if (FlHolds(int(u.id)))   // apex-patch (local) 189 (review): nor a ship held by the bot's fleet

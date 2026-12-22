@@ -40,7 +40,8 @@ bool GgcOther(int ggcId)
 	if ((ggcId >= 0) && (ggcId < int(gSpamSentAt.length())) && (gSpamSentAt[uint(ggcId)] > 0))
 		return true;
 	return (gHrUnit.find(ggcId) >= 0) || (gSrUnit.find(ggcId) >= 0) || RsqHolds(ggcId)   // 171: or on its way to a raid
-		|| BtHolds(ggcId);   // 184: or a heavy taken for the push
+		|| BtHolds(ggcId)   // 184: or a heavy taken for the push
+		|| FalHolds(ggcId);   // 191: or called to a threatened front
 }
 
 bool GgcHolds(CCircuitUnit@ ggcU)

@@ -29,6 +29,7 @@
 #include "military/gantguard.as"  // apex-patch (local) 142: the host's army stands at its rising gantry
 #include "military/raidsquad.as"  // apex-patch (local) 171: new units answer a raid, counted across the team
 #include "military/holdpush.as"  // apex-patch (local) 172: the army holds at the turrets or pushes together
+#include "military/frontalarm.as"  // apex-patch (local) 191: an enemy army at the front ends the push and calls the army back
 #include "military/breakthrough.as"  // apex-patch (local) 184: the T3 heavies walk into their base during a push
 #include "military/fleet.as"  // apex-patch (local) 189: each bot's fleet fights with its allies in the same sea
 #include "military/fleetbomb.as"  // apex-patch (local) 189: a won sea shells the land

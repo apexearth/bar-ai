@@ -497,7 +497,8 @@ void HopLead()
 		gHopGatherAt = ai.frame;
 		gHopOverAt = -1;
 	}
-	const float hopOur = OurArmyM();
+	const float hopOur = FalOurM();   // apex-patch (local) 191: the seats' own finished armies
+	const bool hopAlarm = FalAlarm();   // 191: an enemy army stands at a front of ours
 	const float hopFoe = FoeMemReady() ? FoeArmyM() : 0.f;
 	const float hopR = (hopFoe > 1.f) ? (hopOur / hopFoe) : -1.f;
 
@@ -518,11 +519,13 @@ void HopLead()
 		hopC = AIFloat3(hopCx / hopAll, 0.f, hopCz / hopAll);
 
 	const int hopWas = gHopLeadPhase;
-	if ((hopR < 0.f) || (hopR < HOP_PUSH_AT))
+	if (hopAlarm || (hopR < 0.f) || (hopR < HOP_PUSH_AT))
 		gHopOverAt = -1;
 	else if (gHopOverAt < 0)
 		gHopOverAt = ai.frame;
-	if (gHopLeadPhase == HOP_HOLD) {
+	if (hopAlarm) {
+		gHopLeadPhase = HOP_HOLD;
+	} else if (gHopLeadPhase == HOP_HOLD) {
 		if ((gHopOverAt >= 0) && (ai.frame - gHopOverAt >= HOP_SURE_S * SECOND) && (hopOur >= HOP_MIN_M) && (hopAll > 1.f)) {
 			gHopLeadPhase = HOP_GATHER;
 			gHopGatherAt = ai.frame;
@@ -548,7 +551,7 @@ void HopLead()
 	if (gHopLeadPhase != hopWas)
 		AiLog(Factory::T() + "apex: hold-push t=" + ai.teamId + " ev=" + hopWas + "->" + gHopLeadPhase
 			+ " ratio=" + formatFloat(hopR, "", 0, 2) + " ours=" + int(hopOur) + " theirs=" + int(hopFoe)
-			+ " mainM=" + int(hopAll) + " nearM=" + int(hopNear));
+			+ " mainM=" + int(hopAll) + " nearM=" + int(hopNear) + " alarm=" + (hopAlarm ? 1 : 0));
 	ai.PublishTeamValue(TV_HOPP, float(gHopLeadPhase));
 	ai.PublishTeamValue(TV_HOPR, hopR);
 	ai.PublishTeamValue(TV_HOPTX, gHopToOk ? gHopTo.x : -1.f);
@@ -628,9 +631,9 @@ void HopRaidKeep()
 		gHopRAt = hopBest;
 	}
 	const bool hopLong = ai.frame - gHopRFrom >= HOP_RAID_CAP_S * SECOND;
-	if (hopAny && !hopLong && (ai.frame - gHopRSeen < 6 * SECOND))
+	if (hopAny && !hopLong && !FalAlarm() && (ai.frame - gHopRSeen < 6 * SECOND))   // 191: an alarm calls it back
 		return;
-	AiLog(Factory::T() + "apex: hp-raid t=" + ai.teamId + " ev=release why=" + (!hopAny ? "lost" : (hopLong ? "long" : "gone"))
+	AiLog(Factory::T() + "apex: hp-raid t=" + ai.teamId + " ev=release why=" + (!hopAny ? "lost" : (hopLong ? "long" : (FalAlarm() ? "alarm" : "gone")))
 		+ " at=" + int(gHopRAt.x) + "," + int(gHopRAt.z));
 	gHopRU.resize(0);
 	gHopRFree = ai.frame + 30 * SECOND;
@@ -662,7 +665,7 @@ void HopRaidAct()
 		for (uint hopJ = 0; hopJ < gHopT.length(); ++hopJ)
 			if (HopAnyIn(hopJ, gHopRU))
 				hopQm += gHopTM[hopJ];
-	} else if (gRsqLive && (ai.frame >= gHopRFree) && (gRsqM >= HOP_RAID_M) && (ai.frame - gRsqSince >= (HOP_RAID_WAIT_S - 4) * SECOND)
+	} else if (!FalAlarm() && gRsqLive && (ai.frame >= gHopRFree) && (gRsqM >= HOP_RAID_M) && (ai.frame - gRsqSince >= (HOP_RAID_WAIT_S - 4) * SECOND)
 		&& (RsqMatesM(gRsqAt) + RsqOwnM() + gRsqGroupM < gRsqM * ANSWER_PARITY))
 	{
 		int hopB = -1;
@@ -738,8 +741,22 @@ float HopTeamNearM()
 	return hopS;
 }
 
+// apex-patch (local) 191: does group hopG hold one of the four heavies (it keeps its own hold point in an alarm)
+bool HopHeavyIn(uint hopG)
+{
+	for (uint hopI = 0; hopI < gHopUId.length(); ++hopI) {
+		if (gHopUT[hopI] != int(hopG))
+			continue;
+		CCircuitUnit@ hopU = ai.GetTeamUnit(Id(gHopUId[hopI]));
+		if ((hopU !is null) && BtDef(hopU.circuitDef))
+			return true;
+	}
+	return false;
+}
+
 void HopOrders()
 {
+	gFalGroups = 0;
 	const int hopUntil = ai.frame + 6 * SECOND;
 	const bool hopGo = (gHopPhase == HOP_GO) && gHopToOk;
 	const bool hopJoin = hopGo && gHopAtOk && (HopTeamNearM() >= HOP_JOIN_M);
@@ -770,6 +787,13 @@ void HopOrders()
 				gHopT[hopJ].SetNetMove(hopTo, hopUntil, true);
 				continue;
 			}
+		}
+		// 191: in an alarm this seat answers, its groups stand at the threatened front
+		if (gFalToOk && !HopHeavyIn(hopJ) && ai.GroundConnected(hopC, gFalTo)) {
+			++gFalGroups;
+			if ((hopC.distance2D(gFalTo) > HOP_FREE) || !HopFoeNear(hopC, HOP_FIGHT))
+				gHopT[hopJ].SetNetMove(gFalTo, hopUntil, true);
+			continue;
 		}
 		if (!gHopAtOk || !ai.GroundConnected(hopC, gHopAt))
 			continue;
@@ -1017,12 +1041,18 @@ void HopTick()
 		gHopRezOk = false;
 		gHopRU.resize(0);
 		gHopGone.resize(0);
+		FalStop();   // apex-patch (local) 191
 		BtTick();   // apex-patch (local) 184: gives the heavies back
 		FlTick();   // apex-patch (local) 189: the fleet does not depend on the land push
 		return;
 	}
 	ai.PublishTeamValue(TV_HOPB, float(ai.frame));
 	HopPoint();
+	const bool hopFal = FalOn();   // apex-patch (local) 191
+	if (hopFal)
+		FalSense();
+	else
+		FalStop();
 	HopGroups();
 	float hopM = 0.f, hopN = 0.f, hopX = 0.f, hopZ = 0.f;
 	for (uint hopJ = 0; hopJ < gHopT.length(); ++hopJ) {
@@ -1061,23 +1091,31 @@ void HopTick()
 	ai.PublishTeamValue(TV_HOPX, hopPx);
 	ai.PublishTeamValue(TV_HOPZ, hopPz);
 	const int hopL = HopLeader();
-	if (hopL == ai.teamId)
+	if (hopL == ai.teamId) {
+		if (hopFal)
+			FalLead();   // 191: first, so an alarm ends a push in the same tick
 		HopLead();
-	else
+	} else {
 		gHopWasLead = false;
+	}
 	HopRead(hopL);
+	if (hopFal)
+		FalRead(hopL);
 	HopSeat();
 	HopRezPlace(hopW > 1.f, AIFloat3(hopPx, 0.f, hopPz));
 	HopRaidKeep();
 	HopRaidAct();
 	HopOrders();
+	if (hopFal)
+		FalAct();   // 191: after the group orders
 	BtTick();   // apex-patch (local) 184: after the group orders, which it replaces for the heavies it holds
 	FlTick();   // apex-patch (local) 189: the bot's fleet, after the army's push target it reads
 	HopGift();
 	if (ai.frame >= gHopLogAt) {
 		gHopLogAt = ai.frame + 15 * SECOND;
 		AiLog(Factory::T() + "apex: hold-push t=" + ai.teamId + " lead=t" + hopL + " phase=" + gHopPhase
-			+ " ratio=" + formatFloat(gHopRatio, "", 0, 2) + " ours=" + int(OurArmyM()) + " theirs=" + int(FoeArmyM())
+			+ " ratio=" + formatFloat(gHopRatio, "", 0, 2) + " ours=" + int(FalOurM()) + " all=" + int(OurArmyM())
+			+ " theirs=" + int(FoeArmyM()) + " alarm=" + (FalAlarm() ? ("t" + gFalSeat) : "-")
 			+ " hold=" + (gHopAtOk ? (int(gHopAt.x) + "," + int(gHopAt.z)) : "-")
 			+ " lane=" + gHopLaneSrc
 			+ " to=" + (gHopToOk ? (int(gHopTo.x) + "," + int(gHopTo.z)) : "-")
