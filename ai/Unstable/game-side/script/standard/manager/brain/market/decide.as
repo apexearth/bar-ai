@@ -3725,6 +3725,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				why = ggcCom ? "gantcom" : "gantcrew";
 		}
 	}
+	if (!aaPanic && !superPush && !coverPush && (why != "estall") && !HardEStall()) {   // apex-patch (local) 145: sea growth while the bank is rich
+		Want@ sgW = SeaGrowWant(unit);
+		if (sgW !is null) {
+			ranked.insertAt(0, sgW);
+			why = "seagrow";
+			coverPush = true;
+		}
+	}
 	Want@ top = (ranked.length() > 0) ? ranked[0] : null;
 	Want@ next = (ranked.length() > 1) ? ranked[1] : null;
 	// Only an emergency takes a hand off a job it is on: the stall, the

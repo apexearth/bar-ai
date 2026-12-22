@@ -426,6 +426,8 @@ void Forget(IUnitTask@ task)
 					+ " at=" + int(task.GetBuildPos().x) + "," + int(task.GetBuildPos().z));
 				if (!gLiveStarted[i] && (Catalog::gExtractsM[int(task.buildDef.id)] > 0.f))
 					Market::NoteUpDropped(task.GetBuildPos());
+				if (!gLiveStarted[i] && (task.GetBuildType() == Task::BuildType::NANO) && !Catalog::gFloater[int(task.buildDef.id)])   // apex-patch (local) 145
+					Market::NoteYardLandDrop(task.GetBuildPos(), Catalog::gBuildDist[int(task.buildDef.id)]);
 				gLiveAt.removeAt(i);
 				if (gLiveStarted[i] && (i < gLiveStartAt.length()) && (gLiveStartAt[i] > 0)
 					&& (task.target !is null)) {

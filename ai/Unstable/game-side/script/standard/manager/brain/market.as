@@ -38,6 +38,7 @@
 #include "market/nanopack.as"       // where an ASSIST nano stands: the packed lattice
 #include "market/labnano.as"        // apex_lab_nano: a turret at a lab priced by the army it adds there
 #include "market/want_nano.as"      // the nano Want
+#include "market/seabuild.as"      // apex-patch (local) 145: the sea build-out around the shipyard
 #include "market/guards.as"         // stall sweep, guard/escort ledger, worker ledger
 #include "market/escnet.as"         // escort strength net, existing raiders recruited to escort
 #include "market/econet.as"         // constructor-floor and expansion nets

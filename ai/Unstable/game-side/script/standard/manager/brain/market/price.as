@@ -178,7 +178,7 @@ float WalkSecTo(CCircuitUnit@ unit, const AIFloat3& in to)
 	const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];
 	if (speed <= 1.f)
 		return 60.f;
-	return unit.GetPos(ai.frame).distance2D(to) / speed;
+	return unit.GetPos(ai.frame).distance2D(to) / speed * SeaWalkMul(unit, to);   // apex-patch (local) 145
 }
 
 // The floor exchange rate for energy: what a standing E/s is worth in metal

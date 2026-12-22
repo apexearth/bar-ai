@@ -734,6 +734,7 @@ int gNwRefused = 0;
 
 IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 {
+	SeaWorkNote(unit, w);   // apex-patch (local) 145
 	// apex-patch (local) 126: an Isthmus island outpost goes exactly where it was priced: the defence siting (def swap,
 	// DefSitePick, OffAllyBuildings, interior and grave rules, spread, ferry) would push it off a 150-220 island.
 	// The want object itself is tested: gExecWhy is set only by decide.as and stays stale for other callers.

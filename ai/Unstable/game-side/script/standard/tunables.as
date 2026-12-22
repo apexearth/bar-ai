@@ -1819,6 +1819,12 @@ const float TUNE_BANK_FLOOR = 0.10f;   // apex-patch (local) 144: the bank above
 const float TUNE_BANK_SPEND_S = 60.f;   // apex-patch (local) 144: the spare bank is spent over this many seconds
 const float TUNE_MSTORE_S = 30.f;   // apex-patch (local) 144: T1 metal storage is built while storage holds under this many seconds of income (0 off)
 const float TUNE_STOR_UP_N = 3.f;   // apex-patch (local) 144: completed T1 storages of a kind before its T2 storage is offered (0 off)
+const float TUNE_SEA_CON_T1 = 2.f;   // apex-patch (local) 145: T1 sea constructors each yard keeps (0 turns the sea constructors and their area work off)
+const float TUNE_SEA_CON_T2 = 2.f;   // apex-patch (local) 145: T2 sea constructors each T2 yard keeps
+const float TUNE_YARD_FLOOR_T1 = 9.f;   // apex-patch (local) 145: construction turrets a T1 yard wants (0 = stock floor)
+const float TUNE_YARD_FLOOR_T2 = 18.f;   // apex-patch (local) 145: a T2 yard's turrets when the seat has no gantry to copy
+const float TUNE_SEA_AREA = 1200.f;   // apex-patch (local) 145: sea constructors' eco and defence work stays this near their yard
+const float TUNE_SEA_T2YARD_MAX = 3.f;   // apex-patch (local) 145: T2 yards the seat grows to while the bank is rich
 const float TUNE_TEAM_GANTRY = 1.f;   // [toggle 0/1] teamgant.as: a middle seat hosts the team's first gantry on the team's purse and the others pay what it is short (his 10-31)
 const float TUNE_TEAM_PAY = 1.f;   // [toggle 0/1] teamtech.as: the other seats pay the tech seat's shortfall while its advanced lab or its constructors for the team wait on metal (his 10-29); A/B gate, deleted with the result
 

@@ -2079,6 +2079,14 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			return ilCon;
 		}
 	}
+	{   // apex-patch (local) 145: each yard keeps its sea constructors (seabuild.as)
+		CCircuitDef@ sbCon = SeaConOrder(fac);
+		if (sbCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + sbCon.GetName() + " (sea-con)");
+			return sbCon;
+		}
+	}
 	// apex-patch (local) 99y: the constructor the mobile anti-nuke chain needs (want_plant.as AnConOrder).
 	{
 		CCircuitDef@ anCon = AnConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));

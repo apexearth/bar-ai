@@ -52,25 +52,10 @@ int FactoryNanoShort(AIFloat3& out at)
 	return worst;
 }
 
-int FloorGapAt(const AIFloat3& in fp, int d)
+// apex-patch (local) 145 fixup: the turrets in reach of a plant (standing and requested), counted without FloorGapAt's
+// early-outs, so the sea ring test reads the ring and nothing else
+int NanoHaveAt(const AIFloat3& in fp)
 {
-	const int tier = PlantTier(d);
-	// A gantry keeps the lathe that spends our income (GantryNanoWant),
-	// whatever the bank reads.
-	const bool gantry = IsGantryDef(d);
-	const int want = gantry
-			? (NanoBlockFull(d) ? 0 : GantryNanoWant(d))
-			: ((tier >= 3) ? 9 : ((tier == 2) ? 4 : 2));
-	// A plant whose ground is being raided does not hoist its turret
-	// past the draw: the floor sent a nano to the same raided row 104
-	// times in one game, every frame killed (watched). Priced like any
-	// other want there, it waits for the gun the loss field is buying.
-	const bool yard = PlantClass(d) == PC_WATER;
-	if (LossNearM(fp, NanoMaxReach()) > 200.f) {
-		if (yard)
-			++gFloorYardLoss;
-		return 0;
-	}
 	int have = 0;
 	NanoNear(fp, NanoMaxReach());
 	for (uint q = 0; q < gNanoGrid.hit.length(); ++q) {
@@ -89,6 +74,31 @@ int FloorGapAt(const AIFloat3& in fp, int d)
 				< 0.9f * Catalog::gBuildDist[int(lt.buildDef.id)]))
 			++have;
 	}
+	return have;
+}
+
+int FloorGapAt(const AIFloat3& in fp, int d)
+{
+	const int tier = PlantTier(d);
+	// A gantry keeps the lathe that spends our income (GantryNanoWant),
+	// whatever the bank reads.
+	const bool gantry = IsGantryDef(d);
+	int want = gantry
+			? (NanoBlockFull(d) ? 0 : GantryNanoWant(d))
+			: ((tier >= 3) ? 9 : ((tier == 2) ? 4 : 2));
+	// A plant whose ground is being raided does not hoist its turret
+	// past the draw: the floor sent a nano to the same raided row 104
+	// times in one game, every frame killed (watched). Priced like any
+	// other want there, it waits for the gun the loss field is buying.
+	const bool yard = PlantClass(d) == PC_WATER;
+	if (yard && !gantry)
+		want = SeaYardFloor(tier, want);   // apex-patch (local) 145: the yard's own minimum
+	if (LossNearM(fp, NanoMaxReach()) > 200.f) {
+		if (yard)
+			++gFloorYardLoss;
+		return 0;
+	}
+	const int have = NanoHaveAt(fp);
 	// Stock's own gate on that count is its isAssistRequired -- the bank
 	// above a fifth of storage and no energy stall -- and its caretakers
 	// stand by minute 2 (0.4 per plant at 4 min, 1.7 at 8, measured
@@ -551,6 +561,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 	const int uid = int(unit.circuitDef.id);
 	const array<int>@ builds = Catalog::BuildsOf(uid);
 	const bool yardSite = WaterLineAt(site);
+	const bool sbSea = IsNavyDef(uid) || Catalog::gAmphib[uid];   // apex-patch (local) 145
 	// A floating turret serves the yard, whichever line is neediest overall.
 	const AIFloat3 yardAt = yardSite ? site : NearestYard(unit.GetPos(ai.frame));
 	const float nanoFreeM = MetalFreeRate();
@@ -562,6 +573,10 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 		if (Catalog::gFloater[d] || yardSite) {
 			if (!OnMap(yardAt))
 				continue;
+			if (!sbSea && YardFloatingOnly(yardAt)) {   // apex-patch (local) 145: a land builder stops retrying the shore
+				++gYardLandSkip;
+				continue;
+			}
 			dSite = WetNanoSite(d, yardAt);
 			if (!OnMap(dSite) || !ai.CanDefReachAt(Catalog::Def(uid), unit.GetPos(ai.frame),
 					dSite, Catalog::gBuildDist[uid]))
