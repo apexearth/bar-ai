@@ -2560,6 +2560,43 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	return drsT;
 }
 
+// apex-patch (local) 224: base extractors are upgraded before T2 converters (counters, switch, log)
+int gMfMoved = 0;
+int gMfFloor = 0;
+int gMfWaste = 0;
+int gMfLogAt = 0;
+
+// apex-patch (local) 224 review: the hand's live job is this converter (walking to it or building it); swapping it
+// for an upgrade would drop the job half done, the flip the sameJob keep below guards against
+int gMfKept = 0;
+bool MexFirstMidBuild(CCircuitUnit@ mfU, Want@ mfTop)
+{
+	const int mfId = int(mfU.id);
+	if ((mfId < 0) || (mfId >= int(gIncTask.length())) || (gIncTask[mfId] is null) || gIncTask[mfId].IsDead())
+		return false;
+	const CCircuitDef@ mfBd = gIncTask[mfId].buildDef;
+	if ((mfBd is null) || (mfTop.def is null) || (mfBd.id != mfTop.def.id))
+		return false;
+	++gMfKept;
+	MexFirstLog();
+	return true;
+}
+
+bool MexFirstOn()
+{
+	return ai.GetTunable("apex_mex_first", TUNE_MEX_FIRST) > 0.f;
+}
+
+void MexFirstLog()
+{
+	if (ai.frame < gMfLogAt)
+		return;
+	gMfLogAt = ai.frame + 60 * SECOND;
+	if ((gMfMoved + gMfFloor + gMfWaste + gMfKept) > 0)
+		AiLog(Factory::T() + "apex: mexfirst t=" + ai.teamId + " moved=" + gMfMoved
+			+ " floor=" + gMfFloor + " metalWaste=" + gMfWaste + " kept=" + gMfKept);
+}
+
 IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 {
 	if ((unit is null) || !unit.circuitDef.IsBuilder() || !unit.circuitDef.IsMobile())
@@ -4335,6 +4372,37 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			why = "seagrow";
 			coverPush = true;
 		}
+	}
+	// apex-patch (local) 224: a builder about to build a T2 converter upgrades a base extractor on its own list first,
+	// unless metal is floating. After every hoist above, before the decide log reads top/next.
+	if (MexFirstOn() && !aaPanic && !superPush && !coverPush && !defRole && (ranked.length() > 1)
+		&& (ranked[0].kind == WK_CONVERT) && (ranked[0].def !is null)
+		&& (ConvFloorTier(int(ranked[0].def.id)) == 2)
+		&& !MexFirstMidBuild(unit, ranked[0]))   // apex-patch (local) 224 review: a converter already in hand is finished
+	{
+		CrewRefresh();   // homeR current (5 s clock)
+		int mfI = -1;
+		for (uint mfJ = 1; mfJ < ranked.length(); ++mfJ) {
+			if ((ranked[mfJ].kind == WK_MEXUP) && !FieldSite(ranked[mfJ].pos)) {
+				mfI = int(mfJ);
+				break;
+			}
+		}
+		if (mfI > 0) {
+			if (MetalWasting()) {
+				++gMfWaste;
+			} else {
+				const bool mfFloor = (ranked[0].spotId == CV_FLOOR);
+				Want@ mfW = ranked[uint(mfI)];
+				ranked.removeAt(uint(mfI));
+				ranked.insertAt(0, mfW);
+				why = "mexfirst";
+				++gMfMoved;
+				if (mfFloor)
+					++gMfFloor;
+			}
+		}
+		MexFirstLog();
 	}
 	Want@ top = (ranked.length() > 0) ? ranked[0] : null;
 	Want@ next = (ranked.length() > 1) ? ranked[1] : null;

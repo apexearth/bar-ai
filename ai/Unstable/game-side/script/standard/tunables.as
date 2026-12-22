@@ -2726,6 +2726,9 @@ const float TUNE_DEF_MEASURED = 1.f;   // [toggle 0/1] defence demand on the mea
 //   honest arithmetic. See docs/tunables.md.
 const float TUNE_MEXUP_BOOST = 1.f;
 
+// apex-patch (local) 224: [toggle 0/1] a T2 builder upgrades a base extractor before it builds a T2 converter, unless metal floats.
+const float TUNE_MEX_FIRST = 1.f;
+
 // [toggle 0/1] -- Price a DUPLICATE line's throughput against the cheaper way
 //   to buy the same build power. See docs/tunables.md.
 const float TUNE_DUP_BP_SUBST = 1.f;
