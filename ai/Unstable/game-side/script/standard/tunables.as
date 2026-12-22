@@ -1575,6 +1575,13 @@ const float TUNE_BOMB_DIVERT_R = 2500.f;   // 110: [elmos] how near the aircraft
 const float TUNE_GUN_GUARD = 1.f;
 const float TUNE_GUN_GUARD_R = 2500.f;   // 110: [elmos] how near a base or our front a big enemy unit must be
 const float TUNE_GUN_GUARD_M = 1500.f;   // 110: [metal] least cost of a big enemy unit (or tier 3)
+// apex-patch (local) 111: [toggle 0/1] a tower stronger than an LLT (light T2, else the T1 heavy) where enemy ground
+// units have killed our buildings lately on our side, while that spot is short of towers. 0 = as before.
+const float TUNE_LEAKT = 1.f;
+const float TUNE_LEAKT_M = 300.f;   // 111: [metal] least of our buildings killed near a spot in the leak window
+const float TUNE_LEAKT_COVER = 2.f;   // 111: [x lost] tower metal near the spot that counts as covered
+const float TUNE_LEAKT_MAX = 3.f;   // 111: [count] most leak towers at one spot
+const float TUNE_LEAKT_FWD = 0.6f;   // 111: [share] how far toward the enemy a spot outside the base may lie
 const float TUNE_AIRCON_SAFE_THR = 0.05f;   // 107: most threat to the flyer at a spot it may take
 // apex-patch (local) 99q: [E/s] energy income per naval anti-nuke kept at our yards for its energy. 0 = none.
 const float TUNE_MOBILE_AN_ECO_E = 1500.f;

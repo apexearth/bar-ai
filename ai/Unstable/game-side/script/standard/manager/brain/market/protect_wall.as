@@ -1332,6 +1332,174 @@ bool HfScreenSpot(AIFloat3& out hfAt)
 	}
 	return false;
 }
+//------------------------------------------------------------------------------
+// apex-patch (local) 111: STRONGER TOWERS WHERE THE ENEMY GETS THROUGH (user 2026-12-11: "i need more defenses
+// (stronger than llt) to be put where the enemy is leaking to attack the bots. can the bots identify this?"). The leak
+// ring (protect_nn.as: our buildings killed by enemy ground units, LEAK_WIN) names the spots; its placement head moves
+// where a gun goes, not which. A spot inside the base or at its rim, or no further than apex_leakt_fwd toward the
+// enemy, with apex_leakt_m lost and less than apex_leakt_cover x that in towers near it, gets the light T2 tower of
+// 108's screen, else the T1 heavy, up to apex_leakt_max of them.
+// ACCEPTED: DefCrowdM counts all our defence metal near the spot, AA included.
+const array<string> LW_T1 = {"armhlt", "corhlt", "legdtr"};
+array<int> gLwT1Id;
+array<int> gLwAllId;   // the screen (T2) ids, then the T1 ids: what a leak spot counts
+array<AIFloat3> gLwOrdAt;
+array<int> gLwOrdFrame;
+int gLwAt = -999999, gLwLogAt = 0, gLwHave = 0;
+bool gLwOk = false;
+AIFloat3 gLwSpot;
+float gLwLost = 0.f, gLwCover = 0.f, gLwFwd = 0.f;
+const int LW_PEND = 180 * SECOND;   // an order counts toward the spot's towers this long
+const int LW_HOLD = 90 * SECOND;    // and holds the spot from another order this long (let it go up first)
+// review 111: an order with no leak tower standing near it after LW_HOLD was refused (the executor drops a gun deep
+// in the hull it cannot move out): it stops counting and its spot is skipped for LW_TRIED, as 108's tried slots.
+const int LW_TRIED = 480 * SECOND;
+array<AIFloat3> gLwTriedAt;
+array<int> gLwTriedFrame;
+int gLwRefusedN = 0;
+void LwSettle()
+{
+	array<AIFloat3> lwNear;
+	for (int lwI = int(gLwOrdAt.length()) - 1; lwI >= 0; --lwI) {
+		const uint lwK = uint(lwI);
+		if (ai.frame - gLwOrdFrame[lwK] < LW_HOLD)
+			continue;
+		HfStanding(gLwAllId, gLwOrdAt[lwK], 300.f, lwNear);
+		if (lwNear.length() > 0)
+			continue;
+		gLwTriedAt.insertLast(gLwOrdAt[lwK]);
+		gLwTriedFrame.insertLast(ai.frame);
+		gLwOrdAt.removeAt(lwK);
+		gLwOrdFrame.removeAt(lwK);
+		++gLwRefusedN;
+	}
+	for (int lwI = int(gLwTriedAt.length()) - 1; lwI >= 0; --lwI)
+		if (ai.frame - gLwTriedFrame[uint(lwI)] >= LW_TRIED) {
+			gLwTriedAt.removeAt(uint(lwI));
+			gLwTriedFrame.removeAt(uint(lwI));
+		}
+}
+bool LwTried(const AIFloat3& in lwP)
+{
+	for (uint lwI = 0; lwI < gLwTriedAt.length(); ++lwI)
+		if (gLwTriedAt[lwI].distance2D(lwP) <= 400.f)
+			return true;
+	return false;
+}
+bool LwOn()
+{
+	return ai.GetTunable("apex_leakt", TUNE_LEAKT) > 0.f;
+}
+void LwIds()
+{
+	if (gLwAllId.length() > 0)
+		return;
+	HfIds();
+	for (uint lwI = 0; lwI < LW_T1.length(); ++lwI) {
+		CCircuitDef@ lwD = ai.GetCircuitDef(LW_T1[lwI]);
+		gLwT1Id.insertLast((lwD !is null) ? int(lwD.id) : -1);
+	}
+	for (uint lwI = 0; lwI < gHfScreenId.length(); ++lwI)
+		gLwAllId.insertLast(gHfScreenId[lwI]);
+	for (uint lwI = 0; lwI < gLwT1Id.length(); ++lwI)
+		gLwAllId.insertLast(gLwT1Id[lwI]);
+}
+// This hand's leak tower: the light T2 tower of its side, else the T1 heavy, else null.
+CCircuitDef@ LwPick(CCircuitUnit@ lwU)
+{
+	CCircuitDef@ lwS = HfPick(lwU, false);
+	if (lwS !is null)
+		return lwS;
+	LwIds();
+	const array<int>@ lwB = Catalog::BuildsOf(int(lwU.circuitDef.id));
+	if (lwB is null)
+		return null;
+	for (uint lwI = 0; lwI < gLwT1Id.length(); ++lwI)
+		if ((gLwT1Id[lwI] > 0) && (lwB.find(gLwT1Id[lwI]) >= 0))
+			return Catalog::Def(gLwT1Id[lwI]);
+	return null;
+}
+// Our leak-tower orders within lwR of lwP placed in the last lwWithin frames.
+int LwOrdNear(const AIFloat3& in lwP, float lwR, int lwWithin)
+{
+	int lwN = 0;
+	for (uint lwI = 0; lwI < gLwOrdAt.length(); ++lwI)
+		if ((ai.frame - gLwOrdFrame[lwI] < lwWithin) && (gLwOrdAt[lwI].distance2D(lwP) <= lwR))
+			++lwN;
+	return lwN;
+}
+int LwOrdRecent(int lwWithin)
+{
+	int lwN = 0;
+	for (uint lwI = 0; lwI < gLwOrdFrame.length(); ++lwI)
+		if (ai.frame - gLwOrdFrame[lwI] < lwWithin)
+			++lwN;
+	return lwN;
+}
+void LwNoteOrder(const AIFloat3& in lwP)
+{
+	for (int lwI = int(gLwOrdAt.length()) - 1; lwI >= 0; --lwI)
+		if (ai.frame - gLwOrdFrame[uint(lwI)] >= LW_PEND) {
+			gLwOrdAt.removeAt(uint(lwI));
+			gLwOrdFrame.removeAt(uint(lwI));
+		}
+	gLwOrdAt.insertLast(lwP);
+	gLwOrdFrame.insertLast(ai.frame);
+}
+// Every 5 s: the leak spot on our side with the most metal lost that is still short of towers.
+void LwRefresh()
+{
+	if (ai.frame - gLwAt < 5 * SECOND)
+		return;
+	gLwAt = ai.frame;
+	gLwOk = false;
+	LwIds();
+	LwSettle();   // review 111
+	const float lwMinM = ai.GetTunable("apex_leakt_m", TUNE_LEAKT_M);
+	const float lwCovK = ai.GetTunable("apex_leakt_cover", TUNE_LEAKT_COVER);
+	const float lwMax = ai.GetTunable("apex_leakt_max", TUNE_LEAKT_MAX);
+	const float lwFwdMax = ai.GetTunable("apex_leakt_fwd", TUNE_LEAKT_FWD);
+	const int lwFrom = ai.frame - LEAK_WIN;
+	float lwBest = 0.f;
+	array<AIFloat3> lwStand;
+	for (uint lwI = 0; lwI < gLkF.length(); ++lwI) {
+		if (gLkF[lwI] < lwFrom)
+			continue;
+		const AIFloat3 lwP(gLkX[lwI], 0.f, gLkZ[lwI]);
+		const float lwM = LeakNear(lwP, 600.f, lwFrom, ai.frame + 1, false);
+		if ((lwM < lwMinM) || (lwM <= lwBest) || !OnMap(lwP))
+			continue;
+		const float lwF = Military::ForwardFraction(lwP);
+		if (!gLkIn[lwI] && (lwF > lwFwdMax))
+			continue;
+		const float lwCov = DefCrowdM(lwP, 600.f);
+		if (lwCov >= lwCovK * lwM)
+			continue;
+		if ((LwOrdNear(lwP, 400.f, LW_HOLD) > 0) || LwTried(lwP))   // review 111: tried
+			continue;
+		HfStanding(gLwAllId, lwP, 400.f, lwStand);
+		const int lwHave = int(lwStand.length()) + LwOrdNear(lwP, 400.f, LW_PEND);
+		if (float(lwHave) >= lwMax)
+			continue;
+		lwBest = lwM;
+		gLwOk = true;
+		gLwSpot = lwP;
+		gLwLost = lwM;
+		gLwCover = lwCov;
+		gLwHave = lwHave;
+		gLwFwd = lwF;
+	}
+}
+void LwLog(const string& in lwDef, bool lwForce)
+{
+	if (!lwForce && (ai.frame < gLwLogAt))
+		return;
+	gLwLogAt = ai.frame + 30 * SECOND;
+	AiLog(Factory::T() + "apex: leak-tower t=" + ai.teamId + " def=" + lwDef
+		+ " at=" + int(gLwSpot.x) + "," + int(gLwSpot.z) + " lost=" + int(gLwLost) + " cover=" + int(gLwCover)
+		+ " have=" + gLwHave + " fwd=" + formatFloat(gLwFwd, "", 0, 2) + " refused=" + gLwRefusedN);
+}
+
 void HfLog(const string& in hfEv, const string& in hfDef, const AIFloat3& in hfP, bool hfForce)
 {
 	if (!hfForce && (ai.frame < gHfLogAt))

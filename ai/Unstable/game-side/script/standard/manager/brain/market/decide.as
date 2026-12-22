@@ -2964,6 +2964,43 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			}
 		}
 	}
+	// apex-patch (local) 111: a stronger tower where enemy ground units have been killing our buildings
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && LwOn()) {
+		LwRefresh();
+		CCircuitDef@ lwGun = gLwOk ? LwPick(unit) : null;
+		if (lwGun !is null) {
+			const int lwD = int(lwGun.id);
+			const float lwHor = ai.GetTunable("apex_hfront_afford_s", TUNE_HFRONT_AFFORD_S);   // 108d's tests
+			string lwWhy = "";
+			if (Catalog::gCostM[lwD] > EcoPowerM() * lwHor)
+				lwWhy = "cap";
+			else if (Eco::EInc() * lwHor < Catalog::gCostE[lwD])
+				lwWhy = "energy";
+			else if (HardEStall())
+				lwWhy = "estall";
+			else if (LwOrdRecent(20 * SECOND) > 0)
+				lwWhy = "gap";
+			if (lwWhy.length() == 0) {
+				Want@ lwW = Want();
+				lwW.kind = WK_PROTECT;
+				lwW.spotId = PROT_DEF;
+				@lwW.def = lwGun;
+				lwW.pos = gLwSpot;
+				lwW.posted = true;
+				const AIFloat3 lwUAt = unit.GetPos(ai.frame);
+				const float lwSpd = Catalog::gSpeed[int(unit.circuitDef.id)];
+				ValueOf(lwD, 1.f, (lwSpd > 1.f) ? (lwUAt.distance2D(gLwSpot) / lwSpd) : 30.f,
+						Catalog::gBuildPower[int(unit.circuitDef.id)], lwW, true);
+				ranked.insertAt(0, lwW);
+				LwNoteOrder(gLwSpot);
+				why = "leaktower";
+				coverPush = true;
+				LwLog(lwGun.GetName(), true);
+			} else {
+				LwLog("none:" + lwWhy, false);
+			}
+		}
+	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && BaseFrontOn() && PlantFramed()) {
 		BaseFrontRefresh();
 		const AIFloat3 uAt = unit.GetPos(ai.frame);
@@ -3433,7 +3470,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// defjoin names. The emergencies stand.
 	if ((bdhSnap.length() > 1) && (ranked.length() > 0) && (why != "draw") && (why != "ladder")
 		&& (why != "estall") && (why != "aa") && (why != "defpanic") && (why != "penned")
-		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen"))   // 108: a floor, not a ticket
+		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen")   // 108: a floor, not a ticket
+		&& (why != "leaktower"))   // 111: likewise
 	{
 		const int hk = ranked[0].kind;
 		if (((hk == WK_NANO) && !Brain::BudgetHoldPasses(Brain::BDH_BPHOIST, Brain::BUILDPOWER, uint(unit.id)))
