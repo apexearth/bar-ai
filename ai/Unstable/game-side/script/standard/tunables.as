@@ -1425,6 +1425,11 @@ const float TUNE_DEF_SETBACK = 250.f;
 //   position this often ("I don't see any scouts flying over their base"). See
 //   docs/tunables.md.
 const float TUNE_SCOUT_OVER_S = 45.f;
+// apex-patch (local) 131: sightings count at the share that became losses ([on/off], [floor]); each T2+ gun
+// within a T2+ site's reach multiplies its value by apex_t2_spread (1 = off)
+const float TUNE_DEF_SIGHT_SHARE = 1.f;
+const float TUNE_DEF_SIGHT_FLOOR = 0.25f;
+const float TUNE_T2_SPREAD = 0.5f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
