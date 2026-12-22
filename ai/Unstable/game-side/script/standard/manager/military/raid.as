@@ -694,9 +694,305 @@ void SrTick()
 	}
 }
 
+// apex-patch (local) 127: ISTHMUS HOVER RAIDS (user 2026-12-18: "go for opposite players sea seat, after that hit
+// their Tech (8, 9) and Air (14,15)"; spec docs/superpowers/specs/2026-12-18-apex-isthmus-hover-raids-design.md). At
+// seats 5 and 4, every armed hover of ours that hits ground is held from its first task and waits at a rally by our
+// hover platform. A pack of at least apex_isth_hover_min whose cost is at least apex_isth_hover_margin x the enemy's
+// armed metal within 1000 of the target fight-moves there as one; targets go in table order and wrap. A target is done
+// when the pack stands within 400 of it and sees under 100 metal of buildings within 800; a pack below
+// apex_isth_hover_keep of its launch count goes back; one that gets no nearer in 60 s bans the target
+// apex_isth_hover_ban_s and moves on.
+// ACCEPTED: raiders away do not defend; hovers from our land plants at those seats are held too.
+const uint HR_W = 9;   // seat, then x, z of targets 0..3
+array<float> gHrTab = {
+	5.f, 5876.f, 740.f, 7400.f, 1200.f, 11400.f, 1900.f, 10150.f, 600.f,
+	4.f, 5787.f, 10600.f, 4800.f, 11100.f, 900.f, 10400.f, 2200.f, 11750.f };
+array<int> gHrUnit;
+array<int> gHrRole;          // 0 waiting at the rally, 2 out
+array<int> gHrBanTo = {-1, -1, -1, -1};
+int gHrK = 0;                // the current target
+int gHrTickAt = -999999, gHrLaunchN = 0, gHrProgAt = 0, gHrOrdAt = 0, gHrTakeLogN = 0;
+float gHrBestD = 0.f;
+bool gHrOut = false, gHrRallyOk = false;
+AIFloat3 gHrRally;
+bool HrOn()
+{
+	return Market::HvOn();
+}
+bool HrTake(CCircuitUnit@ hrU)
+{
+	if ((hrU is null) || (hrU.circuitDef is null))
+		return false;
+	const int hrD = int(hrU.circuitDef.id);
+	if (!Catalog::ValidId(hrD) || !Catalog::gMobile[hrD] || Catalog::gBuilder[hrD] || !Catalog::gHitsLand[hrD]
+		|| (Catalog::gSurfDps[hrD] <= 0.f) || !HrOn() || !Market::IsHoverDef(hrD))
+		return false;
+	if (gHrUnit.find(int(hrU.id)) >= 0)
+		return true;
+	gHrUnit.insertLast(int(hrU.id));
+	gHrRole.insertLast(0);
+	IUnitTask@ hrT = hrU.task;
+	if (hrT !is null)
+		hrT.RemoveUnit(hrU);
+	hrU.SetScriptFree(true);
+	if (gHrRallyOk || HrRallyCalc())   // review 127: never the unset (0,0) rally
+		hrU.CmdMoveTo(gHrRally);
+	else
+		hrU.CmdMoveTo(hrU.GetPos(ai.frame));
+	if (int(gHrUnit.length()) >= gHrTakeLogN + 4) {
+		gHrTakeLogN = int(gHrUnit.length());
+		AiLog(Factory::T() + "apex: isth-hover t=" + ai.teamId + " ev=take n=" + gHrUnit.length());
+	}
+	return true;
+}
+void HrRelease(uint hrI)
+{
+	if (hrI >= gHrUnit.length())
+		return;
+	CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+	gHrUnit.removeAt(hrI);
+	gHrRole.removeAt(hrI);
+	if (hrU !is null) {
+		hrU.SetScriptFree(false);
+		hrU.CmdStop();
+	}
+}
+AIFloat3 HrAt(int hrK)
+{
+	const uint hrRow = (Market::gIsSeat == 5) ? 0u : 1u;
+	AIFloat3 hrP(gHrTab[hrRow * HR_W + 1 + uint(hrK) * 2], 0.f, gHrTab[hrRow * HR_W + 2 + uint(hrK) * 2]);
+	hrP.y = ai.GetElevationAt(hrP);
+	return hrP;
+}
+// The next target from hrFrom on (itself included) that is not banned, or -1.
+int HrNext(int hrFrom)
+{
+	for (int hrS = 0; hrS < 4; ++hrS) {
+		const int hrK = (hrFrom + hrS) % 4;
+		if (ai.frame >= gHrBanTo[uint(hrK)])
+			return hrK;
+	}
+	return -1;
+}
+// Enemy buildings in sight or on radar within hrR of hrP, in metal.
+float HrFoeBuildM(const AIFloat3& in hrP, float hrR)
+{
+	float hrM = 0.f;
+	const int hrTotal = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int hrE = 0; hrE < hrTotal; ++hrE) {
+		const int hrD = aiEnemyMgr.GetEnemyUnitDefAt(hrE);
+		if (!Catalog::ValidId(hrD) || Catalog::gMobile[hrD] || Catalog::gFlyer[hrD])
+			continue;
+		const int hrLos = aiEnemyMgr.GetEnemyUnitLosAt(hrE);
+		if ((hrLos < 0) || ((hrLos & (8 | 32 | 64)) != 0))
+			continue;
+		if (aiEnemyMgr.GetEnemyUnitPosAt(hrE).distance2D(hrP) <= hrR)
+			hrM += Catalog::gCostM[hrD];
+	}
+	return hrM;
+}
+void HrOrder(int hrRole, bool hrFight, const AIFloat3& in hrTo, bool hrIdleOnly)
+{
+	for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {
+		if (gHrRole[hrI] != hrRole)
+			continue;
+		CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+		if ((hrU is null) || (hrIdleOnly && (hrU.CmdQueueSize() > 0)))
+			continue;
+		if (hrFight)
+			hrU.CmdFightTo(hrTo);
+		else
+			hrU.CmdMoveTo(hrTo);
+	}
+}
+void HrLog(const string& in hrEv, const string& in hrMore)
+{
+	AiLog(Factory::T() + "apex: isth-hover t=" + ai.teamId + " seat=" + Market::gIsSeat + " ev=" + hrEv + " tgt=" + gHrK
+		+ " held=" + gHrUnit.length() + hrMore);
+}
+void HrHome()
+{
+	for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI)
+		gHrRole[hrI] = 0;
+	HrOrder(0, false, gHrRally, false);
+	gHrOut = false;
+}
+// Aim the out pack at target hrK (fresh progress clock).
+void HrAim(int hrK)
+{
+	gHrK = hrK;
+	gHrBestD = 1e9f;
+	gHrProgAt = ai.frame;
+	gHrOrdAt = ai.frame + 30 * SECOND;
+	HrOrder(2, true, HrAt(hrK), false);
+}
+// The rally: our hover platform nearest the first island, 400 out over deep water (toward the target, else to either
+// side: review 127, as 105, so the pack does not block the platform's exit); else the platform, else the island.
+bool HrRallyCalc()
+{
+	AIFloat3 hrIsle;
+	if (!Market::IlFirstIsle(hrIsle))
+		return false;
+	gHrRally = hrIsle;
+	gHrRallyOk = true;
+	CCircuitDef@ hrPd = Market::IlHoverDef();
+	if (hrPd is null)
+		return true;
+	array<CCircuitUnit@>@ hrPs = ai.GetOwnUnitsOfDef(hrPd, hrIsle, 1500.f);
+	float hrBest = 1e9f;
+	if (hrPs !is null)
+		for (uint hrJ = 0; hrJ < hrPs.length(); ++hrJ) {
+			if (hrPs[hrJ] is null)
+				continue;
+			const AIFloat3 hrPp = hrPs[hrJ].GetPos(ai.frame);
+			if (hrPp.distance2D(hrIsle) < hrBest) {
+				hrBest = hrPp.distance2D(hrIsle);
+				gHrRally = hrPp;
+			}
+		}
+	if (hrBest >= 1e8f)
+		return true;
+	AIFloat3 hrDir = HrAt(gHrK) - gHrRally;
+	hrDir.y = 0.f;
+	if (hrDir.SqLength2D() < 1.f)
+		hrDir = AIFloat3(1.f, 0.f, 0.f);
+	hrDir.SafeNormalize2D();
+	const AIFloat3 hrSide(-hrDir.z, 0.f, hrDir.x);
+	for (int hrS = 0; hrS < 3; ++hrS) {
+		const AIFloat3 hrW = (hrS == 0) ? hrDir : ((hrS == 1) ? hrSide : (hrSide * -1.f));
+		const AIFloat3 hrQ = gHrRally + hrW * 400.f;
+		if (OnMap(hrQ) && (ai.GetElevationAt(hrQ) < -20.f)) {
+			gHrRally = hrQ;
+			break;
+		}
+	}
+	return true;
+}
+void HrTick()
+{
+	if (ai.frame - gHrTickAt < 5 * SECOND)
+		return;
+	gHrTickAt = ai.frame;
+	if (!HrOn()) {
+		while (gHrUnit.length() > 0)
+			HrRelease(gHrUnit.length() - 1);
+		gHrOut = false;
+		return;
+	}
+	for (int hrI = int(gHrUnit.length()) - 1; hrI >= 0; --hrI)
+		if (ai.GetTeamUnit(Id(gHrUnit[uint(hrI)])) is null) {
+			gHrUnit.removeAt(uint(hrI));
+			gHrRole.removeAt(uint(hrI));
+		}
+	if (gHrUnit.length() == 0) {
+		gHrOut = false;
+		return;
+	}
+	if (!HrRallyCalc())
+		return;
+	if (!gHrOut) {
+		int hrReady = 0;
+		float hrPackM = 0.f;
+		for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {
+			CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+			if (hrU is null)
+				continue;
+			if (hrU.GetPos(ai.frame).distance2D(gHrRally) <= 600.f) {
+				++hrReady;
+				hrPackM += Catalog::gCostM[int(hrU.circuitDef.id)];
+			} else if (hrU.CmdQueueSize() == 0)
+				hrU.CmdMoveTo(gHrRally);
+		}
+		const int hrK = HrNext(gHrK);
+		if (hrK < 0)
+			return;
+		gHrK = hrK;
+		const float hrFoeM = ai.GetEnemyArmedCostNear(HrAt(hrK), 1000.f);
+		if ((hrReady < int(ai.GetTunable("apex_isth_hover_min", TUNE_ISTH_HOVER_MIN)))
+			|| (hrPackM < ai.GetTunable("apex_isth_hover_margin", TUNE_ISTH_HOVER_MARGIN) * hrFoeM))
+			return;
+		int hrN = 0;
+		for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {
+			CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+			if ((hrU !is null) && (hrU.GetPos(ai.frame).distance2D(gHrRally) <= 600.f)) {
+				gHrRole[hrI] = 2;
+				++hrN;
+			}
+		}
+		gHrOut = true;
+		gHrLaunchN = hrN;
+		HrAim(hrK);
+		const AIFloat3 hrAt = HrAt(hrK);
+		HrLog("launch", " at=" + int(hrAt.x) + "," + int(hrAt.z) + " n=" + hrN + " packM=" + int(hrPackM) + " foeM="
+			+ int(hrFoeM));
+		return;
+	}
+	// Out: the pack's middle and its nearest member.
+	const AIFloat3 hrTo = HrAt(gHrK);
+	int hrOutN = 0;
+	float hrX = 0.f, hrZ = 0.f, hrNear = 1e9f;
+	for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {
+		if (gHrRole[hrI] != 2)
+			continue;
+		CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+		if (hrU is null)
+			continue;
+		const AIFloat3 hrP = hrU.GetPos(ai.frame);
+		hrX += hrP.x;
+		hrZ += hrP.z;
+		++hrOutN;
+		if (hrP.distance2D(hrTo) < hrNear)
+			hrNear = hrP.distance2D(hrTo);
+	}
+	if ((hrOutN <= 0) || (float(hrOutN) < ai.GetTunable("apex_isth_hover_keep", TUNE_ISTH_HOVER_KEEP) * float(gHrLaunchN))) {
+		HrLog("back", " why=losses n=" + hrOutN + " of=" + gHrLaunchN);
+		HrHome();
+		return;
+	}
+	for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {   // review 127: hovers taken while the pack is out
+		if (gHrRole[hrI] != 0)
+			continue;
+		CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+		if ((hrU !is null) && (hrU.CmdQueueSize() == 0) && (hrU.GetPos(ai.frame).distance2D(gHrRally) > 600.f))
+			hrU.CmdMoveTo(gHrRally);
+	}
+	const AIFloat3 hrMid(hrX / float(hrOutN), 0.f, hrZ / float(hrOutN));
+	if (hrNear < gHrBestD - 200.f) {
+		gHrBestD = hrNear;
+		gHrProgAt = ai.frame;
+	}
+	int hrNextK = -2;   // -2 stay on target
+	if ((hrMid.distance2D(hrTo) <= 400.f) && (HrFoeBuildM(hrTo, 800.f) < 100.f)) {
+		HrLog("done", "");
+		hrNextK = HrNext((gHrK + 1) % 4);
+		if (hrNextK == gHrK) {   // review 127: the only open target is this one: home, and come again
+			HrHome();
+			return;
+		}
+	} else if (ai.frame - gHrProgAt > 60 * SECOND) {
+		gHrBanTo[uint(gHrK)] = ai.frame + int(ai.GetTunable("apex_isth_hover_ban_s", TUNE_ISTH_HOVER_BAN_S)) * SECOND;
+		HrLog("ban", "");
+		hrNextK = HrNext((gHrK + 1) % 4);
+	}
+	if (hrNextK == -1) {
+		HrLog("back", " why=stuck n=" + hrOutN);
+		HrHome();
+		return;
+	}
+	if (hrNextK >= 0) {
+		HrAim(hrNextK);
+		return;
+	}
+	if (ai.frame >= gHrOrdAt) {
+		gHrOrdAt = ai.frame + 30 * SECOND;
+		HrOrder(2, true, hrTo, true);
+	}
+}
+
 void UpdateRaidAsk()
 {
 	SrTick();   // apex-patch (local) 105
+	HrTick();   // apex-patch (local) 127
 	if (StockQuiet("raid"))
 		return;
 	if (ai.GetTunable("apex_raid_ask", TUNE_RAID_ASK) <= 0.f)

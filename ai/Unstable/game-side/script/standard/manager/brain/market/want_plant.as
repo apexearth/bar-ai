@@ -2363,7 +2363,80 @@ Want@ IlWant(CCircuitUnit@ ilU)
 		@gIlLast = ilW;
 		return ilW;
 	}
-	return null;
+	return IlHoverWant(ilUd);   // apex-patch (local) 127: no item owed now: the hover platform
+}
+// apex-patch (local) 127: ISTHMUS HOVER PLATFORM (spec docs/superpowers/specs/2026-12-18-apex-isthmus-hover-raids-
+// design.md). Once an island anti-air of ours stands, the amphibious constructor builds one floating hover platform
+// within 300 of the seat's first island; the hovers it makes are raided by Military::HrTick (raid.as).
+int gHvTries = 0;
+int gHvTryAt = -999999;
+int gHvRestTo = -1;
+bool gHvNoDef = false;
+CCircuitDef@ IlHoverDef()
+{
+	return SideDef3("armfhp", "corfhp", "legfhp");
+}
+bool HvOn()
+{
+	return (ai.GetTunable("apex_isth_hover", TUNE_ISTH_HOVER) > 0.f) && IlOn();
+}
+// The seat's first island centre (the first table row of our seat), or false.
+bool IlFirstIsle(AIFloat3 &out hvP)
+{
+	hvP = AIFloat3(0.f, 0.f, 0.f);
+	for (uint hvI = 0; hvI < gIlTab.length() / IL_W; ++hvI) {
+		if (int(gIlTab[hvI * IL_W]) != gIsSeat)
+			continue;
+		hvP = IlPos(hvI, 4);
+		return true;
+	}
+	return false;
+}
+Want@ IlHoverWant(int hvUd)
+{
+	if (!HvOn() || (ai.frame < gHvRestTo) || (ai.frame - gHvTryAt < 20 * SECOND))
+		return null;
+	CCircuitDef@ hvD = IlHoverDef();
+	if (hvD is null) {
+		if (!gHvNoDef) {
+			gHvNoDef = true;
+			AiLog(Factory::T() + "apex: isth-hover t=" + ai.teamId + " seat=" + gIsSeat + " ev=gave-up what=no-def");
+		}
+		return null;
+	}
+	if (gOwnCount[int(hvD.id)] > 0) {
+		gHvTries = 0;   // review 127: a platform stands: the next loss starts fresh
+		return null;
+	}
+	if (Catalog::BuildsOf(hvUd).find(int(hvD.id)) < 0)
+		return null;
+	bool hvAa = false;   // an island anti-air of ours stands (126 marks it as it sees it); ACCEPTED (review 127): any
+	                     // island's, and the first island is not threat-checked here
+	for (uint hvI = 0; (hvI < gIlStood.length()) && (hvI < gIlTab.length() / IL_W); ++hvI)
+		if (gIlStood[hvI] && (int(gIlTab[hvI * IL_W]) == gIsSeat) && (int(gIlTab[hvI * IL_W + 1]) == 0))
+			hvAa = true;
+	AIFloat3 hvP;
+	if (!hvAa || !IlFirstIsle(hvP) || IlOrdered(hvD, hvP, -1.f))
+		return null;
+	if (gHvTries >= 3) {
+		gHvTries = 0;
+		gHvRestTo = ai.frame + int(ai.GetTunable("apex_isth_isle_rest_s", TUNE_ISTH_ISLE_REST_S)) * SECOND;
+		AiLog(Factory::T() + "apex: isth-hover t=" + ai.teamId + " seat=" + gIsSeat + " ev=gave-up what="
+			+ hvD.GetName() + " rest");
+		return null;
+	}
+	gHvTryAt = ai.frame;
+	++gHvTries;
+	AiLog(Factory::T() + "apex: isth-hover t=" + ai.teamId + " seat=" + gIsSeat + " ev=plant what=" + hvD.GetName()
+		+ " at=" + int(hvP.x) + "," + int(hvP.z) + " n=" + gHvTries);
+	Want@ hvW = Want();
+	hvW.kind = WK_PLANT;
+	@hvW.def = hvD;
+	hvW.pos = hvP;
+	hvW.posted = true;
+	ValueOf(int(hvD.id), 1.f, 0.f, Catalog::gBuildPower[hvUd], hvW);
+	@gIlLast = hvW;
+	return hvW;
 }
 // A plant's forced order: the amphibious constructor from the complex while none stands, else a constructor ship
 // from the yard while no complex and no such ship stands. At most one forced order per 90 s.

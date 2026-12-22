@@ -976,6 +976,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 
 	if (SrHolds(unit))   // apex-patch (local) 105 review: a held sub is never re-elected, whatever else runs first
 		return null;
+	if (HrTake(unit))   // apex-patch (local) 127 (review: first, as SrHolds): the Isthmus island hover raids hold
+		return null;   // a held hover is never re-elected, and stock control never takes one first
 	if (MobAnMine(unit))   // apex-patch (local) 99q: posted, never elected into squads or support
 		return NoteElect("mobile-an", MobAnElect(unit));
 	if (SqClaim(unit))

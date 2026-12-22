@@ -1610,6 +1610,13 @@ const float TUNE_ISTH_ISLE = 1.f;
 const float TUNE_ISTH_ISLE_SHIPS = 3.f;
 const float TUNE_ISTH_ISLE_REST_S = 120.f;
 const float TUNE_ISTH_ISLE_THREAT = 300.f;
+// apex-patch (local) 127: Isthmus hover raids: [on/off], [count] smallest pack, [x] pack metal over the defence,
+// [share] of the launch count below which it falls back, [s] a stuck target's ban
+const float TUNE_ISTH_HOVER = 1.f;
+const float TUNE_ISTH_HOVER_MIN = 4.f;
+const float TUNE_ISTH_HOVER_MARGIN = 1.5f;
+const float TUNE_ISTH_HOVER_KEEP = 0.5f;
+const float TUNE_ISTH_HOVER_BAN_S = 300.f;
 const float TUNE_COM_FRONT = 1.f;
 const float TUNE_COM_FRONT_S = 600.f;
 const float TUNE_COM_FRONT_R = 3000.f;
