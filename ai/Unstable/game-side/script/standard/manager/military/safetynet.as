@@ -146,7 +146,7 @@ void SnAct(float topM, const AIFloat3& in topAt, const AIFloat3& in mid, const A
 			++sent;
 		}
 		gSnSentBreach += sent;
-	} else if (foeOk) {
+	} else if (foeOk && !HopOn()) {   // 172: no edge posts, the main groups hold or push
 		// facing walkable bearings, least gunned first, then nearest the line to them
 		const int N = Market::PF_RAYS;
 		const float wedge = 6.2831853f / float(N);
@@ -203,6 +203,7 @@ void SafetyNetStat()
 {
 	Market::TeamHullPrep();
 	RsqKeep();   // apex-patch (local) 171: before any return
+	HopTick();   // apex-patch (local) 172: before SnAct, so a massive raid's order wins
 	if (!Market::gThOk || (Market::gThR.length() != uint(Market::PF_RAYS)))
 		return;
 	const int N = Market::PF_RAYS;

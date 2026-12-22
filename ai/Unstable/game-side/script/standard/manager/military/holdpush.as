@@ -1,0 +1,913 @@
+namespace Military {
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 172: THE ARMY HOLDS AT THE TURRETS OR PUSHES TOGETHER (user 2026-12-20: "it needs to be slowing enemy
+// push, if smaller just in front of our static and if bigger, it should be pushing!", "push at 1x enemies estimated army";
+// spec docs/superpowers/specs/2026-12-20-apex-hold-or-push-design.md). The net sent new home groups to posts round the
+// hull, and each seat waited alone for an attack group as strong as their largest. Now one seat decides for the team on
+// OurArmyM / FoeArmyM: below it every seat's main groups stand before the forward turrets of its lane; from 1x they gather
+// there and then go at one target. Orders are SetNetMove, as the net's.
+// ACCEPTED: their turrets are not in the ratio; the estimate can be wrong early; stock raid groups take no such order;
+// seats with different lanes hold at different places and meet at the target.
+//------------------------------------------------------------------------------
+const string TV_HOPB = "hopb";     // frame: this seat is alive and runs the patch
+const string TV_HOPF = "hopf";     // the leader's frame
+const string TV_HOPP = "hopp";     // the leader's phase
+const string TV_HOPR = "hopr";     // the leader's ratio, -1 = no estimate
+const string TV_HOPTX = "hoptx";   // the leader's push target
+const string TV_HOPTZ = "hoptz";
+const string TV_HOPCX = "hopcx";   // the leader's middle of the main groups
+const string TV_HOPCZ = "hopcz";
+const string TV_HOPM = "hopm";     // this seat's main metal
+const string TV_HOPN = "hopn";     // ... of it near its hold point
+const string TV_HOPX = "hopx";     // ... its middle
+const string TV_HOPZ = "hopz";
+const string TV_HOPHX = "hophx";   // this seat's hold point
+const string TV_HOPHZ = "hophz";
+const string TV_HOPGX = "hopgx";   // its forward-most ground turret near its lane
+const string TV_HOPGZ = "hopgz";
+const string TV_HOPQD = "hopqd";   // distance of its nearest main group to the raid it looks at, -1 = none
+const string TV_HOPQM = "hopqm";   // main metal it has sent there
+const string TV_HOPK = "hopk";     // its bank, share of storage
+const string TV_HOPKR = "hopkr";   // room left in it
+
+const int HOP_HOLD = 0;
+const int HOP_GATHER = 1;
+const int HOP_GO = 2;
+
+const float HOP_PUSH_AT = 1.f;
+const float HOP_BACK_AT = 0.8f;
+const float HOP_MIN_M = 2000.f;       // no push under this much army
+const int HOP_SURE_S = 10;            // the ratio holds this long first
+const int HOP_GATHER_S = 45;
+const float HOP_GATHER_SHARE = 0.6f;
+const float HOP_NEAR = 800.f;         // at the hold point
+const float HOP_FREE = 600.f;         // this near it, with their ground group in HOP_FIGHT, a group fights by itself
+const float HOP_FIGHT = 1500.f;
+const float HOP_GUN_R = 1200.f;       // a turret this near the lane point is its turret
+const float HOP_AHEAD = 150.f;
+const float HOP_JOIN_M = 1000.f;      // late groups leave for the push with this much
+const float HOP_FOE_M = 500.f;        // a ground group lighter than this is no push target
+const float HOP_RAID_M = 1000.f;
+const int HOP_RAID_WAIT_S = 10;
+const int HOP_RAID_CAP_S = 120;
+const float HOP_GIFT_KEEP = 0.3f;
+const float HOP_GIFT_TO = 0.2f;
+const float HOP_STAND_R = 2500.f;     // an enemy army this near a turret site is the one our army stands against
+
+int gHopPhase = HOP_HOLD;
+float gHopRatio = -1.f;
+AIFloat3 gHopTo;                      // push target
+bool gHopToOk = false;
+AIFloat3 gHopMid;                     // middle of the team's main groups
+bool gHopMidOk = false;
+AIFloat3 gHopAt;                      // this seat's hold point
+bool gHopAtOk = false;
+int gHopRez0 = 0;                     // rez bots when the push began
+bool gHopEco = false;                 // an economy seat; read once a tick, as the budget asks from inside the economy's own sums
+bool gHopFirst = false;               // army first
+
+// the leader's own state
+int gHopLeadPhase = HOP_HOLD;
+int gHopOverAt = -1;
+int gHopGatherAt = 0;
+int gHopLeadAt = 0;
+bool gHopWasLead = false;
+
+int gHopPointAt = 0;
+int gHopLogAt = 0;
+int gHopGiftAt = 0;
+int gHopGiftLogAt = 0;
+float gHopGiftM = 0.f;
+
+// main groups of this tick
+array<IUnitTask@> gHopT;
+array<float> gHopTX, gHopTZ, gHopTM;
+array<int> gHopTN;
+array<int> gHopUId, gHopUT;           // each unit and its group
+array<int> gHopGone;                  // unit ids sent on the push
+bool gHopLaunch = false;              // the push just left: those gathered go whatever their metal
+int gHopLaunchAt = 0;
+int gHopPushEnd = -1;                 // when the last push ended
+bool gHopBehind = false;
+float gHopMul = 1.f;
+AIFloat3 gHopRezAt;                   // rez bots' place in a push
+bool gHopRezOk = false;
+int gHopRFree = 0;                    // no new group at a raid before this
+
+// the group sent at a raid
+array<int> gHopRU;
+AIFloat3 gHopRAt;
+int gHopRSeen = 0;
+int gHopRFrom = 0;
+
+bool HopOn()
+{
+	return (ai.GetTunable("apex_hold_push", TUNE_HOLD_PUSH) > 0.f)
+		&& (ai.GetTunable("apex_safety_net", TUNE_SAFETY_NET) > 0.f) && LaneOwnOn() && StockArmy();
+}
+
+bool HopFresh(int hopT, const string &in hopKey, int hopS)
+{
+	const float hopF = ai.ReadTeamValue(hopT, hopKey, -1.f);
+	return (hopF >= 0.f) && (ai.frame - int(hopF) <= hopS * SECOND);
+}
+
+// the lowest living seat of ours
+int HopLeader()
+{
+	int hopL = ai.teamId;
+	array<Id>@ hopMates = ai.GetTeamIds();
+	for (uint hopI = 0; (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
+		const int hopT = int(hopMates[hopI]);
+		if ((hopT < hopL) && HopFresh(hopT, TV_HOPB, 15))
+			hopL = hopT;
+	}
+	return hopL;
+}
+
+bool HopPush() { return HopOn() && (gHopPhase != HOP_HOLD); }
+
+bool HopBehind() { return gHopBehind; }
+
+// army first: behind or pushing, a seat that is no economy seat, with a lab and its base hands
+bool HopArmyFirst() { return gHopFirst; }
+
+void HopSeat()
+{
+	gHopEco = Market::EcoRoleGrowing();
+	// from under 1x until over 1.1x, so the spending does not flip at the line
+	gHopBehind = (gHopRatio >= 0.f) && (gHopRatio < (gHopBehind ? 1.1f : HOP_PUSH_AT));
+	gHopMul = (HopPush() && !gHopEco) ? ai.GetTunable("apex_hold_push_army", TUNE_HOLD_PUSH_ARMY) : 1.f;
+	gHopFirst = (HopPush() || HopBehind()) && !gHopEco && (Factory::gFactoryCount > 0)
+		&& (float(Market::ConsOwnedAny()) >= ai.GetTunable("apex_con_base", TUNE_CON_BASE));
+}
+
+// the army row's planned weight
+float HopArmyMul()
+{
+	return gHopMul;
+}
+
+// rez bots this seat still wants for the push
+bool HopRezShort()
+{
+	if (!HopPush() || gHopEco)
+		return false;
+	int hopG = int(ceil(float(gHopRez0) * ai.GetTunable("apex_hold_push_rez", TUNE_HOLD_PUSH_REZ)));
+	if (hopG < 2)
+		hopG = 2;
+	const int hopH = Market::RezFleetHave();
+	return (hopH < hopG) && (hopH < Market::RezFleetCap());
+}
+
+// where rez bots stand during a push: 600 behind the middle of the main groups
+bool HopRezStation(AIFloat3& out hopP)
+{
+	if (!gHopRezOk)
+		return false;
+	hopP = gHopRezAt;
+	return true;
+}
+
+// once a tick; behind this seat's own groups (the team's middle can lie between two fronts), else the team's
+void HopRezPlace(bool hopOwn, const AIFloat3& in hopAt)
+{
+	gHopRezOk = false;
+	if ((gHopPhase != HOP_GO) || (!hopOwn && !gHopMidOk) || !Builder::gHomeSet || gHopEco)
+		return;
+	AIFloat3 hopC = gHopMid;
+	if (hopOwn)
+		hopC = hopAt;
+	AIFloat3 hopD = Builder::gHomePos - hopC;
+	const float hopL = sqrt(hopD.SqLength2D());
+	if (hopL < 1.f)
+		return;
+	gHopRezAt = hopC + hopD * (((hopL < 600.f) ? hopL : 600.f) / hopL);
+	gHopRezOk = OnMap(gHopRezAt) && ai.GroundConnected(gHopRezAt, Builder::gHomePos);
+}
+
+void HopGroups()
+{
+	gHopT.resize(0);
+	gHopTX.resize(0);
+	gHopTZ.resize(0);
+	gHopTM.resize(0);
+	gHopTN.resize(0);
+	gHopUId.resize(0);
+	gHopUT.resize(0);
+	for (uint hopI = 0; hopI < gCombatId.length(); ++hopI) {
+		CCircuitUnit@ hopU = ai.GetTeamUnit(Id(gCombatId[hopI]));
+		if ((hopU is null) || (hopU.circuitDef is null))
+			continue;
+		const int hopD = int(hopU.circuitDef.id);
+		if (Catalog::gFlyer[hopD] || Market::IsNavyDef(hopD))
+			continue;
+		IUnitTask@ hopK = hopU.task;
+		if ((hopK is null) || (hopK.GetType() != Task::Type::FIGHTER))
+			continue;
+		const int hopFt = hopK.GetFightType();
+		if ((hopFt != Task::FightType::DEFEND) && (hopFt != Task::FightType::ATTACK))
+			continue;
+		const AIFloat3 hopP = hopU.GetPos(ai.frame);
+		if (!OnMap(hopP))
+			continue;
+		int hopG = -1;
+		for (uint hopJ = 0; hopJ < gHopT.length(); ++hopJ) {
+			if (gHopT[hopJ] is hopK) {
+				hopG = int(hopJ);
+				break;
+			}
+		}
+		if (hopG < 0) {
+			hopG = int(gHopT.length());
+			gHopT.insertLast(hopK);
+			gHopTX.insertLast(0.f);
+			gHopTZ.insertLast(0.f);
+			gHopTM.insertLast(0.f);
+			gHopTN.insertLast(0);
+		}
+		const uint hopGu = uint(hopG);
+		gHopTX[hopGu] += hopP.x;
+		gHopTZ[hopGu] += hopP.z;
+		gHopTM[hopGu] += Catalog::gCostM[hopD];
+		++gHopTN[hopGu];
+		gHopUId.insertLast(int(hopU.id));
+		gHopUT.insertLast(hopG);
+	}
+	for (uint hopJ = 0; hopJ < gHopT.length(); ++hopJ) {
+		gHopTX[hopJ] /= float(gHopTN[hopJ]);
+		gHopTZ[hopJ] /= float(gHopTN[hopJ]);
+	}
+}
+
+// does group hopG hold a unit of this list
+bool HopAnyIn(uint hopG, const array<int>& in hopL)
+{
+	if (hopL.length() == 0)
+		return false;
+	for (uint hopI = 0; hopI < gHopUId.length(); ++hopI)
+		if ((gHopUT[hopI] == int(hopG)) && (hopL.find(gHopUId[hopI]) >= 0))
+			return true;
+	return false;
+}
+
+// This seat's lane when it is a real front, else a teammate's real front nearest our base, else the lane as it is.
+bool HopLane(AIFloat3& out hopP)
+{
+	if (RsqRealLane(gLaneAt)) {
+		hopP = gLaneAt;
+		return true;
+	}
+	bool hopOk = false;
+	float hopBd = 0.f;
+	array<Id>@ hopMates = ai.GetTeamIds();
+	for (uint hopI = 0; Builder::gHomeSet && (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
+		const int hopT = int(hopMates[hopI]);
+		if ((hopT == ai.teamId) || !HopFresh(hopT, TV_LANEF, 30))
+			continue;
+		const AIFloat3 hopL(ai.ReadTeamValue(hopT, TV_LANEX, -1.f), 0.f, ai.ReadTeamValue(hopT, TV_LANEZ, -1.f));
+		if (!RsqRealLane(hopL))
+			continue;
+		const float hopD = hopL.distance2D(Builder::gHomePos);
+		if (!hopOk || (hopD < hopBd)) {
+			hopOk = true;
+			hopBd = hopD;
+			hopP = hopL;
+		}
+	}
+	if (hopOk)
+		return true;
+	if (!OnMap(gLaneAt) || (gLaneAt.SqLength2D() < 1.f))
+		return false;
+	hopP = gLaneAt;
+	return true;
+}
+
+// The hold point: a step toward them from the forward-most ground turret the team has near the lane point.
+void HopPoint()
+{
+	if (ai.frame < gHopPointAt)
+		return;
+	gHopPointAt = ai.frame + 5 * SECOND;
+	AIFloat3 hopL;
+	gHopAtOk = HopLane(hopL);
+	if (!gHopAtOk) {
+		ai.PublishTeamValue(TV_HOPGX, -1.f);
+		ai.PublishTeamValue(TV_HOPHX, -1.f);
+		return;
+	}
+	gHopAt = hopL;
+	const AIFloat3 hopFoe = Front::FoeAnchor();
+	if (OnMap(hopFoe)) {
+		AIFloat3 hopG;
+		bool hopOk = false;
+		float hopBd = 0.f;
+		for (uint hopI = 0; (hopI < gFencePos.length()) && (hopI < gFenceDef.length()); ++hopI) {
+			const CCircuitDef@ hopDef = gFenceDef[hopI];
+			if ((hopDef is null) || (hopDef.GetSurfThreat() <= 0.f) || (gFencePos[hopI].distance2D(hopL) > HOP_GUN_R))
+				continue;
+			const float hopD = gFencePos[hopI].distance2D(hopFoe);
+			if (!hopOk || (hopD < hopBd)) {
+				hopOk = true;
+				hopBd = hopD;
+				hopG = gFencePos[hopI];
+			}
+		}
+		ai.PublishTeamValue(TV_HOPGX, hopOk ? hopG.x : -1.f);
+		ai.PublishTeamValue(TV_HOPGZ, hopOk ? hopG.z : -1.f);
+		array<Id>@ hopMates = ai.GetTeamIds();
+		for (uint hopI = 0; (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
+			const int hopT = int(hopMates[hopI]);
+			if ((hopT == ai.teamId) || !HopFresh(hopT, TV_HOPB, 15))
+				continue;
+			const float hopX = ai.ReadTeamValue(hopT, TV_HOPGX, -1.f);
+			if (hopX < 0.f)
+				continue;
+			const AIFloat3 hopP(hopX, 0.f, ai.ReadTeamValue(hopT, TV_HOPGZ, -1.f));
+			if (!OnMap(hopP) || (hopP.distance2D(hopL) > HOP_GUN_R))
+				continue;
+			const float hopD = hopP.distance2D(hopFoe);
+			if (!hopOk || (hopD < hopBd)) {
+				hopOk = true;
+				hopBd = hopD;
+				hopG = hopP;
+			}
+		}
+		if (hopOk) {
+			AIFloat3 hopStep = hopFoe - hopG;
+			const float hopLen = sqrt(hopStep.SqLength2D());
+			AIFloat3 hopP = hopG;
+			if (hopLen > HOP_AHEAD)
+				hopP = hopG + hopStep * (HOP_AHEAD / hopLen);
+			if (OnMap(hopP) && ai.GroundConnected(hopP, hopL))
+				gHopAt = hopP;
+		}
+	}
+	gHopAt.y = ai.GetElevationAt(gHopAt);
+	ai.PublishTeamValue(TV_HOPHX, gHopAt.x);
+	ai.PublishTeamValue(TV_HOPHZ, gHopAt.z);
+}
+
+bool HopInHull(const AIFloat3& in hopP)
+{
+	return Market::gThOk && (Market::gThR.length() == uint(Market::PF_RAYS))
+		&& (hopP.distance2D(Market::gThMid) <= Market::gThR[Market::TeamRayOf(hopP)]);
+}
+
+// The push target: a ground group of some weight or a building of theirs, outside our hull, nearest our middle. The one we
+// have is kept while something of theirs still stands there.
+void HopTarget(const AIFloat3& in hopFrom)
+{
+	bool hopOk = false;
+	float hopBd = 0.f;
+	AIFloat3 hopBest;
+	bool hopKeep = false;
+	const int hopNg = aiEnemyMgr.GetEnemyGroupCount();
+	for (int hopG = 0; (hopG < hopNg) && !hopKeep; ++hopG) {
+		float hopSl = 0.f;
+		const AIFloat3 hopGp = aiEnemyMgr.GetEnemyGroupPos(hopG);
+		if (OnMap(hopGp) && !HopInHull(hopGp) && (GroundArmyOf(hopG, hopSl) >= HOP_FOE_M)) {
+			if (gHopToOk && (hopGp.distance2D(gHopTo) <= 400.f)) {
+				hopKeep = true;
+				break;
+			}
+			const float hopD = hopGp.distance2D(hopFrom);
+			if ((!hopOk || (hopD < hopBd)) && ai.GroundConnected(hopFrom, hopGp)) {
+				hopOk = true;
+				hopBd = hopD;
+				hopBest = hopGp;
+			}
+		}
+		const int hopNu = aiEnemyMgr.GetEnemyGroupUnitCount(hopG);
+		for (int hopK = 0; hopK < hopNu; ++hopK) {
+			const int hopUd = aiEnemyMgr.GetEnemyGroupUnitDef(hopG, hopK);
+			if (!Catalog::ValidId(hopUd) || Catalog::gMobile[hopUd])
+				continue;
+			const AIFloat3 hopP = aiEnemyMgr.GetEnemyGroupUnitPos(hopG, hopK);
+			if (!OnMap(hopP) || HopInHull(hopP))
+				continue;
+			if (gHopToOk && (hopP.distance2D(gHopTo) <= 400.f)) {
+				hopKeep = true;
+				break;
+			}
+			const float hopD = hopP.distance2D(hopFrom);
+			if ((!hopOk || (hopD < hopBd)) && ai.GroundConnected(hopFrom, hopP)) {
+				hopOk = true;
+				hopBd = hopD;
+				hopBest = hopP;
+			}
+		}
+	}
+	if (hopKeep)
+		return;
+	if (!hopOk)
+		hopOk = Front::FoeMid(hopBest) && ai.GroundConnected(hopFrom, hopBest);
+	gHopToOk = hopOk;
+	if (hopOk)
+		gHopTo = hopBest;
+}
+
+// the deciding seat, every 5 s
+void HopLead()
+{
+	if (ai.frame < gHopLeadAt)
+		return;
+	gHopLeadAt = ai.frame + 5 * SECOND;
+	if (!gHopWasLead) {   // took over: carry on from what the last leader told us
+		gHopWasLead = true;
+		gHopLeadPhase = gHopPhase;
+		gHopGatherAt = ai.frame;
+		gHopOverAt = -1;
+	}
+	const float hopOur = OurArmyM();
+	const float hopFoe = FoeMemReady() ? FoeArmyM() : 0.f;
+	const float hopR = (hopFoe > 1.f) ? (hopOur / hopFoe) : -1.f;
+
+	float hopAll = 0.f, hopNear = 0.f, hopCx = 0.f, hopCz = 0.f;
+	array<Id>@ hopMates = ai.GetTeamIds();
+	for (uint hopI = 0; (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
+		const int hopT = int(hopMates[hopI]);
+		if (!HopFresh(hopT, TV_HOPB, 15))
+			continue;
+		const float hopM = ai.ReadTeamValue(hopT, TV_HOPM, 0.f);
+		hopAll += hopM;
+		hopNear += ai.ReadTeamValue(hopT, TV_HOPN, 0.f);
+		hopCx += hopM * ai.ReadTeamValue(hopT, TV_HOPX, 0.f);
+		hopCz += hopM * ai.ReadTeamValue(hopT, TV_HOPZ, 0.f);
+	}
+	AIFloat3 hopC(-1.f, 0.f, -1.f);
+	if (hopAll > 1.f)
+		hopC = AIFloat3(hopCx / hopAll, 0.f, hopCz / hopAll);
+
+	const int hopWas = gHopLeadPhase;
+	if ((hopR < 0.f) || (hopR < HOP_PUSH_AT))
+		gHopOverAt = -1;
+	else if (gHopOverAt < 0)
+		gHopOverAt = ai.frame;
+	if (gHopLeadPhase == HOP_HOLD) {
+		if ((gHopOverAt >= 0) && (ai.frame - gHopOverAt >= HOP_SURE_S * SECOND) && (hopOur >= HOP_MIN_M) && (hopAll > 1.f)) {
+			gHopLeadPhase = HOP_GATHER;
+			gHopGatherAt = ai.frame;
+		}
+	} else if ((hopR >= 0.f) && (hopR < HOP_BACK_AT)) {
+		gHopLeadPhase = HOP_HOLD;
+	} else if (hopAll <= 1.f) {
+		gHopLeadPhase = HOP_HOLD;
+	} else if ((gHopLeadPhase == HOP_GATHER)
+		&& ((hopNear >= HOP_GATHER_SHARE * hopAll) || (ai.frame - gHopGatherAt >= HOP_GATHER_S * SECOND)))
+	{
+		gHopLeadPhase = HOP_GO;
+	}
+	if (gHopLeadPhase == HOP_GO) {
+		AIFloat3 hopFrom = hopC;
+		// the middle of groups at two fronts can lie on a cliff or in water
+		if (!OnMap(hopFrom) || (gHopAtOk && !ai.GroundConnected(hopFrom, gHopAt)))
+			hopFrom = gHopAtOk ? gHopAt : Builder::gHomePos;
+		HopTarget(hopFrom);
+	} else {
+		gHopToOk = false;
+	}
+	if (gHopLeadPhase != hopWas)
+		AiLog(Factory::T() + "apex: hold-push t=" + ai.teamId + " ev=" + hopWas + "->" + gHopLeadPhase
+			+ " ratio=" + formatFloat(hopR, "", 0, 2) + " ours=" + int(hopOur) + " theirs=" + int(hopFoe)
+			+ " mainM=" + int(hopAll) + " nearM=" + int(hopNear));
+	ai.PublishTeamValue(TV_HOPP, float(gHopLeadPhase));
+	ai.PublishTeamValue(TV_HOPR, hopR);
+	ai.PublishTeamValue(TV_HOPTX, gHopToOk ? gHopTo.x : -1.f);
+	ai.PublishTeamValue(TV_HOPTZ, gHopToOk ? gHopTo.z : -1.f);
+	ai.PublishTeamValue(TV_HOPCX, hopC.x);
+	ai.PublishTeamValue(TV_HOPCZ, hopC.z);
+	ai.PublishTeamValue(TV_HOPF, float(ai.frame));
+}
+
+// what the leader says; stale = hold
+void HopRead(int hopL)
+{
+	const int hopWas = gHopPhase;
+	gHopPhase = HOP_HOLD;
+	gHopRatio = -1.f;
+	gHopMidOk = false;
+	bool hopToOk = false;
+	if (HopFresh(hopL, TV_HOPF, 15)) {
+		gHopPhase = int(ai.ReadTeamValue(hopL, TV_HOPP, 0.f) + 0.5f);
+		gHopRatio = ai.ReadTeamValue(hopL, TV_HOPR, -1.f);
+		const AIFloat3 hopP(ai.ReadTeamValue(hopL, TV_HOPTX, -1.f), 0.f, ai.ReadTeamValue(hopL, TV_HOPTZ, -1.f));
+		if ((hopP.x >= 0.f) && OnMap(hopP)) {
+			hopToOk = true;
+			if (hopL != ai.teamId)
+				gHopTo = hopP;
+		}
+		const AIFloat3 hopC(ai.ReadTeamValue(hopL, TV_HOPCX, -1.f), 0.f, ai.ReadTeamValue(hopL, TV_HOPCZ, -1.f));
+		if ((hopC.x >= 0.f) && OnMap(hopC)) {
+			gHopMidOk = true;
+			gHopMid = hopC;
+		}
+	}
+	gHopToOk = hopToOk;
+	// a push soon after the last one keeps its count, or the goal would grow each time
+	if ((hopWas == HOP_HOLD) && (gHopPhase != HOP_HOLD)
+		&& ((gHopPushEnd < 0) || (ai.frame - gHopPushEnd >= 120 * SECOND)))
+		gHopRez0 = Market::RezFleetHave();
+	if ((hopWas != HOP_HOLD) && (gHopPhase == HOP_HOLD))
+		gHopPushEnd = ai.frame;
+	if ((hopWas != HOP_GO) && (gHopPhase == HOP_GO))
+	{
+		gHopLaunch = true;
+		gHopLaunchAt = ai.frame;
+	}
+	if (gHopPhase != HOP_GO) {
+		gHopGone.resize(0);
+		gHopLaunch = false;
+	}
+}
+
+// The group sent at a raid: follows it, and is let go when the raid is gone, has left the hull, or after HOP_RAID_CAP_S.
+void HopRaidKeep()
+{
+	if (gHopRU.length() == 0)
+		return;
+	bool hopAny = false;
+	for (uint hopI = 0; (hopI < gHopUId.length()) && !hopAny; ++hopI)
+		hopAny = (gHopRU.find(gHopUId[hopI]) >= 0);
+	float hopBd = RSQ_SAME;
+	bool hopSeen = false;
+	AIFloat3 hopBest = gHopRAt;
+	const int hopNg = aiEnemyMgr.GetEnemyGroupCount();
+	for (int hopG = 0; hopG < hopNg; ++hopG) {
+		const AIFloat3 hopP = aiEnemyMgr.GetEnemyGroupPos(hopG);
+		if (!OnMap(hopP) || !HopInHull(hopP))
+			continue;
+		const float hopD = hopP.distance2D(gHopRAt);
+		float hopSl = 0.f;
+		if ((hopD > hopBd) || (GroundArmyOf(hopG, hopSl) <= 0.f))
+			continue;
+		hopSeen = true;
+		hopBd = hopD;
+		hopBest = hopP;
+	}
+	if (hopSeen) {
+		gHopRSeen = ai.frame;
+		gHopRAt = hopBest;
+	}
+	const bool hopLong = ai.frame - gHopRFrom >= HOP_RAID_CAP_S * SECOND;
+	if (hopAny && !hopLong && (ai.frame - gHopRSeen < 6 * SECOND))
+		return;
+	AiLog(Factory::T() + "apex: hp-raid t=" + ai.teamId + " ev=release why=" + (!hopAny ? "lost" : (hopLong ? "long" : "gone"))
+		+ " at=" + int(gHopRAt.x) + "," + int(gHopRAt.z));
+	gHopRU.resize(0);
+	gHopRFree = ai.frame + 30 * SECOND;
+}
+
+// main metal the team has sent at this raid (raidsquad.as: fewer new units go)
+float HopRaidM(const AIFloat3& in hopP)
+{
+	if (!HopOn())
+		return 0.f;
+	float hopS = 0.f;
+	if ((gHopRU.length() > 0) && (gHopRAt.distance2D(hopP) <= RSQ_SAME))
+		hopS = ai.ReadTeamValue(ai.teamId, TV_HOPQM, 0.f);
+	array<Id>@ hopMates = ai.GetTeamIds();
+	for (uint hopI = 0; (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
+		const int hopT = int(hopMates[hopI]);
+		if ((hopT != ai.teamId) && HopFresh(hopT, TV_HOPB, 15) && RsqMateOn(hopT, hopP))
+			hopS += ai.ReadTeamValue(hopT, TV_HOPQM, 0.f);
+	}
+	return hopS;
+}
+
+// A raid new units cannot cover draws the one main group nearest to it, on the whole team.
+void HopRaidAct()
+{
+	float hopQd = -1.f;
+	float hopQm = 0.f;
+	if (gHopRU.length() > 0) {
+		for (uint hopJ = 0; hopJ < gHopT.length(); ++hopJ)
+			if (HopAnyIn(hopJ, gHopRU))
+				hopQm += gHopTM[hopJ];
+	} else if (gRsqLive && (ai.frame >= gHopRFree) && (gRsqM >= HOP_RAID_M) && (ai.frame - gRsqSince >= (HOP_RAID_WAIT_S - 4) * SECOND)
+		&& (RsqMatesM(gRsqAt) + RsqOwnM() + gRsqGroupM < gRsqM * ANSWER_PARITY))
+	{
+		int hopB = -1;
+		for (uint hopJ = 0; hopJ < gHopT.length(); ++hopJ) {
+			const AIFloat3 hopC(gHopTX[hopJ], 0.f, gHopTZ[hopJ]);
+			const float hopD = hopC.distance2D(gRsqAt);
+			if ((hopD > RSQ_REACH) || HopAnyIn(hopJ, gHopGone))
+				continue;   // too far, or on the push
+			if (((hopB < 0) || (hopD < hopQd)) && ai.GroundConnected(hopC, gRsqAt)) {
+				hopB = int(hopJ);
+				hopQd = hopD;
+			}
+		}
+		// a teammate's group went already, or is nearer (ties to the lower team)
+		bool hopMine = (hopB >= 0) && (ai.frame - gRsqSince >= HOP_RAID_WAIT_S * SECOND);   // told the team its distance first
+		array<Id>@ hopMates = ai.GetTeamIds();
+		for (uint hopI = 0; hopMine && (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
+			const int hopT = int(hopMates[hopI]);
+			if ((hopT == ai.teamId) || !HopFresh(hopT, TV_HOPB, 15))
+				continue;
+			if (ai.ReadTeamValue(hopT, TV_HOPQM, 0.f) > 0.f) {
+				hopMine = false;   // one group a time, on the whole team
+				continue;
+			}
+			const float hopO = RsqMateOn(hopT, gRsqAt) ? ai.ReadTeamValue(hopT, TV_HOPQD, -1.f) : -1.f;
+			if ((hopO >= 0.f) && ((hopO < hopQd) || ((hopO <= hopQd) && (hopT < ai.teamId))))
+				hopMine = false;
+		}
+		if (hopMine) {
+			const uint hopBu = uint(hopB);
+			for (uint hopI = 0; hopI < gHopUId.length(); ++hopI)
+				if (gHopUT[hopI] == hopB)
+					gHopRU.insertLast(gHopUId[hopI]);
+			gHopRAt = gRsqAt;
+			gHopRSeen = ai.frame;
+			gHopRFrom = ai.frame;
+			hopQm = gHopTM[hopBu];
+			AiLog(Factory::T() + "apex: hp-raid t=" + ai.teamId + " ev=send m=" + int(hopQm) + " d=" + int(hopQd)
+				+ " raidM=" + int(gRsqM) + " at=" + int(gRsqAt.x) + "," + int(gRsqAt.z));
+			hopQd = -1.f;
+		}
+	}
+	ai.PublishTeamValue(TV_HOPQD, hopQd);
+	ai.PublishTeamValue(TV_HOPQM, hopQm);
+}
+
+// their ground group within hopR
+bool HopFoeNear(const AIFloat3& in hopP, float hopR)
+{
+	const int hopNg = aiEnemyMgr.GetEnemyGroupCount();
+	for (int hopG = 0; hopG < hopNg; ++hopG) {
+		const AIFloat3 hopQ = aiEnemyMgr.GetEnemyGroupPos(hopG);
+		float hopSl = 0.f;
+		if (OnMap(hopQ) && (hopQ.distance2D(hopP) <= hopR) && (GroundArmyOf(hopG, hopSl) > 0.f))
+			return true;
+	}
+	return false;
+}
+
+// main metal of the team standing at this seat's hold point
+float HopTeamNearM()
+{
+	float hopS = 0.f;
+	array<Id>@ hopMates = ai.GetTeamIds();
+	for (uint hopI = 0; (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
+		const int hopT = int(hopMates[hopI]);
+		if (!HopFresh(hopT, TV_HOPB, 15))
+			continue;
+		const AIFloat3 hopP(ai.ReadTeamValue(hopT, TV_HOPHX, -1.f), 0.f, ai.ReadTeamValue(hopT, TV_HOPHZ, -1.f));
+		if ((hopP.x >= 0.f) && (hopP.distance2D(gHopAt) <= HOP_FREE))
+			hopS += ai.ReadTeamValue(hopT, TV_HOPN, 0.f);
+	}
+	return hopS;
+}
+
+void HopOrders()
+{
+	const int hopUntil = ai.frame + 6 * SECOND;
+	const bool hopGo = (gHopPhase == HOP_GO) && gHopToOk;
+	const bool hopJoin = hopGo && gHopAtOk && (HopTeamNearM() >= HOP_JOIN_M);
+	AIFloat3 hopTo = gHopTo;
+	if (hopGo)
+		hopTo.y = ai.GetElevationAt(hopTo);
+	// a unit that left its group (hurt, dead) comes back as a new one
+	for (int hopI = int(gHopGone.length()) - 1; hopI >= 0; --hopI)
+		if (gHopUId.find(gHopGone[uint(hopI)]) < 0)
+			gHopGone.removeAt(uint(hopI));
+	for (uint hopJ = 0; hopJ < gHopT.length(); ++hopJ) {
+		const AIFloat3 hopC(gHopTX[hopJ], 0.f, gHopTZ[hopJ]);
+		if (HopAnyIn(hopJ, gHopRU)) {
+			AIFloat3 hopRt = gHopRAt;
+			hopRt.y = ai.GetElevationAt(hopRt);
+			gHopT[hopJ].SetNetMove(hopRt, hopUntil, true);
+			continue;
+		}
+		const float hopD = gHopAtOk ? hopC.distance2D(gHopAt) : 0.f;
+		if (hopGo) {
+			// at the start: those at the point, and those already nearer to them than it is
+			const bool hopSent = HopAnyIn(hopJ, gHopGone) || (gHopLaunch && gHopAtOk
+				&& ((hopD <= HOP_NEAR) || (hopC.distance2D(hopTo) < gHopAt.distance2D(hopTo))));
+			if ((hopSent || !gHopAtOk || (hopJoin && (hopD <= HOP_NEAR))) && ai.GroundConnected(hopC, hopTo)) {
+				for (uint hopI = 0; hopI < gHopUId.length(); ++hopI)
+					if ((gHopUT[hopI] == int(hopJ)) && (gHopGone.find(gHopUId[hopI]) < 0))
+						gHopGone.insertLast(gHopUId[hopI]);
+				gHopT[hopJ].SetNetMove(hopTo, hopUntil, true);
+				continue;
+			}
+		}
+		if (!gHopAtOk || !ai.GroundConnected(hopC, gHopAt))
+			continue;
+		if ((hopD <= HOP_FREE) && HopFoeNear(hopC, HOP_FIGHT))
+			continue;
+		gHopT[hopJ].SetNetMove(gHopAt, hopUntil, true);
+	}
+	if (hopGo || (ai.frame - gHopLaunchAt >= 10 * SECOND))
+		gHopLaunch = false;
+}
+
+// An economy seat's metal above HOP_GIFT_KEEP of its storage goes to the fighting seat with the emptiest bank.
+void HopGift()
+{
+	if (ai.frame < gHopGiftAt)
+		return;
+	gHopGiftAt = ai.frame + 5 * SECOND;
+	const float hopSt = Eco::MStor();
+	const float hopFill = (hopSt > 1.f) ? (Eco::MCur() / hopSt) : 1.f;
+	ai.PublishTeamValue(TV_HOPK, gHopEco ? 1.f : hopFill);
+	ai.PublishTeamValue(TV_HOPKR, (hopSt > Eco::MCur()) ? (hopSt - Eco::MCur()) : 0.f);
+	if (!gHopEco || Market::TeamGantIsHost() || Market::TeamTechIsSeat())
+		return;
+	if (Market::TeamGantActive() && (ai.ReadTeamValue(Market::gTgSeat, Market::TV_TG_SHORT, 0.f) > 0.f))
+		return;
+	if (Market::TeamTechActive() && (ai.ReadTeamValue(Market::gTtSeat, Market::TV_TT_SHORT, 0.f) > 0.f))
+		return;
+	float hopAmt = Eco::MCur() - HOP_GIFT_KEEP * hopSt;
+	if (hopAmt < 10.f)
+		return;
+	int hopTo = -1;
+	float hopLow = HOP_GIFT_TO;
+	array<Id>@ hopMates = ai.GetTeamIds();
+	for (uint hopI = 0; (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
+		const int hopT = int(hopMates[hopI]);
+		if ((hopT == ai.teamId) || !HopFresh(hopT, TV_HOPB, 15))
+			continue;
+		const float hopK = ai.ReadTeamValue(hopT, TV_HOPK, 1.f);
+		if (hopK < hopLow) {
+			hopLow = hopK;
+			hopTo = hopT;
+		}
+	}
+	if (hopTo < 0)
+		return;
+	const float hopRoom = ai.ReadTeamValue(hopTo, TV_HOPKR, 0.f);
+	if (hopAmt > hopRoom)
+		hopAmt = hopRoom;
+	if (hopAmt < 10.f)
+		return;
+	ai.SendResources(hopAmt, 0.f, hopTo);
+	gHopGiftM += hopAmt;
+	if (ai.frame >= gHopGiftLogAt) {
+		gHopGiftLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: hp-gift t=" + ai.teamId + " sum=" + int(gHopGiftM) + " last=" + int(hopAmt)
+			+ " to=t" + hopTo + " bank%=" + int(hopFill * 100.f));
+	}
+}
+
+// BUILDERS STAY AT THE TURRET THEY BUILD BEHIND OUR ARMY (user 2026-12-20: "while there is an army between static defenses
+// and the enemy army that is at least 0.5x of the enemy, our builders should not retreat from their current defensive
+// building task"). RET_FIGHT is what the C++ builder guard and its damage retreat read; escort cover sets it too, but is
+// quiet under the stock army. ACCEPTED: under half health the C++ still sends a builder home.
+array<int> gHopBs;                    // builders flagged
+array<int> gHopBsAt;                  // ... the frame each was last covered
+int gHopBsLogAt = 0;
+
+// our army between this place and theirs, against theirs: the circle whose far ends are the two
+bool HopArmyBetween(const AIFloat3& in hopP)
+{
+	float hopFoeM = 0.f, hopCx = 0.f, hopCz = 0.f;
+	const int hopNg = aiEnemyMgr.GetEnemyGroupCount();
+	for (int hopG = 0; hopG < hopNg; ++hopG) {
+		const AIFloat3 hopQ = aiEnemyMgr.GetEnemyGroupPos(hopG);
+		if (!OnMap(hopQ) || (hopQ.distance2D(hopP) > HOP_STAND_R))
+			continue;
+		float hopSl = 0.f;
+		const float hopM = GroundArmyOf(hopG, hopSl);
+		hopFoeM += hopM;
+		hopCx += hopM * hopQ.x;
+		hopCz += hopM * hopQ.z;
+	}
+	if (hopFoeM <= 1.f)
+		return false;   // no army there: the old rules
+	const AIFloat3 hopMid(0.5f * (hopP.x + hopCx / hopFoeM), 0.f, 0.5f * (hopP.z + hopCz / hopFoeM));
+	float hopR = hopMid.distance2D(hopP);
+	if (hopR < 300.f)
+		hopR = 300.f;
+	float hopOur = ai.GetAllyArmyMAt(hopMid, hopR);
+	for (uint hopI = 0; hopI < gCombatId.length(); ++hopI) {
+		CCircuitUnit@ hopU = ai.GetTeamUnit(Id(gCombatId[hopI]));
+		if ((hopU is null) || (hopU.circuitDef is null) || Catalog::gFlyer[int(hopU.circuitDef.id)])
+			continue;
+		if (hopU.GetPos(ai.frame).distance2D(hopMid) <= hopR)
+			hopOur += Catalog::gCostM[int(hopU.circuitDef.id)];
+	}
+	return hopOur >= ai.GetTunable("apex_build_stand", TUNE_BUILD_STAND) * hopFoeM;
+}
+
+// a land builder on an armed static, at its site
+bool HopBuildsGun(CCircuitUnit@ hopU)
+{
+	if ((hopU is null) || (hopU.circuitDef is null) || Catalog::gFlyer[int(hopU.circuitDef.id)]
+		|| hopU.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || Builder::IsRezzer(hopU))
+		return false;
+	IUnitTask@ hopK = hopU.task;
+	if ((hopK is null) || (hopK.GetType() != Task::Type::BUILDER) || (hopK.buildDef is null))
+		return false;
+	const int hopD = int(hopK.buildDef.id);
+	const AIFloat3 hopP = hopK.GetBuildPos();
+	return !Catalog::gMobile[hopD] && (Catalog::gPower[hopD] > 1.f) && OnMap(hopP)
+		&& (hopU.GetPos(ai.frame).distance2D(hopP) <= 600.f);
+}
+
+bool HopStands(CCircuitUnit@ hopU)
+{
+	return (hopU !is null) && (gHopBs.find(int(hopU.id)) >= 0);
+}
+
+// the site of the turret such a builder is on is no danger to it
+bool HopStandsAt(CCircuitUnit@ hopU, const AIFloat3& in hopP)
+{
+	if (!HopStands(hopU))
+		return false;
+	IUnitTask@ hopK = hopU.task;
+	return (hopK !is null) && (hopK.GetType() == Task::Type::BUILDER) && (hopK.GetBuildPos().distance2D(hopP) <= 300.f);
+}
+
+void HopBuilders()
+{
+	const bool hopOn = HopOn() && (ai.GetTunable("apex_build_stand", TUNE_BUILD_STAND) > 0.f);
+	for (int hopI = int(gHopBs.length()) - 1; hopI >= 0; --hopI) {
+		CCircuitUnit@ hopU = ai.GetTeamUnit(Id(gHopBs[uint(hopI)]));
+		if (hopOn && HopBuildsGun(hopU)) {
+			if (HopArmyBetween(hopU.task.GetBuildPos()))
+				gHopBsAt[uint(hopI)] = ai.frame;
+			if (ai.frame - gHopBsAt[uint(hopI)] < 4 * SECOND) {
+				hopU.AddAttribute(Unit::Attr::RET_FIGHT.type);   // again: the escort sweep takes the same mark off
+				continue;
+			}
+		}
+		if (hopU !is null)
+			hopU.DelAttribute(Unit::Attr::RET_FIGHT.type);
+		gHopBs.removeAt(uint(hopI));
+		gHopBsAt.removeAt(uint(hopI));
+	}
+	if (!hopOn)
+		return;
+	for (uint hopI = 0; hopI < Market::gWorkers.length(); ++hopI) {
+		CCircuitUnit@ hopU = Market::gWorkers[hopI];
+		if (!HopBuildsGun(hopU) || HopStands(hopU) || !HopArmyBetween(hopU.task.GetBuildPos()))
+			continue;
+		hopU.AddAttribute(Unit::Attr::RET_FIGHT.type);
+		gHopBs.insertLast(int(hopU.id));
+		gHopBsAt.insertLast(ai.frame);
+	}
+	if ((gHopBs.length() > 0) && (ai.frame >= gHopBsLogAt)) {
+		gHopBsLogAt = ai.frame + 15 * SECOND;
+		AiLog(Factory::T() + "apex: build-stand t=" + ai.teamId + " builders=" + gHopBs.length());
+	}
+}
+
+// every safety net tick, before the net's own orders
+void HopTick()
+{
+	HopBuilders();
+	if (!HopOn()) {
+		if (gHopPhase != HOP_HOLD)
+			ai.PublishTeamValue(TV_HOPB, -1.f);
+		gHopPhase = HOP_HOLD;
+		gHopRatio = -1.f;
+		gHopFirst = false;
+		gHopBehind = false;
+		gHopMul = 1.f;
+		gHopRezOk = false;
+		gHopRU.resize(0);
+		gHopGone.resize(0);
+		return;
+	}
+	ai.PublishTeamValue(TV_HOPB, float(ai.frame));
+	HopPoint();
+	HopGroups();
+	float hopM = 0.f, hopN = 0.f, hopX = 0.f, hopZ = 0.f;
+	for (uint hopJ = 0; hopJ < gHopT.length(); ++hopJ) {
+		hopM += gHopTM[hopJ];
+		hopX += gHopTM[hopJ] * gHopTX[hopJ];
+		hopZ += gHopTM[hopJ] * gHopTZ[hopJ];
+		if (gHopAtOk && (AIFloat3(gHopTX[hopJ], 0.f, gHopTZ[hopJ]).distance2D(gHopAt) <= HOP_NEAR))
+			hopN += gHopTM[hopJ];
+	}
+	ai.PublishTeamValue(TV_HOPM, hopM);
+	ai.PublishTeamValue(TV_HOPN, hopN);
+	ai.PublishTeamValue(TV_HOPX, (hopM > 1.f) ? (hopX / hopM) : 0.f);
+	ai.PublishTeamValue(TV_HOPZ, (hopM > 1.f) ? (hopZ / hopM) : 0.f);
+	const int hopL = HopLeader();
+	if (hopL == ai.teamId)
+		HopLead();
+	else
+		gHopWasLead = false;
+	HopRead(hopL);
+	HopSeat();
+	HopRezPlace(hopM > 1.f, AIFloat3((hopM > 1.f) ? (hopX / hopM) : 0.f, 0.f, (hopM > 1.f) ? (hopZ / hopM) : 0.f));
+	HopRaidKeep();
+	HopRaidAct();
+	HopOrders();
+	HopGift();
+	if (ai.frame >= gHopLogAt) {
+		gHopLogAt = ai.frame + 15 * SECOND;
+		AiLog(Factory::T() + "apex: hold-push t=" + ai.teamId + " lead=t" + hopL + " phase=" + gHopPhase
+			+ " ratio=" + formatFloat(gHopRatio, "", 0, 2) + " ours=" + int(OurArmyM()) + " theirs=" + int(FoeArmyM())
+			+ " hold=" + (gHopAtOk ? (int(gHopAt.x) + "," + int(gHopAt.z)) : "-")
+			+ " to=" + (gHopToOk ? (int(gHopTo.x) + "," + int(gHopTo.z)) : "-")
+			+ " groups=" + gHopT.length() + " mainM=" + int(hopM) + " nearM=" + int(hopN)
+			+ " armyFirst=" + (HopArmyFirst() ? 1 : 0) + " rezShort=" + (HopRezShort() ? 1 : 0));
+	}
+}
+
+}  // namespace Military

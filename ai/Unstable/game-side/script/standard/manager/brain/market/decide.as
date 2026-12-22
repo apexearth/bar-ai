@@ -1839,8 +1839,13 @@ array<int> gOffer1Kind(16, 0);
 // of their own and stay at 1 rather than borrow someone else's shortfall.
 float BudgetCatMult(int c)
 {
-	if ((c == CAT_METAL) || (c == CAT_ENERGY))
-		return Brain::BudgetMult(Brain::ECONOMY);
+	if ((c == CAT_METAL) || (c == CAT_ENERGY)) {
+		const float ecoM = Brain::BudgetMult(Brain::ECONOMY);
+		// apex-patch (local) 172: extractors, and energy while it is short, keep the old floor
+		if ((ecoM < Brain::BUDGET_MIN) && ((c == CAT_METAL) || (Eco::ECur() < 0.3f * Eco::EStor())))
+			return Brain::BUDGET_MIN;
+		return ecoM;
+	}
 	if (c == CAT_BP)
 		return Brain::BudgetMult(Brain::BUILDPOWER);
 	if (c == CAT_DEFENCE)

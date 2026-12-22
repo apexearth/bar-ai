@@ -328,7 +328,7 @@ void RsqAct()
 	if (!gRsqLive)
 		return;
 	const float rsqWant = gRsqM * ANSWER_PARITY;
-	const float rsqMates = RsqMatesM(gRsqAt);
+	const float rsqMates = RsqMatesM(gRsqAt) + HopRaidM(gRsqAt);   // 172: the main group sent counts
 	float rsqOwn = RsqOwnM();
 
 	// the free units, with their distance

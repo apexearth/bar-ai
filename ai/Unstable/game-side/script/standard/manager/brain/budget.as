@@ -92,7 +92,7 @@ float RawTarget(Cat c)
 	// normalisation below then pays for it out of every other category. See
 	// Military::LossArmyMult -- pressure-scaled and bounded, never a switch.
 	if (c == ARMY)
-		w *= Military::LossArmyMult() * Market::PersArmyMul() * Military::ProtectMult();
+		w *= Military::LossArmyMult() * Market::PersArmyMul() * Military::ProtectMult() * Military::HopArmyMul();   // 172
 	return w;
 }
 
@@ -224,6 +224,24 @@ float ShareOf(Cat c)
 const float BUDGET_MIN = 0.35f;
 const float BUDGET_MAX = 2.0f;
 
+// apex-patch (local) 172: behind or pushing, the army's shortfall weighs more and build power and economy over their share
+// give way further (t5 spent 42% on build power against a planned 14% while army sat at the 2x cap). Extractors, and
+// energy while it is short, keep the old floor (decide.as BudgetCatMult); defence and anti-air are not touched.
+float BudgetLo(Cat c)
+{
+	return (((c == ECONOMY) || (c == BUILDPOWER)) && Military::HopArmyFirst()) ? 0.1f : BUDGET_MIN;
+}
+float BudgetHi(Cat c)
+{
+	return ((c == ARMY) && Military::HopArmyFirst()) ? 4.f : BUDGET_MAX;
+}
+float BudgetBand(Cat c, float mult)
+{
+	const float lo = BudgetLo(c);
+	const float hi = BudgetHi(c);
+	return (mult > hi) ? hi : ((mult < lo) ? lo : mult);
+}
+
 float BudgetMult(Cat c)
 {
 	if (ai.GetTunable("apex_budget", TUNE_BUDGET) <= 0.f)
@@ -236,11 +254,7 @@ float BudgetMult(Cat c)
 	// the ranking between them is unchanged because they all scale together.
 	const float have = ShareOf(c);
 	const float mult = target / ((have > 0.001f) ? have : 0.001f);
-	if (mult > BUDGET_MAX)
-		return BUDGET_MAX;
-	if (mult < BUDGET_MIN)
-		return BUDGET_MIN;
-	return mult;
+	return BudgetBand(c, mult);   // 172
 }
 
 // BUDGET HOLD: an order that skips the draw pays the draw's price. While army is
@@ -290,22 +304,21 @@ float BudgetHoldMult(Cat c)
 		tot += gBdhOrd[i];
 	const float have = (tot > 1.f) ? (gSpent[c] + gBdhOrd[c]) / tot : 0.f;
 	const float mult = target / ((have > 0.001f) ? have : 0.001f);
-	if (mult > BUDGET_MAX)
-		return BUDGET_MAX;
-	if (mult < BUDGET_MIN)
-		return BUDGET_MIN;
-	return mult;
+	return BudgetBand(c, mult);   // 172
 }
 
 float BudgetHoldKeep(Cat c)
 {
 	if (!BudgetHoldOn() || (c == ARMY))
 		return 1.f;
-	const float a = BudgetHoldMult(ARMY);
+	float a = BudgetHoldMult(ARMY);
 	if (a <= 1.f)
 		return 1.f;
+	if (((c == DEFENCE) || (c == AIRDEF)) && (a > BUDGET_MAX))
+		a = BUDGET_MAX;   // 172: defence keeps its old limit
 	const float m = BudgetHoldMult(c);
-	return (m < 1.f) ? (m / a) : 1.f;
+	const float keep = (m < 1.f) ? (m / a) : 1.f;
+	return (keep < 0.1f) ? 0.1f : keep;   // 172: the wider band never closes a lab to hands
 }
 
 // A floor or hoist on `path` fires with probability BudgetHoldKeep; seeded like the line's draw.

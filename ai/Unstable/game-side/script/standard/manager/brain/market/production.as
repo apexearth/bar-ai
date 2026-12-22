@@ -4214,7 +4214,19 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			if ((rgHave < rgCap) && (rgHave < RezFleetCap()) && (gainM < rgGain))
 				gainM = rgGain;
 		}
-		const float vM = gainM / Catalog::gCostM[rezDef] * bdhKeep;
+		// apex-patch (local) 172: a push wants more rez bots than it began with: as good as the line's best unit until they stand
+		const float hopOldKeep = Brain::BUDGET_MIN / Brain::BUDGET_MAX;
+		const float hopKeep = (bdhKeep < hopOldKeep) ? hopOldKeep : bdhKeep;
+		if (Military::HopRezShort()) {
+			float hopTopV = 0.f;
+			for (uint hopVi = 0; hopVi < candV.length(); ++hopVi)
+				if (candV[hopVi] > hopTopV)
+					hopTopV = candV[hopVi];
+			const float hopGain = hopTopV * Catalog::gCostM[rezDef] / hopKeep;
+			if (gainM < hopGain)
+				gainM = hopGain;
+		}
+		const float vM = gainM / Catalog::gCostM[rezDef] * hopKeep;
 		if (gainM > 0.01f) {
 			candDef.insertLast(rezDef);
 			candV.insertLast(vM);

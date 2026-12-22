@@ -1866,6 +1866,10 @@ const float TUNE_AIR_PLAN_T1_MAX = 1.f;   // apex-patch (local) 167: T1 air labs
 const float TUNE_COM_HUNT_GRACE = 3.f;   // apex-patch (local) 168: whole seconds the commander's hunt keeps on a target it cannot see before it ends (1 = the old behaviour)
 const float TUNE_COM_HUNT_HOLD = 1.f;   // apex-patch (local) 170: a hunting commander takes no job and no hurt retreat, and gets the D-gun action the idle task lacks (0 = the old behaviour)
 const float TUNE_RAID_SQUAD = 1.f;   // [toggle 0/1] apex-patch (local) 171: a raid is answered by single new units near our bases, counted across the team; whole groups go only at a massive one (0 = every seat sends whole groups, as before)
+const float TUNE_HOLD_PUSH = 1.f;   // [toggle 0/1] apex-patch (local) 172: one team decision on our army against their estimated one: hold before the forward turrets, or push together; army spending first while behind or pushing (0 = the edge posts and stock attack groups, as before)
+const float TUNE_HOLD_PUSH_ARMY = 1.25f;   // apex-patch (local) 172: the army row's planned weight while pushing
+const float TUNE_HOLD_PUSH_REZ = 1.5f;   // apex-patch (local) 172: rez bots wanted in a push, times those owned when it began
+const float TUNE_BUILD_STAND = 0.5f;   // apex-patch (local) 172: a builder stays on an armed static while our army between the site and theirs is at least this share of theirs (0 = off; needs apex_hold_push)
 const float TUNE_COM_REZ_MAX = 4.f;   // apex-patch (local) 168: rez bots across the team that may hold a commander-corpse rescue at once (1 = the old behaviour)
 const float TUNE_HOST_SHORT_SPEED = 0.98f;   // apex-patch (local) 169: the sim speed (x the bar) under which the elections run at their average budget (GameLagging; was apex_lag_speed 0.98)
 const float TUNE_UPKEEP_BANK_FREE = 0.9f;   // apex-patch (local) 169: [share of storage] the unit-upkeep price is 0 while our metal bank is at or above this (2 = off)

@@ -612,7 +612,13 @@ bool HealStation(AIFloat3 &out at)
 
 bool RezStationPos(CCircuitUnit@ unit, AIFloat3 &out at)
 {
-	if (HealStation(at))
+	const bool hopHs = HealStation(at);
+	AIFloat3 hopSt;
+	if (Military::HopRezStation(hopSt)) {   // apex-patch (local) 172: behind the pushing groups
+		at = hopSt;
+		return true;
+	}
+	if (hopHs)
 		return true;
 	AIFloat3 lane;
 	if (ArmyFront(lane) < 0.f)
