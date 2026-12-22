@@ -1168,6 +1168,9 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// then it stays where it was priced
 		if ((w.spotId == SC_LRPC) && BgOn() && (BgSiteWhy(null, int(w.def.id), bgSpot) != ""))
 			bgSpot = w.pos;
+		// apex-patch (local) 205: and a launcher's may not be carried into a turret group's reach or onto a banned place
+		if ((w.spotId == SC_TACTICAL) && TgpClass(int(w.def.id)) && (TgpNudgeWhy(bgSpot) != ""))
+			bgSpot = w.pos;
 		return Requests::Take(unit, w.def, Task::BuildType(sbt),
 				Task::Priority::NORMAL, bgSpot, 300.f,
 				SQUARE_SIZE * 16.f);

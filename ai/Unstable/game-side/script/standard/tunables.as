@@ -1711,6 +1711,11 @@ const float TUNE_SUPER_GUN_PAY_S = 300.f;   // [s] apex-patch (local) 178: a sea
 const float TUNE_BIG_GUNS = 1.f;   // [toggle 0/1] apex-patch (local) 203: cannon sites inside the forward limit and tried for the builder, no zero-want skip for the super cannon's order, a banned site after a dead super order, a crew for the team's rising super cannon, dead orders released (0 = 178, 99r and 99v as before)
 const float TUNE_BIG_GUN_CREW = 3.f;   // [count] apex-patch (local) 203: hands of one seat on the team's rising super cannon at most, its own builder included
 const float TUNE_BIG_GUN_CREW_TEAM = 12.f;   // [count] apex-patch (local) 203: hands on it over the whole team at most
+const float TUNE_EMP_GROUPS = 1.f;   // [toggle 0/1] apex-patch (local) 205: strong turret groups are found, Paralyzers (and Catalyst, Perdition) are ordered where they reach one from outside its range and are crewed and retried like 203's cannons, and a finished Paralyzer fires for the heavies a script steers (0 = as before 205)
+const float TUNE_EMP_GROUP_M = 3000.f;   // [metal] apex-patch (local) 205: a turret group this costly is strong and needs a launcher
+const float TUNE_EMP_GROUP2_M = 8000.f;   // [metal] apex-patch (local) 205: a group this costly needs two launchers
+const float TUNE_EMP_RISING = 2.f;   // [count] apex-patch (local) 205: launchers ordered or rising over the whole team at most (one per seat)
+const float TUNE_EMP_CREW = 3.f;   // [count] apex-patch (local) 205: hands of one seat on the team's rising launcher at most, its own builder included (the team's: the same)
 // apex-patch (local) 99r: [share] a super gun's site is at most this far from home toward the enemy (0-1).
 const float TUNE_SUPER_GUN_FWD = 0.45f;
 // apex-patch (local) 99r: [share] starved share of the last minute at which the guns ask for energy and storage.

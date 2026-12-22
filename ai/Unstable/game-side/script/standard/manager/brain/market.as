@@ -85,6 +85,7 @@
 #include "market/protect_wall.as"   // the wall: perimeter slots ground defence fills
 #include "market/want_super.as"     // the strategic Want: gantry, silo, anti-nuke, big guns
 #include "market/biggun.as"         // apex-patch (local) 178: the team's every fifth long-range cannon is a super one
+#include "market/turretgroups.as"   // apex-patch (local) 205: strong turret groups, the Paralyzers served against them, D7's shots
 #include "market/want_assist.as"    // the assist Want
 #include "market/vscale.as"         // the scales the market compares, logged per minute (read-only)
 #include "market/want_reclaim.as"   // the obsolete-reclaim Want

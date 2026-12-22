@@ -193,9 +193,13 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Brain::YardWatch(); Perf::Add("up.yard", _t); }
 		{ double _t = Perf::T0(); Brain::FacExitWatch(); Perf::Add("up.facexit", _t); }
 		{ double _t = Perf::T0(); Brain::ExitPathClear(); Perf::Add("up.exitclear", _t); }
+		if (!ApexActive())
+			Market::TgpLetGoAll();   // apex-patch (local) 205: a launcher the script holds is the DLL's again when the seat is out of the game's team play
 	}
 	if (!ApexActive())
 		return;
+	Market::TgpWalkStep();   // apex-patch (local) 205: one step of the turret groups' look, every chunk; an early return when the patch is off or none is due
+	Market::TgpHeldTick();   // ... and a launcher the script holds for its shot is checked every chunk (an early return when none is held)
 	{ double _t = Perf::T0(); Market::DefReclaimStep(UP_CHUNKS); Perf::Add("up.defrec", _t); }
 	Military::FrStepTick();   // apex-patch (local) 204: one step of the fronts' look, every chunk (3 frames); an early return when none is under way
 	if (c == 0) {

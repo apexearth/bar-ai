@@ -1332,7 +1332,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		// place.
 		if ((sc != SC_GANTRY) && (sc != SC_LRPC) && !AntiThreatKnown(sc) && (SuperBill(d) >= budget * PlanMul(sc)))
 			{ GantryWhy(sc, "afford"); continue; }
-		if (Requests::LiveOfDef(Catalog::Def(d)))
+		// apex-patch (local) 205: a second launcher may be ordered while one is live only when a strong turret group still needs one and this
+		// builder has a legal site for it (and no duty or limit holds the seat's launchers back)
+		if (Requests::LiveOfDef(Catalog::Def(d)) && !((sc == SC_TACTICAL) && TgpClass(d) && (TgpHoldWhy() == "") && TgpGroupWant(unit, d)))
 			{ GantryWhy(sc, "live-request"); continue; }
 		if ((sc != SC_LRPC) && (sc != SC_TACTICAL) && (sc != SC_JUNO)
 				&& (SuperHave(sc) >= SuperTarget(sc)))
@@ -1413,6 +1415,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		if ((sc != SC_LRPC) && !AntiThreatKnown(sc) && (bill >= classBudget))
 			{ GantryWhy(sc, "afford"); continue; }   // cannot afford it; nothing else about it matters
 		AIFloat3 at;
+		int tgpMode = 0;       // apex-patch (local) 205: 1 a strong turret group's site, 2 the loss-driven site of 99r, 0 not a launcher's want
+		float tgpGain = 0.f;   // ... and the group's value
 		if (sc == SC_ANTINUKE) {
 			// INSURANCE HAS AN INCOME FLOOR, and the queue-jump below is what
 			// made it the first strategic build of every game: the anti-nuke is
@@ -1430,7 +1434,14 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			if (!AntiNukeSite(unit, at))
 				continue;
 		} else if (sc == SC_TACTICAL) {
-			if (!SiegeSite(unit, d, at))
+			if (TgpClass(d)) {   // apex-patch (local) 205: a strong group's site, else the loss-driven one
+				const string tgpHold = TgpHoldWhy();   // a duty that comes first, or a launcher rising already
+				if (tgpHold != "")
+					{ GantryWhy(sc, "tgp-" + tgpHold); continue; }
+				tgpMode = TgpSiteFor(unit, d, at, tgpGain);
+				if (tgpMode == 0)
+					{ GantryWhy(sc, "no-site:" + gSiegeSiteWhy); continue; }
+			} else if (!SiegeSite(unit, d, at))
 				{ GantryWhy(sc, "no-site:" + gSiegeSiteWhy); continue; }
 		} else {
 			if (LrPlain(d) && (ai.frame < gLbRestUntil))
@@ -1462,12 +1473,21 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				at = HighGroundNear(Catalog::Def(d), siege, 600.f);
 		}
 		const double _tSp = Perf::T0();
-		at = ProbedSite(Catalog::Def(d), Catalog::Def(int(unit.circuitDef.id)), at);
+		if (tgpMode != 1)   // apex-patch (local) 205: a group's site was found legal and tested for this builder already
+			at = ProbedSite(Catalog::Def(d), Catalog::Def(int(unit.circuitDef.id)), at);
 		Perf::Add("super.probe", _tSp);
 		if (sc == SC_GANTRY)   // apex-patch (local) 142: no further toward the enemy than the builder's own base
 			at = GgcGantSite(unit, Catalog::Def(d), at);
 		if (!OnMap(at))
 			{ GantryWhy(sc, "offmap"); continue; }
+		if (tgpMode == 2) {
+			// apex-patch (local) 205: D4, the loss-driven site keeps the rules of a group's: outside every known group's reach, not banned,
+			// safe for the builder and reached by it
+			const string tgpWhy = TgpSiteWhy(unit, d, at);
+			TgpSiteLog(d, at, tgpWhy);
+			if (tgpWhy != "")
+				{ GantryWhy(sc, "tgp-" + tgpWhy); continue; }
+		}
 		if ((sc == SC_LRPC) && BgOn() && !bgOrph) {
 			// apex-patch (local) 203: D1, the final site of either cannon kind must be inside the forward limit and not banned. A plain
 			// cannon whose moved site fails tries the home site once. The builder's own tests (safe, reach) are decide.as's, per builder:
@@ -1500,9 +1520,11 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		float lrpcInM = 0.f;
 		if (sc == SC_LRPC)
 			gain = LrpcGain(d, at, lrpcInM);
-		else if (sc == SC_TACTICAL)
+		else if (sc == SC_TACTICAL) {
 			gain = TacticalGain(d);
-		else if (sc == SC_JUNO)
+			if ((tgpMode == 1) && (tgpGain > gain))   // apex-patch (local) 205: D5, a strong group is worth its metal over 300 s
+				gain = tgpGain;
+		} else if (sc == SC_JUNO)
 			gain = JunoGain();
 		else if (sc == SC_SILO)
 			gain = ((gain > 0.f) ? gain : 0.f)
@@ -1629,6 +1651,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				+ " target=" + int(Military::gTurretPos.x) + "," + int(Military::gTurretPos.z)
 				+ " targetM=" + int(Military::gTurretM) + " targetR=" + int(Military::gTurretReach)
 				+ " at=" + int(at.x) + "," + int(at.z)
+				+ " tgp=" + tgpMode + " tgpGain=" + formatFloat(tgpGain, "", 0, 2) + " rising=" + gTgpRiseOwn + "/" + gTgpRiseTeam
 				+ " gain=" + formatFloat(gain, "", 0, 2)
 				+ " v=" + formatFloat(c.value * 1000.f, "", 0, 2));
 		}

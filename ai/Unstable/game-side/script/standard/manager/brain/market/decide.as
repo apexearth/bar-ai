@@ -259,6 +259,8 @@ int MemoKey(int slot, CCircuitUnit@ unit, bool flags = true)
 		k = k * 8 + (GantFirstHold() ? 1 : 0) + (OwnGantWanted() ? 2 : 0) + (AdvPlantHold() ? 4 : 0);   // 177: so does our own due gantry
 	if (slot == 12)   // 178: and the role to build a super cannon
 		k = k * 2 + (RgnMine() ? 1 : 0);
+	if ((slot == 12) && TgpOn())   // apex-patch (local) 205: and the turret groups that still need a launcher (their served signature)
+		k = k * 16 + (gTgpSerial % 16);
 	if (MemoPosSlot(slot)) {
 		if (gMemoCell <= 1.f)
 			gMemoCell = Brain::LightTowerRange();
@@ -1459,10 +1461,17 @@ void ChargeTrip(Want@ w, CCircuitUnit@ unit)
 	}
 	// apex-patch (local) 203: a cannon site this builder may not stand at (unsafe, or out of its reach) is no job for it; the want is
 	// shared by every builder of the def, so the test is per builder, here
-	if ((w.kind == WK_SUPER) && BgOn() && (w.def !is null) && (IsSuperGun(int(w.def.id)) || LrPlain(int(w.def.id)))) {
+	if ((w.kind == WK_SUPER) && (BgOn() || TgpOn()) && (w.def !is null) && BgOrderClass(int(w.def.id))) {   // apex-patch (local) 205: and a launcher
 		const string cgWhy = BgBuilderWhy(unit, int(w.def.id), w.pos);
 		if (cgWhy != "") {
-			BgSiteLog(int(w.def.id), w.pos, cgWhy);
+			if (TgpClass(int(w.def.id)))
+				TgpSiteLog(int(w.def.id), w.pos, cgWhy);
+			else
+				BgSiteLog(int(w.def.id), w.pos, cgWhy);
+			w.value = 0.f;
+			return;
+		}
+		if (TgpClass(int(w.def.id)) && !TgpStillWanted(int(w.def.id), w.pos)) {   // the group it was for is served by now
 			w.value = 0.f;
 			return;
 		}
@@ -4290,7 +4299,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	}
 	// apex-patch (local) 203 (D4): the team's rising super cannon takes the hands the ordinary draw would have used, after
 	// the front turret work, the gantry crew and the panic rules above
-	if (BgOn() && (why == "draw") && !aaPanic && !superPush && !coverPush && !floorPush && !cvfPush && !HardEStall()) {
+	if ((BgOn() || TgpOn()) && (why == "draw") && !aaPanic && !superPush && !coverPush && !floorPush && !cvfPush && !HardEStall()) {
 		Want@ bgcW = ProposeBigGunCrew(unit);
 		if ((bgcW !is null) && (bgcW.kind == WK_ASSIST)) {
 			ranked.insertAt(0, bgcW);
@@ -4662,8 +4671,8 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 					+ ((why == "isthsea") ? "yard" : "nano") + " n=" + gIsNanoN + " at=" + int(ranked[i].pos.x) + ","
 					+ int(ranked[i].pos.z) + ((gIsBackup != gIsNear) ? " backup" : ""));
 			}
-			if (BgOn() && (ranked[i].kind == WK_SUPER) && (ranked[i].def !is null) && (t.buildDef !is null)
-					&& (t.buildDef.id == ranked[i].def.id) && (IsSuperGun(int(ranked[i].def.id)) || LrPlain(int(ranked[i].def.id))))
+			if ((BgOn() || TgpOn()) && (ranked[i].kind == WK_SUPER) && (ranked[i].def !is null) && (t.buildDef !is null)
+					&& (t.buildDef.id == ranked[i].def.id) && BgOrderClass(int(ranked[i].def.id)))   // 205: and a launcher
 				BgNoteOrder(t, unit);   // apex-patch (local) 203 (D5): who was given the order
 			if ((depth == 0) && BgOn()) {   // apex-patch (local) 203
 				if ((why == "biggun") && (ranked[i].def !is null) && (t.buildDef !is null) && (t.buildDef.id == ranked[i].def.id)) {
@@ -4672,7 +4681,8 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 						+ int(ranked[i].pos.x) + "," + int(ranked[i].pos.z) + " by=" + unit.circuitDef.GetName() + " #" + unit.id);
 				} else if (why == "bgcrew")
 					BgHelpSent(unit, ranked[i], t);
-			}
+			} else if ((depth == 0) && TgpOn() && (why == "bgcrew"))   // apex-patch (local) 205: a launcher's crew, with the cannons' switch off
+				BgHelpSent(unit, ranked[i], t);
 			if (ranked[i].kind == WK_MEXUP)
 				++gMuStarted;
 			// The execution just changed the counts that priced this kind --
@@ -4729,6 +4739,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 				gIncGun[int(unit.id)] = (depth == 0)
 						&& (isKeep || (why == "cover") || (why == "aa") || (why == "defpanic")
 							|| (BgOn() && ((why == "biggun") || (why == "bgcrew")))   // apex-patch (local) 203: the walk to the big cannon and the hand sent to help it are held
+								|| (TgpOn() && (why == "bgcrew"))   // 205: and to a launcher
 							// apex-patch (local) 118: the forced front-tower order, priced near 0, was dropped by the next election
 							|| (((why == "heavyfront") || (why == "heavyscreen") || (why == "leaktower") || (why == "raidpost") || (why == "gantguard"))   // 142; 159
 								&& (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_DEF)

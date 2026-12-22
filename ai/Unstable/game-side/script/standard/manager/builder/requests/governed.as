@@ -507,6 +507,11 @@ uint SiteWorkerCap(const CCircuitDef@ want)
 		if (n < bgCrew)
 			n = bgCrew;
 	}
+	if ((want !is null) && Market::TgpClass(int(want.id))) {   // apex-patch (local) 205: the same for a launcher (apex_emp_crew)
+		const uint tgpCrew = uint(ai.GetTunable("apex_emp_crew", TUNE_EMP_CREW));
+		if (n < tgpCrew)
+			n = tgpCrew;
+	}
 	return n;
 }
 

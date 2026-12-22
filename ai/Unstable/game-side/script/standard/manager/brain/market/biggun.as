@@ -91,6 +91,7 @@ string RgnWhyNot(float rgnB)
 void BigGunTick()
 {
 	BgTick();   // apex-patch (local) 203: the crew, the dead orders and the cannon sites' ban (own 2 s clock)
+	TgpTick();   // apex-patch (local) 205: the turret groups ranked and served, and D7's shots (a no-op with apex_emp_groups 0, past giving back a held launcher)
 	if (ai.frame < gRgnAt)
 		return;
 	gRgnAt = ai.frame + 5 * SECOND;
@@ -338,9 +339,22 @@ bool BgAdoptOk(CCircuitUnit@ bgU, const CCircuitDef@ bgDef, const AIFloat3& in b
 	if ((bgU is null) || (bgDef is null))
 		return true;
 	const int bgD = int(bgDef.id);
-	if ((!IsSuperGun(bgD) && !LrPlain(bgD)) || !BgOn())
+	if (!BgOrderClass(bgD))   // apex-patch (local) 205: and a launcher, while apex_emp_groups is on
 		return true;
 	return BgBuilderWhy(bgU, bgD, bgAt) == "";
+}
+
+// apex-patch (local) 205: the defs whose orders 203's dead-order sweep, hand notes, adoption test and retry work on: both cannon kinds
+// while apex_big_guns is on, and the tactical launchers while apex_emp_groups is on (each exactly as before when its switch is 0)
+bool BgOrderClass(int bgD)
+{
+	return (BgOn() && (IsSuperGun(bgD) || LrPlain(bgD))) || TgpClass(bgD);
+}
+
+// ... and those whose frames get a crew: a super cannon (apex_big_guns), a launcher (apex_emp_groups)
+bool BgFrameClass(int bgD)
+{
+	return (BgOn() && IsSuperGun(bgD)) || TgpClass(bgD);
 }
 
 // D6: one site line per def per 30 s
@@ -364,9 +378,12 @@ void BgRestDef(int bgD)
 // D3: a super cannon's order died with no frame standing (a release is flagged, Requests::gReleasing, and never gets here)
 void BgTaskGone(IUnitTask@ bgT, int bgD)
 {
-	if (!BgOn() || (bgT is null) || !IsSuperGun(bgD) || (bgT.target !is null))
+	if ((bgT is null) || (bgT.target !is null))
 		return;
-	BgNoteFail(bgT.GetBuildPos(), "died");
+	if (BgOn() && IsSuperGun(bgD))
+		BgNoteFail(bgT.GetBuildPos(), "died");
+	else if (TgpClass(bgD))
+		TgpNoteFail(bgT.GetBuildPos(), "died");   // apex-patch (local) 205: a launcher's order died with no frame standing
 }
 
 // ---- the team's rising super cannon, and our hands on it ----
@@ -378,11 +395,13 @@ array<int> gBgTrId, gBgTrAt;                   // our frames being timed, for th
 array<AIFloat3> gBgTrPos;
 array<int> gBgSupDefs;
 bool gBgSupDefsOk = false;
+array<int> gBgTrDef;                           // apex-patch (local) 205: the def of each frame being timed
 int gBgOwnT2 = 0;                              // our T2 constructors that may help
 array<int> gBgHelpU, gBgHelpF;                 // our helpers on a guard (not on the build itself): unit, the frame
 array<AIFloat3> gBgHelpP;
 int gBgFit = 0;                                // our constructors that may help, of any tier
 int gBgBusyT2 = 0, gBgBusyAll = 0;             // of them, those on a rising super cannon (its order or a note)
+int gBgBusyLauT2 = 0, gBgBusyLauAll = 0;       // apex-patch (local) 205: and those on a rising launcher, counted apart (a seat keeps one constructor free of both)
 int gBgCrewUnit = -1;
 int gBgTickAt = -999999;
 int gBgDeadAt = 0;
@@ -411,7 +430,7 @@ bool BgNoteLive(uint bgI)
 // Is this unit helping a super cannon on a guard? (172's stay rule asks, holdpush.as)
 bool BgHelps(CCircuitUnit@ bgU)
 {
-	if ((bgU is null) || !BgOn())
+	if ((bgU is null) || (!BgOn() && !TgpOn()))   // apex-patch (local) 205: or the launchers' crew
 		return false;
 	const int bgI = gBgHelpU.find(int(bgU.id));
 	return (bgI >= 0) && BgNoteLive(uint(bgI));
@@ -452,9 +471,11 @@ void BgScan()
 	gBgFrPos.resize(0);
 	gBgFrDone.resize(0);
 	gBgFrOwn.resize(0);
-	for (uint bgQ = 0; bgQ < gBgSupDefs.length(); ++bgQ) {
-		const int bgSd = gBgSupDefs[bgQ];
-		if (!ComRowsOk(bgSd))
+	TgpLauInit();   // apex-patch (local) 205: the launcher defs, after the cannon defs, are scanned too while apex_emp_groups is on
+	const uint bgSupN = gBgSupDefs.length();
+	for (uint bgQ = 0; bgQ < bgSupN + gTgpLauDefs.length(); ++bgQ) {
+		const int bgSd = (bgQ < bgSupN) ? gBgSupDefs[bgQ] : gTgpLauDefs[bgQ - bgSupN];
+		if (!BgFrameClass(bgSd) || !ComRowsOk(bgSd))
 			continue;
 		const array<int>@ bgRows = ComRows(bgSd);
 		for (uint bgK = 0; (bgRows !is null) && (bgK < bgRows.length()); ++bgK) {
@@ -480,7 +501,7 @@ void BgScan()
 	const array<float>@ bgAb = ai.GetAllyBuilds();
 	for (uint bgA = 0; (bgAb !is null) && (bgA + 4 < bgAb.length()); bgA += 5) {
 		const int bgAd = int(bgAb[bgA + 2]);
-		if (!IsSuperGun(bgAd) || (bgAb[bgA + 4] >= 1.f))
+		if (!BgFrameClass(bgAd) || (bgAb[bgA + 4] >= 1.f))
 			continue;
 		AIFloat3 bgAp(bgAb[bgA], 0.f, bgAb[bgA + 1]);
 		bgAp.y = ai.GetElevationAt(bgAp);
@@ -492,10 +513,12 @@ void BgScan()
 	gBgFit = 0;
 	gBgBusyT2 = 0;
 	gBgBusyAll = 0;
+	gBgBusyLauT2 = 0;
+	gBgBusyLauAll = 0;
 	for (uint bgW = 0; bgW < gWorkers.length(); ++bgW) {
 		CCircuitUnit@ bgU = gWorkers[bgW];
 		if ((bgU !is null) && (bgU.task !is null) && !bgU.task.IsDead() && (bgU.task.GetType() == Task::Type::BUILDER)
-			&& (bgU.task.buildDef !is null) && (IsSuperGun(int(bgU.task.buildDef.id)) || LrPlain(int(bgU.task.buildDef.id))))
+			&& (bgU.task.buildDef !is null) && BgOrderClass(int(bgU.task.buildDef.id)))
 			BgNoteHand(bgU.task, ai.frame);   // D5: a builder is on this order
 		if (!BgHandFit(bgU))
 			continue;
@@ -513,9 +536,15 @@ void BgScan()
 		const int bgFi = gBgFrId.find(int(bgOn.id));
 		if (bgFi >= 0) {
 			++gBgFrHands[uint(bgFi)];
-			++gBgBusyAll;
-			if (bgT2)
-				++gBgBusyT2;
+			if (TgpClass(gBgFrDef[uint(bgFi)])) {   // apex-patch (local) 205: a launcher's hand is counted apart
+				++gBgBusyLauAll;
+				if (bgT2)
+					++gBgBusyLauT2;
+			} else {
+				++gBgBusyAll;
+				if (bgT2)
+					++gBgBusyT2;
+			}
 		}
 	}
 	for (uint bgN = 0; bgN < gBgHelpU.length(); ++bgN) {
@@ -524,9 +553,17 @@ void BgScan()
 			++gBgFrHands[uint(bgFj)];
 			CCircuitUnit@ bgNu = ai.GetTeamUnit(Id(gBgHelpU[bgN]));
 			if (bgNu !is null) {
-				++gBgBusyAll;
-				if (DefTier(int(bgNu.circuitDef.id)) >= 2)
-					++gBgBusyT2;
+				const bool bgNl = TgpClass(gBgFrDef[uint(bgFj)]);
+				if (bgNl)
+					++gBgBusyLauAll;
+				else
+					++gBgBusyAll;
+				if (DefTier(int(bgNu.circuitDef.id)) >= 2) {
+					if (bgNl)
+						++gBgBusyLauT2;
+					else
+						++gBgBusyT2;
+				}
 			}
 		}
 	}
@@ -536,20 +573,26 @@ void BgScan()
 			gBgTrId.insertLast(gBgFrId[bgJ]);
 			gBgTrAt.insertLast(ai.frame);
 			gBgTrPos.insertLast(gBgFrPos[bgJ]);
+			gBgTrDef.insertLast(gBgFrDef[bgJ]);
 		}
 	}
 	for (int bgT2 = int(gBgTrId.length()) - 1; bgT2 >= 0; --bgT2) {
 		const uint bgTu = uint(bgT2);
 		if (gBgFrId.find(gBgTrId[bgTu]) >= 0)
 			continue;
-		if (ai.GetTeamUnit(Id(gBgTrId[bgTu])) is null)
-			BgBanSite(gBgTrPos[bgTu], "lost");
-		else
-			AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=done frame=#" + gBgTrId[bgTu] + " s="
+		if (ai.GetTeamUnit(Id(gBgTrId[bgTu])) is null) {
+			if (TgpClass(gBgTrDef[bgTu]))
+				TgpBanSite(gBgTrPos[bgTu], "lost");   // apex-patch (local) 205: a launcher's frame lost
+			else
+				BgBanSite(gBgTrPos[bgTu], "lost");
+		} else {
+			AiLog(Factory::T() + "apex: " + TgpTag(gBgTrDef[bgTu]) + " t=" + ai.teamId + " ev=done frame=#" + gBgTrId[bgTu] + " s="
 				+ ((ai.frame - gBgTrAt[bgTu]) / SECOND));
+		}
 		gBgTrId.removeAt(bgTu);
 		gBgTrAt.removeAt(bgTu);
 		gBgTrPos.removeAt(bgTu);
+		gBgTrDef.removeAt(bgTu);
 	}
 }
 
@@ -595,7 +638,7 @@ void BgPublish(uint bgFi)
 Want@ ProposeBigGunCrew(CCircuitUnit@ bgU)
 {
 	Want@ bgW = Want();
-	if (!BgOn() || (gBgFrId.length() == 0) || !BgHandFit(bgU))
+	if ((!BgOn() && !TgpOn()) || (gBgFrId.length() == 0) || !BgHandFit(bgU))
 		return bgW;
 	const int bgUd = int(bgU.circuitDef.id);
 	if ((gBgOwnT2 > 0) && (DefTier(bgUd) < 2))
@@ -605,35 +648,41 @@ Want@ ProposeBigGunCrew(CCircuitUnit@ bgU)
 	if ((int(bgU.id) >= 0) && (int(bgU.id) < int(gIncTask.length())) && (gIncTask[uint(int(bgU.id))] !is null)
 		&& !gIncTask[uint(int(bgU.id))].IsDead())
 		return bgW;
-	if ((gBgOwnT2 > 0) ? (gBgOwnT2 - gBgBusyT2 < 2) : (gBgFit - gBgBusyAll < 2))
+	if ((gBgOwnT2 > 0) ? (gBgOwnT2 - gBgBusyT2 - gBgBusyLauT2 < 2) : (gBgFit - gBgBusyAll - gBgBusyLauAll < 2))   // 205: free of both kinds
 		return bgW;
 	const int bgSeatMax = int(ai.GetTunable("apex_big_gun_crew", TUNE_BIG_GUN_CREW));
 	const int bgTeamMax = int(ai.GetTunable("apex_big_gun_crew_team", TUNE_BIG_GUN_CREW_TEAM));
+	const int bgEmpMax = int(ai.GetTunable("apex_emp_crew", TUNE_EMP_CREW));   // apex-patch (local) 205: a launcher's frame, seat and team alike
 	const AIFloat3 bgHere = bgU.GetPos(ai.frame);
 	const float bgSp = (Catalog::gSpeed[bgUd] > 1.f) ? Catalog::gSpeed[bgUd] : 1.f;
 	const float bgBp = (Catalog::gBuildPower[bgUd] > 1.f) ? Catalog::gBuildPower[bgUd] : 1.f;
 	int bgBest = -1;
+	bool bgBestLau = false;
 	float bgBestD = 0.f;
 	int bgBestN = 0;
 	for (uint bgI = 0; bgI < gBgFrId.length(); ++bgI) {
 		const AIFloat3 bgP = gBgFrPos[bgI];
+		const bool bgLau = TgpClass(gBgFrDef[bgI]);
 		// the cheap counts first, the reach and threat tests (engine calls) last
 		const int bgSeat = BgSeatHands(bgI, bgU);
-		if (bgSeat >= bgSeatMax)
+		if (bgSeat >= (bgLau ? bgEmpMax : bgSeatMax))
 			continue;
 		const int bgN = bgSeat + BgMateHands(gBgFrId[bgI]);
-		if (bgN >= bgTeamMax)
+		if (bgN >= (bgLau ? bgEmpMax : bgTeamMax))
 			continue;
 		const float bgDist = bgHere.distance2D(bgP);
 		// the hands on it are done before this one arrives
 		if ((bgN > 0) && (bgDist / bgSp > Catalog::gBuildTime[gBgFrDef[bgI]] * (1.f - gBgFrDone[bgI]) / (bgBp * float(bgN))))
 			continue;
-		if ((bgBest >= 0) && (bgDist >= bgBestD))
+		if ((bgBest >= 0) && (bgLau == bgBestLau) && (bgDist >= bgBestD))
 			continue;   // not nearer than the one found: no tests for it
+		if ((bgBest >= 0) && bgLau && !bgBestLau)
+			continue;   // apex-patch (local) 205: a super cannon's frame outranks a launcher's, near or far
 		if (!BgReach(bgU, gBgFrDef[bgI], bgP) || (Builder::ThreatFor(bgU, bgP) > Builder::CON_THREAT_VETO))
 			continue;
-		if ((bgBest < 0) || (bgDist < bgBestD)) {
+		if ((bgBest < 0) || (bgBestLau && !bgLau) || (bgDist < bgBestD)) {
 			bgBest = int(bgI);
+			bgBestLau = bgLau;
 			bgBestD = bgDist;
 			bgBestN = bgN;
 		}
@@ -690,9 +739,17 @@ void BgHelpSent(CCircuitUnit@ bgU, Want@ bgW, IUnitTask@ bgT)
 		gBgHelpP.insertLast(bgW.pos);
 	}
 	++gBgHelpN;
-	++gBgBusyAll;   // till the next scan: a second hand asking within 2 s must not be the seat's last free one
-	if (DefTier(int(bgU.circuitDef.id)) >= 2)
-		++gBgBusyT2;
+	const bool bgLauHand = TgpClass((bgW.def is null) ? -1 : int(bgW.def.id));   // apex-patch (local) 205: a launcher's hand is counted apart
+	if (bgLauHand)
+		++gBgBusyLauAll;   // till the next scan: a second hand asking within 2 s must not be the seat's last free one
+	else
+		++gBgBusyAll;
+	if (DefTier(int(bgU.circuitDef.id)) >= 2) {
+		if (bgLauHand)
+			++gBgBusyLauT2;
+		else
+			++gBgBusyT2;
+	}
 	int bgN = 1;
 	bool bgOwn = false;
 	const int bgFi = gBgFrId.find(bgF);
@@ -703,7 +760,7 @@ void BgHelpSent(CCircuitUnit@ bgU, Want@ bgW, IUnitTask@ bgT)
 		bgOwn = gBgFrOwn[bgU2];
 		BgPublish(bgU2);   // this hand is on it from the next tick; the others must not count the place as free till then
 	}
-	AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=help " + bgU.circuitDef.GetName() + " #" + bgU.id + " frame=#" + bgF
+	AiLog(Factory::T() + "apex: " + TgpTag((bgW.def is null) ? -1 : int(bgW.def.id)) + " t=" + ai.teamId + " ev=help " + bgU.circuitDef.GetName() + " #" + bgU.id + " frame=#" + bgF
 		+ (bgOwn ? (" owner=t" + ai.teamId) : " owner=ally") + " hands=" + bgN + " team=" + (bgN + BgMateHands(bgF))
 		+ " d=" + int(bgU.GetPos(ai.frame).distance2D(bgW.pos)) + " via=" + ((bgT.buildDef is null) ? "guard" : "build"));
 }
@@ -755,12 +812,14 @@ int BgOrdFind(IUnitTask@ bgT)
 // Execute took this order for this builder (decide.as)
 void BgNoteOrder(IUnitTask@ bgT, CCircuitUnit@ bgU)
 {
-	if (!BgOn() || (bgT is null) || (bgU is null) || (BgOrdFind(bgT) >= 0))
+	if ((!BgOn() && !TgpOn()) || (bgT is null) || (bgU is null) || (BgOrdFind(bgT) >= 0))   // apex-patch (local) 205: or the launchers'
 		return;
 	gBgOrdTask.insertLast(bgT);
 	gBgOrdHand.insertLast(ai.frame);
 	gBgOrdUnit.insertLast(int(bgU.id));
 	gBgOrdEver.insertLast(false);
+	if ((bgT.buildDef !is null) && TgpClass(int(bgT.buildDef.id)))
+		TgpNoteOrdered(bgT.GetBuildPos(), int(bgT.buildDef.id));   // apex-patch (local) 205: counted as served and rising at once, and published
 }
 
 // a builder is on the order now (the 2 s scan and the 5 s sweep)
@@ -814,7 +873,7 @@ void BgDeadOrders()
 		if ((bgK is null) || bgK.IsDead() || (bgK.GetType() != Task::Type::BUILDER) || (bgK.buildDef is null))
 			continue;
 		const int bgD = int(bgK.buildDef.id);
-		if (!IsSuperGun(bgD) && !LrPlain(bgD))
+		if (!BgOrderClass(bgD))
 			continue;
 		const int bgMade = (bgI < Requests::gLiveAt.length()) ? Requests::gLiveAt[bgI] : ai.frame;
 		if ((Requests::Workers(bgK) > 0) || (bgK.target !is null)) {
@@ -844,16 +903,20 @@ void BgDeadOrders()
 		const int bgGiven = (bgOj >= 0) ? gBgOrdUnit[uint(bgOj)] : -1;
 		const AIFloat3 bgAt = bgQ.GetBuildPos();
 		const int bgDef = int(bgQ.buildDef.id);
-		AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=drop def=" + bgQ.buildDef.GetName() + " at=" + int(bgAt.x) + ","
+		AiLog(Factory::T() + "apex: " + TgpTag(int(bgQ.buildDef.id)) + " t=" + ai.teamId + " ev=drop def=" + bgQ.buildDef.GetName() + " at=" + int(bgAt.x) + ","
 			+ int(bgAt.z) + " s=" + BG_DEAD_S + " staffed=" + (bgEver ? 1 : 0));
 		const bool bgPrevRel = Requests::gReleasing;
 		Requests::gReleasing = true;   // a release, not a failed site
 		bgQ.Abort();
 		Requests::gReleasing = bgPrevRel;
-		if (!bgEver && IsSuperGun(bgDef) && (bgGiven >= 0)) {
+		if (!bgEver && (IsSuperGun(bgDef) || TgpClass(bgDef)) && (bgGiven >= 0)) {
 			CCircuitUnit@ bgBu = ai.GetTeamUnit(Id(bgGiven));
-			if ((bgBu !is null) && !BgReach(bgBu, bgDef, bgAt))
-				BgBanSite(bgAt, "unreached");   // the builder it was given to cannot reach it: a real verdict, at once
+			if ((bgBu !is null) && !BgReach(bgBu, bgDef, bgAt)) {
+				if (TgpClass(bgDef))
+					TgpBanSite(bgAt, "unreached");   // apex-patch (local) 205: the same for a launcher
+				else
+					BgBanSite(bgAt, "unreached");   // the builder it was given to cannot reach it: a real verdict, at once
+			}
 		}
 	}
 }
@@ -862,7 +925,7 @@ void BgTick()
 	if (ai.frame - gBgTickAt < 2 * SECOND)
 		return;
 	gBgTickAt = ai.frame;
-	if (!BgOn()) {
+	if (!BgOn() && !TgpOn()) {   // apex-patch (local) 205: the scan also serves the launchers' crew
 		if (gBgHelpU.length() > 0) {
 			gBgHelpU.resize(0);
 			gBgHelpF.resize(0);
