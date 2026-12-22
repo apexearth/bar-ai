@@ -402,7 +402,9 @@ AIFloat3 SuperSite(CCircuitUnit@ unit, int sc, CCircuitDef@ def = null)
 {
 	const AIFloat3 here = unit.GetPos(ai.frame);
 	if (sc == SC_LRPC) {
-		const AIFloat3 flat = SuperSite(unit, SC_HEAVY);
+		AIFloat3 flat = SuperSite(unit, SC_HEAVY);
+		if ((def !is null) && IsSuperGun(int(def.id)))   // apex-patch (local) 99r: reach two of their bases
+			flat = SuperGunSite(def, flat);
 		return HighGroundNear(def, flat, 600.f);
 	}
 	if ((sc == SC_LRPC) || (sc == SC_HEAVY)) {
@@ -1228,7 +1230,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			// turrets our army dies to.
 			AIFloat3 foe, siege;
 			float foeR = 0.f, foeM = 0.f;
-			if ((sc == SC_LRPC) && Military::TurretTarget(foe, foeR, foeM)
+			if ((sc == SC_LRPC) && !IsSuperGun(d) && Military::TurretTarget(foe, foeR, foeM)   // 99r
 					&& (at.distance2D(foe) > Catalog::gMaxRange[d])
 					&& SiegeSite(unit, d, siege))
 				at = HighGroundNear(Catalog::Def(d), siege, 600.f);
@@ -1639,6 +1641,115 @@ int MobAnLabOrder(const array<int>@ prods)
 			maBest = d;
 	}
 	return maBest;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 99r: SUPER GUNS (Ragnarok, Calamity, Starfall; user 2026-12-10: "keep the item on auto fire")
+// are told apart from Berthas by cost, and are sited where their reach covers at least two enemy bases ("the build
+// location should be somewhere that can hit at least 2 enemy bases at once").
+//------------------------------------------------------------------------------
+bool IsSuperGun(int d)
+{
+	return Catalog::ValidId(d) && !Catalog::gMobile[d] && (SuperClassOf(d) == SC_LRPC)
+		&& (ai.GetTunable("apex_super_gun_auto", TUNE_SUPER_GUN_AUTO) > 0.f)
+		&& (Catalog::gCostM[d] >= ai.GetTunable("apex_super_gun_m", TUNE_SUPER_GUN_M));
+}
+
+int SgCount(const array<AIFloat3>& in sgBases, const AIFloat3& in at, float reach)
+{
+	int sgC = 0;
+	for (uint b = 0; b < sgBases.length(); ++b) {
+		if (sgBases[b].distance2D(at) <= reach)
+			++sgC;
+	}
+	return sgC;
+}
+
+array<int> gSupSiteDef;
+array<int> gSupSiteAt;
+array<AIFloat3> gSupSitePos;
+
+AIFloat3 SuperGunSite(CCircuitDef@ def, const AIFloat3& in stock)
+{
+	const int sgD = int(def.id);
+	const int sgI = gSupSiteDef.find(sgD);
+	if ((sgI >= 0) && (ai.frame - gSupSiteAt[uint(sgI)] < 60 * SECOND))
+		return gSupSitePos[uint(sgI)];
+	// their bases: known factories, grouped within 2,500
+	array<AIFloat3> sgB;
+	array<float> sgW;
+	const int sgTot = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int e = 0; e < sgTot; ++e) {
+		const int ed = aiEnemyMgr.GetEnemyUnitDefAt(e);
+		if ((ed <= 0) || (ed > Catalog::gDefCount) || Catalog::gMobile[ed] || (Catalog::gBuildsList[ed].length() == 0))
+			continue;
+		const int sgLos = aiEnemyMgr.GetEnemyUnitLosAt(e);
+		if ((sgLos < 0) || ((sgLos & (8 | 32 | 64)) != 0))
+			continue;
+		const AIFloat3 sgEp = aiEnemyMgr.GetEnemyUnitPosAt(e);
+		if (!OnMap(sgEp))
+			continue;
+		int sgNear = -1;
+		for (uint b = 0; b < sgB.length(); ++b) {
+			if (sgB[b].distance2D(sgEp) < 2500.f) {
+				sgNear = int(b);
+				break;
+			}
+		}
+		if (sgNear < 0) {
+			sgB.insertLast(sgEp);
+			sgW.insertLast(1.f);
+		} else {
+			const uint sgBn = uint(sgNear);
+			AIFloat3 sgMid = sgB[sgBn];
+			sgMid.x = (sgMid.x * sgW[sgBn] + sgEp.x) / (sgW[sgBn] + 1.f);
+			sgMid.z = (sgMid.z * sgW[sgBn] + sgEp.z) / (sgW[sgBn] + 1.f);
+			sgB[sgBn] = sgMid;
+			sgW[sgBn] += 1.f;
+		}
+	}
+	const float sgR = 0.9f * Catalog::gMaxRange[sgD];
+	const float sgFwd = ai.GetTunable("apex_super_gun_fwd", TUNE_SUPER_GUN_FWD);
+	AIFloat3 sgBest = stock;
+	int sgBestN = SgCount(sgB, stock, sgR);
+	float sgBestF = Military::ForwardFraction(stock);
+	float sgBestD = 0.f;
+	if ((sgB.length() > 0) && (sgR > 0.f)) {
+		const float sgMw = float(AiTerrainWidth());
+		const float sgMh = float(AiTerrainHeight());
+		for (float sgX = 256.f; sgX < sgMw; sgX += 512.f) {
+			for (float sgZ = 256.f; sgZ < sgMh; sgZ += 512.f) {
+				const AIFloat3 sgP = AIFloat3(sgX, 0.f, sgZ);
+				if (ai.GetElevationAt(sgP) <= 0.f)
+					continue;
+				const float sgF = Military::ForwardFraction(sgP);
+				if (sgF > sgFwd)
+					continue;
+				const int sgN = SgCount(sgB, sgP, sgR);
+				if ((sgN <= 0) || (sgN < sgBestN))   // no base in reach: never moves the gun off the stock site
+					continue;
+				const float sgDd = sgP.distance2D(stock);
+				if ((sgN > sgBestN) || (sgF < sgBestF - 0.02f) || ((sgF <= sgBestF + 0.02f) && (sgDd < sgBestD))) {
+					sgBest = sgP;
+					sgBestN = sgN;
+					sgBestF = sgF;
+					sgBestD = sgDd;
+				}
+			}
+		}
+	}
+	AiLog(Factory::T() + "apex: super-site t=" + ai.teamId + " def=" + def.GetName() + " bases=" + sgBestN + "/"
+		+ sgB.length() + " fwd=" + NnF(sgBestF, 2) + " at=" + int(sgBest.x) + "," + int(sgBest.z)
+		+ " stock=" + int(stock.x) + "," + int(stock.z));
+	if (sgI >= 0) {
+		gSupSiteAt[uint(sgI)] = ai.frame;
+		gSupSitePos[uint(sgI)] = sgBest;
+	} else {
+		gSupSiteDef.insertLast(sgD);
+		gSupSiteAt.insertLast(ai.frame);
+		gSupSitePos.insertLast(sgBest);
+	}
+	return sgBest;
 }
 
 }  // namespace Market

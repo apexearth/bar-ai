@@ -1515,6 +1515,26 @@ const float TUNE_MOBILE_AN_MAX = 6.f;
 const float TUNE_MOBILE_AN_ECO_E = 1500.f;
 // apex-patch (local) 99q: [count] most naval anti-nukes kept for energy.
 const float TUNE_MOBILE_AN_ECO_MAX = 4.f;
+// apex-patch (local) 99r: [toggle 0/1] super guns aim themselves and are fed and sited (below). 0 = stock.
+const float TUNE_SUPER_GUN_AUTO = 1.f;
+// apex-patch (local) 99r: [metal] an LRPC costing at least this is a super gun (Ragnarok 70k; a Bertha a few k).
+const float TUNE_SUPER_GUN_M = 20000.f;
+// apex-patch (local) 99r: [share] a super gun's site is at most this far from home toward the enemy (0-1).
+const float TUNE_SUPER_GUN_FWD = 0.45f;
+// apex-patch (local) 99r: [share] starved share of the last minute at which the guns ask for energy and storage.
+const float TUNE_GUN_STARVE = 0.25f;
+// apex-patch (local) 99r: [share] of the guns' full fire rate asked of the energy economy while starved.
+const float TUNE_GUN_FIRE_SHARE = 1.f;
+// apex-patch (local) 99r: [E] energy per shot and [E/s] at full rate, from this game version's unit files
+// (override per def with apex_gun_shot_e_<name>, apex_gun_rate_e_<name>). Starfall's charger feeds its salvo: shot 0.
+const float TUNE_GUN_SHOT_E_ARMVULC = 15000.f;
+const float TUNE_GUN_SHOT_E_CORBUZZ = 18000.f;
+const float TUNE_GUN_SHOT_E_LEGSTARFALL = 0.f;
+const float TUNE_GUN_SHOT_E_OTHER = 20000.f;
+const float TUNE_GUN_RATE_E_ARMVULC = 25000.f;
+const float TUNE_GUN_RATE_E_CORBUZZ = 24000.f;
+const float TUNE_GUN_RATE_E_LEGSTARFALL = 25714.f;
+const float TUNE_GUN_RATE_E_OTHER = 25000.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

@@ -50,6 +50,33 @@ bool LrWorth(int d, int los, const AIFloat3& in p)
 	return Military::ForwardFraction(p) < 0.5f;
 }
 
+// apex-patch (local) 99r: a super gun is never held (user 2026-12-10: "keep the item on auto fire"): one held
+// before is stopped and handed back to its own aim, once.
+array<int> gLrFreed;
+void LrFreeSuper(int d)
+{
+	array<CCircuitUnit@>@ lfUs = ai.GetOwnUnitsOfDef(Catalog::Def(d), Builder::gHomePos, 0.f);
+	if (lfUs is null)
+		return;
+	for (uint k = 0; k < lfUs.length(); ++k) {
+		if (lfUs[k] is null)
+			continue;
+		const int lfId = int(lfUs[k].id);
+		if (gLrFreed.find(lfId) >= 0)
+			continue;
+		gLrFreed.insertLast(lfId);
+		const int lfAt = gLrOrdered.find(lfId);
+		if (lfAt >= 0) {
+			lfUs[k].CmdStop();
+			gLrOrdered.removeAt(uint(lfAt));
+			gLrTarget.removeAt(uint(lfAt));
+		}
+		lfUs[k].SetScriptFree(false);
+		AiLog(Factory::T() + "apex: super-gun t=" + ai.teamId + " id=" + lfId + " def=" + Catalog::Def(d).GetName()
+			+ " auto=1 held=" + ((lfAt >= 0) ? 1 : 0));
+	}
+}
+
 // hand every held gun back to its own aim (CSuperTask)
 void LrLetGo(array<CCircuitUnit@>@ guns, bool stop)
 {
@@ -108,6 +135,10 @@ void UpdateLrpc()
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
 		if (!Catalog::ValidId(d) || Catalog::gMobile[d] || (Market::SuperClassOf(d) != Market::SC_LRPC))
 			continue;
+		if (Market::IsSuperGun(d)) {   // apex-patch (local) 99r: auto fire
+			LrFreeSuper(d);
+			continue;
+		}
 		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(d), Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;

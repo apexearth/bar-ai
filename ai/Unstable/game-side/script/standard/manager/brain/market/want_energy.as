@@ -695,7 +695,7 @@ float EnergyDeficitE()
 			* ai.GetTunable("apex_e_headroom", TUNE_E_HEADROOM);
 	// ...and never below the standing fleet's full-speed ask.
 	{
-		const float ask = FleetAskE();
+		const float ask = FleetAskE() + GunAskE();   // apex-patch (local) 99r: a starved super gun
 		if (need < ask)
 			need = ask;
 	}
@@ -709,7 +709,7 @@ float EnergyDeficitNowE()
 {
 	float need = Eco::EPull()
 			* ai.GetTunable("apex_e_headroom", TUNE_E_HEADROOM);
-	const float ask = FleetAskE();
+	const float ask = FleetAskE() + GunAskE();   // apex-patch (local) 99r
 	if (need < ask)
 		need = ask;
 	return need - Eco::EInc();
@@ -1526,7 +1526,7 @@ Want@ ProposeStorage(CCircuitUnit@ unit, float eWasted)
 			+ " wasted=" + int(eWasted) + " stor=" + int(Eco::EStor())
 			+ " level=" + formatFloat(level, "", 0, 2)
 			+ " gain=" + formatFloat(w.gain, "", 0, 2)
-			+ " v=" + formatFloat(w.value * 1000.f, "", 0, 2));
+			+ " v=" + formatFloat(w.value * 1000.f, "", 0, 2) + " why=" + gStoreWhy);   // why: 99r
 	}
 	return w;
 }
@@ -1535,6 +1535,16 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 {
 	Want w;
 	TrackEPull();
+	{   // apex-patch (local) 99r: a starved super gun needs a bank that holds its shot
+		const float gsNeed = GunStoreNeedE();
+		if ((gsNeed > 0.f) && (Eco::EStor() < gsNeed)) {
+			gStoreWhy = "gun";
+			Want@ gsW = ProposeStorage(unit, GunAskE());
+			gStoreWhy = "conv";
+			if ((gsW !is null) && (gsW.value > 0.f))
+				return gsW;
+		}
+	}
 	// Converters recycle OVERFLOW only: the conversion ratio IS the energy
 	// floor price, so converting non-overflowing E is value-neutral by our
 	// own definitions -- a converter never outbids a slightly-longer mex
@@ -1868,5 +1878,108 @@ Want@ ProposeStore(CCircuitUnit@ unit)
 	return w;
 }
 
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 99r: A SUPER GUN NEEDS ITS SHOT IN THE BANK (user 2026-12-10: "if it is draining too fast, build
+// energy silos and generators with the goal to try to manage constant fire rate"). A Ragnarok shot is 15,000 E taken
+// at once, 25,000 E/s at full rate; the scripts cannot read weapon defs, so the values are tunables named after the
+// def. Starved = the bank under one shot (a charged gun, shot 0: income under pull), as a 60 s running share; at
+// apex_gun_starve the deficit floor adds the guns' rate and storage is wanted up to a shot over the converter level.
+//------------------------------------------------------------------------------
+float GunShotDefault(const string& in gn)
+{
+	if (gn == "armvulc")
+		return TUNE_GUN_SHOT_E_ARMVULC;
+	if (gn == "corbuzz")
+		return TUNE_GUN_SHOT_E_CORBUZZ;
+	if (gn == "legstarfall")
+		return TUNE_GUN_SHOT_E_LEGSTARFALL;
+	return TUNE_GUN_SHOT_E_OTHER;
+}
+
+float GunRateDefault(const string& in gn)
+{
+	if (gn == "armvulc")
+		return TUNE_GUN_RATE_E_ARMVULC;
+	if (gn == "corbuzz")
+		return TUNE_GUN_RATE_E_CORBUZZ;
+	if (gn == "legstarfall")
+		return TUNE_GUN_RATE_E_LEGSTARFALL;
+	return TUNE_GUN_RATE_E_OTHER;
+}
+
+float GunShotE(int d)
+{
+	const string gn = Catalog::Def(d).GetName();
+	return ai.GetTunable("apex_gun_shot_e_" + gn, GunShotDefault(gn));
+}
+
+float GunRateE(int d)
+{
+	const string gn = Catalog::Def(d).GetName();
+	return ai.GetTunable("apex_gun_rate_e_" + gn, GunRateDefault(gn));
+}
+
+int gGunSampAt = -999999;
+int gGunLogAt = 0;
+int gGunN = 0;
+float gGunRate = 0.f;
+float gGunShotMax = 0.f;
+float gGunStarve = 0.f;
+string gStoreWhy = "conv";
+
+void GunSample()
+{
+	if (ai.frame - gGunSampAt < SECOND)
+		return;
+	gGunSampAt = ai.frame;
+	gGunN = 0;
+	gGunRate = 0.f;
+	gGunShotMax = 0.f;
+	float gStarvedN = 0.f;
+	const array<int>@ gOwn = OwnedDefs();
+	for (uint k = 0; k < gOwn.length(); ++k) {
+		const int gd = gOwn[k];
+		if ((gOwnCount[uint(gd)] <= 0) || !IsSuperGun(gd))
+			continue;
+		const int gc = gOwnCount[uint(gd)];
+		gGunN += gc;
+		gGunRate += GunRateE(gd) * float(gc);
+		const float gs = GunShotE(gd);
+		if (gs > gGunShotMax)
+			gGunShotMax = gs;
+		const bool gStarved = (gs > 0.f) ? (Eco::ECur() < gs) : (Eco::EInc() < Eco::EPull());
+		if (gStarved)
+			gStarvedN += float(gc);
+	}
+	const float gNow = (gGunN > 0) ? (gStarvedN / float(gGunN)) : 0.f;
+	gGunStarve += (gNow - gGunStarve) / 60.f;
+	if ((gGunN > 0) && (ai.frame >= gGunLogAt)) {
+		gGunLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: gun-energy t=" + ai.teamId + " guns=" + gGunN + " shot=" + int(gGunShotMax)
+			+ " rate=" + int(gGunRate) + " stor=" + int(Eco::EStor()) + " cur=" + int(Eco::ECur())
+			+ " inc=" + int(Eco::EInc()) + " pull=" + int(Eco::EPull()) + " starved=" + NnF(gGunStarve, 2)
+			+ " askE=" + int(GunAskE()) + " storNeed=" + int(GunStoreNeedE()));
+	}
+}
+
+bool GunStarved()
+{
+	GunSample();
+	return (gGunN > 0) && (gGunStarve >= ai.GetTunable("apex_gun_starve", TUNE_GUN_STARVE));
+}
+
+float GunAskE()
+{
+	return GunStarved() ? (gGunRate * ai.GetTunable("apex_gun_fire_share", TUNE_GUN_FIRE_SHARE)) : 0.f;
+}
+
+float GunStoreNeedE()
+{
+	if (!GunStarved() || (gGunShotMax <= 0.f))
+		return 0.f;
+	const float gLevel = ConvLevel();
+	return gGunShotMax / ((gLevel > 0.1f) ? gLevel : 0.1f) * 1.2f;
+}
 
 }  // namespace Market
