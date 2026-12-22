@@ -1542,6 +1542,7 @@ void ConvFloorTick()
 		gCvfN = 0;
 		return;
 	}
+	ConvTierLog();   // apex-patch (local) 156
 	if (ai.frame < gCvfAt + SECOND)
 		return;
 	if (ai.frame > gCvfAt + 20 * SECOND) {
@@ -1586,6 +1587,7 @@ void ConvFloorTick()
 		gCvfLogAt = ai.frame + 30 * SECOND;
 		ConvFloorLog();
 	}
+	ConvLapseTick();   // apex-patch (local) 156
 }
 
 //------------------------------------------------------------------------------
@@ -1695,6 +1697,200 @@ int ConvFloorTier(int cvfD)
 	return (cvfC > 0.f) ? 1 : 0;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 156 (spec docs/superpowers/specs/2026-12-19-apex-conv-tier-safe-clear-design.md): T2 CONVERTERS FIRST, AND
+// A T1 CONVERTER REPLACED ONCE THEY COVER IT (user 2026-12-19: "a lot of T1 converters that are not being replaced by T2").
+// The floor handed every T1 hand a T1 converter (t5: 342 armmakr orders against 59 advanced), T2 lost on rent, and 147's
+// no-eat rule held every T1 converter all game.
+//------------------------------------------------------------------------------
+bool ConvT2FirstOn()
+{
+	return ai.GetTunable("apex_conv_t2_first", TUNE_CONV_T2_FIRST) > 0.f;
+}
+
+// a completed mobile builder of ours that can place an advanced land converter
+bool ConvBuildsT2(int ctD)
+{
+	const array<int>@ ctL = Catalog::BuildsOf(ctD);
+	for (uint ctI = 0; ctI < ctL.length(); ++ctI) {
+		const int ctB = ctL[ctI];
+		if (Catalog::gAvailable[ctB] && !Catalog::gMobile[ctB] && !Catalog::gFloater[ctB] && !Catalog::gSub[ctB]
+			&& (ConvFloorTier(ctB) == 2))
+			return true;
+	}
+	return false;
+}
+
+// completed land converters by tier (finished units only), the most T1 capacity the seat has stood, and whether a T2 hand
+// stands; once a frame
+int gCtAt = -1;
+bool gCtSeat = false;
+float gCvT1 = 0.f;
+float gCvT2 = 0.f;
+float gCvPeak1 = 0.f;
+float gCvPend = 0.f;
+int gCvN1 = 0;
+int gCvN2 = 0;
+void ConvTierRefresh()
+{
+	if (gCtAt == ai.frame)
+		return;
+	gCtAt = ai.frame;
+	gCvT1 = 0.f;
+	gCvT2 = 0.f;
+	gCvPend = 0.f;
+	gCvN1 = 0;
+	gCvN2 = 0;
+	for (int ctD = 1; (ctD <= Catalog::gDefCount) && (ctD < int(gOwnCount.length())); ++ctD) {
+		const int ctN = gOwnCount[uint(ctD)];
+		if (ctN <= 0)
+			continue;
+		if (Catalog::gMobile[ctD])
+			continue;
+		if (Catalog::gFloater[ctD] || Catalog::gSub[ctD])
+			continue;
+		const int ctT = ConvFloorTier(ctD);
+		if (ctT == 1) {
+			gCvT1 += Catalog::gConvCapacity[ctD] * float(ctN);
+			gCvN1 += ctN;
+		} else if (ctT == 2) {
+			gCvT2 += Catalog::gConvCapacity[ctD] * float(ctN);
+			gCvN2 += ctN;
+		}
+	}
+	if (gCvT1 > gCvPeak1)
+		gCvPeak1 = gCvT1;
+	// a T1 already claimed for reclaim stays standing until it dies: its capacity is booked at once
+	for (uint ctJ = 0; ctJ < gOwnConv.length(); ++ctJ) {
+		CCircuitUnit@ ctU = gOwnConv[ctJ];
+		if ((ctU is null) || (ctU.circuitDef is null))
+			continue;
+		const int ctC = int(ctU.circuitDef.id);
+		if (Catalog::gFloater[ctC] || Catalog::gSub[ctC] || (ConvFloorTier(ctC) != 1))
+			continue;
+		if (ReclaimClaimed(ctU.id, ctU.id))
+			gCvPend += Catalog::gConvCapacity[ctC];
+	}
+}
+
+// a T2 hand of ours that is not on field duty and reaches the converter site within the floor's walk limit
+int gCtSeatAt = 0;
+bool ConvSeatCon()
+{
+	if (ai.frame < gCtSeatAt)
+		return gCtSeat;
+	gCtSeatAt = ai.frame + 30;
+	gCtSeat = false;
+	const float scWalk = ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S);
+	for (uint scI = 0; !gCtSeat && (scI < gWorkers.length()); ++scI) {
+		CCircuitUnit@ scU = gWorkers[scI];
+		if ((scU is null) || (scU.circuitDef is null))
+			continue;
+		if (!ConvBuildsT2(int(scU.circuitDef.id)) || CrewIsField(scU))
+			continue;
+		if (WalkSecTo(scU, EcoSiteFor(scU)) <= scWalk)
+			gCtSeat = true;
+	}
+	return gCtSeat;
+}
+
+// T2-first lapses for the seat after 90 s of a short floor with no advanced converter ordered and none more standing, and
+// is armed again once one is ordered (the floor then gives every hand a converter as before)
+bool gCtLapse = false;
+int gCtStuckAt = 0;
+int gCtLastN2 = 0;
+void ConvLapseTick()
+{
+	if (!ConvT2FirstOn()) {
+		gCtLapse = false;
+		gCtStuckAt = 0;
+		return;
+	}
+	ConvTierRefresh();
+	const bool ltOrd = ConvFloorInFlight(2) > 0;
+	if (gCvN2 > gCtLastN2)
+		gCtStuckAt = 0;
+	gCtLastN2 = gCvN2;
+	if (gCtLapse) {
+		if (ltOrd) {
+			gCtLapse = false;
+			gCtStuckAt = 0;
+			AiLog(Factory::T() + "apex: conv-tier t=" + ai.teamId + " rearm t2=" + gCvN2 + " lapse=0");
+		}
+		return;
+	}
+	if (ltOrd || !ConvSeatCon() || !ConvFloorShortRaw()) {
+		gCtStuckAt = 0;
+		return;
+	}
+	if (gCtStuckAt == 0) {
+		gCtStuckAt = ai.frame + 1;
+		return;
+	}
+	if (ai.frame - gCtStuckAt >= 90 * SECOND) {
+		gCtLapse = true;
+		AiLog(Factory::T() + "apex: conv-tier t=" + ai.teamId + " t1=" + gCvN1 + " t2=" + gCvN2 + " t2cap=" + int(gCvT2)
+			+ " floorT1=1 lapse=1");
+	}
+}
+// T2 comes first on this seat: on, and a T2 hand of ours can raise an advanced converter
+bool ConvT2Only()
+{
+	if (!ConvT2FirstOn() || gCtLapse)
+		return false;
+	return ConvSeatCon();
+}
+
+// 147's no-eat rule still holds a T1 converter unless a completed T2 capacity covers what has been eaten of the T1s, what
+// is approved this frame, and this one (144's peak rule)
+bool ConvReplaceFits(int crD)
+{
+	if (ai.GetTunable("apex_conv_replace", TUNE_CONV_REPLACE) <= 0.f)
+		return false;
+	if ((ConvFloorTier(crD) != 1) || Catalog::gFloater[crD] || Catalog::gSub[crD])
+		return false;
+	ConvTierRefresh();
+	return (gCvPeak1 - gCvT1 + gCvPend + Catalog::gConvCapacity[crD]) <= gCvT2;
+}
+
+// the booking form: true = held; false = go, and its capacity counts against the cover for the rest of the frame
+bool ConvReplaceHold(int crD)
+{
+	if (!ConvReplaceFits(crD))
+		return true;
+	gCvPend += Catalog::gConvCapacity[crD];
+	return false;
+}
+
+// energy per build cell of the densest basic converter there is: what a T2 hand's rent is measured against
+float gCvRefCell = 0.f;
+float ConvT1RefCell()
+{
+	if (gCvRefCell > 0.f)
+		return gCvRefCell;
+	float crBest = 0.f;
+	for (int crD = 1; crD <= Catalog::gDefCount; ++crD) {
+		if (!Catalog::gAvailable[crD] || Catalog::gMobile[crD] || Catalog::gFloater[crD] || Catalog::gSub[crD]
+			|| (ConvFloorTier(crD) != 1))
+			continue;
+		const float crPer = Catalog::gConvCapacity[crD] / float((Catalog::gAreaCells[crD] > 0) ? Catalog::gAreaCells[crD] : 1);
+		if (crPer > crBest)
+			crBest = crPer;
+	}
+	gCvRefCell = crBest;
+	return crBest;
+}
+
+int gCtLogAt = 0;
+void ConvTierLog()
+{
+	if (ai.frame < gCtLogAt)
+		return;
+	gCtLogAt = ai.frame + 60 * SECOND;
+	ConvTierRefresh();
+	AiLog(Factory::T() + "apex: conv-tier t=" + ai.teamId + " t1=" + gCvN1 + " t2=" + gCvN2 + " t2cap=" + int(gCvT2)
+		+ " floorT1=" + (ConvT2Only() ? 0 : 1) + " lapse=" + (gCtLapse ? 1 : 0));
+}
 int ConvFloorInFlight(int cvfTier)
 {
 	int cvfCount = 0;
@@ -1753,10 +1949,18 @@ Want@ ConvFloorWant(CCircuitUnit@ unit)
 	int cvfMax = int(ai.GetTunable("apex_conv_floor_inflight", TUNE_CONV_FLOOR_INFLIGHT));
 	if ((cvfMax > 1) && ConvSerialNow())
 		cvfMax = 1;   // apex-patch (local) 155
+	// apex-patch (local) 156: with a T2 hand standing the floor gives a basic hand nothing and the advanced one a cap of its own
+	const bool cvfT2o = ConvT2Only();
+	int cvfMax2 = cvfMax;
+	if (cvfT2o) {
+		cvfMax2 = int(ai.GetTunable("apex_conv_floor_t2_inflight", TUNE_CONV_FLOOR_T2_INFLIGHT));
+		if ((cvfMax2 > 1) && ConvSerialNow())
+			cvfMax2 = 1;
+	}
 	int cvfPick = -1;
-	if ((cvfAdv >= 0) && (ConvSerialAwareInFlight(2) < cvfMax))
+	if ((cvfAdv >= 0) && (ConvSerialAwareInFlight(2) < cvfMax2))
 		cvfPick = cvfAdv;
-	else if ((cvfBas >= 0) && (ConvSerialAwareInFlight(1) < cvfMax))
+	else if (!cvfT2o && (cvfBas >= 0) && (ConvSerialAwareInFlight(1) < cvfMax))
 		cvfPick = cvfBas;
 	if (cvfPick < 0)
 		return null;
@@ -1999,6 +2203,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	// alone the 1-metal T1 converter always won -- 207 of them and 2 advanced
 	// by minute 20 of the canon game against his 94 advanced.
 	float cvBestPerCell = 0.f;
+	float cv6T1Cell = 0.f;   // apex-patch (local) 156: energy per cell of the densest basic converter
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
 		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d]
@@ -2008,7 +2213,11 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		const float pc = Catalog::gConvCapacity[d] * Catalog::gConvRatio[d] / cells;
 		if (pc > cvBestPerCell)
 			cvBestPerCell = pc;
+		if ((ConvFloorTier(d) == 1) && (Catalog::gConvCapacity[d] / cells > cv6T1Cell))
+			cv6T1Cell = Catalog::gConvCapacity[d] / cells;   // apex-patch (local) 156
 	}
+	if (cv6T1Cell <= 0.f)
+		cv6T1Cell = ConvT1RefCell();   // apex-patch (local) 156: a T2 hand builds no basic converter
 	// ...against what ANY of our hands could put on that ground, not only this
 	// one. See OwnConvCellCeil.
 	{
@@ -2026,6 +2235,8 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		++gCwCand;
 		if (ConvSerialBlocked(ConvFloorTier(d)))
 			continue;   // apex-patch (local) 155: metal is short and one of this tier is already on its way
+		if ((ConvFloorTier(d) == 1) && ConvT2Only() && ConvFloorShortRaw())
+			continue;   // apex-patch (local) 156: a T2 hand stands, so no basic converter while the floor is short
 		// Same law as the generator ladder: never build a converter the
 		// per-cell dwarf test already marks edible.
 		// Per HAND, not globally -- see ConvObsoleteFor. Most constructors
@@ -2183,10 +2394,16 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		{
 			const float cellsC = float((Catalog::gAreaCells[d] > 0)
 					? Catalog::gAreaCells[d] : 1);
-			const float rent = ((Catalog::gAreaCells[d] > 0)
+			float rent = ((Catalog::gAreaCells[d] > 0)
 						? (cvRentCell * float(Catalog::gAreaCells[d])) : 0.f)
 					+ cvCrowdCell * cellsC
 					+ BlastCollateralM(cSite, d);   // its fuse, and its neighbours'
+			// apex-patch (local) 156: the ground is charged per E/s converted, against the basic converter's energy per cell
+			if (ConvT2FirstOn() && (cv6T1Cell > 0.f)) {
+				const float cv6Mine = Catalog::gConvCapacity[d] / cellsC;
+				if (cv6Mine > cv6T1Cell)
+					rent *= cv6T1Cell / cv6Mine;
+			}
 			if (rent > 0.f) {
 				c.mCost += rent;
 				c.value = (c.gain > 0.f) ? (c.gain / (c.mCost + c.tCost)) : 0.f;

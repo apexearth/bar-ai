@@ -1837,6 +1837,10 @@ const float TUNE_SEA_T2 = 1.f;   // [toggle 0/1] apex-patch (local) 149: every s
 const float TUNE_E_SURPLUS_SENT = 1.f;   // [toggle 0/1] apex-patch (local) 155: the surplus converters are sized by counts the energy sent to allies as well as the excess (0 = off)
 const float TUNE_CONV_SERIAL = 1.f;   // [toggle 0/1] apex-patch (local) 155: while metal is short at most one converter per tier is ordered or framed at a time (0 = off)
 const float TUNE_E_HOLD_UNCONV = 1.f;   // [toggle 0/1] apex-patch (local) 155: no new energy while metal is short and unconverted energy stands above one converter (0 = off)
+const float TUNE_CONV_T2_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 156: once a T2 constructor can raise a T2 converter the floor gives T1 hands none and prices a T2 per E/s (0 = off)
+const float TUNE_CONV_FLOOR_T2_INFLIGHT = 4.f;   // apex-patch (local) 156: advanced converters in flight at most per seat while the floor is on and T2 comes first
+const float TUNE_CONV_REPLACE = 1.f;   // [toggle 0/1] apex-patch (local) 156: a T1 converter is eaten above the slider once standing T2 converters cover it (0 = off)
+const float TUNE_PLOT_PROTECT = 1.f;   // [toggle 0/1] apex-patch (local) 156: a plot clears only T1 energy, T1 converters, spare T1 metal storage and walls, and a crowded plot grows the base (0 = off)
 const float TUNE_HANDS_RICH = 1.f;   // [toggle 0/1] apex-patch (local) 154: while the bank is rich, hands are bought by the metal pull, not held by the army share, and the converter floor pauses (0 = off)
 const float TUNE_HANDS_PULL_FRAC = 0.6f;   // apex-patch (local) 154: a rich bank buys hands while the metal pull is under this share of the income
 const float TUNE_ROTATE = 1.f;   // [toggle 0/1] apex-patch (local) 153: combat units' prices are scaled by a per-seat freshness that drops when ordered and recovers while not (0 = off)

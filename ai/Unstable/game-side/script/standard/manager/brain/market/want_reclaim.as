@@ -274,7 +274,7 @@ void NanoReclaimAssist()
 				continue;
 			const int d = int(cv.circuitDef.id);
 			const float capD = Catalog::gConvCapacity[d];
-			if ((capD <= 0.f) || cvfObsHold || SeaEatHold(d) || !ConvObsoleteOnArrival(d) || BuiltYoung(cv))   // apex-patch (local) 147
+			if ((capD <= 0.f) || SeaEatHold(d) || !ConvObsoleteOnArrival(d) || BuiltYoung(cv) || (cvfObsHold && ConvReplaceHold(d)))   // apex-patch (local) 147
 				continue;
 			// still converting (rich14: every converter busy on a huge surplus, so 20-40 dwarfed basics waited on idle
 			// capacity until minute 25): its output is lost until a denser one stands, priced as the market prices it
@@ -1603,7 +1603,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 				/ float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
 		if (mc <= 0.f)
 			continue;
-		if (cvfEatHold)
+		if (cvfEatHold && !ConvReplaceFits(d))   // apex-patch (local) 156: a T1 converter a standing T2 covers may go
 			continue;   // apex-patch (local) 147
 		if (SeaEatHold(d))
 			continue;   // apex-patch (local) 149: a T1 floating converter waits for its T2 kind
@@ -1636,6 +1636,8 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			lostM = uncovered * Catalog::gConvRatio[d] * swapS;
 			++nConvSwap;
 		}
+		if (cvfEatHold && ConvReplaceHold(d))
+			continue;   // apex-patch (local) 156: booked only once it is a candidate
 		++nConvDenser;
 		if (BuiltYoung(cv))
 			++nConvYoung;

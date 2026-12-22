@@ -210,6 +210,118 @@ AIFloat3 PlotExitDir()
 	return e;
 }
 
+// apex-patch (local) 156 (spec docs/superpowers/specs/2026-12-19-apex-conv-tier-safe-clear-design.md): A PLOT CLEARS ONLY WHAT IS SAFE
+// (t14 plotted a gantry over a stocked anti-nuke, a Juno and a nano turret: "why is t14 reclaiming a AN site with 11 ANs
+// stored"). T1 energy, T1 converters, spare T1 metal storage and walls may go; anti-nukes, nukes, shields, plants, Juno,
+// radar and jammers, storage 144 counts, T2 eco, any defence and a nano turret in reach of a plant may not. A site that
+// needs the clearing, or is refused for it, counts as a failure for 150's base growth.
+bool PlotProtectOn()
+{
+	return ai.GetTunable("apex_plot_protect", TUNE_PLOT_PROTECT) > 0.f;
+}
+
+int gPlsProtN = 0;
+AIFloat3 gPlsProtAt;
+int gPpLogAt = 0;
+array<int> gPpKind;   // per def: 0 unknown, 1 clearable, 2 nano turret, 10.. protected by kind
+
+int PlotKindOf(int ppD)
+{
+	if ((ppD < 1) || (ppD > Catalog::gDefCount))
+		return 18;
+	if (gPpKind.length() == 0)
+		gPpKind.resize(uint(Catalog::gDefCount + 1));
+	if (gPpKind[uint(ppD)] == 0) {
+		const string ppNm = Catalog::Def(ppD).GetName();
+		int ppR = 18;
+		if (Catalog::gMobile[ppD])
+			ppR = 18;
+		else if (IsPlant(ppD))
+			ppR = 10;
+		else if (Catalog::gAntiNuke[ppD] || Catalog::gStock[ppD])
+			ppR = 11;
+		else if (Catalog::gShield[ppD])
+			ppR = 12;
+		else if ((ppNm == "armjuno") || (ppNm == "corjuno") || (ppNm == "legjuno"))
+			ppR = 13;
+		else if (Catalog::gRadar[ppD] || Catalog::gJammer[ppD])
+			ppR = 14;
+		else if (SuKindOf(ppD) != 3)
+			ppR = 19;
+		else if (IsNanoTurret(ppD))
+			ppR = 2;
+		else if (Catalog::gConvCapacity[ppD] > 0.f)
+			ppR = (ConvFloorTier(ppD) == 1) ? 1 : 16;
+		else if ((ppNm == "armdrag") || (ppNm == "cordrag") || (ppNm == "legdrag") || (ppNm == "armfort") || (ppNm == "corfort")
+			|| (ppNm == "legforti"))
+			ppR = 1;
+		else if ((ppNm == "armsolar") || (ppNm == "corsolar") || (ppNm == "legsolar") || (ppNm == "armwin") || (ppNm == "corwin")
+			|| (ppNm == "legwin") || (ppNm == "armtide") || (ppNm == "cortide") || (ppNm == "legtide"))
+			ppR = 1;
+		else if ((Catalog::gMakeE[ppD] > 0.f) || (Catalog::gExtractsM[ppD] > 0.f) || (Catalog::gMakeM[ppD] > 0.f)
+			|| (Catalog::gStoreM[ppD] > 0.f) || (Catalog::gStoreE[ppD] > 0.f) || Catalog::gNeedGeo[ppD])
+			ppR = 16;
+		else if (Catalog::gMaxRange[ppD] > 0.f)
+			ppR = 17;
+		gPpKind[uint(ppD)] = ppR;
+	}
+	return gPpKind[uint(ppD)];
+}
+
+// why a standing building may not be cleared, or "" when it may
+string PlotProtectWhy(CCircuitUnit@ ppU, int ppD)
+{
+	const int ppK = PlotKindOf(ppD);
+	if (ppK == 1)
+		return "";
+	if (ppK == 2) {
+		const AIFloat3 ppP = ppU.GetPos(ai.frame);
+		for (uint ppI = 0; ppI < Factory::gFacUnits.length(); ++ppI) {
+			CCircuitUnit@ ppF = Factory::gFacUnits[ppI];
+			if ((ppF is null) || (ppF.circuitDef is null))
+				continue;
+			if (ppP.distance2D(ppF.GetPos(ai.frame)) <= Catalog::gBuildDist[ppD])
+				return "nano-at-plant";
+		}
+		return "";
+	}
+	if (ppK == 19) {
+		// 144's storage: a basic metal one goes only once the advanced ones cover the basic peak
+		if (SuKindDef(ppD, 0) && (SuCap(ppD, 0) <= SuMinCap(0) * 1.5f)) {
+			float ppT1 = 0.f;
+			float ppT2 = 0.f;
+			int ppN1 = 0;
+			SuState(0, ppT1, ppT2, ppN1);
+			if (ppT2 >= gSuPeak[0])
+				return "";
+		}
+		return "storage";
+	}
+	if (ppK == 10)
+		return "plant";
+	if (ppK == 11)
+		return "stockpile";
+	if (ppK == 12)
+		return "shield";
+	if (ppK == 13)
+		return "juno";
+	if (ppK == 14)
+		return "sensor";
+	if (ppK == 16)
+		return "eco";
+	if (ppK == 17)
+		return "defence";
+	return "other";
+}
+
+void PlotProtectLog(int ppD, const AIFloat3& in ppAt, const string& in ppW)
+{
+	if (ai.frame < gPpLogAt)
+		return;
+	gPpLogAt = ai.frame + 10 * SECOND;
+	AiLog(Factory::T() + "apex: plot-protect t=" + ai.teamId + " def=" + Catalog::Def(ppD).GetName() + " at=" + int(ppAt.x)
+		+ "," + int(ppAt.z) + " why=" + ppW);
+}
 // What may be cleared for an important building: anything that is not an extractor or geo, a plant (those go by
 // PlotCovered), a big reactor or converter, or a building worth half the one waiting for the ground.
 bool PlotClearable(int ud, int bd)
@@ -475,6 +587,7 @@ void PlotSearchBegin(int bd)
 	gPlsTier = 0; gPlsYoung = 0; gPlsBad = 0; gPlsForeignN = 0; gPlsUncovered = 0;
 	gPlsCandN = 0; gPlsGround = 0; gPlsLeash = 0; gPlsFront = 0; gPlsDepth = 0; gPlsTaken = 0;
 	gPlsForeign = "";
+	gPlsProtN = 0;   // apex-patch (local) 156
 	gPlsBestCost = 1e30f;
 	gPlsBestAt = AIFloat3();
 	gPlsBestOcc.resize(0);
@@ -517,6 +630,7 @@ void PlotSearchStep()
 	const float hx = float(Catalog::gFootX[bd]) * 8.f + apron, hz = float(Catalog::gFootZ[bd]) * 8.f + apron;
 	const float r = sqrt(hx * hx + hz * hz) + 120.f + PlotApronFront(bd);
 	const float leash = BaseR() /* apex-patch (local) 150 */;
+	const bool ppOn = PlotProtectOn();   // apex-patch (local) 156
 	const bool doorPlant = !AirPlant(bd) && (Catalog::gBuildsList[bd].length() > 0);
 	if (gPlsPhase == 1) {
 		if (!gPlsGrid)
@@ -601,6 +715,17 @@ void PlotSearchStep()
 			if ((u is null) || (u.circuitDef is null))
 				continue;
 			const int ud = int(u.circuitDef.id);
+			if (ppOn) {   // apex-patch (local) 156
+				const string ppWhy = PlotProtectWhy(u, ud);
+				if (ppWhy.length() > 0) {
+					ok = false;
+					if (gPlsProtN == 0)
+						gPlsProtAt = c;
+					++gPlsProtN;
+					PlotProtectLog(bd, c, ppWhy);
+					continue;
+				}
+			}
 			if (IsPlant(ud) && (PlantTier(ud) < tier) && HasUnit(Factory::gFacUnits, u))
 				plants.insertLast(u);
 			else if (!IsNanoTurret(ud) && !PlotClearable(ud, bd)) {
@@ -640,6 +765,8 @@ void PlotSearchStep()
 
 void PlotSearchFinish(int bd)
 {
+	if (PlotProtectOn() && (gPlsProtN > 0) && (gPlsBestOcc.length() == 0))
+		BaseNoteSearch(bd, gPlsProtAt, false);   // apex-patch (local) 156: crowded by what may not be cleared
 	const int k = gNoRoomDefs.find(bd);
 	const int ai0 = PlantAskIdx(bd);
 	if (gPlsValue) {
@@ -679,6 +806,8 @@ void PlotSearchFinish(int bd)
 			+ int(gPlsBestAt.z) + " net=" + int(gPlsBestNet) + " sooner=" + int(gPlsBestDt) + "s occLoss=" + int(gPlsBestLoss)
 			+ " legalBP=" + int(gPlsLegalBP) + " legal=" + int(gPlsLegalSite.x) + "," + int(gPlsLegalSite.z));
 	gPlots.insertLast(p);
+	if (PlotProtectOn() && !gPlsValue)
+		BaseNoteSearch(bd, p.at, false);   // apex-patch (local) 156: a site that needs clearing is a crowded one
 	++gPlotN;
 	Base::ReserveSite(p.at);
 	PlotZones();
@@ -708,13 +837,15 @@ bool PlotSite(int d, AIFloat3& out site)
 				&& ai.CanPlaceCell(Catalog::Def(d), near, cell);
 	}
 	if (fit) {
+		const bool plNeeded = (p.occ.length() > 0);   // apex-patch (local) 156
 		if (p.occ.length() > 0) {
 			++gPlotClearedN;
 			AiLog("apex: plot-clear t=" + ai.teamId + " " + Catalog::Def(d).GetName()
 				+ " at=" + int(cell.x) + "," + int(cell.z));
 		}
 		p.occ.resize(0);
-		BaseNoteSearch(d, p.at, true);   // apex-patch (local) 150
+		if (!(plNeeded && PlotProtectOn() && !p.byValue))   // apex-patch (local) 156: a cleared site was counted as a failure when plotted
+			BaseNoteSearch(d, p.at, true);   // apex-patch (local) 150
 		site = cell;
 		return true;
 	}
@@ -741,7 +872,8 @@ bool PlotSite(int d, AIFloat3& out site)
 		bool clearable = (now !is null) && (now.length() > 0);
 		for (uint i = 0; clearable && (i < now.length()); ++i) {
 			const int ud = (now[i].circuitDef !is null) ? int(now[i].circuitDef.id) : -1;
-			clearable = (ud >= 0) && (IsNanoTurret(ud) || PlotClearable(ud, d));
+			clearable = (ud >= 0) && (IsNanoTurret(ud) || PlotClearable(ud, d))
+					&& (!PlotProtectOn() || (PlotProtectWhy(now[i], ud).length() == 0));   // apex-patch (local) 156
 		}
 		if (clearable) {
 			++p.round;
