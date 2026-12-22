@@ -2270,6 +2270,21 @@ bool SeaYardOn()
 {
 	return ai.GetTunable("apex_sea_yard_reach", TUNE_SEA_YARD_REACH) > 0.f;
 }
+// apex-patch (local) 193: the general rules threw the seat's first yard away without trying its site (2026-12-20, seat 5: priced
+// at exactly 0 at 4.0 min, then kept off by an extractor walk at 4.6), and both counted as tries at the primary spot. A
+// sea seat's yard and shore turrets are now placed whatever their price and kept once ordered, the yard also takes its hand
+// off a job he is still walking to, and only an order that reached ExecuteWant counts as a try.
+bool IsSeaWhy(const string& in iyWhy)
+{
+	return SeaYardOn() && ((iyWhy == "isthsea") || (iyWhy == "isthnano"));
+}
+void IsSeaTried(const string& in iyWhy)
+{
+	if (iyWhy == "isthsea")
+		++gIsYardTries;
+	else
+		++gIsNanoTries;
+}
 // a plant that makes ships and stands on water
 bool IsWetYardDef(CCircuitDef@ iwD)
 {
@@ -2557,7 +2572,8 @@ Want@ IsSeaWant(CCircuitUnit@ isU)
 			return null;
 		}
 		gIsYardTryAt = ai.frame;
-		++gIsYardTries;
+		if (!SeaYardOn())   // 193: else counted when it executes (IsSeaTried)
+			++gIsYardTries;
 		// 163: the asker must reach the spot; if not, the yard is moved toward the shore, else left to the commander
 		AIFloat3 isAt = isYard;
 		string isReach = "ok";
@@ -2570,7 +2586,7 @@ Want@ IsSeaWant(CCircuitUnit@ isU)
 				isReach = "none";
 			}
 		}
-		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=try n=" + gIsYardTries + " at="
+		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=try n=" + (gIsYardTries + (SeaYardOn() ? 1 : 0)) + " at="
 			+ int(isAt.x) + "," + int(isAt.z) + " from=" + int(isU.GetPos(ai.frame).distance2D(isAt))
 			+ " spot=" + (gIsAlt ? "secondary" : "primary") + " by=" + isU.circuitDef.GetName() + " reach=" + isReach);
 		Want@ isW = Want();
@@ -2595,7 +2611,8 @@ Want@ IsSeaWant(CCircuitUnit@ isU)
 	if (isU.GetPos(ai.frame).distance2D(isShore) > 2500.f)
 		return null;
 	gIsNanoTryAt = ai.frame;
-	++gIsNanoTries;
+	if (!SeaYardOn())   // 193
+		++gIsNanoTries;
 	Want@ isN = Want();
 	isN.kind = WK_NANO;
 	isN.spotId = NS_YARD;

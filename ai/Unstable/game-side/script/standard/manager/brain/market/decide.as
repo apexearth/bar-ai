@@ -3907,7 +3907,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// rush"): while their army reaches and beats ours sooner than the lab fills the gap (danger.as breach), the same
 	// hands make army -- at +0 vs hard_aggressive our labs made 50-80% of theirs per lab, metal banked 700-1000.
 	const bool rushCom = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
-	if ((ranked.length() > 0) && !aaPanic && (why != "estall") && !(coverPush && HfKeepWhy(why))   // 108f
+	if ((ranked.length() > 0) && !aaPanic && (why != "estall") && !(coverPush && (HfKeepWhy(why) || IsSeaWhy(why)))   // 108f; 193
 		&& ((StrikePhase() == SK_BUILD) || DangerAssistNow())
 		&& (rushCom || (Builder::gHomeSet
 			&& (unit.GetPos(ai.frame).distance2D(Builder::gHomePos) <= COM_HOME_REACH)
@@ -4050,6 +4050,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				const bool keepOnDraw = ai.GetTunable("apex_keep_on_draw", 1.f) > 0.f;
 				const bool hoistWaits = HoistWaitsOn() && OnMap(ip) && !Builder::SiteHot(ip)
 						&& (!drawn || keepOnDraw)
+						&& !((why == "isthsea") && IsSeaWhy(why))   // apex-patch (local) 193: the first yard does not wait
 						&& (remK > bdK + 64.f)
 						&& (top.value / ((top.nnMult > 0.f) ? top.nnMult : 1.f) <= incNow);
 				if (hoistWaits) {
@@ -4213,7 +4214,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		// ...except a claim where nothing can kill him (his 2026-10-05), escorted.
 		// apex-patch (local) 129: 123's sea yard is at a spot the user named, up to 2,600 from home (seat 5): the leash
 		// refused all three tries and seat 5 never opened at sea (2026-12-18 game).
-		const bool isSeaYard = (depth == 0) && (why == "isthsea");
+		const bool isSeaYard = (depth == 0) && ((why == "isthsea") || IsSeaWhy(why));   // 193: and its turrets
 		if (isComm && !isSeaYard && ComLeashed(unit, ranked[i], ranked[i].pos)) {
 			if (ai.frame >= gComFwdLogAt + 30 * SECOND) {
 				gComFwdLogAt = ai.frame;
@@ -4231,8 +4232,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		// apex-patch (local) 120: a forced front tower (108's heavy and screen, 111's leak tower, 113's commander LLT) is
 		// hoisted for where it stands, not for its price, and is often priced at exactly 0: skipped here, it was never
 		// booked and the next hand was sent again (2026-12-18: 158 of 213 heavy and 85 of 124 screen hoists dropped).
-		const bool fzKeep = (depth == 0) && coverPush && HfKeepWhy(why)
-				&& (ai.GetTunable("apex_front_zero_keep", TUNE_FRONT_ZERO_KEEP) > 0.f);
+		const bool isKeep = (depth == 0) && coverPush && IsSeaWhy(why);   // apex-patch (local) 193: the sea seat's yard and turrets
+		const bool fzKeep = isKeep || ((depth == 0) && coverPush && HfKeepWhy(why)
+				&& (ai.GetTunable("apex_front_zero_keep", TUNE_FRONT_ZERO_KEEP) > 0.f));
 		if (!refused && !fzKeep && (ranked[i].value * 1000.f < 0.005f)) {
 			if (ai.frame >= gNextZeroWantLog) {
 				gNextZeroWantLog = ai.frame + 30 * SECOND;
@@ -4241,7 +4243,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			refused = true;
 		}
 		// The hoists insert after the ranking filtered; the seat's limit holds for them too.
-		if (!refused && EcoSeatStrict() && !(ranked[i] is gIlLast) && !(ranked[i] is gSjLast) && !EcoSeatKeeps(ranked[i])) {   // 126: island wants kept
+		if (!refused && !isKeep && EcoSeatStrict() && !(ranked[i] is gIlLast) && !(ranked[i] is gSjLast) && !EcoSeatKeeps(ranked[i])) {   // 126: island wants kept
 			EcoSeatRefuse(ranked[i]);
 			refused = true;
 		}
@@ -4251,6 +4253,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			gExecWhy = (depth == 0) ? why : "fall";
 			gExecRunnerV = (ranked.length() > 1) ? ranked[1].value : 0.f;
 			gExecWantV = ranked[i].value;
+			if (isKeep)
+				IsSeaTried(why);   // 193
 			@t = ExecuteWant(unit, ranked[i]);
 			if (t !is null)
 				BoardStarted(ranked[i], t);
@@ -4362,7 +4366,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				gIncVal[int(unit.id)] = ranked[i].value / ranked[i].nnMult;
 				gIncGain[int(unit.id)] = ranked[i].gain;
 				gIncGun[int(unit.id)] = (depth == 0)
-						&& ((why == "cover") || (why == "aa") || (why == "defpanic")
+						&& (isKeep || (why == "cover") || (why == "aa") || (why == "defpanic")
 							// apex-patch (local) 118: the forced front-tower order, priced near 0, was dropped by the next election
 							|| (((why == "heavyfront") || (why == "heavyscreen") || (why == "leaktower") || (why == "raidpost") || (why == "gantguard"))   // 142; 159
 								&& (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_DEF)
