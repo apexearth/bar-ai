@@ -1545,6 +1545,20 @@ const float TUNE_AIRCON_EXPAND = 1.f;
 const float TUNE_AIRCON_FROM_E = 10000.f;   // 107: [E/s] energy income from which T2 air constructors are owed
 const float TUNE_AIRCON_PER_E = 10000.f;   // 107: [E/s] one more owed per this much energy income (2 + income / this)
 const float TUNE_AIRCON_MAX = 10.f;   // 107: [count] most T2 air constructors owed
+// apex-patch (local) 108: [toggle 0/1] a heavy gun (Pulsar / Bulwark / Bastion) on each bot's front, counted as a team,
+// more while the enemy near it outweighs our army there, each screened by light T2 towers. 0 = as before.
+const float TUNE_HFRONT = 1.f;
+const float TUNE_HFRONT_R = 2000.f;   // 108: [elmos] a bot's front zone around its forward-most wall slot
+const float TUNE_HFRONT_MAX = 4.f;   // 108: [count] most heavies in a front zone
+const float TUNE_HFRONT_SCREEN = 3.f;   // 108: [count] light T2 towers in front of each heavy (0 = none)
+const float TUNE_HFRONT_SCREEN_D = 300.f;   // 108: [elmos] how far in front of the heavy the screen stands
+// apex-patch (local) 108c: [s] a front heavy or screen tower may cost up to this many seconds of our economic power
+// (the base-front 10 s refused a 3,000 m Bulwark until 35 min, game of 2026-12-11).
+const float TUNE_HFRONT_AFFORD_S = 90.f;
+// apex-patch (local) 108d: [s] while pressed, the affordable horizon (metal and energy) for a front heavy or screen.
+// The 108c banked-energy share is gone: storage of 4,000-12,000 could never hold a quarter of a Pulsar's or a
+// Bastion's energy (18,500 / 14,500; game of 2026-12-11); energy INCOME over the horizon must cover the cost instead.
+const float TUNE_HFRONT_AFFORD_PRESSED_S = 180.f;
 const float TUNE_AIRCON_SAFE_THR = 0.05f;   // 107: most threat to the flyer at a spot it may take
 // apex-patch (local) 99q: [E/s] energy income per naval anti-nuke kept at our yards for its energy. 0 = none.
 const float TUNE_MOBILE_AN_ECO_E = 1500.f;

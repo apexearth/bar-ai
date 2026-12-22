@@ -2901,6 +2901,69 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// THE BASE'S OWN FRONT (his 2026-10-04): while they are coming, medium and
 	// heavy lasers on the open base-edge slots facing them -- as many as the enemy
 	// army we have seen takes to stop (apex_def_trade) -- built by hands at home.
+	// apex-patch (local) 108: the front's heavy gun, then its screen of light T2 towers -- a floor for the team's front.
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && HfOn()) {   // review 108
+		HfRefresh();
+		if (gHfFrontOk) {
+			CCircuitDef@ hfGun = null;
+			AIFloat3 hfAt;
+			bool hfHeavy = false;
+			string hfWhy = "";   // 108c: which test refused, for the log
+			// 108c/d: up to the horizon of economic power (longer while pressed); energy income over it covers the
+			// gun's energy; no hard stall
+			const float hfHorizon = gHfPressed
+					? ai.GetTunable("apex_hfront_afford_pressed_s", TUNE_HFRONT_AFFORD_PRESSED_S)
+					: ai.GetTunable("apex_hfront_afford_s", TUNE_HFRONT_AFFORD_S);
+			const float hfCap = EcoPowerM() * hfHorizon;
+			const float hfEFlow = Eco::EInc() * hfHorizon;
+			if (HfHave() < HfWant()) {
+				CCircuitDef@ hfH = HfPick(unit, true);
+				if (hfH !is null) {
+					const int hfHd = int(hfH.id);
+					if (Catalog::gCostM[hfHd] > hfCap)
+						hfWhy = "cap:" + int(Catalog::gCostM[hfHd]) + ">" + int(hfCap);
+					else if (HfOrdCount(true, 15 * SECOND) > 0)   // review 108: one new heavy per 15 s
+						hfWhy = "gap";
+					else if (hfEFlow < Catalog::gCostE[hfHd])
+						hfWhy = "energy:" + int(hfEFlow) + "<" + int(Catalog::gCostE[hfHd]);
+					else if (HardEStall())
+						hfWhy = "estall";
+					else if (!HfSlot(hfAt))
+						hfWhy = "noslot";
+					else {
+						@hfGun = hfH;
+						hfHeavy = true;
+					}
+				}
+			}
+			if ((hfGun is null) && (HfHave() >= HfWant())) {
+				CCircuitDef@ hfS = HfPick(unit, false);
+				if ((hfS !is null) && !HardEStall() && (Catalog::gCostM[int(hfS.id)] <= hfCap)
+					&& (hfEFlow >= Catalog::gCostE[int(hfS.id)]) && HfScreenSpot(hfAt))   // 108d: as the heavy
+					@hfGun = hfS;
+			}
+			if (hfGun !is null) {
+				const int hfD = int(hfGun.id);
+				Want@ hfW = Want();
+				hfW.kind = WK_PROTECT;
+				hfW.spotId = PROT_DEF;
+				@hfW.def = hfGun;
+				hfW.pos = hfAt;
+				hfW.posted = true;
+				const AIFloat3 hfUAt = unit.GetPos(ai.frame);
+				const float hfSpd = Catalog::gSpeed[int(unit.circuitDef.id)];
+				ValueOf(hfD, 1.f, (hfSpd > 1.f) ? (hfUAt.distance2D(hfAt) / hfSpd) : 30.f,
+						Catalog::gBuildPower[int(unit.circuitDef.id)], hfW, true);
+				ranked.insertAt(0, hfW);
+				HfNoteOrder(hfAt, hfHeavy);
+				why = hfHeavy ? "heavyfront" : "heavyscreen";
+				coverPush = true;
+				HfLog(hfHeavy ? "heavy-front" : "heavy-screen", hfGun.GetName(), hfAt, true);
+			} else if (hfWhy.length() > 0) {   // 108c: a hand that could build one, and why it did not
+				HfLog("heavy-front", "none:" + hfWhy, gHfFront, false);
+			}
+		}
+	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && BaseFrontOn() && PlantFramed()) {
 		BaseFrontRefresh();
 		const AIFloat3 uAt = unit.GetPos(ai.frame);
@@ -3370,7 +3433,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// defjoin names. The emergencies stand.
 	if ((bdhSnap.length() > 1) && (ranked.length() > 0) && (why != "draw") && (why != "ladder")
 		&& (why != "estall") && (why != "aa") && (why != "defpanic") && (why != "penned")
-		&& (why != "cover"))
+		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen"))   // 108: a floor, not a ticket
 	{
 		const int hk = ranked[0].kind;
 		if (((hk == WK_NANO) && !Brain::BudgetHoldPasses(Brain::BDH_BPHOIST, Brain::BUILDPOWER, uint(unit.id)))

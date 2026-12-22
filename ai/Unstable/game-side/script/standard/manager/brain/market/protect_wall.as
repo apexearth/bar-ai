@@ -1048,7 +1048,8 @@ void BaseFrontRefresh()
 		@gBfHeavy = SideDef3("armhlt", "corhlt", "leghlt");
 	if (Military::Stance() == Military::S_AGGRESSIVE)
 		gBfAggroUntil = ai.frame + 120 * SECOND;
-	gBfActive = Military::Outmassed() || (ai.frame < gBfAggroUntil);
+	gBfActive = Military::Outmassed() || (ai.frame < gBfAggroUntil)
+			|| (HfOn() && HfPressedNow());   // apex-patch (local) 108: pushed at our front, the lasers too
 	AIFloat3 foe;
 	if (!gBfActive || (gBfMedium is null) || !FoeRef(foe))
 		return;
@@ -1098,6 +1099,247 @@ void BaseFrontRefresh()
 	}
 	if (owned >= gBfWanted)
 		gBfSlot = -1;
+}
+
+// apex-patch (local) 108: HEAVY GUNS ON THE FRONT (user 2026-12-11: "bulwarks and pulsars (and legion equivalent) ...
+// these need to go to the front but consider team effort not overbuild per bot. need at least 1 per bot at front, and
+// then consider if being overwhelmed add additional ones until our army is strong enough to push back"; "light
+// defenses, about 3 per heavy ... slightly in front of the heavy to take care of the spam"; "not llt, rather the light
+// T2 towers"). The front is our forward-most wall slot; its zone counts the team's heavies (ours and allies'). One is
+// owed; while the enemy armed metal there outweighs the team's army there, one more at a time up to apex_hfront_max.
+// Each heavy in the zone is screened by apex_hfront_screen light T2 towers apex_hfront_screen_d in front of it.
+// ACCEPTED: two allies deciding in the same second may both order (the cap bounds it); our own order counts as
+// pending for 90 s; the screen points are not checked for an enemy-held spot.
+const array<string> HF_HEAVY = {"armanni", "cordoom", "legbastion"};
+const array<string> HF_SCREEN = {"armpb", "corvipe", "legapopupdef"};
+array<int> gHfHeavyId, gHfScreenId;
+array<AIFloat3> gHfHeavyAt, gHfScreenAt, gHfOrdAt;
+array<int> gHfOrdUntil;
+array<bool> gHfOrdHeavy;
+AIFloat3 gHfFront, gHfFoe;
+bool gHfFrontOk = false, gHfPressed = false;
+int gHfAt = -999999, gHfLogAt = 0;
+float gHfFoeM = 0.f, gHfOurM = 0.f;
+bool HfOn()
+{
+	return ai.GetTunable("apex_hfront", TUNE_HFRONT) > 0.f;
+}
+void HfIds()
+{
+	if (gHfHeavyId.length() > 0)
+		return;
+	for (uint hfI = 0; hfI < HF_HEAVY.length(); ++hfI) {
+		CCircuitDef@ hfH = ai.GetCircuitDef(HF_HEAVY[hfI]);
+		gHfHeavyId.insertLast((hfH !is null) ? int(hfH.id) : -1);
+		CCircuitDef@ hfS = ai.GetCircuitDef(HF_SCREEN[hfI]);
+		gHfScreenId.insertLast((hfS !is null) ? int(hfS.id) : -1);
+	}
+}
+// This builder's def from one of the two lists, or null.
+CCircuitDef@ HfPick(CCircuitUnit@ hfU, bool hfHeavy)
+{
+	HfIds();
+	const array<int>@ hfB = Catalog::BuildsOf(int(hfU.circuitDef.id));
+	if (hfB is null)
+		return null;
+	const array<int>@ hfL = hfHeavy ? gHfHeavyId : gHfScreenId;
+	for (uint hfI = 0; hfI < hfL.length(); ++hfI)
+		if ((hfL[hfI] > 0) && (hfB.find(hfL[hfI]) >= 0))
+			return Catalog::Def(hfL[hfI]);
+	return null;
+}
+// Standing towers of a list, ours and allies', within hfR of hfP.
+void HfStanding(const array<int>@ hfL, const AIFloat3& in hfP, float hfR, array<AIFloat3>& out hfOut)
+{
+	hfOut.resize(0);
+	for (uint hfI = 0; hfI < hfL.length(); ++hfI) {
+		if (hfL[hfI] <= 0)
+			continue;
+		array<CCircuitUnit@>@ hfUs = ai.GetOwnUnitsOfDef(Catalog::Def(hfL[hfI]), Builder::gHomePos, 0.f);
+		if (hfUs is null)
+			continue;
+		for (uint hfK = 0; hfK < hfUs.length(); ++hfK) {
+			if (hfUs[hfK] is null)
+				continue;
+			const AIFloat3 hfQ = hfUs[hfK].GetPos(ai.frame);
+			if (hfQ.distance2D(hfP) <= hfR)
+				hfOut.insertLast(hfQ);
+		}
+	}
+	const array<float>@ hfAd = ai.GetAllyDefences();
+	if (hfAd is null)
+		return;
+	const uint hfOwnN = hfOut.length();
+	for (uint hfK = 0; hfK + 2 < hfAd.length(); hfK += 3) {
+		if (hfL.find(int(hfAd[hfK + 2])) < 0)
+			continue;
+		const AIFloat3 hfQ(hfAd[hfK], 0.f, hfAd[hfK + 1]);
+		if (hfQ.distance2D(hfP) > hfR)
+			continue;
+		bool hfDup = false;   // review 108: the list may hold our own towers too
+		for (uint hfJ = 0; (hfJ < hfOwnN) && !hfDup; ++hfJ)
+			hfDup = hfOut[hfJ].distance2D(hfQ) < 50.f;
+		if (!hfDup)
+			hfOut.insertLast(hfQ);
+	}
+}
+// review 108: an order counts as pending for HF_PEND, then as tried: a site still empty after that (the executor
+// refused it) is skipped until HF_TRIED, so the next slot is taken instead.
+const int HF_PEND = 180 * SECOND;
+const int HF_TRIED = 480 * SECOND;
+bool HfOrdNear(const AIFloat3& in hfP, float hfR, bool hfHeavy, bool hfTried = false)
+{
+	for (uint hfI = 0; hfI < gHfOrdAt.length(); ++hfI)
+		if ((gHfOrdHeavy[hfI] == hfHeavy) && (ai.frame - gHfOrdUntil[hfI] < (hfTried ? HF_TRIED : HF_PEND))
+			&& (gHfOrdAt[hfI].distance2D(hfP) <= hfR))
+			return true;
+	return false;
+}
+int HfOrdCount(bool hfHeavy, int hfWithin = HF_PEND)
+{
+	int hfN = 0;
+	for (uint hfI = 0; hfI < gHfOrdAt.length(); ++hfI)
+		if ((gHfOrdHeavy[hfI] == hfHeavy) && (ai.frame - gHfOrdUntil[hfI] < hfWithin))
+			++hfN;
+	return hfN;
+}
+void HfNoteOrder(const AIFloat3& in hfP, bool hfHeavy)
+{
+	for (int hfI = int(gHfOrdAt.length()) - 1; hfI >= 0; --hfI)
+		if (ai.frame - gHfOrdUntil[uint(hfI)] >= HF_TRIED) {
+			gHfOrdAt.removeAt(uint(hfI));
+			gHfOrdUntil.removeAt(uint(hfI));
+			gHfOrdHeavy.removeAt(uint(hfI));
+		}
+	gHfOrdAt.insertLast(hfP);
+	gHfOrdUntil.insertLast(ai.frame);   // review 108: now the order's frame
+	gHfOrdHeavy.insertLast(hfHeavy);
+}
+// Every 5 s: the front, the team's heavies and screens there, and whether we are pushed.
+void HfRefresh()
+{
+	if (ai.frame - gHfAt < 5 * SECOND)
+		return;
+	gHfAt = ai.frame;
+	HfIds();
+	WallPrep();   // review 108: the wall slots are built lazily
+	gHfFrontOk = false;
+	gHfPressed = false;
+	gHfHeavyAt.resize(0);
+	gHfScreenAt.resize(0);
+	if (!FoeRef(gHfFoe) || (gWallP.length() == 0))
+		return;
+	float hfBest = 1e9f;
+	for (uint hfI = 0; hfI < gWallP.length(); ++hfI) {
+		const float hfD = gWallP[hfI].distance2D(gHfFoe);
+		if (hfD < hfBest) {
+			hfBest = hfD;
+			gHfFront = gWallP[hfI];
+		}
+	}
+	gHfFrontOk = true;
+	const float hfR = ai.GetTunable("apex_hfront_r", TUNE_HFRONT_R);
+	HfStanding(gHfHeavyId, gHfFront, hfR, gHfHeavyAt);
+	HfStanding(gHfScreenId, gHfFront, hfR + 600.f, gHfScreenAt);
+	gHfFoeM = ai.GetEnemyArmedCostNear(gHfFront, 2500.f);
+	gHfOurM = ai.GetAllyArmyMAt(gHfFront, 2500.f);
+	for (uint hfI = 0; hfI < Military::gCombatId.length(); ++hfI) {
+		CCircuitUnit@ hfU = ai.GetTeamUnit(Id(Military::gCombatId[hfI]));
+		if ((hfU is null) || (hfU.circuitDef is null))
+			continue;
+		if (hfU.GetPos(ai.frame).distance2D(gHfFront) <= 2500.f)
+			gHfOurM += Catalog::gCostM[int(hfU.circuitDef.id)];
+	}
+	gHfPressed = gHfFoeM > gHfOurM;
+}
+bool HfPressedNow()
+{
+	HfRefresh();
+	return gHfFrontOk && gHfPressed;
+}
+int HfHave()
+{
+	return int(gHfHeavyAt.length()) + HfOrdCount(true);
+}
+int HfWant()
+{
+	int hfW = 1;
+	if (gHfPressed)
+		hfW = HfHave() + 1;
+	const int hfMax = int(ai.GetTunable("apex_hfront_max", TUNE_HFRONT_MAX));
+	return (hfW < hfMax) ? hfW : hfMax;
+}
+// The free wall slot in the zone nearest the foe: no heavy (standing or ordered) within 350.
+bool HfSlot(AIFloat3& out hfAt)
+{
+	hfAt = gHfFront;
+	const float hfR = ai.GetTunable("apex_hfront_r", TUNE_HFRONT_R);
+	float hfBest = 1e9f;
+	bool hfOk = false;
+	for (uint hfI = 0; hfI < gWallP.length(); ++hfI) {
+		const AIFloat3 hfP = gWallP[hfI];
+		if (hfP.distance2D(gHfFront) > hfR)
+			continue;
+		bool hfFree = !HfOrdNear(hfP, 350.f, true, true);
+		for (uint hfK = 0; (hfK < gHfHeavyAt.length()) && hfFree; ++hfK)
+			hfFree = gHfHeavyAt[hfK].distance2D(hfP) > 350.f;
+		if (!hfFree)
+			continue;
+		const float hfD = hfP.distance2D(gHfFoe);
+		if (hfD < hfBest) {
+			hfBest = hfD;
+			hfAt = hfP;
+			hfOk = true;
+		}
+	}
+	return hfOk;
+}
+// The first empty screen point in front of the heavy nearest the foe.
+bool HfScreenSpot(AIFloat3& out hfAt)
+{
+	hfAt = gHfFront;
+	const int hfN = int(ai.GetTunable("apex_hfront_screen", TUNE_HFRONT_SCREEN));
+	if (hfN <= 0)
+		return false;
+	const float hfDist = ai.GetTunable("apex_hfront_screen_d", TUNE_HFRONT_SCREEN_D);
+	array<AIFloat3> hfH = gHfHeavyAt;
+	while (hfH.length() > 0) {
+		uint hfNear = 0;
+		for (uint hfI = 1; hfI < hfH.length(); ++hfI)
+			if (hfH[hfI].distance2D(gHfFoe) < hfH[hfNear].distance2D(gHfFoe))
+				hfNear = hfI;
+		const AIFloat3 hfC = hfH[hfNear];
+		hfH.removeAt(hfNear);
+		AIFloat3 hfDir = gHfFoe - hfC;
+		hfDir.y = 0.f;
+		if (hfDir.SqLength2D() < 1.f)
+			continue;
+		hfDir.SafeNormalize2D();
+		const AIFloat3 hfSide(-hfDir.z, 0.f, hfDir.x);
+		for (int hfK = 0; hfK < hfN; ++hfK) {
+			const float hfOff = (hfK == 0) ? 0.f : ((hfK % 2 == 1) ? 1.f : -1.f) * 200.f * float((hfK + 1) / 2);
+			const AIFloat3 hfP = hfC + hfDir * hfDist + hfSide * hfOff;
+			if (!OnMap(hfP))
+				continue;
+			bool hfFull = HfOrdNear(hfP, 120.f, false);
+			for (uint hfS = 0; (hfS < gHfScreenAt.length()) && !hfFull; ++hfS)
+				hfFull = gHfScreenAt[hfS].distance2D(hfP) <= 120.f;
+			if (!hfFull) {
+				hfAt = hfP;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+void HfLog(const string& in hfEv, const string& in hfDef, const AIFloat3& in hfP, bool hfForce)
+{
+	if (!hfForce && (ai.frame < gHfLogAt))
+		return;
+	gHfLogAt = ai.frame + 60 * SECOND;
+	AiLog(Factory::T() + "apex: " + hfEv + " t=" + ai.teamId + " def=" + hfDef + " have=" + HfHave() + " want="
+		+ HfWant() + " pressed=" + (gHfPressed ? 1 : 0) + " foeM=" + int(gHfFoeM) + " ourM=" + int(gHfOurM)
+		+ " at=" + int(hfP.x) + "," + int(hfP.z));
 }
 
 // Ground guns that reach our base edge, by Military::DgStr; for the danger pass.
