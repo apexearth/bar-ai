@@ -759,7 +759,9 @@ void HrRelease(uint hrI)
 }
 AIFloat3 HrAt(int hrK)
 {
-	const uint hrRow = (Market::gIsSeat == 5) ? 0u : 1u;
+	uint hrRow = 1;   // apex-patch (local) 128: no `0u` literals in this AngelScript
+	if (Market::gIsSeat == 5)
+		hrRow = 0;
 	AIFloat3 hrP(gHrTab[hrRow * HR_W + 1 + uint(hrK) * 2], 0.f, gHrTab[hrRow * HR_W + 2 + uint(hrK) * 2]);
 	hrP.y = ai.GetElevationAt(hrP);
 	return hrP;

@@ -2005,7 +2005,9 @@ int IsRow()
 // Our current yard spot and its shore point.
 void IsSpot(int isRow, AIFloat3 &out isYard, AIFloat3 &out isShore)
 {
-	const uint ib = uint(isRow) * IS_W + ((gIsBackup && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f)) ? 7u : 3u);
+	uint ib = uint(isRow) * IS_W + 3;   // apex-patch (local) 128: no `7u` literals in this AngelScript (bots failed to load)
+	if (gIsBackup && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f))
+		ib = uint(isRow) * IS_W + 7;
 	isYard = AIFloat3(gIsTab[ib], 0.f, gIsTab[ib + 1]);
 	isShore = AIFloat3(gIsTab[ib + 2], 0.f, gIsTab[ib + 3]);
 	isYard.y = ai.GetElevationAt(isYard);
