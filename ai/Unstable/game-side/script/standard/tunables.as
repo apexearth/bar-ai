@@ -2885,3 +2885,5 @@ const float TUNE_LR_REACH = 1.f;
 const float TUNE_OUTPOST_ISLE = 1.f;
 // apex-patch (local) 228: [toggle 0/1] Supreme Isthmus only: one seat of our team per plateau (the nearest with an air plant or air constructor) orders an air constructor if it has none and claims the plateau's two extractor spots, then one anti-air tower, by force; 0 = 227 as installed (apex_outpost_isle 0 turns it off too)
 const float TUNE_ISTH_PLATEAU = 1.f;
+// apex-patch (local) 234: [toggle 0/1] outposts are founded and held on the team's extractors: ours and our allies' within 1,200 of each other count together, a seat founds only a group with at least one extractor of its own, never within apex_outpost_gap of an ally's published outpost, and the higher team id ends a duplicate; 0 = 233 as installed
+const float TUNE_OUTPOST_TEAM = 1.f;

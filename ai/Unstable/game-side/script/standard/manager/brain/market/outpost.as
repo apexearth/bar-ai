@@ -41,8 +41,9 @@ array<bool> gOpoLive(OPO_SLOTS, false);
 array<int> gOpoId(OPO_SLOTS, 0);
 array<float> gOpoX(OPO_SLOTS, 0.f);
 array<float> gOpoZ(OPO_SLOTS, 0.f);
-array<int> gOpoMex(OPO_SLOTS, 0);       // our extractors within OPO_CLUSTER_R of the centre, at the last recount
-array<float> gOpoInc(OPO_SLOTS, 0.f);   // their metal income
+array<int> gOpoMex(OPO_SLOTS, 0);       // our extractors within OPO_CLUSTER_R of the centre, at the last recount (234: the team's, ours and the allies' seen)
+array<int> gOpoOwnN(OPO_SLOTS, 0);      // apex-patch (local) 234: ...of which ours (equals gOpoMex with apex_outpost_team 0)
+array<float> gOpoInc(OPO_SLOTS, 0.f);   // their metal income (234: ours only)
 array<int> gOpoTech(OPO_SLOTS, 1);
 array<int> gOpoLow(OPO_SLOTS, -1);      // frame the count first read under 2, -1 while it holds
 array<int> gOpoN(OPO_SLOTS, 0);         // crew members
@@ -81,12 +82,20 @@ int gOpoAny = 0;          // live outposts
 int gOpoStaffed = 0;      // live outposts with a crew member
 float gOpoCrewBP = 0.f;   // build power of every outpost crew together
 int gOpoTickAt = 0;
-array<int> gOpoSkipAt(5, 0);   // next skip line per reason
+array<int> gOpoSkipAt(6, 0);   // next skip line per reason (234: a sixth, allyopo)
 array<float> gOpoBanX;
 array<float> gOpoBanZ;
 array<int> gOpoBanTo;
 array<float> gOpoAoX;     // allied outposts read from their team values, at the last tick
 array<float> gOpoAoZ;
+array<int> gOpoAoT;       // apex-patch (local) 234: the publishing team of each allied outpost above
+// apex-patch (local) 234 (spec docs/superpowers/specs/2026-12-22-apex-team-outposts-design.md): OUTPOSTS ON THE TEAM'S EXTRACTORS.
+// The team list: our extractors and the allied extractors we see (one per spot), rebuilt once per outpost tick before the recount and founding.
+array<AIFloat3> gOpoTlPos;
+array<float> gOpoTlInc;
+array<bool> gOpoTlOwn;
+bool gOpoTeamRead = false;
+bool gOpoTeam = false;
 array<AIFloat3> gOpoAlyPos;   // the allied extractors in the stake
 array<float> gOpoAlyW;
 array<int> gOpoAlyKey;
@@ -109,6 +118,16 @@ bool OpoPairOn()
 		gOpoPair = ai.GetTunable("apex_outpost_pair", TUNE_OUTPOST_PAIR) > 0.f;
 	}
 	return gOpoPair;
+}
+
+// apex-patch (local) 234: the team switch, read once.
+bool OpoTeamOn()
+{
+	if (!gOpoTeamRead) {
+		gOpoTeamRead = true;
+		gOpoTeam = ai.GetTunable("apex_outpost_team", TUNE_OUTPOST_TEAM) > 0.f;
+	}
+	return gOpoTeam;
 }
 
 // apex-patch (local) 229: the radius switch, read once.
@@ -457,6 +476,7 @@ void OpoReadAllies()
 {
 	gOpoAoX.resize(0);
 	gOpoAoZ.resize(0);
+	gOpoAoT.resize(0);   // apex-patch (local) 234
 	array<Id>@ opMates = ai.GetTeamIds();
 	for (uint i = 0; (opMates !is null) && (i < opMates.length()); ++i) {
 		const int opT = int(opMates[i]);
@@ -473,6 +493,7 @@ void OpoReadAllies()
 				continue;
 			gOpoAoX.insertLast(opAt.x);
 			gOpoAoZ.insertLast(opAt.z);
+			gOpoAoT.insertLast(opT);   // apex-patch (local) 234: whose outpost it is
 		}
 	}
 }
@@ -489,6 +510,59 @@ void OpoPublish()
 	ai.PublishTeamValue(TV_OPOS, float(ai.frame));
 }
 
+// apex-patch (local) 234, D1: the team list. Our extractors (MexRows, as OpoFound and OpoRecount read them) and, with the team switch on, the allied
+// extractors we see (OpoAllySync's spot lookup and dedup; a spot in our ledger is ours, not the ally's). Once per outpost tick; AllyStaticsSync has run.
+void OpoTeamBuild()
+{
+	gOpoTlPos.resize(0);
+	gOpoTlInc.resize(0);
+	gOpoTlOwn.resize(0);
+	const array<int>@ otmRows = MexRows();
+	const float otmMul = IncomeMult();
+	for (uint otmQ = 0; otmQ < otmRows.length(); ++otmQ) {
+		const uint otmI = uint(otmRows[otmQ]);
+		gOpoTlPos.insertLast(gLPos[otmI]);
+		gOpoTlInc.insertLast(gLIncome[otmI] * otmMul * gLExtract[otmI]);
+		gOpoTlOwn.insertLast(true);
+	}
+	if (!OpoTeamOn())
+		return;
+	array<int> otmSeen;
+	for (uint otmA = 0; (otmA < gAllyStPos.length()) && (otmA < gAllyStDef.length()); ++otmA) {
+		const float otmExt = Catalog::gExtractsM[gAllyStDef[otmA]];
+		if (otmExt <= 0.f)
+			continue;
+		const AIFloat3 otmP = gAllyStPos[otmA];
+		gSpotGrid.Query(otmP.x, otmP.z, 64.f);
+		int otmSpot = -1;
+		for (uint otmH = 0; (otmH < gSpotGrid.hit.length()) && (otmSpot < 0); ++otmH) {
+			const int otmSi = gSpotGrid.hit[otmH];
+			if ((otmSi >= 0) && (uint(otmSi) < gAllSpots.length()) && (gAllSpots[uint(otmSi)].distance2D(otmP) < 64.f))
+				otmSpot = otmSi;
+		}
+		if ((otmSpot < 0) || (uint(otmSpot) >= gAllSpotInc.length()))
+			continue;
+		if (otmSeen.find(otmSpot) >= 0)
+			continue;   // a second allied building on the same spot
+		otmSeen.insertLast(otmSpot);
+		if (LedgerFind(otmSpot) >= 0)
+			continue;   // a spot in our ledger is ours (counted above once it extracts)
+		gOpoTlPos.insertLast(otmP);
+		gOpoTlInc.insertLast(gAllSpotInc[uint(otmSpot)] * otmMul * otmExt);
+		gOpoTlOwn.insertLast(false);
+	}
+}
+
+// apex-patch (local) 234, D2: an ally's fresh published outpost lies within otmGap of otmAt.
+bool OpoAlliedOpoWithin(const AIFloat3& in otmAt, float otmGap)
+{
+	for (uint otmI = 0; otmI < gOpoAoX.length(); ++otmI) {
+		if (otmAt.distance2D(AIFloat3(gOpoAoX[otmI], 0.f, gOpoAoZ[otmI])) <= otmGap)
+			return true;
+	}
+	return false;
+}
+
 void OpoSkip(int opWhy, const string &in opName, const AIFloat3& in opAt, int opN, float opInc)
 {
 	if (ai.frame < gOpoSkipAt[opWhy - 1])
@@ -500,7 +574,8 @@ void OpoSkip(int opWhy, const string &in opName, const AIFloat3& in opAt, int op
 
 void OpoFound()
 {
-	const array<int>@ opRows = MexRows();
+	const bool opTeam = OpoTeamOn();   // apex-patch (local) 234
+	const float opAllyW = ai.GetTunable("apex_outpost_ally_w", TUNE_OUTPOST_ALLY_W);   // apex-patch (local) 234
 	int opMin = int(ai.GetTunable("apex_outpost_min_mex", TUNE_OUTPOST_MIN_MEX));
 	if (opMin < 1)
 		opMin = 1;
@@ -510,11 +585,10 @@ void OpoFound()
 	int opEff = opMin;   // apex-patch (local) 227: on Supreme Isthmus a 2-spot island group may found from 2
 	if ((opEff > 2) && IsleMap())
 		opEff = 2;
-	if (opRows.length() < uint(opEff))
+	if (gOpoTlPos.length() < uint(opEff))   // apex-patch (local) 234: the team list (ours only with apex_outpost_team 0)
 		return;
 	const float opGap = ai.GetTunable("apex_outpost_gap", TUNE_OUTPOST_GAP);
 	const float opIncGate = ai.GetTunable("apex_outpost_income", TUNE_OUTPOST_INCOME);
-	const float opIncMul = IncomeMult();
 	const int opMax = OpoMaxN();
 	int opLive = 0;
 	int opFree = -1;
@@ -527,16 +601,16 @@ void OpoFound()
 	float opBestScore = -1.f;
 	AIFloat3 opBestAt;
 	int opBestN = 0;
+	int opBestOwn = 0;   // apex-patch (local) 234
 	float opBestInc = 0.f;
 	bool opBestAlly = false;
 	bool opBestIsl = false;   // 227
-	for (uint a = 0; a < opRows.length(); ++a) {
-		const uint opIa = uint(opRows[a]);
+	for (uint a = 0; a < gOpoTlPos.length(); ++a) {   // apex-patch (local) 234: over the team list (was MexRows rows into gLPos)
+		const uint opIa = a;
 		array<int> opMem;
-		for (uint b = 0; b < opRows.length(); ++b) {
-			const uint opIb = uint(opRows[b]);
-			if (gLPos[opIb].distance2D(gLPos[opIa]) <= OPO_CLUSTER_R)
-				opMem.insertLast(int(opIb));
+		for (uint b = 0; b < gOpoTlPos.length(); ++b) {
+			if (gOpoTlPos[b].distance2D(gOpoTlPos[opIa]) <= OPO_CLUSTER_R)
+				opMem.insertLast(int(b));
 		}
 		// Drop the farthest from the mean until every one lies within OPO_CLUSTER_R of it.
 		bool opOk = false;
@@ -544,14 +618,14 @@ void OpoFound()
 		while (opMem.length() >= uint(opEff)) {
 			float opSx = 0.f, opSz = 0.f;
 			for (uint m = 0; m < opMem.length(); ++m) {
-				opSx += gLPos[uint(opMem[m])].x;
-				opSz += gLPos[uint(opMem[m])].z;
+				opSx += gOpoTlPos[uint(opMem[m])].x;
+				opSz += gOpoTlPos[uint(opMem[m])].z;
 			}
 			opMean = AIFloat3(opSx / float(opMem.length()), 0.f, opSz / float(opMem.length()));
 			float opFar = 0.f;
 			uint opFarAt = 0;
 			for (uint m = 0; m < opMem.length(); ++m) {
-				const float opDm = gLPos[uint(opMem[m])].distance2D(opMean);
+				const float opDm = gOpoTlPos[uint(opMem[m])].distance2D(opMean);
 				if (opDm > opFar) {
 					opFar = opDm;
 					opFarAt = m;
@@ -569,8 +643,18 @@ void OpoFound()
 		if ((opMem.length() < uint(opMin)) && !((opMem.length() == 2) && opIsl))
 			continue;   // 227: under the minimum and not an island pair: dropped silently, as before
 		float opInc = 0.f;
-		for (uint m = 0; m < opMem.length(); ++m)
-			opInc += gLIncome[uint(opMem[m])] * opIncMul * gLExtract[uint(opMem[m])];
+		float opIncAlly = 0.f;   // apex-patch (local) 234: the allied members' income
+		int opOwnN = 0;
+		for (uint m = 0; m < opMem.length(); ++m) {
+			if (gOpoTlOwn[uint(opMem[m])]) {
+				opInc += gOpoTlInc[uint(opMem[m])];
+				++opOwnN;
+			} else {
+				opIncAlly += gOpoTlInc[uint(opMem[m])];
+			}
+		}
+		if (opTeam && (opOwnN == 0))
+			continue;   // apex-patch (local) 234: a group with none of our extractors is some ally's to found: dropped silently
 		const int opN = int(opMem.length());
 		// The truth table, in its order.
 		int opWhy = 0;
@@ -588,17 +672,20 @@ void OpoFound()
 			opWhy = 4;
 		else if ((opWhy == 0) && OpoBanned(opMean))
 			opWhy = 5;
+		else if ((opWhy == 0) && opTeam && OpoAlliedOpoWithin(opMean, opGap))
+			opWhy = 6;   // apex-patch (local) 234: an ally already holds an outpost here: the first to found wins
 		if (opWhy != 0) {
-			const array<string> opNames = {"gap", "zone", "income", "max", "ban"};
+			const array<string> opNames = {"gap", "zone", "income", "max", "ban", "allyopo"};
 			OpoSkip(opWhy, opNames[uint(opWhy - 1)], opMean, opN, opInc);
 			continue;
 		}
 		const bool opAlly = OpoAllyNear(opMean);
-		const float opScore = opInc * (opAlly ? 0.5f : 1.f);
+		const float opScore = (opInc + opIncAlly * opAllyW) * (opAlly ? 0.5f : 1.f);   // apex-patch (local) 234: allied extractors score at apex_outpost_ally_w (none with the switch at 0)
 		if (opScore > opBestScore) {
 			opBestScore = opScore;
 			opBestAt = opMean;
 			opBestN = opN;
+			opBestOwn = opOwnN;   // apex-patch (local) 234
 			opBestInc = opInc;
 			opBestAlly = opAlly;
 			opBestIsl = opIsl;
@@ -618,7 +705,8 @@ void OpoFound()
 	gOpoX[opFree] = opBestAt.x;
 	gOpoZ[opFree] = opBestAt.z;
 	gOpoMex[opFree] = opBestN;
-	gOpoInc[opFree] = opBestInc;
+	gOpoOwnN[opFree] = opBestOwn;   // apex-patch (local) 234
+	gOpoInc[opFree] = opBestInc;   // 234: our own income only
 	gOpoTech[opFree] = (CeilingConsOwned() > 0) ? 2 : 1;   // 216 records it; 217 grows the outpost by it
 	gOpoLow[opFree] = -1;
 	gOpoCoolTo[opFree] = 0;
@@ -629,15 +717,19 @@ void OpoFound()
 	gOpoLogAt[opFree] = ai.frame + OPO_LOG_S * SECOND;
 	gOpoDefLogAt[opFree] = ai.frame + OPO_LOG_S * SECOND;
 	OpoCount();
+	string opFoundTail = "";   // apex-patch (local) 234: own and team counts, with the switch on
+	if (opTeam)
+		opFoundTail = " own=" + opBestOwn + " team=" + opBestN;
 	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=found id=" + gOpoId[opFree] + " x=" + int(opBestAt.x) + " z=" + int(opBestAt.z)
 		+ " mex=" + opBestN + " inc=" + NnF(opBestInc, 1) + " tech=" + gOpoTech[opFree] + " ally=" + (opBestAlly ? 1 : 0)
-			+ " isle=" + (opBestIsl ? 1 : 0));
+			+ " isle=" + (opBestIsl ? 1 : 0) + opFoundTail);
 }
 
 //------------------------------------------------------------------------------
 // D3 recount and ending
 //------------------------------------------------------------------------------
-void OpoEnd(int s)
+// apex-patch (local) 234 review: no default string argument (none exists elsewhere in the tree): OpoEnd keeps its signature, OpoEndWhy takes the logged reason.
+void OpoEndWhy(int s, const string &in opEndWhy)   // apex-patch (local) 234: the reason logged ("mex" as before; "dup ally=<team>")
 {
 	// The crew goes home at once; the buildings stay ours.
 	for (uint i = 0; i < gWorkers.length(); ++i) {
@@ -651,7 +743,7 @@ void OpoEnd(int s)
 			gOpoOwnTotAt = -1;
 		}
 	}
-	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=end id=" + gOpoId[s] + " why=mex mex=" + gOpoMex[s]);
+	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=end id=" + gOpoId[s] + " why=" + opEndWhy + " mex=" + gOpoMex[s]);
 	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=ban id=" + gOpoId[s] + " x=" + int(gOpoX[s]) + " z=" + int(gOpoZ[s])
 		+ " secs=" + OPO_BAN_S);
 	gOpoBanX.insertLast(gOpoX[s]);
@@ -663,29 +755,57 @@ void OpoEnd(int s)
 	gOpoN[s] = 0;
 	gOpoBP[s] = 0.f;
 	gOpoMex[s] = 0;
+	gOpoOwnN[s] = 0;   // apex-patch (local) 234
 	gOpoLow[s] = -1;
 	OpoCount();
 }
 
+void OpoEnd(int s)
+{
+	OpoEndWhy(s, "mex");
+}
+
+// apex-patch (local) 234, D4: one outpost per place. A live slot of ours whose centre lies within apex_outpost_gap of a fresh outpost of an ally
+// with a lower team id ends (crew home, centre banned). Two seats that found in one tick therefore resolve to the lower id within a tick.
+void OpoDupEnd()
+{
+	if (!OpoTeamOn() || (gOpoAny <= 0))
+		return;
+	const float opDupGap = ai.GetTunable("apex_outpost_gap", TUNE_OUTPOST_GAP);
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (!gOpoLive[s])
+			continue;
+		int opDupT = -1;
+		for (uint k = 0; (k < gOpoAoX.length()) && (k < gOpoAoZ.length()) && (k < gOpoAoT.length()) && (opDupT < 0); ++k) {
+			if ((gOpoAoT[k] < ai.teamId) && (OpoPos(s).distance2D(AIFloat3(gOpoAoX[k], 0.f, gOpoAoZ[k])) <= opDupGap))
+				opDupT = gOpoAoT[k];
+		}
+		if (opDupT >= 0)
+			OpoEndWhy(s, "dup ally=" + opDupT);
+	}
+}
+
 void OpoRecount()
 {
-	const array<int>@ opRows = MexRows();
-	const float opIncMul = IncomeMult();
 	const int opHold = OpoPairOn() ? 1 : 2;   // apex-patch (local) 226: extractors that keep an outpost alive
 	for (int s = 0; s < OPO_SLOTS; ++s) {
 		if (!gOpoLive[s])
 			continue;
 		const AIFloat3 opC = OpoPos(s);
-		int opN = 0;
-		float opInc = 0.f;
-		for (uint q = 0; q < opRows.length(); ++q) {
-			const uint opI = uint(opRows[q]);
-			if (gLPos[opI].distance2D(opC) <= OPO_CLUSTER_R) {
+		int opN = 0;   // apex-patch (local) 234: the team's extractors within the radius (the team list; ours only with the switch at 0)
+		int opOwnC = 0;
+		float opInc = 0.f;   // ...our own income
+		for (uint q = 0; q < gOpoTlPos.length(); ++q) {
+			if (gOpoTlPos[q].distance2D(opC) <= OPO_CLUSTER_R) {
 				++opN;
-				opInc += gLIncome[opI] * opIncMul * gLExtract[opI];
+				if (gOpoTlOwn[q]) {
+					++opOwnC;
+					opInc += gOpoTlInc[q];
+				}
 			}
 		}
 		gOpoMex[s] = opN;
+		gOpoOwnN[s] = opOwnC;
 		gOpoInc[s] = opInc;
 		if (opN >= (gOpoIsle[s] ? 1 : opHold)) {   // apex-patch (local) 226: was opN >= 2; 227: an island pair holds until it has none
 			gOpoLow[s] = -1;
@@ -1052,7 +1172,7 @@ void OpoDefLog()
 			if (gProtPos[PROT_DEF][t].distance2D(OpoPos(s)) <= gOpoR[s])   // apex-patch (local) 229
 				++opTowers;
 		}
-		AiLog(Factory::T() + "apex: outpost-def t=" + ai.teamId + " id=" + gOpoId[s] + " own=" + gOpoMex[s] + " ally=" + gOpoDefAlly[s]
+		AiLog(Factory::T() + "apex: outpost-def t=" + ai.teamId + " id=" + gOpoId[s] + " own=" + gOpoOwnN[s] + " ally=" + gOpoDefAlly[s]
 			+ " cov=" + gOpoDefCov[s] + " uncov=" + gOpoDefUnc[s] + " towers=" + opTowers
 			+ " an=" + ((OspOn() && (OspHave(OSP_AN, s) > 0)) ? 1 : 0));   // apex-patch (local) 221: an anti-nuke of ours stands or is ordered in its area
 	}
@@ -1071,6 +1191,8 @@ void OpoUpdate()
 	CacheSpots();
 	AllyStaticsSync();
 	OpoReadAllies();
+	OpoDupEnd();   // apex-patch (local) 234: one outpost per place, the lower team id keeps it
+	OpoTeamBuild();   // apex-patch (local) 234: the team list for the recount and founding
 	OpoRecount();
 	OgrTick();   // apex-patch (local) 218: a T1 outpost becomes tech 2 once we own an advanced constructor
 	OmbFullTick();   // apex-patch (local) 229: the fullness trigger of the radius
