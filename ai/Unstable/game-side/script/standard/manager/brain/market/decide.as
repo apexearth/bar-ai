@@ -2810,6 +2810,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			coverPush = true;
 		}
 	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 126: Isthmus island outposts
+		Want@ ilW = IlWant(unit);
+		if (ilW !is null) {
+			ranked.insertAt(0, ilW);
+			why = "isthisle";
+			coverPush = true;
+		}
+	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 113: his tower facing them
 		Want@ clW = CfLltWant(unit);
 		if (clW !is null) {
@@ -3878,7 +3886,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			refused = true;
 		}
 		// The hoists insert after the ranking filtered; the seat's limit holds for them too.
-		if (!refused && EcoSeatStrict() && !EcoSeatKeeps(ranked[i])) {
+		if (!refused && EcoSeatStrict() && !(ranked[i] is gIlLast) && !EcoSeatKeeps(ranked[i])) {   // 126: island wants kept
 			EcoSeatRefuse(ranked[i]);
 			refused = true;
 		}
@@ -3926,6 +3934,10 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				AiLog(Factory::T() + "apex: com-llt t=" + ai.teamId + " ev=exec at=" + int(ranked[i].pos.x) + ","
 					+ int(ranked[i].pos.z));
 			}
+			if ((depth == 0) && (why == "isthisle"))   // apex-patch (local) 126
+				AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=build what="
+					+ ((ranked[i].def is null) ? "-" : ranked[i].def.GetName()) + " at=" + int(ranked[i].pos.x) + ","
+					+ int(ranked[i].pos.z) + " by=" + unit.circuitDef.GetName());
 			if ((depth == 0) && ((why == "isthsea") || (why == "isthnano"))) {   // apex-patch (local) 123
 				if (why == "isthnano")
 					++gIsNanoN;

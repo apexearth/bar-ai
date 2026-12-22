@@ -2071,6 +2071,14 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			return scoutFl;
 		}
 	}
+	{   // apex-patch (local) 126: the Isthmus island constructor ship (want_plant.as IlConOrder)
+		CCircuitDef@ ilCon = IlConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (ilCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + ilCon.GetName() + " (isth-isle)");
+			return ilCon;
+		}
+	}
 	// apex-patch (local) 99y: the constructor the mobile anti-nuke chain needs (want_plant.as AnConOrder).
 	{
 		CCircuitDef@ anCon = AnConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));

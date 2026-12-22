@@ -1604,6 +1604,12 @@ const float TUNE_T3_MATCH_FORGET_S = 600.f;
 const float TUNE_ISTH_SEA = 1.f;
 const float TUNE_ISTH_SEAT_R = 400.f;
 const float TUNE_ISTH_NANO = 2.f;
+// apex-patch (local) 126: Isthmus island outposts: [on/off], [count] armed ships before the constructor ship,
+// [s] rest after 3 failed tries, [metal] enemy armed value near an island that skips it
+const float TUNE_ISTH_ISLE = 1.f;
+const float TUNE_ISTH_ISLE_SHIPS = 3.f;
+const float TUNE_ISTH_ISLE_REST_S = 120.f;
+const float TUNE_ISTH_ISLE_THREAT = 300.f;
 const float TUNE_COM_FRONT = 1.f;
 const float TUNE_COM_FRONT_S = 600.f;
 const float TUNE_COM_FRONT_R = 3000.f;

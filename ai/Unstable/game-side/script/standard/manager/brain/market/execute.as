@@ -729,6 +729,13 @@ void SlyMove(Want@ w)
 
 IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 {
+	// apex-patch (local) 126: an Isthmus island outpost goes exactly where it was priced: the defence siting (def swap,
+	// DefSitePick, OffAllyBuildings, interior and grave rules, spread, ferry) would push it off a 150-220 island.
+	// The want object itself is tested: gExecWhy is set only by decide.as and stays stale for other callers.
+	if ((w is gIlLast) && (w.def !is null) && OnMap(w.pos))
+		return Requests::Take(unit, w.def, (w.kind == WK_PLANT) ? Task::BuildType::FACTORY
+				: ((w.kind == WK_SENSE) ? Task::BuildType::RADAR : Task::BuildType::DEFENCE),
+				Task::Priority::NORMAL, w.pos, (w.kind == WK_PLANT) ? 300.f : 48.f, 0.f);
 	if ((w.def !is null) && (w.kind != WK_RECLAIM) && (w.kind != WK_ASSIST) && PlotImportant(int(w.def.id)))
 		NotePlantAsk(int(w.def.id), w.gain, w.value);
 	// Never on a wreck our rez bots are raising: the engine's builder reclaims

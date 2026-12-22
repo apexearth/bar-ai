@@ -2106,6 +2106,294 @@ Want@ IsSeaWant(CCircuitUnit@ isU)
 	ValueOf(int(isT.id), 1.f, 0.f, Catalog::gBuildPower[isUd], isN);
 	return isN;
 }
+// apex-patch (local) 126: ISTHMUS ISLAND OUTPOSTS (user 2026-12-18: "Both 5 and 4 should contest the little islands
+// in their sea ... They need to build anti-air there"; spec docs/superpowers/specs/2026-12-18-apex-isthmus-isles-
+// design.md, written as patch 124). Seats 5 and 4 hold their islands with anti-air, a light tower each and one radar
+// per sea, at fixed flat points, in table order. Constructor ships cannot build land defences (review 126), so the
+// chain is: once apex_isth_isle_ships armed ships stand, the yard makes a constructor ship; it builds an amphibious
+// complex at the main shore point; that makes one amphibious constructor, the only builder given island items.
+// Each is placed exactly (execute.as). Lost items, the complex and the constructor are rebuilt; an island with enemy
+// armed value over apex_isth_isle_threat within 400 is skipped.
+const uint IL_W = 6;   // seat, kind (0 anti-air, 1 tower, 2 radar), x, z, island centre x, z
+array<float> gIlTab = {
+	5.f, 0.f, 3144.f, 5953.f, 3144.f, 5953.f,
+	5.f, 0.f, 3623.f, 5997.f, 3623.f, 5997.f,
+	5.f, 1.f, 3080.f, 5953.f, 3144.f, 5953.f,
+	5.f, 1.f, 3623.f, 5933.f, 3623.f, 5997.f,
+	5.f, 2.f, 3623.f, 6061.f, 3623.f, 5997.f,
+	4.f, 0.f, 8641.f, 6281.f, 8641.f, 6281.f,
+	4.f, 0.f, 8303.f, 5898.f, 8303.f, 5898.f,
+	4.f, 0.f, 8801.f, 5916.f, 8801.f, 5916.f,
+	4.f, 0.f, 9138.f, 6331.f, 9138.f, 6331.f,
+	4.f, 1.f, 8625.f, 6217.f, 8641.f, 6281.f,
+	4.f, 1.f, 8367.f, 5914.f, 8303.f, 5898.f,
+	4.f, 1.f, 9074.f, 6331.f, 9138.f, 6331.f,
+	4.f, 2.f, 8689.f, 6329.f, 8641.f, 6281.f };
+array<int> gIlTries;
+array<int> gIlTryAt;
+array<int> gIlRestTo;
+array<bool> gIlStood;
+array<bool> gIlNoDef;
+int gIlSkipLogAt = -999999;
+bool gIlGo = false;          // our armed ships reached apex_isth_isle_ships once: the chain runs from then on
+int gIlPlTries = 0;          // amphibious complex tries, as for the items
+int gIlPlTryAt = -999999;
+int gIlPlRestTo = -1;
+int gIlConAt = -999999;      // the last forced ship / amphibious constructor order
+Want@ gIlLast = null;        // the last island want made: ExecuteWant places exactly this one
+bool IlOn()
+{
+	return (ai.GetTunable("apex_isth_isle", TUNE_ISTH_ISLE) > 0.f) && (IsRow() >= 0)
+		&& ((gIsSeat == 5) || (gIsSeat == 4));
+}
+CCircuitDef@ IlAmphPlant()
+{
+	return SideDef3("armamsub", "coramsub", "legamphlab");
+}
+CCircuitDef@ IlAmphCon()
+{
+	return SideDef3("armbeaver", "cormuskrat", "legotter");
+}
+CCircuitDef@ IlDef(uint ilI)
+{
+	const int ilK = int(gIlTab[ilI * IL_W + 1]);
+	if (ilK == 0)
+		return SideDef3("armrl", "corrl", "legrl");
+	if (ilK == 1)
+		return SideDef3("armllt", "corllt", "leglht");
+	return SideDef3("armrad", "corrad", "legrad");
+}
+AIFloat3 IlPos(uint ilI, uint ilOff)
+{
+	AIFloat3 ilP(gIlTab[ilI * IL_W + ilOff], 0.f, gIlTab[ilI * IL_W + ilOff + 1]);
+	ilP.y = ai.GetElevationAt(ilP);
+	return ilP;
+}
+// A live order of ours for `ilD` within `ilR` of `ilP` (any distance when ilR < 0).
+bool IlOrdered(CCircuitDef@ ilD, const AIFloat3& in ilP, float ilR)
+{
+	for (uint ilLi = 0; ilLi < Requests::gLive.length(); ++ilLi) {
+		IUnitTask@ ilT = Requests::gLive[ilLi];
+		if ((ilT !is null) && !ilT.IsDead() && (ilT.buildDef !is null) && (ilT.buildDef.id == ilD.id)
+			&& ((ilR < 0.f) || (ilT.GetBuildPos().distance2D(ilP) <= ilR)))
+			return true;
+	}
+	return false;
+}
+// One of ours of the item's def stands within 48 of its point, or an order of ours for it is live there.
+bool IlHeld(uint ilI, CCircuitDef@ ilD, bool &out ilStands)
+{
+	ilStands = false;
+	const AIFloat3 ilP = IlPos(ilI, 2);
+	array<CCircuitUnit@>@ ilUs = ai.GetOwnUnitsOfDef(ilD, ilP, 48.f);
+	if ((ilUs !is null) && (ilUs.length() > 0)) {
+		ilStands = true;
+		return true;
+	}
+	return IlOrdered(ilD, ilP, 48.f);
+}
+// Any item of our seat not held.
+bool IlOwed()
+{
+	for (uint ilI = 0; ilI < gIlTab.length() / IL_W; ++ilI) {
+		if (int(gIlTab[ilI * IL_W]) != gIsSeat)
+			continue;
+		CCircuitDef@ ilD = IlDef(ilI);
+		bool ilSt;
+		if ((ilD !is null) && !IlHeld(ilI, ilD, ilSt))
+			return true;
+	}
+	return false;
+}
+// Our armed ships, standing.
+int IlArmedShips()
+{
+	int ilA = 0;
+	const array<int>@ ilOwn = OwnedDefs();
+	for (uint ilOi = 0; ilOi < ilOwn.length(); ++ilOi) {
+		const int ilD = ilOwn[ilOi];
+		if ((gOwnCount[ilD] > 0) && Catalog::gMobile[ilD] && !Catalog::gBuilder[ilD] && IsNavyDef(ilD)
+			&& (Catalog::gDps[ilD] > 0.f))
+			ilA += gOwnCount[ilD];
+	}
+	return ilA;
+}
+// A mobile navy builder that can build the amphibious complex (a constructor ship, not a rez ship).
+bool IlShipCon(int ilD, int ilPl)
+{
+	return Catalog::gMobile[ilD] && Catalog::gBuilder[ilD] && !Catalog::gRezzer[ilD] && IsNavyDef(ilD)
+		&& (Catalog::BuildsOf(ilD).find(ilPl) >= 0);
+}
+// Our constructor ships that can build the complex, standing.
+int IlConShips(int ilPl)
+{
+	int ilC = 0;
+	const array<int>@ ilOwn = OwnedDefs();
+	for (uint ilOi = 0; ilOi < ilOwn.length(); ++ilOi) {
+		const int ilD = ilOwn[ilOi];
+		if ((gOwnCount[ilD] > 0) && IlShipCon(ilD, ilPl))
+			ilC += gOwnCount[ilD];
+	}
+	return ilC;
+}
+// The chain runs: our seat, items owed, and the armed-ship threshold met once (latched, logged once).
+bool IlGo()
+{
+	if (!IlOn())
+		return false;
+	if (!gIlGo && (IlArmedShips() >= int(ai.GetTunable("apex_isth_isle_ships", TUNE_ISTH_ISLE_SHIPS)))) {
+		gIlGo = true;
+		AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=go ships=" + IlArmedShips());
+	}
+	return gIlGo;
+}
+// The amphibious complex for a constructor ship: once, at the main shore point, while none stands or is ordered.
+Want@ IlPlantWant(CCircuitUnit@ ilU, int ilUd, CCircuitDef@ ilPl)
+{
+	if ((gOwnCount[int(ilPl.id)] > 0) || !IlShipCon(ilUd, int(ilPl.id)) || (ai.frame < gIlPlRestTo)
+		|| (ai.frame - gIlPlTryAt < 20 * SECOND))
+		return null;
+	const int ilR = IsRow();
+	AIFloat3 ilP(gIsTab[uint(ilR) * IS_W + 5], 0.f, gIsTab[uint(ilR) * IS_W + 6]);
+	ilP.y = ai.GetElevationAt(ilP);
+	if (IlOrdered(ilPl, ilP, -1.f) || !IlOwed())
+		return null;
+	if (gIlPlTries >= 3) {
+		gIlPlTries = 0;
+		gIlPlRestTo = ai.frame + int(ai.GetTunable("apex_isth_isle_rest_s", TUNE_ISTH_ISLE_REST_S)) * SECOND;
+		AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=gave-up what="
+			+ ilPl.GetName() + " rest");
+		return null;
+	}
+	gIlPlTryAt = ai.frame;
+	++gIlPlTries;
+	Want@ ilW = Want();
+	ilW.kind = WK_PLANT;
+	@ilW.def = ilPl;
+	ilW.pos = ilP;
+	ilW.posted = true;
+	ValueOf(int(ilPl.id), 1.f, 0.f, Catalog::gBuildPower[ilUd], ilW);
+	@gIlLast = ilW;
+	return ilW;
+}
+// The forced want for this builder: a constructor ship gets the amphibious complex; the amphibious constructor gets
+// the first unbuilt item of our seat. Anyone else: null.
+Want@ IlWant(CCircuitUnit@ ilU)
+{
+	if (!IlGo())
+		return null;
+	const int ilUd = int(ilU.circuitDef.id);
+	CCircuitDef@ ilAc = IlAmphCon();
+	if ((ilAc is null) || (ilUd != int(ilAc.id))) {
+		CCircuitDef@ ilPl = IlAmphPlant();
+		if (ilPl is null)
+			return null;
+		return IlPlantWant(ilU, ilUd, ilPl);
+	}
+	const uint ilN = gIlTab.length() / IL_W;
+	if (gIlTries.length() != ilN) {
+		gIlTries.resize(ilN);
+		gIlTryAt.resize(ilN);
+		gIlRestTo.resize(ilN);
+		gIlStood.resize(ilN);
+		gIlNoDef.resize(ilN);
+		for (uint ilJ = 0; ilJ < ilN; ++ilJ) {
+			gIlTries[ilJ] = 0;
+			gIlTryAt[ilJ] = -999999;
+			gIlRestTo[ilJ] = -1;
+			gIlStood[ilJ] = false;
+			gIlNoDef[ilJ] = false;
+		}
+	}
+	const float ilThr = ai.GetTunable("apex_isth_isle_threat", TUNE_ISTH_ISLE_THREAT);
+	for (uint ilI = 0; ilI < ilN; ++ilI) {
+		if (int(gIlTab[ilI * IL_W]) != gIsSeat)
+			continue;
+		CCircuitDef@ ilD = IlDef(ilI);
+		if (ilD is null) {
+			if (!gIlNoDef[ilI]) {
+				gIlNoDef[ilI] = true;
+				AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=gave-up what=no-def i="
+					+ ilI);
+			}
+			continue;
+		}
+		bool ilStands;
+		if (IlHeld(ilI, ilD, ilStands)) {
+			if (ilStands)
+				gIlStood[ilI] = true;
+			continue;
+		}
+		if (gIlStood[ilI]) {
+			gIlStood[ilI] = false;
+			gIlTries[ilI] = 0;
+			gIlRestTo[ilI] = -1;
+			AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=rebuild what="
+				+ ilD.GetName() + " at=" + int(gIlTab[ilI * IL_W + 2]) + "," + int(gIlTab[ilI * IL_W + 3]));
+		}
+		if (ai.frame < gIlRestTo[ilI])
+			continue;
+		if (ai.GetEnemyArmedCostNear(IlPos(ilI, 4), 400.f) > ilThr) {
+			if (ai.frame >= gIlSkipLogAt + 30 * SECOND) {
+				gIlSkipLogAt = ai.frame;
+				AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=skip why=threat at="
+					+ int(gIlTab[ilI * IL_W + 4]) + "," + int(gIlTab[ilI * IL_W + 5]));
+			}
+			continue;
+		}
+		if (gIlTries[ilI] >= 3) {
+			gIlTries[ilI] = 0;
+			gIlRestTo[ilI] = ai.frame + int(ai.GetTunable("apex_isth_isle_rest_s", TUNE_ISTH_ISLE_REST_S)) * SECOND;
+			AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=gave-up what="
+				+ ilD.GetName() + " rest at=" + int(gIlTab[ilI * IL_W + 2]) + "," + int(gIlTab[ilI * IL_W + 3]));
+			continue;
+		}
+		if ((ai.frame - gIlTryAt[ilI] < 20 * SECOND) || (Catalog::BuildsOf(ilUd).find(int(ilD.id)) < 0))
+			continue;
+		gIlTryAt[ilI] = ai.frame;
+		++gIlTries[ilI];
+		const int ilK = int(gIlTab[ilI * IL_W + 1]);
+		Want@ ilW = Want();
+		ilW.kind = (ilK == 0) ? WK_AIRDEF : ((ilK == 1) ? WK_PROTECT : WK_SENSE);
+		ilW.spotId = (ilK == 0) ? PROT_AA : ((ilK == 1) ? PROT_DEF : PROT_RADAR);
+		@ilW.def = ilD;
+		ilW.pos = IlPos(ilI, 2);
+		ilW.posted = true;
+		ValueOf(int(ilD.id), 1.f, 0.f, Catalog::gBuildPower[ilUd], ilW);
+		@gIlLast = ilW;
+		return ilW;
+	}
+	return null;
+}
+// A plant's forced order: the amphibious constructor from the complex while none stands, else a constructor ship
+// from the yard while no complex and no such ship stands. At most one forced order per 90 s.
+CCircuitDef@ IlConOrder(const array<int>@ ilProds)
+{
+	if ((ai.frame - gIlConAt < 90 * SECOND) || !IlGo())
+		return null;
+	CCircuitDef@ ilAc = IlAmphCon();
+	CCircuitDef@ ilPl = IlAmphPlant();
+	if ((ilAc is null) || (ilPl is null))
+		return null;
+	int ilBest = -1;
+	if ((ilProds.find(int(ilAc.id)) >= 0) && (gOwnCount[int(ilAc.id)] == 0) && Catalog::gAvailable[int(ilAc.id)])
+		ilBest = int(ilAc.id);
+	else if ((gOwnCount[int(ilPl.id)] == 0) && (IlConShips(int(ilPl.id)) == 0)) {
+		for (uint ilPi = 0; ilPi < ilProds.length(); ++ilPi) {
+			const int ilP = ilProds[ilPi];
+			if (!Catalog::gAvailable[ilP] || !IlShipCon(ilP, int(ilPl.id)))
+				continue;
+			if ((ilBest < 0) || (Catalog::gCostM[ilP] < Catalog::gCostM[ilBest]))
+				ilBest = ilP;
+		}
+	}
+	if ((ilBest < 0) || !IlOwed())
+		return null;
+	gIlConAt = ai.frame;
+	AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=con def="
+		+ Catalog::Def(ilBest).GetName() + " ships=" + IlArmedShips());
+	return Catalog::Def(ilBest);
+}
 // A yard site within apex_sea_shore_r of home that a yard builder of ours can reach from home (30 s cache).
 int gScShoreAt = -999999;
 bool gScShore = false;
