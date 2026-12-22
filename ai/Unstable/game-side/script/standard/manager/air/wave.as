@@ -665,6 +665,9 @@ int BsPick(const array<int>& in ids, const array<int>& in defs)
 
 // Hold a bomber on one target. The entry goes in BEFORE RemoveUnit (as Vanguard's gFlightOut does): leaving the task
 // can re-elect it at once, and HoldsUnit must already answer "held".
+int gSdN = 0;        // apex-patch (local) 110: diverts taken
+int gSdLogAt = 0;
+
 bool BsTake(CCircuitUnit@ u, int mode, int tid)
 {
 	gBsUnit.insertLast(int(u.id));
@@ -833,6 +836,12 @@ void BsTick()
 	const bool siOn = raidOn && (ai.GetTunable("apex_bomb_sight", TUNE_BOMB_SIGHT) > 0.f);
 	array<int> dId, dDef;
 	array<float> dKey;
+	// apex-patch (local) 110: the big invaders among them, for a strike aircraft near one
+	const bool sdOn = ai.GetTunable("apex_bomb_divert", TUNE_BOMB_DIVERT) > 0.f;
+	const float sdM = ai.GetTunable("apex_bomb_divert_m", TUNE_BOMB_DIVERT_M);
+	const float sdR = ai.GetTunable("apex_bomb_divert_r", TUNE_BOMB_DIVERT_R);
+	array<int> sdId, sdDef, sdOwn;
+	array<AIFloat3> sdPos;
 	array<int> hId, hDef;   // apex-patch (local) 99n: in-sight eco targets for hunting survivors
 	array<float> hVal;
 	array<AIFloat3> hPos;
@@ -888,6 +897,12 @@ void BsTick()
 				continue;
 			// ACCEPTED: invaders are bombed regardless of their AA (user's ruling 2026-12-10).
 			BsInsert(dId, dDef, dKey, eid, d, Catalog::gCostM[d] - float(b) * 1.0e7f);
+			if (sdOn && (Catalog::gCostM[d] >= sdM)) {   // apex-patch (local) 110
+				sdId.insertLast(eid);
+				sdDef.insertLast(d);
+				sdPos.insertLast(ep);
+				sdOwn.insertLast((Builder::gHomeSet && (b == 0)) ? 1 : 0);
+			}
 			if (Builder::gHomeSet && (b == 0))
 				++invOwn;
 			break;
@@ -976,6 +991,29 @@ void BsTick()
 			if ((u is null) || BsHolds(u))
 				continue;
 			const AIFloat3 up = u.GetPos(ai.frame);
+			// apex-patch (local) 110: a big invader near it comes before the raid or the muster
+			if (sdId.length() > 0) {
+				int sdK = -1;
+				float sdBest = sdR;
+				for (uint sdI = 0; sdI < sdId.length(); ++sdI) {
+					const float sdD = up.distance2D(sdPos[sdI]);
+					if (sdD <= sdBest) {
+						sdBest = sdD;
+						sdK = int(sdI);
+					}
+				}
+				if ((sdK >= 0) && BsTake(u, 1, sdId[sdK])) {
+					++gSdN;
+					if (ai.frame >= gSdLogAt) {
+						gSdLogAt = ai.frame + 10 * SECOND;
+						AiLog(Factory::T() + "apex: bomb-divert t=" + ai.teamId + " def=" + sd.GetName()
+							+ " target=" + Catalog::Def(sdDef[sdK]).GetName() + " cost=" + int(Catalog::gCostM[sdDef[sdK]])
+							+ " d=" + int(sdBest) + " base=" + ((sdOwn[sdK] == 1) ? "own" : "ally")
+							+ " wave=" + ((gStrike && InWave(u.id)) ? 1 : 0) + " n=" + gSdN);
+					}
+					continue;
+				}
+			}
 			const bool inWave = gStrike && InWave(u.id);
 			if (inWave) {
 				// apex-patch (local) 102: from the approach ring (apex_bomb_commit_r), not only inside the area

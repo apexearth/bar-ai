@@ -1565,6 +1565,16 @@ const float TUNE_COM_HUNT = 1.f;
 const float TUNE_COM_HUNT_R = 2.f;   // 109: [x D-gun range] how near a T3 unit must be to start
 const float TUNE_COM_HUNT_E = 1000.f;   // 109: [E] stored energy kept above the D-gun's cost, for the cloak
 const float TUNE_COM_HUNT_HP = 0.4f;   // 109: [share] his least health to start a hunt
+// apex-patch (local) 110: [toggle 0/1] a strike aircraft near a big invader in our or an ally's base is held on it, in a
+// wave or a muster too (a Tyrannus flew past a Sol Invictus in an ally's base, 2026-12-11). 0 = as before.
+const float TUNE_BOMB_DIVERT = 1.f;
+const float TUNE_BOMB_DIVERT_M = 1500.f;   // 110: [metal] least cost of an invader worth a divert
+const float TUNE_BOMB_DIVERT_R = 2500.f;   // 110: [elmos] how near the aircraft the invader must be
+// apex-patch (local) 110: [toggle 0/1] gunships waiting for a GO wait behind our front, not at home, and go for a big
+// enemy ground unit near our base, an Apex ally's base or our front (25 Wasps idle at home, 2026-12-11). 0 = as before.
+const float TUNE_GUN_GUARD = 1.f;
+const float TUNE_GUN_GUARD_R = 2500.f;   // 110: [elmos] how near a base or our front a big enemy unit must be
+const float TUNE_GUN_GUARD_M = 1500.f;   // 110: [metal] least cost of a big enemy unit (or tier 3)
 const float TUNE_AIRCON_SAFE_THR = 0.05f;   // 107: most threat to the flyer at a spot it may take
 // apex-patch (local) 99q: [E/s] energy income per naval anti-nuke kept at our yards for its energy. 0 = none.
 const float TUNE_MOBILE_AN_ECO_E = 1500.f;
