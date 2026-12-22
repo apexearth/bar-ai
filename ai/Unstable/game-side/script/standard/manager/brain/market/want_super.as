@@ -1256,6 +1256,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 {
 	Want w;
 	Want wIns;
+	Want wGun;    // apex-patch (local) 178: the super cannon of the elected seat
 	Want wGant;   // apex-patch (local) 177: the best gantry, whatever else is on offer
 	if (!gLineWorthLogged) {
 		gLineWorthLogged = true;
@@ -1294,6 +1295,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			{ GfhNoteHeld(SuperName(sc) + ":" + Catalog::Def(d).GetName()); continue; }
 		if ((sc != SC_GANTRY) && GfhAdvPlant(d) && (GfhOwnAdv() >= 1) && AdvPlantHold())   // 177
 			{ GfhNoteHeld(SuperName(sc) + ":" + Catalog::Def(d).GetName()); continue; }
+		// apex-patch (local) 178: super cannons go to the elected seat only, and it buys no plain one until it has ordered
+		if ((sc == SC_LRPC) && RgnOn() && (RgnMine() ? LrPlain(d) : IsSuperGun(d)))
+			continue;
 		if ((sc == SC_GANTRY) && StrikeBuilding())
 			continue;   // a tier-up waits for the strike (strike.as)
 		// ...and no big gun or heavy turret either: they are the military
@@ -1563,6 +1567,14 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			gLrpcInReach = lrpcInM;   // what it can reach is already inside LrpcGain
 		if ((sc == SC_GANTRY) && !EcoQuiet())
 			gain *= RushMul(Catalog::gCostM[d]);
+		const bool rgnD = (sc == SC_LRPC) && RgnMine() && IsSuperGun(d);   // 178: the count decides, not the gain
+		if (rgnD && (gain < 1.f))
+			gain = 1.f;
+		if (rgnD && (gRgnOrphDef > 0)) {   // our abandoned frame first: the same def at its place takes it up
+			if (d != gRgnOrphDef)
+				continue;
+			at = gRgnOrphPos;
+		}
 		if (gain <= 0.f)
 			{ GantryWhy(sc, "gain<=0"); continue; }
 		const float walkSec = (speed > 1.f) ? (here.distance2D(at) / speed) : 60.f;
@@ -1598,6 +1610,13 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				+ " v=" + formatFloat(c.value * 1000.f, "", 0, 2)
 				+ " best=" + ((w.def is null) ? "none" : (SuperName(w.spotId) + ":" + w.def.GetName()))
 				+ " bestV=" + formatFloat(w.value * 1000.f, "", 0, 2));
+		}
+		if (rgnD && ((wGun.def is null) || (c.value > wGun.value))) {   // 178
+			wGun = c;
+			wGun.kind = WK_SUPER;
+			@wGun.def = Catalog::Def(d);
+			wGun.pos = at;
+			wGun.spotId = sc;
 		}
 		if ((sc == SC_GANTRY) && ((wGant.def is null) || (c.value > wGant.value))) {   // 177
 			wGant = c;
@@ -1740,9 +1759,11 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 	if ((wIns.def !is null) && (wIns.spotId == SC_GANTRY) && TeamGantIsHost() && GantFirstHold()
 		&& !((w.def !is null) && (w.spotId == SC_ANTINUKE) && AntiThreatKnown(SC_ANTINUKE)))
 		w = wIns;
+	const bool supAnti = (w.def !is null) && (w.spotId == SC_ANTINUKE) && AntiThreatKnown(SC_ANTINUKE);
+	if ((wGun.def !is null) && !supAnti)   // apex-patch (local) 178
+		w = wGun;
 	// apex-patch (local) 177: our own gantry, when due, is offered before any other super but an anti-nuke against a known nuke
-	if ((wGant.def !is null) && OwnGantWanted()
-		&& !((w.def !is null) && (w.spotId == SC_ANTINUKE) && AntiThreatKnown(SC_ANTINUKE)))
+	if ((wGant.def !is null) && OwnGantWanted() && !supAnti)
 		w = wGant;
 	GantryWhyLog(unit, gGantryWhy, gGantryV, w);
 	if ((w.def is null) && (wIns.def !is null))

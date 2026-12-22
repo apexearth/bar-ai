@@ -256,6 +256,8 @@ int MemoKey(int slot, CCircuitUnit@ unit, bool flags = true)
 		k = k * 31 + gLFreeStamp;
 	if (slot == 12)   // apex-patch (local) 140: the gantry-first hold changes what ProposeSuper offers
 		k = k * 8 + (GantFirstHold() ? 1 : 0) + (OwnGantWanted() ? 2 : 0) + (AdvPlantHold() ? 4 : 0);   // 177: so does our own due gantry
+	if (slot == 12)   // 178: and the role to build a super cannon
+		k = k * 2 + (RgnMine() ? 1 : 0);
 	if (MemoPosSlot(slot)) {
 		if (gMemoCell <= 1.f)
 			gMemoCell = Brain::LightTowerRange();
@@ -2864,6 +2866,25 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if (!ot3Found && (ai.frame >= gOt3LogAt)) {
 			gOt3LogAt = ai.frame + 60 * SECOND;
 			AiLog(Factory::T() + "apex: own-t3 t=" + ai.teamId + " def=- why=wait gantry=" + gGantryWhy);
+		}
+	}
+	// apex-patch (local) 178: the elected seat orders the team's super cannon (biggun.as). Not pushable on its own: its bill
+	// is far past the super budget
+	if (!aaPanic && !superPush && RgnMine()) {
+		for (uint rgnI = 0; rgnI < ranked.length(); ++rgnI) {
+			if ((ranked[rgnI].kind != WK_SUPER) || (ranked[rgnI].def is null) || !IsSuperGun(int(ranked[rgnI].def.id)))
+				continue;
+			if (rgnI > 0) {
+				Want@ rgnW = ranked[rgnI];
+				ranked.removeAt(rgnI);
+				ranked.insertAt(0, rgnW);
+			}
+			superPush = true;
+			why = "biggun";
+			RgnOrdered();
+			AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " order " + ranked[0].def.GetName() + " at="
+				+ int(ranked[0].pos.x) + "," + int(ranked[0].pos.z) + " by=" + unit.circuitDef.GetName() + " #" + unit.id);
+			break;
 		}
 	}
 	// COVER WHAT YOU JUST BUILT. A constructor that has just finished a mex is

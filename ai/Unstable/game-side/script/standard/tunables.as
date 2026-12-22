@@ -1692,6 +1692,8 @@ const float TUNE_MOBILE_AN_NAVY_PER_T2 = 5.f;
 const float TUNE_SUPER_GUN_AUTO = 1.f;
 // apex-patch (local) 99r: [metal] an LRPC costing at least this is a super gun (Ragnarok 70k; a Bertha a few k).
 const float TUNE_SUPER_GUN_M = 20000.f;
+const float TUNE_SUPER_GUN_EVERY = 5.f;   // [count] apex-patch (local) 178: the team's every this many-th long-range cannon is a super one, built by one elected seat (0 = bought on price by any seat, as before)
+const float TUNE_SUPER_GUN_PAY_S = 300.f;   // [s] apex-patch (local) 178: a seat may build a super cannon when this much of its income, its bank and teammates' surplus cover it
 // apex-patch (local) 99r: [share] a super gun's site is at most this far from home toward the enemy (0-1).
 const float TUNE_SUPER_GUN_FWD = 0.45f;
 // apex-patch (local) 99r: [share] starved share of the last minute at which the guns ask for energy and storage.

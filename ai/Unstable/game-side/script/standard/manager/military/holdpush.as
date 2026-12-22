@@ -29,7 +29,7 @@ const string TV_HOPGZ = "hopgz";
 const string TV_HOPQD = "hopqd";   // distance of its nearest main group to the raid it looks at, -1 = none
 const string TV_HOPQM = "hopqm";   // main metal it has sent there
 const string TV_HOPK = "hopk";     // its bank, share of storage
-const string TV_HOPKR = "hopkr";   // what its bank takes as a gift: up to HOP_GIFT_KEEP of storage
+const string TV_HOPKR = "hopkr";   // what its bank takes as a gift: up to HOP_GIFT_KEEP of storage (HOP_GIFT_GUN, 178)
 const string TV_HOPSU = "hopsu";   // apex-patch (local) 176: metal it can give away now, 0 while it may not
 
 const int HOP_HOLD = 0;
@@ -54,6 +54,7 @@ const int HOP_RAID_WAIT_S = 10;
 const int HOP_RAID_CAP_S = 120;
 const float HOP_GIFT_KEEP = 0.3f;
 const float HOP_GIFT_TO = 0.2f;
+const float HOP_GIFT_GUN = 0.9f;      // 178: a seat building a super cannon takes gifts up to this
 const float HOP_STAND_R = 2500.f;     // an enemy army this near a turret site is the one our army stands against
 
 int gHopPhase = HOP_HOLD;
@@ -720,6 +721,8 @@ string HopGiftHold()
 	if (hopHost && ((Market::gTgState == 1)
 			|| ((Market::gTgState == 0) && (ai.ReadTeamValue(ai.teamId, Market::TV_TG_READY, 0.f) > 0.5f))))
 		return "host";
+	if (Market::RgnRiseSeat() == ai.teamId)   // 178: our super cannon rises
+		return "gun";
 	return "";
 }
 
@@ -736,8 +739,10 @@ void HopGift()
 	const float hopCur = Eco::MCur();
 	const float hopFill = (hopSt > 1.f) ? (hopCur / hopSt) : 1.f;
 	const float hopRoomMe = HOP_GIFT_KEEP * hopSt - hopCur;
+	const int hopGun = Market::RgnRiseSeat();   // 178: the seat whose super cannon rises, -1 none
+	const float hopRoomPb = (hopGun == ai.teamId) ? (HOP_GIFT_GUN * hopSt - hopCur) : hopRoomMe;
 	ai.PublishTeamValue(TV_HOPK, gHopEco ? 1.f : hopFill);
-	ai.PublishTeamValue(TV_HOPKR, (hopRoomMe > 0.f) ? hopRoomMe : 0.f);
+	ai.PublishTeamValue(TV_HOPKR, (hopRoomPb > 0.f) ? hopRoomPb : 0.f);
 	const float hopOver = (hopSt > 1.f) ? -hopRoomMe : 0.f;
 	string hopWhy = (hopOver >= 10.f) ? HopGiftHold() : "none";
 	ai.PublishTeamValue(TV_HOPSU, (hopWhy == "") ? hopOver : 0.f);
@@ -745,6 +750,7 @@ void HopGift()
 		return;
 	int hopRank = 0;     // senders ahead of us
 	int hopSenders = 1;
+	array<float> hopAhead;   // 178: their surpluses, largest first
 	array<int> hopRId;   // receivers, emptiest first; ties to the lower id
 	array<float> hopRK;
 	array<Id>@ hopMates = ai.GetTeamIds();
@@ -755,11 +761,16 @@ void HopGift()
 		const float hopSu = ai.ReadTeamValue(hopT, TV_HOPSU, 0.f);
 		if (hopSu >= 10.f) {
 			++hopSenders;
-			if ((hopSu > hopOver) || ((hopSu == hopOver) && (hopT < ai.teamId)))
+			if ((hopSu > hopOver) || ((hopSu == hopOver) && (hopT < ai.teamId))) {
 				++hopRank;
+				uint hopAi = 0;
+				while ((hopAi < hopAhead.length()) && (hopAhead[hopAi] >= hopSu))
+					++hopAi;
+				hopAhead.insertAt(hopAi, hopSu);
+			}
 		}
 		const float hopK = ai.ReadTeamValue(hopT, TV_HOPK, 1.f);
-		if (hopK >= HOP_GIFT_TO)
+		if ((hopK >= HOP_GIFT_TO) || (hopT == hopGun))
 			continue;
 		uint hopAt = 0;
 		while ((hopAt < hopRId.length()) && ((hopRK[hopAt] < hopK) || ((hopRK[hopAt] == hopK) && (hopRId[hopAt] < hopT))))
@@ -767,7 +778,22 @@ void HopGift()
 		hopRId.insertAt(hopAt, hopT);
 		hopRK.insertAt(hopAt, hopK);
 	}
-	if ((hopWhy == "") && (hopRank >= int(hopRId.length())))
+	// 178: the senders fill the seat with the rising super cannon first, in rank order; the rest pair with the empty seats
+	int hopTo = -1;
+	float hopRoom = 0.f;
+	if ((hopWhy == "") && (hopGun >= 0) && HopFresh(hopGun, TV_HOPB, 15)) {
+		hopRoom = ai.ReadTeamValue(hopGun, TV_HOPKR, 0.f);
+		uint hopAi = 0;
+		while ((hopAi < hopAhead.length()) && (hopRoom >= 10.f)) {
+			hopRoom -= hopAhead[hopAi];
+			++hopAi;
+		}
+		if (hopRoom >= 10.f)
+			hopTo = hopGun;
+		else
+			hopRank -= int(hopAi);
+	}
+	if ((hopWhy == "") && (hopTo < 0) && (hopRank >= int(hopRId.length())))
 		hopWhy = "none-empty";
 	if (hopWhy != "") {
 		if (ai.frame >= gHopHeldLogAt) {
@@ -778,9 +804,11 @@ void HopGift()
 		}
 		return;
 	}
-	const int hopTo = hopRId[uint(hopRank)];
+	if (hopTo < 0) {
+		hopTo = hopRId[uint(hopRank)];
+		hopRoom = ai.ReadTeamValue(hopTo, TV_HOPKR, 0.f);
+	}
 	float hopAmt = hopOver;
-	const float hopRoom = ai.ReadTeamValue(hopTo, TV_HOPKR, 0.f);
 	if (hopAmt > hopRoom)
 		hopAmt = hopRoom;
 	if (hopAmt < 10.f)
