@@ -1860,6 +1860,11 @@ const float TUNE_RAID_TIE = 0.25f;   // apex-patch (local) 187: targets within t
 const float TUNE_RAID_PLACE = 150.f;   // apex-patch (local) 187: spacing of the places a launched wave flies to
 const float TUNE_RAID_RESEND_S = 5.f;   // apex-patch (local) 187: seconds a flying raid bomber may stand with no order before it gets one again
 const float TUNE_RAID_CAP_S = 360.f;   // apex-patch (local) 187: a flown raid ends this long after its launch at the latest, and so does a bomber's hold on a standing target
+const float TUNE_HEAVY_WING = 1.f;   // apex-patch (local) 199 [toggle 0/1] air/heavywing.as: every Tyrannus and Dragon leaves its task and is flown by the script as one wing: it stands at the front with our army, attacks any enemy ground army round our home, front or an ally's home with no strength test, and raids the building cluster the NaEval race says it wins (the bots' wings together when this one is the largest); a raid committed near its target never turns back; 0 = exactly as before 199
+const float TUNE_HEAVY_WING_HP = 0.5f;   // apex-patch (local) 199: a plane of the heavy wing under this share of its health flies back to the repair spot (not in a committed raid); 0 = none retreats
+const float TUNE_HEAVY_WING_BACK = 0.8f;   // apex-patch (local) 199: ...and rejoins the wing above this
+const float TUNE_HEAVY_WING_LEASH = 700.f;   // apex-patch (local) 199: a plane standing with the army is ordered again only when it is farther than this from its place
+const float TUNE_HEAVY_WING_FRONT_R = 1500.f;   // apex-patch (local) 199: the bot's main ground group counts as at the front within this of the army's front
 const float TUNE_FTR_SPARE = 1.f;   // apex-patch (local) 188 [toggle 0/1] air/spare.as: in a quiet sky (no armed enemy plane seen by any seat for apex_ftr_quiet_s) the fighters but the home guard fly with the raids (own wave, or an ally's), draw the anti-air fire, and no fighter is bought past the guard plus the soak; 0 = exactly as before 188
 const float TUNE_FTR_QUIET_MIN = 20.f;   // apex-patch (local) 188: minutes of play before the sky can be quiet
 const float TUNE_FTR_QUIET_S = 300.f;   // apex-patch (local) 188: seconds with no armed enemy plane seen (in sight or on radar, identified) by any seat before the sky is quiet

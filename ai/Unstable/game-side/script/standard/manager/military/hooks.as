@@ -1081,6 +1081,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	// what "the army came out unassigned and stood still" looks like from a log.
 	Brain::NoteMilRequest();
 
+	if (Air::HvyHolds(unit))   // apex-patch (local) 199: a Tyrannus or Dragon is the heavy wing's, flown by the script (air/heavywing.as)
+		return null;
 	if (SrHolds(unit))   // apex-patch (local) 105 review: a held sub is never re-elected, whatever else runs first
 		return null;
 	if (RsqHolds(int(unit.id)))   // apex-patch (local) 171: on its way to a raid

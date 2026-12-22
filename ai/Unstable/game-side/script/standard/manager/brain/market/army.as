@@ -2754,6 +2754,8 @@ void RetreatRefresh()
 		CCircuitDef@ rdef = ai.GetCircuitDef(rd);
 		if ((rdef is null) || (airOnly && !rdef.IsAbleToFly()))
 			continue;
+		if (Air::HvyWingDef(ri) && Air::HvyOn())
+			continue;   // apex-patch (local) 199: the heavy wing retreats by its own rule (air/heavywing.as holds the bar at 0)
 		if (Military::HeavyStandOn() && Military::HeavyStandDef(rdef))
 			continue;   // apex-patch (local) 99zzzzzzz: heavy T3 keep retreat 0
 		if (uint(ri) >= gRetreatNever.length()) {

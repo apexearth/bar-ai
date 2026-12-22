@@ -19,6 +19,7 @@
 #include "air/volley.as"      // apex-patch (local) 185: a fifth of the advanced bombers are atomic; they stage and open an attack together
 #include "air/raidfly.as"     // apex-patch (local) 187: a big raid launches, flies together and presses the attack
 #include "air/spare.as"       // apex-patch (local) 188: fighters with no enemy air to fight fly with the raids
+#include "air/heavywing.as"   // apex-patch (local) 199: Tyrannus and Dragons fly as one wing: at the front, defending, raiding
 #include "air/nnair.as"       // the strike as a priced WAIT/GO decision (bombers, gunships)
 #include "air/teamair.as"     // the team air plan: priced, gathered at one rally, launched together
 #include "air/every.as"       // apex_air_every: every seat's plant priced, the wing flies what it has, fighters answer their air

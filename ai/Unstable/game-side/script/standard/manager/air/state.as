@@ -6,6 +6,8 @@ bool Held(CCircuitUnit@ u)
 {
 	if (u is null)
 		return false;
+	if (HvyOwns(int(u.id)))   // apex-patch (local) 199: a plane of the heavy wing (heavywing.as) is on no other roster
+		return true;
 	IUnitTask@ t = u.task;
 	return (t !is null) && (t.GetType() == Task::Type::PLAYER);
 }

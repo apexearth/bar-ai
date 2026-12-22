@@ -11,6 +11,8 @@ bool HoldsUnit(CCircuitUnit@ unit)
 {
 	ResolveDefs();
 	const int id = unit.circuitDef.id;
+	if (HvyHolds(unit))   // apex-patch (local) 199: a Tyrannus or Dragon is the heavy wing's (heavywing.as)
+		return true;
 	if (BsHolds(unit))   // apex-patch (local) 99m: on its one target (BsTick)
 		return true;
 	// apex-patch (local) 188: a spare fighter on a raid (spare.as) keeps its orders, whether it is on our wave or an ally's.
@@ -1009,6 +1011,7 @@ void RaidStep()
 	BsTick();
 	NukeTick();
 	RfyTick();
+	HvyTick();   // apex-patch (local) 199
 	FspStep();   // apex-patch (local) 188
 }
 
@@ -1056,6 +1059,7 @@ void Update()
 		BsTick();   // apex-patch (local) 99m
 		NukeTick();   // apex-patch (local) 185
 		RfyTick();   // apex-patch (local) 187
+		HvyTick();   // apex-patch (local) 199
 		FspStep();   // apex-patch (local) 188: the quiet sky, the spare fighters on the raids (also called every cycle from RaidStep)
 		// apex-patch (local) 99m: defend while an invader stands in our or an ally's base, regardless of AA (user
 		// 2026-12-10); the stock test read influence at the home point only, against the map-wide AA.
@@ -1085,6 +1089,7 @@ void Update()
 	} else {
 		RfyQuiet();   // apex-patch (local) 187: the stock army has the air: no flown raid and no tail stays script-free
 		FspQuiet();   // apex-patch (local) 188: ...and no fighter stays on a raid of this patch
+		HvyQuiet();   // apex-patch (local) 199: ...and no plane of the heavy wing stays script-free
 	}
 
 	// A NON-LEAD player's wave: mass at home, then strike together. Half the
