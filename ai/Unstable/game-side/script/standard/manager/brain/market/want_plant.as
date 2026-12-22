@@ -946,11 +946,58 @@ bool MarginalLineFed()
 	return (Factory::gFactoryCount + Requests::LiveCountOf(int(Task::BuildType::FACTORY))) < supported;
 }
 
+// apex-patch (local): THE SPEND MANDATE (user 2026-12-10: "grow spending first closer to front lines"). Late games
+// stalled near 1,000 m/s with the bank full and 2,000 BP idle: the copy waiver below asks the standing plant's nano
+// block to read full first, and with no nanos placed at the plants it never does. While metal has floated for
+// apex_spend_float_s, one copy of the best land factory is waived and offered (ProposeSuper, SC_SPEND).
+// Floating starts on OverflowM() > 0 (bank >= 80%, income above pull) and ends when the bank falls below half.
+int gSfFrom = -1;   // apex-patch (local)
+bool SpendMandateLive()
+{
+	if (ai.GetTunable("apex_spend_mandate", TUNE_SPEND_MANDATE) <= 0.f)
+		return false;
+	// ACCEPTED: storage <= 1 never clears the float; never that low with a commander alive.
+	const float sfSt = Eco::MStor();
+	if (OverflowM() > 0.f) {
+		if (gSfFrom < 0)
+			gSfFrom = ai.frame;
+	} else if ((sfSt > 1.f) && (Eco::MCur() < 0.5f * sfSt)) {
+		gSfFrom = -1;
+	}
+	if (gSfFrom < 0)
+		return false;
+	return float(ai.frame - gSfFrom) >= ai.GetTunable("apex_spend_float_s", TUNE_SPEND_FLOAT_S) * float(SECOND);
+}
+// The land factory the mandate copies: the highest tier below the gantry among ours, not air, not floating, with
+// a build list and not outclassed; -1 when none.
+int SpendPlantDef()
+{
+	int spBest = -1;
+	int spTier = 0;
+	for (uint spI = 0; spI < Factory::gFacUnits.length(); ++spI) {
+		CCircuitUnit@ spF = Factory::gFacUnits[spI];
+		if (spF is null)
+			continue;
+		const int spD = int(spF.circuitDef.id);
+		if (!Catalog::ValidId(spD) || AirPlant(spD) || Catalog::gFloater[spD]
+			|| (Catalog::gBuildsList[spD].length() == 0) || PlantOutclassed(spD))
+			continue;
+		const int spT = PlantTier(spD);
+		if ((spT >= 3) || (spT <= spTier))
+			continue;
+		spBest = spD;
+		spTier = spT;
+	}
+	return spBest;
+}
+
 bool CopyWaived(int d)
 {
 	// No waiver buys a copy of an outclassed plant: the retire law reclaims those for their ground (want_reclaim.as).
 	if (PlantOutclassed(d))
 		return false;
+	if (SpendMandateLive() && (d == SpendPlantDef()))   // apex-patch (local): the spend mandate's copy
+		return true;
 	if (AirPlantOwed(d) || (ai.GetTunable("apex_plant_free", TUNE_PLANT_FREE) > 0.f) || AirLateCopy(d))
 		return true;
 	// NANOS FIRST, ALWAYS (his rule, restated 2026-09-30 after an overflow

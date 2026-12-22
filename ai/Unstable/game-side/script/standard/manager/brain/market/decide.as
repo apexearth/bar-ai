@@ -3284,7 +3284,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			for (uint i = 0; i < ranked.length(); ) {
 				const int k = ranked[i].kind;
 				if ((k == WK_PROTECT) || (k == WK_SENSE) || (k == WK_AIRDEF)
-					|| (k == WK_SUPER) || (k == WK_TEETH))
+					|| ((k == WK_SUPER) && (ranked[i].spotId != SC_SPEND))   // apex-patch (local): spend mandate stays
+					|| (k == WK_TEETH))
 					ranked.removeAt(i);
 				else
 					++i;

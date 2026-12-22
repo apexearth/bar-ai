@@ -948,6 +948,16 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// join; everything else here is a static weapon. BIG_GUN is the
 		// engine's own build type for one, which the anti-nuke already used.
 		// The mandated air plant is a factory the same way.
+		// apex-patch (local): the spend mandate's land factory takes a plant's own lane nudges (a ground plant has a
+		// doorway to keep clear, which the air plant and gantry branch below does not check).
+		if (w.spotId == SC_SPEND) {
+			IUnitTask@ smJoin = JoinBig(unit, w);
+			if (smJoin !is null)
+				return smJoin;
+			const AIFloat3 smNudge = PlantNudge(w.def, Catalog::Def(int(unit.circuitDef.id)), w.pos);
+			return Requests::Take(unit, w.def, Task::BuildType::FACTORY,
+					Task::Priority::NORMAL, smNudge, 256.f, 0.f);
+		}
 		if ((w.spotId == SC_GANTRY) || (w.spotId == SC_AIRPLANT)) {
 			if (w.spotId == SC_GANTRY)
 				NotePlantAsk(int(w.def.id), w.gain, w.value);

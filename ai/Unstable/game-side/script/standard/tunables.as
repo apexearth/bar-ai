@@ -1466,6 +1466,11 @@ const float TUNE_ANTI_CREW = 1.f;
 const float TUNE_T2AIR_UNBLOCK = 1.f;
 // apex-patch (local): [seconds] how long T1 bombers must have had no paying run before T2 air is owed.
 const float TUNE_T2AIR_BLOCK_S = 120.f;
+// apex-patch (local): [toggle 0/1] while metal floats, add one land factory at a time halfway to the army front,
+//   past the nanos-first copy rule. 0 = stock.
+const float TUNE_SPEND_MANDATE = 1.f;
+// apex-patch (local): [seconds] how long metal must float before the spend mandate is live.
+const float TUNE_SPEND_FLOAT_S = 60.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

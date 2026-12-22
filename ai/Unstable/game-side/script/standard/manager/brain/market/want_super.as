@@ -26,6 +26,7 @@ const int SC_GANTRY = 4;
 const int SC_AIRPLANT = 5;
 const int SC_TACTICAL = 6;
 const int SC_JUNO = 7;
+const int SC_SPEND = 8;   // apex-patch (local): the spend mandate's land factory (want_plant.as)
 
 string SuperName(int sc)
 {
@@ -37,6 +38,7 @@ string SuperName(int sc)
 	if (sc == SC_HEAVY)    return "heavygun";
 	if (sc == SC_GANTRY)   return "gantry";
 	if (sc == SC_AIRPLANT) return "airplant";
+	if (sc == SC_SPEND)    return "spend";   // apex-patch (local)
 	return "?";
 }
 
@@ -1060,6 +1062,7 @@ void GantryWhyLog(CCircuitUnit@ unit, const string &in why, float v, const Want@
 		+ " spare=" + formatFloat(SpareMetalRate(), "", 0, 1));
 }
 
+int gSmNextLog = 0;   // apex-patch (local)
 Want@ ProposeSuper(CCircuitUnit@ unit)
 {
 	Want w;
@@ -1440,6 +1443,64 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 					}
 				}
 			}
+		}
+	}
+	// apex-patch (local): THE SPEND MANDATE (see SpendMandateLive). One copy of the best land factory, halfway
+	// between home and the army front, priced at the metal it stops wasting; one factory in flight at a time.
+	if (SpendMandateLive()) {
+		const int smD = SpendPlantDef();
+		CCircuitDef@ smDef = (smD >= 0) ? Catalog::Def(smD) : null;
+		string smWhy = "ok";
+		AIFloat3 smAt(-1.f, 0.f, -1.f);
+		bool smFrontOk = false;
+		if (smDef is null)
+			smWhy = "nodef";
+		else if (!unit.circuitDef.CanBuild(smDef))
+			smWhy = "cantbuild";
+		else if (AnyPlantInFlight())
+			smWhy = "inflight";
+		else if (Requests::LiveOfDef(smDef))
+			smWhy = "live";
+		else if (!Builder::gHomeSet)
+			smWhy = "nosite";
+		else {
+			AIFloat3 smFront;
+			smFrontOk = (Builder::ArmyFront(smFront) >= 0.f) && OnMap(smFront);
+			AIFloat3 smMid = Builder::gHomePos;
+			// ACCEPTED: the midpoint may be contested when the army is deep in enemy land (user chose halfway).
+			if (smFrontOk) {
+				smMid.x = 0.5f * (Builder::gHomePos.x + smFront.x);
+				smMid.z = 0.5f * (Builder::gHomePos.z + smFront.z);
+			}
+			smAt = ProbedSite(smDef, Catalog::Def(uid), smMid);
+			const float smGain = OverflowM();
+			// The probe never fails outright: past 600 elmos it falls back to rings round the base anchor, which is
+			// not forward, so a site that far from the midpoint counts as none.
+			if (!OnMap(smAt) || (smAt.distance2D(smMid) > 600.f))
+				smWhy = "nosite";
+			else if (smGain <= 0.f)
+				smWhy = "nogain";
+			else {
+				const float smWalk = (speed > 1.f) ? (here.distance2D(smAt) / speed) : 60.f;
+				Want smC;
+				ValueOf(smD, smGain, smWalk, Catalog::gBuildPower[uid], smC);
+				if (smC.value > w.value) {
+					w = smC;
+					w.kind = WK_SUPER;
+					@w.def = smDef;
+					w.pos = smAt;
+					w.spotId = SC_SPEND;
+				}
+			}
+		}
+		if (ai.frame >= gSmNextLog) {
+			gSmNextLog = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: spend-mandate t=" + ai.teamId + " "
+				+ ((smDef is null) ? "none" : smDef.GetName())
+				+ " floatS=" + ((ai.frame - gSfFrom) / SECOND)
+				+ " overflow=" + formatFloat(OverflowM(), "", 0, 1)
+				+ " at=" + int(smAt.x) + "," + int(smAt.z)
+				+ " front=" + (smFrontOk ? 1 : 0) + " why=" + smWhy);
 		}
 	}
 	GantryWhyLog(unit, gGantryWhy, gGantryV, w);
