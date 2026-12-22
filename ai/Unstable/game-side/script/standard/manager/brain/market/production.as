@@ -2509,6 +2509,10 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	const float bpGap = BPGap();
 	float armyT0 = ArmyTarget();
 	float armyVal0 = ArmyValue();
+	// apex-patch (local) 196: under attack the eco seat's T3 and heavy-bomber plants get an army share
+	const bool ecwPlant = EcoWarPlant(Catalog::BuildsOf(int(fac.circuitDef.id)));
+	if (ecwPlant && (armyT0 < EcoWarTarget()))
+		armyT0 = EcoWarTarget();
 	{
 		const float navyShare = NavyShare();
 		if (navyShare > 0.f) {
@@ -2643,7 +2647,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	// power sat at 430-490 under a 500 target for 25 minutes with its bank full at 2,000, growing all game and making
 	// nothing: the economy it names was out of reach, and the metal it could not spend on economy was wasted, not army.
 	const bool ecoGrowing = EcoRoleGrowing();
-	if (ecoGrowing && (EcoRoleRamp() <= 0.f)) {
+	if (ecoGrowing && !ecwPlant && (EcoRoleRamp() <= 0.f)) {
 		armyGap = (MetalWasting() && !ovfHands) ? richGap : 0.f;   // ArmyTarget already carries the ramp past half the target
 		gapSrc = (armyGap > 0.f) ? "ecowaste" : gapSrc;
 		coverShare = 0.f;

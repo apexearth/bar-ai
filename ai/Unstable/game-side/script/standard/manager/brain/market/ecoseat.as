@@ -46,8 +46,68 @@ bool EcoSeatDef(int d)
 
 // THE ECO SEAT'S T3: past half its growth target the seat that grew the economy builds the team's gantry and its
 // T3 goes to the front (apex_eco_seat_t3)
+// apex-patch (local) 196: THE ECO SEAT ARMS WHILE THE TEAM IS UNDER ATTACK (user 2026-12-20: "when under attack, eco can
+// built T3 and heavy bombers (dragon and Tyrannus)"). Under attack = patch 191's front alarm, an enemy army at a hold point
+// stronger than ours there, and apex_eco_war_s after it. Its plants then take T3 units and the two heavy bombers, up to
+// ECW_FILL_S of the army's share of income on order, and its hands a gantry at its full price. It never hosts the team's.
+// A gantry begun is finished after the alarm. Nothing else of the army is opened: no T1 or T2 unit, no other bomber, no tower.
+// ACCEPTED: needs apex_front_alarm and apex_hold_push; without them there is no alarm and the seat stays as it was.
+const float ECW_FILL_S = 60.f;   // the rest of the share stays with its economy
+int gEcwAt = -1;
+int gEcwLast = -1;        // last frame under alarm, -1 never
+bool gEcwOn = false;
+bool gEcwGant = false;    // our gantry is begun and not finished
+void EcwTick()
+{
+	if (gEcwAt == ai.frame)
+		return;
+	gEcwAt = ai.frame;
+	const int ecwHold = int(ai.GetTunable("apex_eco_war_s", TUNE_ECO_WAR_S) * float(SECOND));
+	if ((ecwHold <= 0) || !EcoRoleGrowing()) {
+		gEcwOn = false;
+		gEcwGant = false;
+		return;
+	}
+	if (Military::FalOn() && Military::FalAlarm())
+		gEcwLast = ai.frame;
+	const bool ecwNow = (gEcwLast >= 0) && (ai.frame - gEcwLast <= ecwHold);
+	if (ecwNow != gEcwOn)
+		AiLog(Factory::T() + "apex: eco-war t=" + ai.teamId + " on=" + (ecwNow ? 1 : 0)
+			+ " inc=" + int(Eco::MInc()) + " gantries=" + SuperHave(SC_GANTRY));
+	gEcwOn = ecwNow;
+	int ecwD = -1;
+	gEcwGant = (TgOwnState(ecwD) == 1);
+}
+bool EcoWar()
+{
+	EcwTick();
+	return gEcwOn;
+}
+// what the seat's plants may add to the army then
+bool EcoWarUnit(int d)
+{
+	return Catalog::gMobile[d] && !Catalog::gBuilder[d]
+		&& (((DefTier(d) >= 3) && !Air::IsBomberDef(d)) || BombPauseKeeps(d));   // TreeTier knows plants only
+}
+float EcoWarTarget()
+{
+	return ArmyValue() + ArmySpendFlow() * ECW_FILL_S;
+}
+bool EcoWarPlant(const array<int>@ ecwB)
+{
+	if ((ecwB is null) || !EcoWar())
+		return false;
+	for (uint ecwI = 0; ecwI < ecwB.length(); ++ecwI) {
+		if (Catalog::gAvailable[ecwB[ecwI]] && EcoWarUnit(ecwB[ecwI]))
+			return true;
+	}
+	return false;
+}
+
 bool EcoSeatT3()
 {
+	if (EcoWar() || gEcwGant)
+		return true;
 	return (ai.GetTunable("apex_eco_seat_t3", TUNE_ECO_SEAT_T3) > 0.f) && EcoRoleActive() && (EcoRoleRamp() > 0.f);
 }
 bool EcoSeatKeeps(Want@ w)
@@ -96,7 +156,9 @@ bool EcoSeatFacKeeps(int d)
 {
 	if (Catalog::gBuilder[d])
 		return true;
-	if (EcoSeatT3() && Catalog::gMobile[d] && (TreeTier(d) >= 3))
+	if (EcoWar() && EcoWarUnit(d))   // apex-patch (local) 196
+		return true;
+	if (EcoSeatT3() && !gEcwOn && !gEcwGant && Catalog::gMobile[d] && (DefTier(d) >= 3))
 		return true;
 	if ((Catalog::gRole[d] == int(Unit::Role::AA.type)) || EcoSeatAADef(d))
 		return EcoSeatAirDanger();

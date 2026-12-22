@@ -119,7 +119,10 @@ void TgElect()
 	// THE FIRST GANTRY COMMITTED IS THE TEAM'S: a seat already building or holding one takes the role
 	int lead = -1;
 	float leadSt = 0.f;
+	const bool ecwSkip = ai.GetTunable("apex_eco_war_s", TUNE_ECO_WAR_S) > 0.f;   // apex-patch (local) 196: an eco seat's own gantry is not the team's
 	for (uint i = 0; i < gTgRoster.length(); ++i) {
+		if (ecwSkip && TgEcoSeat(gTgRoster[i]))
+			continue;
 		const float s = ai.ReadTeamValue(gTgRoster[i], TV_TG_STATE, 0.f);
 		if (s > leadSt + 0.5f) {
 			lead = gTgRoster[i];
@@ -524,6 +527,8 @@ void OgfRead()
 		gOgfUsed += ai.frame - gOgfPrevAt;
 	if (gOgfWant && (gOgfUsed > int(ai.GetTunable("apex_gantry_first_max_s", TUNE_GANTRY_FIRST_MAX_S) * float(SECOND))))
 		ogfWhy = "lapsed";
+	if ((ogfWhy == "") && EcoRoleGrowing())   // apex-patch (local) 196: a growing eco seat's second advanced plants do not wait for it
+		ogfWhy = "eco";
 	gOgfHold = (ogfWhy == "");
 	gOgfPrevAt = ai.frame;
 	if (((gOgfHold != gOgfWas) || gOgfHold) && (ai.frame >= gOgfLogAt)) {
