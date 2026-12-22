@@ -280,6 +280,73 @@ int CeilingConsAny()
 	return n;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 151 (spec docs/superpowers/specs/2026-12-19-apex-faction-kit-design.md): A FULL FACTION KIT ON EVERY SEAT
+// (user 2026-12-19: "make sure the bots share cons with each other so they each have all factions available for them to build.
+// this way when their second T2 or T3 buildings are popping up they can be of a different faction"). The faction of a def is
+// its name prefix; a seat's own faction is its commander's.
+//------------------------------------------------------------------------------
+bool KitOn()
+{
+	return ai.GetTunable("apex_kit", TUNE_KIT) > 0.f;
+}
+
+// 1 arm, 2 cortex, 4 legion, 0 anything else
+int KitFacOf(int kfD)
+{
+	if (!Catalog::ValidId(kfD))
+		return 0;
+	const string kfN = Catalog::Def(kfD).GetName();
+	if (kfN.length() < 3)
+		return 0;
+	const string kfP = kfN.substr(0, 3);
+	if (kfP == "arm")
+		return 1;
+	if (kfP == "cor")
+		return 2;
+	if (kfP == "leg")
+		return 4;
+	return 0;
+}
+
+int gKitOwn = -1;
+int KitOwnFac()
+{
+	if (gKitOwn < 0) {
+		if ((Builder::gComm is null) || (Builder::gComm.circuitDef is null))
+			return 0;
+		gKitOwn = KitFacOf(int(Builder::gComm.circuitDef.id));
+	}
+	return gKitOwn;
+}
+
+// the T2 constructors we hold of a faction
+int KitConsOf(int kcFac)
+{
+	int kcN = 0;
+	const array<int>@ kcOwn = OwnedDefs();
+	for (uint kcI = 0; kcI < kcOwn.length(); ++kcI) {
+		const int kcD = kcOwn[kcI];
+		if ((gOwnCount[uint(kcD)] > 0) && Catalog::gMobile[kcD] && Catalog::gBuilder[kcD] && ReachesCeiling(kcD)
+			&& !Catalog::Def(kcD).IsRoleAny(Unit::Role::COMM.mask) && (KitFacOf(kcD) == kcFac))
+			kcN += gOwnCount[uint(kcD)];
+	}
+	return kcN;
+}
+
+// the factions we hold a T2 constructor of
+int KitMask()
+{
+	int kmM = 0;
+	const array<int>@ kmOwn = OwnedDefs();
+	for (uint kmI = 0; kmI < kmOwn.length(); ++kmI) {
+		const int kmD = kmOwn[kmI];
+		if ((gOwnCount[uint(kmD)] > 0) && Catalog::gMobile[kmD] && Catalog::gBuilder[kmD] && ReachesCeiling(kmD)
+			&& !Catalog::Def(kmD).IsRoleAny(Unit::Role::COMM.mask))
+			kmM |= KitFacOf(kmD);
+	}
+	return kmM;
+}
 // Ceiling cons ordered and not yet standing, walking or flying.
 int CeilingPendAny()
 {

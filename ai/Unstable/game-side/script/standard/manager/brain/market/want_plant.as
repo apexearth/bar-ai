@@ -3030,6 +3030,39 @@ CCircuitDef@ AnConOrder(const array<int>@ prods)
 	return Catalog::Def(gApConDef);
 }
 
+// apex-patch (local) 151: a T2 lab or gantry of ANOTHER faction than the seat's own, while the seat already runs that class
+// of plant in its own faction: priced as variety (apex_kit_variety) and not a copy of its own.
+bool KitVarietyFor(int kvD)
+{
+	if (!KitOn())
+		return false;
+	const int kvOwn = KitOwnFac();
+	const int kvF = KitFacOf(kvD);
+	if ((kvOwn == 0) || (kvF == 0) || (kvF == kvOwn))
+		return false;
+	const bool kvGant = IsGantryDef(kvD);
+	if (!kvGant && (PlantTier(kvD) < 2))
+		return false;
+	// only the FIRST plant of that class in the other faction is variety; a foreign copy stays kin
+	for (uint kvJ = 0; kvJ < ComLen(); ++kvJ) {
+		const int kvS = gComDef[kvJ];
+		if ((Catalog::gBuildsList[kvS].length() == 0) || (KitFacOf(kvS) != kvF) || ComAbandoned(kvJ)
+			|| ((gComState[kvJ] != CS_FINISHED) && (gComState[kvJ] != CS_FRAMED)))
+			continue;
+		if (kvGant ? IsGantryDef(kvS) : (!IsGantryDef(kvS) && (PlantTier(kvS) >= 2) && (PlantClass(kvS) == PlantClass(kvD))))
+			return false;
+	}
+	for (uint kvI = 0; kvI < ComLen(); ++kvI) {
+		const int kvR = gComDef[kvI];
+		if ((Catalog::gBuildsList[kvR].length() == 0) || (KitFacOf(kvR) != kvOwn) || ComAbandoned(kvI))
+			continue;
+		if ((gComState[kvI] != CS_FINISHED) && ((gComTask[kvI] is null) || (Requests::Workers(gComTask[kvI]) == 0)))
+			continue;
+		if (kvGant ? IsGantryDef(kvR) : (!IsGantryDef(kvR) && (PlantTier(kvR) >= 2) && (PlantClass(kvR) == PlantClass(kvD))))
+			return true;
+	}
+	return false;
+}
 Want@ ProposePlant(CCircuitUnit@ unit)
 {
 	Want w;
@@ -3404,10 +3437,13 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// dedups the site), and counting it prices the resume as a duplicate
 		// -- which strands the opening factories it was meant to protect.
 		int reachKin = 0;
+		const bool kitVar = KitVarietyFor(d);   // apex-patch (local) 151
 		for (uint ci = 0; ci < ComLen(); ++ci) {
 			const int rd = gComDef[ci];
 			if (Catalog::gBuildsList[rd].length() == 0)
 				continue;
+			if (kitVar && (KitFacOf(rd) == KitOwnFac()))
+				continue;   // apex-patch (local) 151: another faction's plant is not a copy of our own
 			if ((rd != d)
 				&& ((PlantReachOf(rd) < myReach) || (PlantClass(rd) != dClass)))
 				continue;
@@ -3572,6 +3608,8 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			if (ceilX > 0.f)
 				dupGain *= 1.f + myReach / ceilX;
 		}
+		if (kitVar)
+			dupGain *= ai.GetTunable("apex_kit_variety", TUNE_KIT_VARIETY);   // apex-patch (local) 151
 		// The quiet rear's expansion is AIR (apexearth: "the goal should be
 		// air cons... stop making ground labs"): flying cons don't jam the
 		// packed farm, and its army era is gantry-only. GROUND plants stop
