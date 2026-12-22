@@ -639,6 +639,24 @@ double ElecSliceUs()
 	return (need < cap) ? need : cap;
 }
 
+// apex-patch (local) 180: BUILDERS KEEP WORKING. While the average budget binds (the host is short of time) the queue of
+// waiting builders raises it: 1 + waiting / 8, at most apex_elec_avg_mul. Not while catching up behind the server, nor
+// while the game runs under apex_lag_speed x the bar (the real slowdown patch 169 keeps). 1 = as before.
+double gBkwMul = 1.0;
+double ElecAvgMul()
+{
+	const float bkwCap = ai.GetTunable("apex_elec_avg_mul", TUNE_ELEC_AVG_MUL);
+	if ((bkwCap <= 1.f) || (gElecQ.length() == 0) || Perf::CatchingUp())
+		return 1.0;
+	if (Perf::SimSpeed() < ((Perf::SetSpeed() > 0.f) ? 1.f : 0.f) * ai.GetTunable("apex_lag_speed", TUNE_LAG_SPEED))
+		return 1.0;
+	double bkwM = 1.0 + double(gElecQ.length()) / 8.0;
+	if (bkwM > double(bkwCap))
+		bkwM = double(bkwCap);
+	gBkwMul = bkwM;
+	return bkwM;
+}
+
 void ElecFrameRoll()
 {
 	if (gElecFrame != ai.frame) {
@@ -660,8 +678,11 @@ void ElecFrameRoll()
 		double rate = slice;
 		const double avgUs = double(ai.GetTunable("apex_elec_avg_us", TUNE_ELEC_AVG_US));
 		const bool adapt = ai.GetTunable("apex_elec_avg_adapt", TUNE_ELEC_AVG_ADAPT) > 0.f;
-		if ((avgUs > 0.0) && (avgUs < rate) && (!adapt || Perf::HostShort()))
-			rate = avgUs;
+		if ((avgUs > 0.0) && (avgUs < rate) && (!adapt || Perf::HostShort())) {
+			rate = avgUs * ElecAvgMul();   // apex-patch (local) 180: the queue of waiting builders raises the average
+			if (rate > slice)
+				rate = slice;
+		}
 		gElecCredit += rate * frames;
 		if (gElecCredit > slice)
 			gElecCredit = slice;
@@ -1695,6 +1716,53 @@ void ElecPump()
 	}
 }
 
+// apex-patch (local) 180: A DIRECT JOB FOR THE BUILDER WHO HAS WAITED. Under host lag the slice rations the elections and a
+// queued builder waited minutes (worstWaitS 520-874) beside open metal. One that has waited apex_wait_job_s takes the
+// better of its metal spot and extractor upgrade: the two proposers' own answers (every gate in them holds), handed to
+// the finish of Decide as the whole set, so the exposure charge, the ranking filters and ExecuteWant with its claim are
+// the elected want's own path. Safest here: the engine's make-task hook is the only place a task is handed to a waiting
+// builder, and this runs inside it, with the builder's queue entry dropped by the same lines that drop a finished set.
+// One builder a second a seat; each waiting builder takes its turn as the engine asks it. One with neither on offer keeps its
+// place and is not asked again for 10 s (the early return on gBkwTryAt costs no proposer time). The commander, rez bots and a set about to finish by itself are left to the election.
+// ACCEPTED: when the finish then refuses both wants the entry has been dropped and the builder queues anew.
+// ACCEPTED: step 0 counts one more election for the def's step-learning (ProposeStep).
+int gBkwNextAt = 0;
+int gBkwN = 0;
+int gBkwNone = 0;
+array<int> gBkwTryAt(32001, 0);
+bool BkwDirect(CCircuitUnit@ unit, Elec@ st, array<Want@>@ bkwOut)
+{
+	const float bkwWaitS = ai.GetTunable("apex_wait_job_s", TUNE_WAIT_JOB_S);
+	if (bkwWaitS <= 0.f)
+		return false;
+	const int bkwWait = int(bkwWaitS * float(SECOND));
+	if ((ai.frame < gBkwNextAt) || (ai.frame - st.startFrame < bkwWait))
+		return false;
+	const int bkwUid = int(unit.id);
+	if ((bkwUid < 0) || (bkwUid >= int(gBkwTryAt.length())) || (ai.frame < gBkwTryAt[bkwUid]))
+		return false;
+	const int bkwDef = int(unit.circuitDef.id);
+	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || Catalog::gRezzer[bkwDef])
+		return false;
+	// a whole set the slice can finish is the election's own business
+	if ((st.step >= ELEC_STEPS - 1) && ElecAfford(ELEC_STEPS - 1))
+		return false;
+	Want@ bkwM = ProposeStep(0, unit);
+	Want@ bkwU = ProposeStep(6, unit);
+	if ((bkwM !is null) && (bkwM.value > 0.f))
+		bkwOut.insertLast(bkwM);
+	if ((bkwU !is null) && (bkwU.value > 0.f))
+		bkwOut.insertLast(bkwU);
+	if (bkwOut.length() == 0) {
+		gBkwTryAt[bkwUid] = ai.frame + 10 * SECOND;
+		++gBkwNone;
+		return false;
+	}
+	gBkwNextAt = ai.frame + SECOND;
+	++gBkwN;
+	return true;
+}
+
 void ElecLog()
 {
 	if (ai.frame < gNextElecLog)
@@ -1708,6 +1776,7 @@ void ElecLog()
 		+ " revisitS=" + formatFloat(gRevisitEma / float(SECOND), "", 0, 2)
 		+ " sliceUs=" + int(ElecFrameUs()) + " needUs=" + int(ElecSliceUs())
 		+ " credit=" + int(gElecCredit)
+		+ " mul=" + formatFloat(float(gBkwMul), "", 0, 2) + " direct=" + gBkwN + " directNone=" + gBkwNone   // apex-patch (local) 180
 		+ " lagSev=" + formatFloat(Perf::LagSeverity(), "", 0, 1)
 		+ " keep=" + gKeepMin + " offCrew=" + gOffCrewMin
 		+ " mexLoss=" + formatFloat(MexLossShare(), "", 0, 2) + " covPicked=" + gCovPicked
@@ -1719,6 +1788,10 @@ void ElecLog()
 			se += ((s == 0) ? "" : ",") + int(gStepEma[s]);
 		AiLog(se);
 	}
+	ConMinLog();   // apex-patch (local) 180: con-min once a minute, beside the elec-slice line
+	gBkwN = 0;
+	gBkwNone = 0;
+	gBkwMul = 1.0;
 	gKeepMin = 0;
 	gOffCrewMin = 0;
 	gElecDone = 0;
@@ -2328,6 +2401,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// is bounded) assembles in one call, exactly as the stack used to.
 	ElecLog();
 	int elecAt = ai.frame;
+	bool bkwWhole = true;   // apex-patch (local) 180: false for a direct job (BkwDirect)
 	array<Want@>@ wants;
 	if (!ElecIdOk(unit)) {
 		array<Want@> whole;
@@ -2337,7 +2411,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	} else {
 		Elec@ st = ElecOpen(unit);
 		ElecPump();   // costliest wait first, and this set is in the queue
-		if ((st.step < ELEC_STEPS - 1) || !ElecAfford(ELEC_STEPS - 1)) {
+		array<Want@> bkwW;   // apex-patch (local) 180: the direct job's wants, or empty
+		const bool bkwDirect = !aaEmerg && BkwDirect(unit, st, bkwW);   // the holder of the air-panic claim takes no direct job
+		if (!bkwDirect && ((st.step < ELEC_STEPS - 1) || !ElecAfford(ELEC_STEPS - 1))) {
 			if (st.step < ELEC_STEPS - 1)
 				++gElecPartial;
 			else
@@ -2345,16 +2421,22 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			Perf::Note("dec.partial");
 			return null;
 		}
-		gMexOpen = st.sMexOpen;    // the finish prices against SpotM() too
-		gLastSpotM = st.sSpotM;
-		@wants = st.wants;
+		if (bkwDirect) {
+			@wants = bkwW;   // apex-patch (local) 180: the proposers just set gMexOpen / gLastSpotM themselves
+			bkwWhole = false;
+		} else {
+			gMexOpen = st.sMexOpen;    // the finish prices against SpotM() too
+			gLastSpotM = st.sSpotM;
+			@wants = st.wants;
+		}
 		elecAt = st.startFrame;
 		if (ai.frame - elecAt > gElecWorstWait)
 			gElecWorstWait = ai.frame - elecAt;   // the number to read: assembly latency
 		ElecDrop(int(unit.id));
-		++gElecDone;
+		if (bkwWhole)
+			++gElecDone;
 	}
-	gElecFinishing = true;   // maketask.as charges the finish through ElecSpendRest
+	gElecFinishing = bkwWhole;   // maketask.as charges the finish through ElecSpendRest; apex-patch (local) 180: not a direct job's short one, which would skew the finish estimate
 	CrewNoteRun();
 	// EXPOSURE IS A COST THE ASSET ITSELF PAYS. A want's return is reduced by
 	// the rate at which the thing is expected to be destroyed where it would

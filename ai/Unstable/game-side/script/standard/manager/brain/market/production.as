@@ -1765,7 +1765,10 @@ int ConFleetHave()
 bool ConStandsIdle(bool flyer, int tier = 1)
 {
 	// apex-patch (local) 107: T2 air constructors are refused only once a quarter of them stand idle (at least one).
-	const bool xaN = flyer && (tier >= 2) && (XaWant() > 0);
+	// apex-patch (local) 180: idle means idle for every kind: a builder in the election queue is waiting, not idle, and a
+	// kind is refused only once a quarter of it (at least one) is idle (apex_wait_job_s 0 = the old rule)
+	const bool bkwIdleQ = ai.GetTunable("apex_wait_job_s", TUNE_WAIT_JOB_S) > 0.f;
+	const bool xaN = (flyer && (tier >= 2) && (XaWant() > 0)) || bkwIdleQ;
 	int xaIdle = 0, xaAll = 0;
 	for (uint i = 0; i < gWorkers.length(); ++i) {
 		CCircuitUnit@ w = gWorkers[i];
@@ -1779,7 +1782,7 @@ bool ConStandsIdle(bool flyer, int tier = 1)
 		if (xaN)
 			++xaAll;
 		IUnitTask@ t = w.task;
-		if ((t is null) || (t.GetType() == Task::Type::IDLE)) {
+		if (((t is null) || (t.GetType() == Task::Type::IDLE)) && !(bkwIdleQ && ElecPending(w))) {
 			if (!xaN)
 				return true;
 			++xaIdle;
@@ -1792,6 +1795,78 @@ bool ConStandsIdle(bool flyer, int tier = 1)
 		return xaIdle >= xaNeed;
 	}
 	return false;
+}
+
+// apex-patch (local) 180: A MINIMUM THAT GROWS (his 2026-12-20: "even land builders are sparse, they need to keep ecoing").
+// Each seat keeps 3 + income / apex_con_min_per land constructors and as many air ones, at most 10 of each; spare hands are
+// not subtracted. Below it a plant that can build one orders one, one at a time per kind (the pending order of the kind
+// holds the next), through the same gates as the other con floors. Amphibious and sea constructors count as land ones; an
+// economy seat (EcoSeatStrict) keeps the air minimum only; the metal bank under 5% waits.
+// ACCEPTED: a kind's constructors that cannot take mex jobs (assist-only) are not counted.
+int gBkwConAt = -1000, gBkwConLand = 0, gBkwConAir = 0, gBkwConLandPend = 0, gBkwConAirPend = 0;
+int gBkwConN = 0, gBkwConNextLog = 0;
+int BkwConWant()
+{
+	const float per = ai.GetTunable("apex_con_min_per", TUNE_CON_MIN_PER);
+	if (per <= 0.f)
+		return 0;
+	const int n = 3 + int(Eco::MInc() / per);
+	return (n > 10) ? 10 : n;
+}
+void BkwConCount()
+{
+	if (ai.frame - gBkwConAt < 2 * SECOND)
+		return;
+	gBkwConAt = ai.frame;
+	gBkwConLand = 0;
+	gBkwConAir = 0;
+	gBkwConLandPend = 0;
+	gBkwConAirPend = 0;
+	for (uint bd = 1; bd < gOwnCount.length(); ++bd) {
+		const int bdi = int(bd);
+		if (!Catalog::gMobile[bdi] || !Catalog::gBuilder[bdi] || Catalog::gRezzer[bdi] || (Catalog::gCostM[bdi] <= 1.f)
+			|| Catalog::Def(bdi).IsRoleAny(Unit::Role::COMM.mask) || IsAssistDef(bdi))
+			continue;
+		const int bp = Brain::PendAnyOf(bdi);
+		if (Catalog::gFlyer[bdi]) {
+			gBkwConAir += gOwnCount[bd];
+			gBkwConAirPend += bp;
+		} else {
+			gBkwConLand += gOwnCount[bd];
+			gBkwConLandPend += bp;
+		}
+	}
+}
+// This plant's constructor d is the one the minimum of its kind orders now.
+bool BkwConMinWants(int d)
+{
+	const int want = BkwConWant();
+	if ((want <= 0) || !Catalog::ValidId(d) || !Catalog::gMobile[d] || !Catalog::gBuilder[d] || Catalog::gRezzer[d]
+		|| (Catalog::gCostM[d] <= 1.f) || IsAssistDef(d) || Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask))
+		return false;
+	const bool air = Catalog::gFlyer[d];
+	if (!air && EcoSeatStrict())
+		return false;
+	if ((Eco::MStor() > 0.f) && (Eco::MCur() < 0.05f * Eco::MStor()))
+		return false;
+	BkwConCount();
+	const int have = air ? gBkwConAir : gBkwConLand;
+	const int pend = air ? gBkwConAirPend : gBkwConLandPend;
+	if ((pend > 0) || (have >= want))
+		return false;
+	// the best hand of the line takes it, unless the kind stands at under half its minimum
+	return HandIsBest(d, false) || (have * 2 < want);
+}
+void ConMinLog()
+{
+	if (ai.frame < gBkwConNextLog)
+		return;
+	gBkwConNextLog = ai.frame + 60 * SECOND;
+	BkwConCount();
+	const int want = BkwConWant();
+	AiLog(Factory::T() + "apex: con-min t=" + ai.teamId + " land=" + gBkwConLand + "/" + (EcoSeatStrict() ? 0 : want)
+		+ " air=" + gBkwConAir + "/" + want + " pend=" + gBkwConLandPend + "/" + gBkwConAirPend + " ordered=" + gBkwConN);
+	gBkwConN = 0;
 }
 
 // Constructors of this tier (2 = advanced and above), standing plus queued.
@@ -3913,6 +3988,20 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
 				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
 				+ " (aircon floor want=" + XaWant() + " have=" + gXaHaveN + " einc=" + int(Eco::EInc()) + ")");
+			return Catalog::Def(d);
+		}
+		// apex-patch (local) 180: the minimum of land and of air constructors, one at a time per kind (BkwConMinWants).
+		if (!ftrOwed && (handsBare || !foeOutguns) && BkwConMinWants(d) && FloorUnderCap(d) && UpkeepFloorPasses(d, fac, slot)
+			&& Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97)) {
+			++gBkwConN;
+			// counted at once: the counts are cached 2 s and several plants asking in that window would each order one
+			if (Catalog::gFlyer[d])
+				++gBkwConAirPend;
+			else
+				++gBkwConLandPend;
+			AiLog(Factory::T() + "apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
+				+ " (con minimum land=" + gBkwConLand + " air=" + gBkwConAir + " want=" + BkwConWant() + ")");
 			return Catalog::Def(d);
 		}
 		// The quiet rear caps LAND con production at its keep-fleet (+2 for
