@@ -2049,6 +2049,182 @@ float ConvBandLeftE()
 	return ConvBandE() - ConvCapE() - ConvCapInFlight();
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 157 (spec docs/superpowers/specs/2026-12-19-apex-estore-floor-design.md): ONE ENERGY STORAGE BY MINUTE 5, AHEAD OF
+// METAL STORAGE (user 2026-12-19: "each bot needs to have at least one e storage by 5 minute mark"; "energy storage is much more
+// important, and we are all on almost empty metal"). The only energy-storage path was ProposeStorage, reached when the converter
+// band was full, while 144's metal storage was active on seats with metal near 0.
+//------------------------------------------------------------------------------
+bool EStoreFloorOn()
+{
+	return ai.GetTunable("apex_estore_floor", TUNE_ESTORE_FLOOR) > 0.f;
+}
+
+// per def: 0 unknown, 1 not energy storage, 2 energy storage (144's table), 3 a T1 energy storage the floor may order
+array<int> gEsK;
+int EStoreKindOf(int esD)
+{
+	if ((esD < 1) || (esD > Catalog::gDefCount))
+		return 1;
+	if (gEsK.length() == 0)
+		gEsK.resize(uint(Catalog::gDefCount + 1));
+	if (gEsK[uint(esD)] == 0) {
+		const string esNm = Catalog::Def(esD).GetName();
+		int esR = 1;
+		if ((esNm == "armestor") || (esNm == "corestor") || (esNm == "legestor") || (esNm == "armuwes") || (esNm == "coruwes"))
+			esR = 3;
+		else if (SuKindOf(esD) == 2)
+			esR = 2;
+		gEsK[uint(esD)] = esR;
+	}
+	return gEsK[uint(esD)];
+}
+
+// completed energy storage of ours (any tier); read once a frame (a cache over seconds let a second first store through)
+int gEsReadAt = 0;
+int gEsStand = 0;
+float gEsStandCap = 0.f;
+float gEsLiveCap = 0.f;
+int EStoreStanding()
+{
+	if (ai.frame != gEsReadAt) {
+		gEsReadAt = ai.frame;
+		gEsStand = 0;
+		gEsStandCap = 0.f;
+		for (int esD = 1; (esD <= Catalog::gDefCount) && (esD < int(gOwnCount.length())); ++esD) {
+			if ((gOwnCount[uint(esD)] > 0) && (EStoreKindOf(esD) >= 2)) {
+				gEsStand += gOwnCount[uint(esD)];
+				gEsStandCap += Catalog::gStoreE[esD] * float(gOwnCount[uint(esD)]);
+			}
+		}
+	}
+	return gEsStand;
+}
+
+// what the seat's energy storage buildings hold (the commander's and the base's allowance not counted)
+float EStoreStandCap()
+{
+	EStoreStanding();
+	return gEsStandCap;
+}
+
+// energy storage ordered or framed
+int EStoreLive()
+{
+	int esN = 0;
+	gEsLiveCap = 0.f;
+	for (uint esI = 0; esI < Requests::gLive.length(); ++esI) {
+		IUnitTask@ esT = Requests::gLive[esI];
+		if ((esT is null) || esT.IsDead() || (esT.buildDef is null))
+			continue;
+		if ((Requests::Workers(esT) == 0) && (ai.frame - Requests::gLiveAt[esI] > 60 * SECOND))
+			continue;   // an order with no worker for a minute is stuck (as 155's ConvSerialInFlight)
+		if (EStoreKindOf(int(esT.buildDef.id)) >= 2) {
+			++esN;
+			gEsLiveCap += Catalog::gStoreE[int(esT.buildDef.id)];
+		}
+	}
+	return esN;
+}
+
+// T1 metal storage waits for the first energy storage, and while metal is short there is nothing to store
+bool gMsHoldLogged = false;
+bool MStoreHeld()
+{
+	if (ai.GetTunable("apex_mstore_hold", TUNE_MSTORE_HOLD) <= 0.f)
+		return false;
+	if (EStoreFloorOn() && (EStoreStanding() == 0)) {
+		if (ai.frame < 600 * SECOND)
+			return true;
+		if (!gMsHoldLogged) {
+			gMsHoldLogged = true;
+			AiLog(Factory::T() + "apex: mstore-hold t=" + ai.teamId + " released: no energy storage at 10 min");
+		}
+	}
+	return EMetalShortNow();
+}
+
+int gEsWaitAt = 0;
+int gEsOrderAt = 0;
+Want@ EStoreFloorWant(CCircuitUnit@ unit)
+{
+	if (!EStoreFloorOn())
+		return null;
+	if (float(ai.frame) < ai.GetTunable("apex_estore_floor_s", TUNE_ESTORE_FLOOR_S) * float(SECOND))
+		return null;
+	const int esLive = EStoreLive();
+	if (esLive > 0)
+		return null;   // one in flight per seat
+	// past the first store: energy storage buildings keep apex_estore_secs of income, held while metal is short and the
+	// bank is under half full (the first store is never held)
+	const bool esScale = (EStoreStanding() > 0);
+	float esNeed = 0.f;
+	if (esScale) {
+		esNeed = ai.GetTunable("apex_estore_secs", TUNE_ESTORE_SECS) * Eco::EInc();
+		if (esNeed <= EStoreStandCap())
+			return null;
+		const float esBank = (Eco::EStor() > 1.f) ? (Eco::ECur() / Eco::EStor()) : 1.f;
+		if (EMetalShortNow() && (esBank < 0.5f))
+			return null;
+	}
+	if (!esScale && (ai.frame >= gEsWaitAt)) {
+		gEsWaitAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=0 ordered=" + esLive + " waiting");
+	}
+	const int esU = int(unit.circuitDef.id);
+	const array<int>@ esB = Catalog::BuildsOf(esU);
+	int esT1 = -1;
+	int esT2 = -1;
+	for (uint esI = 0; esI < esB.length(); ++esI) {
+		const int esD = esB[esI];
+		if (!Catalog::gAvailable[esD] || Catalog::gMobile[esD])
+			continue;
+		const int esK = EStoreKindOf(esD);
+		if (esK == 3) {
+			if ((esT1 < 0) || (Catalog::gSub[esT1] && !Catalog::gSub[esD]))
+				esT1 = esD;   // a land one before an underwater one
+		} else if ((esK == 2) && ((esT2 < 0) || (Catalog::gStoreE[esD] > Catalog::gStoreE[esT2])))
+			esT2 = esD;
+	}
+	// the first store is T1; later ones T1 while the gap is under one T2 store, else T2 (or T2 when the asker has no T1)
+	const bool esUseT2 = (esT2 >= 0) && ((esT1 < 0) || (esScale && ((esNeed - EStoreStandCap()) >= Catalog::gStoreE[esT2])));
+	const int esPick = esUseT2 ? esT2 : esT1;
+	if (esPick < 0)
+		return null;
+	if (CrewIsField(unit))
+		return null;
+	const AIFloat3 esSite = EcoSiteFor(unit);
+	const float esWalk = WalkSecTo(unit, esSite);
+	if (esWalk > ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S))
+		return null;
+	float esGain = Catalog::gStoreE[esPick];
+	const float esCap = Eco::EInc() * 30.f;
+	if (esGain > esCap)
+		esGain = esCap;
+	esGain *= BestConvRatio();
+	if (esGain <= 0.f)
+		esGain = 1.f;
+	Want esW;
+	ValueOf(esPick, esGain, esWalk, Catalog::gBuildPower[esU], esW, true, 0.f, EcoHorizonOn() || EcoReturnOn());
+	if (esW.value <= 0.f) {
+		if (esScale)
+			return null;
+		esW.value = 0.001f;   // the first store is never dropped on its price
+		if (esW.gain <= 0.f)
+			esW.gain = esGain;
+	}
+	esW.kind = WK_CONVERT;
+	@esW.def = Catalog::Def(esPick);
+	esW.pos = esSite;
+	esW.spotId = CV_FLOOR;   // the floor hoist and the one-at-a-time executor read it
+	if (ai.frame >= gEsOrderAt) {
+		gEsOrderAt = ai.frame + 15 * SECOND;
+		AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=0 ordered=" + esLive + " def=" + esW.def.GetName()
+			+ " at=" + int(esSite.x) + "," + int(esSite.z) + " by=" + unit.circuitDef.GetName() + " want=" + int(esNeed) + " stor="
+			+ int(EStoreStandCap()) + " inc=" + int(Eco::EInc()));
+	}
+	return esW;
+}
 int gNextStoreLog = 0;
 int gStoreProposed = 0;
 
@@ -2104,6 +2280,11 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 {
 	Want w;
 	TrackEPull();
+	{   // apex-patch (local) 157: the first energy storage, ahead of everything below
+		Want@ esFw = EStoreFloorWant(unit);
+		if (esFw !is null)
+			return esFw;
+	}
 	if (HandsRichOn())
 		return w;   // apex-patch (local) 154: a rich bank orders no new makers (and eats none: 147's no-reclaim rule holds)
 	{   // apex-patch (local) 99r: a starved super gun needs a bank that holds its shot
@@ -2605,7 +2786,7 @@ Want@ ProposeStore(CCircuitUnit@ unit)
 		if ((msUp > 0.f) && (SuCap(msHi, msK) > SuCap(msLo, msK) * 1.5f) && (float(msN1) >= msUp)
 			&& (msT2 < gSuPeak[uint(msK)]))   // no more T2 once it covers the T1s
 			msPick = msHi;
-		else if ((msK == 0) && (msS > 0.f) && (Eco::MStor() < msS * Eco::MInc()))
+		else if ((msK == 0) && (msS > 0.f) && (Eco::MStor() < msS * Eco::MInc()) && !MStoreHeld())   // apex-patch (local) 157
 			msPick = msLo;
 		if (msPick < 0)
 			continue;
