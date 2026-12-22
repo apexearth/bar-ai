@@ -1694,6 +1694,12 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			smD = SpendPlantDefFor(int(unit.circuitDef.id));
 			smAlt = true;
 		}
+		// apex-patch (local) 190: bot labs or vehicle plants held but not both: the missing class first
+		const int smMixD = (smD >= 0) ? SpendMixDefFor(smD, uid) : -1;
+		if (smMixD >= 0) {
+			smD = smMixD;
+			smAlt = false;   // the first of its class is no copy: it needs no waiver
+		}
 		// apex-patch (local) 182: the mandate also offers an air plant (none held, past 10 min) and, with a gantry standing, one more gantry
 		const bool smFwdOn = FwdOn();
 		if (smFwdOn) {
@@ -1761,7 +1767,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			// The probe never fails outright: past 600 elmos it falls back to rings round the base anchor, which is
 			// not forward, so a site that far from the midpoint counts as none.
 			if (!OnMap(smAt) || (smAt.distance2D(smMid) > 600.f))
-				{ smWhy = "nosite"; if (smFwdOn) gFwdRestUntil = ai.frame + 30 * SECOND; }
+				{ smWhy = "nosite"; if (smFwdOn) gFwdRestUntil = ai.frame + 30 * SECOND;
+				if ((smMixD >= 0) && (smD == smMixD)) gSpendMixRestUntil = ai.frame + SPEND_MIX_REST_S * SECOND; }   // 190
 			else if (smFwdOn && (speed > 1.f) && (here.distance2D(smAt) / speed > 60.f))
 				smWhy = "far";   // apex-patch (local) 182: left for a builder that reaches the site within 60 s
 			else if (smGain <= 0.f)
@@ -1776,6 +1783,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 					@w.def = smDef;
 					w.pos = smAt;
 					w.spotId = SC_SPEND;
+					gSpendMixDef = (smD == smMixD) ? smD : -1;   // apex-patch (local) 190
 					if (smAlt) {   // apex-patch (local) 169: the waiver of the alternative plant starts only when its want is chosen
 						gSpendAltDef = smD;
 						gSpendAltAt = ai.frame;
@@ -1790,7 +1798,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				+ " floatS=" + ((ai.frame - gSfFrom) / SECOND)
 				+ " overflow=" + formatFloat(OverflowM(), "", 0, 1)
 				+ " at=" + int(smAt.x) + "," + int(smAt.z)
-				+ " front=" + (smFrontOk ? 1 : 0) + " why=" + smWhy);
+				+ " front=" + (smFrontOk ? 1 : 0) + " mix=" + (((smMixD >= 0) && (smD == smMixD)) ? 1 : 0) + " why=" + smWhy);
 				if (smFwdOn)
 				AiLog(Factory::T() + "apex: fwd-plant t=" + ai.teamId + " def=" + ((smDef is null) ? "none" : smDef.GetName())
 					+ " at=" + int(smAt.x) + "," + int(smAt.z) + " frac=" + ((smFwdFrac > 0.f) ? formatFloat(smFwdFrac, "", 0, 1) : "base")

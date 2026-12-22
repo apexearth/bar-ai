@@ -1138,6 +1138,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 					Task::Priority::NORMAL, smNudge, 256.f, 0.f);
 			if ((smTake is null) && FwdOn())   // fix 182: a refused order rests the forward plan 30 s, like a failed site
 				gFwdRestUntil = ai.frame + 30 * SECOND;
+			if ((smTake is null) && (int(w.def.id) == gSpendMixDef))   // apex-patch (local) 190: copies again for a while
+				gSpendMixRestUntil = ai.frame + SPEND_MIX_REST_S * SECOND;
 			return smTake;
 		}
 		if ((w.spotId == SC_GANTRY) || (w.spotId == SC_AIRPLANT)) {

@@ -1022,6 +1022,56 @@ int SpendPlantDefFor(int spBuilder)
 }
 
 //------------------------------------------------------------------------------
+// apex-patch (local) 190: THE SPEND MANDATE BUILDS THE MISSING LAB TYPE FIRST (user 2026-12-20: "why did t7 build 2 T1 vehicle
+// labs rather than the second being a bot lab"). SpendPlantDef only ranks plants we hold, so a seat with one vehicle plant
+// could only copy it. Where we hold bot labs or vehicle plants of the mandate's tier but not both, the other class is taken
+// when this builder can build it and its units reach at least half as much of the map. Switch: apex_mix_lines (152).
+//------------------------------------------------------------------------------
+int gSpendMixDef = -1;         // the missing-class plant the mandate chose last, -1 when its last pick was another plant
+int gSpendMixRestUntil = 0;    // no site, or a refused order, for it: the mandate copies as before until this frame
+const int SPEND_MIX_REST_S = 120;
+
+// 1 a T1 bot lab, 2 a T1 vehicle plant, 3 a T2 bot lab, 4 a T2 vehicle plant, 0 anything else
+int SpendMixKindOf(int sxD)
+{
+	const int sxT1 = LineMixKindOf(sxD);
+	if ((sxT1 != 0) || !Catalog::ValidId(sxD))
+		return sxT1;
+	const string sxN = Catalog::Def(sxD).GetName();
+	if ((sxN == Factory::armalab) || (sxN == Factory::coralab) || (sxN == Factory::legalab))
+		return 3;
+	if ((sxN == Factory::armavp) || (sxN == Factory::coravp) || (sxN == Factory::legavp))
+		return 4;
+	return 0;
+}
+
+// the plant of the class we lack beside sxHeld (the mandate's pick), for the builder sxBuilder (a def id); -1 when none is due
+int SpendMixDefFor(int sxHeld, int sxBuilder)
+{
+	if (!LineMixOn() || (ai.frame < gSpendMixRestUntil))
+		return -1;
+	const int sxK = SpendMixKindOf(sxHeld);
+	if (sxK == 0)
+		return -1;
+	const int sxOther = ((sxK % 2) == 1) ? (sxK + 1) : (sxK - 1);
+	for (uint sxI = 0; sxI < Factory::gFacUnits.length(); ++sxI) {
+		CCircuitUnit@ sxF = Factory::gFacUnits[sxI];
+		if ((sxF !is null) && (SpendMixKindOf(int(sxF.circuitDef.id)) == sxOther))
+			return -1;   // both classes are held: the one we hold fewer of, as 182 has it
+	}
+	const array<int>@ sxB = Catalog::gBuildsList[sxBuilder];
+	for (uint sxJ = 0; sxJ < sxB.length(); ++sxJ) {
+		const int sxD = sxB[sxJ];
+		if (!Catalog::gAvailable[sxD] || (SpendMixKindOf(sxD) != sxOther) || PlantOutclassed(sxD))
+			continue;
+		if (LineCoverage(sxD) < 0.5f * LineCoverage(sxHeld))
+			continue;
+		return sxD;
+	}
+	return -1;
+}
+
+//------------------------------------------------------------------------------
 // apex-patch (local) 182 (spec docs/superpowers/specs/2026-12-20-apex-forward-plants-design.md): MORE LABS AND GANTRIES, NEARER THE FRONT
 // (user 2026-12-20: "they need to keep ecoing and building more labs and gantries closer to the enemy"). While the spend mandate is
 // live the mandate also offers an air plant and a further gantry, and sites labs and gantries behind our turrets on the line from
