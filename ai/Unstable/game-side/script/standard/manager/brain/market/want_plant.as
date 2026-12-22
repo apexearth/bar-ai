@@ -1952,6 +1952,160 @@ int YardOwnN()
 	}
 	return soN;
 }
+// apex-patch (local) 123: SUPREME ISTHMUS SEA SEATS (user 2026-12-18; spec docs/superpowers/specs/
+// 2026-12-18-apex-isthmus-sea-design.md). A bot whose commander spawned within apex_isth_seat_r of start position 5,
+// 3, 2 or 4 of a 12288x12288 map opens with a T1 yard at that seat's sea spot, with apex_isth_nano construction
+// turrets on the shore beside it; seats 5 and 4 move to a backup spot once a yard of ours has stood and none is left.
+// ACCEPTED: another map of the same size with a spawn near a seat tries the spot 3 times, then gives up.
+// ACCEPTED: the turrets are counted by orders, so one that dies is not replaced.
+int gIsSeat = -2;            // -2 not checked yet, -1 none, else the start position index
+bool gIsBackup = false;      // seats 5 and 4: the main yard was lost
+bool gIsStood = false;       // a yard of ours has stood since the current spot was taken
+int gIsYardTries = 0;
+int gIsYardTryAt = -999999;
+bool gIsYardGaveUp = false;
+int gIsNanoN = 0;            // construction turrets ordered at the current shore point
+int gIsNanoTries = 0;
+int gIsNanoTryAt = -999999;
+array<float> gIsTab = {      // seat, start x, z, main x, z, main shore x, z, backup x, z (-1 none), backup shore x, z
+	5.f, 730.f, 7300.f, 3256.f, 6476.f, 3378.f, 6373.f, 730.f, 4256.f, 768.f, 4476.f,
+	3.f, 4800.f, 11100.f, 5787.f, 10600.f, 5550.f, 10641.f, -1.f, -1.f, -1.f, -1.f,
+	2.f, 7400.f, 1200.f, 5876.f, 740.f, 5996.f, 532.f, -1.f, -1.f, -1.f, -1.f,
+	4.f, 11600.f, 5000.f, 8381.f, 6253.f, 8381.f, 6141.f, 11280.f, 7952.f, 11316.f, 7747.f };
+const uint IS_W = 11;
+// The table row of our seat, or -1. Decided once, when home is known.
+int IsRow()
+{
+	if (gIsSeat == -2) {
+		if (!Builder::gHomeSet)
+			return -1;
+		gIsSeat = -1;
+		if ((ai.GetTunable("apex_isth_sea", TUNE_ISTH_SEA) > 0.f) && (int(AiTerrainWidth()) == 12288)
+			&& (int(AiTerrainHeight()) == 12288))
+		{
+			const float isR = ai.GetTunable("apex_isth_seat_r", TUNE_ISTH_SEAT_R);
+			for (uint ir = 0; ir < gIsTab.length() / IS_W; ++ir) {
+				const AIFloat3 isS(gIsTab[ir * IS_W + 1], 0.f, gIsTab[ir * IS_W + 2]);
+				if (Builder::gHomePos.distance2D(isS) <= isR) {
+					gIsSeat = int(gIsTab[ir * IS_W]);
+					AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=seat home="
+						+ int(Builder::gHomePos.x) + "," + int(Builder::gHomePos.z));
+				}
+			}
+		}
+	}
+	if (gIsSeat < 0)
+		return -1;
+	for (uint jr = 0; jr < gIsTab.length() / IS_W; ++jr) {
+		if (int(gIsTab[jr * IS_W]) == gIsSeat)
+			return int(jr);
+	}
+	return -1;
+}
+// Our current yard spot and its shore point.
+void IsSpot(int isRow, AIFloat3 &out isYard, AIFloat3 &out isShore)
+{
+	const uint ib = uint(isRow) * IS_W + ((gIsBackup && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f)) ? 7u : 3u);
+	isYard = AIFloat3(gIsTab[ib], 0.f, gIsTab[ib + 1]);
+	isShore = AIFloat3(gIsTab[ib + 2], 0.f, gIsTab[ib + 3]);
+	isYard.y = ai.GetElevationAt(isYard);
+	isShore.y = ai.GetElevationAt(isShore);
+}
+// Our own finished yards (OwnedDefs counts finished units).
+int IsYardStanding()
+{
+	int isN = 0;
+	const array<int>@ isOwn = OwnedDefs();
+	for (uint oi = 0; oi < isOwn.length(); ++oi) {
+		const int isD = isOwn[oi];
+		if ((gOwnCount[isD] > 0) && !Catalog::gMobile[isD] && (Catalog::gBuildsList[isD].length() > 0)
+			&& (PlantClass(isD) == PC_WATER) && PlantMakesShips(isD))
+			isN += gOwnCount[isD];
+	}
+	return isN;
+}
+// Track the main yard's loss: a yard has stood and none of ours is left, standing or ordered.
+void IsLossPoll(int isRow)
+{
+	if (IsYardStanding() > 0) {
+		gIsStood = true;
+		return;
+	}
+	if (!gIsStood || (YardOwnN() > 0))
+		return;
+	gIsStood = false;
+	gIsYardTries = 0;
+	gIsYardGaveUp = false;
+	if (!gIsBackup && (gIsTab[uint(isRow) * IS_W + 7] >= 0.f)) {
+		gIsBackup = true;
+		gIsNanoN = 0;
+		gIsNanoTries = 0;
+		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=backup");
+	}
+}
+// The forced want for this builder, or null: the yard while we have none, then the shore turrets.
+Want@ IsSeaWant(CCircuitUnit@ isU)
+{
+	const int isRow = IsRow();
+	if (isRow < 0)
+		return null;
+	IsLossPoll(isRow);
+	AIFloat3 isYard, isShore;
+	IsSpot(isRow, isYard, isShore);
+	const int isUd = int(isU.circuitDef.id);
+	if (YardOwnN() == 0) {
+		if (gIsYardGaveUp || !isU.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+			return null;
+		if (gIsYardTries >= 3) {
+			gIsYardGaveUp = true;
+			AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=gave-up what=yard at="
+				+ int(isYard.x) + "," + int(isYard.z));
+			return null;
+		}
+		if (ai.frame - gIsYardTryAt < 20 * SECOND)
+			return null;
+		CCircuitDef@ isY = SideDef3("armsy", "corsy", "legsy");
+		if ((isY is null) || (Catalog::BuildsOf(isUd).find(int(isY.id)) < 0)) {
+			gIsYardGaveUp = true;
+			AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=gave-up what=no-yard-def");
+			return null;
+		}
+		gIsYardTryAt = ai.frame;
+		++gIsYardTries;
+		AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=try n=" + gIsYardTries + " at="
+			+ int(isYard.x) + "," + int(isYard.z) + " from=" + int(isU.GetPos(ai.frame).distance2D(isYard)));
+		Want@ isW = Want();
+		isW.kind = WK_PLANT;
+		@isW.def = isY;
+		isW.pos = isYard;
+		isW.posted = true;
+		ValueOf(int(isY.id), 1.f, 0.f, Catalog::gBuildPower[isUd], isW);
+		return isW;
+	}
+	const int isNeed = int(ai.GetTunable("apex_isth_nano", TUNE_ISTH_NANO));
+	if ((gIsNanoN >= isNeed) || (gIsNanoTries >= isNeed + 3) || (ai.frame - gIsNanoTryAt < 20 * SECOND))
+		return null;
+	CCircuitDef@ isT = SideDef3("armnanotc", "cornanotc", "legnanotc");
+	if ((isT is null) || (Catalog::BuildsOf(isUd).find(int(isT.id)) < 0)) {
+		if (isT is null) {   // review 123: say so once, rather than never building them
+			gIsNanoTries = isNeed + 3;
+			AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev=gave-up what=no-nano-def");
+		}
+		return null;
+	}
+	if (isU.GetPos(ai.frame).distance2D(isShore) > 2500.f)
+		return null;
+	gIsNanoTryAt = ai.frame;
+	++gIsNanoTries;
+	Want@ isN = Want();
+	isN.kind = WK_NANO;
+	isN.spotId = NS_YARD;
+	@isN.def = isT;
+	isN.pos = isShore;
+	isN.posted = true;
+	ValueOf(int(isT.id), 1.f, 0.f, Catalog::gBuildPower[isUd], isN);
+	return isN;
+}
 // A yard site within apex_sea_shore_r of home that a yard builder of ours can reach from home (30 s cache).
 int gScShoreAt = -999999;
 bool gScShore = false;

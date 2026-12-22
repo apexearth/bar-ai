@@ -2802,6 +2802,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			}
 		}
 	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 123: Isthmus sea seat
+		Want@ isW = IsSeaWant(unit);
+		if (isW !is null) {
+			ranked.insertAt(0, isW);
+			why = (isW.kind == WK_PLANT) ? "isthsea" : "isthnano";
+			coverPush = true;
+		}
+	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 113: his tower facing them
 		Want@ clW = CfLltWant(unit);
 		if (clW !is null) {
@@ -3917,6 +3925,13 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				gCfLltSiteOk = true;
 				AiLog(Factory::T() + "apex: com-llt t=" + ai.teamId + " ev=exec at=" + int(ranked[i].pos.x) + ","
 					+ int(ranked[i].pos.z));
+			}
+			if ((depth == 0) && ((why == "isthsea") || (why == "isthnano"))) {   // apex-patch (local) 123
+				if (why == "isthnano")
+					++gIsNanoN;
+				AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev="
+					+ ((why == "isthsea") ? "yard" : "nano") + " n=" + gIsNanoN + " at=" + int(ranked[i].pos.x) + ","
+					+ int(ranked[i].pos.z) + (gIsBackup ? " backup" : ""));
 			}
 			if (ranked[i].kind == WK_MEXUP)
 				++gMuStarted;

@@ -1596,6 +1596,10 @@ const float TUNE_BOMB_PAUSE_HOLD_S = 60.f;
 const float TUNE_COM_LLT = 1.f;
 // apex-patch (local) 122: [count] eco buildings (extractor, energy, geo, converter) the commander executes before its LLT
 const float TUNE_COM_LLT_ECO = 6.f;
+// apex-patch (local) 123: Supreme Isthmus sea seats: [on/off], [elmos] spawn-to-seat match radius, [count] shore turrets
+const float TUNE_ISTH_SEA = 1.f;
+const float TUNE_ISTH_SEAT_R = 400.f;
+const float TUNE_ISTH_NANO = 2.f;
 const float TUNE_COM_FRONT = 1.f;
 const float TUNE_COM_FRONT_S = 600.f;
 const float TUNE_COM_FRONT_R = 3000.f;
