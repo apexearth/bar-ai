@@ -312,6 +312,8 @@ float BudgetHoldKeep(Cat c)
 bool BudgetHoldPasses(int path, Cat c, uint salt)
 {
 	++gBdhAsk[path];
+	if ((path != int(BDH_DEFHOIST)) && Market::HandsRichOn())
+		return true;   // apex-patch (local) 154: a rich bank is never held off the BP hoist or the con floors
 	const float k = BudgetHoldKeep(c);
 	if (k >= 1.f)
 		return true;

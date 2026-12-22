@@ -1415,6 +1415,41 @@ void BkRefresh()
 	}
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 154 (spec docs/superpowers/specs/2026-12-19-apex-hands-rich-design.md): SPEND AN EARLY FLOAT ON HANDS
+// (user 2026-12-19: "there seems to be too much metal being floated at the start"). At 3-5 min the seats pulled 8-18 m/s
+// of 21-30 m/s income while the bank sat at its cap: the nameplate build power never read short, the army-share hold held
+// the nanos and the constructor floor, and 147's converter floor took the builders.
+//------------------------------------------------------------------------------
+int gHrLogAt = 0;
+
+// the bank is rich and the feature is on. BankRich is true from frame 0 (the full start bank), so this can be on at the
+// start: intended
+bool HandsRichOn()
+{
+	return (ai.GetTunable("apex_hands_rich", TUNE_HANDS_RICH) > 0.f) && BankRich();
+}
+
+// the metal pull (Eco::MPull, the economy manager's pull) is under apex_hands_pull_frac of the income
+bool HandsRichPull()
+{
+	return HandsRichOn() && (Eco::MPull() < ai.GetTunable("apex_hands_pull_frac", TUNE_HANDS_PULL_FRAC) * Eco::MInc());
+}
+
+void HandsRichLog()
+{
+	if (!HandsRichOn() || (ai.frame < gHrLogAt))
+		return;
+	gHrLogAt = ai.frame + 30 * SECOND;
+	int hrNanos = 0;
+	const array<int>@ hrOwn = OwnedDefs();
+	for (uint hrI = 0; hrI < hrOwn.length(); ++hrI)
+		if (IsNanoTurret(hrOwn[hrI]))
+			hrNanos += gOwnCount[uint(hrOwn[hrI])];
+	AiLog(Factory::T() + "apex: hands-rich t=" + ai.teamId + " cur=" + int(Eco::MCur()) + " stor=" + int(Eco::MStor())
+		+ " inc=" + formatFloat(Eco::MInc(), "", 0, 1) + " pull=" + formatFloat(Eco::MPull(), "", 0, 1)
+		+ " cons=" + ConsOwnedAny() + " nanos=" + hrNanos + " on=1 buy=" + (HandsRichPull() ? 1 : 0));
+}
 bool BankRich()
 {
 	BkRefresh();
@@ -1587,11 +1622,19 @@ int ConvFloorInFlight(int cvfTier)
 }
 
 // Short while standing plus coming capacity is under what the fleet converts plus what it throws away.
-bool ConvFloorShort()
+bool ConvFloorShortRaw()
 {
 	if (!ConvFloorOn())
 		return false;
 	return (gCvfExc - ConvCapInFlight()) >= 30.f;
+}
+
+// apex-patch (local) 154: the floor pauses while a rich bank buys hands (ConvFloorWant proposes nothing)
+bool ConvFloorShort()
+{
+	if (HandsRichOn())
+		return false;
+	return ConvFloorShortRaw();
 }
 
 // The floor want of one builder: the best advanced converter it can raise while fewer than apex_conv_floor_inflight
@@ -1763,6 +1806,8 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 {
 	Want w;
 	TrackEPull();
+	if (HandsRichOn())
+		return w;   // apex-patch (local) 154: a rich bank orders no new makers (and eats none: 147's no-reclaim rule holds)
 	{   // apex-patch (local) 99r: a starved super gun needs a bank that holds its shot
 		const float gsNeed = GunStoreNeedE();
 		if ((gsNeed > 0.f) && (Eco::EStor() < gsNeed)) {
@@ -1896,7 +1941,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		// only question is how many). Watched: standing=0, 4-5k E/s excess,
 		// T1 hands refusing the basic as obsolete-on-arrival while the T2
 		// hands priced the advanced one out.
-		if (ConvObsoleteFor(unit, d) && !ConvFloorShort()) {   // apex-patch (local) 147: no hand is refused its converter while the floor is on
+		if (ConvObsoleteFor(unit, d) && !ConvFloorShortRaw()) {   // apex-patch (local) 147: no hand is refused its converter while the floor is on
 			const bool starved = EnergyPinned()
 					&& (DenserConvStandingE(d) + ConvCapInFlight() < eSurplus);
 			if (!starved) {

@@ -3816,7 +3816,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// floor asking 75-77 and firing 3 times, 75 extractors lost and not rebuilt).
 		const bool handsBare = (ai.GetTunable("apex_con_bare_floor", 1.f) > 0.f)
 				&& (float(ConsOwnedAny() + ConsInFlightAny()) < ai.GetTunable("apex_con_base", TUNE_CON_BASE));
-		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || ((Brain::gSpentTotal > 1.f)
+		// apex-patch (local) 154: a rich bank waives only the army-share yield; the foe and fighter yields stay
+		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || (!HandsRichOn() && (Brain::gSpentTotal > 1.f)
 			&& (float(ConsOwnedAny() + ConsInFlightAny()) >= yieldCons)
 			&& (Brain::ShareOf(Brain::ARMY) * yieldMul < Brain::TargetShare(Brain::ARMY))));
 		const bool floorOn = !armyBehind;
