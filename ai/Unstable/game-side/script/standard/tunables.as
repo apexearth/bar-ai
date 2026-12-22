@@ -1452,6 +1452,15 @@ const float TUNE_COM_ADOPT_LEASH = 1.f;
 const float TUNE_AIR_REACH = 1.f;
 // apex-patch (local): [seconds] the plant time a wing may wait to be built (apex_air_reach).
 const float TUNE_AIR_FINISH_S = 240.f;
+// apex-patch (local): [toggle 0/1] the nuke volley the anti count answers is the worst one we or a teammate ever
+//   took (kept for the game, shared as the team value npsalvo). 0 = stock (recent shots only, our own).
+const float TUNE_NUKE_SALVO_KEEP = 1.f;
+// apex-patch (local): [missiles] one anti per this many missiles of the volley, rounded down (user, 2026-12-10).
+//   0 = stock (ceil of the volley over apex_anti_at_once).
+const float TUNE_ANTI_PER_NUKES = 3.f;
+// apex-patch (local): [toggle 0/1] an anti-nuke site takes the whole feedable crew while a nuke threat is known.
+//   0 = stock.
+const float TUNE_ANTI_CREW = 1.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

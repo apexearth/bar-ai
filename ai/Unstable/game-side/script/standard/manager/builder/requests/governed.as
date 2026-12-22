@@ -499,6 +499,12 @@ uint SiteWorkerCapFed(const CCircuitDef@ want)
 	// under the pool, never the per-site share: that share read ONE hand per
 	// fusion with twenty sites open (337 s a reactor against 88, measured),
 	// and WorthJoiningSite is what actually sizes the crew below the cap.
+	// apex-patch (local): AN ANTI-NUKE AGAINST A KNOWN THREAT TAKES THE WHOLE POOL, as the metal unlock does: split
+	// over every open site it got one hand, ~7,900 s of work, and was still unfinished when the next volley landed.
+	if ((ai.GetTunable("apex_anti_crew", TUNE_ANTI_CREW) > 0.f) && Catalog::ValidId(int(want.id))
+		&& Catalog::gAntiNuke[int(want.id)]
+		&& !Catalog::gMobile[int(want.id)] && (Brain::NukeSalvoMax() > 0))
+		return (n > pool) ? n : pool;
 	if (IsBigEnergy(want))
 		return (Market::EcoQuiet() || Market::EcoOnly()) ? ((n > pool) ? n : pool) : n;
 	// The metal unlock likewise takes the whole pool: split evenly over eight

@@ -1132,6 +1132,7 @@ void NukeHitNote(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 // together; missiles already seen in one restock floor it for silos nobody has seen. Restock speed (his 10-19)
 // enters AntisForSalvo twice: our refill keeping pace with theirs, and the race to full stock.
 int gNpSalvoAt = -1;
+int gNpTeamSalvo = 0;   // apex-patch (local): the largest such volley any teammate published
 int gNpSalvo = 0;
 int gNpVolleyMax = 0;     // the most missiles seen within one restock, all game
 int gNpHidden = 0;        // silos nobody has seen that the biggest volley implies
@@ -1230,6 +1231,32 @@ int NukeSalvoMax()
 	gNpSalvo = (shots > s) ? shots : s;
 	gNpFullInS = (shots > s) ? 0.f : fullIn;
 	gNpFoeRate = rate;
+	// apex-patch (local): THE WORST VOLLEY ANYONE ON OUR SIDE TOOK. v0.5.28 keeps our own biggest volley
+	// (gNpVolleyMax) for the game; a teammate's volley still never counted, so a side that never saw their silos kept
+	// one anti a base and lost base after base to the same salvo. Ours is shared through a team value.
+	// ACCEPTED: one unusually large volley keeps the anti count high for the rest of the game.
+	if (ai.GetTunable("apex_nuke_salvo_keep", TUNE_NUKE_SALVO_KEEP) > 0.f) {
+		int npBest = 0;
+		gNpTeamSalvo = 0;
+		array<Id>@ npMates = ai.GetTeamIds();
+		for (uint npI = 0; (npMates !is null) && (npI < npMates.length()); ++npI) {
+			const int npT = int(npMates[npI]);
+			if (npT == ai.teamId)
+				continue;
+			const int npV = int(ai.ReadTeamValue(npT, "npsalvo", 0.f));
+			if (npV > gNpTeamSalvo)
+				gNpTeamSalvo = npV;
+		}
+		if (gNpTeamSalvo > npBest)
+			npBest = gNpTeamSalvo;
+		// A remembered or teammate volley is a count, not silos full right now: their fill time is left far off, so the
+		// restock race in AntisForSalvo does not raise the count past the one-per-3 ruling.
+		if (npBest > gNpSalvo) {
+			gNpSalvo = npBest;
+			if (shots <= s)
+				gNpFullInS = 86400.f;
+		}
+	}
 	return gNpSalvo;
 }
 
@@ -1256,6 +1283,11 @@ int AntisForSalvo(int k = -1, int stock = 0)
 	if (per < 1.f)
 		per = 1.f;
 	int need = int(ceil(float(s) / per));
+	// apex-patch (local): the user's ruling (2026-12-10), one anti per 3 missiles of the volley, rounded down; a volley
+	// of 1-2 gives 0 here and the count's other rules keep one. 0 = the stock ceil(s / per).
+	const float perN = ai.GetTunable("apex_anti_per_nukes", TUNE_ANTI_PER_NUKES);
+	if (perN >= 1.f)
+		need = int(floor(float(s) / perN));
 	const float tA = AntiRestockS();
 	const int pace = int(ceil(gNpFoeRate * tA));
 	if (pace > need)
@@ -1319,6 +1351,8 @@ void NukePressureTick()
 	if (ai.frame < gNpNext)
 		return;
 	gNpNext = ai.frame + 5 * SECOND;
+	if (ai.GetTunable("apex_nuke_salvo_keep", TUNE_NUKE_SALVO_KEEP) > 0.f)   // apex-patch (local)
+		ai.PublishTeamValue("npsalvo", float(gNpVolleyMax));
 	if (!gNpFactsLogged) {
 		gNpFactsLogged = true;
 		string ln = "apex: nukemath facts";
@@ -1336,7 +1370,8 @@ void NukePressureTick()
 		AiLog(Factory::T() + "apex: nukemath t=" + ai.teamId + " salvo=" + gNpSalvo + " fullIn=" + int(gNpFullInS)
 			+ "s foeRate=" + formatFloat(gNpFoeRate * 60.f, "", 0, 2) + "/min restock=" + int(AntiRestockS())
 			+ "s antis=" + gNpAntiId.length() + " countNeed=" + AntisForSalvo()
-			+ " volleyMax=" + gNpVolleyMax + " hidden=" + gNpHidden);
+			+ " volleyMax=" + gNpVolleyMax + " hidden=" + gNpHidden
+			+ " team=" + gNpTeamSalvo);   // apex-patch (local)
 	}
 	array<int> seenId;
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
