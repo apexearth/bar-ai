@@ -866,8 +866,18 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 	AIFloat3 maAt = Builder::gHomePos;
 	string maTag = "base";
 	if (maNavy) {
-		const int maFleetN = (Market::NavyValue() > 0.f) ? Market::MobAnNukeShare() : 0;
-		if ((maWas == "fleet") || ((maWas == "") && (maFleet < maFleetN)) || MobAnFrontOn()) {   // 99zzzzzz: all
+		// the navy_max lowest-id ones alive guard the fleet; the rest wait at our yards   // apex-patch (local) 138
+		const int maFleetN = (Market::NavyValue() > 0.f)
+			? int(ai.GetTunable("apex_mobile_an_navy_max", TUNE_MOBILE_AN_NAVY_MAX)) : 0;
+		int maNavRank = 0;
+		for (uint maQ = 0; maQ < gMaPostId.length(); ++maQ) {
+			if (gMaPostId[maQ] >= int(unit.id))
+				continue;
+			CCircuitUnit@ maNv = ai.GetTeamUnit(Id(gMaPostId[maQ]));
+			if ((maNv !is null) && (maNv.circuitDef !is null) && Market::IsNavyDef(int(maNv.circuitDef.id)))
+				++maNavRank;
+		}
+		if (maNavRank < maFleetN) {
 			CCircuitUnit@ maVip = MobAnFlagship();
 			if (maVip !is null) {
 				IUnitTask@ maG = JwJoinable(aiMilitaryMgr.Enqueue(TaskF::Guard(maVip)), unit);

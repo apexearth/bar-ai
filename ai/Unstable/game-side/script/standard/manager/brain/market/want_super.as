@@ -1726,7 +1726,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 // follow the fleet, but they are also decent for energy scaling"; land: "~ 50% of them be concentrated behind the
 // front, while the rest can be spread across the bots and ally bases"). Never built before: the anti-nuke want is
 // structure-only and the factory price loop drops them as gap0 (no combat power). Owed: enemy silos + 1 once a silo
-// is known; naval also one per apex_mobile_an_eco_e of energy income while a yard of ours builds them.
+// is known; naval see MobAnOwedNavy (138).
 //------------------------------------------------------------------------------
 array<int> gMaDefs;
 bool gMaDefsSet = false;
@@ -1830,47 +1830,36 @@ int MobAnNukeShare()
 	return (maN < maMax) ? maN : maMax;
 }
 
-// A plant of ours builds a naval one.
-bool MobAnYard()
-{
-	const array<int>@ maD = MobAnDefs();
-	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
-		CCircuitUnit@ maF = Factory::gFacUnits[fi];
-		if ((maF is null) || (maF.circuitDef is null))
-			continue;
-		const array<int>@ maB = Catalog::BuildsOf(int(maF.circuitDef.id));
-		if (maB is null)
-			continue;
-		for (uint k = 0; k < maD.length(); ++k) {
-			if (IsNavyDef(maD[k]) && (maB.find(maD[k]) >= 0))
-				return true;
-		}
-	}
-	return false;
-}
-
-int MobAnEcoShare()
-{
-	const float maE = ai.GetTunable("apex_mobile_an_eco_e", TUNE_MOBILE_AN_ECO_E);
-	if ((maE <= 0.f) || !MobAnYard())
-		return 0;
-	const int maN = int(Eco::EInc() / maE);
-	const int maMaxE = int(ai.GetTunable("apex_mobile_an_eco_max", TUNE_MOBILE_AN_ECO_MAX));
-	return (maN < maMaxE) ? maN : maMaxE;
-}
-
 int MobAnOwedLand()
 {
 	return MobAnOn() ? MobAnNukeShare() : 0;
 }
 
+// Our T2+ warships alive.
+int MobAnT2Ships()
+{
+	int maN = 0;
+	const array<int>@ maOwn = OwnedDefs();
+	for (uint oi = 0; oi < maOwn.length(); ++oi) {
+		const int maS = maOwn[oi];
+		if ((gOwnCount[maS] > 0) && Catalog::gMobile[maS] && IsNavyDef(maS) && !Catalog::gBuilder[maS]
+			&& !Catalog::gAntiNuke[maS] && (Catalog::gDps[maS] > 0.f) && (DefTier(maS) >= 2))
+			maN += gOwnCount[maS];
+	}
+	return maN;
+}
+
+// apex-patch (local) 138: on a nuke threat, apex_mobile_an_navy_max for the fleet, then one per apex_mobile_an_navy_per_t2
+// T2+ warships alive for our yards, those only while metal and energy are not short.
 int MobAnOwedNavy()
 {
-	if (!MobAnOn())
+	if (!MobAnOn() || (NavyValue() <= 0.f) || (MobAnNukeShare() <= 0))
 		return 0;
-	const int maOwed = ((NavyValue() > 0.f) ? MobAnNukeShare() : 0) + MobAnEcoShare();
-	const int maCap = int(ai.GetTunable("apex_mobile_an_navy_max", TUNE_MOBILE_AN_NAVY_MAX));   // apex-patch (local) 137
-	return ((maCap > 0) && (maOwed > maCap)) ? maCap : maOwed;
+	int maOwed = int(ai.GetTunable("apex_mobile_an_navy_max", TUNE_MOBILE_AN_NAVY_MAX));
+	const float maPer = ai.GetTunable("apex_mobile_an_navy_per_t2", TUNE_MOBILE_AN_NAVY_PER_T2);
+	if ((maPer >= 1.f) && !HardEStall() && !MetalShort(0.f))
+		maOwed += int(float(MobAnT2Ships()) / maPer);
+	return maOwed;
 }
 
 // Finished and queued, of one kind.

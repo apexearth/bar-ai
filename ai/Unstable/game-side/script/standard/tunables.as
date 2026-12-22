@@ -1675,12 +1675,11 @@ const float TUNE_LEAKT_COVER = 2.f;   // 111: [x lost] tower metal near the spot
 const float TUNE_LEAKT_MAX = 3.f;   // 111: [count] most leak towers at one spot
 const float TUNE_LEAKT_FWD = 0.6f;   // 111: [share] how far toward the enemy a spot outside the base may lie
 const float TUNE_AIRCON_SAFE_THR = 0.05f;   // 107: most threat to the flyer at a spot it may take
-// apex-patch (local) 99q: [E/s] energy income per naval anti-nuke kept at our yards for its energy. 0 = none.
-const float TUNE_MOBILE_AN_ECO_E = 1500.f;
-// apex-patch (local) 99q: [count] most naval anti-nukes kept for energy.
-const float TUNE_MOBILE_AN_ECO_MAX = 4.f;
-// apex-patch (local) 137: [count] most naval anti-nukes owed per bot, nuke share and energy share together. 0 = no cap.
+// apex-patch (local) 138: [count] naval anti-nukes owed on a nuke threat; they guard the fleet.
 const float TUNE_MOBILE_AN_NAVY_MAX = 2.f;
+// apex-patch (local) 138: [ships] one more naval anti-nuke, kept at our yards, per this many of our T2+ warships alive,
+//   while metal and energy are not short. 0 = none.
+const float TUNE_MOBILE_AN_NAVY_PER_T2 = 5.f;
 // apex-patch (local) 99r: [toggle 0/1] super guns aim themselves and are fed and sited (below). 0 = stock.
 const float TUNE_SUPER_GUN_AUTO = 1.f;
 // apex-patch (local) 99r: [metal] an LRPC costing at least this is a super gun (Ragnarok 70k; a Bertha a few k).
