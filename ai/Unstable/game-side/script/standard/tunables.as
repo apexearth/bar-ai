@@ -1489,6 +1489,9 @@ const float TUNE_T2AIR_BLOCK_S = 120.f;
 const float TUNE_SPEND_MANDATE = 1.f;
 // apex-patch (local): [seconds] how long metal must float before the spend mandate is live.
 const float TUNE_SPEND_FLOAT_S = 60.f;
+// apex-patch (local) 181: [share 0..1] once a gantry stands, the share of the land army metal that comes from T3 (the lower land labs may spend
+//   (1 - share) / share of what the gantries spend, plus 2,000 metal in hand that halves every 5 min); off while metal overflows. 0 = as before.
+const float TUNE_T3_SHARE = 0.75f;
 // apex-patch (local) 99m: [toggle 0/1] a raid bomber in the strike cell keeps one eco or production target, and a
 //   bomber at home one invader of our or an ally's base, until it dies. 0 = stock.
 const float TUNE_BOMB_STICK = 1.f;

@@ -177,6 +177,129 @@ float FacMetalRate(CCircuitUnit@ f)
 }
 
 //------------------------------------------------------------------------------
+// apex-patch (local) 181 (spec docs/superpowers/specs/2026-12-20-apex-t3-share-design.md): THREE QUARTERS OF THE LAND ARMY IS T3
+// once a gantry stands (user 2026-12-20: "once t3 is on the field it needs to make up the largest majority of land army"; "75% T3
+// until we start overflowing resources, then there is no limit"). Measured in army metal DELIVERED, Brain::LineOutMps: a unit
+// counts when it FINISHES (NoteProduced), never half-built, and fades with the fill window (e-fold apex_army_fill_s, 180 s).
+//------------------------------------------------------------------------------
+int gT3sxFrame = -1;        // the frame the state below was taken
+bool gT3sxOvf = false;      // metal overflow latch: starts at OverflowLegacyM() > 0, ends when the bank is under half
+bool gT3sxHold = false;     // the lower land labs take no army unit
+bool gT3sxHad = false;      // a finished gantry of ours was standing at the last read
+int gT3sxFinAt = -999999;   // the frame the first gantry finished
+int gT3sxOutAt = -999999;   // the last frame the gantries delivered a unit (or finished)
+float gT3sxPrevG = 0.f;     // the gantries' delivered metal at the last read
+int gT3sxPrevAt = 0;
+float gT3sxL0 = 0.f;        // fix 181: the lower labs' delivered metal when the first gantry finished (only spending after it counts)
+int gT3sxL0At = 0;
+float gT3sxIvl = 0.f;       // fix 181: seconds between the gantries' last two outputs
+int gT3sxLogAt = 0;
+
+void T3sxRefresh()
+{
+	if (gT3sxFrame == ai.frame)
+		return;
+	gT3sxFrame = ai.frame;
+	gT3sxHold = false;
+	const float t3sxShare = ai.GetTunable("apex_t3_share", TUNE_T3_SHARE);
+	if (t3sxShare <= 0.f) {
+		gT3sxOvf = false;
+		gT3sxHad = false;
+		return;
+	}
+	const float t3sxSt = Eco::MStor();
+	if (OverflowLegacyM() > 0.f)
+		gT3sxOvf = true;
+	else if ((t3sxSt > 1.f) && (Eco::MCur() < 0.5f * t3sxSt))
+		gT3sxOvf = false;
+	const float t3sxTau = Brain::LineOutTauS();
+	int t3sxGantN = 0;
+	float t3sxG = 0.f;
+	float t3sxL = 0.f;
+	for (uint t3sxI = 0; t3sxI < Factory::gFacUnits.length(); ++t3sxI) {
+		CCircuitUnit@ t3sxF = Factory::gFacUnits[t3sxI];
+		if ((t3sxF is null) || (t3sxF.circuitDef is null))
+			continue;
+		const int t3sxD = int(t3sxF.circuitDef.id);
+		if (!Catalog::ValidId(t3sxD) || Catalog::gMobile[t3sxD] || (Catalog::gBuildsList[t3sxD].length() == 0)
+			|| AirPlant(t3sxD) || (PlantClass(t3sxD) != PC_LAND))
+			continue;
+		const float t3sxM = Brain::LineOutMps(t3sxF.id) * t3sxTau;
+		if (IsGantryDef(t3sxD)) {
+			++t3sxGantN;
+			t3sxG += t3sxM;
+		} else if (PlantTier(t3sxD) < 3) {
+			t3sxL += t3sxM;
+		}
+	}
+	if (t3sxGantN <= 0) {
+		gT3sxHad = false;   // a lost gantry ends the share at once; the next first one has its grace again
+		return;
+	}
+	if (!gT3sxHad) {
+		gT3sxHad = true;
+		gT3sxFinAt = ai.frame;
+		gT3sxOutAt = ai.frame;
+		gT3sxPrevG = t3sxG;
+		gT3sxPrevAt = ai.frame;
+		gT3sxL0 = t3sxL;   // fix 181
+		gT3sxL0At = ai.frame;
+		gT3sxIvl = 0.f;
+	}
+	// a unit finished since the last read: more delivered than the last read left after its fade
+	const float t3sxDt = float(ai.frame - gT3sxPrevAt) / float(SECOND);
+	const float t3sxExp = gT3sxPrevG * ((t3sxDt > 0.f) ? pow(2.718282f, -t3sxDt / t3sxTau) : 1.f);
+	if (t3sxG > t3sxExp + 1.f) {
+		gT3sxIvl = float(ai.frame - gT3sxOutAt) / float(SECOND);   // fix 181: the gap between outputs sets how long a silence is a stall
+		gT3sxOutAt = ai.frame;
+	}
+	gT3sxPrevG = t3sxG;
+	gT3sxPrevAt = ai.frame;
+	const float t3sxStallS = (gT3sxIvl * 1.5f > 60.f) ? (gT3sxIvl * 1.5f) : 60.f;   // fix 181: max(60 s, 1.5 x the last interval)
+	const bool t3sxStalled = float(ai.frame - gT3sxOutAt) > t3sxStallS * float(SECOND);   // D4
+	// fix 181: the lower labs' earlier delivery fades out of the count, so only spending after the finish is held against the share
+	float t3sxLeff = t3sxL - gT3sxL0 * pow(2.718282f, -float(ai.frame - gT3sxL0At) / float(SECOND) / t3sxTau);
+	if (t3sxLeff < 0.f)
+		t3sxLeff = 0.f;
+	const float t3sxRatio = (t3sxShare >= 1.f) ? 0.f : ((1.f - t3sxShare) / t3sxShare);
+	const float t3sxGrace = 2000.f * pow(0.5f, float(ai.frame - gT3sxFinAt) / float(300 * SECOND));
+	const bool t3sxOverPlain = t3sxLeff >= t3sxRatio * t3sxG;
+	const bool t3sxOver = t3sxLeff >= t3sxRatio * t3sxG + t3sxGrace;
+	string t3sxWhy = "share";
+	if (gT3sxOvf) {
+		t3sxWhy = "overflow";
+	} else if (t3sxStalled) {
+		t3sxWhy = "stalled";
+	} else if (t3sxOver) {
+		gT3sxHold = true;
+	} else if (t3sxOverPlain) {
+		t3sxWhy = "grace";
+	}
+	if (ai.frame >= gT3sxLogAt) {
+		gT3sxLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: t3share t=" + ai.teamId + " gant=" + int(t3sxG) + " low=" + int(t3sxLeff)
+			+ " share=" + int(((t3sxLeff + t3sxG) > 1.f) ? (100.f * t3sxLeff / (t3sxLeff + t3sxG)) : 0.f)
+			+ " hold=" + (gT3sxHold ? 1 : 0) + " why=" + t3sxWhy);
+	}
+}
+
+// metal overflows (D3): no share, and every plant has army to build
+bool T3sxOverflow()
+{
+	T3sxRefresh();
+	return gT3sxOvf && gT3sxHad;   // fix 181: no finished gantry, as before
+}
+
+// this lower land lab takes no army unit now
+bool T3sxHolds(int t3sxFd)
+{
+	T3sxRefresh();
+	if (!gT3sxHold || !Catalog::ValidId(t3sxFd) || Catalog::gMobile[t3sxFd])
+		return false;
+	return !AirPlant(t3sxFd) && (PlantClass(t3sxFd) == PC_LAND) && (PlantTier(t3sxFd) < 3);
+}
+
+//------------------------------------------------------------------------------
 // The production market's first Want: one constructor at a time while open
 // expansion ground remains. Serialized by the sent-ledger, never by a count.
 //------------------------------------------------------------------------------
@@ -2403,7 +2526,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	const bool ovfHands = OverflowBuysHands();
 	const float richGap = RichArmyGapM();
 	const float waterGap = WaterArmyGap(int(fac.circuitDef.id));
-	if ((ceilNeed <= 0) && !gMexOpen && (upD <= 0.5f) && (bpGap <= 0.5f)
+	const bool t3sxOvf = T3sxOverflow() && !EcoRoleGrowing();   // apex-patch (local) 181: overflowing metal builds army at every plant, also with the target met
+	if (!t3sxOvf && (ceilNeed <= 0) && !gMexOpen && (upD <= 0.5f) && (bpGap <= 0.5f)
 		&& (armyT0 - armyHave <= 0.5f)
 		&& (AARoleGap(false, armyT0) <= 0.5f) && (AARoleGap(true, armyT0) <= 0.5f)
 		&& (richGap <= 0.5f) && (waterGap <= 0.5f)
@@ -2542,8 +2666,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	const bool airLine = AirPlant(fid);
 	// apex_air_yield: one rule for every plant, compared on what hits the ground.
 	const bool yieldAll = PlantYieldAll();
-	if (wasting) {
-		gYieldLog = " yield=off(wasting)";
+	if (wasting || t3sxOvf) {   // apex-patch (local) 181: overflow ends the yield too
+		gYieldLog = wasting ? " yield=off(wasting)" : " yield=off(overflow)";
 	} else if (airLine && !yieldAll) {
 		gYieldLog = " yield=off(air)";
 	} else {
@@ -2612,6 +2736,27 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	if (waterGap > armyGap) {
 		armyGap = waterGap;
 		gapSrc = "water";
+	}
+	// apex-patch (local) 181: a lower land lab over its share of the metal delivered takes no army unit, but the cover gap and the raid
+	// answer (RaidGapM below) stay open; while metal overflows every plant is owed army worth its own build rate over the fill window.
+	// ACCEPTED: the energy rules still decide what is built while metal overflows.
+	const bool t3sxHold = !t3sxOvf && !airLine && T3sxHolds(fid);
+	if (t3sxHold) {
+		float t3sxKeep = Military::CoverNeedM() - armyFlight0;
+		if (t3sxKeep < 0.f)
+			t3sxKeep = 0.f;
+		if (armyGap > t3sxKeep) {
+			armyGap = t3sxKeep;
+			gapSrc = "t3share";
+		}
+		richBal = 0.f;
+		gYieldLog += " t3share=hold";
+	} else if (t3sxOvf) {
+		const float t3sxFloor = FacMetalRate(fac) * armyFillS;
+		if (armyGap < t3sxFloor) {
+			armyGap = t3sxFloor;
+			gapSrc = "overflow";
+		}
 	}
 	// UNDER LAG, FEWER AND BIGGER UNITS (apexearth 2026-10-03: "if we see the FPS
 	// in the game below 30, can we just make less T2 units and focus only on the
@@ -3336,15 +3481,15 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// spills flows to the teammates at the front.
 			const float sinkGap = (ovfHands || ecoGrowing) ? 0.f : (richBal * roleMul);
 			float effGap = (armyGap > sinkGap) ? armyGap : sinkGap;
-		if (RichLineM() * armyFillS > effGap)   // apex-patch (local) 148: a rich bank keeps the lines producing, whatever overflow buys (metal: m/s over the fill window)
+		if (!t3sxHold && (RichLineM() * armyFillS > effGap))   // apex-patch (local) 181: not while held; 148: a rich bank keeps the lines producing, whatever overflow buys (metal: m/s over the fill window)
 			effGap = RichLineM() * armyFillS;
-		if (gRlWaive && (effGap < 1.f + BkSpareM() * armyFillS))   // apex-patch (local) 148: the idle pass waives the gap test
+		if (!t3sxHold && gRlWaive && (effGap < 1.f + BkSpareM() * armyFillS))   // apex-patch (local) 181: not while held; 148: the idle pass waives the gap test
 			effGap = 1.f + BkSpareM() * armyFillS;
 			// THE ESCORT GAP IS ARMY GAP (his 10-13: "the flash is a good escort for
 			// cons"; "rovers are not good escorts"): an escort-worthy unit bids for
 			// the cons short of a guard at its own cost, priced like the rest of
 			// the army -- the separate loss-rate bid sat 75x under it.
-			if (!Catalog::gBuilder[d] && EscortWorthy(d)) {
+			if (!t3sxHold && !Catalog::gBuilder[d] && EscortWorthy(d)) {   // apex-patch (local) 181: no army by the escort door while held
 				if (escShort < -1)
 					escShort = EscortShortfall() - gEscSpare;
 				const int owed = escShort - EscortInFlight(Catalog::Def(d));
@@ -4346,6 +4491,32 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	}
 	if (OpenRaceOn() && (candDef.length() > 0))
 		sumV = OpenRaceFeedPrice(fac, candDef, candV, candGain, sumV, eFeedA, rezDef, orcStall);
+	// apex-patch (local) 181 D5: a plant that can build a Dragon (corcrwh) and has priced it (it is a candidate, so the seat can pay for it)
+	// buys no lighter bomber meanwhile. The Liche is patch 185's.
+	if (ai.GetTunable("apex_t3_share", TUNE_T3_SHARE) > 0.f) {
+		int t3sxDragon = -1;
+		for (uint t3sxDi = 0; t3sxDi < candDef.length(); ++t3sxDi) {
+			if ((candV[t3sxDi] > 0.f) && (Catalog::Def(candDef[t3sxDi]).GetName() == "corcrwh")) {
+				t3sxDragon = candDef[t3sxDi];
+				break;
+			}
+		}
+		// fix 181: only when the Dragon is affordable: half its cost in the bank, or this plant's rate over the fill window covers it
+		if ((t3sxDragon >= 0) && ((Eco::MCur() >= 0.5f * Catalog::gCostM[t3sxDragon]) || (FacMetalRate(fac) * armyFillS >= Catalog::gCostM[t3sxDragon]))) {
+			for (uint t3sxBi = 0; t3sxBi < candDef.length(); ++t3sxBi) {
+				const int t3sxBd = candDef[t3sxBi];
+				if ((candV[t3sxBi] <= 0.f) || !Air::IsBomberDef(t3sxBd) || Air::IsAtomicDef(t3sxBd))
+					continue;
+				sumV -= candV[t3sxBi];
+				candV[t3sxBi] = 0.f;
+				candGain[t3sxBi] = 0.f;
+				if (prankNow)
+					prank += " " + Catalog::Def(t3sxBd).GetName() + ":dragon-first";
+			}
+			if (sumV < 0.f)
+				sumV = 0.f;
+		}
+	}
 	Perf::Add("prod.cands", _tProds);
 	if (prankNow && (prank.length() > 0)) {
 		gNextProdRankOf[prankUid] = ai.frame + 60 * SECOND;
