@@ -1708,6 +1708,9 @@ const float TUNE_SUPER_GUN_AUTO = 1.f;
 const float TUNE_SUPER_GUN_M = 20000.f;
 const float TUNE_SUPER_GUN_EVERY = 5.f;   // [count] apex-patch (local) 178: the team's every this many-th long-range cannon is a super one, built by one elected seat (0 = bought on price by any seat, as before)
 const float TUNE_SUPER_GUN_PAY_S = 300.f;   // [s] apex-patch (local) 178: a seat may build a super cannon when this much of its income, its bank and teammates' surplus cover it
+const float TUNE_BIG_GUNS = 1.f;   // [toggle 0/1] apex-patch (local) 203: cannon sites inside the forward limit and tried for the builder, no zero-want skip for the super cannon's order, a banned site after a dead super order, a crew for the team's rising super cannon, dead orders released (0 = 178, 99r and 99v as before)
+const float TUNE_BIG_GUN_CREW = 3.f;   // [count] apex-patch (local) 203: hands of one seat on the team's rising super cannon at most, its own builder included
+const float TUNE_BIG_GUN_CREW_TEAM = 12.f;   // [count] apex-patch (local) 203: hands on it over the whole team at most
 // apex-patch (local) 99r: [share] a super gun's site is at most this far from home toward the enemy (0-1).
 const float TUNE_SUPER_GUN_FWD = 0.45f;
 // apex-patch (local) 99r: [share] starved share of the last minute at which the guns ask for energy and storage.

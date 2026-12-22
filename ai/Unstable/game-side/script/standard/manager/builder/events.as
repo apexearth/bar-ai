@@ -212,6 +212,8 @@ void TaskRemovedInner(IUnitTask@ task, bool done)
 	const int d = (task.buildDef !is null) ? int(task.buildDef.id) : 0;
 	if ((d > 0) && Market::LiveNotBan() && !Requests::gReleasing)
 		AbortSiteNote(task, d, done);
+	if ((d > 0) && !done && !Requests::gReleasing)
+		Market::BgTaskGone(task, d);   // apex-patch (local) 203 (D3): a super cannon's order died with no frame standing: its site is banned
 	if ((d >= 0) && (d < int(gGoneOk.length()))) {
 		if (done) {
 			++gGoneOk[d];

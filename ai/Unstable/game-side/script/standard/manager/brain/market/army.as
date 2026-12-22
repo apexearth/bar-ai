@@ -3242,8 +3242,14 @@ void StallWatch()
 		DrsOffJob(int(p.id));   // apex-patch (local) 201: off the job on purpose (the job may live on with the rest of the crew)
 		if ((crew !is null) && (crew.length() > 1))
 			p.task.RemoveUnit(p);
-		else
+		else {
+			// apex-patch (local) 203: the stall interrupt ends the order, the site did not fail (no ban, no abort streak)
+			const bool bgPrevRel = Requests::gReleasing;
+			if (BgOn())
+				Requests::gReleasing = true;
 			p.task.Abort();
+			Requests::gReleasing = bgPrevRel;
+		}
 	}
 }
 

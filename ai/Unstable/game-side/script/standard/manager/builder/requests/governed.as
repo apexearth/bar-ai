@@ -498,7 +498,16 @@ uint SiteWorkerCap(const CCircuitDef@ want)
 {
 	uint n = SiteWorkerCapFed(want);
 	const uint arrive = ArrivalCrew(want);
-	return ((arrive > 0) && (n > arrive)) ? arrive : n;
+	if ((arrive > 0) && (n > arrive))
+		n = arrive;
+	// apex-patch (local) 203: the pool (InFlightCap, 2 at a thin income) must not close a super cannon's site to the crew the team
+	// sends it (apex_big_gun_crew)
+	if ((want !is null) && Market::BgOn() && Market::IsSuperGun(int(want.id))) {
+		const uint bgCrew = uint(ai.GetTunable("apex_big_gun_crew", TUNE_BIG_GUN_CREW));
+		if (n < bgCrew)
+			n = bgCrew;
+	}
+	return n;
 }
 
 uint SiteWorkerCapFed(const CCircuitDef@ want)

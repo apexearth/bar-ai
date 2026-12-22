@@ -404,9 +404,18 @@ AIFloat3 SuperSite(CCircuitUnit@ unit, int sc, CCircuitDef@ def = null)
 	const AIFloat3 here = unit.GetPos(ai.frame);
 	if (sc == SC_LRPC) {
 		AIFloat3 flat = SuperSite(unit, SC_HEAVY);
-		if ((def !is null) && IsSuperGun(int(def.id)))   // apex-patch (local) 99r: reach two of their bases
+		if ((def !is null) && IsSuperGun(int(def.id))) {   // apex-patch (local) 99r: reach two of their bases
 			flat = SuperGunSite(def, flat);
-		else if (def !is null) {   // apex-patch (local) 99v
+			if (BgOn()) {   // apex-patch (local) 203: no site is no site; high ground only while it stays inside the limit
+				if (!OnMap(flat))
+					return flat;
+				const AIFloat3 ssHg = HighGroundNear(def, flat, 600.f);
+				if (OnMap(ssHg) && (Military::ForwardFraction(ssHg) <= ai.GetTunable("apex_super_gun_fwd", TUNE_SUPER_GUN_FWD))
+					&& !BgBanned(ssHg))
+					return ssHg;
+				return flat;
+			}
+		} else if (def !is null) {   // apex-patch (local) 99v
 			const AIFloat3 ssStep = LrFwdSite(unit, int(def.id), flat);
 			if (ssStep.distance2D(flat) > 1.f)
 				return HighGroundNear(def, ssStep, 192.f);   // review 99v: high ground near the step, not 600 past it
@@ -834,6 +843,8 @@ void LrSiteNote(int d, const AIFloat3& in at)
 
 bool LrBanned(int d, const AIFloat3& in at)
 {
+	if (BgBanned(at) && (LrPlain(d) || IsSuperGun(d)))
+		return true;   // apex-patch (local) 203: a site where a super cannon's order died or its frame was lost (BgBanSite)
 	if (!LrPlain(d) || !OnMap(at) || (ai.GetTunable("apex_lrpc_ban_s", TUNE_LRPC_BAN_S) <= 0.f))
 		return false;
 	const int lbBan = int(ai.GetTunable("apex_lrpc_ban_s", TUNE_LRPC_BAN_S)) * SECOND;
@@ -1289,6 +1300,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		const int sc = SuperClassOf(d);
 		if (sc < 0)
 			continue;
+		// apex-patch (local) 203: our own orphan frame of this def is taken up where it stands, whatever the site rules say of a new one
+		const bool bgOrph = (sc == SC_LRPC) && BgOn() && (gRgnOrphDef > 0) && (d == gRgnOrphDef) && RgnMine() && IsSuperGun(d);
 		// apex-patch (local) 140: the team builds its first gantry first (teamgant.as GantFirstHold)
 		if (GantFirstHold() && ((sc == SC_LRPC) || (sc == SC_SILO) || ((sc == SC_ANTINUKE) && !AntiThreatKnown(sc))
 				|| ((sc != SC_GANTRY) && GfhAdvPlant(d) && (GfhOwnAdv() >= 1))))
@@ -1422,12 +1435,20 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		} else {
 			if (LrPlain(d) && (ai.frame < gLbRestUntil))
 				{ GantryWhy(sc, "lrpc-rest"); continue; }   // review 99v: a banned site was the answer just now
+			if ((sc == SC_LRPC) && BgOn() && !bgOrph && (ai.frame < gBgRestTo[uint(d)]))
+				{ GantryWhy(sc, "bg-rest"); continue; }   // apex-patch (local) 203: this def had no site a moment ago; it looks again after 60 s
 			const double _tSs = Perf::T0();
 			const int sKey = -(d * 16 + sc + 1);
 			if (!SiteCacheOn() || !SiteCacheGet(sKey, at, ((sc == SC_LRPC) || (sc == SC_HEAVY)) ? MemoTtl() : -1)
 					|| ((sc == SC_LRPC) && LrBanned(d, at))) {   // 99v
 				at = SuperSite(unit, sc, Catalog::Def(d));
-				if (SiteCacheOn())
+				if ((sc == SC_LRPC) && BgOn() && !OnMap(at)) {   // apex-patch (local) 203: no point in reach of a base
+					if (!bgOrph) {
+						BgRestDef(d);
+						{ GantryWhy(sc, "bg-nobase"); continue; }
+					}
+					at = gRgnOrphPos;   // the orphan frame stands where it stands (it is priced there below)
+				} else if (SiteCacheOn())
 					SiteCachePut(sKey, at);
 			}
 			Perf::Add("super.site", _tSs);
@@ -1447,7 +1468,25 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			at = GgcGantSite(unit, Catalog::Def(d), at);
 		if (!OnMap(at))
 			{ GantryWhy(sc, "offmap"); continue; }
-		if ((sc == SC_LRPC) && LrBanned(d, at)) {   // review 99v: the probe can land back on a banned site
+		if ((sc == SC_LRPC) && BgOn() && !bgOrph) {
+			// apex-patch (local) 203: D1, the final site of either cannon kind must be inside the forward limit and not banned. A plain
+			// cannon whose moved site fails tries the home site once. The builder's own tests (safe, reach) are decide.as's, per builder:
+			// this want is memoed for every builder of the def.
+			string bgWhy = BgSiteWhy(null, d, at);
+			if ((bgWhy != "") && LrPlain(d)) {
+				const AIFloat3 bgHome = ProbedSite(Catalog::Def(d), Catalog::Def(uid), SuperSite(unit, SC_HEAVY));
+				if (BgSiteWhy(null, d, bgHome) == "") {
+					at = bgHome;
+					bgWhy = "";
+				}
+			}
+			BgSiteLog(d, at, bgWhy);
+			if (bgWhy != "") {
+				BgRestDef(d);
+				{ GantryWhy(sc, "bg-" + bgWhy); continue; }
+			}
+		}
+		if ((sc == SC_LRPC) && !bgOrph && LrBanned(d, at)) {   // review 99v: the probe can land back on a banned site
 			gLbRestUntil = ai.frame + 30 * SECOND;
 			{ GantryWhy(sc, "lrpc-banned"); continue; }
 		}
@@ -2552,10 +2591,23 @@ AIFloat3 SuperGunSite(CCircuitDef@ def, const AIFloat3& in stock)
 	}
 	const float sgR = 0.9f * Catalog::gMaxRange[sgD];
 	const float sgFwd = ai.GetTunable("apex_super_gun_fwd", TUNE_SUPER_GUN_FWD);
+	// apex-patch (local) 203: with apex_big_guns the stock site is only one candidate, held to the forward limit like the rest, and
+	// no point in reach of a base is no site (an off-map answer): a super cannon at the enemy's own cannon ground died there
+	const bool sgBg = BgOn();
 	AIFloat3 sgBest = stock;
-	int sgBestN = SgCount(sgB, stock, sgR);
-	float sgBestF = Military::ForwardFraction(stock);
+	if (sgBg)
+		sgBest = AIFloat3(-1.f, 0.f, -1.f);
+	int sgBestN = sgBg ? 0 : SgCount(sgB, stock, sgR);
+	float sgBestF = sgBg ? 2.f : Military::ForwardFraction(stock);
 	float sgBestD = 0.f;
+	if (sgBg && (sgR > 0.f) && OnMap(stock) && (Military::ForwardFraction(stock) <= sgFwd) && !BgBanned(stock)) {
+		const int sgSn = SgCount(sgB, stock, sgR);
+		if (sgSn > 0) {
+			sgBest = stock;
+			sgBestN = sgSn;
+			sgBestF = Military::ForwardFraction(stock);
+		}
+	}
 	if ((sgB.length() > 0) && (sgR > 0.f)) {
 		const float sgMw = float(AiTerrainWidth());
 		const float sgMh = float(AiTerrainHeight());
@@ -2570,6 +2622,8 @@ AIFloat3 SuperGunSite(CCircuitDef@ def, const AIFloat3& in stock)
 				const int sgN = SgCount(sgB, sgP, sgR);
 				if ((sgN <= 0) || (sgN < sgBestN))   // no base in reach: never moves the gun off the stock site
 					continue;
+				if (sgBg && BgBanned(sgP))   // apex-patch (local) 203: a site that failed is not offered again
+					continue;
 				const float sgDd = sgP.distance2D(stock);
 				if ((sgN > sgBestN) || (sgF < sgBestF - 0.02f) || ((sgF <= sgBestF + 0.02f) && (sgDd < sgBestD))) {
 					sgBest = sgP;
@@ -2583,6 +2637,8 @@ AIFloat3 SuperGunSite(CCircuitDef@ def, const AIFloat3& in stock)
 	AiLog(Factory::T() + "apex: super-site t=" + ai.teamId + " def=" + def.GetName() + " bases=" + sgBestN + "/"
 		+ sgB.length() + " fwd=" + NnF(sgBestF, 2) + " at=" + int(sgBest.x) + "," + int(sgBest.z)
 		+ " stock=" + int(stock.x) + "," + int(stock.z));
+	if (sgBg && !OnMap(sgBest))
+		BgSiteLog(sgD, sgBest, "nobase");   // apex-patch (local) 203: no point inside the limit reaches a base
 	if (sgI >= 0) {
 		gSupSiteAt[uint(sgI)] = ai.frame;
 		gSupSitePos[uint(sgI)] = sgBest;

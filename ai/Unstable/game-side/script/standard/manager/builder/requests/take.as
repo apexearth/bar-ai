@@ -157,7 +157,8 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 	{
 		IUnitTask@ empty = EmptyFrameOf(want, spot);
 		if ((empty !is null)
-			&& (Builder::ThreatFor(unit, empty.GetBuildPos()) <= Builder::CON_THREAT_VETO))
+			&& (Builder::ThreatFor(unit, empty.GetBuildPos()) <= Builder::CON_THREAT_VETO)
+			&& Market::BgAdoptOk(unit, want, empty.GetBuildPos()))   // apex-patch (local) 203: a cannon order only where this hand may stand
 		{
 			++gJoined;
 			Log(want, "adopt-empty");
@@ -168,7 +169,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 		&& (bt != Task::BuildType::MEX) && (bt != Task::BuildType::MEXUP) && !Positional(int(bt)))
 	{
 		IUnitTask@ left = ReleaseAbandonedOf(want, spot, radius);
-		if (left !is null) {
+		if ((left !is null) && Market::BgAdoptOk(unit, want, left.GetBuildPos())) {   // apex-patch (local) 203
 			++gJoined;
 			Log(want, "adopt-orphan");
 			return left;
@@ -251,7 +252,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 		// manned site; below it this branch refused everything, so a cheap
 		// tower whose builder was pulled away blocked its own ground forever
 		// -- re-asked and refused as "covered" every election, never built.
-		if (Workers(cover) == 0) {
+		if ((Workers(cover) == 0) && Market::BgAdoptOk(unit, want, cover.GetBuildPos())) {   // apex-patch (local) 203
 			++gJoined;
 			Log(want, "adopt-orphan");
 			return cover;
@@ -357,7 +358,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 		// grounds -- so a batch ask (no unit) opens its cell.
 		if (unit !is null) {
 			IUnitTask@ near = JoinFor(unit, want, at);
-			if (Gate(G_JOINNEAR, near !is null)) {
+			if (Gate(G_JOINNEAR, (near !is null) && Market::BgAdoptOk(unit, want, near.GetBuildPos()))) {   // apex-patch (local) 203
 				++gJoined;
 				Log(want, "join-near");
 				return near;
@@ -371,7 +372,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 			// one out here is also what stops a couple of unworkable proposals
 			// wedging a def shut until they time out.
 			IUnitTask@ idle = ClaimFor(want, spot);
-			if (idle !is null) {
+			if ((idle !is null) && Market::BgAdoptOk(unit, want, idle.GetBuildPos())) {   // apex-patch (local) 203
 				++gJoined;
 				Log(want, "claim");
 				return idle;

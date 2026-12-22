@@ -778,6 +778,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			@orph0 = null;
 		if ((orph0 !is null) && YardRefuse(unit, w.def, orph0.GetBuildPos()))   // apex-patch (local) 163 review: a refused hand adopts no wet yard
 			@orph0 = null;
+		if ((orph0 !is null) && !BgAdoptOk(unit, w.def, orph0.GetBuildPos()))   // apex-patch (local) 203: a cannon order only where this hand may stand
+			@orph0 = null;
 		const bool xfClaim = (orph0 !is null) && (w.kind == WK_MEX) && ExpandFarOn()
 				&& (orph0.target is null);
 		if ((orph0 !is null) && (xfClaim ? ExpandFarAdoptOrphan(unit, w, orph0)
@@ -795,6 +797,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		CCircuitUnit@ pf0 = Requests::PendAnyOfDef(w.def, unit.GetPos(ai.frame));
 		Perf::Add("xw.pend", _tPe);
 		if ((pf0 !is null) && Requests::StandsInFor(w.def, w.pos, pf0.GetPos(ai.frame))
+			&& BgAdoptOk(unit, w.def, pf0.GetPos(ai.frame))   // apex-patch (local) 203
 			&& (Builder::ThreatFor(unit, pf0.GetPos(ai.frame))
 				<= Builder::CON_THREAT_VETO)
 			&& AdoptWorthDetour(unit, w, pf0.GetPos(ai.frame),
@@ -1160,8 +1163,13 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			LrSiteNote(int(w.def.id), w.pos);   // apex-patch (local) 99v
 		const int sbt = (w.spotId == SC_HEAVY) ? int(Task::BuildType::DEFENCE)
 				: int(Task::BuildType::BIG_GUN);
+		AIFloat3 bgSpot = ClearOfSpots(w.pos, 120.f);
+		// apex-patch (local) 203: the nudge off the neighbours' spots may carry a cannon past the forward limit or onto a banned place;
+		// then it stays where it was priced
+		if ((w.spotId == SC_LRPC) && BgOn() && (BgSiteWhy(null, int(w.def.id), bgSpot) != ""))
+			bgSpot = w.pos;
 		return Requests::Take(unit, w.def, Task::BuildType(sbt),
-				Task::Priority::NORMAL, ClearOfSpots(w.pos, 120.f), 300.f,
+				Task::Priority::NORMAL, bgSpot, 300.f,
 				SQUARE_SIZE * 16.f);
 	}
 	if (w.kind == WK_REPAIR) {

@@ -972,7 +972,7 @@ bool HopBuildsGun(CCircuitUnit@ hopU)
 		return false;
 	const AIFloat3 hopP = hopK.GetBuildPos();
 	if (hopK.buildDef is null)   // apex-patch (local) 173: a hand helping a big turret stays like its builder
-		return Market::OtHelps(hopU) && OnMap(hopP) && (hopU.GetPos(ai.frame).distance2D(hopP) <= 600.f);
+		return (Market::OtHelps(hopU) || Market::BgHelps(hopU)) && OnMap(hopP) && (hopU.GetPos(ai.frame).distance2D(hopP) <= 600.f);
 	const int hopD = int(hopK.buildDef.id);
 	return !Catalog::gMobile[hopD] && (Catalog::gPower[hopD] > 1.f) && OnMap(hopP)
 		&& (hopU.GetPos(ai.frame).distance2D(hopP) <= 600.f);

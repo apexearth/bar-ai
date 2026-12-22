@@ -90,6 +90,7 @@ string RgnWhyNot(float rgnB)
 
 void BigGunTick()
 {
+	BgTick();   // apex-patch (local) 203: the crew, the dead orders and the cannon sites' ban (own 2 s clock)
 	if (ai.frame < gRgnAt)
 		return;
 	gRgnAt = ai.frame + 5 * SECOND;
@@ -100,7 +101,7 @@ void BigGunTick()
 		return;
 	}
 	if (gRgnMine && (gRgnSince >= 0) && (ai.frame - gRgnSince > RGN_TRY_S * SECOND))
-		gRgnRestTo = ai.frame + RGN_REST_S * SECOND;   // it found no way to order one: the next seat tries
+		gRgnRestTo = ai.frame + (BgOn() ? BG_REST_S : RGN_REST_S) * SECOND;   // it found no way to order one: the next seat tries   // apex-patch (local) 203: after 120 s, not 600
 	int rgnP = 0, rgnS = 0;
 	bool rgnUp = false;
 	gRgnOrphDef = -1;
@@ -182,6 +183,712 @@ void BigGunTick()
 void RgnOrdered()
 {
 	gRgnHoldTo = ai.frame + 10 * SECOND;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 203: BIG CANNONS GET FINISHED, SUPER CANNONS ARE A TEAM JOB (user 2026-12-20: "why are so little big
+// berthas being made, and no calamities/ragnarocks/skyfalls - ... don't start one if team is already producing one, assist
+// that one before starting own"). Seen: ~67 plain cannon orders, 14 of them in the enemy's own cannon ground, 13 in a corner
+// many builders cannot reach, orders without a builder kept for minutes; four super cannon orders, none became a frame that
+// lasted. Spec docs/superpowers/specs/2026-12-20-apex-big-cannons-design.md. apex_big_guns 0 = 178, 99r and 99v as before.
+// D1 sites (BgSiteWhy, BgBuilderWhy, want_super.as, decide.as ChargeTrip), D2 no zero-want skip (decide.as), D3 retry (BgBanSite,
+// BgTaskGone, BgScan), D4 crew (ProposeBigGunCrew, BgHelpSent, BgHelpers), D5 dead orders (BgDeadOrders), D6 logs.
+// ACCEPTED: two seats filling the last place in the same moment send one or two hands too many; a frame's published hands
+// are read up to 5 s late.
+//------------------------------------------------------------------------------
+const string TV_BG_HANDS = "bgn";    // + frame id: this seat's hands on that frame
+const string TV_BG_AT = "bgat";      // + frame id: when that was counted
+const int BG_REST_S = 120;           // an elected seat that ordered none rests this long (178's RGN_REST_S is 600)
+const int BG_DEAD_S = 60;            // an order with no frame and no builder for this long is released
+const int BG_HELP_MIN_S = 30;        // a helper's guard lasts at least this long, and at most BG_HELP_MAX_S
+const int BG_HELP_MAX_S = 240;
+
+bool BgOn()
+{
+	return ai.GetTunable("apex_big_guns", TUNE_BIG_GUNS) > 0.f;
+}
+
+array<AIFloat3> gBgBanPos;               // super cannon sites that failed
+array<int> gBgBanTo;
+array<int> gBgSiteLogAt(ai.GetDefCount() + 1, 0);
+array<int> gBgRestTo(ai.GetDefCount() + 1, 0);   // a def with no site is not offered until then (60 s)
+int gBgRefLogAt = 0;
+
+bool BgBanned(const AIFloat3& in bgAt)
+{
+	if (!BgOn() || !OnMap(bgAt))
+		return false;
+	for (uint bgI = 0; bgI < gBgBanPos.length(); ++bgI) {
+		if ((ai.frame < gBgBanTo[bgI]) && (gBgBanPos[bgI].distance2D(bgAt) <= 300.f))
+			return true;
+	}
+	return false;
+}
+
+// D3: the site failed. Banned for apex_lrpc_ban_s around 300 elmos; every cached answer of a super cannon site is dropped, so
+// the next ask finds another spot.
+void BgBanSite(const AIFloat3& in bgAt, const string& in bgWhy, int bgSecs = -1)
+{
+	if (!BgOn() || !OnMap(bgAt))
+		return;
+	const int bgFull = int(ai.GetTunable("apex_lrpc_ban_s", TUNE_LRPC_BAN_S)) * SECOND;
+	if (bgFull <= 0)
+		return;
+	const int bgLen = (bgSecs > 0) ? (bgSecs * SECOND) : bgFull;   // a short one is a rest after a first, unexplained failure
+	bool bgSet = false;
+	for (uint bgI = 0; bgI < gBgBanPos.length(); ++bgI) {
+		if (gBgBanPos[bgI].distance2D(bgAt) <= 300.f) {
+			if (ai.frame + bgLen > gBgBanTo[bgI])
+				gBgBanTo[bgI] = ai.frame + bgLen;
+			bgSet = true;
+			break;
+		}
+	}
+	if (!bgSet) {
+		if (gBgBanPos.length() >= 16) {
+			gBgBanPos.removeAt(0);
+			gBgBanTo.removeAt(0);
+		}
+		gBgBanPos.insertLast(bgAt);
+		gBgBanTo.insertLast(ai.frame + bgLen);
+	}
+	for (uint bgJ = 0; bgJ < gSupSiteAt.length(); ++bgJ)
+		gSupSiteAt[bgJ] = -1000000;
+	for (uint bgK = 0; bgK < gScKey.length(); ++bgK) {
+		const int bgM = -gScKey[bgK] - 1;   // the super cannon key of ProposeSuper: -(def * 16 + class + 1)
+		if ((bgM >= 0) && ((bgM % 16) == SC_LRPC) && IsSuperGun(bgM / 16))
+			gScAt[bgK] = -1000000;
+	}
+	for (uint bgH = 0; bgH < gHgAt.length(); ++bgH)
+		gHgAt[bgH] = -1000000;
+	AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=ban why=" + bgWhy + " at=" + int(bgAt.x) + "," + int(bgAt.z)
+		+ " s=" + (bgLen / SECOND));
+}
+
+// D3: a failure the script cannot tell the cause of (the builder died or retreated hurt, the engine refused the place, ...): the
+// first rests the site for 60 s, so the same hand is not sent back at once; a second at the same place within 300 s bans it
+array<AIFloat3> gBgFailPos;
+array<int> gBgFailAt;
+void BgNoteFail(const AIFloat3& in bgAt, const string& in bgWhy)
+{
+	if (!BgOn() || !OnMap(bgAt))
+		return;
+	for (uint bgI = 0; bgI < gBgFailPos.length(); ++bgI) {
+		if ((gBgFailPos[bgI].distance2D(bgAt) <= 300.f) && (ai.frame - gBgFailAt[bgI] <= 300 * SECOND)) {
+			gBgFailPos.removeAt(bgI);
+			gBgFailAt.removeAt(bgI);
+			BgBanSite(bgAt, bgWhy + "-2");
+			return;
+		}
+	}
+	if (gBgFailPos.length() >= 16) {
+		gBgFailPos.removeAt(0);
+		gBgFailAt.removeAt(0);
+	}
+	gBgFailPos.insertLast(bgAt);
+	gBgFailAt.insertLast(ai.frame);
+	BgBanSite(bgAt, bgWhy + "-1", 60);
+}
+
+// the builder gets there: the test of decide.as's unreach-held (its build distance and the footprint's allowance); a builder
+// whose own square reads unreachable is not judged, and flyers pass
+bool BgReach(CCircuitUnit@ bgU, int bgD, const AIFloat3& in bgAt)
+{
+	if ((bgU is null) || (bgU.circuitDef is null) || !OnMap(bgAt))
+		return false;
+	const int bgUd = int(bgU.circuitDef.id);
+	if (Catalog::gFlyer[bgUd])
+		return true;
+	float bgR = Catalog::gBuildDist[bgUd];
+	if (Catalog::ValidId(bgD))
+		bgR += 136.f * float((Catalog::gFootX[bgD] > Catalog::gFootZ[bgD]) ? Catalog::gFootX[bgD] : Catalog::gFootZ[bgD]);
+	const AIFloat3 bgFrom = bgU.GetPos(ai.frame);
+	if (!ai.CanDefReachAt(Catalog::Def(bgUd), bgFrom, bgFrom, bgR))
+		return true;
+	return ai.CanDefReachAt(Catalog::Def(bgUd), bgFrom, bgAt, bgR);
+}
+
+// what this builder alone may refuse at a site: "" when it may build there
+string BgBuilderWhy(CCircuitUnit@ bgU, int bgD, const AIFloat3& in bgAt)
+{
+	if ((bgU is null) || !OnMap(bgAt))
+		return "";
+	if (!ai.BuildSiteSafe(bgU, bgAt))
+		return "unsafe";
+	if (!BgReach(bgU, bgD, bgAt))
+		return "reach";
+	return "";
+}
+
+// D1: why a cannon (either kind) may not stand at this site for this builder, "" when it may
+string BgSiteWhy(CCircuitUnit@ bgU, int bgD, const AIFloat3& in bgAt)
+{
+	if (!OnMap(bgAt))
+		return "nosite";
+	if (Military::ForwardFraction(bgAt) > ai.GetTunable("apex_super_gun_fwd", TUNE_SUPER_GUN_FWD))
+		return "fwd";
+	if (BgBanned(bgAt) || LrBanned(bgD, bgAt))
+		return "ban";
+	return BgBuilderWhy(bgU, bgD, bgAt);
+}
+
+// D1/adoption: this hand may take up an existing order or frame of a cannon (either kind) only where it may stand; any other def passes
+bool BgAdoptOk(CCircuitUnit@ bgU, const CCircuitDef@ bgDef, const AIFloat3& in bgAt)
+{
+	if ((bgU is null) || (bgDef is null))
+		return true;
+	const int bgD = int(bgDef.id);
+	if ((!IsSuperGun(bgD) && !LrPlain(bgD)) || !BgOn())
+		return true;
+	return BgBuilderWhy(bgU, bgD, bgAt) == "";
+}
+
+// D6: one site line per def per 30 s
+void BgSiteLog(int bgD, const AIFloat3& in bgAt, const string& in bgWhy)
+{
+	if (!Catalog::ValidId(bgD) || (uint(bgD) >= gBgSiteLogAt.length()) || (ai.frame < gBgSiteLogAt[uint(bgD)]))
+		return;
+	gBgSiteLogAt[uint(bgD)] = ai.frame + 30 * SECOND;
+	AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=site def=" + Catalog::Def(bgD).GetName() + " at=" + int(bgAt.x) + ","
+		+ int(bgAt.z) + " fwd=" + formatFloat(OnMap(bgAt) ? Military::ForwardFraction(bgAt) : 0.f, "", 0, 2)
+		+ " why=" + ((bgWhy == "") ? "picked" : bgWhy));
+}
+
+// a def that has no site now looks again after 60 s
+void BgRestDef(int bgD)
+{
+	if (Catalog::ValidId(bgD) && (uint(bgD) < gBgRestTo.length()))
+		gBgRestTo[uint(bgD)] = ai.frame + 60 * SECOND;
+}
+
+// D3: a super cannon's order died with no frame standing (a release is flagged, Requests::gReleasing, and never gets here)
+void BgTaskGone(IUnitTask@ bgT, int bgD)
+{
+	if (!BgOn() || (bgT is null) || !IsSuperGun(bgD) || (bgT.target !is null))
+		return;
+	BgNoteFail(bgT.GetBuildPos(), "died");
+}
+
+// ---- the team's rising super cannon, and our hands on it ----
+array<int> gBgFrId, gBgFrDef, gBgFrHands;      // the frames rising now: ours (ledger) and the allies' (GetAllyBuilds)
+array<AIFloat3> gBgFrPos;
+array<float> gBgFrDone;
+array<bool> gBgFrOwn;
+array<int> gBgTrId, gBgTrAt;                   // our frames being timed, for the done line
+array<AIFloat3> gBgTrPos;
+array<int> gBgSupDefs;
+bool gBgSupDefsOk = false;
+int gBgOwnT2 = 0;                              // our T2 constructors that may help
+array<int> gBgHelpU, gBgHelpF;                 // our helpers on a guard (not on the build itself): unit, the frame
+array<AIFloat3> gBgHelpP;
+int gBgFit = 0;                                // our constructors that may help, of any tier
+int gBgBusyT2 = 0, gBgBusyAll = 0;             // of them, those on a rising super cannon (its order or a note)
+int gBgCrewUnit = -1;
+int gBgTickAt = -999999;
+int gBgDeadAt = 0;
+int gBgHelpN = 0;
+
+// a hand that may be sent: mobile, no commander, no resurrection unit, no ship
+bool BgHandFit(CCircuitUnit@ bgU)
+{
+	if ((bgU is null) || (bgU.circuitDef is null) || !bgU.circuitDef.IsMobile())
+		return false;
+	const int bgD = int(bgU.circuitDef.id);
+	return Catalog::gBuilder[bgD] && !bgU.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && !Catalog::gRezzer[bgD]
+		&& !Builder::IsRezzer(bgU) && !IsNavyDef(bgD) && !Catalog::gFloater[bgD] && !Catalog::gSub[bgD];
+}
+
+// the helper's note still holds: it guards something where its frame stands
+bool BgNoteLive(uint bgI)
+{
+	CCircuitUnit@ bgU = ai.GetTeamUnit(Id(gBgHelpU[bgI]));
+	if ((bgU is null) || (bgU.task is null) || (bgU.task.GetType() != Task::Type::BUILDER)
+		|| (int(bgU.task.GetBuildType()) != int(Task::BuildType::GUARD)))
+		return false;
+	return bgU.task.GetBuildPos().distance2D(gBgHelpP[bgI]) <= 100.f;
+}
+
+// Is this unit helping a super cannon on a guard? (172's stay rule asks, holdpush.as)
+bool BgHelps(CCircuitUnit@ bgU)
+{
+	if ((bgU is null) || !BgOn())
+		return false;
+	const int bgI = gBgHelpU.find(int(bgU.id));
+	return (bgI >= 0) && BgNoteLive(uint(bgI));
+}
+
+void BgUnnote(int bgUid)
+{
+	const int bgI = gBgHelpU.find(bgUid);
+	if (bgI < 0)
+		return;
+	gBgHelpU.removeAt(uint(bgI));
+	gBgHelpF.removeAt(uint(bgI));
+	gBgHelpP.removeAt(uint(bgI));
+}
+
+void BgFrameRow(int bgF, int bgD, const AIFloat3& in bgP, float bgDn, bool bgOwn)
+{
+	gBgFrId.insertLast(bgF);
+	gBgFrDef.insertLast(bgD);
+	gBgFrPos.insertLast(bgP);
+	gBgFrDone.insertLast((bgDn < 0.f) ? 0.f : ((bgDn > 1.f) ? 1.f : bgDn));   // a fresh frame's health reads below 0
+	gBgFrOwn.insertLast(bgOwn);
+}
+
+// every 2 s: the frames of a super cannon, ours and the allies', our hands on each, our T2 constructors, and the timing of our frames
+void BgScan()
+{
+	if (!gBgSupDefsOk) {
+		gBgSupDefsOk = true;
+		for (int bgD = 1; bgD <= Catalog::gDefCount; ++bgD) {
+			if (IsSuperGun(bgD))
+				gBgSupDefs.insertLast(bgD);
+		}
+	}
+	gBgFrId.resize(0);
+	gBgFrDef.resize(0);
+	gBgFrHands.resize(0);
+	gBgFrPos.resize(0);
+	gBgFrDone.resize(0);
+	gBgFrOwn.resize(0);
+	for (uint bgQ = 0; bgQ < gBgSupDefs.length(); ++bgQ) {
+		const int bgSd = gBgSupDefs[bgQ];
+		if (!ComRowsOk(bgSd))
+			continue;
+		const array<int>@ bgRows = ComRows(bgSd);
+		for (uint bgK = 0; (bgRows !is null) && (bgK < bgRows.length()); ++bgK) {
+			const uint bgR = uint(bgRows[bgK]);
+			if (bgR >= gComDef.length())
+				continue;
+			int bgF = -1;
+			if (gComState[bgR] == CS_FRAMED) {
+				bgF = int(gComId[bgR]);
+			} else if ((gComState[bgR] == CS_ORDERED) && (gComTask[bgR] !is null) && !gComTask[bgR].IsDead()) {
+				CCircuitUnit@ bgT = gComTask[bgR].target;   // the ledger binds the frame a few seconds late
+				if (bgT !is null)
+					bgF = int(bgT.id);
+			}
+			if (bgF < 0)
+				continue;
+			CCircuitUnit@ bgFu = ai.GetTeamUnit(Id(bgF));
+			if (bgFu is null)
+				continue;
+			BgFrameRow(bgF, bgSd, bgFu.GetPos(ai.frame), bgFu.GetHealthPercent(), true);
+		}
+	}
+	const array<float>@ bgAb = ai.GetAllyBuilds();
+	for (uint bgA = 0; (bgAb !is null) && (bgA + 4 < bgAb.length()); bgA += 5) {
+		const int bgAd = int(bgAb[bgA + 2]);
+		if (!IsSuperGun(bgAd) || (bgAb[bgA + 4] >= 1.f))
+			continue;
+		AIFloat3 bgAp(bgAb[bgA], 0.f, bgAb[bgA + 1]);
+		bgAp.y = ai.GetElevationAt(bgAp);
+		BgFrameRow(int(bgAb[bgA + 3]), bgAd, bgAp, bgAb[bgA + 4], false);
+	}
+	for (uint bgI = 0; bgI < gBgFrId.length(); ++bgI)
+		gBgFrHands.insertLast(0);
+	gBgOwnT2 = 0;
+	gBgFit = 0;
+	gBgBusyT2 = 0;
+	gBgBusyAll = 0;
+	for (uint bgW = 0; bgW < gWorkers.length(); ++bgW) {
+		CCircuitUnit@ bgU = gWorkers[bgW];
+		if ((bgU !is null) && (bgU.task !is null) && !bgU.task.IsDead() && (bgU.task.GetType() == Task::Type::BUILDER)
+			&& (bgU.task.buildDef !is null) && (IsSuperGun(int(bgU.task.buildDef.id)) || LrPlain(int(bgU.task.buildDef.id))))
+			BgNoteHand(bgU.task, ai.frame);   // D5: a builder is on this order
+		if (!BgHandFit(bgU))
+			continue;
+		const bool bgT2 = (DefTier(int(bgU.circuitDef.id)) >= 2);
+		++gBgFit;
+		if (bgT2)
+			++gBgOwnT2;
+		if (gBgFrId.length() == 0)
+			continue;
+		if ((bgU.task is null) || (bgU.task.GetType() != Task::Type::BUILDER) || (bgU.task.buildDef is null))
+			continue;
+		CCircuitUnit@ bgOn = bgU.task.target;
+		if (bgOn is null)
+			continue;
+		const int bgFi = gBgFrId.find(int(bgOn.id));
+		if (bgFi >= 0) {
+			++gBgFrHands[uint(bgFi)];
+			++gBgBusyAll;
+			if (bgT2)
+				++gBgBusyT2;
+		}
+	}
+	for (uint bgN = 0; bgN < gBgHelpU.length(); ++bgN) {
+		const int bgFj = gBgFrId.find(gBgHelpF[bgN]);
+		if ((bgFj >= 0) && BgNoteLive(bgN)) {
+			++gBgFrHands[uint(bgFj)];
+			CCircuitUnit@ bgNu = ai.GetTeamUnit(Id(gBgHelpU[bgN]));
+			if (bgNu !is null) {
+				++gBgBusyAll;
+				if (DefTier(int(bgNu.circuitDef.id)) >= 2)
+					++gBgBusyT2;
+			}
+		}
+	}
+	// D6: our frames timed from first seen to finished; one that is gone from the map unfinished is a lost frame (D3)
+	for (uint bgJ = 0; bgJ < gBgFrId.length(); ++bgJ) {
+		if (gBgFrOwn[bgJ] && (gBgTrId.find(gBgFrId[bgJ]) < 0)) {
+			gBgTrId.insertLast(gBgFrId[bgJ]);
+			gBgTrAt.insertLast(ai.frame);
+			gBgTrPos.insertLast(gBgFrPos[bgJ]);
+		}
+	}
+	for (int bgT2 = int(gBgTrId.length()) - 1; bgT2 >= 0; --bgT2) {
+		const uint bgTu = uint(bgT2);
+		if (gBgFrId.find(gBgTrId[bgTu]) >= 0)
+			continue;
+		if (ai.GetTeamUnit(Id(gBgTrId[bgTu])) is null)
+			BgBanSite(gBgTrPos[bgTu], "lost");
+		else
+			AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=done frame=#" + gBgTrId[bgTu] + " s="
+				+ ((ai.frame - gBgTrAt[bgTu]) / SECOND));
+		gBgTrId.removeAt(bgTu);
+		gBgTrAt.removeAt(bgTu);
+		gBgTrPos.removeAt(bgTu);
+	}
+}
+
+// our hands counted on a frame by the last scan, less the asker's own (a hand already helping is counted)
+int BgSeatHands(uint bgFi, CCircuitUnit@ bgU)
+{
+	int bgN = gBgFrHands[bgFi];
+	if (bgU.task !is null) {
+		CCircuitUnit@ bgTg = bgU.task.target;
+		if ((bgU.task.GetType() == Task::Type::BUILDER) && (bgU.task.buildDef !is null) && (bgTg !is null) && (int(bgTg.id) == gBgFrId[bgFi]))
+			--bgN;
+	}
+	const int bgNi = gBgHelpU.find(int(bgU.id));
+	if ((bgNi >= 0) && (gBgHelpF[uint(bgNi)] == gBgFrId[bgFi]) && BgNoteLive(uint(bgNi)))
+		--bgN;
+	return (bgN < 0) ? 0 : bgN;
+}
+
+// the other seats' hands on a frame, as they last published them
+int BgMateHands(int bgF)
+{
+	int bgN = 0;
+	array<Id>@ bgMates = ai.GetTeamIds();
+	for (uint bgI = 0; (bgMates !is null) && (bgI < bgMates.length()); ++bgI) {
+		const int bgM = int(bgMates[bgI]);
+		if ((bgM == ai.teamId)
+			|| (float(ai.frame) - ai.ReadTeamValue(bgM, TV_BG_AT + bgF, -999999.f) > 5.f * float(SECOND)))
+			continue;
+		bgN += int(ai.ReadTeamValue(bgM, TV_BG_HANDS + bgF, 0.f));
+	}
+	return bgN;
+}
+
+void BgPublish(uint bgFi)
+{
+	ai.PublishTeamValue(TV_BG_HANDS + gBgFrId[bgFi], float(gBgFrHands[bgFi]));
+	ai.PublishTeamValue(TV_BG_AT + gBgFrId[bgFi], float(ai.frame));
+}
+
+// D4, asked by decide.as for a builder with an ordinary draw ahead of it: a want to help the team's rising super cannon, or an
+// empty want. The want's fields are the ones Execute's assist branch reads (as 142's gantry crew): our own frame is joined on its
+// build order (JoinSpot, which takes up an order that has lost its builder) or guarded; an ally's is guarded (GuardAlly).
+Want@ ProposeBigGunCrew(CCircuitUnit@ bgU)
+{
+	Want@ bgW = Want();
+	if (!BgOn() || (gBgFrId.length() == 0) || !BgHandFit(bgU))
+		return bgW;
+	const int bgUd = int(bgU.circuitDef.id);
+	if ((gBgOwnT2 > 0) && (DefTier(bgUd) < 2))
+		return bgW;   // T2 constructors only, unless the seat has none
+	// only a hand that asks for work, never one off a job of its own that is under way (the keep-job test then never has a crew
+	// want to weigh); and the seat always keeps one constructor of the class that is not on the cannon: a seat with one sends none
+	if ((int(bgU.id) >= 0) && (int(bgU.id) < int(gIncTask.length())) && (gIncTask[uint(int(bgU.id))] !is null)
+		&& !gIncTask[uint(int(bgU.id))].IsDead())
+		return bgW;
+	if ((gBgOwnT2 > 0) ? (gBgOwnT2 - gBgBusyT2 < 2) : (gBgFit - gBgBusyAll < 2))
+		return bgW;
+	const int bgSeatMax = int(ai.GetTunable("apex_big_gun_crew", TUNE_BIG_GUN_CREW));
+	const int bgTeamMax = int(ai.GetTunable("apex_big_gun_crew_team", TUNE_BIG_GUN_CREW_TEAM));
+	const AIFloat3 bgHere = bgU.GetPos(ai.frame);
+	const float bgSp = (Catalog::gSpeed[bgUd] > 1.f) ? Catalog::gSpeed[bgUd] : 1.f;
+	const float bgBp = (Catalog::gBuildPower[bgUd] > 1.f) ? Catalog::gBuildPower[bgUd] : 1.f;
+	int bgBest = -1;
+	float bgBestD = 0.f;
+	int bgBestN = 0;
+	for (uint bgI = 0; bgI < gBgFrId.length(); ++bgI) {
+		const AIFloat3 bgP = gBgFrPos[bgI];
+		// the cheap counts first, the reach and threat tests (engine calls) last
+		const int bgSeat = BgSeatHands(bgI, bgU);
+		if (bgSeat >= bgSeatMax)
+			continue;
+		const int bgN = bgSeat + BgMateHands(gBgFrId[bgI]);
+		if (bgN >= bgTeamMax)
+			continue;
+		const float bgDist = bgHere.distance2D(bgP);
+		// the hands on it are done before this one arrives
+		if ((bgN > 0) && (bgDist / bgSp > Catalog::gBuildTime[gBgFrDef[bgI]] * (1.f - gBgFrDone[bgI]) / (bgBp * float(bgN))))
+			continue;
+		if ((bgBest >= 0) && (bgDist >= bgBestD))
+			continue;   // not nearer than the one found: no tests for it
+		if (!BgReach(bgU, gBgFrDef[bgI], bgP) || (Builder::ThreatFor(bgU, bgP) > Builder::CON_THREAT_VETO))
+			continue;
+		if ((bgBest < 0) || (bgDist < bgBestD)) {
+			bgBest = int(bgI);
+			bgBestD = bgDist;
+			bgBestN = bgN;
+		}
+	}
+	if (bgBest < 0)
+		return bgW;
+	const uint bgB = uint(bgBest);
+	const int bgF = gBgFrId[bgB];
+	const int bgDef = gBgFrDef[bgB];
+	CCircuitUnit@ bgFr = null;
+	if (gBgFrOwn[bgB]) {
+		@bgFr = ai.GetTeamUnit(Id(bgF));
+		if (bgFr is null)
+			return bgW;
+	}
+	// held for the walk and the rest of the build at this one pair of hands, as 173
+	float bgS = bgBestD / bgSp + Catalog::gBuildTime[bgDef] * (1.f - gBgFrDone[bgB]) / (bgBp * float(bgBestN + 1)) + 10.f;
+	if (bgS < float(BG_HELP_MIN_S))
+		bgS = float(BG_HELP_MIN_S);
+	else if (bgS > float(BG_HELP_MAX_S))
+		bgS = float(BG_HELP_MAX_S);
+	bgW.kind = WK_ASSIST;
+	bgW.pos = gBgFrPos[bgB];
+	bgW.spotId = bgF;
+	bgW.gain = 1.f;
+	bgW.mCost = 1.f;
+	bgW.tCost = 1.f;
+	bgW.value = 1.f;
+	@bgW.def = Catalog::Def(bgDef);
+	if (bgFr !is null) {
+		@gAssistTarget = bgFr;
+		gAssistTargetId = bgFr.id;
+	} else {
+		@gAssistTarget = null;
+		gAssistTargetId = -1;
+		gAssistAllyId = bgF;
+	}
+	gAssistGuardS = int(bgS);
+	gBgCrewUnit = int(bgU.id);
+	return bgW;
+}
+
+// Execute sent the hand (decide.as): its note, the frame's count and the line
+void BgHelpSent(CCircuitUnit@ bgU, Want@ bgW, IUnitTask@ bgT)
+{
+	if ((bgU is null) || (bgW is null) || (bgT is null) || (gBgCrewUnit != int(bgU.id)))
+		return;
+	gBgCrewUnit = -1;
+	const int bgF = bgW.spotId;
+	BgUnnote(int(bgU.id));
+	if (bgT.buildDef is null) {
+		gBgHelpU.insertLast(int(bgU.id));
+		gBgHelpF.insertLast(bgF);
+		gBgHelpP.insertLast(bgW.pos);
+	}
+	++gBgHelpN;
+	++gBgBusyAll;   // till the next scan: a second hand asking within 2 s must not be the seat's last free one
+	if (DefTier(int(bgU.circuitDef.id)) >= 2)
+		++gBgBusyT2;
+	int bgN = 1;
+	bool bgOwn = false;
+	const int bgFi = gBgFrId.find(bgF);
+	if (bgFi >= 0) {
+		const uint bgU2 = uint(bgFi);
+		++gBgFrHands[bgU2];
+		bgN = gBgFrHands[bgU2];
+		bgOwn = gBgFrOwn[bgU2];
+		BgPublish(bgU2);   // this hand is on it from the next tick; the others must not count the place as free till then
+	}
+	AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=help " + bgU.circuitDef.GetName() + " #" + bgU.id + " frame=#" + bgF
+		+ (bgOwn ? (" owner=t" + ai.teamId) : " owner=ally") + " hands=" + bgN + " team=" + (bgN + BgMateHands(bgF))
+		+ " d=" + int(bgU.GetPos(ai.frame).distance2D(bgW.pos)) + " via=" + ((bgT.buildDef is null) ? "guard" : "build"));
+}
+
+// every 2 s: a helper whose guard lapsed, whose frame is finished or gone, or whose place turned hot, is let go
+void BgHelpers()
+{
+	for (int bgI = int(gBgHelpU.length()) - 1; bgI >= 0; --bgI) {
+		const uint bgJ = uint(bgI);
+		const int bgUid = gBgHelpU[bgJ];
+		CCircuitUnit@ bgU = ai.GetTeamUnit(Id(bgUid));
+		string bgEnd = "";
+		if ((bgU is null) || !BgNoteLive(bgJ))
+			bgEnd = "lapsed";
+		else if (gBgFrId.find(gBgHelpF[bgJ]) < 0)
+			bgEnd = "frame";
+		else if (Builder::ThreatFor(bgU, gBgHelpP[bgJ]) > Builder::CON_THREAT_VETO)
+			bgEnd = "hot";
+		if (bgEnd == "")
+			continue;
+		BgUnnote(bgUid);
+		if ((bgEnd == "lapsed") || (bgU is null))
+			continue;
+		IUnitTask@ bgK = bgU.task;
+		if ((bgK is null) || bgK.IsDead() || (bgK.GetType() != Task::Type::BUILDER)
+			|| (int(bgK.GetBuildType()) != int(Task::BuildType::GUARD)))
+			continue;
+		DrsOffJob(bgUid);   // apex-patch (local) 201: let go on purpose, never handed back
+		bgK.Abort();
+		AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=release " + bgU.circuitDef.GetName() + " #" + bgUid + " why=" + bgEnd);
+	}
+}
+
+// ---- orders of either cannon kind: who was given each, and when it last had a hand (D5) ----
+array<IUnitTask@> gBgOrdTask;
+array<int> gBgOrdHand;      // the frame the order last had a builder, or was made if it never had one
+array<int> gBgOrdUnit;      // the builder it was given to (-1 when the script did not give it)
+array<bool> gBgOrdEver;     // a builder was seen on it
+
+int BgOrdFind(IUnitTask@ bgT)
+{
+	for (uint bgI = 0; bgI < gBgOrdTask.length(); ++bgI) {
+		if (gBgOrdTask[bgI] is bgT)
+			return int(bgI);
+	}
+	return -1;
+}
+
+// Execute took this order for this builder (decide.as)
+void BgNoteOrder(IUnitTask@ bgT, CCircuitUnit@ bgU)
+{
+	if (!BgOn() || (bgT is null) || (bgU is null) || (BgOrdFind(bgT) >= 0))
+		return;
+	gBgOrdTask.insertLast(bgT);
+	gBgOrdHand.insertLast(ai.frame);
+	gBgOrdUnit.insertLast(int(bgU.id));
+	gBgOrdEver.insertLast(false);
+}
+
+// a builder is on the order now (the 2 s scan and the 5 s sweep)
+void BgNoteHand(IUnitTask@ bgT, int bgSince)
+{
+	int bgI = BgOrdFind(bgT);
+	if (bgI < 0) {
+		gBgOrdTask.insertLast(bgT);
+		gBgOrdHand.insertLast(bgSince);
+		gBgOrdUnit.insertLast(-1);
+		gBgOrdEver.insertLast(false);
+		bgI = int(gBgOrdTask.length()) - 1;
+	}
+	gBgOrdHand[uint(bgI)] = ai.frame;
+	gBgOrdEver[uint(bgI)] = true;
+}
+
+// a builder has just been given this order by its election and is not on its roster yet. A builder that was moved to other work
+// does not hold it, and none holds it past two minutes.
+bool BgTaken(IUnitTask@ bgT, int bgAge)
+{
+	if (bgAge >= 120 * SECOND)
+		return false;
+	for (uint bgI = 0; bgI < gWorkers.length(); ++bgI) {
+		CCircuitUnit@ bgU = gWorkers[bgI];
+		if ((bgU is null) || (int(bgU.id) < 0) || (int(bgU.id) >= int(gIncTask.length())))
+			continue;
+		if ((gIncTask[uint(int(bgU.id))] is bgT) && ((bgU.task is null) || (bgU.task is bgT)))
+			return true;
+	}
+	return false;
+}
+
+// D5, every 5 s: an order for a cannon of either kind with no frame and no builder for 60 s (from when it last had one, or was
+// made) is released. It is no failed site (gReleasing, restored as it was), and bans its site only when it never had a builder
+// and the builder it was given to cannot reach it.
+void BgDeadOrders()
+{
+	for (int bgS = int(gBgOrdTask.length()) - 1; bgS >= 0; --bgS) {
+		const uint bgSu = uint(bgS);
+		if ((gBgOrdTask[bgSu] is null) || gBgOrdTask[bgSu].IsDead()) {
+			gBgOrdTask.removeAt(bgSu);
+			gBgOrdHand.removeAt(bgSu);
+			gBgOrdUnit.removeAt(bgSu);
+			gBgOrdEver.removeAt(bgSu);
+		}
+	}
+	array<IUnitTask@> bgDrop;
+	for (uint bgI = 0; bgI < Requests::gLive.length(); ++bgI) {
+		IUnitTask@ bgK = Requests::gLive[bgI];
+		if ((bgK is null) || bgK.IsDead() || (bgK.GetType() != Task::Type::BUILDER) || (bgK.buildDef is null))
+			continue;
+		const int bgD = int(bgK.buildDef.id);
+		if (!IsSuperGun(bgD) && !LrPlain(bgD))
+			continue;
+		const int bgMade = (bgI < Requests::gLiveAt.length()) ? Requests::gLiveAt[bgI] : ai.frame;
+		if ((Requests::Workers(bgK) > 0) || (bgK.target !is null)) {
+			BgNoteHand(bgK, bgMade);
+			continue;
+		}
+		const int bgOi = BgOrdFind(bgK);
+		if (bgOi < 0) {
+			BgNoteHand(bgK, bgMade);   // first seen here: its 60 s start now
+			gBgOrdHand[gBgOrdHand.length() - 1] = (bgMade > ai.frame - 60 * SECOND) ? bgMade : ai.frame;
+			gBgOrdEver[gBgOrdEver.length() - 1] = false;
+			continue;
+		}
+		const uint bgOu = uint(bgOi);
+		if (ai.frame - gBgOrdHand[bgOu] < BG_DEAD_S * SECOND)
+			continue;
+		if (BgTaken(bgK, ai.frame - gBgOrdHand[bgOu]))
+			continue;
+		bgDrop.insertLast(bgK);
+	}
+	for (uint bgJ = 0; bgJ < bgDrop.length(); ++bgJ) {
+		IUnitTask@ bgQ = bgDrop[bgJ];
+		if (bgQ.IsDead())
+			continue;
+		const int bgOj = BgOrdFind(bgQ);
+		const bool bgEver = (bgOj >= 0) && gBgOrdEver[uint(bgOj)];
+		const int bgGiven = (bgOj >= 0) ? gBgOrdUnit[uint(bgOj)] : -1;
+		const AIFloat3 bgAt = bgQ.GetBuildPos();
+		const int bgDef = int(bgQ.buildDef.id);
+		AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=drop def=" + bgQ.buildDef.GetName() + " at=" + int(bgAt.x) + ","
+			+ int(bgAt.z) + " s=" + BG_DEAD_S + " staffed=" + (bgEver ? 1 : 0));
+		const bool bgPrevRel = Requests::gReleasing;
+		Requests::gReleasing = true;   // a release, not a failed site
+		bgQ.Abort();
+		Requests::gReleasing = bgPrevRel;
+		if (!bgEver && IsSuperGun(bgDef) && (bgGiven >= 0)) {
+			CCircuitUnit@ bgBu = ai.GetTeamUnit(Id(bgGiven));
+			if ((bgBu !is null) && !BgReach(bgBu, bgDef, bgAt))
+				BgBanSite(bgAt, "unreached");   // the builder it was given to cannot reach it: a real verdict, at once
+		}
+	}
+}
+void BgTick()
+{
+	if (ai.frame - gBgTickAt < 2 * SECOND)
+		return;
+	gBgTickAt = ai.frame;
+	if (!BgOn()) {
+		if (gBgHelpU.length() > 0) {
+			gBgHelpU.resize(0);
+			gBgHelpF.resize(0);
+			gBgHelpP.resize(0);
+		}
+		return;
+	}
+	BgScan();
+	BgHelpers();
+	for (uint bgI = 0; bgI < gBgFrId.length(); ++bgI)
+		BgPublish(bgI);
+	if (ai.frame >= gBgDeadAt) {
+		gBgDeadAt = ai.frame + 5 * SECOND;
+		BgDeadOrders();
+	}
+}
+
+// D6: the order was refused after the hoist (decide.as); one line per 10 s
+void BgRefusedLog(CCircuitUnit@ bgU, Want@ bgW, const string& in bgVia)
+{
+	if (ai.frame < gBgRefLogAt)
+		return;
+	gBgRefLogAt = ai.frame + 10 * SECOND;
+	AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " ev=refused by=" + bgU.circuitDef.GetName() + " #" + bgU.id + " def="
+		+ ((bgW.def is null) ? "-" : bgW.def.GetName()) + " at=" + int(bgW.pos.x) + "," + int(bgW.pos.z)
+		+ " via=" + bgVia);
 }
 
 }  // namespace Market
