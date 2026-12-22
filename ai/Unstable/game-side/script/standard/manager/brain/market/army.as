@@ -2741,6 +2741,8 @@ void RetreatRefresh()
 		CCircuitDef@ rdef = ai.GetCircuitDef(rd);
 		if ((rdef is null) || (airOnly && !rdef.IsAbleToFly()))
 			continue;
+		if (Military::HeavyStandOn() && Military::HeavyStandDef(rdef))
+			continue;   // apex-patch (local) 99zzzzzzz: heavy T3 keep retreat 0
 		if (uint(ri) >= gRetreatNever.length()) {
 			const uint was = gRetreatNever.length();
 			gRetreatNever.resize(uint(Catalog::gDefCount + 1));

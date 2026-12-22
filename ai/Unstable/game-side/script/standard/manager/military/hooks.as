@@ -812,6 +812,7 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		if (sp > 0)
 			return NoteElect((sp == 1) ? "spam.sent" : "spam.held", null);
 	}
+	HeavyStandMark(unit.circuitDef);   // apex-patch (local) 99zzzzzzz: before stock takes it
 	if (StockCtl(unit))
 		return NoteElect("stock.army", aiMilitaryMgr.DefaultMakeTask(unit));
 	const CCircuitDef@ cdef = unit.circuitDef;
