@@ -18,12 +18,40 @@ void RehomeUpdate()
 	if (ai.frame < gRhAt + 10 * SECOND)
 		return;
 	gRhAt = ai.frame;
-	if (Factory::gFacUnits.length() > 0) {
+	// apex-patch (local) 218: with outposts grown the home base is lost when no plant of ours stands outside every outpost's area (the old
+	// test, any plant at all, would never fire while an outpost holds one); apex_rehome_test_s forces that reading once, for the seat of team 0
+	const bool rhGrow = OgrOn();
+	const bool rhTest = rhGrow && Builder::gHomeSet && Base::gAnchorSet && OgrTestLost();
+	if (rhGrow) {
+		if (!rhTest && (OgrHomePlants() > 0)) {
+			gRhHadPlant = true;
+			return;
+		}
+	} else if (Factory::gFacUnits.length() > 0) {
 		gRhHadPlant = true;
 		return;
 	}
-	if (!gRhHadPlant || !Builder::gHomeSet || !Base::gAnchorSet || !SpotHot(Base::gAnchor))
+	if (!rhTest && (!gRhHadPlant || !Builder::gHomeSet || !Base::gAnchorSet || !SpotHot(Base::gAnchor)))
 		return;
+	if (rhGrow) {
+		// the live outpost with the most income whose centre the enemy does not hold becomes home, its crew the home crew, with no ban
+		const int rhOp = OgrRehomePick();
+		if (rhOp >= 0) {
+			const AIFloat3 rhPos = OpoPos(rhOp);
+			++gRhN;
+			AiLog(Factory::T() + "apex: rehome t=" + ai.teamId + " #" + gRhN
+				+ " from=" + int(Base::gAnchor.x) + "," + int(Base::gAnchor.z)
+				+ " to=outpost id=" + gOpoId[rhOp] + " inc=" + int(gOpoInc[rhOp])
+				+ " at=" + int(rhPos.x) + "," + int(rhPos.z) + (rhTest ? " test=1" : ""));
+			OgrMakeHome(rhOp);
+			Builder::gHomePos = rhPos;
+			Base::gAnchor = rhPos;
+			aiSetupMgr.SetBasePos(rhPos);
+			gFarmSet = false;
+			OgrResetBase();
+			return;
+		}
+	}
 	CCircuitUnit@ com = Builder::gComm;
 	const AIFloat3 from = (com !is null) ? com.GetPos(ai.frame) : Builder::gHomePos;
 	array<AIFloat3> foe = {Base::gAnchor};
@@ -65,13 +93,16 @@ void RehomeUpdate()
 	AiLog(Factory::T() + "apex: rehome t=" + ai.teamId + " #" + gRhN
 		+ " from=" + int(Base::gAnchor.x) + "," + int(Base::gAnchor.z)
 		+ " to=" + int(best.x) + "," + int(best.z)
-		+ " walk=" + int(best.distance2D(from)) + " foeD=" + int(bestScore + best.distance2D(from)));
+		+ " walk=" + int(best.distance2D(from)) + " foeD=" + int(bestScore + best.distance2D(from))
+		+ (rhGrow ? " kind=spot" : ""));
 	Builder::gHomePos = best;
 	Base::gAnchor = best;
 	// ...and the engine's base: its retreat (a hurt commander going for
 	// repair) still pathed to the lost one.
 	aiSetupMgr.SetBasePos(best);
 	gFarmSet = false;
+	if (rhGrow)
+		OgrResetBase();   // apex-patch (local) 218: the leash, the base grid (sent again) and the protection field start from the new home
 }
 
 }  // namespace Market

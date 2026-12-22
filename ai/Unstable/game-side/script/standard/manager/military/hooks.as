@@ -1081,6 +1081,89 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 	return null;
 }
 
+// apex-patch (local) 218: UNITS MADE AT AN OUTPOST GO FORWARD, NOT HOME. A ground combat unit whose first ask is inside an outpost's area
+// (Market::OPO_WORK_R of its centre) is sent to the army's gathering point (SqRally), or the nearest local front's hold point (204 fronts),
+// and elected as any other unit once it is within 500 of it, 90 s have passed, or it leaves the area. It is posted at null meanwhile, as the
+// mobile anti-nuke's post is. Units that an earlier rule claims (214 float cycle and spam, raids, fleet, sub packs) never get here.
+// ACCEPTED: the engine's pool tasks and rally point are the DLL's and stay home-based, so the unit is walked to the post first and handed to
+// them from there; a unit whose id was used by an earlier unit within 5 minutes inherits that unit's state.
+array<int> gOguAt(32001, 0);     // 0 not asked, -1 not sent or done, else the frame it was sent
+array<int> gOguLast(32001, 0);   // the frame it last asked
+array<int> gOguSent(32001, 0);   // the frame its move order was last sent
+array<int> gOguLogAt(Market::OPO_SLOTS, 0);
+array<int> gOguN(Market::OPO_SLOTS, 0);
+
+bool OguGo(CCircuitUnit@ unit)
+{
+	if (!Market::OgrOn() || (unit.circuitDef is null))
+		return false;
+	const int oguId = int(unit.id);
+	const int oguD = int(unit.circuitDef.id);
+	if ((oguId < 0) || (oguId >= int(gOguAt.length())) || !Catalog::ValidId(oguD))
+		return false;
+	if (!Catalog::gMobile[oguD] || Catalog::gBuilder[oguD] || unit.circuitDef.IsAbleToFly()
+		|| Market::IsNavyDef(oguD) || !StockDef(unit.circuitDef))
+		return false;
+	if ((gOguAt[oguId] != 0) && (ai.frame - gOguLast[oguId] > 5 * MINUTE))
+		gOguAt[oguId] = 0;   // a new unit on an old id
+	gOguLast[oguId] = ai.frame;
+	if (gOguAt[oguId] < 0)
+		return false;
+	if (Market::gOpoAny <= 0) {
+		gOguAt[oguId] = -1;   // 218 review: a unit asking before any outpost stands is never an outpost's unit (an idle army re-asking later is not sent back)
+		return false;
+	}
+	const AIFloat3 oguP = unit.GetPos(ai.frame);
+	int oguS = -1;
+	for (int oguK = 0; oguK < Market::OPO_SLOTS; ++oguK) {
+		if (Market::gOpoLive[oguK] && (oguP.distance2D(Market::OpoPos(oguK)) <= Market::OPO_WORK_R)) {
+			oguS = oguK;
+			break;
+		}
+	}
+	if (oguS < 0) {
+		gOguAt[oguId] = -1;   // not made in an outpost's area, or already out of it
+		return false;
+	}
+	float oguX = 0.f;
+	float oguZ = 0.f;
+	SqRally(oguX, oguZ);
+	if (FrOn() && (gFrRx.length() > 0) && (gFrRx.length() == gFrRz.length())) {
+		float oguBest = 1e30f;
+		for (uint oguF = 0; oguF < gFrRx.length(); ++oguF) {
+			const float oguDist = AIFloat3(gFrRx[oguF], 0.f, gFrRz[oguF]).distance2D(oguP);
+			if (oguDist < oguBest) {
+				oguBest = oguDist;
+				oguX = gFrRx[oguF];
+				oguZ = gFrRz[oguF];
+			}
+		}
+	}
+	const AIFloat3 oguTo(oguX, 0.f, oguZ);
+	if (!OnMap(oguTo) || (oguP.distance2D(oguTo) <= 500.f)) {
+		gOguAt[oguId] = -1;
+		return false;
+	}
+	if (gOguAt[oguId] == 0) {
+		gOguAt[oguId] = ai.frame;
+		++gOguN[oguS];
+		if (ai.frame >= gOguLogAt[oguS]) {
+			gOguLogAt[oguS] = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: outpost-unit t=" + ai.teamId + " id=" + Market::gOpoId[oguS] + " n=" + gOguN[oguS]
+				+ " to=" + int(oguX) + "," + int(oguZ));
+			gOguN[oguS] = 0;
+		}
+	} else if (ai.frame - gOguAt[oguId] > 90 * SECOND) {
+		gOguAt[oguId] = -1;
+		return false;
+	}
+	if ((gOguSent[oguId] == 0) || (ai.frame - gOguSent[oguId] >= 10 * SECOND)) {
+		gOguSent[oguId] = ai.frame;
+		unit.CmdMoveTo(oguTo);
+	}
+	return true;
+}
+
 IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 {
 
@@ -1119,6 +1202,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		if (sp > 0)
 			return NoteElect((sp == 1) ? "spam.sent" : "spam.held", null);
 	}
+	if (OguGo(unit))   // apex-patch (local) 218: a unit made at an outpost goes to the army's post first
+		return NoteElect("outpost.rally", null);
 	HeavyStandMark(unit.circuitDef);   // apex-patch (local) 99zzzzzzz: before stock takes it
 	if (StockCtl(unit)) {
 		// apex-patch (local) 215: under the stock army the role decides in C++ (DefaultMakeTask: IsRoleSupport -> the

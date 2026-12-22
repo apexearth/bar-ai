@@ -758,8 +758,7 @@ Want@ ProposeTech(CCircuitUnit@ unit)
 		// The door guard caught exactly this (a second armavp with one
 		// finished) coming through the tech lane the plant lane had closed.
 		if (!UnlocksProduct(d)
-			&& ((ComCountOf(d, CS_FINISHED)
-				+ ComCountManned(d, CS_FRAMED | CS_ORDERED)) >= 1)
+			&& (OgrCopyCount(unit, d) >= 1)   // apex-patch (local) 218: an outpost hand counts its own base's plants; every other hand, every plant as before
 			&& (DupBpSubstMul(d) < 1.f))
 			continue;
 		// The plant's best feasible mobile builder, and the extraction IT

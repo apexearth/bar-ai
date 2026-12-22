@@ -100,6 +100,7 @@
 #include "market/roles.as"          // constructor roles: the split of need, who holds which
 #include "market/crew.as"           // the field crew and the home crew
 #include "market/outpost.as"        // apex-patch (local) 216: outposts: founding, sharing, crews and defence
+#include "market/outpost_grow.as"   // apex-patch (local) 218: outposts grow: economy wants placed at the outpost, per-base plant counts, a lost home to an outpost
 #include "market/defrole.as"        // advanced hands held on advanced guns while that gap is open
 #include "market/nnweights.as"      // the value net, written by tools/nntrain.py into the deployed copy
 #include "market/nnlog.as"          // the decision record a value net trains on

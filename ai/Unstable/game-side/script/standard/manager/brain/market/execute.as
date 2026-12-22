@@ -732,7 +732,24 @@ int gNwLogAt = 0;
 int gNwJoined = 0;
 int gNwRefused = 0;
 
+// apex-patch (local) 218: the front door. An outpost's hand places its economy wants at the outpost (outpost_grow.as); a home hand takes
+// none inside a staffed outpost's area. Every other call is the executor below, untouched, and with apex_outpost_grow 0 every call is.
 IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
+{
+	if ((unit !is null) && (w !is null) && OgrOn()) {
+		bool exHandled = false;
+		IUnitTask@ exTask = OgrRoute(unit, w, exHandled);
+		if (exHandled)
+			return exTask;
+	}
+	IUnitTask@ exOut = ExecuteWantBody(unit, w);
+	// 218 review: Take folds a plant or energy ask onto a live request of the same def anywhere; a home hand does not walk to an outpost's
+	if ((exOut !is null) && (unit !is null) && (w !is null) && OgrOn() && OgrWantKind(w) && OgrHomeStrays(unit, exOut))
+		return null;
+	return exOut;
+}
+
+IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 {
 	SeaWorkNote(unit, w);   // apex-patch (local) 145
 	// apex-patch (local) 126: an Isthmus island outpost goes exactly where it was priced: the defence siting (def swap,

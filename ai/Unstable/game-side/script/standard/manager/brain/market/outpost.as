@@ -140,7 +140,8 @@ bool OpoFieldKind(int k)
 
 bool OpoWantIn(int s, Want@ w)
 {
-	return (w !is null) && OpoFieldKind(w.kind) && OnMap(w.pos) && (w.pos.distance2D(OpoPos(s)) <= OPO_WORK_R);
+	// apex-patch (local) 218: the economy wants (outpost_grow.as) are an outpost crew's too, priced at the outpost's centre
+	return (w !is null) && (OpoFieldKind(w.kind) || (OgrOn() && OgrWantKind(w))) && OnMap(w.pos) && (w.pos.distance2D(OpoPos(s)) <= OPO_WORK_R);
 }
 
 // A place inside the work radius of an outpost that has a crew: that crew's, not the home or field crew's.
@@ -157,15 +158,17 @@ bool OpoAreaPos(const AIFloat3& in p)
 
 bool OpoAreaWant(Want@ w)
 {
-	return (w !is null) && OpoFieldKind(w.kind) && OpoAreaPos(w.pos);
+	return (w !is null) && (OpoFieldKind(w.kind) || (OgrOn() && OgrWantKind(w))) && OpoAreaPos(w.pos);   // apex-patch (local) 218: and the economy wants
 }
 
 // An outpost hand may not take a job farther than the work radius from its centre.
 bool OpoBars(CCircuitUnit@ unit, const AIFloat3& in at)
 {
 	const int opS = OpoSlotOf(unit);
-	if (opS < 0)
-		return false;
+	if (opS < 0) {
+		// apex-patch (local) 218: a home hand starts no floor or assist job inside a staffed outpost's area (that crew's), the commander aside
+		return OgrOn() && OpoAreaPos(at) && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
+	}
 	return !OnMap(at) || (at.distance2D(OpoPos(opS)) > OPO_WORK_R);
 }
 
@@ -731,7 +734,8 @@ void OpoRebalance()
 		AiLog(Factory::T() + "apex: outpost-crew t=" + ai.teamId + " id=" + gOpoId[s] + " n=" + gOpoN[s] + " bp=" + int(gOpoBP[s])
 			+ " target=" + int(opTgt[s]) + " home=" + int(100.f * (opAll - gCrewFieldBP - gOpoCrewBP) / opAll)
 			+ " add=" + gOpoAdd[s] + " rel=" + gOpoRel[s] + " t2=" + opCeilIn[s]
-			+ " share=" + int(100.f * gOpoBP[s] / opAll) + " all=" + int(opAll) + " field=" + int(gCrewFieldBP));
+			+ " share=" + int(100.f * gOpoBP[s] / opAll) + " all=" + int(opAll) + " field=" + int(gCrewFieldBP)
+			+ " plants=" + (OgrOn() ? OgrPlantsAt(s, -1, false) : 0));   // apex-patch (local) 218
 		gOpoAdd[s] = 0;
 		gOpoRel[s] = 0;
 	}
@@ -851,6 +855,7 @@ void OpoUpdate()
 	AllyStaticsSync();
 	OpoReadAllies();
 	OpoRecount();
+	OgrTick();   // apex-patch (local) 218: a T1 outpost becomes tech 2 once we own an advanced constructor
 	OpoFound();
 	OpoPublish();
 	if (CrewSplitOn()) {

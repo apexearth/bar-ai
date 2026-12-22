@@ -443,6 +443,10 @@ int gMemoStarvN = 0;
 
 Want@ MemoPropose(int slot, CCircuitUnit@ unit)
 {
+	// apex-patch (local) 218: an outpost hand's plant, tech and air-plant answers count its own base's plants (ProposePlant, ProposeTech), so
+	// they are neither read from nor written to the memo, which is keyed for the whole bot
+	if (((slot == 7) || (slot == 1) || (slot == 12)) && (OgrAskSlot(unit) >= 0))
+		return MemoSlotCall(slot, unit);
 	if (gMemoAt.length() == 0) {
 		gMemoAt.resize(MEMO_N);
 		gMemoW.resize(MEMO_N);
@@ -1340,6 +1344,12 @@ Want@ ProposeStep(int step, CCircuitUnit@ unit)
 				+ " at=" + int(w.pos.x) + "," + int(w.pos.z));
 		}
 		return null;
+	}
+	// apex-patch (local) 218: an outpost hand's economy wants are shaped for the outpost (stripped, limited per base, priced at its centre)
+	if (w !is null) {
+		const int ogS = OgrAskSlot(unit);
+		if ((ogS >= 0) && !OgrShape(unit, w, ogS))
+			return null;
 	}
 	ChargeTrip(w, unit);
 	if (w !is null)
@@ -2672,7 +2682,8 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 		if (crewJob !is null)
 			return crewJob;
 	}
-	const bool planHand = BasePlanOn() && !aaEmerg && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
+	// apex-patch (local) 218: an outpost's hand never takes the home plan table's wants
+	const bool planHand = BasePlanOn() && !aaEmerg && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && (OgrAskSlot(unit) < 0);
 	if (planHand && !ElecPending(unit)) {
 		const double _tBp = Perf::T0();
 		BasePlanStep();

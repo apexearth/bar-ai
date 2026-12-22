@@ -1717,7 +1717,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			@ap = null;
 		}
 		if ((ap !is null) && unit.circuitDef.CanBuild(ap)
-			&& !Requests::LiveOfDef(ap) && !PlantCopyRefusable(int(ap.id)))
+			&& !Requests::LiveOfDef(ap) && (!PlantCopyRefusable(int(ap.id)) || (OgrAskSlot(unit) >= 0)))   // apex-patch (local) 218: an outpost's own air plant is limited per base (OgrPlantOk)
 		{
 			const float bill = SuperBill(int(ap.id));
 			if (bill < budget) {

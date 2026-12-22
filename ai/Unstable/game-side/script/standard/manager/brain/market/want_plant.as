@@ -4042,6 +4042,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			+ MobAnHave(false) + " step=" + gApStep + ((gApConDef > 0) ? (" con=" + Catalog::Def(gApConDef).GetName()) : ""));
 	}
 	const int uid = int(unit.circuitDef.id);
+	const int ogS = OgrAskSlot(unit);   // apex-patch (local) 218: an outpost hand counts only its own base's plants below (-1 = every plant, as before)
 	const array<int>@ builds = Catalog::BuildsOf(uid);
 	// Expansion stream while ground remains, PLUS the production appetite a
 	// new line would serve -- a lost lab re-prices itself from the army gap
@@ -4378,6 +4379,8 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			const int rd = gComDef[ci];
 			if (Catalog::gBuildsList[rd].length() == 0)
 				continue;
+			if ((ogS >= 0) && !OgrRowIn(ogS, ci))
+				continue;   // apex-patch (local) 218: another base's plant is no copy of this outpost's
 			if (kitVar && (KitFacOf(rd) == KitOwnFac()))
 				continue;   // apex-patch (local) 151: another faction's plant is not a copy of our own
 			if ((rd != d)
@@ -4465,6 +4468,8 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		for (uint ci = 0; isCopy && (ci < ComLen()); ++ci) {
 			if (gComDef[ci] != d)
 				continue;
+			if ((ogS >= 0) && !OgrRowIn(ogS, ci))
+				continue;   // apex-patch (local) 218
 			if ((gComState[ci] == CS_FINISHED)
 				|| ((gComTask[ci] !is null)
 					&& (Requests::Workers(gComTask[ci]) > 0)))
