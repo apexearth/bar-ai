@@ -140,7 +140,8 @@ void FalSense()
 		ai.PublishTeamValue(TV_FALQ, 0.f);
 		return;
 	}
-	const float falFoe = FalFoeM(gHopAt);
+	// apex-patch (local) 210: with the seen count, the enemy army within FAL_FOE_R of the hold point that we see now
+	const float falFoe = SeenOn() ? FoeSeenNear(gHopAt, FAL_FOE_R) : FalFoeM(gHopAt);
 	const float falCov = GunsAt(gHopAt);
 	const float falGuns = (falCov > 0.f) ? falCov : 0.f;
 	float falOur = falGuns;
@@ -200,7 +201,8 @@ void FalLead()
 		AiLog(Factory::T() + "apex: front-alarm t=" + ai.teamId + " ev=" + ((gFalSeat < 0) ? "off" : ((falWas < 0) ? "on" : "move"))
 			+ " seat=t" + falL + " at=" + (falOk ? (int(falP.x) + "," + int(falP.z)) : "-")
 			+ " foe=" + int(ai.ReadTeamValue(falL, TV_FALM, 0.f)) + " ours=" + int(ai.ReadTeamValue(falL, TV_FALO, 0.f))
-			+ " guns=" + int(ai.ReadTeamValue(falL, TV_FALG, 0.f)) + " ratio=" + formatFloat(gHopRatio, "", 0, 2));
+			+ " guns=" + int(ai.ReadTeamValue(falL, TV_FALG, 0.f)) + " ratio=" + formatFloat(gHopRatio, "", 0, 2)
+			+ " seen=" + int(FoeSeenM()));   // apex-patch (local) 210
 	}
 	ai.PublishTeamValue(TV_FALT, float(gFalSeat));
 	ai.PublishTeamValue(TV_FALF, float(ai.frame));

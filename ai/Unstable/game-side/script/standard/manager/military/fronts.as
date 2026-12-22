@@ -51,6 +51,7 @@ const float FR_FOE_R = 3500.f;     // D3: their units within this of the front, 
 const float FR_FOE_LINE = 1000.f;  // ... this near the line to its target, ...
 const float FR_FOE_TGT = 1500.f;   // ... or this near its target
 const float FR_TUR_R = 800.f;      // their turrets this near the line or the target
+const float FR_TUR_PAD = 100.f;    // apex-patch (local) 210: with the seen count a turret counts when its own range plus this reaches the route
 const float FR_BUFFER_M = 5000.f;  // D4: added to what they have on the way
 const float FR_WALK_D = 3000.f;    // ... and to the distance
 const float FR_SHIFT = 1.5f;       // another target must be worth this much more ...
@@ -132,6 +133,11 @@ array<int> gFrPrevSeat, gFrPrevFront, gFrPrevAtk;
 array<float> gFrUx, gFrUz, gFrUw;  // their armed ground units: place, metal weight
 array<bool> gFrUl;                 // ... seen now
 array<float> gFrTx, gFrTz, gFrTm;  // their armed turrets
+array<float> gFrTr;                // apex-patch (local) 210: ... and the reach of each (the seen count counts a turret that reaches the route)
+float gFrGunPubM = 0.f;            // 210: long-range guns (apex_front_gun_r and over) left out of the last look, metal ...
+int gFrGunPubN = 0;                // ... and number
+float gFrGunM = 0.f;               // ... the look under way
+int gFrGunN = 0;
 array<int> gFrVid;                 // their valuable buildings
 array<float> gFrVx, gFrVz, gFrVp, gFrVc;   // ... place, prize, the prize of the place
 float gFrUnplaced = 0.f;           // the army we believe in and cannot place
@@ -506,6 +512,7 @@ void FrLog(FrFront@ frF, const string &in frEv)
 	AiLog(Factory::T() + "apex: front t=" + ai.teamId + " id=" + frF.id + " ev=" + frEv
 		+ " at=" + int(frF.at.x) + "," + int(frF.at.z) + " ours=" + int(frF.ours) + " theirs=" + int(frF.theirs)
 		+ " seen=" + int(frF.seenM) + " mem=" + int(frF.remM) + " share=" + int(frF.shareM) + " tur=" + int(frF.turM)
+		+ " blipM=" + int(gFmSnBlipM) + " gunsOut=" + gFrGunPubN   // apex-patch (local) 210: the dots' metal in the seen count (all fronts), the long-range guns left out
 		+ " ratio=" + formatFloat(frF.ratio, "", 0, 2)
 		+ " to=" + (frF.toOk ? (int(frF.to.x) + "," + int(frF.to.z)) : "-")
 		+ " st=" + frF.st + " seats=" + frF.seats.length() + " partM=" + int((frF.st == HOP_GO) ? frF.ours : 0.f)
@@ -687,7 +694,11 @@ void FrScanUnits()
 	gFrUl.resize(0);
 	float frPlaced = 0.f;
 	const float frBlipSpd = (gDgFoeSpd > 1.f) ? gDgFoeSpd : Market::FoeSpeedCap();
-	for (uint frS = 0; frS < gFmId.length(); ++frS) {
+	// apex-patch (local) 210: with the seen count their units are the list foemem keeps of those in sight or on radar now (all counted as
+	// seen; none remembered, none placed at their base), so the registry loop below is skipped
+	const bool frSnOn = SeenOn();
+	const uint frNSlots = frSnOn ? uint(0) : gFmId.length();
+	for (uint frS = 0; frS < frNSlots; ++frS) {
 		if (gFmId[frS] < 0)
 			continue;
 		const int frD = gFmDef[frS];
@@ -725,10 +736,22 @@ void FrScanUnits()
 		gFrUw.insertLast(frM * frW);
 		gFrUl.insertLast(frLive);
 	}
+	if (frSnOn) {
+		for (uint frQ = 0; frQ < gFmSnW.length(); ++frQ) {
+			gFrUx.insertLast(gFmSnX[frQ]);
+			gFrUz.insertLast(gFmSnZ[frQ]);
+			gFrUw.insertLast(gFmSnW[frQ]);
+			gFrUl.insertLast(true);
+		}
+		frPlaced = gFmSnM;
+	}
 	gFrPlacedM = frPlaced;
 	gFrTx.resize(0);   // the registry scan that follows starts empty
 	gFrTz.resize(0);
 	gFrTm.resize(0);
+	gFrTr.resize(0);   // apex-patch (local) 210
+	gFrGunM = 0.f;
+	gFrGunN = 0;
 	gFrVid.resize(0);
 	gFrVx.resize(0);
 	gFrVz.resize(0);
@@ -745,6 +768,8 @@ bool FrScanRegStep()
 	if (gFrRegPos >= gFrRegTot) {
 		for (uint frI = 0; frI < gFrVp.length(); ++frI)
 			gFrVc.insertLast(FrPlaceVal(AIFloat3(gFrVx[frI], 0.f, gFrVz[frI])));
+		gFrGunPubM = gFrGunM;   // apex-patch (local) 210: the look's long-range guns left out, for the logs
+		gFrGunPubN = gFrGunN;
 		return true;
 	}
 	const int frWant = ((gFrRegTot - gFrRegPos) < FR_REG_STEP) ? (gFrRegTot - gFrRegPos) : FR_REG_STEP;
@@ -753,14 +778,19 @@ bool FrScanRegStep()
 	const int frGot = (frSl is null) ? 0 : (int(frSl.length()) / 7);
 	const AIFloat3 frFoeAt = Air::NaFoe();
 	const float frInc = Air::NaSpotInc();
+	const bool frSnOn = SeenOn();   // apex-patch (local) 210
+	const float frGunR = ai.GetTunable("apex_front_gun_r", TUNE_FRONT_GUN_R);
 	for (int frK = 0; frK < frGot; ++frK) {
 		const uint frB = uint(frK) * 7;
 		const int frE = int(frSl[frB + 1]);
 		if ((frE <= 0) || !Catalog::ValidId(frE) || Catalog::gMobile[frE] || Catalog::gFlyer[frE])
 			continue;
 		const bool frVal = BtValDef(frE);
-		const bool frTur = (Catalog::gPower[frE] > 1.f) && Catalog::gHitsLand[frE] && (gFrTx.length() < FR_MAXT);
-		if (!frVal && !frTur)
+		// apex-patch (local) 210: a gun of apex_front_gun_r range or more is no tower with the seen count: it hurts us whether we attack or
+		// not, and is a target as any other (counted in the log only)
+		const bool frGun = frSnOn && (Catalog::gPower[frE] > 1.f) && Catalog::gHitsLand[frE] && (Catalog::gLandRange[frE] >= frGunR);
+		const bool frTur = !frGun && (Catalog::gPower[frE] > 1.f) && Catalog::gHitsLand[frE] && (gFrTx.length() < FR_MAXT);
+		if (!frVal && !frTur && !frGun)
 			continue;
 		const int frLos = int(frSl[frB + 2]);
 		if ((frLos < 0) || ((frLos & (8 | 32 | 64)) != 0))
@@ -768,10 +798,15 @@ bool FrScanRegStep()
 		const AIFloat3 frP(frSl[frB + 3], 0.f, frSl[frB + 4]);
 		if (!OnMap(frP) || (((frLos & 1) == 0) && ai.IsPosInLos(frP)))   // a ghost: our sight shows an empty place
 			continue;
+		if (frGun) {
+			gFrGunM += Catalog::gCostM[frE];
+			++gFrGunN;
+		}
 		if (frTur) {
 			gFrTx.insertLast(frP.x);
 			gFrTz.insertLast(frP.z);
 			gFrTm.insertLast(Catalog::gCostM[frE]);
+			gFrTr.insertLast(Catalog::gLandRange[frE]);   // apex-patch (local) 210
 		}
 		if (!frVal)
 			continue;
@@ -819,7 +854,18 @@ float FrWay(const AIFloat3& in frA, const AIFloat3& in frB)
 			|| (FrSegD2(gFrUx[frI], gFrUz[frI], frA.x, frA.z, frDx, frDz, frL2) <= FR_FOE_LINE * FR_FOE_LINE))
 			frS += gFrUw[frI];
 	}
+	const bool frSnOn = SeenOn();   // apex-patch (local) 210
+	const float frTurW = frSnOn ? ai.GetTunable("apex_front_tur_w", TUNE_FRONT_TUR_W) : 1.f;
 	for (uint frI = 0; frI < gFrTm.length(); ++frI) {
+		if (frSnOn) {   // 210: a turret on the way is one whose own range plus FR_TUR_PAD reaches the route
+			const float frSnR = gFrTr[frI] + FR_TUR_PAD;
+			if ((gFrTx[frI] < ((frA.x < frB.x) ? frA.x : frB.x) - frSnR) || (gFrTx[frI] > ((frA.x < frB.x) ? frB.x : frA.x) + frSnR)
+				|| (gFrTz[frI] < ((frA.z < frB.z) ? frA.z : frB.z) - frSnR) || (gFrTz[frI] > ((frA.z < frB.z) ? frB.z : frA.z) + frSnR))
+				continue;
+			if (FrSegD2(gFrTx[frI], gFrTz[frI], frA.x, frA.z, frDx, frDz, frL2) <= frSnR * frSnR)
+				frS += gFrTm[frI] * frTurW;
+			continue;
+		}
 		if ((gFrTx[frI] < frXlo) || (gFrTx[frI] > frXhi) || (gFrTz[frI] < frZlo) || (gFrTz[frI] > frZhi))
 			continue;
 		const float frTx = gFrTx[frI] - frB.x;
@@ -1034,6 +1080,24 @@ void FrCountPt(float frPx, float frPz, float frW, int frKind)
 	}
 }
 
+// apex-patch (local) 210 D3: with the seen count a turret counts at the nearest front whose route (its place to its target, or its place
+// alone) its own range plus FR_TUR_PAD reaches, and at that one only
+void FrCountTower(float frPx, float frPz, float frW, float frRng, float frTw)
+{
+	const float frRr = frRng + FR_TUR_PAD;
+	int frBest = -1;
+	float frBd = 0.f;
+	for (uint frI = 0; frI < gFrF.length(); ++frI) {
+		const float frD2 = FrSegD2(frPx, frPz, gFrFax[frI], gFrFaz[frI], gFrFdx[frI], gFrFdz[frI], gFrFl2[frI]);
+		if ((frD2 <= frRr * frRr) && ((frBest < 0) || (frD2 < frBd))) {
+			frBest = int(frI);
+			frBd = frD2;
+		}
+	}
+	if (frBest >= 0)
+		gFrF[uint(frBest)].turM += frW * frTw;
+}
+
 // D3, step 4 of a look, first call: each front's line, its boxes and its old target, and the count reset
 void FrCountInit()
 {
@@ -1100,6 +1164,8 @@ bool FrCountStep()
 	const uint frN = gFrF.length();
 	const int frNu = int(gFrUw.length());
 	const int frTot = frNu + int(gFrTm.length());
+	const bool frSnOn = SeenOn();   // apex-patch (local) 210
+	const float frTurW = frSnOn ? ai.GetTunable("apex_front_tur_w", TUNE_FRONT_TUR_W) : 1.f;
 	int frDone = 0;
 	while ((gFrCur < frTot) && (frDone < FR_COUNT_STEP)) {
 		if (gFrCur < frNu) {
@@ -1107,7 +1173,10 @@ bool FrCountStep()
 			FrCountPt(gFrUx[frU], gFrUz[frU], gFrUw[frU], gFrUl[frU] ? 0 : 1);
 		} else {
 			const uint frT = uint(gFrCur - frNu);
-			FrCountPt(gFrTx[frT], gFrTz[frT], gFrTm[frT], 2);
+			if (frSnOn)   // apex-patch (local) 210: the nearest front whose route the turret reaches
+				FrCountTower(gFrTx[frT], gFrTz[frT], gFrTm[frT], gFrTr[frT], frTurW);
+			else
+				FrCountPt(gFrTx[frT], gFrTz[frT], gFrTm[frT], 2);
 		}
 		++gFrCur;
 		++frDone;
@@ -1115,7 +1184,8 @@ bool FrCountStep()
 	if (gFrCur < frTot)
 		return false;
 	// the army we believe in and could not place (foemem put it back at their base): the equal share per front
-	const float frFoe = FoeArmyM();
+	// apex-patch (local) 210: none with the seen count, which counts only what is seen now
+	const float frFoe = frSnOn ? 0.f : FoeArmyM();
 	gFrUnplaced = (frFoe > gFrPlacedM) ? (frFoe - gFrPlacedM) : 0.f;
 	for (uint frI = 0; frI < frN; ++frI) {
 		FrFront@ frF = gFrF[frI];

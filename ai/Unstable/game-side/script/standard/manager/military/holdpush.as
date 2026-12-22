@@ -524,9 +524,14 @@ void HopLead()
 			hopOur = 0.f;
 	}
 	const bool hopAlarm = !hopLoc && FalAlarm();   // 191: an enemy army stands at a front of ours
-	const float hopFoe = FoeMemReady() ? FoeArmyM() : 0.f;
-	const float hopR = (hopFoe > 1.f) ? (hopOur / hopFoe) : -1.f;
-	const float hopRA = (hopFoe > 1.f) ? (hopOurA / hopFoe) : -1.f;
+	const float hopEst = FoeMemReady() ? FoeArmyM() : 0.f;
+	// apex-patch (local) 210: with the seen count the team push is judged against the army seen now (none seen: any army is over it), once
+	// the full estimate says they have an army at all; the full estimate is what the hold-push line shows as theirs
+	const float hopFoe = (SeenOn() && (hopEst > 1.f)) ? FoeSeenM() : hopEst;
+	const float hopDiv = (hopFoe > 1.f) ? hopFoe : 1.f;
+	const float hopR = (hopEst > 1.f) ? (hopOur / hopDiv) : -1.f;
+	const float hopRA = (hopEst > 1.f) ? (hopOurA / hopDiv) : -1.f;
+	// 210: the full estimate "theirs" in the log lines; the ratio is against hopFoe (the army seen now with apex_seen_count)
 	// 204: under HOP_BACK_AT without the answering seats alone ends the attack only after HOP_SURE_S (an alarm's coming and going
 	// must not flip it, and the alarm's own delays hold first); under it with them as well, at once as before
 	if (hopLoc && (hopR >= 0.f) && (hopR < HOP_BACK_AT)) {
@@ -587,7 +592,7 @@ void HopLead()
 	}
 	if (gHopLeadPhase != hopWas)
 		AiLog(Factory::T() + "apex: hold-push t=" + ai.teamId + " ev=" + hopWas + "->" + gHopLeadPhase
-			+ " ratio=" + formatFloat(hopR, "", 0, 2) + " ours=" + int(hopOur) + " theirs=" + int(hopFoe)
+			+ " ratio=" + formatFloat(hopR, "", 0, 2) + " ours=" + int(hopOur) + " theirs=" + int(hopEst) + " foeSeen=" + int(FoeSeenM())   // 210
 			+ " mainM=" + int(hopAll) + " nearM=" + int(hopNear) + " alarm=" + (hopAlarm ? 1 : 0));
 	ai.PublishTeamValue(TV_HOPP, float(gHopLeadPhase));
 	ai.PublishTeamValue(TV_HOPR, hopRA);   // 204: the whole army's ratio (the same as hopR with apex_local_push 0)
@@ -1169,7 +1174,7 @@ void HopTick()
 		gHopLogAt = ai.frame + 15 * SECOND;
 		AiLog(Factory::T() + "apex: hold-push t=" + ai.teamId + " lead=t" + hopL + " phase=" + gHopPhase
 			+ " ratio=" + formatFloat(gHopRatio, "", 0, 2) + " ours=" + int(FalOurM()) + " all=" + int(OurArmyM())
-			+ " theirs=" + int(FoeArmyM()) + " alarm=" + (FalAlarm() ? ("t" + gFalSeat) : "-")
+			+ " theirs=" + int(FoeArmyM()) + " foeSeen=" + int(FoeSeenM()) + " alarm=" + (FalAlarm() ? ("t" + gFalSeat) : "-")   // 210
 			+ " hold=" + (gHopAtOk ? (int(gHopAt.x) + "," + int(gHopAt.z)) : "-")
 			+ " lane=" + gHopLaneSrc
 			+ " to=" + (gHopToOk ? (int(gHopTo.x) + "," + int(gHopTo.z)) : "-")

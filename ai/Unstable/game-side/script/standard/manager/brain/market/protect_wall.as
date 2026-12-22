@@ -1247,7 +1247,7 @@ void HfRefresh()
 	const float hfR = ai.GetTunable("apex_hfront_r", TUNE_HFRONT_R);
 	HfStanding(gHfHeavyId, gHfFront, hfR, gHfHeavyAt);
 	HfStanding(gHfScreenId, gHfFront, hfR + 600.f, gHfScreenAt);
-	gHfFoeM = ai.GetEnemyArmedCostNear(gHfFront, 2500.f);
+	gHfFoeM = Military::SeenOn() ? Military::FoeSeenNear(gHfFront, 2500.f) : ai.GetEnemyArmedCostNear(gHfFront, 2500.f);   // apex-patch (local) 210: the army seen now
 	gHfOurM = ai.GetAllyArmyMAt(gHfFront, 2500.f);
 	for (uint hfI = 0; hfI < Military::gCombatId.length(); ++hfI) {
 		CCircuitUnit@ hfU = ai.GetTeamUnit(Id(Military::gCombatId[hfI]));

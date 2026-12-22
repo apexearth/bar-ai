@@ -288,6 +288,35 @@ bool NaEscortWaitPays(const NaCand@ c, NaPrice@ now, float escD, int n, float h,
 bool gHoardGo = false;   // apex-patch (local) 99n: this decision's GO is the hoard's
 int gHoardGoN = 0;
 
+// apex-patch (local) 210 D5: their valuable static buildings (Military::BtValDef) in sight or on radar, kept ten seconds, for the
+// buildings near a geothermal plant that its explosion takes with it
+array<float> gNgX, gNgZ, gNgM;
+int gNgAt = -1000000;
+void NgRefresh()
+{
+	if (ai.frame - gNgAt < 10 * SECOND)
+		return;
+	gNgAt = ai.frame;
+	gNgX.resize(0);
+	gNgZ.resize(0);
+	gNgM.resize(0);
+	const int ngTotal = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int ngI = 0; ngI < ngTotal; ++ngI) {
+		const int ngD = aiEnemyMgr.GetEnemyUnitDefAt(ngI);
+		if (!Military::BtValDef(ngD))
+			continue;
+		const int ngLos = aiEnemyMgr.GetEnemyUnitLosAt(ngI);
+		if ((ngLos < 0) || ((ngLos & (8 | 32 | 64)) != 0))
+			continue;
+		const AIFloat3 ngP = aiEnemyMgr.GetEnemyUnitPosAt(ngI);
+		if (!OnMap(ngP))
+			continue;
+		gNgX.insertLast(ngP.x);
+		gNgZ.insertLast(ngP.z);
+		gNgM.insertLast(Catalog::gCostM[ngD]);
+	}
+}
+
 // What a dead economy building costs them: its metal, and its output until one
 // of their constructors walks out from their base and builds it again.
 float NaPrizeOf(int d, const AIFloat3& in at, const AIFloat3& in foe, float spotInc)
@@ -313,6 +342,27 @@ float NaPrizeOf(int d, const AIFloat3& in at, const AIFloat3& in foe, float spot
 	}
 	if (rate > 0.f)
 		v += rate * npHold;
+	// apex-patch (local) 210 D5: A GEOTHERMAL PLANT IS WORTH MORE DEAD (user 2026-12-21: "geos to be increased in value due to them being
+	// volatile generally and damage or destroy things nearby"): apex_target_geo_mul times its value, plus the valuable buildings of theirs
+	// within its death explosion's radius (Catalog::gBlastR, off the def). 1 = as before.
+	if (Catalog::gNeedGeo[d] && (Catalog::gMakeE[d] > 0.f)) {
+		const float geoMul = ai.GetTunable("apex_target_geo_mul", TUNE_TARGET_GEO_MUL);
+		if (geoMul > 1.f) {
+			float geoNear = 0.f;
+			const float geoR = Catalog::gBlastR[d];
+			if (geoR > 0.f) {
+				NgRefresh();
+				for (uint geoI = 0; geoI < gNgM.length(); ++geoI) {
+					const float geoDx = gNgX[geoI] - at.x;
+					const float geoDz = gNgZ[geoI] - at.z;
+					const float geoD2 = geoDx * geoDx + geoDz * geoDz;
+					if ((geoD2 <= geoR * geoR) && (geoD2 > 256.f))   // not itself
+						geoNear += gNgM[geoI];
+				}
+			}
+			v = v * geoMul + geoNear;
+		}
+	}
 	return v;
 }
 
