@@ -1877,6 +1877,108 @@ void PlantSkipNote(CCircuitUnit@ unit, int d, const string& in why)
 }
 
 
+// apex-patch (local) 99u: SHIPYARDS BEFORE EXTRA LAND PLANTS WHILE WASTING (user 2026-12-10: "before building extra
+// land buildings due to wasting resources add shipyards first (either commander or air con) then the land
+// buildings"). On a water map, while the wealth waiver holds, one T1 yard is owed, and one T2 yard once we stand at
+// T2. Owned or in the plant ledger counts as had. Until had, no other plant is proposed, and a builder that can
+// build the owed yard proposes it past the naval-lead and marginal-line gates. Released after apex_yard_first_s
+// owed with no yard started, so an unplaceable yard cannot hold the land plants forever.
+int gYfGaveTier = 0;   // review 99u: the tier given up on
+int gYfTier = 0;   // 0 none owed, 1 a T1 yard, 2 a T2 yard
+int gYfSince = -1;
+int gYfLogAt = 0;
+
+int YardHave(int yhTier)
+{
+	int yhN = 0;
+	const array<int>@ yhOwn = OwnedDefs();
+	for (uint oi = 0; oi < yhOwn.length(); ++oi) {
+		const int yhD = yhOwn[oi];
+		if ((gOwnCount[yhD] > 0) && !Catalog::gMobile[yhD] && (Catalog::gBuildsList[yhD].length() > 0)
+			&& (PlantClass(yhD) == PC_WATER) && PlantMakesShips(yhD) && ((PlantTier(yhD) >= 2) == (yhTier >= 2)))
+			yhN += gOwnCount[yhD];
+	}
+	for (uint ci = 0; ci < ComLen(); ++ci) {
+		const int yhC = gComDef[ci];
+		if ((gComState[ci] != CS_FINISHED) && Catalog::ValidId(yhC) && !Catalog::gMobile[yhC]
+			&& (Catalog::gBuildsList[yhC].length() > 0) && (PlantClass(yhC) == PC_WATER) && PlantMakesShips(yhC)
+			&& ((PlantTier(yhC) >= 2) == (yhTier >= 2)))
+			++yhN;
+	}
+	AllyStaticsSync();
+	for (uint s = 0; s < gAllyStDef.length(); ++s) {
+		const int yhA = gAllyStDef[s];
+		if (Catalog::ValidId(yhA) && !Catalog::gMobile[yhA] && (Catalog::gBuildsList[yhA].length() > 0)
+			&& (PlantClass(yhA) == PC_WATER) && PlantMakesShips(yhA) && ((PlantTier(yhA) >= 2) == (yhTier >= 2)))
+			++yhN;   // review 99u: an ally's yard is the team's
+	}
+	return yhN;
+}
+
+// Can this def build a yard of the owed tier?
+bool YardBuilder(int ybU, int ybTier)
+{
+	const array<int>@ ybB = Catalog::BuildsOf(ybU);
+	for (uint i = 0; i < ybB.length(); ++i) {
+		const int ybD = ybB[i];
+		if (Catalog::gAvailable[ybD] && !Catalog::gMobile[ybD] && !Catalog::gSub[ybD]
+			&& (Catalog::gBuildsList[ybD].length() > 0) && (PlantClass(ybD) == PC_WATER) && PlantMakesShips(ybD)
+			&& ((PlantTier(ybD) >= 2) == (ybTier >= 2)))
+			return true;
+	}
+	return false;
+}
+
+// The owed yard tier (0 = none), team-wide for us: needs a builder of ours that can build it.
+int YardFirstOwed()
+{
+	// review 99u: no per-frame cache (a second builder asked in the same frame must see the first yard's order)
+	if ((ai.GetTunable("apex_yard_first", TUNE_YARD_FIRST) <= 0.f) || !MapHasWater()) {
+		gYfTier = 0;
+		return 0;
+	}
+	int yfNeed = 0;
+	if (YardHave(1) + YardHave(2) == 0)
+		yfNeed = 1;
+	else if ((TopOwnPlantTier() >= 2) && (YardHave(2) == 0))
+		yfNeed = 2;
+	if (yfNeed == 0) {   // the yard stands: the clock and the give-up reset
+		gYfSince = -1;
+		gYfGaveTier = 0;
+		gYfTier = 0;
+		return 0;
+	}
+	// review 99u: a seat with no plant standing rebuilds its line first; a tier given up stays given up until a yard
+	// of it stands (overflow flapping round the waiver bar must not re-arm the hold)
+	int yfT = yfNeed;
+	if ((Factory::gFactoryCount == 0) || !WealthWaiver() || (gYfGaveTier == yfNeed))
+		yfT = 0;
+	if (yfT > 0) {
+		bool yfCan = false;
+		const array<int>@ yfOwn = OwnedDefs();
+		for (uint oi = 0; oi < yfOwn.length(); ++oi) {
+			const int yfD = yfOwn[oi];
+			if ((gOwnCount[yfD] > 0) && Catalog::gMobile[yfD] && Catalog::gBuilder[yfD] && YardBuilder(yfD, yfT)) {
+				yfCan = true;
+				break;
+			}
+		}
+		if (!yfCan)
+			yfT = 0;
+	}
+	if (yfT > 0) {
+		if (gYfSince < 0) {
+			gYfSince = ai.frame;
+		} else if (ai.frame - gYfSince > int(ai.GetTunable("apex_yard_first_s", TUNE_YARD_FIRST_S)) * SECOND) {
+			gYfGaveTier = yfT;   // owed too long with nothing started: other plants go ahead
+			AiLog(Factory::T() + "apex: plant-yard-first t=" + ai.teamId + " gave-up T" + yfT);
+			yfT = 0;
+		}
+	}
+	gYfTier = yfT;
+	return yfT;
+}
+
 Want@ ProposePlant(CCircuitUnit@ unit)
 {
 	Want w;
@@ -1905,6 +2007,13 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	// apex_air_every: an air plant carries its own yield, so past the marginal line it is still priced.
 	const bool evOn = Air::EveryOn();
 	const bool navalEx = MapHasWater() && (OwnedWaterPlants() == 0) && NavalLead();
+	const int yfOwed = YardFirstOwed();   // apex-patch (local) 99u
+	const bool yfMine = (yfOwed > 0) && YardBuilder(int(unit.circuitDef.id), yfOwed);
+	if ((yfOwed > 0) && (ai.frame >= gYfLogAt)) {
+		gYfLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: plant-yard-first t=" + ai.teamId + " owed=T" + yfOwed + " by="
+			+ unit.circuitDef.GetName() + " can=" + (yfMine ? 1 : 0) + " overflow=" + int(OverflowM()));
+	}
 	const int uid = int(unit.circuitDef.id);
 	const array<int>@ builds = Catalog::BuildsOf(uid);
 	// Expansion stream while ground remains, PLUS the production appetite a
@@ -1993,12 +2102,14 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		if (StrikeHoldsPlant(d))
 			continue;   // his 10-24: no air lab in a rush; "stop making factories and just build army from what you have"
 		const bool evAir = evOn && (dClass == PC_AIR);
+		if ((yfOwed > 0) && ((dClass != PC_WATER) || !yfMine || ((PlantTier(d) >= 2) != (yfOwed >= 2))))
+			{ PlantSkipNote(unit, d, "yard-first"); continue; }   // apex-patch (local) 99u: the owed yard first
 		// Past the line count a plant we do not run is not priced, and a copy of one we run keeps only its pad's
 		// production half: the spare-flow bound on it is the feed question the count stood in for.
 		float cBp = 0.f;
 		const float cThr = evAir ? -1.f : CopyLineMps(d, cBp);
 		const bool padCopy = cThr >= 0.f;
-		const bool overD = waterOnly && !evAir && ((dClass != PC_WATER) || !navalEx);
+		const bool overD = waterOnly && !evAir && ((dClass != PC_WATER) || !(navalEx || yfMine));   // 99u: yfMine
 		if (overD && !padCopy)
 			{ PlantSkipNote(unit, d, "overline"); continue; }
 		// A naval lead with no hand that can reach its water buys the plant
@@ -2046,7 +2157,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		if (Builder::AbortBackoff(d))
 			{ PlantSkipNote(unit, d, "backoff"); continue; }
 		if (dClass == PC_WATER) {
-			if (!NavalLead())
+			if (!NavalLead() && !yfMine)   // 99u: an owed yard is anyone's
 				continue;
 			if (!PlantMakesShips(d) && (NavShipyardDef() > 0))
 				continue;   // a hover platform is not a navy

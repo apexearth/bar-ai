@@ -1545,6 +1545,10 @@ const float TUNE_ANTI_COUNT_SCRIPT = 1.f;
 const float TUNE_ANTI_GAP_S = 180.f;
 // apex-patch (local) 99t: [x score] a nuke target in a gap.
 const float TUNE_ANTI_GAP_MUL = 100.f;
+// apex-patch (local) 99u: [toggle 0/1] while wasting on a water map, the owed shipyard (T1, then T2) before any other plant.
+const float TUNE_YARD_FIRST = 1.f;
+// apex-patch (local) 99u: [s] owed this long with nothing started, other plants go ahead.
+const float TUNE_YARD_FIRST_S = 300.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
