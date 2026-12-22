@@ -1914,10 +1914,31 @@ int gRdpHave = 0;
 float gRdpCover = 0.f;
 float gRdpMax = 0.f;
 int gRdpRefused = 0;
+// apex-patch (local) 166 (spec docs/superpowers/specs/2026-12-19-apex-raid-posts-v2-design.md)
+array<float> gRdmSumX(16, 0.f);   // loss-weighted position sum of a sector key (weight costM), faded with the lost metal
+array<float> gRdmSumZ(16, 0.f);
+array<float> gRdmSumW(16, 0.f);
+array<int> gRdpHotAt(16, -999999);
+array<string> gRdpFromS(16, "rim");
+array<int> gRdpOrdSeen;   // parallel to gRdpOrdAt: the towers of its domain standing within 300 at order time, -1 once counted built
+array<int> gRdpOrdN(2, 0);   // per domain: orders, built, refused
+array<int> gRdpBltN(2, 0);
+array<int> gRdpRefN(2, 0);
+int gRdpSumAt = 0;
 
 bool RdpOn()
 {
 	return ai.GetTunable("apex_raid_posts", TUNE_RAID_POSTS) > 0.f;
+}
+
+bool RdpV2On()   // apex-patch (local) 166
+{
+	return ai.GetTunable("apex_raidmem_v2", TUNE_RAIDMEM_V2) > 0.f;
+}
+
+int RdpHelpers()   // apex-patch (local) 166
+{
+	return int(ai.GetTunable("apex_raidmem_helpers", TUNE_RAIDMEM_HELPERS));
 }
 
 void RdpAdd(array<int>& rdL, const string& in rdN)
@@ -2053,15 +2074,27 @@ bool RdpBooking()
 // Our finished building or constructor killed by an identified (or shell-named) enemy, main.as UnitDestroyedByInner.
 void RdpNoteLoss(const AIFloat3& in rdAt, const CCircuitDef@ rdMine, const CCircuitDef@ rdAtk)
 {
-	if ((rdMine is null) || (rdAtk is null) || (rdMine.costM <= 0.f) || !RdpBooking() || !OnMap(rdAt))
+	if ((rdMine is null) || (rdMine.costM <= 0.f) || !RdpBooking() || !OnMap(rdAt))
+		return;
+	// apex-patch (local) 166: no killer (dead or unseen, a bomber's) books only when their air was seen near it just now
+	if ((rdAtk is null) && (!RdpV2On() || !AatAirSeenNear(rdAt, ai.GetTunable("apex_raidmem_air_seen_r", TUNE_RAIDMEM_AIR_SEEN_R),
+			int(ai.GetTunable("apex_raidmem_air_seen_s", TUNE_RAIDMEM_AIR_SEEN_S)) * SECOND)))
 		return;
 	if (Catalog::gMobile[int(rdMine.id)] && !Catalog::gBuilder[int(rdMine.id)])
 		return;
 	if (rdAt.distance2D(Base::gAnchor) > BaseR() + 800.f)
 		return;
-	const uint rdK = uint(RdpSector(rdAt, Base::gAnchor) * 2 + (rdAtk.IsAbleToFly() ? 1 : 0));
+	bool rdAir = (rdAtk !is null) && rdAtk.IsAbleToFly();
+	if (!rdAir && RdpV2On() && AatAirSeenNear(rdAt, ai.GetTunable("apex_raidmem_air_seen_r", TUNE_RAIDMEM_AIR_SEEN_R),
+			int(ai.GetTunable("apex_raidmem_air_seen_s", TUNE_RAIDMEM_AIR_SEEN_S)) * SECOND))
+		rdAir = true;   // apex-patch (local) 166: their air was over it
+	const uint rdK = uint(RdpSector(rdAt, Base::gAnchor) * 2 + (rdAir ? 1 : 0));
 	gRdmRaids[rdK] = RdpRaidsNow(rdK);   // 159: fade to now before the stamp moves
 	gRdmBig[rdK] = RdpBigNow(rdK);
+	const float rdFd = RdpFadeNow(rdK);   // apex-patch (local) 166: the position sums fade with the lost metal
+	gRdmSumX[rdK] = gRdmSumX[rdK] * rdFd + rdAt.x * rdMine.costM;
+	gRdmSumZ[rdK] = gRdmSumZ[rdK] * rdFd + rdAt.z * rdMine.costM;
+	gRdmSumW[rdK] = gRdmSumW[rdK] * rdFd + rdMine.costM;
 	gRdmLost[rdK] = RdpLostNow(rdK) + rdMine.costM;
 	gRdmLostAt[rdK] = ai.frame;
 	if (ai.frame - gRdmLast[rdK] > 60 * SECOND) {
@@ -2085,6 +2118,56 @@ AIFloat3 RdpPostAt(int rdSec)
 		rdP = Base::gAnchor + AIFloat3(cos(rdAng), 0.f, sin(rdAng)) * rdR;
 	}
 	return rdP;
+}
+
+// apex-patch (local) 166: the loss-weighted centre of a sector key's raids
+bool RdpCentre(uint rdK, AIFloat3& out rdC)
+{
+	if (!RdpV2On() || (gRdmSumW[rdK] <= 1.f))
+		return false;
+	rdC = AIFloat3(gRdmSumX[rdK] / gRdmSumW[rdK], 0.f, gRdmSumZ[rdK] / gRdmSumW[rdK]);
+	return OnMap(rdC);
+}
+
+// apex-patch (local) 166: the post of a sector key: the raid centre pulled apex_raidmem_pullback toward the anchor and held inside
+// BaseR, else 159's rim post
+AIFloat3 RdpPostFor(uint rdK, bool& out rdCentre)
+{
+	rdCentre = false;
+	AIFloat3 rdC;
+	if (RdpCentre(rdK, rdC)) {
+		const float rdDx = rdC.x - Base::gAnchor.x;
+		const float rdDz = rdC.z - Base::gAnchor.z;
+		const float rdDist = sqrt(rdDx * rdDx + rdDz * rdDz);
+		float rdRes = rdDist - ai.GetTunable("apex_raidmem_pullback", TUNE_RAIDMEM_PULLBACK);
+		if (rdRes < 0.f)
+			rdRes = 0.f;
+		if (rdRes > BaseR())
+			rdRes = BaseR();
+		AIFloat3 rdQ = Base::gAnchor;
+		if (rdDist > 1.f)
+			rdQ = Base::gAnchor + AIFloat3(rdDx / rdDist, 0.f, rdDz / rdDist) * rdRes;
+		if (OnMap(rdQ)) {
+			rdCentre = true;
+			return rdQ;
+		}
+	}
+	return RdpPostAt(int(rdK / 2));
+}
+
+// apex-patch (local) 166: a tower of ours the raid memory ordered at this place (the helpers' and the crew's target)
+bool RdpPostTarget(const CCircuitDef@ rdTd, const AIFloat3& in rdTp)
+{
+	if (!RdpV2On() || (rdTd is null))
+		return false;
+	RdpIds();
+	const int rdTid = int(rdTd.id);
+	if ((RdpAll(0).find(rdTid) < 0) && (RdpAll(1).find(rdTid) < 0))
+		return false;
+	for (uint rdI = 0; rdI < gRdpOrdAt.length(); ++rdI)
+		if ((ai.frame - gRdpOrdFrame[rdI] < RDP_PEND) && (gRdpOrdAt[rdI].distance2D(rdTp) <= 300.f))
+			return true;
+	return false;
 }
 
 bool RdpStageT2()
@@ -2134,14 +2217,23 @@ void RdpSettle()
 			continue;
 		array<AIFloat3> rdNear;
 		HfStanding(RdpAll(gRdpOrdDom[rdK]), gRdpOrdAt[rdK], 300.f, rdNear);
-		if (rdNear.length() > 0)
-			continue;
+		const uint rdSk = uint(RdpSector(gRdpOrdAt[rdK], Base::gAnchor) * 2 + gRdpOrdDom[rdK]);   // apex-patch (local) 166
+		if ((gRdpOrdSeen[rdK] >= 0) && (int(rdNear.length()) > gRdpOrdSeen[rdK])) {   // 166: more towers than at order time, once per order
+			gRdpOrdSeen[rdK] = -1;
+			++gRdpBltN[uint(gRdpOrdDom[rdK])];
+			RdpLog(rdSk, gRdpOrdAt[rdK], int(rdNear.length()), 0.f, "-", "built");
+		}
+		if ((gRdpOrdSeen[rdK] < 0) || (rdNear.length() > 0))
+			continue;   // counted built is never refused
+		RdpLog(rdSk, gRdpOrdAt[rdK], 0, 0.f, "-", "refused");
+		++gRdpRefN[uint(gRdpOrdDom[rdK])];
 		gRdpTriedAt.insertLast(gRdpOrdAt[rdK]);
 		gRdpTriedFrame.insertLast(ai.frame);
 		gRdpTriedDom.insertLast(gRdpOrdDom[rdK]);   // 159
 		gRdpOrdAt.removeAt(rdK);
 		gRdpOrdFrame.removeAt(rdK);
 		gRdpOrdDom.removeAt(rdK);
+		gRdpOrdSeen.removeAt(rdK);   // apex-patch (local) 166
 		++gRdpRefused;
 	}
 	for (int rdI = int(gRdpTriedAt.length()) - 1; rdI >= 0; --rdI)
@@ -2157,7 +2249,17 @@ void RdpLog(uint rdK, const AIFloat3& in rdP, int rdHave, float rdWant, const st
 	AiLog(Factory::T() + "apex: raid-mem t=" + ai.teamId + " sec=" + (rdK / 2) + " dom=" + (((rdK % 2) == 1) ? "air" : "ground")
 		+ " raids=" + int(RdpRaidsNow(rdK) + 0.5f) + " lost=" + int(RdpLostNow(rdK)) + " big=" + int(RdpBigNow(rdK))
 		+ " post=" + int(rdP.x) + "," + int(rdP.z) + " have=" + rdHave + " want=" + int(rdWant) + " def=" + rdDef
-		+ " why=" + rdWhy);
+		+ " why=" + rdWhy + " from=" + gRdpFromS[rdK] + " ev=" + rdWhy + " helpers=" + RdpHelpers());   // apex-patch (local) 166
+}
+
+// apex-patch (local) 166: orders, towers built and refused per domain, every 120 s once any order exists
+void RdpSum()
+{
+	if (!RdpV2On() || (ai.frame < gRdpSumAt) || ((gRdpOrdN[0] + gRdpOrdN[1]) <= 0))
+		return;
+	gRdpSumAt = ai.frame + 120 * SECOND;
+	AiLog(Factory::T() + "apex: raid-mem-sum t=" + ai.teamId + " ground(o=" + gRdpOrdN[0] + ",b=" + gRdpBltN[0] + ",r=" + gRdpRefN[0]
+		+ ") air(o=" + gRdpOrdN[1] + ",b=" + gRdpBltN[1] + ",r=" + gRdpRefN[1] + ")");
 }
 
 // Every 5 s: the qualifying sector and domain with the most metal lost that still wants towers.
@@ -2171,6 +2273,7 @@ void RdpRefresh()
 		return;
 	RdpIds();
 	RdpSettle();
+	RdpSum();   // apex-patch (local) 166
 	if (RdpOrdRecent(RDP_HOLD) > 0)
 		return;   // one post order in flight per seat
 	const float rdM = ai.GetTunable("apex_raid_post_m", TUNE_RAID_POST_M);
@@ -2185,7 +2288,9 @@ void RdpRefresh()
 			continue;
 		const int rdSec = int(rdK / 2);
 		const int rdDom = int(rdK % 2);
-		const AIFloat3 rdP = RdpPostAt(rdSec);
+		bool rdCen = false;
+		const AIFloat3 rdP = RdpPostFor(rdK, rdCen);   // apex-patch (local) 166: the raid centre pulled back, else the rim
+		gRdpFromS[rdK] = rdCen ? "centre" : "rim";
 		if (!gRdmQual[rdK]) {
 			gRdmQual[rdK] = true;
 			RdpLog(rdK, rdP, -1, rdMax, "-", "qualifies");
@@ -2202,6 +2307,15 @@ void RdpRefresh()
 		const int rdHave = int(rdStand.length()) + RdpOrdNear(rdP, 600.f, RDP_PEND, rdDom);
 		if (float(rdHave) >= rdMax)
 			continue;
+		// apex-patch (local) 166: a centre post waits for the sector to go quiet and the ground at it to read safe
+		if (rdCen && ((ai.frame - gRdmLast[rdK] < int(ai.GetTunable("apex_raidmem_quiet_s", TUNE_RAIDMEM_QUIET_S)) * SECOND)
+				|| Builder::SiteLiveHot(rdP))) {
+			if (ai.frame - gRdpHotAt[rdK] >= 30 * SECOND) {
+				gRdpHotAt[rdK] = ai.frame;
+				RdpLog(rdK, rdP, rdHave, rdMax, "-", "hot");
+			}
+			continue;
+		}
 		if (rdL <= rdBest)
 			continue;
 		rdBest = rdL;
@@ -2251,10 +2365,17 @@ void RdpNoteOrder()
 			gRdpOrdAt.removeAt(uint(rdI));
 			gRdpOrdFrame.removeAt(uint(rdI));
 			gRdpOrdDom.removeAt(uint(rdI));
+			gRdpOrdSeen.removeAt(uint(rdI));   // apex-patch (local) 166
 		}
 	gRdpOrdAt.insertLast(gRdpPos);
 	gRdpOrdFrame.insertLast(ai.frame);
 	gRdpOrdDom.insertLast(gRdpDom);
+	{   // apex-patch (local) 166: the towers standing now, so only a new one counts as built
+		array<AIFloat3> rdBase;
+		HfStanding(RdpAll(gRdpDom), gRdpPos, 300.f, rdBase);
+		gRdpOrdSeen.insertLast(int(rdBase.length()));
+	}
+	++gRdpOrdN[uint(gRdpDom)];
 	gRdpOk = false;   // 159: one order per refresh; the next waits for RdpRefresh (which holds RDP_HOLD)
 }
 void HfLog(const string& in hfEv, const string& in hfDef, const AIFloat3& in hfP, bool hfForce)

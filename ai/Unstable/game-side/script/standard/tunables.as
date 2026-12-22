@@ -1856,6 +1856,12 @@ const float TUNE_CONV_T1_RELIEF_N = 2.f;   // apex-patch (local) 158: T1 hands m
 const float TUNE_RAID_POSTS = 1.f;   // [toggle 0/1] apex-patch (local) 159: after apex_raidmem_from_s, raided sectors get towers on the base rim facing them (0 = off)
 const float TUNE_RAIDMEM_FROM_S = 600.f;   // apex-patch (local) 159: game seconds from which losses to an enemy are booked to a sector
 const float TUNE_RAIDMEM_HALF_S = 900.f;   // apex-patch (local) 159: half-life of a sector's lost metal
+const float TUNE_RAIDMEM_V2 = 1.f;   // [toggle 0/1] apex-patch (local) 166: raid posts stand at the loss-weighted raid centre pulled back, are ordered only once the sector is quiet and safe, and air kills book as air (0 = 159's rim post and old booking)
+const float TUNE_RAIDMEM_PULLBACK = 400.f;   // apex-patch (local) 166: the raid centre is pulled this far toward the base anchor (and held inside BaseR)
+const float TUNE_RAIDMEM_QUIET_S = 45.f;   // apex-patch (local) 166: seconds since the sector's last loss before a post is ordered
+const float TUNE_RAIDMEM_HELPERS = 4.f;   // apex-patch (local) 166: extra builders a raid-post tower takes (con-help and crew)
+const float TUNE_RAIDMEM_AIR_SEEN_R = 1500.f;   // apex-patch (local) 166: a loss books as air when enemy aircraft were seen within this of it
+const float TUNE_RAIDMEM_AIR_SEEN_S = 10.f;   // apex-patch (local) 166: ...in the last this many seconds
 const float TUNE_RAID_POST_M = 800.f;   // apex-patch (local) 159: metal lost in a sector and domain that qualifies it for a post (two raids also do)
 const float TUNE_RAID_POST_COVER = 1.5f;   // apex-patch (local) 159: the post wants tower metal near it of this x the sector's biggest raid
 const float TUNE_RAID_POST_MAX = 4.f;   // apex-patch (local) 159: towers per domain per post at most

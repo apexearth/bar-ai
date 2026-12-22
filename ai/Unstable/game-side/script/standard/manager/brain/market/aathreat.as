@@ -44,6 +44,10 @@ float gAatShare = 0.f;
 float gAatTradeS = 0.f;
 float gAatTradeM = 0.f;
 int gAatOurAirAt = -1;
+// apex-patch (local) 166: where their armed air was last seen, one slot per group (matched by place), for the raid memory's air booking
+const int AAT_SG = 32;
+array<AIFloat3> gAatSgAt(AAT_SG);
+array<int> gAatSgFr(AAT_SG, -999999);
 int gAatPanicN = 0;
 int gAatLabN = 0;
 int gAatGuardN = 0;
@@ -306,6 +310,36 @@ void AatNotePend(const CCircuitDef@ d)
 {
 	if ((d !is null) && (Catalog::gRole[int(d.id)] == int(Unit::Role::AA.type)))
 		gAatOrdM += d.costM;
+}
+
+// apex-patch (local) 166: note a group of their armed air: the slot of a group seen within 400 of here is refreshed in place, else a
+// free slot, else the oldest is evicted
+void AatSightNote(const AIFloat3& in sgAt)
+{
+	int sgBest = -1;
+	float sgBd = 400.f;
+	int sgOld = 0;
+	for (uint sgI = 0; sgI < gAatSgAt.length(); ++sgI) {
+		const float sgD = gAatSgAt[sgI].distance2D(sgAt);
+		if ((gAatSgFr[sgI] > -999999) && (sgD < sgBd)) {
+			sgBd = sgD;
+			sgBest = int(sgI);
+		}
+		if (gAatSgFr[sgI] < gAatSgFr[uint(sgOld)])
+			sgOld = int(sgI);
+	}
+	const uint sgSlot = uint((sgBest >= 0) ? sgBest : sgOld);
+	gAatSgAt[sgSlot] = sgAt;
+	gAatSgFr[sgSlot] = ai.frame;
+}
+
+// apex-patch (local) 166: their armed air was seen within aR of aAt in the last aWithin frames
+bool AatAirSeenNear(const AIFloat3& in aAt, float aR, int aWithin)
+{
+	for (uint aI = 0; aI < gAatSgAt.length(); ++aI)
+		if ((ai.frame - gAatSgFr[aI] <= aWithin) && (gAatSgAt[aI].distance2D(aAt) <= aR))
+			return true;
+	return false;
 }
 
 bool AatRecent(int at)
@@ -669,6 +703,7 @@ void AatUpdate()
 			continue;
 		airNow += airM;
 		const AIFloat3 gp = aiEnemyMgr.GetEnemyGroupPos(g);
+		AatSightNote(gp);   // apex-patch (local) 166
 		if (StakeAt(gp, r) <= 0.f)
 			continue;
 		if (airHp > 0.f)

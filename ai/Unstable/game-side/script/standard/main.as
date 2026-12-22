@@ -541,6 +541,8 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 		Military::CfNoteDeath(unit, attackerDef);
 		Military::GthNoteDeath(unit);
 	}
+	if ((attackerDef is null) && (unit.circuitDef !is null) && WasFinished(int(unit.id)))
+		Market::RdpNoteLoss(unit.GetPos(ai.frame), unit.circuitDef, null);   // apex-patch (local) 166: no killer, booked only when their air was near
 	if (attackerDef is null)
 		return;
 	Brain::NukeHitNote(unit, attackerDef);

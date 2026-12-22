@@ -1380,7 +1380,8 @@ bool CnAssign(CCircuitUnit@ cnU, const AIFloat3& in cnPos)
 		if ((cnWt !is null) && YardRefuse(cnU, cnWt.buildDef, cnWt.GetBuildPos()))   // 163: not a wet yard it cannot reach
 			continue;
 		const int cnH = CnHelpers(int(cnW.id), 1);
-		if (cnH >= cnMax)
+		const bool cnRaid = (cnWt !is null) && RdpPostTarget(cnWt.buildDef, cnWt.GetBuildPos());   // apex-patch (local) 166
+		if (cnH >= ((cnRaid && (RdpHelpers() > cnMax)) ? RdpHelpers() : cnMax))
 			continue;
 		bool cnPlant = false;
 		const float cnL = CnLeft(cnW, cnH, cnPlant);
@@ -1388,7 +1389,7 @@ bool CnAssign(CCircuitUnit@ cnU, const AIFloat3& in cnPos)
 			continue;
 		if (!FloorCanReach(cnU, cnWp) || (WalkSecTo(cnU, cnWp) > cnWalk))
 			continue;   // 161 review: the election's own reach and walk tests
-		const float cnS = cnL * (cnPlant ? 2.f : 1.f) - cnK * 0.001f;
+		const float cnS = cnL * (cnPlant ? 2.f : 1.f) - cnK * 0.001f + (cnRaid ? 100000.f : 0.f);   // 166: raid-post towers first
 		if (cnS > cnBestS) {
 			cnBestS = cnS;
 			@cnBest = cnW;

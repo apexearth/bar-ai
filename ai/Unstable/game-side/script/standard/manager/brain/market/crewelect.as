@@ -77,7 +77,10 @@ int CrewCap(Want@ w)
 {
 	if ((w.def is null) || w.def.IsMobile() || (w.kind == WK_RECLAIM) || (w.kind == WK_ASSIST))
 		return 1;
-	return int(Requests::SiteWorkerCap(w.def));
+	int crTot = int(Requests::SiteWorkerCap(w.def));
+	if (RdpPostTarget(w.def, w.pos) && (crTot < 1 + RdpHelpers()))
+		crTot = 1 + RdpHelpers();   // apex-patch (local) 166: a raid-post tower takes apex_raidmem_helpers extra hands
+	return crTot;
 }
 
 void CrewExecNote(CCircuitUnit@ unit, Want@ w, IUnitTask@ t, int leader)
