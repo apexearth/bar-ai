@@ -11,6 +11,8 @@ bool HoldsUnit(CCircuitUnit@ unit)
 {
 	ResolveDefs();
 	const int id = unit.circuitDef.id;
+	if (BsHolds(unit))   // apex-patch (local) 99m: on its one target (BsTick)
+		return true;
 	if (Market::LiftHolds(unit))
 		return true;
 	if (IsLookDef(id) && (ShellLook(unit) || AtomicLookHolds(unit) || LookDispatch(unit)))
@@ -980,8 +982,11 @@ void Update()
 	// getting really close and danger is high. We will certainly lose a lot
 	// of air if the enemy has flak trucks."
 	if (airCtl) {
-		const bool defendHome = Military::BaseContested()
-			&& (EnemyAACost() < ai.GetTunable("apex_bomb_defend_aa", TUNE_BOMB_DEFEND_AA));
+		BsTick();   // apex-patch (local) 99m
+		// apex-patch (local) 99m: defend while an invader stands in our or an ally's base, regardless of AA (user
+		// 2026-12-10); the stock test read influence at the home point only, against the map-wide AA.
+		const bool defendHome = BsOn() ? (gBsInvN > 0) : (Military::BaseContested()
+			&& (EnemyAACost() < ai.GetTunable("apex_bomb_defend_aa", TUNE_BOMB_DEFEND_AA)));
 		gDefendHome = defendHome;
 		// EVERY bomber tier, not just the two basic ones: the heavy (index 0)
 		// and the atomic (3) were given ANTI_STAT once at Release and never

@@ -105,7 +105,7 @@ void BuildWave()
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
-			if ((us[k] is null) || Covering(us[k].id))
+			if ((us[k] is null) || Covering(us[k].id) || BsHolds(us[k]))   // apex-patch (local) 99m: a held bomber stays on its target
 				continue;
 			if (gth && OnMap(gatherAt) && (us[k].GetPos(ai.frame).distance2D(gatherAt) > gatherR)) {
 				IUnitTask@ ut = us[k].task;
@@ -318,6 +318,7 @@ int EscortWant()
 // while they were away, instead of hovering wherever the last bomb dropped.
 void RecallWave()
 {
+	BsReleaseAll(0, "run end");   // apex-patch (local) 99m: raid holds end before the recall orders
 	if (!Builder::gHomeSet)
 		return;
 	int kept = 0;
@@ -329,7 +330,7 @@ void RecallWave()
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
-			if ((us[k] is null) || !InWave(us[k].id))
+			if ((us[k] is null) || !InWave(us[k].id) || BsHolds(us[k]))   // apex-patch (local) 99m: defenders keep their order
 				continue;
 			// Past the point of no return the bomb task presses on; a raw move
 			// home here only flip-flops against it (the wave "circling").
@@ -347,6 +348,327 @@ void RecallWave()
 			+ " bombers past the point of no return press on");
 	AiLog(Factory::T() + "apex: air run end t=" + ai.teamId + " arrived=" + (gWaveArrived ? 1 : 0)
 		+ " left=" + gWaveBombers + "/" + gWaveLaunched + " pressed=" + kept);
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 99m: A BOMBER KEEPS ONE TARGET UNTIL IT DIES (user 2026-12-10: "only retarget when their
+// primary target is dead, or they are dead"). The DLL's bomb task re-picks every update, so a raid bomber that has
+// reached the strike cell is taken off it and held on one enemy eco or production building ("target Eco and
+// production facilities, don't bother with units"); a bomber at home is held on one invader of our or an ally's base
+// ("if invaders in bot base or ally base, attack regardless of aa"). Re-aimed only when its target is gone.
+//------------------------------------------------------------------------------
+array<int> gBsUnit;       // held bomber ids
+array<int> gBsTarget;     // the enemy id each is on
+array<int> gBsMode;       // 0 raid, 1 defend
+array<float> gBsAlpha;    // its damage per pass, for the cover count
+int gBsNextAt = 0;
+int gBsLogAt = 0;
+int gBsInvN = 0;          // invaders at the last tick (the doctrine's defend trigger)
+int gBsInvOwn = 0;
+int gBsInvAlly = 0;
+int gBsReaims = 0, gBsKills = 0, gBsReleased = 0, gBsRefused = 0, gBsTaken = 0;
+
+bool BsOn()
+{
+	return ai.GetTunable("apex_bomb_stick", TUNE_BOMB_STICK) > 0.f;
+}
+
+bool BsHolds(CCircuitUnit@ unit)
+{
+	return (gBsUnit.length() > 0) && (gBsUnit.find(int(unit.id)) >= 0);
+}
+
+// A raid target: a building that extracts, generates, converts, stores or builds.
+bool BsEcoDef(int d)
+{
+	if (!Catalog::ValidId(d) || Catalog::gMobile[d])
+		return false;
+	return (Catalog::gExtractsM[d] > 0.f) || (Catalog::gMakeM[d] > 0.f) || (Catalog::gMakeE[d] > 0.f)
+		|| (Catalog::gConvCapacity[d] > 0.f) || (Catalog::gStoreM[d] > 0.f) || (Catalog::gStoreE[d] > 0.f)
+		|| (Catalog::gBuildsList[d].length() > 0) || (Catalog::gBuildPower[d] > 0.f);
+}
+
+// Still in our enemy list and not marked dead (the flags military/foemem.as drops on).
+bool BsAlive(int tid)
+{
+	const int bsLos = aiEnemyMgr.GetEnemyUnitLos(tid);
+	return (bsLos >= 0) && ((bsLos & (8 | 32 | 64)) == 0);
+}
+
+float BsAlphaOf(int d)
+{
+	if (!Catalog::ValidId(d))
+		return 1.f;
+	if (Catalog::gSurfAlpha[d] > 0.f)
+		return Catalog::gSurfAlpha[d];
+	return (Catalog::gAlpha[d] > 0.f) ? Catalog::gAlpha[d] : 1.f;
+}
+
+// Sorted insert, highest key first.
+void BsInsert(array<int>& ids, array<int>& defs, array<float>& keys, int tid, int d, float key)
+{
+	uint bsAt = keys.length();
+	while ((bsAt > 0) && (keys[bsAt - 1] < key))
+		--bsAt;
+	ids.insertAt(bsAt, tid);
+	defs.insertAt(bsAt, d);
+	keys.insertAt(bsAt, key);
+}
+
+// The first target in order whose held bombers' damage is still short of its health; when all are covered, the first.
+int BsPick(const array<int>& in ids, const array<int>& in defs)
+{
+	for (uint bsI = 0; bsI < ids.length(); ++bsI) {
+		float bsDmg = 0.f;
+		for (uint bsJ = 0; bsJ < gBsTarget.length(); ++bsJ) {
+			if (gBsTarget[bsJ] == ids[bsI])
+				bsDmg += gBsAlpha[bsJ];
+		}
+		if (bsDmg < Catalog::gHealth[defs[bsI]])
+			return ids[bsI];
+	}
+	return (ids.length() > 0) ? ids[0] : -1;
+}
+
+// Hold a bomber on one target. The entry goes in BEFORE RemoveUnit (as Vanguard's gFlightOut does): leaving the task
+// can re-elect it at once, and HoldsUnit must already answer "held".
+bool BsTake(CCircuitUnit@ u, int mode, int tid)
+{
+	gBsUnit.insertLast(int(u.id));
+	gBsTarget.insertLast(tid);
+	gBsMode.insertLast(mode);
+	gBsAlpha.insertLast(BsAlphaOf(int(u.circuitDef.id)));
+	IUnitTask@ bsT = u.task;
+	if (bsT !is null)
+		bsT.RemoveUnit(u);
+	u.SetScriptFree(true);
+	if (u.CmdAttackEnemy(tid)) {
+		++gBsTaken;
+		return true;
+	}
+	++gBsRefused;
+	BsRelease(gBsUnit.length() - 1);
+	return false;
+}
+
+// Back to the election: SetScriptFree off, and a stop so the idle event re-elects it.
+void BsRelease(uint i)
+{
+	if (i >= gBsUnit.length())
+		return;
+	CCircuitUnit@ u = ai.GetTeamUnit(Id(gBsUnit[i]));
+	gBsUnit.removeAt(i);
+	gBsTarget.removeAt(i);
+	gBsMode.removeAt(i);
+	gBsAlpha.removeAt(i);
+	++gBsReleased;
+	if (u !is null) {
+		u.SetScriptFree(false);
+		u.CmdStop();
+	}
+}
+
+// mode -1: every hold; else only that mode's.
+void BsReleaseAll(int mode, const string& in why)
+{
+	int bsN = 0;
+	for (uint i = gBsUnit.length(); i > 0; --i) {
+		if ((mode < 0) || (gBsMode[i - 1] == mode)) {
+			BsRelease(i - 1);
+			++bsN;
+		}
+	}
+	if (bsN > 0)
+		AiLog(Factory::T() + "apex: bomb-stick t=" + ai.teamId + " released=" + bsN + " why=" + why
+			+ " taken=" + gBsTaken + " reaims=" + gBsReaims + " kills=" + gBsKills + " refused=" + gBsRefused);
+}
+
+// Any raid bomber still held on a target (99n keeps the run going while one is).
+bool BsRaidBusy()
+{
+	return gBsMode.find(0) >= 0;
+}
+
+// The radius a base is defended in: where HoldHome gathers bombers.
+float BsBaseR()
+{
+	float bsR = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R) * 1.5f;
+	if (aiMilitaryMgr.GetBaseDefRange() > bsR)
+		bsR = aiMilitaryMgr.GetBaseDefRange();
+	return bsR;
+}
+
+void BsTick()
+{
+	if (!BsOn()) {
+		if (gBsUnit.length() > 0)
+			BsReleaseAll(-1, "off");
+		gBsInvN = 0;
+		return;
+	}
+	if (ai.frame < gBsNextAt)
+		return;
+	gBsNextAt = ai.frame + 2 * SECOND;
+	for (uint i = gBsUnit.length(); i > 0; --i) {
+		if (ai.GetTeamUnit(Id(gBsUnit[i - 1])) is null) {
+			gBsUnit.removeAt(i - 1);
+			gBsTarget.removeAt(i - 1);
+			gBsMode.removeAt(i - 1);
+			gBsAlpha.removeAt(i - 1);
+		}
+	}
+	const float clR = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
+	const float baseR = BsBaseR();
+	// The bases defended: ours first, then each Apex ally's published home, nearest first.
+	// ACCEPTED: a human ally publishes no home and is not covered; a dead ally's home stays covered (harmless).
+	array<AIFloat3> bases;
+	if (Builder::gHomeSet)
+		bases.insertLast(Builder::gHomePos);
+	array<Id>@ bsMates = ai.GetTeamIds();
+	for (uint m = 0; (bsMates !is null) && (m < bsMates.length()); ++m) {
+		const int mate = int(bsMates[m]);
+		if (mate == ai.teamId)
+			continue;
+		const float hx = ai.ReadTeamValue(mate, "homex", -1.f);
+		const float hz = ai.ReadTeamValue(mate, "homez", -1.f);
+		if ((hx < 0.f) || (hz < 0.f))
+			continue;
+		const AIFloat3 hp(hx, 0.f, hz);
+		uint bsAt = bases.length();
+		while (Builder::gHomeSet && (bsAt > 1)
+			&& (bases[bsAt - 1].distance2D(Builder::gHomePos) > hp.distance2D(Builder::gHomePos)))
+			--bsAt;
+		bases.insertAt(bsAt, hp);
+	}
+	const bool raidOn = gStrike && gStrikeHas;
+	array<int> rId, rDef;
+	array<float> rKey;
+	array<int> dId, dDef;
+	array<float> dKey;
+	array<int> bsGone;   // buildings remembered where our sight now shows nothing: dead out of view
+	int invOwn = 0;
+	const int total = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int e = 0; e < total; ++e) {
+		const int d = aiEnemyMgr.GetEnemyUnitDefAt(e);
+		if (!Catalog::ValidId(d))
+			continue;
+		const int los = aiEnemyMgr.GetEnemyUnitLosAt(e);
+		if ((los < 0) || ((los & (8 | 32 | 64)) != 0))
+			continue;
+		const AIFloat3 ep = aiEnemyMgr.GetEnemyUnitPosAt(e);
+		const int eid = int(aiEnemyMgr.GetEnemyUnitIdAt(e));
+		// a geo killed out of our sight stays in the list as a ghost; held on it, a bomber attacked empty ground
+		// (user 2026-12-10). Seen ground without the building in sight means it is gone.
+		if (!Catalog::gMobile[d] && ((los & 1) == 0) && ai.IsPosInLos(ep)) {
+			bsGone.insertLast(eid);
+			continue;
+		}
+		if (raidOn && BsEcoDef(d) && (ep.distance2D(gStrikeAt) <= clR))
+			BsInsert(rId, rDef, rKey, eid, d, Catalog::gCostM[d]);
+		if (Catalog::gFlyer[d] || ((los & 3) == 0))
+			continue;
+		// not worth a bomber: an unarmed builder (res bots, constructors) in a base (user 2026-12-10: "exclude them")
+		if ((Catalog::gBuildPower[d] > 0.f) && ((Catalog::gMaxRange[d] <= 0.f) || (Catalog::gDps[d] <= 0.f)))
+			continue;
+		for (uint b = 0; b < bases.length(); ++b) {
+			if (ep.distance2D(bases[b]) > baseR)
+				continue;
+			// ACCEPTED: invaders are bombed regardless of their AA (user's ruling 2026-12-10).
+			BsInsert(dId, dDef, dKey, eid, d, Catalog::gCostM[d] - float(b) * 1.0e7f);
+			if (Builder::gHomeSet && (b == 0))
+				++invOwn;
+			break;
+		}
+	}
+	gBsInvN = int(dId.length());
+	gBsInvOwn = invOwn;
+	gBsInvAlly = gBsInvN - invOwn;
+	if (gBsInvN == 0)
+		BsReleaseAll(1, "clear");
+	if (!raidOn)
+		BsReleaseAll(0, "noraid");
+	// Held bombers: kept while the target stands (a defender's also while it is still inside a defended base).
+	for (uint i = gBsUnit.length(); i > 0; --i) {
+		const uint k = i - 1;
+		const bool isDef = (gBsMode[k] == 1);
+		const bool alive = BsAlive(gBsTarget[k]) && (bsGone.find(gBsTarget[k]) < 0);
+		if (alive && (!isDef || (dId.find(gBsTarget[k]) >= 0))) {
+			// an order the engine dropped (rearm, a ghost, no path) is given again, or the hold ends
+			CCircuitUnit@ ku = ai.GetTeamUnit(Id(gBsUnit[k]));
+			if ((ku !is null) && (ku.CmdQueueSize() == 0) && !ku.CmdAttackEnemy(gBsTarget[k])) {
+				++gBsRefused;
+				BsRelease(k);
+			}
+			continue;
+		}
+		if (!alive)
+			++gBsKills;
+		CCircuitUnit@ u = ai.GetTeamUnit(Id(gBsUnit[k]));
+		gBsTarget[k] = -1;   // off the cover count while it picks
+		int nt = isDef ? BsPick(dId, dDef) : BsPick(rId, rDef);
+		if ((u !is null) && (nt >= 0) && u.CmdAttackEnemy(nt)) {
+			gBsTarget[k] = nt;
+			++gBsReaims;
+		} else {
+			BsRelease(k);
+		}
+	}
+	// New holds: wave bombers that reached the cell; bombers at home while a base is invaded. The bomber slots
+	// only (v0.5.28: StrikeDef 0-2; 3 and 4 are fighters), and only planes the model commands.
+	for (int s = 0; s < 3; ++s) {
+		CCircuitDef@ sd = StrikeDef(s);
+		if (sd is null)
+			continue;
+		array<CCircuitUnit@>@ us = Commanded(sd, Builder::gHomePos, 0.f);
+		if (us is null)
+			continue;
+		for (uint k = 0; k < us.length(); ++k) {
+			CCircuitUnit@ u = us[k];
+			if ((u is null) || BsHolds(u))
+				continue;
+			const AIFloat3 up = u.GetPos(ai.frame);
+			const bool inWave = gStrike && InWave(u.id);
+			if (inWave) {
+				if (raidOn && (rId.length() > 0) && (up.distance2D(gStrikeAt) <= clR))
+					BsTake(u, 0, BsPick(rId, rDef));
+				continue;
+			}
+			if ((gBsInvN > 0) && Builder::gHomeSet && (up.distance2D(Builder::gHomePos) <= baseR))
+				BsTake(u, 1, BsPick(dId, dDef));
+		}
+	}
+	if ((ai.frame >= gBsLogAt) && ((gBsUnit.length() > 0) || (gBsInvN > 0))) {
+		gBsLogAt = ai.frame + 60 * SECOND;
+		int nRaid = 0;
+		for (uint i = 0; i < gBsMode.length(); ++i)
+			if (gBsMode[i] == 0)
+				++nRaid;
+		AiLog(Factory::T() + "apex: bomb-stick t=" + ai.teamId
+			+ " mode=" + ((gBsInvN > 0) ? "defend" : "raid")
+			+ " held=" + gBsUnit.length() + " raidHeld=" + nRaid + " raidT=" + rId.length()
+			+ " invaders=" + gBsInvN + " own=" + gBsInvOwn + " ally=" + gBsInvAlly + " bases=" + bases.length()
+			+ " taken=" + gBsTaken + " reaims=" + gBsReaims + " kills=" + gBsKills
+			+ " released=" + gBsReleased + " refused=" + gBsRefused);
+	}
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 99m: A POINT BEHIND THE ARMY FRONT, home + frac x (army front - home); false with no army
+// front. v0.5.23 patrolled the heavy bomber tier there; v0.5.28 flies heavies as gunships, so only the point
+// stays (110's gun-guard uses it).
+//------------------------------------------------------------------------------
+bool HeavyPatrolPoint(AIFloat3 &out pt)
+{
+	pt = Builder::gHomePos;
+	if (!Builder::gHomeSet)
+		return false;
+	AIFloat3 hpFront;
+	if ((Builder::ArmyFront(hpFront) < 0.f) || !OnMap(hpFront))
+		return false;
+	const float hpF = ai.GetTunable("apex_heavy_patrol_frac", TUNE_HEAVY_PATROL_FRAC);
+	pt.x = Builder::gHomePos.x + hpF * (hpFront.x - Builder::gHomePos.x);
+	pt.z = Builder::gHomePos.z + hpF * (hpFront.z - Builder::gHomePos.z);
+	return OnMap(pt);
 }
 
 }  // namespace Air
