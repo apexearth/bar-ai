@@ -1735,15 +1735,18 @@ const float TUNE_GUN_STARVE = 0.25f;
 // apex-patch (local) 99r: [share] of the guns' full fire rate asked of the energy economy while starved.
 const float TUNE_GUN_FIRE_SHARE = 1.f;
 // apex-patch (local) 99r: [E] energy per shot and [E/s] at full rate, from this game version's unit files
-// (override per def with apex_gun_shot_e_<name>, apex_gun_rate_e_<name>). Starfall's charger feeds its salvo: shot 0.
+// (override per def with apex_gun_shot_e_<name>, apex_gun_rate_e_<name>). apex-patch (local) 233: Starfall's salvo draws 360,000 E at
+// once (energypershot, 63 shots per 14 s reload); its charger weapon is 0 E and no game gadget charges the gun. With apex_gun_store_early 0 its shot stays 0, as 99r left it.
 const float TUNE_GUN_SHOT_E_ARMVULC = 15000.f;
 const float TUNE_GUN_SHOT_E_CORBUZZ = 18000.f;
-const float TUNE_GUN_SHOT_E_LEGSTARFALL = 0.f;
+const float TUNE_GUN_SHOT_E_LEGSTARFALL = 360000.f;
 const float TUNE_GUN_SHOT_E_OTHER = 20000.f;
 const float TUNE_GUN_RATE_E_ARMVULC = 25000.f;
 const float TUNE_GUN_RATE_E_CORBUZZ = 24000.f;
 const float TUNE_GUN_RATE_E_LEGSTARFALL = 25714.f;
 const float TUNE_GUN_RATE_E_OTHER = 25000.f;
+// apex-patch (local) 233: [toggle 0/1] a seat that has a super cannon ordered, framed or standing wants energy storage of its largest shot x 1.2, from the order on, not held while metal is short and without the starve test or the converter-level division; 0 = 99r as installed
+const float TUNE_GUN_STORE_EARLY = 1.f;
 // apex-patch (local) 99t: [silos] past this many team silos (ours + allies'), bombers hunt enemy anti-nukes.
 const float TUNE_ANTI_HUNT_SILOS = 10.f;
 // apex-patch (local) 99t: [x cost] an enemy anti-nuke's bomber value while hunting.
@@ -2876,6 +2879,8 @@ const float TUNE_OUTPOST_WET_R = 900.f;    // [elmos] apex-patch (local) 222: a 
 const float TUNE_LR_BEHIND_N = 5.f;
 // apex-patch (local) 223: ...this far from the turret, on the side away from the enemy
 const float TUNE_LR_BEHIND_D = 350.f;
+// apex-patch (local) 233: [toggle 0/1] a plain long-range cannon's site must reach remembered enemy structure metal (within 0.9 of its range): 223's turret points that reach nothing are skipped, else the site walks from our base toward the nearest enemy structure to the first safe point in reach; 0 = 223 as installed
+const float TUNE_LR_REACH = 1.f;
 // apex-patch (local) 227: [toggle 0/1] Supreme Isthmus only: two cut-off plateaus and two underwater pairs of 2 extractors may found an outpost from 2, end at 0, crew only by path-data reach; 0 = 224 as installed
 const float TUNE_OUTPOST_ISLE = 1.f;
 // apex-patch (local) 228: [toggle 0/1] Supreme Isthmus only: one seat of our team per plateau (the nearest with an air plant or air constructor) orders an air constructor if it has none and claims the plateau's two extractor spots, then one anti-air tower, by force; 0 = 227 as installed (apex_outpost_isle 0 turns it off too)

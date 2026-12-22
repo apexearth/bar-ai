@@ -2537,6 +2537,24 @@ Want@ ProposeStorage(CCircuitUnit@ unit, float eWasted)
 	return w;
 }
 
+// apex-patch (local) 99r (233: the block of ProposeConvert, as a function): storage for a super gun's shot, or null.
+// 233: with apex_gun_store_early the energy the bank is short of is what the store is worth (GunAskE is 0 until a gun starves).
+Want@ GunStoreWant(CCircuitUnit@ unit)
+{
+	const float gsNeed = GunStoreNeedE();
+	if ((gsNeed <= 0.f) || (Eco::EStor() >= gsNeed))
+		return null;
+	float gsAsk = GunAskE();
+	if (GunEarlyOn() && (gsNeed - Eco::EStor() > gsAsk))
+		gsAsk = gsNeed - Eco::EStor();
+	gStoreWhy = "gun";
+	Want@ gsW = ProposeStorage(unit, gsAsk);
+	gStoreWhy = "conv";
+	if ((gsW !is null) && (gsW.value > 0.f))
+		return gsW;
+	return null;
+}
+
 Want@ ProposeConvert(CCircuitUnit@ unit)
 {
 	Want w;
@@ -2546,17 +2564,17 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		if (esFw !is null)
 			return esFw;
 	}
+	if (GunEarlyOn()) {   // apex-patch (local) 233: a super cannon's bank is asked for ahead of the rich-bank pause
+		Want@ gsEw = GunStoreWant(unit);
+		if (gsEw !is null)
+			return gsEw;
+	}
 	if (HandsRichConvPause())   // apex-patch (local) 165
 		return w;   // apex-patch (local) 154: a rich bank orders no new makers (and eats none: 147's no-reclaim rule holds)
-	{   // apex-patch (local) 99r: a starved super gun needs a bank that holds its shot
-		const float gsNeed = GunStoreNeedE();
-		if ((gsNeed > 0.f) && (Eco::EStor() < gsNeed)) {
-			gStoreWhy = "gun";
-			Want@ gsW = ProposeStorage(unit, GunAskE());
-			gStoreWhy = "conv";
-			if ((gsW !is null) && (gsW.value > 0.f))
-				return gsW;
-		}
+	if (!GunEarlyOn()) {   // apex-patch (local) 99r: a starved super gun needs a bank that holds its shot; 233: moved up (above) while apex_gun_store_early is on
+		Want@ gsW = GunStoreWant(unit);
+		if (gsW !is null)
+			return gsW;
 	}
 	{   // apex-patch (local) 147: the converter floor
 		Want@ cvfFw = ConvFloorWant(unit);
@@ -3090,6 +3108,12 @@ Want@ ProposeStore(CCircuitUnit@ unit)
 // def. Starved = the bank under one shot (a charged gun, shot 0: income under pull), as a 60 s running share; at
 // apex_gun_starve the deficit floor adds the guns' rate and storage is wanted up to a shot over the converter level.
 //------------------------------------------------------------------------------
+// apex-patch (local) 233: the storage target follows the shot from the order on (spec 2026-12-22-apex-cannon-reach-gun-storage-design.md)
+bool GunEarlyOn()
+{
+	return ai.GetTunable("apex_gun_store_early", TUNE_GUN_STORE_EARLY) > 0.f;
+}
+
 float GunShotDefault(const string& in gn)
 {
 	if (gn == "armvulc")
@@ -3097,7 +3121,7 @@ float GunShotDefault(const string& in gn)
 	if (gn == "corbuzz")
 		return TUNE_GUN_SHOT_E_CORBUZZ;
 	if (gn == "legstarfall")
-		return TUNE_GUN_SHOT_E_LEGSTARFALL;
+		return GunEarlyOn() ? TUNE_GUN_SHOT_E_LEGSTARFALL : 0.f;   // apex-patch (local) 233: switch 0 = Starfall's shot 0, as 99r
 	return TUNE_GUN_SHOT_E_OTHER;
 }
 
@@ -3152,13 +3176,30 @@ void GunSample()
 		const float gs = GunShotE(gd);
 		if (gs > gGunShotMax)
 			gGunShotMax = gs;
-		const bool gStarved = (gs > 0.f) ? (Eco::ECur() < gs) : (Eco::EInc() < Eco::EPull());
+		bool gStarved = (gs > 0.f) ? (Eco::ECur() < gs) : (Eco::EInc() < Eco::EPull());
+		if (GunEarlyOn() && (gs > 0.f) && (Eco::EStor() * ConvLevel() < gs))   // apex-patch (local) 233 (review): a bank that cannot hold the shot is storage's to fix, not generation's
+			gStarved = (Eco::EInc() < Eco::EPull());
 		if (gStarved)
 			gStarvedN += float(gc);
 	}
+	if (GunEarlyOn()) {   // apex-patch (local) 233: super cannons ordered or framed count for the shot (not for rate or starve), read as EStoreLive reads the live orders
+		for (uint gqI = 0; gqI < Requests::gLive.length(); ++gqI) {
+			IUnitTask@ gqT = Requests::gLive[gqI];
+			if ((gqT is null) || gqT.IsDead() || (gqT.buildDef is null))
+				continue;
+			if ((Requests::Workers(gqT) == 0) && (ai.frame - Requests::gLiveAt[gqI] > 60 * SECOND))
+				continue;   // an order with no worker for a minute is stuck
+			const int gqD = int(gqT.buildDef.id);
+			if (!IsSuperGun(gqD))
+				continue;
+			const float gqS = GunShotE(gqD);
+			if (gqS > gGunShotMax)
+				gGunShotMax = gqS;
+		}
+	}
 	const float gNow = (gGunN > 0) ? (gStarvedN / float(gGunN)) : 0.f;
 	gGunStarve += (gNow - gGunStarve) / 60.f;
-	if ((gGunN > 0) && (ai.frame >= gGunLogAt)) {
+	if (((gGunN > 0) || (gGunShotMax > 0.f)) && (ai.frame >= gGunLogAt)) {   // apex-patch (local) 233: also while a gun is only ordered
 		gGunLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: gun-energy t=" + ai.teamId + " guns=" + gGunN + " shot=" + int(gGunShotMax)
 			+ " rate=" + int(gGunRate) + " stor=" + int(Eco::EStor()) + " cur=" + int(Eco::ECur())
@@ -3180,6 +3221,10 @@ float GunAskE()
 
 float GunStoreNeedE()
 {
+	if (GunEarlyOn()) {   // apex-patch (local) 233: the largest shot of the seat's super cannons x 1.2, from the order on; no starve test, no converter-level division
+		GunSample();
+		return (gGunShotMax > 0.f) ? (gGunShotMax * 1.2f) : 0.f;
+	}
 	if (!GunStarved() || (gGunShotMax <= 0.f))
 		return 0.f;
 	const float gLevel = ConvLevel();

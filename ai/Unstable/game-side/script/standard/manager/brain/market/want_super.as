@@ -522,6 +522,131 @@ void LbhBases(array<AIFloat3>& lbB)
 	}
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 233 (spec docs/superpowers/specs/2026-12-22-apex-cannon-reach-gun-storage-design.md): A PLAIN CANNON'S SITE
+// MUST REACH WHAT IT IS PRICED ON. 223's point behind the turret nearest the gate choke stood 6,000+ from their base on
+// Glitters Extended and every priced cannon read inReachM 0. A turret point that holds no remembered enemy structure metal
+// within 0.9 of the cannon's range is skipped; with none left (or, with 223 off, a stock site that reaches nothing) the site
+// walks from our base toward the nearest known enemy structure, in 256 steps, to the first safe point in reach.
+// ACCEPTED: the reading is remembered metal, so a base never seen gives no walk and today's site stands.
+//------------------------------------------------------------------------------
+array<bool> gLbhWalk(ai.GetDefCount() + 1, false);   // this def's last site was a reach-walk point (the 223 gates read LbhHeldFor)
+int gLrReachLogAt = 0;
+
+bool LrReachOn()
+{
+	return ai.GetTunable("apex_lr_reach", TUNE_LR_REACH) > 0.f;
+}
+
+// 223's gates (99r's move-up, lr-behind-none, 203's home fallback) hold while 223 is active and the def's site is not a walk point
+bool LbhHeldFor(int d)
+{
+	if (!LbhActive())
+		return false;
+	return !(Catalog::ValidId(d) && gLbhWalk[uint(d)]);
+}
+
+void LrReachLog(int d, const string& in src, const AIFloat3& in at, float inM, const string& in why)
+{
+	if (ai.frame < gLrReachLogAt)
+		return;
+	gLrReachLogAt = ai.frame + 30 * SECOND;
+	const CCircuitDef@ lrCd = Catalog::Def(d);
+	AiLog(Factory::T() + "apex: lr-reach t=" + ai.teamId + " def=" + ((lrCd is null) ? "?" : lrCd.GetName()) + " src=" + src
+		+ " at=" + int(at.x) + "," + int(at.z) + " inM=" + int(inM) + " why=" + why);
+}
+
+// the first point on the line from our base to the nearest known enemy structure whose 0.9-range circle holds enemy structure
+// metal; off-map when the walk stops first (map edge, forward limit, unsafe or banned point) or no structure is known
+AIFloat3 LrReachSite(CCircuitUnit@ unit, int d, string &out lrWhy)
+{
+	const AIFloat3 lrNone(-1.f, 0.f, -1.f);
+	lrWhy = "no-anchor";
+	if ((unit is null) || !Catalog::ValidId(d) || !Base::gAnchorSet || !OnMap(Base::gAnchor))
+		return lrNone;
+	const float lrR = 0.9f * Catalog::gMaxRange[d];
+	if (lrR <= 1.f) {
+		lrWhy = "no-range";
+		return lrNone;
+	}
+	lrWhy = "no-struct";
+	bool lrHave = false;
+	float lrBd = 0.f;
+	AIFloat3 lrFoe;
+	const int lrTot = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int e = 0; e < lrTot; ++e) {   // their structures, as LbhBases reads the list
+		const int ed = aiEnemyMgr.GetEnemyUnitDefAt(e);
+		if ((ed <= 0) || (ed > Catalog::gDefCount) || Catalog::gMobile[ed])
+			continue;
+		const int lrLos = aiEnemyMgr.GetEnemyUnitLosAt(e);
+		if ((lrLos < 0) || ((lrLos & (8 | 32 | 64)) != 0))
+			continue;
+		const AIFloat3 lrEp = aiEnemyMgr.GetEnemyUnitPosAt(e);
+		if (!OnMap(lrEp))
+			continue;
+		const float lrDd = Base::gAnchor.distance2D(lrEp);
+		if (!lrHave || (lrDd < lrBd)) {
+			lrHave = true;
+			lrBd = lrDd;
+			lrFoe = lrEp;
+		}
+	}
+	if (!lrHave || (lrBd < 1.f))
+		return lrNone;
+	const float lrFwd = BgOn() ? ai.GetTunable("apex_super_gun_fwd", TUNE_SUPER_GUN_FWD) : ai.GetTunable("apex_lrpc_fwd_max", TUNE_LRPC_FWD_MAX);
+	const float lrDx = (lrFoe.x - Base::gAnchor.x) / lrBd;
+	const float lrDz = (lrFoe.z - Base::gAnchor.z) / lrBd;
+	lrWhy = "short";
+	for (float lrS = 256.f; lrS < lrBd; lrS += 256.f) {
+		const AIFloat3 lrP(Base::gAnchor.x + lrDx * lrS, 0.f, Base::gAnchor.z + lrDz * lrS);
+		if (!OnMap(lrP)) {
+			lrWhy = "offmap";
+			break;
+		}
+		if (Military::ForwardFraction(lrP) > lrFwd) {
+			lrWhy = "fwd";
+			break;
+		}
+		if (!ai.BuildSiteSafe(unit, lrP)) {
+			lrWhy = "unsafe";
+			break;
+		}
+		if (LrBanned(d, lrP)) {   // apex-patch (local) 233 (review): a banned spot is stepped past, not the end of the walk
+			lrWhy = "banned";
+			continue;
+		}
+		if (aiEnemyMgr.GetEnemyStructCostAt(lrP, lrR) > 0.f) {
+			lrWhy = "ok";
+			return lrP;
+		}
+	}
+	return lrNone;
+}
+
+// 223 off (or no behind point): the site a plain cannon gets is the stock one if it reaches, else the walk's, else the stock one
+AIFloat3 LrReachPick(CCircuitUnit@ unit, int d, const AIFloat3& in site)
+{
+	if (Catalog::ValidId(d))
+		gLbhWalk[uint(d)] = false;
+	if (!LrReachOn() || !LrPlain(d))
+		return site;
+	const float rpR = 0.9f * Catalog::gMaxRange[d];
+	const float rpIn = (OnMap(site) && (rpR > 1.f)) ? aiEnemyMgr.GetEnemyStructCostAt(site, rpR) : 0.f;
+	if (rpIn > 0.f) {
+		LrReachLog(d, "stock", site, rpIn, "ok");
+		return site;
+	}
+	string rpWhy;
+	const AIFloat3 rpW = LrReachSite(unit, d, rpWhy);
+	if (OnMap(rpW)) {
+		gLbhWalk[uint(d)] = true;
+		LrReachLog(d, "walk", rpW, aiEnemyMgr.GetEnemyStructCostAt(rpW, rpR), rpWhy);
+		return rpW;
+	}
+	LrReachLog(d, "stock", site, rpIn, rpWhy);
+	return site;
+}
+
 // The point behind a turret, or an off-map point when no turret gives one. Called only while LbhActive().
 AIFloat3 LbhSite(CCircuitUnit@ unit, CCircuitDef@ def, const AIFloat3& in stock)
 {
@@ -539,6 +664,9 @@ AIFloat3 LbhSite(CCircuitUnit@ unit, CCircuitDef@ def, const AIFloat3& in stock)
 		lbFoe = Front::FoeAnchor();
 	const bool lbFoeOk = OnMap(lbFoe) && ((lbFoe.x > 1.f) || (lbFoe.z > 1.f));
 	const float lbFwdMax = ai.GetTunable("apex_super_gun_fwd", TUNE_SUPER_GUN_FWD);
+	const bool lbReachOn = !lbSuper && LrReachOn();   // apex-patch (local) 233: a plain cannon's turret point must reach enemy structure
+	if (Catalog::ValidId(lbD))
+		gLbhWalk[uint(lbD)] = false;   // 233: this site is a turret point (or none) unless the reach walk below says otherwise
 	AIFloat3 lbBest = lbNone;
 	int lbBestTier = 0;
 	string lbBestName = "-";
@@ -577,6 +705,8 @@ AIFloat3 LbhSite(CCircuitUnit@ unit, CCircuitDef@ def, const AIFloat3& in stock)
 				continue;
 			if (lbSuper && (SgCount(lbBases, lbP, lbReach) <= 0))   // 203: a super cannon in reach of no base is no cannon
 				continue;
+			if (lbReachOn && (aiEnemyMgr.GetEnemyStructCostAt(lbP, lbReach) <= 0.f))   // apex-patch (local) 233: a gun that reaches nothing is no cannon
+				continue;
 			const float lbDd = lbP.distance2D(lbRef);
 			if (!OnMap(lbBest) || (lbDd < lbBd)) {
 				lbBest = lbP;
@@ -591,6 +721,20 @@ AIFloat3 LbhSite(CCircuitUnit@ unit, CCircuitDef@ def, const AIFloat3& in stock)
 		AiLog(Factory::T() + "apex: lr-behind t=" + ai.teamId + " def=" + def.GetName() + " n=" + gLbhDone + " turret=" + lbBestName
 			+ " tier=" + lbBestTier + " at=" + int(lbBest.x) + "," + int(lbBest.z) + " stock=" + int(stock.x) + "," + int(stock.z)
 			+ " turrets=" + lbSeen + " why=" + (OnMap(lbBest) ? "ok" : "none"));
+	}
+	if (lbReachOn) {   // apex-patch (local) 233: no turret point reaches: walk from our base toward their nearest structure
+		if (OnMap(lbBest)) {
+			LrReachLog(lbD, "turret", lbBest, aiEnemyMgr.GetEnemyStructCostAt(lbBest, lbReach), "ok");
+		} else {
+			string lbWhy;
+			const AIFloat3 lbWalk = LrReachSite(unit, lbD, lbWhy);
+			if (OnMap(lbWalk)) {
+				gLbhWalk[uint(lbD)] = true;   // released: the 223 gates treat this site as the old rules treat theirs
+				LrReachLog(lbD, "walk", lbWalk, aiEnemyMgr.GetEnemyStructCostAt(lbWalk, lbReach), lbWhy);
+				return lbWalk;
+			}
+			LrReachLog(lbD, "none", lbNone, 0.f, lbWhy);
+		}
 	}
 	return lbBest;
 }
@@ -616,9 +760,9 @@ AIFloat3 SuperSite(CCircuitUnit@ unit, int sc, CCircuitDef@ def = null)
 		} else if (def !is null) {   // apex-patch (local) 99v
 			const AIFloat3 ssStep = LrFwdSite(unit, int(def.id), flat);
 			if (ssStep.distance2D(flat) > 1.f)
-				return HighGroundNear(def, ssStep, 192.f);   // review 99v: high ground near the step, not 600 past it
+				return LrReachPick(unit, int(def.id), HighGroundNear(def, ssStep, 192.f));   // review 99v: high ground near the step, not 600 past it; 233: and it must reach
 		}
-		return HighGroundNear(def, flat, 600.f);
+		return LrReachPick(unit, (def is null) ? -1 : int(def.id), HighGroundNear(def, flat, 600.f));   // apex-patch (local) 233: a plain cannon's stock site must reach, else the walk's
 	}
 	if ((sc == SC_LRPC) || (sc == SC_HEAVY)) {
 		if (Base::gAnchorSet) {
@@ -1691,7 +1835,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			if (!SiteCacheOn() || !SiteCacheGet(sKey, at, ((sc == SC_LRPC) || (sc == SC_HEAVY)) ? MemoTtl() : -1)
 					|| ((sc == SC_LRPC) && LrBanned(d, at))) {   // 99v
 				at = SuperSite(unit, sc, Catalog::Def(d));
-				if ((sc == SC_LRPC) && !OnMap(at) && !BgOn() && LbhActive())   // apex-patch (local) 223: no point behind a turret is no site
+				if ((sc == SC_LRPC) && !OnMap(at) && !BgOn() && LbhHeldFor(d))   // apex-patch (local) 223: no point behind a turret is no site; 233: a reach-walk site is not held
 					{ GantryWhy(sc, "lr-behind-none"); continue; }
 				if ((sc == SC_LRPC) && BgOn() && !OnMap(at)) {   // apex-patch (local) 203: no point in reach of a base
 					if (!bgOrph) {
@@ -1707,7 +1851,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			// turrets our army dies to.
 			AIFloat3 foe, siege;
 			float foeR = 0.f, foeM = 0.f;
-			if ((sc == SC_LRPC) && !IsSuperGun(d) && !LbhActive() && Military::TurretTarget(foe, foeR, foeM)   // 99r; 223: the first five stay behind the turret
+			if ((sc == SC_LRPC) && !IsSuperGun(d) && !LbhHeldFor(d) && Military::TurretTarget(foe, foeR, foeM)   // 99r; 223: the first five stay behind the turret
 					&& (at.distance2D(foe) > Catalog::gMaxRange[d])
 					&& SiegeSite(unit, d, siege))
 				at = HighGroundNear(Catalog::Def(d), siege, 600.f);
@@ -1733,7 +1877,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			// cannon whose moved site fails tries the home site once. The builder's own tests (safe, reach) are decide.as's, per builder:
 			// this want is memoed for every builder of the def.
 			string bgWhy = BgSiteWhy(null, d, at);
-			if ((bgWhy != "") && LrPlain(d) && !LbhActive()) {   // apex-patch (local) 223: the first five do not fall back to the home site
+			if ((bgWhy != "") && LrPlain(d) && !LbhHeldFor(d)) {   // apex-patch (local) 223: the first five do not fall back to the home site
 				const AIFloat3 bgHome = ProbedSite(Catalog::Def(d), Catalog::Def(uid), SuperSite(unit, SC_HEAVY));
 				if (BgSiteWhy(null, d, bgHome) == "") {
 					at = bgHome;
