@@ -2083,6 +2083,123 @@ bool OtherPlantMakes(CCircuitUnit@ fac, int own)
 	return false;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 153 (spec docs/superpowers/specs/2026-12-19-apex-unit-rotation-design.md): UNIT ROTATION (user 2026-12-19:
+// "bots need to be able to rotate across the different units and use them ... have that system degrade the value of a unit
+// once it's built, and increase the value when not built"). Each combat unit's final price at a plant is multiplied by a
+// per-seat freshness: the cap while never ordered, times the drop on every order (floored), regained lazily per whole minute.
+//------------------------------------------------------------------------------
+array<float> gRotFresh;   // stored freshness per def id, valid where gRotSeen
+array<int> gRotAt;        // frame of the def's last order
+array<bool> gRotSeen;
+dictionary gRotLogAt;
+
+bool RotateOn()
+{
+	return ai.GetTunable("apex_rotate", TUNE_ROTATE) > 0.f;
+}
+
+void RotateInit()
+{
+	if (int(gRotFresh.length()) > Catalog::gDefCount)
+		return;
+	gRotFresh.resize(Catalog::gDefCount + 1);
+	gRotAt.resize(Catalog::gDefCount + 1);
+	gRotSeen.resize(Catalog::gDefCount + 1);
+}
+
+// a unit that fights for the army: not a constructor, rezzer, scout, anti-nuke, radar, jammer or kamikaze; a transport has
+// no weapon and so no dps
+bool RotateCombat(int rcD)
+{
+	if (!Catalog::ValidId(rcD) || !Catalog::gMobile[rcD] || (Catalog::gDps[rcD] <= 0.f))
+		return false;
+	if (Catalog::gBuilder[rcD] || Catalog::gRezzer[rcD] || Catalog::gAntiNuke[rcD] || Catalog::gStock[rcD]
+		|| Catalog::gRadar[rcD] || Catalog::gJammer[rcD] || Catalog::gKamikaze[rcD])
+		return false;
+	return !Catalog::Def(rcD).IsRoleAny(Unit::Role::SCOUT.mask | Unit::Role::COMM.mask);
+}
+
+// the freshness of a def now: the cap if never ordered, else the stored value plus the gain per whole minute
+float RotateFresh(int rfD)
+{
+	RotateInit();
+	const float rfCap = ai.GetTunable("apex_rotate_cap", TUNE_ROTATE_CAP);
+	if ((rfD < 0) || (rfD >= int(gRotSeen.length())) || !gRotSeen[uint(rfD)])
+		return rfCap;
+	const float rfV = gRotFresh[uint(rfD)]
+		+ ai.GetTunable("apex_rotate_gain", TUNE_ROTATE_GAIN) * float((ai.frame - gRotAt[uint(rfD)]) / MINUTE);
+	return (rfV < rfCap) ? rfV : rfCap;
+}
+
+// the price multiplier of a candidate: a counter (anti-air) is never delayed by rotation
+float RotateMul(int rmD)
+{
+	if (!RotateOn() || !RotateCombat(rmD) || (Catalog::gRole[rmD] == int(Unit::Role::AA.type)))
+		return 1.f;
+	return RotateFresh(rmD);
+}
+
+// one drop per order actually issued at a plant (facqueue.as), counters included
+void RotateNoteOrder(CCircuitUnit@ rnFac, const CCircuitDef@ rnDef)
+{
+	if (!RotateOn() || (rnFac is null) || (rnDef is null))
+		return;
+	const int rnD = int(rnDef.id);
+	if (!RotateCombat(rnD))
+		return;
+	const float rnWas = RotateFresh(rnD);
+	const float rnFloor = ai.GetTunable("apex_rotate_floor", TUNE_ROTATE_FLOOR);
+	const float rnNew = rnWas * ai.GetTunable("apex_rotate_drop", TUNE_ROTATE_DROP);
+	gRotFresh[uint(rnD)] = (rnNew > rnFloor) ? rnNew : rnFloor;
+	gRotAt[uint(rnD)] = ai.frame;
+	gRotSeen[uint(rnD)] = true;
+	const string rnKey = "" + rnFac.id;
+	int rnLast = -1000000;
+	gRotLogAt.get(rnKey, rnLast);
+	if (ai.frame - rnLast < 60 * SECOND)
+		return;
+	gRotLogAt.set(rnKey, ai.frame);
+	// the three freshest combat defs this plant can make
+	const array<int>@ rnOwn = Catalog::gBuildsList[int(rnFac.circuitDef.id)];
+	int rnT1 = -1;
+	int rnT2 = -1;
+	int rnT3 = -1;
+	float rnV1 = -1.f;
+	float rnV2 = -1.f;
+	float rnV3 = -1.f;
+	for (uint rnI = 0; rnI < rnOwn.length(); ++rnI) {
+		const int rnC = rnOwn[rnI];
+		if (!Catalog::gAvailable[rnC] || !RotateCombat(rnC))
+			continue;
+		const float rnF = RotateFresh(rnC);
+		if (rnF > rnV1) {
+			rnT3 = rnT2;
+			rnV3 = rnV2;
+			rnT2 = rnT1;
+			rnV2 = rnV1;
+			rnT1 = rnC;
+			rnV1 = rnF;
+		} else if (rnF > rnV2) {
+			rnT3 = rnT2;
+			rnV3 = rnV2;
+			rnT2 = rnC;
+			rnV2 = rnF;
+		} else if (rnF > rnV3) {
+			rnT3 = rnC;
+			rnV3 = rnF;
+		}
+	}
+	string rnTop = "";
+	if (rnT1 >= 0)
+		rnTop += Catalog::Def(rnT1).GetName() + "=" + formatFloat(rnV1, "", 0, 2);
+	if (rnT2 >= 0)
+		rnTop += "," + Catalog::Def(rnT2).GetName() + "=" + formatFloat(rnV2, "", 0, 2);
+	if (rnT3 >= 0)
+		rnTop += "," + Catalog::Def(rnT3).GetName() + "=" + formatFloat(rnV3, "", 0, 2);
+	AiLog(Factory::T() + "apex: rotate t=" + ai.teamId + " fac=" + rnFac.circuitDef.GetName() + " pick=" + rnDef.GetName()
+		+ " fresh=" + formatFloat(rnWas, "", 0, 2) + " top=" + rnTop);
+}
 // apex-patch (local) 99w: per lab (unit id), the forced order it gave last: 1 anti-air, 2 anti-nuke
 dictionary gAnAaLast;
 
@@ -4319,6 +4436,28 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		}
 		++gLoOrders;
 		LineObsLog();
+	}
+	// apex-patch (local) 153: the final price of a combat unit, after every filter above, takes its freshness (counters 1.0)
+	// ...renormalised over the rotated entries, so the plant's total ticket keeps its scale (it changes the split among combat
+	// units, not whether the plant orders)
+	if (RotateOn()) {
+		float rotBefore = 0.f;
+		float rotAfter = 0.f;
+		for (uint rotI = 0; rotI < candDef.length(); ++rotI) {
+			const float rotM = RotateMul(candDef[rotI]);
+			if (rotM != 1.f) {
+				rotBefore += candV[rotI];
+				rotAfter += candV[rotI] * rotM;
+			}
+		}
+		if ((rotBefore > 0.f) && (rotAfter > 0.f)) {
+			const float rotK = rotBefore / rotAfter;
+			for (uint rotJ = 0; rotJ < candDef.length(); ++rotJ) {
+				const float rotN = RotateMul(candDef[rotJ]);
+				if (rotN != 1.f)
+					candV[rotJ] *= rotN * rotK;
+			}
+		}
 	}
 	// Like the obsolete share, the upkeep charge stays in sumV as a no-order ticket.
 	const float upM0 = UpkeepCharge(candDef, candV);

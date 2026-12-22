@@ -413,6 +413,7 @@ IUnitTask@ FactoryQueueTask(CCircuitUnit@ fac)
 		if (Market::TestTurtleSkips(o))
 			continue;
 		batch.insertLast(o);
+		Market::RotateNoteOrder(fac, o);   // apex-patch (local) 153: one drop per order issued
 		if (slot == 0)
 			Market::LabOrderNote(fac, o);
 		PendAdd(line, o);
