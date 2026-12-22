@@ -1771,7 +1771,8 @@ void BaseStatusTick()
 	BaseCount(brF, brN);
 	const float brLeash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
 	AiLog(Factory::T() + "apex: base-grow t=" + ai.teamId + " r=" + int((gBaseR > brLeash) ? gBaseR : brLeash)
-		+ " fails=" + brF + " searches=" + brN + " status=1");
+		+ " fails=" + brF + " searches=" + brN + " status=1"
+		+ " skip=hot:" + gBaseSkipHot + ",reach:" + gBaseSkipReach + ",new:" + gBaseSkipNew + ",gone:" + gBaseSkipGone);   // apex-patch (local) 231
 }
 
 // what a def's site is bound by besides the base: a gun's range, a jammer's or shield's dome, a radar's sweep. A bigger
@@ -1843,6 +1844,44 @@ void BaseNoteSearch(int brDef, const AIFloat3& in brAt, bool brOk)
 		gBaseFkZ.resize(0);
 		AiLog(Factory::T() + "apex: base-grow t=" + ai.teamId + " r=" + int(gBaseR) + " fails=" + brF + " searches=" + brN);
 	}
+}
+
+// apex-patch (local) 231 (spec: user 2026-12-22, game 3555b7d7a3c0 t2: three doublings in 7 minutes, 2,500 -> 18,460, on one-failure triggers that were
+// an unreachable site and orders replaced by a newer one): a plant order that dies before its frame stands counts as a failed search only when the SITE
+// failed. Not counted: a site under threat (as AbortSiteNote), a site its builder cannot reach (the decide.as test: a bigger base cannot fix reach), an order
+// whose builder already holds a newer task (a re-election replaced it), an order with no builder. apex_base_grow_strict 0 counts every dead order, as 150.
+int gBaseSkipHot = 0;
+int gBaseSkipReach = 0;
+int gBaseSkipNew = 0;
+int gBaseSkipGone = 0;
+
+void BaseNoteDead(IUnitTask@ bdT, int bdDef)
+{
+	const AIFloat3 bdAt = bdT.GetBuildPos();
+	if ((ai.GetTunable("apex_base_grow_strict", TUNE_BASE_GROW_STRICT) > 0.f) && OnMap(bdAt)) {
+		array<CCircuitUnit@>@ bdWs = bdT.GetUnits();
+		CCircuitUnit@ bdW = ((bdWs !is null) && (bdWs.length() > 0)) ? bdWs[0] : null;
+		if (Builder::SiteHot(bdAt) || SpotHot(bdAt)) {
+			++gBaseSkipHot;
+			return;
+		}
+		if ((bdW is null) || (int(bdW.id) < 0)) {
+			++gBaseSkipGone;
+			return;
+		}
+		if ((int(bdW.id) < int(gIncTask.length())) && (gIncTask[int(bdW.id)] !is null) && (gIncTask[int(bdW.id)] !is bdT)) {
+			++gBaseSkipNew;
+			return;
+		}
+		const int bdU = int(bdW.circuitDef.id);
+		const float bdReach = Catalog::gBuildDist[bdU];
+		const AIFloat3 bdUp = bdW.GetPos(ai.frame);
+		if (ai.CanDefReachAt(Catalog::Def(bdU), bdUp, bdUp, bdReach) && !ai.CanDefReachAt(Catalog::Def(bdU), bdUp, bdAt, bdReach)) {
+			++gBaseSkipReach;
+			return;
+		}
+	}
+	BaseNoteSearch(bdDef, bdAt, false);
 }
 
 AIFloat3 ProbedSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in primary)
