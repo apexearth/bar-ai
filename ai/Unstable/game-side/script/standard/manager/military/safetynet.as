@@ -12,10 +12,27 @@ int gSnCursor = 0;
 int gSnLogAt = 0;
 int gSnLastAt = -1;
 float gSnBreachS = 0.f, gSnBareS = 0.f;
+float gSnOwed = 0.f;
 float gSnBareMS = 0.f;   // metal-seconds of theirs standing inside the hull outweighing what reaches it
 const float SN_NEAR = 1000.f;
 array<float> gSnUX, gSnUZ, gSnUM;
 int gSnSampleAt = -100000;
+int gSnJobLogAt = 0;
+
+const array<string> SN_JOB = {"rally", "guard", "defend", "scout", "raid", "attack", "bomb", "melee", "arty", "aa", "ah",
+		"support", "super", "siege", "nil", "player", "idle", "wait", "retreat", "builder", "factory", "none"};
+int SnJob(CCircuitUnit@ u)
+{
+	IUnitTask@ t = u.task;
+	if (t is null)
+		return 21;
+	const int ty = int(t.GetType());
+	if (ty == int(Task::Type::FIGHTER)) {
+		const int ft = t.GetFightType();
+		return ((ft >= 0) && (ft < 14)) ? ft : 21;
+	}
+	return ((ty >= 0) && (ty < 7)) ? 14 + ty : 21;
+}
 
 void SnSample()
 {
@@ -25,6 +42,9 @@ void SnSample()
 	gSnUX.resize(0);
 	gSnUZ.resize(0);
 	gSnUM.resize(0);
+	const bool jobLog = (ai.frame >= gSnJobLogAt);
+	array<float> jm(SN_JOB.length(), 0.f), jx(SN_JOB.length(), 0.f), jz(SN_JOB.length(), 0.f), jp(SN_JOB.length(), 0.f);
+	array<int> jn(SN_JOB.length(), 0);
 	for (uint i = 0; i < gCombatId.length(); ++i) {
 		CCircuitUnit@ u = ai.GetTeamUnit(Id(gCombatId[i]));
 		if ((u is null) || (u.circuitDef is null))
@@ -32,9 +52,30 @@ void SnSample()
 		const AIFloat3 p = u.GetPos(ai.frame);
 		if (!OnMap(p))
 			continue;
+		const float um = Catalog::gCostM[int(u.circuitDef.id)];
 		gSnUX.insertLast(p.x);
 		gSnUZ.insertLast(p.z);
-		gSnUM.insertLast(Catalog::gCostM[int(u.circuitDef.id)]);
+		gSnUM.insertLast(um);
+		if (jobLog) {
+			const int j = SnJob(u);
+			jm[j] += um;
+			jx[j] += um * p.x;
+			jz[j] += um * p.z;
+			++jn[j];
+			if (OnMap(gArcFront) && (p.distance2D(gArcFront) < SN_NEAR))
+				jp[j] += um;
+		}
+	}
+	if (jobLog) {
+		gSnJobLogAt = ai.frame + 60 * SECOND;
+		string line = "apex: army-jobs t=" + ai.teamId + " post=" + int(gArcFront.x) + "," + int(gArcFront.z);
+		for (uint j = 0; j < SN_JOB.length(); ++j) {
+			if (jn[j] == 0)
+				continue;
+			line += " " + SN_JOB[j] + "=" + jn[j] + "/" + int(jm[j]) + "m@" + int(jx[j] / jm[j]) + "," + int(jz[j] / jm[j])
+					+ "/post" + int(100.f * jp[j] / jm[j]) + "%";
+		}
+		AiLog(Factory::T() + line);
 	}
 }
 
@@ -105,17 +146,46 @@ void SnTasks()
 	}
 }
 
+const string TV_SN_PM = "snpm";
+
+// A BREACH IS ANSWERED BY THE SEATS NEAREST IT FIRST (his 12-21 watch). Every seat reads the same biggest breach and
+// each sent its own full answer, so the top seats' pools walked half the map to a breach the bottom seats stood beside,
+// and the top stood open. What this seat owes is the answer less the pools of every mate whose post is nearer it.
+float SnOwed(float answer, const AIFloat3& in to)
+{
+	float own = 0.f;
+	for (uint j = 0; j < gSnT.length(); ++j)
+		own += gSnTM[j];
+	ai.PublishTeamValue(TV_SN_PM, own);
+	if (!OnMap(gArcFront))
+		return answer;
+	const float myD = gArcFront.distance2D(to);
+	array<Id>@ mates = ai.GetTeamIds();
+	for (uint m = 0; (mates !is null) && (m < mates.length()); ++m) {
+		const int t = int(mates[m]);
+		const float at = ai.ReadTeamValue(t, TV_ARC_AT, -1.f);
+		if ((t == ai.teamId) || (at < 0.f) || (float(ai.frame) - at > 30.f * float(SECOND)))
+			continue;
+		const AIFloat3 post(ai.ReadTeamValue(t, TV_ARC_FX, -1.f), 0.f, ai.ReadTeamValue(t, TV_ARC_FZ, -1.f));
+		if (OnMap(post) && (post.distance2D(to) < myD))
+			answer -= ai.ReadTeamValue(t, TV_SN_PM, 0.f);
+	}
+	return answer;
+}
+
 void SnAct(float topM, const AIFloat3& in topAt, const AIFloat3& in mid, const AIFloat3& in foe, bool foeOk)
 {
 	SnTasks();
 	const int until = ai.frame + 6 * SECOND;
 	int sent = 0;
 	float sentM = 0.f;
-	if (topM > 0.f) {
+	const float owed = (topM > 0.f) ? SnOwed(topM * ANSWER_PARITY, topAt) : 0.f;
+	gSnOwed = owed;
+	if (owed > 0.f) {
 		AIFloat3 to = topAt;
 		to.y = ai.GetElevationAt(to);
 		array<bool> used(gSnT.length(), false);
-		while (sentM < topM * ANSWER_PARITY) {
+		while (sentM < owed) {
 			int bi = -1;
 			float bd = 0.f;
 			for (uint j = 0; j < gSnT.length(); ++j) {
@@ -138,6 +208,20 @@ void SnAct(float topM, const AIFloat3& in topAt, const AIFloat3& in mid, const A
 			++sent;
 		}
 		gSnSentBreach += sent;
+	} else if (OnMap(gArcFront)) {
+		// no breach: each pool stands at this seat's post on the front line, straight across from its base. The hull's
+		// edge facing them, from the centre of the whole team's ground, stood every seat's pools in one fan around the
+		// middle of our half (his 12-21 watch: new units walked straight to the middle)
+		AIFloat3 to = gArcFront;
+		to.y = ai.GetElevationAt(to);
+		for (uint j = 0; j < gSnT.length(); ++j) {
+			if (gSnT[j].GetFightType() != Task::FightType::DEFEND)
+				continue;
+			gSnT[j].SetNetMove(to, until, true);
+			sentM += gSnTM[j];
+			++sent;
+		}
+		gSnSentGap += sent;
 	} else if (foeOk) {
 		// facing walkable bearings, least gunned first, then nearest the line to them
 		const int N = Market::PF_RAYS;
@@ -181,7 +265,8 @@ void SnAct(float topM, const AIFloat3& in topAt, const AIFloat3& in mid, const A
 	}
 	if (ai.frame >= gSnActLogAt) {
 		gSnActLogAt = ai.frame + 15 * SECOND;
-		AiLog(Factory::T() + "apex: net-act t=" + ai.teamId + " " + ((topM > 0.f) ? "breach" : "gap") + " topM=" + int(topM)
+		AiLog(Factory::T() + "apex: net-act t=" + ai.teamId + " " + ((owed > 0.f) ? "breach" : ((topM > 0.f) ? "mates" : "gap"))
+			+ " topM=" + int(topM) + " at=" + int(topAt.x) + "," + int(topAt.z) + " owed=" + int(owed)
 			+ " tasks=" + gSnT.length() + " sent=" + sent + " sentM=" + int(sentM) + " breachOrders=" + gSnSentBreach
 			+ " gapOrders=" + gSnSentGap);
 	}
@@ -241,6 +326,37 @@ void SafetyNetStat()
 			if (m > topM) {
 				topM = m;
 				topAt = gp;
+			}
+		}
+	}
+	// THEIR BUILDINGS ON OUR SIDE OF THE LINE ARE A BREACH TOO (his 12-21): BARb raised a base in our bottom third, 16
+	// buildings by minute 8 with towers, and it was nobody's to answer because only army groups counted here
+	{
+		const int nE = aiEnemyMgr.GetEnemyUnitTotal();
+		array<float> bx, bz, bm;
+		for (int i = 0; i < nE; ++i) {
+			const int d = aiEnemyMgr.GetEnemyUnitDefAt(i);
+			if (!Catalog::ValidId(d) || Catalog::gMobile[d])
+				continue;
+			const AIFloat3 p = aiEnemyMgr.GetEnemyUnitPosAt(i);
+			if (!OnMap(p) || !ArcOurSide(p))
+				continue;
+			bx.insertLast(p.x);
+			bz.insertLast(p.z);
+			bm.insertLast(Catalog::gCostM[d]);
+		}
+		for (uint i = 0; i < bx.length(); ++i) {
+			float m = 0.f;
+			for (uint k = 0; k < bx.length(); ++k) {
+				const float dx = bx[k] - bx[i], dz = bz[k] - bz[i];
+				if (dx * dx + dz * dz <= SN_NEAR * SN_NEAR)
+					m += bm[k];
+			}
+			const AIFloat3 bp(bx[i], 0.f, bz[i]);
+			if ((m > SnArmyNear(bp)) && (m > topM)) {
+				++nBr;
+				topM = m;
+				topAt = bp;
 			}
 		}
 	}

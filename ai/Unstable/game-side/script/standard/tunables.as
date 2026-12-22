@@ -189,7 +189,7 @@ const float TUNE_LINE_ARMY_GAP = 1.f;
 
 // [toggle 0/1] -- Against T1 the commander takes any fight his estimate says he
 //   ends above 0.2 of his health (comdecide.as ComBar). His 10-14; A/B first.
-const float TUNE_COM_BOLD = 0.f;
+const float TUNE_COM_BOLD = 1.f;
 
 // [toggle 0/1] -- A withdrawing commander steps back to the nearest ground the
 //   threat no longer reaches, not the back of the base (comdecide.as

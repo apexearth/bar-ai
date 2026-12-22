@@ -849,7 +849,9 @@ string ComSitText()
 		+ " safe=" + int(gCsSafeD) + "/" + formatFloat(gCsSafeS, "", 0, 1) + "s outrun=" + gCsOutrun + " called-off=" + gComRetCancelN
 		+ " dg=" + (gCsDgReady ? 1 : 0) + "/" + formatFloat(gCsKills, "", 0, 1)
 		+ " fwd=" + formatFloat(gCsFwd, "", 0, 2) + " t2=" + (gCsT2 ? 1 : 0)
-		+ " unseen=" + (gCsHurtUnseen ? 1 : 0);
+		+ " unseen=" + (gCsHurtUnseen ? 1 : 0)
+		+ " win=" + (gCsWin ? 1 : 0) + " bar=" + int(gCsBar * 100.f) + " air=" + ComOptName(gCaVerdict)
+		+ " towersK=" + gCsTowersK + " hpTower=" + int(gCsHpTower * 100.f);
 }
 
 void ComDecide(CCircuitUnit@ u, const string& in why)
@@ -1180,7 +1182,21 @@ AIFloat3 gComRetTo(-1.f, 0.f, -1.f);   // where the retreat in force is going
 int gComWorkVotes = 0;   // consecutive WORK verdicts while another decision is in force
 int gComRetKeptN = 0;   // RETREAT kept the engine's own retreat task
 int gComTrapN = 0;      // step-in fights held as a standing trap
+// THE MOVE HIS DECISION GAVE HIM IS HIS ORDERS, NOT IDLE TIME: read as a free hand, the planner gave him a job
+// that the next check dropped, 77-160 times a game for four commanders (his 12-21: pulled in many directions)
+IUnitTask@ gComOwnT = null;
+bool ComHeld(CCircuitUnit@ u)
+{
+	return (gComOwnT !is null) && (u.task is gComOwnT) && ((gComDec == COM_RETREAT) || (gComDec == COM_FIGHT));
+}
 IUnitTask@ ComDecisionTask(CCircuitUnit@ u)
+{
+	IUnitTask@ t = ComDecisionTaskInner(u);
+	if (t !is null)
+		@gComOwnT = t;
+	return t;
+}
+IUnitTask@ ComDecisionTaskInner(CCircuitUnit@ u)
 {
 	if (gComDec == COM_RETREAT) {
 		const AIFloat3 here = u.GetPos(ai.frame);
@@ -1266,6 +1282,8 @@ IUnitTask@ ComDecisionTask(CCircuitUnit@ u)
 			// uncloaks him beside them (his 10-14). The move task carries the D-gun just the same.
 			IUnitTask@ pt = aiBuilderMgr.Enqueue(TaskB::Move(Task::Priority::HIGH, at, 15 * SECOND));
 			if (pt !is null) {
+				AiLog(Factory::T() + "apex: com-move t=" + ai.teamId + " why=" + (rush ? "rush" : (defend ? "defend" : (onFoe ? "foe" : (ship ? "ship" : "stand"))))
+					+ " to=" + int(at.x) + "," + int(at.z) + " from=" + int(gCsHere.x) + "," + int(gCsHere.z) + " d=" + int(gCsHere.distance2D(at)));
 				if (close)
 					gCommEngageAt = ai.frame;
 				else

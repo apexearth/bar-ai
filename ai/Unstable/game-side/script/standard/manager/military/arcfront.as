@@ -1,0 +1,128 @@
+namespace Military {
+
+// OUR SIDE OF THE LINE IS OURS (his 12-21). The line is the perpendicular bisector between our start box and theirs.
+// Each army waits on the line straight across from its own base and aims straight across it; anything of theirs on our
+// side, unit or building, is a defend pool's target (C++ DefendTask), and the nearest seat pays the least walk. Equal
+// stretches per seat sent the two seats whose bases share a row walking diagonally to the middle stretches, and one
+// shared aim at the centre of their box (the middle of their half on Comet) drew every army there.
+
+const string TV_ARC_HX = "archx", TV_ARC_HZ = "archz", TV_ARC_AT = "arcat";
+const string TV_ARC_FX = "arcfx", TV_ARC_FZ = "arcfz";
+const float ARC_BACK = 400.f, ARC_FOCUS_R = 1000.f;
+int gArcAt = -999999;
+int gArcLogAt = -999999;
+AIFloat3 gArcFront(-1.f, 0.f, -1.f);
+AIFloat3 gArcLine(-1.f, 0.f, -1.f);
+AIFloat3 gArcAx(0.f, 0.f, 0.f);
+
+bool ArcOurSide(const AIFloat3& in p)
+{
+	return OnMap(gArcLine) && ((p.x - gArcLine.x) * gArcAx.x + (p.z - gArcLine.z) * gArcAx.z < 0.f);
+}
+
+void ArcFrontUpdate()
+{
+	if ((ai.frame - gArcAt < 5 * SECOND) || !Builder::gHomeSet) {
+		if (OnMap(gArcFront)) {
+			gLaneAt = gArcFront;
+			aiSetupMgr.SetLanePos(gArcFront);
+			ai.SetFrontPos(gArcFront);
+		}
+		return;
+	}
+	gArcAt = ai.frame;
+	double _p = Perf::T0();
+	const AIFloat3 me = Builder::gHomePos;
+	ai.PublishTeamValue(TV_ARC_HX, me.x);
+	ai.PublishTeamValue(TV_ARC_HZ, me.z);
+	ai.PublishTeamValue(TV_ARC_AT, float(ai.frame));
+	array<float> hx = {me.x}, hz = {me.z};
+	array<Id>@ mates = ai.GetTeamIds();
+	for (uint m = 0; (mates !is null) && (m < mates.length()); ++m) {
+		const int t = int(mates[m]);
+		const float at = ai.ReadTeamValue(t, TV_ARC_AT, -1.f);
+		if ((t == ai.teamId) || (at < 0.f) || (float(ai.frame) - at > 30.f * float(SECOND)))
+			continue;
+		hx.insertLast(ai.ReadTeamValue(t, TV_ARC_HX, me.x));
+		hz.insertLast(ai.ReadTeamValue(t, TV_ARC_HZ, me.z));
+	}
+	const float W = float(AiTerrainWidth()), H = float(AiTerrainHeight());
+	const AIFloat3 lo = ai.GetNearestEnemyBoxMin(me), hi = ai.GetNearestEnemyBoxMax(me);
+	AIFloat3 E, O;
+	if ((lo.x >= 0.f) && (lo.z >= 0.f) && (hi.x > lo.x) && (hi.z > lo.z)) {
+		E = AIFloat3(0.5f * (lo.x + hi.x), 0.f, 0.5f * (lo.z + hi.z));
+		O = AIFloat3(W - E.x, 0.f, H - E.z);
+	} else {
+		O = me;
+		E = AIFloat3(W - me.x, 0.f, H - me.z);
+	}
+	AIFloat3 ax = E - O;
+	const float axLen = sqrt(ax.SqLength2D());
+	if (axLen < 1.f) {
+		Perf::Add("mil.arc", _p);
+		return;
+	}
+	ax *= (1.f / axLen);
+	const AIFloat3 lat(-ax.z, 0.f, ax.x);
+	const AIFloat3 M(0.5f * (O.x + E.x), 0.f, 0.5f * (O.z + E.z));
+	float tMin = 0.f, tMax = 0.f;
+	for (float t = 0.f; t < W + H; t += 64.f) {
+		if (!OnMap(AIFloat3(M.x + lat.x * t, 0.f, M.z + lat.z * t)))
+			break;
+		tMax = t;
+	}
+	for (float t = 0.f; t > -(W + H); t -= 64.f) {
+		if (!OnMap(AIFloat3(M.x + lat.x * t, 0.f, M.z + lat.z * t)))
+			break;
+		tMin = t;
+	}
+	// THE POST STANDS IN FRONT OF WHAT THIS SEAT HOLDS, not of its lab: posts on the base rows left the middle of the line
+	// open, their raiders walked through it, and the bottom-middle seat lost 19 extractors on its spots up the left
+	// middle, the same spots two and three times (Comet 4v4 12-22). The row is the stake-weighted mean of the base and
+	// every finished extractor of ours away from it, each at its capitalized stream.
+	const float baseR = 800.f;
+	float wS = Market::StakeAt(me, baseR);
+	if (wS < 1.f)
+		wS = 1.f;
+	float sumS = wS * ((me.x - M.x) * lat.x + (me.z - M.z) * lat.z);
+	const float T = ai.GetTunable("apex_stake_horizon_s", TUNE_STAKE_HORIZON_S);
+	for (uint i = 0; i < Market::gLPos.length(); ++i) {
+		if ((i >= Market::gLExtract.length()) || (i >= Market::gLIncome.length()) || (Market::gLExtract[i] <= 0.f))
+			continue;
+		const AIFloat3 q = Market::gLPos[i];
+		if (!OnMap(q) || (q.distance2D(me) <= baseR))
+			continue;
+		const float w = Market::gLIncome[i] * Market::gLExtract[i] * T;
+		sumS += w * ((q.x - M.x) * lat.x + (q.z - M.z) * lat.z);
+		wS += w;
+	}
+	const float myS = sumS / wS;
+	const float tr = (myS < tMin) ? tMin : ((myS > tMax) ? tMax : myS);
+	const AIFloat3 onLine(M.x + lat.x * tr, 0.f, M.z + lat.z * tr);
+	AIFloat3 stand(onLine.x - ax.x * ARC_BACK, 0.f, onLine.z - ax.z * ARC_BACK);
+	const float halfAx = 0.5f * axLen;
+	AIFloat3 across(onLine.x + ax.x * halfAx, 0.f, onLine.z + ax.z * halfAx);
+	stand.x = (stand.x < 0.f) ? 0.f : ((stand.x > W) ? W : stand.x);
+	stand.z = (stand.z < 0.f) ? 0.f : ((stand.z > H) ? H : stand.z);
+	across.x = (across.x < 0.f) ? 0.f : ((across.x > W) ? W : across.x);
+	across.z = (across.z < 0.f) ? 0.f : ((across.z > H) ? H : across.z);
+	aiSetupMgr.SetFoeBase(across);
+	aiMilitaryMgr.SetFocus(onLine, ARC_FOCUS_R, 0.f, true, ai.frame + 10 * SECOND);
+	gArcFront = stand;
+	ai.PublishTeamValue(TV_ARC_FX, stand.x);
+	ai.PublishTeamValue(TV_ARC_FZ, stand.z);
+	gArcLine = onLine;
+	gArcAx = ax;
+	gLaneAt = stand;
+	aiSetupMgr.SetLanePos(stand);
+	ai.SetFrontPos(stand);
+	Perf::Add("mil.arc", _p);
+	if (ai.frame >= gArcLogAt) {
+		gArcLogAt = ai.frame + 20 * SECOND;
+		AiLog(Factory::T() + "apex: front-line t=" + ai.teamId + " mid=" + int(M.x) + "," + int(M.z)
+			+ " dir=" + formatFloat(ax.x, "", 0, 2) + "," + formatFloat(ax.z, "", 0, 2) + " seats=" + hx.length()
+			+ " stand=" + int(stand.x) + "," + int(stand.z) + " across=" + int(across.x) + "," + int(across.z));
+	}
+}
+
+}  // namespace Military

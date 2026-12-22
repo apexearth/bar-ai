@@ -90,3 +90,30 @@ its reach; `llt_trickle` -- one launch of all 12 at the Centurion if the estimat
 Two stock passes come from absence: a pack that is elsewhere neither trickles nor dies alone. The
 scripted commander never D-guns. `contact` is sampled every 15 frames; "still" is under 40 elmos
 moved in the 3 s before death.
+
+## Where the army stands (2026-12-22)
+
+In stock army mode `CDefendTask::Update` runs `StockUpdate()` and the script's move, and returns:
+nothing in `DefendTask::FindTarget` moves a pool. The pools are moved by `military/safetynet.as`
+(`SetNetMove`), and that is where the army's place is decided.
+
+- **The line** (`military/arcfront.as`, every 5 s): the enemy start box against its mirror, cut in
+  half across the axis between them. Each seat's post is on its own row (its base projected onto the
+  line), 400 back toward our side. `gArcFront` is the post, `gArcLine`/`gArcAx` the line;
+  `ArcOurSide(p)` says which half a point is on. The post goes to `SetFrontPos`/`SetLanePos`, the
+  point across from it to `SetFoeBase` (C++ `GetEnemyBoxCentre`, the aim of every squad), and the line
+  point to `SetFocus`.
+- **A breach**: an enemy army group inside the team hull that outweighs ours near it, or their
+  buildings on our side of the line (their metal within 1,000 against our army near it). The biggest
+  one is answered to `ANSWER_PARITY`.
+- **Who answers**: every seat reads the same breach. A seat owes the answer less the pool metal of
+  every mate whose post is nearer it (`SnOwed`, team values `arcfx/arcfz/snpm`); owing nothing, its
+  pools stay at its post.
+- **No breach**: every DEFEND pool stands at its own post.
+- Log `apex: front-line t= mid= dir= seats= stand= across=` (20 s);
+  `apex: net-act t= breach|mates|gap topM= at= owed= ...`.
+- Instruments: `heading.py` (direction of each new unit's first minute, per seat), `foeside.py`
+  (their army and buildings on our side by third against ours). Checks: `tools/contract.py`
+  "army metal standing in the middle of the map" and "minute the army first reached the enemy start
+  nearest its own". `army_off_the_line` (11-27) rewards the line to their mean start, the middle
+  pull this replaced.

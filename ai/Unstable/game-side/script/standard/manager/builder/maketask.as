@@ -414,9 +414,14 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			const float reach = Catalog::gBuildDist[int(unit.circuitDef.id)] + 64.f;
 			bool letGo = false;
 			if (OnMap(at) && (unit.GetPos(ai.frame).distance2D(at) > reach)) {
-				const bool live = SiteLiveHot(at);
-				const int xh = Market::ExpandFarHold(unit, held, live);
-				letGo = (xh >= 0) ? (xh > 0) : (live && !EscortCovers(unit, at));
+				const int pp = Market::PnTaskPulled(unit, held);
+				if (pp >= 0) {
+					letGo = (pp > 0);
+				} else {
+					const bool live = SiteLiveHot(at);
+					const int xh = Market::ExpandFarHold(unit, held, live);
+					letGo = (xh >= 0) ? (xh > 0) : (live && !EscortCovers(unit, at));
+				}
 			}
 			if (letGo) {
 				AiLog("apex: rm-by hot-site #" + unit.id);

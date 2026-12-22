@@ -22,7 +22,7 @@ fighter/` (mirrored in `cpp/`, see the cpp-dll skill).
 | Raid targets/roam | C++ CRaidTask: idle roam → nearest enemy-influenced mex spot; FindTarget still has no distance bias (open item) | C++ RaidTask.cpp |
 | Idle squad roam | C++ `IFighterTask::RoamPos` — front-anchored scatter (`apex_roam_front`), NOT the uniform-random pick whose mean is map center | C++ FighterTask.cpp |
 | Standoff/kite in squads | rows at each unit's shortest real weapon range (0-range footstep weapons ignored); long guns slide off known turrets (`siege-ring`); D-gun fear: a unit that outranges and outruns an enemy with a "DGun"-type weapon (commanders, Behemoth) holds midway between its reach and ours unless it is fodder (`ISquadTask::DGunKeepOut`, `apex: dgun-fear`, per-def `apex: dgun-def`) | C++ SquadTask.cpp |
-| Front position | posture publishes the lane via `ai.SetFrontPos` — consumed by C++ roam | `military/posture.as` |
+| Front position and focus | per seat: a post on its own row of the line that halves the two start boxes; stock pools stand there, and answer breaches (their army inside our hull, their buildings on our side) nearest seat first (docs/army.md, "Where the army stands") | `military/arcfront.as`, `military/safetynet.as` |
 
 ## How much army — and why it is an ECONOMY quantity
 

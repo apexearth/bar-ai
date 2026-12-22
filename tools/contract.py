@@ -72,7 +72,7 @@ KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air ru
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
         "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
-        "stockarmy-stat ", "elect ", "pn-expect t=")
+        "stockarmy-stat ", "elect ", "pn-expect t=", "spots t=")
 
 
 def load(match: Path) -> list[Seat]:
@@ -1265,6 +1265,79 @@ def com_first_out(s: Seat):
     return 10.0
 
 
+SPOT_XZ = re.compile(r"(-?\d+),(-?\d+)")
+
+
+def _spots(s: Seat):
+    for _f, b in s.lines["spots t="]:
+        return [(float(a), float(c)) for a, c in SPOT_XZ.findall(b.split(" n=", 1)[-1].split(" ", 1)[-1])]
+    return []
+
+
+def com_spots_walked_past(s: Seat):
+    """12-21: the commanders walk past many extractor spots on their way to the front instead of taking each as they go
+    (with a gun beside it). Spots the commander passed within 250 of in minutes 1-8 that no seat of ours had an
+    extractor on, and that were still not ours 90 s after he passed. Spots an enemy extractor stood on at the
+    snapshot before are not counted."""
+    spots = _spots(s)
+    trk = [q for q in s.com_track if 1800 <= q[0] <= 8 * 1800]
+    if not spots or len(trk) < 2:
+        return None
+    side = [s] + list(s.mates)
+    ours = []
+    for o in side:
+        for f, b in o.lines["placed t="]:
+            m = PLACED.search(b)
+            if m and "mex" in m.group(1):
+                ours.append((f, float(m.group(2)), float(m.group(3))))
+    theirs = []
+    for o in s.foes:
+        for f, snap in o.bld_snaps.items():
+            for u, x, z in snap:
+                if "mex" in u:
+                    theirs.append((f, x, z))
+
+    def near(a, x, z, r=120.0):
+        return (a[1] - x) ** 2 + (a[2] - z) ** 2 <= r * r
+
+    passed = set()
+    for (f0, x0, z0), (f1, x1, z1) in zip(trk, trk[1:]):
+        dx, dz = x1 - x0, z1 - z0
+        L2 = dx * dx + dz * dz
+        if L2 < 200.0 ** 2:
+            continue
+        for i, (sx, sz) in enumerate(spots):
+            if i in passed:
+                continue
+            t = max(0.0, min(1.0, ((sx - x0) * dx + (sz - z0) * dz) / L2))
+            px, pz = x0 + t * dx, z0 + t * dz
+            if (sx - px) ** 2 + (sz - pz) ** 2 > 250.0 ** 2:
+                continue
+            f = f0 + t * (f1 - f0)
+            if any(a[0] <= f and near(a, sx, sz) for a in theirs):
+                continue
+            if any(a[0] <= f + 90 * 30 and near(a, sx, sz) for a in ours):
+                continue
+            passed.add(i)
+    return float(len(passed))
+
+
+def com_lateral_drift(s: Seat):
+    """12-21: the commanders drift toward the middle of the map both ways; with the enemy to the right they should
+    build their defences rightward in their own strip. Mean sideways distance of the commander from the line through
+    his start toward the enemy starts, minutes 1-10."""
+    starts = [o.start for o in s.foes if o.start is not None]
+    if s.start is None or not starts:
+        return None
+    ex, ez = sum(q[0] for q in starts) / len(starts), sum(q[1] for q in starts) / len(starts)
+    ax, az = ex - s.start[0], ez - s.start[1]
+    L = (ax * ax + az * az) ** 0.5
+    if L <= 0:
+        return None
+    d = [abs((x - s.start[0]) * az - (z - s.start[1]) * ax) / L for f, x, z in s.com_track if 1800 <= f <= 10 * 1800]
+    return sum(d) / len(d) if d else None
+
+
 def com_out_by_6(s: Seat):
     """12-21: one commander walked up and the others stayed home; each seat should hold its own lane. 1 when this
     seat's commander stood a quarter of the way to the enemy start by minute 6, else 0 (the mean is the share of
@@ -1548,6 +1621,52 @@ def army_guards_nothing(s: Seat):
             if all((x - bx) ** 2 + (z - bz) ** 2 > R2 for bx, bz in blds):
                 far += m
     return far / tot if tot else None
+
+
+def _army_metal(s: Seat):
+    known = sorted(v for v in s.cost.values() if v > 0)
+    return known[len(known) // 2] if known else 100.0
+
+
+def army_in_the_middle(s: Seat):
+    """12-21: the armies walk to the middle of the map; their flank seat's army comes round into our base while ours
+    never reaches its base, and both flanks stand open. Share of the army's snapshot metal from minute 5 standing within
+    a quarter of the start-to-start distance of the point halfway between our side's starts and theirs."""
+    ours = [o.start for o in [s] + list(s.mates) if o.start is not None]
+    theirs = [o.start for o in s.foes if o.start is not None]
+    if not ours or not theirs or not s.army_snaps:
+        return None
+    ox, oz = sum(p[0] for p in ours) / len(ours), sum(p[1] for p in ours) / len(ours)
+    tx, tz = sum(p[0] for p in theirs) / len(theirs), sum(p[1] for p in theirs) / len(theirs)
+    mx, mz = (ox + tx) / 2, (oz + tz) / 2
+    R = 0.25 * math.hypot(tx - ox, tz - oz)
+    if R < 1:
+        return None
+    dflt = _army_metal(s)
+    tot = mid = 0.0
+    for f, units in s.army_snaps.items():
+        if f < 9000:
+            continue
+        for u, x, z, _ in units:
+            m = s.cost.get(s.army_def.get(u, ""), dflt)
+            tot += m
+            mid += m if math.hypot(x - mx, z - mz) <= R else 0.0
+    return mid / tot if tot else None
+
+
+def army_reached_own_foe(s: Seat):
+    """12-21 (same ask): the minute this seat's army first stood within 1,500 of the enemy start nearest its own start,
+    the game's last snapshot minute when it never did."""
+    theirs = [o.start for o in s.foes if o.start is not None]
+    if s.start is None or not theirs or not s.army_snaps:
+        return None
+    fx, fz = min(theirs, key=lambda p: math.hypot(p[0] - s.start[0], p[1] - s.start[1]))
+    last = 0
+    for f in sorted(s.army_snaps):
+        last = f
+        if any(math.hypot(x - fx, z - fz) <= 1500.0 for _, x, z, _ in s.army_snaps[f]):
+            return f / 1800.0
+    return last / 1800.0 if last else None
 
 
 def army_off_the_line(s: Seat):
@@ -3458,6 +3577,8 @@ CHECKS = [
     ("commander about-turns, minutes 0-10", com_about_turns, "mean", 1.0, None),
     ("-commander forward share, min 4-10", com_forward_neg, "mean", 0.05, None),
     ("minute the commander first stood a quarter of the way out", com_first_out, "mean", 1.0, None),
+    ("free extractor spots the commander walked past, minutes 1-8", com_spots_walked_past, "mean", 1.0, None),
+    ("commander's sideways distance from the line toward the enemy, minutes 1-10", com_lateral_drift, "mean", 200.0, None),
     ("share of seats whose commander went a quarter of the way out by minute 6 (neg)", lambda s: (None if (v := com_out_by_6(s)) is None else -v), "mean", 0.25, None),
     ("seconds the start stood with no gun after the commander left", com_left_base_bare_s, "mean", 20.0, None),
     ("their gun-minutes on our ground by 20", foe_gun_minutes_our_ground, "mean", 10.0, None),
@@ -3544,6 +3665,8 @@ CHECKS = [
     ("costly building metal lost with the army away", costly_buildings_lost_army_away, "mean", 0.1, 0.0),
     ("army off the line", army_off_the_line, "mean", 0.05, None),  # share of army metal-time far off the line between the bases
     ("army metal standing far from every building of our side", army_guards_nothing, "mean", 0.10, None),
+    ("army metal standing in the middle of the map", army_in_the_middle, "mean", 0.05, None),
+    ("minute the army first reached the enemy start nearest its own", army_reached_own_foe, "mean", 1.0, None),
     ("army idle in our base while their army is in it", army_idle_while_base_raided, "mean", 0.10, None),  # his 12-19 FMP watch
     ("planner offers of buildings we cannot build", unbuildable_offers, "mean", 1.0, 0.0),
     ("-advanced share of gun metal after T2", adv_gun_share_neg, "mean", 0.10, None),

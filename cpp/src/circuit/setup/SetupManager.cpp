@@ -68,6 +68,9 @@ CSetupManager::CSetupManager(CCircuitAI* circuit, CSetupData* setupData)
 
 AIFloat3 CSetupManager::GetEnemyBoxCentre() const
 {
+	if (foeBase.x >= 0.f) {
+		return foeBase;
+	}
 	const int myAlly = setupData->FindAllyTeamOf(circuit->GetTeamId());
 	AIFloat3 sum(ZeroVector);
 	int n = 0;

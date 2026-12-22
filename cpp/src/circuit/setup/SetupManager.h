@@ -96,12 +96,16 @@ public:
 	// The mean centre of every start box that is not our ally team's;
 	// off-map when the script carries no boxes.
 	springai::AIFloat3 GetEnemyBoxCentre() const;
+	// The base this seat faces, set by the script (military/arcfront.as); it stands in for the box centre, which on a
+	// half-map box is the middle of their side and drew every seat's army there (his 12-21)
+	void SetFoeBase(const springai::AIFloat3& p) { foeBase = p; }
 	// ...and the centre of the enemy start box nearest pos (off-map when none)
 	springai::AIFloat3 GetNearestEnemyBoxCentre(const springai::AIFloat3& pos) const;
 	// ...and its extent: false when there is no enemy box
 	bool GetNearestEnemyBox(const springai::AIFloat3& pos, float& left, float& right, float& top, float& bottom) const;
 
 private:
+	springai::AIFloat3 foeBase = springai::AIFloat3(-1.f, 0.f, -1.f);
 	void FindStart();
 	void CalcStartPos();
 	void CalcLanePos();

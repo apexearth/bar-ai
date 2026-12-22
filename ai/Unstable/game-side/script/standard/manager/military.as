@@ -15,6 +15,7 @@
 #include "military/stance.as"       // the enemy's stance; budget answer + scout demand
 #include "military/jamsight.as"     // apex_jam_sight: the force we suspect where radar goes dark, and what seeing it is worth
 #include "military/posture.as"      // raid caution, team push, corridors
+#include "military/arcfront.as"     // the team front line: each seat waits on it straight across from its base
 #include "military/unblock.as"      // units walled in by our own buildings
 #include "military/unstick.as"      // units with an order that do not move: nudge, pen test, priced self-d
 #include "military/joinfight.as"    // march to a fight already on only if we arrive in time

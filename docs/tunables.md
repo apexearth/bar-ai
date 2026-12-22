@@ -72,7 +72,7 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `TUNE_MEXUP_HORIZON` = 1. A moho 1-2 min out read below a fusion at home. On since v0.3.2.
 - `TUNE_ASSIST_ECO` = 1. Basic hands' assists were priced at gain 0.00 while a fusion carried 65-86 m/s. On since v0.3.2; `apex: assisteco-stat`.
 - `TUNE_LINE_ARMY_GAP` = 1. His 1v1: army 8-12k under target and no nanos at the T2 labs. On since v0.3.2.
-- `TUNE_COM_BOLD` = 0. The commander's fight estimate was 27 points pessimistic at median over 2,708 episodes (he fled five T1 units he beat). Off until an A/B.
+- `TUNE_COM_BOLD` = 1. The commander's fight estimate was 27 points pessimistic at median over 2,708 episodes (he fled five T1 units he beat). On since 12-22 (4v4 Comet +50, 3 games): commander drops 39-58 a game against 48-107, no commander deaths; income at minute 14 behind in two of three, not attributed to it.
 - `TUNE_COM_STEP` = 1. Walking home cost 2,800 elmos there and back on his 1v1. On since v0.3.2.
 - `TUNE_MASS_HOLD_SECS` = 100000. His "no time-based cooldown": the 240 s expiry walked 78 of 110 into a T2 wave. Effectively off.
 - `TUNE_STANCE_AGGRO_ARMY` = 1.0. His word: economy plus big mobile units, some turrets, no extremes (was 0.75 army / 1.3 defence). Not A/B'd.
