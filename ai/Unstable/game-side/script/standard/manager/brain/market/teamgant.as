@@ -59,7 +59,9 @@ bool TeamGantIsHost()
 
 bool TgEcoSeat(int id)
 {
-	return (ai.ReadTeamValue(id, Military::TV_ECOSEAT, 0.f) > 0.5f) || (id == gEcoLatch) || (id == gEcoLatch2);
+	// apex-patch (local) 136: the seat's own published claim only; each bot's private latches differed, so bots
+	// disagreed on who was an eco seat and two hosts were elected (2026-12-18: t3 and t0)
+	return ai.ReadTeamValue(id, Military::TV_ECOSEAT, 0.f) > 0.5f;
 }
 
 // Our own gantry, as the commitment ledger has it: 0 none, 1 committed (ordered or framed), 2 standing.
@@ -127,7 +129,21 @@ void TgElect()
 		gTgLatched = true;   // 133
 		return;
 	}
-	if ((gTgSeat >= 0) && TtAlive(gTgSeat) && !TgEcoSeat(gTgSeat))
+	// apex-patch (local) 136: A HOST ONCE DECLARED STAYS. Every bot follows the lowest-numbered live roster seat that
+	// publishes itself host (TV_TG_SEAT) and is not an eco seat, so two self-elected hosts settle on one within a tick.
+	int tsDecl = -1;
+	for (uint tsI = 0; tsI < gTgRoster.length(); ++tsI) {
+		if ((ai.ReadTeamValue(gTgRoster[tsI], TV_TG_SEAT, 0.f) > 0.5f) && !TgEcoSeat(gTgRoster[tsI])
+			&& ((tsDecl < 0) || (gTgRoster[tsI] < tsDecl)))
+			tsDecl = gTgRoster[tsI];
+	}
+	if (tsDecl >= 0) {
+		gTgSeat = tsDecl;
+		return;
+	}
+	// Undeclared: only the seat itself keeps it (it declares on its next publish); everyone else re-elects, which is
+	// deterministic over the same roster, so a chain of bots each holding another never leaves the team with no host.
+	if ((gTgSeat == ai.teamId) && TtAlive(gTgSeat) && !TgEcoSeat(gTgSeat))
 		return;
 	if ((gTgRoster.length() < mates.length()) && (ai.frame < 30 * SECOND))
 		return;
