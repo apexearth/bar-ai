@@ -442,6 +442,31 @@ bool BsOn()
 	return ai.GetTunable("apex_bomb_stick", TUNE_BOMB_STICK) > 0.f;
 }
 
+// apex-patch (local) 101: RAID BOMBERS WORK THE WHOLE STRIKE AREA (user 2026-12-11: "they should keep hitting anything
+// within the area, until they are dead or all enemy is dead"). Past the area's eco buildings (99zz/99zzzz) a raid
+// bomber takes its other buildings, then its ground and sea units, by cost, near and quiet first (BsPickNearIn); 99n's
+// hunt comes only after. A raid bomber held keeps the run alive (ReArm), and the area must be empty to clear it.
+// ACCEPTED: whole waves are lost over the area's AA more often (the user's ruling); bombs miss moving units.
+int gBsAreaN = 0;   // enemies in the strike area at the last tick, eco excluded
+int gBaPicks = 0, gBaLogAt = 0;
+int gBaProgAt = 0;   // the last frame a hold was taken, re-aimed or killed (ReArm keeps a busy run only while recent)
+bool BaOn()
+{
+	return BsOn() && (ai.GetTunable("apex_bomb_area", TUNE_BOMB_AREA) > 0.f);
+}
+
+int BaPick(CCircuitUnit@ u, const array<int>& in pBI, const array<int>& in pBD, const array<float>& in pBK,
+	const array<AIFloat3>& in pBP, const array<int>& in pUI, const array<int>& in pUD, const array<float>& in pUK,
+	const array<AIFloat3>& in pUP)
+{
+	int baT = BsPickNearIn(u, pBI, pBD, pBK, pBP, pBI);
+	if (baT < 0)
+		baT = BsPickNearIn(u, pUI, pUD, pUK, pUP, pUI);
+	if (baT >= 0)
+		++gBaPicks;
+	return baT;
+}
+
 bool BsHolds(CCircuitUnit@ unit)
 {
 	return (gBsUnit.length() > 0) && (gBsUnit.find(int(unit.id)) >= 0);
@@ -634,6 +659,7 @@ bool BsTake(CCircuitUnit@ u, int mode, int tid)
 	u.SetScriptFree(true);
 	if (u.CmdAttackEnemy(tid)) {
 		++gBsTaken;
+		gBaProgAt = ai.frame;   // apex-patch (local) 101
 		return true;
 	}
 	++gBsRefused;
@@ -775,6 +801,11 @@ void BsTick()
 	array<int> rId, rDef;
 	array<float> rKey;
 	array<AIFloat3> rPos;   // 99zz
+	const bool baOn = raidOn && BaOn();   // apex-patch (local) 101: the rest of the area, buildings then units
+	array<int> baBId, baBDef, baUId, baUDef;
+	array<float> baBKey, baUKey;
+	array<AIFloat3> baBPos, baUPos;
+	array<int> baMob;   // every enemy unit listed: a raid hold on one outside the area or our sight is re-picked
 	array<int> siId, siDef;   // 99zzzz: eco buildings in sight, for the raid pick
 	array<float> siKey;
 	array<AIFloat3> siPos;
@@ -810,6 +841,16 @@ void BsTick()
 			BsInsertP(rId, rDef, rKey, rPos, eid, d, Catalog::gCostM[d] * BsAntiMul(d), ep);   // x: 99t; 99zz: pos
 		if (siOn && ((los & 1) != 0) && BsEcoDef(d))   // 99zzzz
 			BsInsertP(siId, siDef, siKey, siPos, eid, d, Catalog::gCostM[d] * BsAntiMul(d), ep);
+		if (baOn && Catalog::gMobile[d])
+			baMob.insertLast(eid);
+		// ...that a bomb can hit: no aircraft, submarine or submerged building (review 101)
+		if (baOn && !BsEcoDef(d) && !Catalog::gFlyer[d] && !Catalog::gSub[d] && (ep.y >= -16.f) && ((los & 3) != 0)
+			&& (ep.distance2D(gStrikeAt) <= clR)) {
+			if (Catalog::gMobile[d])
+				BsInsertP(baUId, baUDef, baUKey, baUPos, eid, d, Catalog::gCostM[d], ep);
+			else
+				BsInsertP(baBId, baBDef, baBKey, baBPos, eid, d, Catalog::gCostM[d], ep);
+		}
 		if (seekOn && ((los & 1) != 0) && BsEcoDef(d)) {
 			hId.insertLast(eid);
 			hDef.insertLast(d);
@@ -832,6 +873,7 @@ void BsTick()
 		}
 	}
 	gBsInvN = int(dId.length());
+	gBsAreaN = int(baBId.length() + baUId.length());   // apex-patch (local) 101 (0 with no raid or the toggle off)
 	gBsInvOwn = invOwn;
 	gBsInvAlly = gBsInvN - invOwn;
 	if (gBsInvN == 0)
@@ -842,7 +884,14 @@ void BsTick()
 	for (uint i = gBsUnit.length(); i > 0; --i) {
 		const uint k = i - 1;
 		const bool isDef = (gBsMode[k] == 1);
-		const bool alive = BsAlive(gBsTarget[k]) && (bsGone.find(gBsTarget[k]) < 0);
+		bool alive = BsAlive(gBsTarget[k]) && (bsGone.find(gBsTarget[k]) < 0);
+		// apex-patch (local) 101 (review): a raid hold on a unit that left the area, or our sight and radar, re-picks
+		bool baLeft = false;
+		if (alive && !isDef && baOn && (baMob.find(gBsTarget[k]) >= 0) && (baUId.find(gBsTarget[k]) < 0)
+			&& (rId.find(gBsTarget[k]) < 0) && (hId.find(gBsTarget[k]) < 0)) {
+			alive = false;
+			baLeft = true;
+		}
 		if (alive && (!isDef || (dId.find(gBsTarget[k]) >= 0))) {
 			// an order the engine dropped (rearm, a ghost, no path) is given again, or the hold ends
 			CCircuitUnit@ ku = ai.GetTeamUnit(Id(gBsUnit[k]));
@@ -852,16 +901,21 @@ void BsTick()
 			}
 			continue;
 		}
-		if (!alive)
+		if (!alive && !baLeft) {
 			++gBsKills;
+			gBaProgAt = ai.frame;   // apex-patch (local) 101
+		}
 		CCircuitUnit@ u = ai.GetTeamUnit(Id(gBsUnit[k]));
 		gBsTarget[k] = -1;   // off the cover count while it picks
 		int nt = isDef ? BsPick(dId, dDef) : BsPickNear(u, rId, rDef, rKey, rPos, siId, siDef, siKey, siPos);   // 99zz, 99zzzz
+		if (!isDef && (nt < 0) && baOn && (u !is null))   // apex-patch (local) 101: the rest of the area
+			nt = BaPick(u, baBId, baBDef, baBKey, baBPos, baUId, baUDef, baUKey, baUPos);
 		if (!isDef && (nt < 0) && seekOn && (u !is null))   // apex-patch (local) 99n: hunt
 			nt = BsSeek(u, hId, hDef, hVal, hPos);
 		if ((u !is null) && (nt >= 0) && u.CmdAttackEnemy(nt)) {
 			gBsTarget[k] = nt;
 			++gBsReaims;
+			gBaProgAt = ai.frame;   // apex-patch (local) 101
 		} else {
 			BsRelease(k);
 		}
@@ -884,11 +938,22 @@ void BsTick()
 			if (inWave) {
 				if (raidOn && (rId.length() > 0) && (up.distance2D(gStrikeAt) <= clR))
 					BsTake(u, 0, BsPickNear(u, rId, rDef, rKey, rPos, siId, siDef, siKey, siPos));   // 99zz, 99zzzz
+				else if (baOn && (up.distance2D(gStrikeAt) <= clR)) {   // apex-patch (local) 101
+					const int baTk = BaPick(u, baBId, baBDef, baBKey, baBPos, baUId, baUDef, baUKey, baUPos);
+					if (baTk >= 0)
+						BsTake(u, 0, baTk);
+				}
 				continue;
 			}
 			if (!MusterLive() && (gBsInvN > 0) && Builder::gHomeSet && (up.distance2D(Builder::gHomePos) <= baseR))
 				BsTake(u, 1, BsPick(dId, dDef));
 		}
+	}
+	if (baOn && BsRaidBusy() && (ai.frame >= gBaLogAt)) {   // apex-patch (local) 101
+		gBaLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: bomb-area t=" + ai.teamId + " held=" + gBsUnit.length() + " eco=" + rId.length()
+			+ " bld=" + baBId.length() + " units=" + baUId.length() + " picksArea=" + gBaPicks
+			+ " left=" + gWaveBombers + "/" + gWaveLaunched);
 	}
 	if ((ai.frame >= gBsLogAt) && ((gBsUnit.length() > 0) || (gBsInvN > 0))) {
 		gBsLogAt = ai.frame + 60 * SECOND;

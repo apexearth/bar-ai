@@ -455,7 +455,7 @@ void ReArm()
 			CCircuitUnit@ wu = ai.GetTeamUnit(gWave[i]);
 			gWaveArrived = (wu !is null) && (wu.GetPos(ai.frame).distance2D(gNaCellAt) <= cr);
 		}
-		if (aiEnemyMgr.GetEnemyStructCostAt(gNaCellAt, cr) <= 1.f) {
+		if ((aiEnemyMgr.GetEnemyStructCostAt(gNaCellAt, cr) <= 1.f) && (!BaOn() || (gBsAreaN == 0))) {   // 101
 			for (uint i = 0; (i < gWave.length()) && !cleared; ++i) {
 				CCircuitUnit@ wu = ai.GetTeamUnit(gWave[i]);
 				cleared = (wu !is null) && (wu.GetPos(ai.frame).distance2D(gNaCellAt) <= cr);
@@ -477,7 +477,11 @@ void ReArm()
 			&& (ai.frame < gRunSettleAt + int(ai.GetTunable("apex_air_settle_s", TUNE_AIR_SETTLE_S)) * SECOND);
 	// ...nor does a bigger force built at home since: it is the next wave, not a reason to fly this one back (pkg3/esc1:
 	// 38 of 39 bombers recalled before any reached the cell).
-	if (!cleared && (have > 0) && (pressOn || ((have * 2 >= gWaveLaunched) && (float(held) <= gWaveMass))))
+	// apex-patch (local) 101: ...nor does a raid bomber still holding on a target in the area (user 2026-12-11: "until
+	// they are dead or all enemy is dead"): half lost or outweighed does not end it.
+	if (!cleared && (have > 0) && (pressOn || ((have * 2 >= gWaveLaunched) && (float(held) <= gWaveMass))
+		|| (BaOn() && BsRaidBusy()
+			&& (ai.frame - gBaProgAt < int(ai.GetTunable("apex_bomb_area_idle_s", TUNE_BOMB_AREA_IDLE_S)) * SECOND))))
 		return;
 	if (cleared) {
 		++gNaCellCleared;
@@ -489,6 +493,7 @@ void ReArm()
 	RecallWave();
 	ai.PublishTeamValue("strike_r", 0.f);
 	gStrike = false;
+	gBsAreaN = 0;   // apex-patch (local) 101 (review): no stale area count into the next run
 	gWave.resize(0);
 	gWaveBombers = 0;
 	gWaveFighters = 0;
