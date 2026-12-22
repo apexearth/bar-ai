@@ -1573,6 +1573,15 @@ const float TUNE_COM_FRONT_HP_OUT = 0.5f;
 const float TUNE_COM_FRONT_HP_BACK = 0.9f;
 const float TUNE_COM_FRONT_MANY = 5.f;      // light enemies within 600 of him: too many, home
 const float TUNE_COM_FRONT_ENGAGE = 900.f;  // a light enemy this close turns his work into a fight
+// apex-patch (local) 114: each seat holds the front nearest its own base (the team choke only where it lies ahead of
+// that seat, within apex_lane_choke_r); seats within apex_lane_merge_r of a lower seat's lane stand on it. A group at a
+// front is drawn to a raid only when the raid is massive: >= apex_raid_massive_m metal and > apex_raid_massive_x times
+// what fights there already (Market::CoverAt).
+const float TUNE_LANE_OWN = 1.f;
+const float TUNE_LANE_MERGE_R = 1500.f;
+const float TUNE_LANE_CHOKE_R = 3500.f;
+const float TUNE_RAID_MASSIVE_M = 3000.f;
+const float TUNE_RAID_MASSIVE_X = 2.f;
 // apex-patch (local) 109: [toggle 0/1] the commander cloaks, walks up to an enemy T3 unit near him and D-guns it; from
 // one in water he steps away. 0 = as before.
 const float TUNE_COM_HUNT = 1.f;

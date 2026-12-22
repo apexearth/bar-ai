@@ -295,6 +295,8 @@ AIFloat3 TeamHomeRef()
 }
 bool TeamLaneRead(AIFloat3& out p)
 {
+	if (LaneOwnOn())   // apex-patch (local) 114: every seat stands on its own lane (merged by LoMerge)
+		return false;
 	const int lead = LaneLeader();
 	if (lead == ai.teamId)
 		return false;
@@ -306,11 +308,84 @@ bool TeamLaneRead(AIFloat3& out p)
 }
 void TeamLanePublish()
 {
-	if ((LaneLeader() != ai.teamId) || !OnMap(gLaneAt))
+	if (((LaneLeader() != ai.teamId) && !LaneOwnOn()) || !OnMap(gLaneAt))   // 114: every seat publishes
 		return;
 	ai.PublishTeamValue(TV_LANEX, gLaneAt.x);
 	ai.PublishTeamValue(TV_LANEZ, gLaneAt.z);
 	ai.PublishTeamValue(TV_LANEF, float(ai.frame));
+}
+
+// apex-patch (local) 114: EACH BASE HOLDS ITS OWN FRONT (his 2026-12-11: "why is the whole APEX army trying to defend
+// back and left front largely undefended"; one team lane taken from the team's centre stood all game at a choke 670
+// behind the forward base and 3,300-4,300 from the back ones). "make sure that the fronts can still overlap like in
+// this map where there is a narrow choke": the choke is held by every seat it fronts, and seats whose lanes lie close
+// stand on the lowest one's (the team lane's no-trickle intent, per stretch of front).
+bool LaneOwnOn()
+{
+	return ai.GetTunable("apex_lane_own", TUNE_LANE_OWN) > 0.f;
+}
+int gLoMerged = -1;
+int gLoPrev = -1;   // review 114: the seat we stood with last time keeps us 300 further (no flip at the radius)
+int gLoLogAt = 0;
+AIFloat3 LoMerge(const AIFloat3& in loP)
+{
+	gLoPrev = gLoMerged;
+	gLoMerged = -1;
+	const float loR = ai.GetTunable("apex_lane_merge_r", TUNE_LANE_MERGE_R);
+	AIFloat3 loAt = loP;
+	int loBest = ai.teamId;
+	array<Id>@ loMates = ai.GetTeamIds();
+	for (uint loI = 0; (loMates !is null) && (loI < loMates.length()); ++loI) {
+		const int loT = int(loMates[loI]);
+		if (loT >= loBest)
+			continue;
+		const float loF = ai.ReadTeamValue(loT, TV_LANEF, -1.f);
+		if ((loF < 0.f) || (ai.frame - int(loF) > 30 * SECOND))
+			continue;
+		const AIFloat3 loL(ai.ReadTeamValue(loT, TV_LANEX, -1.f), 0.f, ai.ReadTeamValue(loT, TV_LANEZ, -1.f));
+		const float loSlack = (loT == gLoPrev) ? 300.f : 0.f;
+		if (!OnMap(loL) || (loL.distance2D(loP) > loR + loSlack))
+			continue;
+		loBest = loT;
+		loAt = loL;
+	}
+	if (loBest != ai.teamId)
+		gLoMerged = loBest;
+	return loAt;
+}
+// A group standing at a front: within 600 of our lane or a teammate's fresh one.
+bool FrontGroup(const AIFloat3& in fgP)
+{
+	if (OnMap(gLaneAt) && (fgP.distance2D(gLaneAt) <= 600.f))
+		return true;
+	array<Id>@ fgMates = ai.GetTeamIds();
+	for (uint fgI = 0; (fgMates !is null) && (fgI < fgMates.length()); ++fgI) {
+		const int fgT = int(fgMates[fgI]);
+		if (fgT == ai.teamId)
+			continue;
+		const float fgF = ai.ReadTeamValue(fgT, TV_LANEF, -1.f);
+		if ((fgF < 0.f) || (ai.frame - int(fgF) > 30 * SECOND))
+			continue;
+		const AIFloat3 fgL(ai.ReadTeamValue(fgT, TV_LANEX, -1.f), 0.f, ai.ReadTeamValue(fgT, TV_LANEZ, -1.f));
+		if (OnMap(fgL) && (fgP.distance2D(fgL) <= 600.f))
+			return true;
+	}
+	return false;
+}
+// "don't move units from front unless the raiding party is so massive that you won't be able to hold without"
+int gRmLogAt = 0;   // review 114: gRfLogAt is joinfight.as's
+bool RaidMassive(const AIFloat3& in rmAt, float rmM)
+{
+	const float rmC = Market::CoverAt(rmAt);
+	const float rmFloor = (rmC > 1.f) ? rmC : 1.f;
+	const bool rmMassive = (rmM >= ai.GetTunable("apex_raid_massive_m", TUNE_RAID_MASSIVE_M))
+		&& (rmM > ai.GetTunable("apex_raid_massive_x", TUNE_RAID_MASSIVE_X) * rmFloor);
+	if (ai.frame >= gRmLogAt) {
+		gRmLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: raid-front-hold t=" + ai.teamId + " m=" + int(rmM) + " cover=" + int(rmC)
+			+ " massive=" + (rmMassive ? 1 : 0) + " at=" + int(rmAt.x) + "," + int(rmAt.z));
+	}
+	return rmMassive;
 }
 
 void UpdateLanePos()
@@ -339,7 +414,7 @@ void UpdateLanePos()
 		ai.SetFrontPos(teamLane);
 		return;
 	}
-	const AIFloat3 home = (LaneLeader() == ai.teamId) ? TeamHomeRef() : Builder::gHomePos;
+	const AIFloat3 home = ((LaneLeader() == ai.teamId) && !LaneOwnOn()) ? TeamHomeRef() : Builder::gHomePos;   // 114
 	// THE FRONT ITSELF, not a fraction of the way to it. FrontNear returns the
 	// nearest perimeter point that is a FRONT edge, preferring ground we hold;
 	// FillFrontPos then picks a cluster there whose influence is ours and which
@@ -467,7 +542,9 @@ void UpdateLanePos()
 	// the narrow ground near the enemy, not its own doorstep.
 	const bool chokeOk = !TradeBad() && Market::ChokeOnLane()
 			&& Market::WallLineAnchor(chokeHold)
-			&& (!onFront || (ForwardFraction(chokeHold) >= ForwardFraction(lane)));
+			&& (!onFront || (ForwardFraction(chokeHold) >= ForwardFraction(lane)))
+			&& (!LaneOwnOn() || ((ForwardFraction(chokeHold) >= 0.1f)   // 114: the choke only where it lies ahead of us
+				&& (chokeHold.distance2D(Builder::gHomePos) <= ai.GetTunable("apex_lane_choke_r", TUNE_LANE_CHOKE_R))));
 	if (chokeOk) {
 		lane = chokeHold;
 		if (!gChokeHeld) {
@@ -529,6 +606,19 @@ void UpdateLanePos()
 				AiLog(Factory::T() + "apex: forward lane is lost -- anchor pulled back "
 					+ int(float(steps) * step) + " toward home");
 			}
+		}
+	}
+	if (LaneOwnOn() && OnMap(lane)) {   // apex-patch (local) 114: close lanes stand on the lowest seat's
+		if (!gChokeHeld)   // review 114: a seat on the choke stays on it
+			lane = LoMerge(lane);
+		else
+			gLoMerged = -1;
+		if (ai.frame >= gLoLogAt) {
+			gLoLogAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: lane-own t=" + ai.teamId + " at=" + int(lane.x) + "," + int(lane.z)
+				+ " choke=" + (gChokeHeld ? 1 : 0) + " merged=" + ((gLoMerged >= 0) ? ("t" + gLoMerged) : "-")
+				+ " fwd=" + formatFloat(ForwardFraction(lane), "", 0, 2)
+				+ " homeD=" + int(lane.distance2D(Builder::gHomePos)));
 		}
 	}
 	if (!OnMap(lane))

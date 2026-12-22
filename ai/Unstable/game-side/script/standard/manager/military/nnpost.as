@@ -333,14 +333,21 @@ bool PostAnchor(AIFloat3& out at)
 	const AIFloat3 home = Builder::gHomePos;
 	AIFloat3 gp;
 	bool have = false;
+	float paM = 0.f;   // apex-patch (local) 114
 	if (PushIncoming() && OnMap(gIncomingPos)) {
 		gp = gIncomingPos;
 		have = true;
+		paM = gIncomingCost;
 	} else {
 		float gm = 0.f;
 		int nG = 0;
 		have = PostFoeGroup(gp, gm, nG) && (ForwardFraction(gp) < 0.5f);
+		paM = gm;
 	}
+	// 114: the lane leaves the front only for a raid it cannot hold without
+	// (review 114: with nothing incoming the defensive fallback below still applies)
+	if (LaneOwnOn() && have && !RaidMassive(gp, paM))
+		return false;
 	if (!have) {
 		const AIFloat3 e = aiEnemyMgr.GetEnemyPos();
 		if (!OnMap(e))
