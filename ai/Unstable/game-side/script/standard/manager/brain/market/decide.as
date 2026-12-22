@@ -3857,7 +3857,12 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		}
 		// A want priced at nothing is not built (his 12-05): the fall-through took a tech want at v=0.00 once everything
 		// above it was refused, and raised an air plant at minute 2.5.
-		if (!refused && (ranked[i].value * 1000.f < 0.005f)) {
+		// apex-patch (local) 120: a forced front tower (108's heavy and screen, 111's leak tower, 113's commander LLT) is
+		// hoisted for where it stands, not for its price, and is often priced at exactly 0: skipped here, it was never
+		// booked and the next hand was sent again (2026-12-18: 158 of 213 heavy and 85 of 124 screen hoists dropped).
+		const bool fzKeep = (depth == 0) && coverPush && HfKeepWhy(why)
+				&& (ai.GetTunable("apex_front_zero_keep", TUNE_FRONT_ZERO_KEEP) > 0.f);
+		if (!refused && !fzKeep && (ranked[i].value * 1000.f < 0.005f)) {
 			if (ai.frame >= gNextZeroWantLog) {
 				gNextZeroWantLog = ai.frame + 30 * SECOND;
 				AiLog("apex: zero-want skip t=" + ai.teamId + " " + KindName(ranked[i].kind) + " by " + unit.circuitDef.GetName());

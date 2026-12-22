@@ -1565,6 +1565,9 @@ const float TUNE_HFRONT_SCREEN_FILL = 180.f;   // 117: [elmos] a screen this nea
 const float TUNE_FRONT_HOLD = 1.f;
 // 118: [toggle 0/1] the heavy slot and screen spot skip a point carrying a fresh no-path / blocked mark for that tower
 const float TUNE_FRONT_SKIP_MARK = 1.f;
+// apex-patch (local) 120: [toggle 0/1] a forced front tower (heavy, screen, leak tower, commander LLT) is built even
+// when priced at 0; v0.5.28's zero-value skip dropped most of them. 0 = the skip applies to them too.
+const float TUNE_FRONT_ZERO_KEEP = 1.f;
 // apex-patch (local) 108c: [s] a front heavy or screen tower may cost up to this many seconds of our economic power
 // (the base-front 10 s refused a 3,000 m Bulwark until 35 min, game of 2026-12-11).
 const float TUNE_HFRONT_AFFORD_S = 90.f;
