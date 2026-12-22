@@ -368,6 +368,54 @@ float ServableUpDemand()
 // air cons by the hundred to fly at it.
 int gClaimableAt = -1000;
 int gClaimableN = 0;
+// THE GROUND THIS SEAT STILL HAS TO TAKE: open spots on our side of the front line nearer our base than any mate's, at
+// the probed yield. The opening's target is this ground (his 12-22): a multiple of the commander's income was reached
+// by his own extractors, and the lab that brings the hands for the rest never won.
+float gGroundM = 0.f;
+int gGroundAt = -999999;
+float GroundStream()
+{
+	if (ai.frame - gGroundAt < 5 * SECOND)
+		return gGroundM;
+	gGroundAt = ai.frame;
+	gGroundM = 0.f;
+	if (!Builder::gHomeSet)
+		return gGroundM;
+	CacheSpots();
+	const array<int>@ lidx = LedgerIdx();
+	const array<bool>@ allyHeld = AllyHeldSpots();
+	array<float> hx, hz;
+	array<Id>@ mates = ai.GetTeamIds();
+	for (uint m = 0; (mates !is null) && (m < mates.length()); ++m) {
+		const int t = int(mates[m]);
+		if ((t == ai.teamId) || (ai.ReadTeamValue(t, Military::TV_ARC_AT, -1.f) < 0.f))
+			continue;
+		hx.insertLast(ai.ReadTeamValue(t, Military::TV_ARC_HX, -1.f));
+		hz.insertLast(ai.ReadTeamValue(t, Military::TV_ARC_HZ, -1.f));
+	}
+	const AIFloat3 me = Builder::gHomePos;
+	int n = 0;
+	for (uint si = 0; si < gAllSpots.length(); ++si) {
+		if ((int(si) < int(lidx.length())) && (lidx[si] >= 0))
+			continue;
+		if ((si < allyHeld.length()) && allyHeld[si])
+			continue;
+		const AIFloat3 sp = gAllSpots[si];
+		if (!OnMap(sp) || !Military::ArcOurSide(sp) || (ai.GetEnemyCostAt(sp, 48.f) > 0.f))
+			continue;
+		const float dMe = sp.distance2D(me);
+		bool mine = true;
+		for (uint k = 0; (k < hx.length()) && mine; ++k) {
+			const float dx = sp.x - hx[k], dz = sp.z - hz[k];
+			mine = (dx * dx + dz * dz >= dMe * dMe);
+		}
+		if (mine)
+			++n;
+	}
+	gGroundM = float(n) * SpotM();
+	return gGroundM;
+}
+
 int ClaimableSpots()
 {
 	if (ai.frame - gClaimableAt < 5 * SECOND)

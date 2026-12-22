@@ -86,6 +86,7 @@ float gPnArmyLathe = 0.f;
 array<int> gPnPlantLateAt(2, 0);
 float gPnArmySpare = 0.f;
 float gPnArmyConShare = 0.f;
+int gPnLabTrAt = 0;
 float gPnArmyRun = 0.f;
 float gPnArmyBestV = 0.f;
 float gPnArmyBestG = 0.f;
@@ -957,7 +958,21 @@ void PnPriceIn(PnProj@ p)
 				+ " con=" + formatFloat(gPnArmyConShare, "", 0, 2) + " ag0=" + formatFloat(ag0, "", 0, 2) + " fg=" + formatFloat(gPnLastFg, "", 0, 2)
 				+ " head=" + int(headT) + " ag=" + formatFloat(ag, "", 0, 2) + " ac=" + int(ac)
 				+ " eInc=" + int(Eco::EInc()) + " eCur=" + int(Eco::ECur()) + " owedE=" + int(gPnOwedE)
-				+ " mInc=" + formatFloat(Eco::MInc(), "", 0, 1) + " mPull=" + formatFloat(Eco::MPull(), "", 0, 1));
+				+ " mInc=" + formatFloat(Eco::MInc(), "", 0, 1) + " mPull=" + formatFloat(Eco::MPull(), "", 0, 1) + " eta=" + int(p.eta) + " etaMin=" + int(gPnEtaMin) + " ref=" + int(PnEtaRef(0.f)) + " rowE=" + formatFloat(PnRowMultFor(int(Brain::ECONOMY), gPnRowC[int(Brain::ECONOMY)]), "", 0, 2));
+		if ((p.w.kind == WK_PLANT) && (p.t is null) && (Factory::gFacUnits.length() == 0) && (ai.frame < 2 * 60 * SECOND)
+			&& (ai.frame >= gPnLabTrAt)) {
+			gPnLabTrAt = ai.frame + 10 * SECOND;
+			gLadderTrace = true;
+			gLadderTraceS = "";
+			const float el = PnEta(p);
+			AiLog("apex: lab-trace t=" + ai.teamId + " " + p.w.def.GetName() + " eta=" + int(el) + " head=" + int(gEtaHeadS)
+				+ " conRate=" + formatFloat(gLadderConRate, "", 0, 4) + " conBP=" + int(gLadderConBP) + " |" + gLadderTraceS);
+			gLadderTraceS = "";
+			const float eb = EtaWith(0, 0.f, 0.f, false);
+			AiLog("apex: lab-trace t=" + ai.teamId + " base eta=" + int(eb) + " snP=" + formatFloat(gSnP, "", 0, 1) + " P=" + formatFloat(EcoPowerM(), "", 0, 1) + " snM=" + formatFloat(gSnMInc, "", 0, 1) + " mInc=" + formatFloat(SustainedMInc(), "", 0, 1) + " planEta=" + int(p.eta) + " ref=" + int(PnEtaRef(0.f)) + " |" + gLadderTraceS);
+			gLadderTrace = false;
+			gLadderTraceS = "";
+		}
 		if (p.svAN > gPnArmyBestV)
 			gPnArmyBestV = p.svAN;
 		if (ag > gPnArmyBestG)

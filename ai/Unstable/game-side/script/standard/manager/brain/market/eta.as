@@ -20,6 +20,22 @@ namespace Market {
 // away that a long build's delay is felt and near enough that the ladder still
 // terminates: 4x is about one era of this game, an opening economy to a mid one.
 const float ETA_TARGET_MUL = 4.f;
+// THE BANK IS ECONOMY WE HOLD (his 12-22): read as the flow it supplies over the payback horizon. A multiple of income
+// alone set the opening target at 12 m/s, the commander's own extractors reached it in 17-72 s, the lab read 106-475 s,
+// and every round one more extractor won while the 1,000 starting metal spilled; the lab came at 0.8-1.2 min to
+// v0.5.28's 0.3 (Comet 4v4 12-22).
+float EtaBankPower(float bank)
+{
+	const float H = PayH();
+	return ((H > 1.f) && (bank > 0.f)) ? (bank / H) : 0.f;
+}
+// The farther of a multiple of what we hold and the ground still ours to take.
+float EtaTargetOf(float P, float bank)
+{
+	const float grow = (P + EtaBankPower(bank)) * EtaMul();
+	const float ground = P + GroundStream();
+	return (ground > grow) ? ground : grow;
+}
 float gEtaTraceMul = 0.f;   // > 0 only inside eta-tech-trace: the same plans read to a farther target
 float EtaMul() { return (gEtaTraceMul > 0.f) ? gEtaTraceMul : ETA_TARGET_MUL; }
 
@@ -975,6 +991,7 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 	float t = 0.f;
 	uint i = 0;
 	int steps = 0;
+	float conFrozen = -1.f;
 	// EVERY RUNG IS WALKED TO. The first move charges its own walk; the rest of
 	// the ladder arrived free, so ten winds and one advanced solar read as the
 	// same time and the ladder preferred the winds (measured: 179 of 386
@@ -1117,7 +1134,7 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		// the fleet (gLadderTierBP, set by the tech first move).
 		const bool tierRung = p.mob[c] && !CanBuildEver(p.def[c]) && (gLadderTierBP > 0.f);
 		const float tierMade = gLadderTierRate * ((t > gLadderTierT0) ? (t - gLadderTierT0) : 0.f);
-		const float conMade = gLadderConRate * t;
+		const float conMade = (conFrozen >= 0.f) ? conFrozen : (gLadderConRate * t);
 		const float rbp = p.mob[c]
 				? (tierRung ? (gLadderTierBP + tierMade * gLadderTierConBP) : (bpMob + conMade * gLadderConBP))
 				: bp;
@@ -1145,6 +1162,20 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 			// while v0.5.28's stood at 0.3 (25-29 extractors at minute 5 to our 13-21, 4v4 Comet 12-20)
 			const float walkers = float(aiBuilderMgr.GetWorkerCount()) + (tierRung ? tierMade : conMade);
 			rlat += gPoolSpotWalkS / ((walkers < 1.f) ? 1.f : walkers);
+			// THE LAB STOPS MAKING HANDS WHEN HANDS NO LONGER HOLD THE CLAIMS BACK: once the walk shared over them is
+			// shorter than the metal a claim waits on, its metal goes back to the claims. Drawn to the target, a lab's
+			// constructors took 2 of 3 m/s for the whole plan, each extractor after it waited 100-190 s on metal, and
+			// the lab read 4x slower than the commander alone (Comet 4v4 12-22, lab at 0.9 min to v0.5.28's 0.3)
+			if (!tierRung && (gLadderConRate > 0.f) && (conFrozen < 0.f) && (rlat - lat <= stepS)) {
+				conFrozen = conMade;
+				P += gLadderConCutP;
+				mL += gLadderConCutM;
+				eL += gLadderConCutE;
+				gEbF += gLadderConCutE;
+				eAvail = EbSpend(0.f, 0.f);
+				if (gLadderTrace)
+					gLadderTraceS += " hands" + int(conMade) + "@" + int(t);
+			}
 		}
 		if (gLadderTrace)
 			gLadderTraceS += " " + Catalog::Def(p.def[c]).GetName() + "x" + k
@@ -1198,6 +1229,7 @@ float gLadderTierConBP = 0.f;
 int gEtaPlantConD = -1;
 AIFloat3 gEtaPlantConAt;
 float gLadderConRate = 0.f;
+float gLadderConCutP = 0.f, gLadderConCutM = 0.f, gLadderConCutE = 0.f;
 float gLadderConBP = 0.f;
 
 // THE SHARE OF THE SPOTS NOT OURS THAT A CONSTRUCTOR BORN AT `from` CAN STAND WITHIN BUILD RANGE OF: its hands claim
@@ -1376,7 +1408,12 @@ void EtaSnapTake()
 	++gSnId;
 	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
 	const float look = (lk > 1.f) ? lk : 30.f;
-	float w = (gSnAt < 0) ? 1.f : (float(ai.frame - gSnAt) / float(SECOND) / look);
+	// ...over no more time than the game has run: over a lookahead that started before income did, the opening read a
+	// quarter of the power it had (0.5 m/s to 2.0 at 15 s), every claim waited on metal, and the lab that brings hands
+	// lost to the commander alone until minute 0.9 (Comet 4v4 12-22)
+	const float ran = float(ai.frame) / float(SECOND);
+	const float win = ((ran > 1.f) && (ran < look)) ? ran : look;
+	float w = (gSnAt < 0) ? 1.f : (float(ai.frame - gSnAt) / float(SECOND) / win);
 	if (w > 1.f)
 		w = 1.f;
 	gSnP = SnEma(gSnP, EcoPowerM(), w);
@@ -1438,9 +1475,9 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	float P0 = P - LockedM(mL, eL, rS);
 	if (P0 < 0.5f)
 		P0 = 0.5f;
-	const float target = P0 * EtaMul();
 	const float rate = ConvRate();
 	float bank = gEtaSnapOn ? gSnBank : Eco::MCur();
+	const float target = EtaTargetOf(P0, bank);
 	float bp = gEtaSnapOn ? gSnBp : EtaFleetBP();
 	if (bp < 1.f)
 		bp = 1.f;
@@ -1570,6 +1607,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			gLadderConBP = Catalog::gBuildPower[conD] * ConReachShare(conD, gEtaPlantConAt);
 			gEbF -= conE * gLadderConRate;
 			eAvail = EbSpend(0.f, 0.f);
+			const float p0 = P, m0 = mL, e0 = eL;
 			P = EtaConDraw(P, Catalog::gCostM[conD] * gLadderConRate);
 			mL -= Catalog::gCostM[conD] * gLadderConRate;
 			if (mL < 0.f)
@@ -1577,6 +1615,9 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			eL -= conE * gLadderConRate;
 			if (eL < 0.f)
 				eL = 0.f;
+			gLadderConCutP = p0 - P;
+			gLadderConCutM = m0 - mL;
+			gLadderConCutE = conE * gLadderConRate;
 		}
 	}
 	Perf::Add("et.head", _tE);
@@ -1643,6 +1684,9 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	gLadderTierConBP = 0.f;
 	gLadderConRate = 0.f;
 	gLadderConBP = 0.f;
+	gLadderConCutP = 0.f;
+	gLadderConCutM = 0.f;
+	gLadderConCutE = 0.f;
 	return eta;
 }
 
@@ -1691,7 +1735,7 @@ float EtaHandsShareNow()
 	// read as hands-bound and the factories never stopped (209 air cons).
 	// Summed, the lathe time and the feed time over the same batches say
 	// which of the two the target is actually waiting on.
-	const float target = P * EtaMul();
+	const float target = EtaTargetOf(P, Eco::MCur());
 	float eAvail = EtaEnergyAvail();
 	float tBuild = 0.f;
 	float tFeed = 0.f;
@@ -2156,7 +2200,7 @@ void EtaLog(array<Want@>@ ranked, CCircuitUnit@ unit)
 	const float cheap = ServableUpDemand() + OpenSpotStream();
 	AiLog(Factory::T() + "apex: eta t=" + ai.teamId
 		+ " P=" + formatFloat(P, "", 0, 1)
-		+ " tgt=" + formatFloat(P * EtaMul(), "", 0, 1)
+		+ " tgt=" + formatFloat(EtaTargetOf(P, Eco::MCur()), "", 0, 1) + " ground=" + formatFloat(GroundStream(), "", 0, 1)
 		+ " cheap=" + formatFloat(cheap, "", 0, 2)
 		+ " open=" + formatFloat(gPoolOpenW, "", 0, 1)
 		+ " base=" + formatFloat(EtaWith(0, 0.f, 0.f, false), "", 0, 0)
