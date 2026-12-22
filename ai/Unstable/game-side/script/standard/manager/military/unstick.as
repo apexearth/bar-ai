@@ -234,6 +234,8 @@ bool UsHoldsStill(CCircuitUnit@ u)
 {
 	if (SrHolds(u))   // apex-patch (local) 105 review: a held sub waits or patrols by design
 		return true;
+	if (FlHolds(int(u.id)))   // apex-patch (local) 189: a fleet ship waits for its wave or its place by design
+		return true;
 	IUnitTask@ t = u.task;
 	if ((t is null) || (t.GetType() != Task::Type::FIGHTER))
 		return false;

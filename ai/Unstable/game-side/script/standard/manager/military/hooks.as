@@ -1087,12 +1087,16 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		return null;
 	if (BtHolds(int(unit.id)))   // apex-patch (local) 184: a heavy waiting for its group or walking into their base
 		return null;
+	if (FlHolds(int(unit.id)))   // apex-patch (local) 189: a ship of the bot's fleet is never re-elected; the fleet orders it
+		return null;
 	if (HrTake(unit))   // apex-patch (local) 127 (review: first, as SrHolds): the Isthmus island hover raids hold
 		return null;   // a held hover is never re-elected, and stock control never takes one first
 	if (GgcTake(unit))   // apex-patch (local) 142: a guard of the host's rising gantry keeps its post, and one is taken while short
 		return null;
 	if (MobAnMine(unit))   // apex-patch (local) 99q: posted, never elected into squads or support
 		return NoteElect("mobile-an", MobAnElect(unit));
+	if (FlTake(unit))   // apex-patch (local) 189: an armed ship or sub in the bot's sea joins its fleet, above stock control
+		return null;
 	if (SqClaim(unit))
 		return NoteElect("squad", null);
 	{

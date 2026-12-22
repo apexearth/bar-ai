@@ -3423,6 +3423,11 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 					unmet = 0.f;
 				rezEat = (unmet > 0.f) ? unmet : 0.f;
 				rezRestore = rezEat * roleMul;
+				// apex-patch (local) 189: a fleet short of its resurrection boats asks for one, inside the rez limit
+				if (Military::FlzShort() && (Catalog::gFloater[d] || Catalog::gSub[d]) && (rezEat < rezCap)) {
+					rezEat = rezCap;
+					rezRestore = rezEat * roleMul;
+				}
 				continue;
 			}
 		// Until T3-grade units, the quiet rear builds NO army (apexearth);

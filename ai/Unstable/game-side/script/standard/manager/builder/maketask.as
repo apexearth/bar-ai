@@ -359,6 +359,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	if (t !is null)
 		return t;
 	if (IsRezzer(unit)) {
+		if (Military::FlzMine(unit))   // apex-patch (local) 189: a rez boat of a bot with a fleet works for the fleet in its sea
+			return Military::FlzElect(unit);
 		// Once per wreck-field rebuild, and not at all while something can
 		// shoot it. The chain's questions are answered from that field, so a
 		// bot that found nothing is asked again when the field has new

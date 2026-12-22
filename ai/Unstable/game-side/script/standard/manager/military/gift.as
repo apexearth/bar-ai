@@ -272,6 +272,8 @@ void UpdateGifts()
 				continue;
 			if (BtHolds(int(u.id)))   // apex-patch (local) 184: a heavy taken for the push is not ours to give
 				continue;
+			if (FlHolds(int(u.id)))   // apex-patch (local) 189 (review): nor a ship held by the bot's fleet
+				continue;
 			// A gift has to be able to GET there: our water player's boat
 			// went to the frontline land player (his watch 2026-09-28).
 			float reachR = Catalog::gMaxRange[d];

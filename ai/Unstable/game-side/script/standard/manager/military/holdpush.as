@@ -1018,6 +1018,7 @@ void HopTick()
 		gHopRU.resize(0);
 		gHopGone.resize(0);
 		BtTick();   // apex-patch (local) 184: gives the heavies back
+		FlTick();   // apex-patch (local) 189: the fleet does not depend on the land push
 		return;
 	}
 	ai.PublishTeamValue(TV_HOPB, float(ai.frame));
@@ -1071,6 +1072,7 @@ void HopTick()
 	HopRaidAct();
 	HopOrders();
 	BtTick();   // apex-patch (local) 184: after the group orders, which it replaces for the heavies it holds
+	FlTick();   // apex-patch (local) 189: the bot's fleet, after the army's push target it reads
 	HopGift();
 	if (ai.frame >= gHopLogAt) {
 		gHopLogAt = ai.frame + 15 * SECOND;
