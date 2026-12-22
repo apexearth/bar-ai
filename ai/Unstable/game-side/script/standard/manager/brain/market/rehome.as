@@ -43,6 +43,7 @@ void RehomeUpdate()
 				+ " from=" + int(Base::gAnchor.x) + "," + int(Base::gAnchor.z)
 				+ " to=outpost id=" + gOpoId[rhOp] + " inc=" + int(gOpoInc[rhOp])
 				+ " at=" + int(rhPos.x) + "," + int(rhPos.z) + (rhTest ? " test=1" : ""));
+			OspNoteOldHome(Base::gAnchor);   // apex-patch (local) 221: the old home is not founded again as an outpost
 			OgrMakeHome(rhOp);
 			Builder::gHomePos = rhPos;
 			Base::gAnchor = rhPos;
@@ -95,6 +96,8 @@ void RehomeUpdate()
 		+ " to=" + int(best.x) + "," + int(best.z)
 		+ " walk=" + int(best.distance2D(from)) + " foeD=" + int(bestScore + best.distance2D(from))
 		+ (rhGrow ? " kind=spot" : ""));
+	if (rhGrow)
+		OspNoteOldHome(Base::gAnchor);   // apex-patch (local) 221
 	Builder::gHomePos = best;
 	Base::gAnchor = best;
 	// ...and the engine's base: its retreat (a hurt commander going for

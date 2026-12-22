@@ -203,7 +203,7 @@ bool OpoCrewList(CCircuitUnit@ unit, array<Want@>@ ranked)
 	if (opKept.length() == 0) {
 		gCrewOf[opId] = 0;
 		++gOpoRel[opS];
-		gOpoCoolTo[opS] = ai.frame + 90 * SECOND;   // apex-patch (local) 216: no join-and-release loop every rebalance
+		gOpoCoolTo[opS] = ai.frame + OspBackoff(opS) * SECOND;   // apex-patch (local) 216: no join-and-release loop every rebalance; 221: the rest doubles while it keeps recurring
 		if (gOpoN[opS] > 0) {
 			--gOpoN[opS];
 			const float opBp = Catalog::gBuildPower[int(unit.circuitDef.id)];
@@ -270,7 +270,7 @@ bool OpoBanned(const AIFloat3& in p)
 			return true;
 		++i;
 	}
-	return false;
+	return OspOldHome(p);   // apex-patch (local) 221: nor the home we left
 }
 
 // An ally's start, a plant of theirs or one of their published outposts within OPO_ALLY_R of p.
@@ -837,7 +837,8 @@ void OpoDefLog()
 				++opTowers;
 		}
 		AiLog(Factory::T() + "apex: outpost-def t=" + ai.teamId + " id=" + gOpoId[s] + " own=" + gOpoMex[s] + " ally=" + gOpoDefAlly[s]
-			+ " cov=" + gOpoDefCov[s] + " uncov=" + gOpoDefUnc[s] + " towers=" + opTowers);
+			+ " cov=" + gOpoDefCov[s] + " uncov=" + gOpoDefUnc[s] + " towers=" + opTowers
+			+ " an=" + ((OspOn() && (OspHave(OSP_AN, s) > 0)) ? 1 : 0));   // apex-patch (local) 221: an anti-nuke of ours stands or is ordered in its area
 	}
 }
 

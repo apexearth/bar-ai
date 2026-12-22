@@ -262,6 +262,7 @@ void SuperCensus()
 	gSuperFlight = 0;
 	for (uint c = 0; c < gSuperHave.length(); ++c)
 		gSuperHave[c] = 0;
+	OspCensusReset();   // apex-patch (local) 221: the per-outpost counts are read off the same rows
 	// One source: standing, half-built, orphaned frame and outstanding order
 	// are all rows of the commitment ledger.
 	for (uint ci = 0; ci < ComLen(); ++ci) {
@@ -272,7 +273,10 @@ void SuperCensus()
 			Requests::NoteOrderRelease(gComTask[ci], gComAt[ci], "super", Requests::ORL_GATE);
 			continue;
 		}
-		++gSuperHave[sc];
+		// apex-patch (local) 221: a gantry or silo in an outpost's area counts for the seat as before; an anti-nuke there is that outpost's, not home's
+		const bool ospIn = OspCensusRow(sc, gComPos[ci]);
+		if (!(ospIn && (sc == SC_ANTINUKE)))
+			++gSuperHave[sc];
 		if ((gComState[ci] != CS_FINISHED) && (sc != SC_GANTRY))
 			++gSuperFlight;
 	}
@@ -521,6 +525,8 @@ float UncoveredClusterScan(AIFloat3& out at, int depth = 1)
 			continue;
 		const AIFloat3 p = gOwnBig[i].GetPos(ai.frame);
 		if (!OnMap(p) || ((depth <= 1) ? ProtCovered(PROT_ANTINUKE, p, r) : (ProtCoverCount(PROT_ANTINUKE, p, r) >= depth)))
+			continue;
+		if (OspSkipHome(p))   // apex-patch (local) 221: a staffed outpost's own crew covers its cluster; home hands leave it
 			continue;
 		pos.insertLast(p);
 		m.insertLast(Catalog::gCostM[int(gOwnBig[i].circuitDef.id)]);
@@ -1311,6 +1317,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 	if (budget <= 0.f)
 		{ GantryWhyLog(unit, "no-budget", 0.f, w); return w; }
 	const int uid = int(unit.circuitDef.id);
+	const int ospS = OspAskSlot(unit);   // apex-patch (local) 221: the outpost a tech 2 outpost hand crews, else -1 (every home and tech 1 hand)
 	const array<int>@ builds = Catalog::BuildsOf(uid);
 	const AIFloat3 here = unit.GetPos(ai.frame);
 	const float speed = Catalog::gSpeed[uid];
@@ -1328,6 +1335,14 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		const int sc = SuperClassOf(d);
 		if (sc < 0)
 			continue;
+		// apex-patch (local) 221: an outpost hand takes only a gantry, anti-nuke or silo, and only what its outpost's gate lets through
+		if (ospS >= 0) {
+			if (OspKindOf(sc) < 0)
+				continue;
+			const string ospWhy = OspGate(ospS, sc);
+			if (ospWhy != "")
+				{ OspLog(ospS, OspKindOf(sc), OSP_EV_SKIP, ospWhy); continue; }
+		}
 		// apex-patch (local) 203: our own orphan frame of this def is taken up where it stands, whatever the site rules say of a new one
 		const bool bgOrph = (sc == SC_LRPC) && BgOn() && (gRgnOrphDef > 0) && (d == gRgnOrphDef) && RgnMine() && IsSuperGun(d);
 		// apex-patch (local) 140: the team builds its first gantry first (teamgant.as GantFirstHold)
@@ -1364,7 +1379,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		// builder has a legal site for it (and no duty or limit holds the seat's launchers back)
 		if (Requests::LiveOfDef(Catalog::Def(d)) && !((sc == SC_TACTICAL) && TgpClass(d) && (TgpHoldWhy() == "") && TgpGroupWant(unit, d)))
 			{ GantryWhy(sc, "live-request"); continue; }
-		if ((sc != SC_LRPC) && (sc != SC_TACTICAL) && (sc != SC_JUNO)
+		// apex-patch (local) 221: an outpost's anti-nuke is wanted by its own gate (OspGate), not by home's count against home's target
+		if ((sc != SC_LRPC) && (sc != SC_TACTICAL) && (sc != SC_JUNO) && !((ospS >= 0) && (sc == SC_ANTINUKE))
 				&& (SuperHave(sc) >= SuperTarget(sc)))
 			{ GantryWhy(sc, "have>=target"); continue; }
 		// HIS RULING, the same law as the plant and tech lanes: a super that
@@ -1377,6 +1393,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			&& ((ComCountOf(d, CS_FINISHED)
 				+ ComCountManned(d, CS_FRAMED | CS_ORDERED)) >= 1)
 			&& (DupBpSubstMul(d) < 1.f)
+			&& (ospS < 0)   // apex-patch (local) 221: an outpost hand's copy law is per outpost (OspGate: one gantry here)
 			&& !CopyWaived(d))
 			{ GantryWhy(sc, "copy-law"); continue; }
 		const float bill = SuperBill(d);
@@ -1395,7 +1412,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			// m/s while two advanced labs went up, and was first ordered at 32.7 on 713). A lab is no substitute for
 			// it; its bill against the team's income is the price.
 			// its ground is still being cleared: the hands that would die on no-site reclaim it
-			if (PlotClearing(d))
+			if ((ospS < 0) && PlotClearing(d))   // apex-patch (local) 221: home's plot is not an outpost's
 				{ GantryWhy(sc, "plot"); continue; }
 			{
 				AIFloat3 agAt;
@@ -1459,7 +1476,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				if (incNow < Policy::AntinukeIncome())
 					continue;
 			}
-			if (!AntiNukeSite(unit, at))
+			if (ospS >= 0)
+				at = OpoPos(ospS);   // apex-patch (local) 221: an outpost's anti-nuke is placed at the outpost (OgrExecute's ring search)
+			else if (!AntiNukeSite(unit, at))
 				continue;
 		} else if (sc == SC_TACTICAL) {
 			if (TgpClass(d)) {   // apex-patch (local) 205: a strong group's site, else the loss-driven one
@@ -1471,6 +1490,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 					{ GantryWhy(sc, "no-site:" + gSiegeSiteWhy); continue; }
 			} else if (!SiegeSite(unit, d, at))
 				{ GantryWhy(sc, "no-site:" + gSiegeSiteWhy); continue; }
+		} else if (ospS >= 0) {
+			at = OpoPos(ospS);   // apex-patch (local) 221: an outpost's gantry or silo: the centre, priced there; OgrExecute finds the site
 		} else {
 			if (LrPlain(d) && (ai.frame < gLbRestUntil))
 				{ GantryWhy(sc, "lrpc-rest"); continue; }   // review 99v: a banned site was the answer just now
@@ -1501,10 +1522,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				at = HighGroundNear(Catalog::Def(d), siege, 600.f);
 		}
 		const double _tSp = Perf::T0();
-		if (tgpMode != 1)   // apex-patch (local) 205: a group's site was found legal and tested for this builder already
+		if ((tgpMode != 1) && (ospS < 0))   // apex-patch (local) 205: a group's site was found legal and tested for this builder already; 221: an outpost's is OgrExecute's
 			at = ProbedSite(Catalog::Def(d), Catalog::Def(int(unit.circuitDef.id)), at);
 		Perf::Add("super.probe", _tSp);
-		if (sc == SC_GANTRY)   // apex-patch (local) 142: no further toward the enemy than the builder's own base
+		if ((sc == SC_GANTRY) && (ospS < 0))   // apex-patch (local) 142: no further toward the enemy than the builder's own base
 			at = GgcGantSite(unit, Catalog::Def(d), at);
 		if (!OnMap(at))
 			{ GantryWhy(sc, "offmap"); continue; }
@@ -1669,8 +1690,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		const float walkSec = (speed > 1.f) ? (here.distance2D(at) / speed) : 60.f;
 		Want c;
 		ValueOf(d, gain, walkSec, Catalog::gBuildPower[uid], c);
-		if (sc == SC_GANTRY)
+		if ((sc == SC_GANTRY) && (ospS < 0))
 			{ NotePlantAsk(d, gain, c.value); gGantryWhy = "priced"; gGantryV = c.value; }
+		if (ospS >= 0)   // apex-patch (local) 221
+			OspLog(ospS, OspKindOf(sc), OSP_EV_WANT, "ok");
 		if (((sc == SC_TACTICAL) || (sc == SC_JUNO)) && (ai.frame >= gNextSiegeLog[sc - SC_TACTICAL])) {
 			gNextSiegeLog[sc - SC_TACTICAL] = ai.frame + 30 * SECOND;
 			AiLog("apex: siege t=" + ai.teamId + " " + Catalog::Def(d).GetName()
@@ -1803,6 +1826,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				smAlt = true;
 			}
 		}
+		// apex-patch (local) 221: an outpost hand takes only the mandate's extra gantry, and only where its outpost holds none
+		if ((ospS >= 0) && ((smD < 0) || !IsGantryDef(smD) || (OspGate(ospS, SC_GANTRY) != "")))
+			smD = -1;
 		CCircuitDef@ smDef = (smD >= 0) ? Catalog::Def(smD) : null;
 		string smWhy = "ok";
 		AIFloat3 smAt(-1.f, 0.f, -1.f);
@@ -1834,7 +1860,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				smMid.x = 0.5f * (Builder::gHomePos.x + smFront.x);
 				smMid.z = 0.5f * (Builder::gHomePos.z + smFront.z);
 			}
-			if (!smFwdOn)
+			if (ospS >= 0) {   // apex-patch (local) 221: an outpost's gantry is priced at its centre
+				smMid = OpoPos(ospS);
+				smAt = smMid;
+			} else if (!smFwdOn)
 				smAt = ProbedSite(smDef, Catalog::Def(uid), smMid);
 			else if (AirPlant(smD)) {   // apex-patch (local) 182: an air plant stands in the base
 				smMid = SuperSite(unit, SC_AIRPLANT, smDef);

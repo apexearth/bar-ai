@@ -4058,7 +4058,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			for (uint i = 0; i < ranked.length(); ) {
 				const int k = ranked[i].kind;
 				if ((k == WK_PROTECT) || (k == WK_SENSE) || (k == WK_AIRDEF)
-					|| ((k == WK_SUPER) && (ranked[i].spotId != SC_SPEND))   // apex-patch (local): spend mandate stays
+					|| ((k == WK_SUPER) && (ranked[i].spotId != SC_SPEND) && !((OspAskSlot(unit) >= 0) && (OspWantClass(ranked[i]) >= 0)))   // apex-patch (local): spend mandate stays; 221: so does a tech 2 outpost hand's gantry, anti-nuke or silo
 					|| (k == WK_TEETH))
 					ranked.removeAt(i);
 				else

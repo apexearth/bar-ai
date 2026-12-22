@@ -2850,3 +2850,5 @@ const float TUNE_UNIT_COVER = 1.f;   // script: manager/brain/market/coverage.as
 const float TUNE_WANTTEST = 0.f;   // script: manager/brain/market/wanttest.as
 // apex-patch (local) 215: the Starlight and the Sharpshooter (role anti_heavy_ass) join the massing pool; 0 = the stock support task
 const float TUNE_AHA_MASS = 1.f;
+// apex-patch (local) 221: [toggle 0/1] a tech 2 outpost's crew also builds a gantry, an anti-nuke (a nuke threat known, nothing covering it) and a silo (home has one, our side of the map), one of each at most per outpost; home's anti-nuke count leaves outpost areas out. 0 = 218 as installed (apex_outpost_grow 0 or apex_outpost 0 turn it off too)
+const float TUNE_OUTPOST_SUPERS = 1.f;

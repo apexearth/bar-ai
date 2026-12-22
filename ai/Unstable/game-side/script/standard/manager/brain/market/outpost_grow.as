@@ -34,7 +34,7 @@ bool OgrWantKind(Want@ w)
 		return false;
 	const int ogK = w.kind;
 	if (ogK == WK_SUPER)
-		return w.spotId == SC_AIRPLANT;
+		return (w.spotId == SC_AIRPLANT) || (OspWantClass(w) >= 0);   // apex-patch (local) 221: and a tech 2 outpost's gantry, anti-nuke or silo
 	return (ogK == WK_PLANT) || (ogK == WK_TECH) || (ogK == WK_ENERGY) || (ogK == WK_CONVERT)
 		|| (ogK == WK_NANO) || (ogK == WK_STORE);
 }
@@ -102,6 +102,22 @@ int OgrPlantsAt(int s, int d, bool doneOnly)
 	return ogN;
 }
 
+// apex-patch (local) 221: plants of outpost s that count against the cap: every plant but a gantry while outpost supers are on
+int OgrCapCount(int s)
+{
+	OgrScan(false);
+	const bool ogSkipG = OspOn();
+	int ogN = 0;
+	for (uint ogK = 0; ogK < gOgrDefs.length(); ++ogK) {
+		if (gOgrSlot[ogK] != s)
+			continue;
+		if (ogSkipG && IsGantryDef(gOgrDefs[ogK]))
+			continue;
+		++ogN;
+	}
+	return ogN;
+}
+
 int OgrAirAt(int s)
 {
 	OgrScan(false);
@@ -144,7 +160,8 @@ bool OgrPlantOk(int s, int d)
 	}
 	if ((gOpoTech[s] >= 2) && (PlantTier(d) <= 1))
 		return false;
-	if (OgrPlantsAt(s, -1, false) >= OgrPlantCap())
+	// apex-patch (local) 221: a gantry is outside the plant cap (one per outpost is OspGate's law); no plant counts a gantry against the cap
+	if (!(OspOn() && IsGantryDef(d)) && (OgrCapCount(s) >= OgrPlantCap()))
 		return false;
 	if (OgrPlantsAt(s, d, false) > 0)
 		return false;
@@ -185,7 +202,7 @@ bool OgrShape(CCircuitUnit@ unit, Want@ w, int s)
 		return w.spotId != PROT_ANTINUKE;
 	if (w.kind == WK_SUPER) {
 		if (w.spotId != SC_AIRPLANT)
-			return false;
+			return OspShape(unit, w, s);   // apex-patch (local) 221: a tech 2 outpost keeps a gantry, anti-nuke or silo (outpost_supers.as); every other super is stripped as in 218
 	} else if (!OgrWantKind(w)) {
 		return true;
 	}
@@ -235,6 +252,9 @@ bool OgrNearMex(const array<int>@ rows, const AIFloat3& in p)
 AIFloat3 OgrNanoAnchor(int s)
 {
 	const AIFloat3 ogC = OpoPos(s);
+	// apex-patch (local) 221: the gantry furthest under its nano want, when it (or its frame) stands at this outpost: the nano goes within 400 of it
+	if (OspOn() && GantryShortSite() && (gGantryShortPos.distance2D(ogC) <= OPO_WORK_R))
+		return gGantryShortPos;
 	AIFloat3 ogBest = ogC;
 	float ogBd = 1e30f;
 	for (uint ogK = 0; ogK < gOgrDefs.length(); ++ogK) {
@@ -249,7 +269,7 @@ AIFloat3 OgrNanoAnchor(int s)
 	return ogBest;
 }
 
-AIFloat3 OgrSite(int s, CCircuitDef@ def, bool plant, bool nano)
+AIFloat3 OgrSite(int s, CCircuitDef@ def, bool plant, bool nano, float gap = 0.f)   // apex-patch (local) 221: gap > 0 (a gantry) also keeps that far from plants and towers
 {
 	const AIFloat3 ogC = OpoPos(s);
 	const AIFloat3 ogOrg = nano ? OgrNanoAnchor(s) : ogC;
@@ -268,6 +288,8 @@ AIFloat3 OgrSite(int s, CCircuitDef@ def, bool plant, bool nano)
 			if (!OnMap(ogSite) || (ogSite.distance2D(ogC) > OPO_WORK_R) || OgrSiteTaken(ogSite))
 				continue;
 			if (plant && OgrNearMex(ogRows, ogSite))
+				continue;
+			if ((gap > 0.f) && !OspClear(s, ogSite, gap))   // apex-patch (local) 221
 				continue;
 			return ogSite;
 		}
@@ -305,7 +327,13 @@ IUnitTask@ OgrExecute(CCircuitUnit@ unit, Want@ w, int s)
 		return null;
 	const int ogD = int(w.def.id);
 	const int ogK = w.kind;
-	const bool ogPlant = (ogK == WK_PLANT) || (ogK == WK_TECH) || (ogK == WK_SUPER);
+	// apex-patch (local) 221: a tech 2 outpost's gantry (a plant), anti-nuke or silo (a big gun: ring 1 out, off the extractors, like a plant)
+	const int ogC = OspWantClass(w);
+	const bool ogBig = (ogC == SC_ANTINUKE) || (ogC == SC_SILO);
+	const bool ogGant = (ogC == SC_GANTRY);
+	if ((ogC >= 0) && ((gOpoTech[s] < 2) || (OspGate(s, ogC) != "")))
+		return null;
+	const bool ogPlant = ((ogK == WK_PLANT) || (ogK == WK_TECH) || (ogK == WK_SUPER)) && !ogBig;
 	if (ogPlant) {
 		OgrScan(true);
 		if (!OgrPlantOk(s, ogD))
@@ -313,9 +341,17 @@ IUnitTask@ OgrExecute(CCircuitUnit@ unit, Want@ w, int s)
 	} else if ((ogK == WK_NANO) && (OgrPlantsAt(s, -1, true) <= 0)) {
 		return null;
 	}
+	if (ogGant) {
+		IUnitTask@ ogJoin = JoinBig(unit, w);   // as the home gantry path: join one already rising before opening another
+		if (ogJoin !is null) {
+			if (OgrOutside(s, ogJoin))
+				return null;
+			return ogJoin;
+		}
+	}
 	if ((ai.frame < gOgrNoAt[s]) && (gOgrNoDef[s] == ogD))
 		return null;
-	const AIFloat3 ogAt = OgrSite(s, w.def, ogPlant, ogK == WK_NANO);
+	const AIFloat3 ogAt = OgrSite(s, w.def, ogPlant || ogBig, ogK == WK_NANO, ogGant ? OspGantGap(w.def) : 0.f);
 	if (!OnMap(ogAt)) {
 		gOgrNoAt[s] = ai.frame + 10 * SECOND;
 		gOgrNoDef[s] = ogD;
@@ -328,6 +364,12 @@ IUnitTask@ OgrExecute(CCircuitUnit@ unit, Want@ w, int s)
 	}
 	Task::BuildType ogBt = Task::BuildType::FACTORY;
 	float ogCover = 256.f;
+	float ogShake = 0.f;
+	if (ogBig) {   // apex-patch (local) 221: the home anti-nuke and silo build type, radius and shake (execute.as)
+		ogBt = Task::BuildType::BIG_GUN;
+		ogCover = 300.f;
+		ogShake = SQUARE_SIZE * 16.f;
+	}
 	if (ogK == WK_ENERGY) {
 		ogBt = Task::BuildType::ENERGY;
 		ogCover = 128.f;
@@ -341,9 +383,9 @@ IUnitTask@ OgrExecute(CCircuitUnit@ unit, Want@ w, int s)
 		ogBt = Task::BuildType::NANO;
 		ogCover = 64.f;
 	}
-	if (ogPlant)
+	if (ogPlant && !ogGant)   // apex-patch (local) 221: the home gantry path tells the team nothing here either
 		ai.PublishTeamValue("plant" + ogD, 1.f);   // told to the team at the order, as the home plant is
-	IUnitTask@ ogTask = Requests::Take(unit, w.def, ogBt, Task::Priority::NORMAL, ogAt, ogCover, 0.f);
+	IUnitTask@ ogTask = Requests::Take(unit, w.def, ogBt, Task::Priority::NORMAL, ogAt, ogCover, ogShake);
 	if (ogTask is null)
 		return null;
 	if (OgrOutside(s, ogTask))
@@ -351,6 +393,8 @@ IUnitTask@ OgrExecute(CCircuitUnit@ unit, Want@ w, int s)
 	w.pos = ogAt;
 	AiLog(Factory::T() + "apex: outpost-build t=" + ai.teamId + " id=" + gOpoId[s] + " kind=" + KindName(ogK)
 		+ " def=" + w.def.GetName() + " d=" + int(ogAt.distance2D(OpoPos(s))));
+	if (ogC >= 0)   // apex-patch (local) 221
+		OspLog(s, OspKindOf(ogC), OSP_EV_ORDER, "ok", int(ogAt.distance2D(OpoPos(s))));
 	return ogTask;
 }
 
