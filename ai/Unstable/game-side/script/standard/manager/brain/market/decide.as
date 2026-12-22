@@ -2950,6 +2950,21 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			AiLog(Factory::T() + "apex: own-t3 t=" + ai.teamId + " def=- why=wait gantry=" + gGantryWhy);
 		}
 	}
+	// apex-patch (local) 182: the spend mandate's plant is taken, not priced against the rest (want_super.as, FwdOn)
+	if (!aaPanic && !superPush && FwdOn()) {
+		for (uint fwdRi = 0; fwdRi < ranked.length(); ++fwdRi) {
+			if ((ranked[fwdRi].kind != WK_SUPER) || (ranked[fwdRi].spotId != SC_SPEND) || (ranked[fwdRi].def is null))
+				continue;
+			if (fwdRi > 0) {
+				Want@ fwdHoistW = ranked[fwdRi];
+				ranked.removeAt(fwdRi);
+				ranked.insertAt(0, fwdHoistW);
+			}
+			superPush = true;
+			why = "fwdplant";
+			break;
+		}
+	}
 	// apex-patch (local) 178: the elected seat orders the team's super cannon (biggun.as). Not pushable on its own: its bill
 	// is far past the super budget
 	if (!aaPanic && !superPush && RgnMine()) {

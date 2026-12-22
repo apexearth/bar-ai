@@ -1134,8 +1134,11 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			if (smJoin !is null)
 				return smJoin;
 			const AIFloat3 smNudge = PlantNudge(w.def, Catalog::Def(int(unit.circuitDef.id)), w.pos);
-			return Requests::Take(unit, w.def, Task::BuildType::FACTORY,
+			IUnitTask@ smTake = Requests::Take(unit, w.def, Task::BuildType::FACTORY,
 					Task::Priority::NORMAL, smNudge, 256.f, 0.f);
+			if ((smTake is null) && FwdOn())   // fix 182: a refused order rests the forward plan 30 s, like a failed site
+				gFwdRestUntil = ai.frame + 30 * SECOND;
+			return smTake;
 		}
 		if ((w.spotId == SC_GANTRY) || (w.spotId == SC_AIRPLANT)) {
 			if (w.spotId == SC_GANTRY)

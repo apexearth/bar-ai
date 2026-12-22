@@ -1694,9 +1694,24 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			smD = SpendPlantDefFor(int(unit.circuitDef.id));
 			smAlt = true;
 		}
+		// apex-patch (local) 182: the mandate also offers an air plant (none held, past 10 min) and, with a gantry standing, one more gantry
+		const bool smFwdOn = FwdOn();
+		if (smFwdOn) {
+			const int smAirD = FwdAirOwed() ? FwdAirDefFor(uid) : -1;
+			const int smGantD = (FwdGantFinished() && !AdvPlantHold() && (SuperHave(SC_GANTRY) < SuperTarget(SC_GANTRY))) ? FwdGantDefFor(uid) : -1;
+			if (smAirD >= 0) {
+				smD = smAirD;
+				smAlt = true;   // its copy is waived for 30 s once chosen (169)
+			} else if (smGantD >= 0) {
+				smD = smGantD;
+				smAlt = true;
+			}
+		}
 		CCircuitDef@ smDef = (smD >= 0) ? Catalog::Def(smD) : null;
 		string smWhy = "ok";
 		AIFloat3 smAt(-1.f, 0.f, -1.f);
+		float smFwdFrac = -1.f;   // apex-patch (local) 182: the share of the way to the front taken, -1 the base
+		int smFwdTur = 0;
 		bool smFrontOk = false;
 		if (smDef is null)
 			smWhy = "nodef";
@@ -1708,6 +1723,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			smWhy = "inflight";
 		else if (Requests::LiveOfDef(smDef))
 			smWhy = "live";
+		else if (smFwdOn && (ai.frame < gFwdRestUntil))
+			smWhy = "rest";   // apex-patch (local) 182: a failed site rests the plan 30 s
+		else if (smFwdOn && !MarginalLineFed())
+			smWhy = "income";   // never more plants than income supports
 		else if (!Builder::gHomeSet)
 			smWhy = "nosite";
 		else {
@@ -1719,19 +1738,39 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				smMid.x = 0.5f * (Builder::gHomePos.x + smFront.x);
 				smMid.z = 0.5f * (Builder::gHomePos.z + smFront.z);
 			}
-			smAt = ProbedSite(smDef, Catalog::Def(uid), smMid);
+			if (!smFwdOn)
+				smAt = ProbedSite(smDef, Catalog::Def(uid), smMid);
+			else if (AirPlant(smD)) {   // apex-patch (local) 182: an air plant stands in the base
+				smMid = SuperSite(unit, SC_AIRPLANT, smDef);
+				smAt = ProbedSite(smDef, Catalog::Def(uid), smMid);
+			} else {
+				float smF = 0.f;
+				int smT = 0;
+				const AIFloat3 smFs = FwdPlantSite(unit, smD, smF, smT);
+				if (smF > 0.f) {
+					smMid = smFs;
+					smAt = smFs;
+					smFwdFrac = smF;
+					smFwdTur = smT;
+				} else {   // no place counts: the base, as today
+					smMid = InteriorSite(Builder::gHomePos, Catalog::Def(uid));
+					smAt = ProbedSite(smDef, Catalog::Def(uid), smMid);
+				}
+			}
 			const float smGain = OverflowM();
 			// The probe never fails outright: past 600 elmos it falls back to rings round the base anchor, which is
 			// not forward, so a site that far from the midpoint counts as none.
 			if (!OnMap(smAt) || (smAt.distance2D(smMid) > 600.f))
-				smWhy = "nosite";
+				{ smWhy = "nosite"; if (smFwdOn) gFwdRestUntil = ai.frame + 30 * SECOND; }
+			else if (smFwdOn && (speed > 1.f) && (here.distance2D(smAt) / speed > 60.f))
+				smWhy = "far";   // apex-patch (local) 182: left for a builder that reaches the site within 60 s
 			else if (smGain <= 0.f)
 				smWhy = "nogain";
 			else {
 				const float smWalk = (speed > 1.f) ? (here.distance2D(smAt) / speed) : 60.f;
 				Want smC;
 				ValueOf(smD, smGain, smWalk, Catalog::gBuildPower[uid], smC);
-				if (smC.value > w.value) {
+				if (!((w.def !is null) && (w.spotId == SC_ANTINUKE) && AntiThreatKnown(SC_ANTINUKE)) && (smFwdOn || (smC.value > w.value))) {   // fix 182: a chosen anti-nuke against a known threat stays   // apex-patch (local) 182: the mandate's plant is taken, not priced against the rest
 					w = smC;
 					w.kind = WK_SUPER;
 					@w.def = smDef;
@@ -1752,6 +1791,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				+ " overflow=" + formatFloat(OverflowM(), "", 0, 1)
 				+ " at=" + int(smAt.x) + "," + int(smAt.z)
 				+ " front=" + (smFrontOk ? 1 : 0) + " why=" + smWhy);
+				if (smFwdOn)
+				AiLog(Factory::T() + "apex: fwd-plant t=" + ai.teamId + " def=" + ((smDef is null) ? "none" : smDef.GetName())
+					+ " at=" + int(smAt.x) + "," + int(smAt.z) + " frac=" + ((smFwdFrac > 0.f) ? formatFloat(smFwdFrac, "", 0, 1) : "base")
+					+ " turrets=" + smFwdTur + " have=" + Factory::gFactoryCount + " why=" + smWhy);
 		}
 	}
 	// apex-patch (local) 140: a gantry is never pushable, so any pushable want hid it from the host's draw; while the

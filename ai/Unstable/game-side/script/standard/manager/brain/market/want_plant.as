@@ -985,7 +985,7 @@ int SpendPlantDef()
 			|| (Catalog::gBuildsList[spD].length() == 0) || PlantOutclassed(spD))
 			continue;
 		const int spT = PlantTier(spD);
-		if ((spT >= 3) || (spT <= spTier))
+		if ((spT >= 3) || (spT < spTier) || ((spT == spTier) && !FwdTieBetter(spD, spBest)))   // apex-patch (local) 182: of two equal labs, the class we hold fewer of
 			continue;
 		spBest = spD;
 		spTier = spT;
@@ -1013,12 +1013,179 @@ int SpendPlantDefFor(int spBuilder)
 		if (Catalog::gBuildsList[spBuilder].find(spD) < 0)
 			continue;
 		const int spT = PlantTier(spD);
-		if ((spT >= 3) || (spT <= spTier))
+		if ((spT >= 3) || (spT < spTier) || ((spT == spTier) && !FwdTieBetter(spD, spBest)))   // apex-patch (local) 182: of two equal labs, the class we hold fewer of
 			continue;
 		spBest = spD;
 		spTier = spT;
 	}
 	return spBest;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 182 (spec docs/superpowers/specs/2026-12-20-apex-forward-plants-design.md): MORE LABS AND GANTRIES, NEARER THE FRONT
+// (user 2026-12-20: "they need to keep ecoing and building more labs and gantries closer to the enemy"). While the spend mandate is
+// live the mandate also offers an air plant and a further gantry, and sites labs and gantries behind our turrets on the line from
+// the base anchor to this seat's own front (patch 179's lane in use, Military::gHopLaneCur).
+//------------------------------------------------------------------------------
+int gFwdRestUntil = -999999;   // a failed site rests the plan 30 s
+bool FwdOn()
+{
+	if ((ai.GetTunable("apex_fwd_plant", TUNE_FWD_PLANT) <= 0.f) || !SpendMandateLive())
+		return false;
+	return !EcoRoleActive() && !EcoRoleGrowing();   // not on economy seats
+}
+
+// of two equal land labs the one we hold fewer of (bots against vehicles); false with the switch off
+bool FwdTieBetter(int fwdA, int fwdB)
+{
+	if ((ai.GetTunable("apex_fwd_plant", TUNE_FWD_PLANT) <= 0.f) || (fwdB < 0))
+		return false;
+	return gOwnCount[fwdA] < gOwnCount[fwdB];
+}
+
+// no air plant held, and the game is past 10 min
+bool FwdAirOwed()
+{
+	return (ai.frame > 10 * MINUTE) && (OwnAirPlants() == 0);
+}
+
+// a finished gantry of ours stands
+bool FwdGantFinished()
+{
+	for (uint fwdI = 0; fwdI < Factory::gFacUnits.length(); ++fwdI) {
+		CCircuitUnit@ fwdF = Factory::gFacUnits[fwdI];
+		if ((fwdF is null) || (fwdF.circuitDef is null))
+			continue;
+		const int fwdD = int(fwdF.circuitDef.id);
+		if (Catalog::ValidId(fwdD) && IsGantryDef(fwdD) && !AirPlant(fwdD))
+			return true;
+	}
+	return false;
+}
+
+// the lowest-tier air plant this builder can build, -1 when none
+int FwdAirDefFor(int fwdBuilder)
+{
+	const array<int>@ fwdB = Catalog::gBuildsList[fwdBuilder];
+	int fwdBest = -1;
+	for (uint fwdI = 0; fwdI < fwdB.length(); ++fwdI) {
+		const int fwdD = fwdB[fwdI];
+		if (!Catalog::gAvailable[fwdD] || Catalog::gMobile[fwdD] || Catalog::gFloater[fwdD] || (Catalog::gBuildsList[fwdD].length() == 0)
+			|| (PlantClass(fwdD) != PC_AIR))
+			continue;
+		if ((fwdBest < 0) || (PlantTier(fwdD) < PlantTier(fwdBest)))
+			fwdBest = fwdD;
+	}
+	return fwdBest;
+}
+
+// a land gantry this builder can build, -1 when none
+int FwdGantDefFor(int fwdBuilder)
+{
+	const array<int>@ fwdB = Catalog::gBuildsList[fwdBuilder];
+	for (uint fwdI = 0; fwdI < fwdB.length(); ++fwdI) {
+		const int fwdD = fwdB[fwdI];
+		if (Catalog::gAvailable[fwdD] && IsGantryDef(fwdD) && !AirPlant(fwdD))
+			return fwdD;
+	}
+	return -1;
+}
+
+// at least two finished ground turrets of ours within 1,500 of the place, one of them nearer the enemy than the place
+bool FwdTurretsAt(const AIFloat3& in fwdP, int &out fwdN)
+{
+	fwdN = 0;
+	const AIFloat3 fwdFoe = Front::FoeAnchor();
+	if (!OnMap(fwdFoe))
+		return false;
+	const float fwdPd = fwdP.distance2D(fwdFoe);
+	bool fwdAhead = false;
+	for (uint fwdI = 0; (fwdI < Military::gFencePos.length()) && (fwdI < Military::gFenceDef.length()); ++fwdI) {
+		const CCircuitDef@ fwdDef = Military::gFenceDef[fwdI];
+		if ((fwdDef is null) || (fwdDef.GetSurfThreat() <= 0.f) || (Military::gFencePos[fwdI].distance2D(fwdP) > 1500.f))
+			continue;
+		++fwdN;
+		if (Military::gFencePos[fwdI].distance2D(fwdFoe) < fwdPd)
+			fwdAhead = true;
+	}
+	return (fwdN >= 2) && fwdAhead;
+}
+
+// The probed sites at 60%, 40% and 20% of the way from the base anchor to the lane in use, kept 5 s (a probe is not cheap).
+int gFwdMemoAt = -999999;
+int gFwdProbeAt = -999999;   // fix 182: the last probe round, at most one a second
+int gFwdMemoDef = -1;
+int gFwdMemoMover = -1;
+array<AIFloat3> gFwdMemoSite(3, AIFloat3(-1.f, 0.f, -1.f));
+array<bool> gFwdMemoOk(3, false);
+array<int> gFwdMemoTur(3, 0);
+
+// The forward site for this plant, or (-1, 0, -1) with fwdFrac 0 when none counts (the caller falls back to the base). A place counts when
+// turrets stand by it (FwdTurretsAt), the probed site is within 600 of it, out of enemy reach, and the builder can get there.
+AIFloat3 FwdPlantSite(CCircuitUnit@ fwdU, int fwdD, float &out fwdFrac, int &out fwdTur)
+{
+	fwdFrac = 0.f;
+	fwdTur = 0;
+	const AIFloat3 fwdNone(-1.f, 0.f, -1.f);
+	// the lane in use is read, not asked for again: HopLane keeps wait state of its own. ACCEPTED: with no lane yet the plant stands in the base.
+	if (!Military::gHopLaneOk || !OnMap(Military::gHopLaneCur) || !(Base::gAnchorSet || Builder::gHomeSet))
+		return fwdNone;
+	const int fwdMover = int(fwdU.circuitDef.id);
+	const bool fwdSame = (gFwdMemoDef == fwdD) && (gFwdMemoMover == fwdMover);
+	if (!fwdSame || (ai.frame - gFwdMemoAt >= 5 * SECOND)) {
+		// fix 182: one probe round a second whatever asks, and a site probed for another mover is never handed out (the base serves this ask)
+		if (ai.frame - gFwdProbeAt < SECOND)
+			return fwdNone;
+		// ...and a builder farther than 60 s from every site already found for this plant is not worth a probe
+		if (fwdSame && (Catalog::gSpeed[fwdMover] > 1.f)) {
+			bool fwdAny = false;
+			bool fwdNear = false;
+			for (uint fwdK = 0; fwdK < 3; ++fwdK) {
+				if (!gFwdMemoOk[fwdK])
+					continue;
+				fwdAny = true;
+				if (fwdU.GetPos(ai.frame).distance2D(gFwdMemoSite[fwdK]) / Catalog::gSpeed[fwdMover] <= 60.f)
+					fwdNear = true;
+			}
+			if (fwdAny && !fwdNear)
+				return fwdNone;
+		}
+		gFwdProbeAt = ai.frame;
+		gFwdMemoAt = ai.frame;
+		gFwdMemoDef = fwdD;
+		gFwdMemoMover = fwdMover;
+		AIFloat3 fwdA = Builder::gHomePos;
+		if (Base::gAnchorSet)
+			fwdA = Base::gAnchor;
+		const AIFloat3 fwdL = Military::gHopLaneCur;
+		for (uint fwdI = 0; fwdI < 3; ++fwdI) {
+			gFwdMemoOk[fwdI] = false;
+			const float fwdF = 0.6f - 0.2f * float(fwdI);
+			AIFloat3 fwdP = fwdA;
+			fwdP.x = fwdA.x + fwdF * (fwdL.x - fwdA.x);
+			fwdP.z = fwdA.z + fwdF * (fwdL.z - fwdA.z);
+			int fwdN = 0;
+			if (!FwdTurretsAt(fwdP, fwdN))
+				continue;
+			const AIFloat3 fwdS = ProbedSite(Catalog::Def(fwdD), Catalog::Def(fwdMover), fwdP);
+			if (!OnMap(fwdS) || (fwdS.distance2D(fwdP) > 600.f))
+				continue;
+			gFwdMemoSite[fwdI] = fwdS;
+			gFwdMemoOk[fwdI] = true;
+			gFwdMemoTur[fwdI] = fwdN;
+		}
+	}
+	for (uint fwdJ = 0; fwdJ < 3; ++fwdJ) {
+		if (!gFwdMemoOk[fwdJ])
+			continue;
+		const AIFloat3 fwdS2 = gFwdMemoSite[fwdJ];
+		if (Builder::InEnemyReach(fwdS2) || !FloorCanReach(fwdU, fwdS2))
+			continue;
+		fwdFrac = 0.6f - 0.2f * float(fwdJ);
+		fwdTur = gFwdMemoTur[fwdJ];
+		return fwdS2;
+	}
+	return fwdNone;
 }
 
 bool CopyWaived(int d)
@@ -3892,7 +4059,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// smaller.
 		const bool airUpgrade = evAir && unlockCap && (PlantTier(d) >= 2) && (OwnAirPlants() > 0)
 			&& (Eco::MCur() >= Catalog::gCostM[d]);
-		if (evAir && !airUpgrade && (Air::EvOpeningCaution() < 1.f))
+		if (evAir && !airUpgrade && (Air::EvOpeningCaution() < 1.f) && !(FwdOn() && FwdAirOwed()))   // apex-patch (local) 182: the mandate's air plant is not refused as ground
 			{ PlantSkipNote(unit, d, "ground"); continue; }
 		// Plants stand at the base anchor -- the middle of what we own;
 		// a floating one stands at the water it was priced against. Priced

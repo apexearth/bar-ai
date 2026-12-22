@@ -1489,6 +1489,9 @@ const float TUNE_T2AIR_BLOCK_S = 120.f;
 const float TUNE_SPEND_MANDATE = 1.f;
 // apex-patch (local): [seconds] how long metal must float before the spend mandate is live.
 const float TUNE_SPEND_FLOAT_S = 60.f;
+// apex-patch (local) 182: [toggle 0/1] while the spend mandate is live it also offers an air plant (none held, past 10 min) and a further gantry,
+//   and sites land labs and gantries on the line from the base to the seat's own front, behind our finished turrets. 0 = as before.
+const float TUNE_FWD_PLANT = 1.f;
 // apex-patch (local) 181: [share 0..1] once a gantry stands, the share of the land army metal that comes from T3 (the lower land labs may spend
 //   (1 - share) / share of what the gantries spend, plus 2,000 metal in hand that halves every 5 min); off while metal overflows. 0 = as before.
 const float TUNE_T3_SHARE = 0.75f;
