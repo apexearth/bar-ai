@@ -1410,7 +1410,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		}
 		// A cannon's price is its time to afford (ValueOf), not this cut; so is an anti against nukes we know of (its gain is
 		// the loss it prevents).
-		if ((sc == SC_GANTRY) && (bill >= classBudget) && OwnT3Eligible() && OwnT3Afford(bill))   // apex-patch (local) 150: the bank pays for it
+		if ((sc == SC_GANTRY) && (bill >= classBudget) && OwnT3Eligible() && (OwnT3Afford(bill) || GtrBankPays(bill)))   // apex-patch (local) 150: the bank pays for it; 209: and on a retry, a half-full store does
 			classBudget = bill * 1.5f;
 		if ((sc != SC_LRPC) && !AntiThreatKnown(sc) && (bill >= classBudget))
 			{ GantryWhy(sc, "afford"); continue; }   // cannot afford it; nothing else about it matters

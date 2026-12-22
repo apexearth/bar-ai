@@ -72,7 +72,7 @@ string RgnWhyNot(float rgnB)
 	if (TgEcoSeat(ai.teamId) || EcoRoleGrowing())
 		return "eco";
 	int rgnG = -1;
-	if (TgOwnState(rgnG) != 2)
+	if ((TgOwnState(rgnG) != 2) && !GtrAllyGantStands())   // apex-patch (local) 209: an ally's finished gantry counts
 		return "nogantry";
 	if ((rgnB <= 0.f) || (SuperBudget() <= 0.f))
 		return "nodef";
@@ -176,7 +176,8 @@ void BigGunTick()
 			+ " mine=" + (gRgnMine ? 1 : 0) + " plain=" + rgnP + "/" + rgnTp + " super=" + rgnS + "/" + rgnTs
 			+ " due=" + (rgnDue ? 1 : 0) + " rise=" + ((rgnRiseT >= 0) ? ("t" + rgnRiseT) : "-")
 			+ " orphan=" + ((gRgnOrphDef > 0) ? 1 : 0)
-			+ " bill=" + int(rgnB) + " why=" + (rgnOk ? "ok" : rgnWhy));
+			+ " bill=" + int(rgnB) + " why=" + (rgnOk ? "ok" : rgnWhy)
+			+ " gant=" + GtrGantKind());   // apex-patch (local) 209
 	}
 }
 

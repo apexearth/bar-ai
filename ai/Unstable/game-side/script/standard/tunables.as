@@ -1909,6 +1909,9 @@ const float TUNE_GANTRY_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 140: h
 const float TUNE_GANTRY_FIRST_MAX_S = 240.f;   // apex-patch (local) 140: seconds before an unmet gantry-first hold lapses (until the host changes)
 const float TUNE_TG_RICH_MARGIN = 0.25f;   // apex-patch (local) 140: how much richer an eligible seat must be to take the team gantry host role
 const float TUNE_GANT_SITE = 1.f;   // [toggle 0/1] apex-patch (local) 142: a gantry is sited no further toward the enemy than its builder's own base
+const float TUNE_GANT_ALLY_SG = 1.f;   // [toggle 0/1] apex-patch (local) 209: a teammate's finished gantry lets this seat elect a super gun (0 = its own only)
+const float TUNE_GANT_RETRY_S = 60.f;   // apex-patch (local) 209: a dead gantry order is tried again within this many seconds (0 = no retry)
+const float TUNE_GANT_SITE_MUL = 2.f;   // apex-patch (local) 209: a gantry's site rings reach this many times the base radius (1 = as before)
 const float TUNE_GANT_GUARD = 1.f;   // [toggle 0/1] apex-patch (local) 142: the host guards its rising gantry with part of its army and up to apex_gant_guard_towers towers
 const float TUNE_GANT_GUARD_MIN = 4.f;   // apex-patch (local) 142: the fewest units posted at the rising gantry
 const float TUNE_GANT_GUARD_SHARE = 0.5f;   // apex-patch (local) 142: the share of the host's ground army posted at it

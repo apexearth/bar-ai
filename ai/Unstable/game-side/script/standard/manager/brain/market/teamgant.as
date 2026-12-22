@@ -83,6 +83,121 @@ int TgOwnState(int &out def)
 	return st;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 209: AN ALLY'S GANTRY COUNTS FOR SUPER GUNS, AND A GANTRY ORDER THAT DIED IS TRIED AGAIN (user 2026-12-21: "only one
+// T3 gantry was built i think due to space constraints, and i didn't see too many big berthas and no ragnarocks/calamities"). Spec
+// docs/superpowers/specs/2026-12-21-apex-gantry-retry-design.md. D1 GtrAllyGantStands (biggun.as RgnWhyNot), D2 GtrNoteDead (builder/events.as),
+// GtrTick, GtrWindow, GtrBankPays (want_super.as), the opened team-first rule (GantFirstHold, OwnT3Open), D3 ProbedSite (sites.as).
+// ACCEPTED: the engine may still move a gantry's site (site-far, C++); a far move ending in a dead order is now retried.
+//------------------------------------------------------------------------------
+const string TV_GTR_GAVEUP = "gtrgu";   // 1 while this seat has stopped retrying its gantry
+array<int> gGtrFailAt;                  // frames our gantry orders died before a frame rose, the last 10 minutes
+bool gGtrGaveUp = false;
+
+bool GtrOn()
+{
+	return ai.GetTunable("apex_gant_retry_s", TUNE_GANT_RETRY_S) > 0.f;
+}
+
+// a teammate publishing the ledger has a finished gantry (the seats that do not run the patch publish nothing, and read 0)
+bool GtrAllyGantStands()
+{
+	if (ai.GetTunable("apex_gant_ally_sg", TUNE_GANT_ALLY_SG) <= 0.f)
+		return false;
+	array<Id>@ gtrMates = ai.GetTeamIds();
+	for (uint gtrI = 0; (gtrMates !is null) && (gtrI < gtrMates.length()); ++gtrI) {
+		const int gtrT = int(gtrMates[gtrI]);
+		if ((gtrT != ai.teamId) && TtAlive(gtrT) && (ai.ReadTeamValue(gtrT, TV_TG_STATE, 0.f) > 1.5f))
+			return true;
+	}
+	return false;
+}
+
+// the election line's gant= field
+string GtrGantKind()
+{
+	int gtrD = -1;
+	if (TgOwnState(gtrD) == 2)
+		return "own";
+	return GtrAllyGantStands() ? "ally" : "none";
+}
+
+// a teammate (or, with gtrSelf, we) has stopped retrying
+int gGtrOthersAt = -999999;
+bool gGtrOthers = false;
+bool GtrAnyGaveUp(bool gtrSelf)
+{
+	if (gtrSelf && gGtrGaveUp)
+		return true;
+	if (!GtrOn())
+		return false;
+	if (ai.frame - gGtrOthersAt >= SECOND) {   // memoised for a second: OwnT3Open is asked per want
+		gGtrOthersAt = ai.frame;
+		gGtrOthers = false;
+		array<Id>@ gtrMates = ai.GetTeamIds();
+		for (uint gtrI = 0; (gtrMates !is null) && (gtrI < gtrMates.length()); ++gtrI) {
+			const int gtrT = int(gtrMates[gtrI]);
+			if ((gtrT != ai.teamId) && TtAlive(gtrT) && (ai.ReadTeamValue(gtrT, TV_GTR_GAVEUP, 0.f) > 0.5f))
+				gGtrOthers = true;
+		}
+	}
+	return gGtrOthers;
+}
+
+// our gantry order died before its frame rose and the team has none: the seat may order again, on its bank
+bool GtrWindow()
+{
+	if (!GtrOn())
+		return false;
+	// the failures age here too: GtrTick runs only while the team gantry feature is on
+	while ((gGtrFailAt.length() > 0) && (ai.frame - gGtrFailAt[0] > 10 * MINUTE))
+		gGtrFailAt.removeAt(0);
+	return !gGtrGaveUp && (gGtrFailAt.length() > 0);
+}
+
+bool GtrBankPays(float gtrBill)
+{
+	if (!GtrWindow() || (Eco::MStor() <= 1.f))
+		return false;
+	return (Eco::MCur() / Eco::MStor() >= 0.5f) && (Eco::MCur() >= 0.5f * gtrBill);
+}
+
+// builder/events.as: a plant order of ours died before its frame stood
+void GtrNoteDead(int gtrDef, const AIFloat3& in gtrAt)
+{
+	if (!GtrOn() || !IsGantryDef(gtrDef))
+		return;
+	gGtrFailAt.insertLast(ai.frame);
+	const int gtrRest = ai.frame + int(ai.GetTunable("apex_gant_retry_s", TUNE_GANT_RETRY_S)) * SECOND;
+	if (gOt3At > gtrRest)
+		gOt3At = gtrRest;   // the own-gantry hoist's 2-minute rest ends in time for the retry
+	AiLog(Factory::T() + "apex: gant-retry t=" + ai.teamId + " n=" + gGtrFailAt.length() + " at=" + (OnMap(gtrAt) ? ("" + int(gtrAt.x) + "," + int(gtrAt.z)) : "-")
+		+ " why=dead");
+}
+
+// every 5 s from TeamGantTick: age the failures, and stop after two in 10 minutes
+void GtrTick()
+{
+	if (!GtrOn()) {
+		gGtrFailAt.resize(0);
+		gGtrGaveUp = false;
+		ai.PublishTeamValue(TV_GTR_GAVEUP, 0.f);
+		return;
+	}
+	while ((gGtrFailAt.length() > 0) && (ai.frame - gGtrFailAt[0] > 10 * MINUTE))
+		gGtrFailAt.removeAt(0);
+	const bool gtrWas = gGtrGaveUp;
+	if (TgAnyCommitted()) {   // the team has a gantry standing or rising: nothing to retry
+		gGtrFailAt.resize(0);
+		gGtrGaveUp = false;
+	} else {
+		gGtrGaveUp = (gGtrFailAt.length() >= 2);
+	}
+	if (gGtrGaveUp && !gtrWas)
+		AiLog(Factory::T() + "apex: gant-retry t=" + ai.teamId + " n=" + gGtrFailAt.length() + " at=- why=stop");
+	ai.PublishTeamValue(TV_GTR_GAVEUP, gGtrGaveUp ? 1.f : 0.f);
+}
+
 // The other seats' income: the host prices the gantry on its own purse plus theirs.
 float TgPayersInc()
 {
@@ -211,6 +326,7 @@ void TeamGantTick()
 	int def = -1;
 	gTgState = TgOwnState(def);
 	ai.PublishTeamValue(TV_TG_STATE, float(gTgState));
+	GtrTick();   // apex-patch (local) 209
 	TgElect();
 	const bool host = TeamGantIsHost();
 	ai.PublishTeamValue(TV_TG_SEAT, host ? 1.f : 0.f);
@@ -345,6 +461,8 @@ bool GantFirstHold()
 		gfhWhy = "inactive";
 	else if (TgAnyCommitted())
 		gfhWhy = "ordered";
+	else if (GtrAnyGaveUp(true))   // apex-patch (local) 209: a seat stopped retrying its gantry, the team-first rule opens at once
+		gfhWhy = "gaveup";
 	else if (ai.ReadTeamValue(gTgSeat, TV_TG_READY, 0.f) <= 0.5f)
 		gfhWhy = "notready";
 	else {
@@ -409,6 +527,8 @@ bool OwnT3On()
 bool OwnT3Open()
 {
 	if (!TeamGantActive())
+		return true;
+	if (GtrWindow() || GtrAnyGaveUp(false))   // apex-patch (local) 209: our order died and is tried again, or another seat stopped and the team-first rule opens
 		return true;
 	if (gTgState == 2)
 		return true;

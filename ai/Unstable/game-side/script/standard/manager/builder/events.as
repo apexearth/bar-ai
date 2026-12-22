@@ -247,6 +247,7 @@ void TaskRemovedInner(IUnitTask@ task, bool done)
 						? (gPlantNoSite[d] + 1) : 1;
 				gPlantNoSiteAt[d] = ai.frame;
 				Market::BaseNoteSearch(d, task.GetBuildPos(), false);   // apex-patch (local) 150: the order died before its frame stood
+				Market::GtrNoteDead(d, task.GetBuildPos());   // apex-patch (local) 209: a dead gantry order is tried again
 				if ((gPlantNoSite[d] <= 5) || (gPlantNoSite[d] % 50 == 0))
 					AiLog("apex: plant-nosite t=" + ai.teamId + " " + Catalog::Def(d).GetName()
 						+ " n=" + gPlantNoSite[d] + " odds=" + formatFloat(PlantSiteOdds(d), "", 0, 3));

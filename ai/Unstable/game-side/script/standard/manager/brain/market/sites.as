@@ -1882,7 +1882,8 @@ AIFloat3 ProbedSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in pri
 		// eco leash of the base, and a gun stays in reach of what it was
 		// placed to cover: a 5,600 ring put the commander's first LLT in the
 		// far corner, 5,000 elmo from the lab it covered, and he walked there.
-		const float leash = BaseR() /* apex-patch (local) 150 */;
+		const float gtrMul = ai.GetTunable("apex_gant_site_mul", TUNE_GANT_SITE_MUL);   // apex-patch (local) 209: a gantry's rings reach this many times the base
+		const float leash = BaseR() /* apex-patch (local) 150 */ * ((IsGantryDef(did) && (gtrMul > 1.f)) ? gtrMul : 1.f);
 		// ...and what it SERVES stays in reach of the primary: a gun's range,
 		// a jammer's or a shield's dome, a radar's sweep. Unbounded, a line
 		// jammer fell to the base ring 3,400 elmos from the line and the
