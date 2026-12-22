@@ -382,7 +382,14 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
 		// priced an advanced solar's 5,000 E at 3,400 m, and the plan was 394 solars and no reactor, Carrot watch 12-14)
 		const float rs = SpendRatioE();
 		const float cr = ConvRate();
-		gPoolMPerE = ((rs > 0.01f) && (1.f / rs > cr)) ? (1.f / rs) : cr;
+		// ...ONLY WHILE ENERGY IS WHAT HOLDS THE BUILDS BACK: the larger pull over income binds (his 12-16), and a full bank
+		// binds nothing. Priced at 0.1 m per E with metal at 0 and the energy bank 94% full, an advanced solar's 4,000 E
+		// read 400 m dearer and the plan bought plain solars by the fifty to v0.5.28's advanced ones (Comet 4v4 12-22)
+		const float mInc = Eco::MInc(), eInc = Eco::EInc();
+		const float mRat = MPullSmooth() / ((mInc > 0.5f) ? mInc : 0.5f);
+		const float eRat = (EPullSmooth() - UpkeepDrainE()) / ((eInc > 1.f) ? eInc : 1.f);
+		const bool eBinds = (eRat > mRat) && (Eco::ECur() < 0.9f * Eco::EStor());
+		gPoolMPerE = (eBinds && (rs > 0.01f) && (1.f / rs > cr)) ? (1.f / rs) : cr;
 		const float fb = EtaFleetBP();
 		gPoolSurvBP = (fb > 1.f) ? fb : 1.f;
 		const float mb = gPoolSurvBP * MobileBPShare();
