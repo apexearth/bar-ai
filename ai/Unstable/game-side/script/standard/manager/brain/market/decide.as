@@ -2818,6 +2818,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			coverPush = true;
 		}
 	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 132: Isthmus land seats enter the seas
+		Want@ sjW = SjWant(unit);
+		if (sjW !is null) {
+			ranked.insertAt(0, sjW);
+			why = "isthjoin";
+			coverPush = true;
+		}
+	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 113: his tower facing them
 		Want@ clW = CfLltWant(unit);
 		if (clW !is null) {
@@ -3889,7 +3897,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			refused = true;
 		}
 		// The hoists insert after the ranking filtered; the seat's limit holds for them too.
-		if (!refused && EcoSeatStrict() && !(ranked[i] is gIlLast) && !EcoSeatKeeps(ranked[i])) {   // 126: island wants kept
+		if (!refused && EcoSeatStrict() && !(ranked[i] is gIlLast) && !(ranked[i] is gSjLast) && !EcoSeatKeeps(ranked[i])) {   // 126: island wants kept
 			EcoSeatRefuse(ranked[i]);
 			refused = true;
 		}
@@ -3936,6 +3944,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				gCfLltSiteOk = true;
 				AiLog(Factory::T() + "apex: com-llt t=" + ai.teamId + " ev=exec at=" + int(ranked[i].pos.x) + ","
 					+ int(ranked[i].pos.z));
+			}
+			if ((depth == 0) && (why == "isthjoin")) {   // apex-patch (local) 132
+				if ((t.buildDef !is null) && (ranked[i].def !is null) && (t.buildDef.id == ranked[i].def.id))
+					gSjTryAt = ai.frame;   // not when the same-type keep swapped in another task
+				const AIFloat3 sjSite = t.GetBuildPos();
+				AiLog(Factory::T() + "apex: isth-join t=" + ai.teamId + " seat=" + gSjSeat + " ev=exec at="
+					+ int(ranked[i].pos.x) + "," + int(ranked[i].pos.z) + " site=" + int(sjSite.x) + "," + int(sjSite.z)
+					+ " off=" + int(sjSite.distance2D(ranked[i].pos)) + " by=" + unit.circuitDef.GetName());
 			}
 			if ((depth == 0) && (why == "isthisle"))   // apex-patch (local) 126
 				AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=build what="

@@ -2469,6 +2469,96 @@ CCircuitDef@ IlConOrder(const array<int>@ ilProds)
 		+ Catalog::Def(ilBest).GetName() + " ships=" + IlArmedShips());
 	return Catalog::Def(ilBest);
 }
+// apex-patch (local) 132: SUPREME ISTHMUS LAND SEATS ENTER THE SEAS (user 2026-12-18 voice call: "at about 20-25
+// minutes 11, 7, 10 and 6 enter the seas, at 5's, 3's, 4's and 2's main spots"; "Own yard beside it"; "At 20 min, if they
+// can afford it"). From apex_isth_join_s a T1 constructor of that seat (never the commander) builds the side's T1 yard
+// within 400 of the partner's main yard spot (123's gIsTab), placed exactly through 126's ExecuteWant path; re-ordered
+// at most once per apex_isth_join_rest_s while no yard of ours stands or is ordered within 800 of the spot.
+// ACCEPTED: another 12288 x 12288 map with a spawn near one of these starts builds a yard at that point (as for 123).
+const uint SJ_W = 4;          // seat, start x, z, partner sea seat
+array<float> gSjTab = {
+	11.f, 2560.f, 8000.f, 5.f,
+	7.f, 4300.f, 9880.f, 3.f,
+	10.f, 9700.f, 4300.f, 4.f,
+	6.f, 7955.f, 2412.f, 2.f };
+int gSjSeat = -2;             // -2 not checked yet, -1 none, else our start position index
+AIFloat3 gSjSpot;
+int gSjTryAt = -999999;       // the last yard ORDER (set in decide.as when the task exists): the rest runs from it
+int gSjAskAt = -999999;       // the last want made: a short guard against same-tick repeats (review 132)
+bool gSjStood = false;
+Want@ gSjLast = null;         // the last join want made: ExecuteWant places exactly this one
+bool SjSpot()
+{
+	if (gSjSeat == -2) {
+		if (!Builder::gHomeSet)
+			return false;
+		gSjSeat = -1;
+		if ((ai.GetTunable("apex_isth_join", TUNE_ISTH_JOIN) > 0.f) && (int(AiTerrainWidth()) == 12288)
+			&& (int(AiTerrainHeight()) == 12288))
+		{
+			const float sjR = ai.GetTunable("apex_isth_seat_r", TUNE_ISTH_SEAT_R);
+			for (uint sjI = 0; sjI < gSjTab.length() / SJ_W; ++sjI) {
+				const AIFloat3 sjS(gSjTab[sjI * SJ_W + 1], 0.f, gSjTab[sjI * SJ_W + 2]);
+				if (Builder::gHomePos.distance2D(sjS) > sjR)
+					continue;
+				const int sjP = int(gSjTab[sjI * SJ_W + 3]);
+				for (uint sjJ = 0; sjJ < gIsTab.length() / IS_W; ++sjJ) {
+					if (int(gIsTab[sjJ * IS_W]) != sjP)
+						continue;
+					gSjSeat = int(gSjTab[sjI * SJ_W]);
+					gSjSpot = AIFloat3(gIsTab[sjJ * IS_W + 3], 0.f, gIsTab[sjJ * IS_W + 4]);
+					gSjSpot.y = ai.GetElevationAt(gSjSpot);
+					AiLog(Factory::T() + "apex: isth-join t=" + ai.teamId + " seat=" + gSjSeat + " ev=seat partner="
+						+ sjP + " spot=" + int(gSjSpot.x) + "," + int(gSjSpot.z));
+				}
+			}
+		}
+	}
+	return gSjSeat >= 0;
+}
+// The forced want for this builder, or null.
+Want@ SjWant(CCircuitUnit@ sjU)
+{
+	if (!SjSpot())
+		return null;
+	if (ai.frame < int(ai.GetTunable("apex_isth_join_s", TUNE_ISTH_JOIN_S)) * SECOND)
+		return null;
+	CCircuitDef@ sjY = SideDef3("armsy", "corsy", "legsy");
+	if ((sjY is null) || sjU.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		return null;
+	const int sjUd = int(sjU.circuitDef.id);
+	if (Catalog::BuildsOf(sjUd).find(int(sjY.id)) < 0)
+		return null;
+	array<CCircuitUnit@>@ sjHave = ai.GetOwnUnitsOfDef(sjY, gSjSpot, 800.f);
+	if ((sjHave !is null) && (sjHave.length() > 0)) {
+		if (!gSjStood) {
+			gSjStood = true;
+			AiLog(Factory::T() + "apex: isth-join t=" + ai.teamId + " seat=" + gSjSeat + " ev=yard at="
+				+ int(sjHave[0].GetPos(ai.frame).x) + "," + int(sjHave[0].GetPos(ai.frame).z));
+		}
+		return null;
+	}
+	gSjStood = false;
+	if (IlOrdered(sjY, gSjSpot, 800.f))
+		return null;
+	if ((ai.frame - gSjTryAt < int(ai.GetTunable("apex_isth_join_rest_s", TUNE_ISTH_JOIN_REST_S)) * SECOND)
+		|| (ai.frame - gSjAskAt < 20 * SECOND))
+		return null;
+	if ((Eco::MInc() < 15.f) && (Eco::MCur() < Catalog::gCostM[int(sjY.id)]))
+		return null;
+	gSjAskAt = ai.frame;
+	AiLog(Factory::T() + "apex: isth-join t=" + ai.teamId + " seat=" + gSjSeat + " ev=try at=" + int(gSjSpot.x) + ","
+		+ int(gSjSpot.z) + " by=" + sjU.circuitDef.GetName() + " from=" + int(sjU.GetPos(ai.frame).distance2D(gSjSpot)));
+	Want@ sjW = Want();
+	sjW.kind = WK_PLANT;
+	@sjW.def = sjY;
+	sjW.pos = gSjSpot;
+	sjW.posted = true;
+	ValueOf(int(sjY.id), 1.f, 0.f, Catalog::gBuildPower[sjUd], sjW);
+	@gSjLast = sjW;
+	return sjW;
+}
+
 // A yard site within apex_sea_shore_r of home that a yard builder of ours can reach from home (30 s cache).
 int gScShoreAt = -999999;
 bool gScShore = false;

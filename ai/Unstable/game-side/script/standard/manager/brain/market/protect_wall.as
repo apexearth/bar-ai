@@ -1281,7 +1281,7 @@ bool HfKeepWhy(const string& in hkWhy)
 {
 	return (hkWhy == "heavyfront") || (hkWhy == "heavyscreen") || (hkWhy == "leaktower")
 		|| (hkWhy == "comllt")   // apex-patch (local) 113
-		|| (hkWhy == "isthisle");   // apex-patch (local) 126: a priced-at-zero island item or complex still goes
+		|| (hkWhy == "isthisle") || (hkWhy == "isthjoin");   // apex-patch (local) 126 (132: isthjoin): a priced-at-zero island item or complex still goes
 }
 // apex-patch (local) 108f: while a heavy is owed at a pressed front and this hand can build one, it starts no super.
 int gHfSuperLogAt = 0;

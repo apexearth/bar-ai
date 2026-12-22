@@ -1626,6 +1626,11 @@ const float TUNE_ISTH_AIR_R = 300.f;
 const float TUNE_DEF_SIGHT_SHARE = 1.f;
 const float TUNE_DEF_SIGHT_FLOOR = 0.25f;
 const float TUNE_T2_SPREAD = 0.5f;
+// apex-patch (local) 132: Isthmus land seats 11/7/10/6 build a yard at their partner sea seat's spot: [on/off],
+// [s] from when, [s] rest between tries
+const float TUNE_ISTH_JOIN = 1.f;
+const float TUNE_ISTH_JOIN_S = 1200.f;
+const float TUNE_ISTH_JOIN_REST_S = 180.f;
 const float TUNE_COM_FRONT = 1.f;
 const float TUNE_COM_FRONT_S = 600.f;
 const float TUNE_COM_FRONT_R = 3000.f;
