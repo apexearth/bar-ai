@@ -1444,6 +1444,9 @@ const float TUNE_SCOUT_FLOOR = 1.f;
 const float TUNE_SCOUT_T2_OVER = 1.f;
 // apex-patch (local): [toggle 0/1] an LRPC battery's focus out of sight registers a wanted look. 0 = stock.
 const float TUNE_LRPC_LOOK = 1.f;
+// apex-patch (local): [toggle 0/1] a commander refuses an abandoned job outside his leash (ComFar) and more than
+//   HERE_R from him. 0 = stock.
+const float TUNE_COM_ADOPT_LEASH = 1.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

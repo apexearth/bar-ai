@@ -477,11 +477,26 @@ AIFloat3 ClearOfLiveFactories(const AIFloat3& in pos)
 // WHEREVER it stands" -- which re-aimed a winner across the map on a want
 // priced for the site beside him (his report: the commander pulled all the
 // way home for work his election never priced).
+int gNextComAdoptLog = 0;   // apex-patch (local)
 bool AdoptWorthDetour(CCircuitUnit@ unit, Want@ w, const AIFloat3 &in at,
 		float done)
 {
 	if (!OnMap(at))
 		return false;
+	// apex-patch (local): a commander adopts an abandoned job only where his leash lets him build (ComLeashed was
+	// checked only on the site he chose; a solar frame 6,300 away walked him across the water into a fleet). Its
+	// exemptions carry over: near him (HERE_R), a cleared mex claim, a yard only he can reach.
+	// ACCEPTED: the refused orphan stays abandoned; the far-expansion mex path (ExpandFarAdoptOrphan) is not covered.
+	if ((ai.GetTunable("apex_com_adopt_leash", TUNE_COM_ADOPT_LEASH) > 0.f)
+		&& ComLeashed(unit, w, at)) {
+		if (ai.frame >= gNextComAdoptLog) {
+			gNextComAdoptLog = ai.frame + 10 * SECOND;
+			AiLog("apex: com-adopt-refused t=" + ai.teamId + " " + ((w.def is null) ? "-" : w.def.GetName())
+				+ " at=" + int(at.x) + "," + int(at.z)
+				+ " home=" + (Builder::gHomeSet ? int(at.distance2D(Builder::gHomePos)) : -1));
+		}
+		return false;
+	}
 	const AIFloat3 up = unit.GetPos(ai.frame);
 	const float dFrame = up.distance2D(at);
 	const float dSite = OnMap(w.pos) ? up.distance2D(w.pos) : dFrame;
