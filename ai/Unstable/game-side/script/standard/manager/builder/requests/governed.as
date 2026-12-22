@@ -271,6 +271,31 @@ uint InFlightCap()
 // only while the BANK already holds the duplicate's cost -- banked metal is
 // the one honest signal of "wealthy enough to pay twice at once". The first
 // site is never blocked; this only serializes duplicates.
+// apex-patch (local) 143 (spec docs/superpowers/specs/2026-12-19-apex-turret-waves-design.md): construction turrets go up in waves, not bursts (user 2026-12-19:
+// "they should be built one or 2 at a time to scale the BP faster", then "maybe 4 at a time", "8 at a time" while
+// wasting). 0 = off, today's rule.
+uint NanoWaveCap()
+{
+	const float nwBase = ai.GetTunable("apex_nano_wave", TUNE_NANO_WAVE);
+	if (nwBase <= 0.f)
+		return 0;
+	float nwN = nwBase;
+	if (Market::MetalWasting()) {
+		const float nwW = ai.GetTunable("apex_nano_wave_waste", TUNE_NANO_WAVE_WASTE);
+		if (nwW > nwN)
+			nwN = nwW;
+	}
+	return uint(nwN);
+}
+
+bool NanoWaveDef(const CCircuitDef@ nwDef)
+{
+	if (nwDef is null)
+		return false;
+	const int nwD = int(nwDef.id);
+	return Catalog::ValidId(nwD) && Market::IsNanoTurret(nwD);
+}
+
 uint EffectiveCap(const CCircuitDef@ want)
 {
 	uint cap = InFlightCap();
@@ -316,6 +341,11 @@ uint EffectiveCap(const CCircuitDef@ want)
 		const uint have = InFlight(want);
 		if (have < cap)
 			cap = (have > 0) ? have : 1;
+	}
+	if (NanoWaveDef(want)) {   // apex-patch (local) 143: a turret's cap is the wave, whatever the wasting raise gave
+		const uint nwCap = NanoWaveCap();
+		if ((nwCap > 0) && (cap > nwCap))
+			cap = nwCap;
 	}
 	return cap;
 }
@@ -418,6 +448,9 @@ uint CostCrew(const CCircuitDef@ want)
 	n += uint(Market::OverflowM()
 			/ ((ai.GetTunable("apex_request_drain", TUNE_REQUEST_DRAIN) > 1.f)
 				? ai.GetTunable("apex_request_drain", TUNE_REQUEST_DRAIN) : 7.f));
+	// apex-patch (local) 143: a turret takes more than one builder (the 4 rising share the seat's hands)
+	if ((n < 3) && NanoWaveDef(want) && (NanoWaveCap() > 0))
+		n = 3;
 	return (n < MIN_INFLIGHT) ? MIN_INFLIGHT : n;
 }
 

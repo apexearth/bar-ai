@@ -1813,6 +1813,8 @@ const float TUNE_GANT_GUARD_TOWERS = 2.f;   // apex-patch (local) 142: towers pu
 const float TUNE_GANT_CREW_R = 4000.f;   // apex-patch (local) 142: a seat whose home is this near the host's rising gantry sends constructors to it
 const float TUNE_GANT_CREW_N = 2.f;   // apex-patch (local) 142: constructors our seats have on one ally gantry at most (0 off)
 const float TUNE_GANT_COM_R = 2500.f;   // apex-patch (local) 142: the host's commander helps its gantry within this reach (0 off)
+const float TUNE_NANO_WAVE = 4.f;   // apex-patch (local) 143: construction-turret sites rising at once per seat (0 = today's rule)
+const float TUNE_NANO_WAVE_WASTE = 8.f;   // apex-patch (local) 143: the same while metal is wasting
 const float TUNE_TEAM_GANTRY = 1.f;   // [toggle 0/1] teamgant.as: a middle seat hosts the team's first gantry on the team's purse and the others pay what it is short (his 10-31)
 const float TUNE_TEAM_PAY = 1.f;   // [toggle 0/1] teamtech.as: the other seats pay the tech seat's shortfall while its advanced lab or its constructors for the team wait on metal (his 10-29); A/B gate, deleted with the result
 

@@ -727,6 +727,11 @@ void SlyMove(Want@ w)
 	w.pos = slyBestAt;
 }
 
+// apex-patch (local) 143: the wave's counters, logged every 30 s while the cap binds
+int gNwLogAt = 0;
+int gNwJoined = 0;
+int gNwRefused = 0;
+
 IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 {
 	// apex-patch (local) 126: an Isthmus island outpost goes exactly where it was priced: the defence siting (def swap,
@@ -1513,9 +1518,25 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// pitch still folds two asks aimed at one cell, which is all it was
 		// ever for; PackSlots is what keeps distinct asks off each other.
 		const float nCover = (nPitch > 2.f) ? (nPitch * 0.5f) : 64.f;
+		// apex-patch (local) 143: the parallel open only while fewer than the wave are rising; at the cap the normal
+		// path joins a rising turret in reach, or claims an idle request, or returns null (the builder takes its next want)
+		const uint nwCap = Requests::NanoWaveCap();
+		const bool nwOpen = (nwCap == 0) || (Requests::InFlight(w.def) < nwCap);
 		IUnitTask@ nFirst = Requests::Take(unit, w.def, Task::BuildType::NANO,
 				Task::Priority::NORMAL, nSlot, nCover, 0.f,
-				made, true);
+				made, nwOpen);
+		if (!nwOpen) {
+			if (nFirst is null)
+				++gNwRefused;
+			else if (!made)
+				++gNwJoined;
+			if (ai.frame >= gNwLogAt) {
+				gNwLogAt = ai.frame + 30 * SECOND;
+				AiLog("apex: nano-wave t=" + ai.teamId + " live=" + Requests::InFlight(w.def) + " cap=" + nwCap
+					+ " waste=" + (MetalWasting() ? 1 : 0) + " joined=" + gNwJoined + " refused=" + gNwRefused);
+			}
+		}
+
 		// HOW MANY, NOT WHETHER (apexearth: "the single build request could
 		// expand out into 2, 5, 10, 20, whatever we can afford" -- and, on
 		// the first draft's flow arithmetic: "your logic of 'each nano
@@ -1532,6 +1553,9 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 				const float perM = Catalog::gCostM[int(w.def.id)];
 				int wantN = int((bankN / ((perM > 1.f) ? perM : 200.f)) + 0.5f);
 				wantN -= int(Requests::InFlight(w.def));
+				// apex-patch (local) 143: the extras are bounded by the wave as well as by the bank
+				if ((nwCap > 0) && (wantN > int(nwCap) - int(Requests::InFlight(w.def))))
+					wantN = int(nwCap) - int(Requests::InFlight(w.def));
 				// A WORK SLICE, NOT A NANO CAP: each Take below is a ledger
 				// collision scan, and a rich bank asked for 100+ in ONE
 				// execution -- exec.knano measured 11.7ms per call, the
@@ -1626,6 +1650,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 						int folded = 0;
 						int refused = 0;
 						for (uint si2 = 0; si2 < packK.length(); ++si2) {
+							if ((nwCap > 0) && (Requests::InFlight(w.def) >= nwCap))   // apex-patch (local) 143
+								break;
 							bool mk = false;
 							IUnitTask@ tk = Requests::Take(null, w.def,
 									Task::BuildType::NANO,
