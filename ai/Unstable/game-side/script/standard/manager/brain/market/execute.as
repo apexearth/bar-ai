@@ -742,6 +742,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		return Requests::Take(unit, w.def, (w.kind == WK_PLANT) ? Task::BuildType::FACTORY
 				: ((w.kind == WK_SENSE) ? Task::BuildType::RADAR : Task::BuildType::DEFENCE),
 				Task::Priority::NORMAL, w.pos, (w.kind == WK_PLANT) ? 300.f : 48.f, 0.f);
+	if ((w is gIsbLast) && (w.def !is null) && OnMap(w.pos))   // apex-patch (local) 198: a beach turret goes exactly where it was sited (as the island items); decide.as books the order
+		return Requests::Take(unit, w.def, Task::BuildType::DEFENCE, Task::Priority::NORMAL, w.pos, 48.f, 0.f);
 	if ((w is gSjLast) && (w.def !is null) && OnMap(w.pos))   // apex-patch (local) 132: beside the partner's yard spot
 		return Requests::Take(unit, w.def, Task::BuildType::FACTORY, Task::Priority::NORMAL, w.pos, 400.f, 0.f);
 	if ((w.def !is null) && (w.kind != WK_RECLAIM) && (w.kind != WK_ASSIST) && PlotImportant(int(w.def.id)))

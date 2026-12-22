@@ -1283,6 +1283,7 @@ bool HfKeepWhy(const string& in hkWhy)
 		|| (hkWhy == "raidpost")   // apex-patch (local) 159
 		|| (hkWhy == "comllt")   // apex-patch (local) 113
 		|| (hkWhy == "gantguard")   // apex-patch (local) 142
+		|| (hkWhy == "isthbeach")   // apex-patch (local) 198: the beach turrets
 		|| (hkWhy == "isthisle") || (hkWhy == "isthjoin");   // apex-patch (local) 126 (132: isthjoin): a priced-at-zero island item or complex still goes
 }
 // apex-patch (local) 108f: while a heavy is owed at a pressed front and this hand can build one, it starts no super.
@@ -2158,6 +2159,8 @@ AIFloat3 RdpPostFor(uint rdK, bool& out rdCentre)
 // apex-patch (local) 166: a tower of ours the raid memory ordered at this place (the helpers' and the crew's target)
 bool RdpPostTarget(const CCircuitDef@ rdTd, const AIFloat3& in rdTp)
 {
+	if (IsbTarget(rdTd, rdTp))   // apex-patch (local) 198: a beach turret takes the raid posts' helpers
+		return true;
 	if (!RdpV2On() || (rdTd is null))
 		return false;
 	RdpIds();

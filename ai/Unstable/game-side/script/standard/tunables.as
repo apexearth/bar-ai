@@ -1650,6 +1650,13 @@ const float TUNE_T2_SPREAD = 0.5f;
 const float TUNE_ISTH_JOIN = 1.f;
 const float TUNE_ISTH_JOIN_S = 1200.f;
 const float TUNE_ISTH_JOIN_REST_S = 180.f;
+// apex-patch (local) 198: Isthmus sea seats' beach defences: [on/off; 0 = as before, the water gun against hovers on every map too],
+// [elmo] site search radius round a point, [s] a point rests after 3 losses in 5 min or 4 orders that raised nothing,
+// [s] the longest walk of a hand to a point
+const float TUNE_ISTH_BEACH = 1.f;
+const float TUNE_ISTH_BEACH_R = 400.f;
+const float TUNE_ISTH_BEACH_REST_S = 180.f;
+const float TUNE_ISTH_BEACH_WALK_S = 90.f;
 const float TUNE_COM_FRONT = 1.f;
 const float TUNE_COM_FRONT_S = 600.f;
 const float TUNE_COM_FRONT_R = 3000.f;

@@ -405,7 +405,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 		++gRefillExempt;
 	// apex-patch (local) 141: the Isthmus sea seat's first yard (his 12-19: held at live=11 cap=8, the commander built
 	// a torpedo launcher instead and the yard waited 66 s for its next decision)
-	const bool seaYard = Market::IsSeaYardAsk(want);
+	const bool seaYard = Market::IsSeaYardAsk(want) || Market::IsbTarget(want, spot);   // apex-patch (local) 198: and the sea seat's beach turret
 	if (seaYard && !spotWork && !defShort && !refill && (TotalLive(defBehind) >= InFlightCap()))
 		++gSeaYardExempt;
 	if (!spotWork && !defShort && !refill && !seaYard && (bt != Task::BuildType::CONVERT)

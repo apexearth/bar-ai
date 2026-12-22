@@ -1410,7 +1410,8 @@ bool CnAssign(CCircuitUnit@ cnU, const AIFloat3& in cnPos)
 		if ((cnWt !is null) && YardRefuse(cnU, cnWt.buildDef, cnWt.GetBuildPos()))   // 163: not a wet yard it cannot reach
 			continue;
 		const int cnH = CnHelpers(int(cnW.id), 1);
-		const bool cnRaid = (cnWt !is null) && RdpPostTarget(cnWt.buildDef, cnWt.GetBuildPos());   // apex-patch (local) 166
+		const bool cnRaid = (cnWt !is null) && !IsbTarget(cnWt.buildDef, cnWt.GetBuildPos())   // apex-patch (local) 198: a beach turret gets no raid-post bonus
+			&& RdpPostTarget(cnWt.buildDef, cnWt.GetBuildPos());   // apex-patch (local) 166
 		if (cnH >= ((cnRaid && (RdpHelpers() > cnMax)) ? RdpHelpers() : cnMax))
 			continue;
 		bool cnPlant = false;

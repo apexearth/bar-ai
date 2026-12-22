@@ -2282,7 +2282,7 @@ void IsSeaTried(const string& in iyWhy)
 {
 	if (iyWhy == "isthsea")
 		++gIsYardTries;
-	else
+	else if (iyWhy == "isthnano")   // apex-patch (local) 198: decide.as also keeps the beach turrets
 		++gIsNanoTries;
 }
 // a plant that makes ships and stands on water
@@ -2621,6 +2621,412 @@ Want@ IsSeaWant(CCircuitUnit@ isU)
 	isN.posted = true;
 	ValueOf(int(isT.id), 1.f, 0.f, Catalog::gBuildPower[isUd], isN);
 	return isN;
+}
+// apex-patch (local) 198 (spec docs/superpowers/specs/2026-12-20-apex-isthmus-beach-design.md): BEACH DEFENCES FOR THE ISTHMUS SEA SEATS
+// (user 2026-12-20: "both t6 and t14 are being raided from their end beaches ... after they establish a shipyard, they need to build some
+// static defenses t1 and then t2 at those areas"). Seats 5, 3, 4 and 2 each have a landing beach and a shore point by the base. Once the
+// seat's first yard has stood and its construction turrets are ordered, one hand at a time puts up, per point, T1 (a light and a heavy ground
+// turret, one anti-air) and then T2 (two ground, one anti-air), by the raid posts' own lists (protect_wall.as RdpList) and helper cap.
+// Counted by what stands (own and allied, HfStanding), so a lost turret is ordered again once the point is calm.
+// ACCEPTED: the construction turrets count as done when ordered (as 123), not when standing.
+// ACCEPTED: a point no hand of ours can reach waits until one can; the commander and metal-field hands are never asked.
+const uint ISB_W = 4;   // seat, kind (0 beach, 1 shore), x, z
+const uint ISB_N = 6;   // counts per point: dom * 3 + cls (ground light, ground heavy, ground T2, air light, air heavy, air T2)
+array<float> gIsbTab = {
+	5.f, 0.f, 600.f, 5120.f,
+	5.f, 1.f, 480.f, 6300.f,
+	3.f, 0.f, 7300.f, 11290.f,
+	3.f, 1.f, 6080.f, 11152.f,
+	4.f, 0.f, 11688.f, 7168.f,
+	4.f, 1.f, 11808.f, 5988.f,
+	2.f, 0.f, 4988.f, 998.f,
+	2.f, 1.f, 6208.f, 1136.f };
+array<int> gIsbC(48, 0);          // standing turrets per table row and count slot
+array<int> gIsbPrev(8, -1);       // the row's total at the last poll (-1 none yet)
+array<int> gIsbRestTo(8, -1);
+array<int> gIsbSkipK(40, -1);     // per row and item: no site found, skipped until
+array<int> gIsbNoSiteAt(40, -999999);   // per row and item: the last frame the site search found none (a T1 item then counts as done for 5 min)
+array<int> gIsbLogAt(8, -999999);       // per row: the last skip line
+array<int> gIsbReachLogAt(8, -999999);  // per row: the last noreach line
+int gIsbYardAt = 0;               // the last frame a yard of ours was known to stand
+array<int> gIsbLossF(24, -999999);   // the last three loss frames per row, oldest first
+array<int> gIsbTries(8, 0);       // orders at the row with no new turret standing since
+array<bool> gIsbHot(8, false);
+array<int> gIsbSiteAt(8, -999999);
+array<int> gIsbSiteDef(8, -1);
+array<float> gIsbSiteX(8, 0.f);
+array<float> gIsbSiteZ(8, 0.f);
+int gIsbPollAt = 0;
+int gIsbReadyAt = 0;
+bool gIsbYard = false;            // a yard of ours has stood (latched: its loss does not stop the beach)
+bool gIsbReady = false;
+int gIsbTryAt = -999999;
+int gIsbLastPt = -1;
+int gIsbOrdAt = -999999;
+int gIsbOrdDef = -1;              // the order in flight (or the last one): its def and site, so a re-order lands on the same frame
+float gIsbOrdX = 0.f;
+float gIsbOrdZ = 0.f;
+Want@ gIsbLast = null;           // the last beach want made: ExecuteWant places exactly this one
+IUnitTask@ gIsbOrdTask = null;    // the order in flight
+bool IsbOn()
+{
+	return (ai.GetTunable("apex_isth_beach", TUNE_ISTH_BEACH) > 0.f) && (IsRow() >= 0);
+}
+// D5 (every map): the same switch
+bool IsbWaterOn()
+{
+	return ai.GetTunable("apex_isth_beach", TUNE_ISTH_BEACH) > 0.f;
+}
+float IsbR()
+{
+	return ai.GetTunable("apex_isth_beach_r", TUNE_ISTH_BEACH_R);
+}
+bool IsbMine(uint ibmR)
+{
+	return int(gIsbTab[ibmR * ISB_W]) == gIsSeat;
+}
+AIFloat3 IsbPt(uint ibpR)
+{
+	AIFloat3 ibpP(gIsbTab[ibpR * ISB_W + 2], 0.f, gIsbTab[ibpR * ISB_W + 3]);
+	ibpP.y = ai.GetElevationAt(ibpP);
+	return ibpP;
+}
+// standing turrets of a class at a row; the light T1 anti-air slot takes the heavy one too
+int IsbHave(uint ihR, int ihDom, int ihCls)
+{
+	const uint ihB = ihR * ISB_N;
+	if ((ihDom == 1) && (ihCls == 0))
+		return gIsbC[ihB + 3] + gIsbC[ihB + 4];
+	return gIsbC[ihB + uint(ihDom * 3 + ihCls)];
+}
+// a list with no def the game has: its item can never stand
+bool IsbListNone(int ilnDom, int ilnCls)
+{
+	RdpIds();
+	const array<int>@ ilnL = RdpList(ilnDom, ilnCls);
+	for (uint ilnJ = 0; ilnJ < ilnL.length(); ++ilnJ) {
+		if ((ilnL[ilnJ] > 0) && Catalog::gAvailable[ilnL[ilnJ]])
+			return false;
+	}
+	return true;
+}
+// the row's whole T1 set stands: a point gets no T2 before it, whoever asks. An item counts as done when its list has no available
+// def, or the site search found no site for it in the last 5 minutes (not when merely one builder cannot build it).
+bool IsbT1Done(uint idR)
+{
+	for (uint idK = 0; idK < 3; ++idK) {
+		const int idDom = (idK == 2) ? 1 : 0;
+		const int idCls = (idK == 1) ? 1 : 0;
+		if ((IsbHave(idR, idDom, idCls) > 0) || (ai.frame - gIsbNoSiteAt[idR * 5 + idK] < 300 * SECOND) || IsbListNone(idDom, idCls))
+			continue;
+		return false;
+	}
+	return true;
+}
+// A hand that cannot reach the nominal point even from a build range plus the search radius: a cheap filter before any site search.
+// As FloorCanReach: a hand whose own position fails the same test is not refused.
+bool IsbNearOk(CCircuitUnit@ noU, const AIFloat3& in noAt)
+{
+	const int noId = int(noU.circuitDef.id);
+	const AIFloat3 noUp = noU.GetPos(ai.frame);
+	const float noR = Catalog::gBuildDist[noId] + 64.f + IsbR();
+	return !ai.CanDefReachAt(Catalog::Def(noId), noUp, noUp, noR) || ai.CanDefReachAt(Catalog::Def(noId), noUp, noAt, noR);
+}
+string IsbCounts(uint ibcR)
+{
+	const int ibcA = ((IsbHave(ibcR, 0, 0) > 0) ? 1 : 0) + ((IsbHave(ibcR, 0, 1) > 0) ? 1 : 0) + ((IsbHave(ibcR, 1, 0) > 0) ? 1 : 0);
+	const int ibcB = ((gIsbC[ibcR * ISB_N + 2] > 1) ? 2 : gIsbC[ibcR * ISB_N + 2]) + ((gIsbC[ibcR * ISB_N + 5] > 0) ? 1 : 0);
+	return " t1=" + ibcA + "/3 t2=" + ibcB + "/3";
+}
+void IsbLog(uint iblR, const string& in iblEv, const string& in iblDef, const AIFloat3& in iblAt, const string& in iblTail)
+{
+	AiLog(Factory::T() + "apex: isth-beach t=" + ai.teamId + " seat=" + gIsSeat + " pt=" + ((int(gIsbTab[iblR * ISB_W + 1]) == 0) ? "beach" : "shore")
+		+ " ev=" + iblEv + " def=" + iblDef + " at=" + int(iblAt.x) + "," + int(iblAt.z) + IsbCounts(iblR) + iblTail);
+}
+// The seat's first yard has stood and its construction turrets are ordered (or given up): latched, logged once.
+bool IsbReady()
+{
+	if (gIsbReady)
+		return true;
+	if (ai.frame < gIsbReadyAt)
+		return false;
+	gIsbReadyAt = ai.frame + 3 * SECOND;
+	if (!gIsbYard && (IsYardStanding() > 0)) {
+		gIsbYard = true;
+		gIsbYardAt = ai.frame;
+	}
+	if (!gIsbYard)
+		return false;
+	const int ibrNeed = int(ai.GetTunable("apex_isth_nano", TUNE_ISTH_NANO));
+	if ((gIsNanoN < ibrNeed) && (gIsNanoTries < ibrNeed + 3))
+		return false;
+	gIsbReady = true;
+	AiLog(Factory::T() + "apex: isth-beach t=" + ai.teamId + " seat=" + gIsSeat + " ev=ready nano=" + gIsNanoN);
+	return true;
+}
+// Every 5 s: what stands at each point of our seat, the losses, the rests and whether live enemies are there.
+void IsbPoll()
+{
+	if (ai.frame < gIsbPollAt)
+		return;
+	gIsbPollAt = ai.frame + 5 * SECOND;
+	RdpIds();
+	// ACCEPTED: counted within the search radius plus 60: the site finder may return a square a little past its radius
+	const float ipR = IsbR() + 60.f;
+	float ipHeavyM = 200.f;   // a T1 ground turret of ours that no list names is light below the heavy's price, else heavy
+	const array<int>@ ipHL = RdpList(0, 1);
+	for (uint ipH = 0; ipH < ipHL.length(); ++ipH) {
+		if ((ipHL[ipH] > 0) && Catalog::gAvailable[ipHL[ipH]]) {
+			ipHeavyM = Catalog::gCostM[ipHL[ipH]];
+			break;
+		}
+	}
+	const int ipRestF = int(ai.GetTunable("apex_isth_beach_rest_s", TUNE_ISTH_BEACH_REST_S)) * SECOND;
+	for (uint ipI = 0; ipI < gIsbTab.length() / ISB_W; ++ipI) {
+		if (!IsbMine(ipI))
+			continue;
+		const AIFloat3 ipP = IsbPt(ipI);
+		int ipN = 0;
+		for (uint ipD = 0; ipD < 2; ++ipD) {
+			for (uint ipK = 0; ipK < 3; ++ipK) {
+				array<AIFloat3> ipSt;
+				HfStanding(RdpList(int(ipD), int(ipK)), ipP, ipR, ipSt);
+				gIsbC[ipI * ISB_N + ipD * 3 + ipK] = int(ipSt.length());
+				ipN += int(ipSt.length());
+			}
+		}
+		// our other standing turrets (the census) count for their class, so no duplicate is built beside an armferret or an armbeamer
+		for (uint ipC = 0; ipC < 2; ++ipC) {
+			const int ipPc = (ipC == 0) ? PROT_DEF : PROT_AA;
+			for (uint ipJ = 0; (ipJ < gProtPos[ipPc].length()) && (ipJ < gProtDefId[ipPc].length()); ++ipJ) {
+				const int ipDef = gProtDefId[ipPc][ipJ];
+				if ((ipDef <= 0) || (ipDef > Catalog::gDefCount) || Catalog::gMobile[ipDef] || (RdpAll(0).find(ipDef) >= 0)
+					|| (RdpAll(1).find(ipDef) >= 0) || (gProtPos[ipPc][ipJ].distance2D(ipP) > ipR))
+					continue;
+				const bool ipGr = Catalog::gSurfT[ipDef] > 0.01f;
+				if (!ipGr && (Catalog::gAirT[ipDef] <= 0.01f))
+					continue;
+				const bool ipT1 = T1Tower(ipDef);
+				int ipSl = 5;
+				if (ipGr)
+					ipSl = ipT1 ? ((Catalog::gCostM[ipDef] < ipHeavyM) ? 0 : 1) : 2;
+				else if (ipT1)
+					ipSl = 3;
+				++gIsbC[ipI * ISB_N + uint(ipSl)];
+				++ipN;
+			}
+		}
+		const uint ipB = ipI * 3;
+		if (gIsbPrev[ipI] >= 0) {
+			if (ipN < gIsbPrev[ipI]) {
+				const int ipLost = gIsbPrev[ipI] - ipN;
+				for (int ipL = 0; ipL < ipLost && ipL < 3; ++ipL) {
+					gIsbLossF[ipB] = gIsbLossF[ipB + 1];
+					gIsbLossF[ipB + 1] = gIsbLossF[ipB + 2];
+					gIsbLossF[ipB + 2] = ai.frame;
+				}
+				IsbLog(ipI, "lost", "-", ipP, "");
+				if (gIsbLossF[ipB] >= ai.frame - 300 * SECOND) {   // three losses within 5 minutes
+					gIsbRestTo[ipI] = ai.frame + ipRestF;
+					gIsbLossF[ipB] = -999999;
+					gIsbLossF[ipB + 1] = -999999;
+					gIsbLossF[ipB + 2] = -999999;
+					gIsbTries[ipI] = 0;
+					IsbLog(ipI, "rest", "-", ipP, " why=losses");
+				}
+			} else if (ipN > gIsbPrev[ipI]) {
+				gIsbTries[ipI] = 0;
+				IsbLog(ipI, "stands", "-", ipP, "");
+			}
+		}
+		gIsbPrev[ipI] = ipN;
+		if (gIsbTries[ipI] >= 4) {   // orders that raised nothing: the point rests too
+			gIsbRestTo[ipI] = ai.frame + ipRestF;
+			gIsbTries[ipI] = 0;
+			IsbLog(ipI, "rest", "-", ipP, " why=noprogress");
+		}
+		gIsbHot[ipI] = (ai.GetEnemyArmedCostNear(ipP, 600.f) > 0.f) || Builder::SiteLiveHot(ipP);
+	}
+}
+// The order in flight: while its task lives and a hand works it. A task nobody has worked for 150 s ends it too: the next order
+// for that site finds the same task or frame (IsbSite, Requests::Take). Its end forces a recount, so the turret it raised is not ordered twice.
+bool IsbInFlight()
+{
+	if (gIsbOrdTask is null)
+		return false;
+	if (gIsbOrdTask.IsDead() || (ai.frame - gIsbOrdAt >= 600 * SECOND)   // absolute cap
+		|| ((ai.frame - gIsbOrdAt >= 150 * SECOND) && (Requests::Workers(gIsbOrdTask) == 0))) {
+		@gIsbOrdTask = null;
+		gIsbPollAt = 0;
+		return false;
+	}
+	return true;
+}
+// item k: 0 light ground, 1 heavy ground, 2 light anti-air (T1); 3 two T2 ground, 4 one T2 anti-air
+void IsbItem(uint iiK, int &out iiTier, int &out iiDom, int &out iiCls, int &out iiNeed)
+{
+	iiTier = (iiK < 3) ? 1 : 2;
+	iiDom = ((iiK == 2) || (iiK == 4)) ? 1 : 0;
+	iiCls = (iiK == 1) ? 1 : ((iiK >= 3) ? 2 : 0);
+	iiNeed = (iiK == 3) ? 2 : 1;
+}
+// The nearest buildable land within apex_isth_beach_r of the row's point, off factory exits; a point with none is skipped for 60 s.
+bool IsbSite(uint isR, CCircuitDef@ isD, AIFloat3& out isOut)
+{
+	const AIFloat3 isP = IsbPt(isR);
+	isOut = isP;
+	const int isDi = int(isD.id);
+	if ((gIsbSiteDef[isR] == isDi) && (ai.frame - gIsbSiteAt[isR] < 10 * SECOND)) {
+		isOut = AIFloat3(gIsbSiteX[isR], ai.GetElevationAt(isP), gIsbSiteZ[isR]);
+		return true;
+	}
+	// A frame of this def nobody works, or the order we placed that is still live, is found again rather than founded beside:
+	// Requests::Take adopts a frame or task within 48 of the spot (PendNear, EmptyFrameOf, CoverFor).
+	CCircuitUnit@ isF = Requests::PendNear(isD, isP, IsbR() + 60.f);
+	if (isF !is null) {
+		isOut = isF.GetPos(ai.frame);
+		return true;
+	}
+	const AIFloat3 isOrd(gIsbOrdX, 0.f, gIsbOrdZ);
+	if ((gIsbOrdDef == isDi) && (isOrd.distance2D(isP) <= IsbR() + 60.f) && IlOrdered(isD, isOrd, 48.f)) {
+		isOut = isOrd;
+		return true;
+	}
+	AIFloat3 isS = ai.FindBuildSiteNear(isD, isP, IsbR());
+	if (OnMap(isS)) {
+		const AIFloat3 isO = OffFactoryExit(isS);
+		if (isO.distance2D(isS) > 1.f) {
+			const AIFloat3 isS2 = ai.FindBuildSiteNear(isD, isO, 120.f);
+			if (OnMap(isS2) && (isS2.distance2D(isP) <= IsbR()))
+				isS = isS2;
+		}
+	}
+	if (!OnMap(isS)) {
+		if (ai.frame - gIsbLogAt[isR] >= 60 * SECOND) {   // the caller skips the item for 60 s
+			gIsbLogAt[isR] = ai.frame;
+			IsbLog(isR, "skip", isD.GetName(), isP, " why=nosite");
+		}
+		return false;
+	}
+	gIsbSiteDef[isR] = isDi;
+	gIsbSiteAt[isR] = ai.frame;
+	gIsbSiteX[isR] = isS.x;
+	gIsbSiteZ[isR] = isS.z;
+	isOut = isS;
+	return true;
+}
+// The forced want for this builder: the first short item (T1 beach, T1 shore, T2 beach, T2 shore) it can build, reach and the seat can pay.
+Want@ IsbWant(CCircuitUnit@ ibU)
+{
+	if (!IsbOn() || !IsbReady())
+		return null;
+	if ((ibU is null) || (ibU.circuitDef is null) || ibU.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || CrewIsField(ibU))
+		return null;
+	if ((ai.frame - gIsbTryAt < 20 * SECOND) || HardEStall() || IsbInFlight())
+		return null;
+	IsbPoll();
+	const int ibUd = int(ibU.circuitDef.id);
+	if (YardOwnN() > 0)
+		gIsbYardAt = ai.frame;
+	// ACCEPTED: an amphibious hand that already holds a beach job when the yard is lost keeps it
+	if (Catalog::gAmphib[ibUd] && (YardOwnN() == 0) && (ai.frame - gIsbYardAt < 600 * SECOND))
+		return null;   // an amphibious hand may be the yard's builder: not given a beach job while it has none (until none has stood for 10 min)
+	const array<int>@ ibB = Catalog::BuildsOf(ibUd);
+	if (ibB is null)
+		return null;
+	const float ibHor = ai.GetTunable("apex_hfront_afford_s", TUNE_HFRONT_AFFORD_S);
+	const float ibWalk = ai.GetTunable("apex_isth_beach_walk_s", TUNE_ISTH_BEACH_WALK_S);
+	for (int ibTier = 1; ibTier <= 2; ++ibTier) {
+		for (uint ibR = 0; ibR < gIsbTab.length() / ISB_W; ++ibR) {
+			if (!IsbMine(ibR) || gIsbHot[ibR] || (ai.frame < gIsbRestTo[ibR]))
+				continue;
+			if ((ibTier == 2) && !IsbT1Done(ibR))
+				continue;   // no T2 at a point before its own T1 set stands, whoever asks
+			const AIFloat3 ibP = IsbPt(ibR);
+			if (WalkSecTo(ibU, ibP) > ibWalk)   // straight-line; SeaWalkMul only touches sea constructors, which cannot build turrets
+				continue;
+			if (!IsbNearOk(ibU, ibP)) {
+				if (ai.frame - gIsbReachLogAt[ibR] >= 60 * SECOND) {
+					gIsbReachLogAt[ibR] = ai.frame;
+					IsbLog(ibR, "skip", "-", ibP, " why=noreach by=" + ibU.circuitDef.GetName());
+				}
+				continue;
+			}
+			for (uint ibK = 0; ibK < 5; ++ibK) {
+				int ibIt, ibDom, ibCls, ibNeed;
+				IsbItem(ibK, ibIt, ibDom, ibCls, ibNeed);
+				if ((ibIt != ibTier) || (IsbHave(ibR, ibDom, ibCls) >= ibNeed) || (ai.frame < gIsbSkipK[ibR * 5 + ibK]))
+					continue;
+				CCircuitDef@ ibD = null;
+				const array<int>@ ibL = RdpList(ibDom, ibCls);
+				for (uint ibJ = 0; ibJ < ibL.length(); ++ibJ) {
+					if ((ibL[ibJ] > 0) && (ibB.find(ibL[ibJ]) >= 0) && Catalog::gAvailable[ibL[ibJ]]) {
+						@ibD = Catalog::Def(ibL[ibJ]);
+						break;
+					}
+				}
+				if (ibD is null)
+					continue;
+				const int ibDi = int(ibD.id);
+				if ((ibTier == 2) && ((Catalog::gCostM[ibDi] > EcoPowerM() * ibHor) || (Eco::EInc() * ibHor < Catalog::gCostE[ibDi])))
+					continue;   // the raid posts' price limit
+				AIFloat3 ibS;
+				if (!IsbSite(ibR, ibD, ibS)) {
+					gIsbSkipK[ibR * 5 + ibK] = ai.frame + 60 * SECOND;   // no site: this item waits, the others go on
+					gIsbNoSiteAt[ibR * 5 + ibK] = ai.frame;
+					continue;
+				}
+				if (!FloorCanReach(ibU, ibS))
+					continue;
+				Want@ ibW = Want();
+				ibW.kind = (ibDom == 1) ? WK_AIRDEF : WK_PROTECT;
+				ibW.spotId = (ibDom == 1) ? PROT_AA : PROT_DEF;
+				@ibW.def = ibD;
+				ibW.pos = ibS;
+				ibW.posted = true;
+				ValueOf(ibDi, 1.f, 0.f, Catalog::gBuildPower[ibUd], ibW);
+				@gIsbLast = ibW;
+				gIsbLastPt = int(ibR);
+				gIsbTryAt = ai.frame;
+				return ibW;
+			}
+		}
+	}
+	return null;
+}
+// decide.as, after the unit's election kept this task (not after a same-type swap to an older one): booked once per task. A task
+// without a build def is a guard on a frame of ours (Take's resume-frame): it is the order in flight, but not a new try.
+void IsbNoteExec(CCircuitUnit@ neU, Want@ neW, IUnitTask@ neT)
+{
+	if ((neT is gIsbOrdTask) || (gIsbLastPt < 0) || (neW.def is null))
+		return;
+	// only our site: a build task by its build position, a guard by its frame's; else not booked and no try
+	AIFloat3 neP = neW.pos;
+	if (neT.buildDef !is null)
+		neP = neT.GetBuildPos();
+	else if (neT.target !is null)
+		neP = neT.target.GetPos(ai.frame);
+	else
+		return;
+	if (!OnMap(neP) || (neP.distance2D(neW.pos) > 150.f))
+		return;
+	@gIsbOrdTask = neT;
+	gIsbOrdAt = ai.frame;
+	gIsbOrdDef = int(neW.def.id);
+	gIsbOrdX = neW.pos.x;
+	gIsbOrdZ = neW.pos.z;
+	if (neT.buildDef is null) {
+		IsbLog(uint(gIsbLastPt), "adopt", neW.def.GetName(), neW.pos, " by=" + neU.circuitDef.GetName());
+		return;
+	}
+	++gIsbTries[uint(gIsbLastPt)];
+	IsbLog(uint(gIsbLastPt), "order", neW.def.GetName(), neW.pos, " by=" + neU.circuitDef.GetName());
+}
+// The tower of the beach order in flight: the helpers' and the crew's target (RdpPostTarget, the take.as concentration cap)
+bool IsbTarget(const CCircuitDef@ itD, const AIFloat3& in itAt)
+{
+	return (gIsbLast !is null) && (itD !is null) && (gIsbLast.def !is null) && (int(itD.id) == int(gIsbLast.def.id))
+		&& (ai.frame - gIsbTryAt < 180 * SECOND) && (gIsbLast.pos.distance2D(itAt) <= 150.f);
 }
 // apex-patch (local) 126: ISTHMUS ISLAND OUTPOSTS (user 2026-12-18: "Both 5 and 4 should contest the little islands
 // in their sea ... They need to build anti-air there"; spec docs/superpowers/specs/2026-12-18-apex-isthmus-isles-

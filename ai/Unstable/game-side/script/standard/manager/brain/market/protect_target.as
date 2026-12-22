@@ -865,6 +865,18 @@ int WaterTorpHave()
 	return n;
 }
 
+// apex-patch (local) 198: our floating or sunk guns that hit the surface (a hover raid's answer; a torpedo launcher cannot)
+int WaterSurfHave()
+{
+	int n = 0;
+	for (uint i = 0; i < gProtDefId[PROT_DEF].length(); ++i) {
+		const int d = gProtDefId[PROT_DEF][i];
+		if ((Catalog::gFloater[d] || Catalog::gSub[d]) && (Catalog::gSurfT[d] > 0.01f))
+			++n;
+	}
+	return n;
+}
+
 float WaterDefenceHave()
 {
 	float have = 0.f;

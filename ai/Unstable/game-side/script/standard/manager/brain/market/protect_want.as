@@ -1119,7 +1119,9 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 					// then the laser tower on the water (his refinement).
 					// ...but never before the first torpedo launcher stands:
 					// their subs are always the threat to our water.
-					const bool surfFirst = EnemyHoversSeen() && (WaterTorpHave() > 0);
+					// apex-patch (local) 198: ...and before any launcher stands too, until one such gun does (Isthmus 12-20: t6 kept
+					// picking a launcher against hover tanks and never bought a gun)
+					const bool surfFirst = EnemyHoversSeen() && ((WaterTorpHave() > 0) || (IsbWaterOn() && (WaterSurfHave() == 0)));
 					const bool torpW = surfFirst ? (Catalog::gSurfT[dW] > 0.01f)
 							: (Catalog::gWaterT[dW] > 0.01f);
 					const bool bestTorp = (bestW.def !is null) && (surfFirst

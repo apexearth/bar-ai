@@ -3056,6 +3056,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			coverPush = true;
 		}
 	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 198: Isthmus sea seat beach defences
+		Want@ isbW = IsbWant(unit);
+		if (isbW !is null) {
+			ranked.insertAt(0, isbW);
+			why = "isthbeach";
+			coverPush = true;
+		}
+	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 126: Isthmus island outposts
 		Want@ ilW = IlWant(unit);
 		if (ilW !is null) {
@@ -3833,7 +3841,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	if ((bdhSnap.length() > 1) && (ranked.length() > 0) && (why != "draw") && (why != "ladder")
 		&& (why != "estall") && (why != "aa") && (why != "defpanic") && (why != "penned")
 		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen")   // 108: a floor, not a ticket
-		&& (why != "leaktower") && (why != "raidpost") && (why != "comllt"))   // 111: likewise; review 113: his tower too; 159
+		&& (why != "leaktower") && (why != "raidpost") && (why != "comllt") && (why != "isthbeach"))   // 111: likewise; review 113: his tower too; 159; 198
 	{
 		const int hk = ranked[0].kind;
 		if (((hk == WK_NANO) && !Brain::BudgetHoldPasses(Brain::BDH_BPHOIST, Brain::BUILDPOWER, uint(unit.id)))
@@ -4237,7 +4245,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		// apex-patch (local) 120: a forced front tower (108's heavy and screen, 111's leak tower, 113's commander LLT) is
 		// hoisted for where it stands, not for its price, and is often priced at exactly 0: skipped here, it was never
 		// booked and the next hand was sent again (2026-12-18: 158 of 213 heavy and 85 of 124 screen hoists dropped).
-		const bool isKeep = (depth == 0) && coverPush && IsSeaWhy(why);   // apex-patch (local) 193: the sea seat's yard and turrets
+		const bool isKeep = (depth == 0) && coverPush && (IsSeaWhy(why) || (why == "isthbeach"));   // apex-patch (local) 193: the sea seat's yard and turrets; 198: and its beach turrets
 		const bool fzKeep = isKeep || ((depth == 0) && coverPush && HfKeepWhy(why)
 				&& (ai.GetTunable("apex_front_zero_keep", TUNE_FRONT_ZERO_KEEP) > 0.f));
 		if (!refused && !fzKeep && (ranked[i].value * 1000.f < 0.005f)) {
@@ -4306,6 +4314,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 					+ int(ranked[i].pos.x) + "," + int(ranked[i].pos.z) + " site=" + int(sjSite.x) + "," + int(sjSite.z)
 					+ " off=" + int(sjSite.distance2D(ranked[i].pos)) + " by=" + unit.circuitDef.GetName());
 			}
+			if ((depth == 0) && (why == "isthbeach") && (ranked[i] is gIsbLast) && ((t.buildDef is null)
+					|| ((ranked[i].def !is null) && (t.buildDef.id == ranked[i].def.id))))   // apex-patch (local) 198: only what the unit keeps (not a same-type swap)
+				IsbNoteExec(unit, ranked[i], t);
 			if ((depth == 0) && (why == "isthisle"))   // apex-patch (local) 126
 				AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=build what="
 					+ ((ranked[i].def is null) ? "-" : ranked[i].def.GetName()) + " at=" + int(ranked[i].pos.x) + ","
