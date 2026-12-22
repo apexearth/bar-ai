@@ -104,6 +104,7 @@
 #include "market/outpost_grow.as"   // apex-patch (local) 218: outposts grow: economy wants placed at the outpost, per-base plant counts, a lost home to an outpost
 #include "market/outpost_supers.as" // apex-patch (local) 221: outposts build gantries, anti-nukes and silos: per-outpost counts, gates, home's skip of staffed outposts
 #include "market/outpost_naval.as"  // apex-patch (local) 222: naval outposts: a wet site per outpost, one yard, the seat-wide picks that leave outpost yards alone
+#include "market/outpost_mini.as"   // apex-patch (local) 229: outposts as mini bases: a growing radius per outpost, their own constructors
 #include "market/defrole.as"        // advanced hands held on advanced guns while that gap is open
 #include "market/nnweights.as"      // the value net, written by tools/nntrain.py into the deployed copy
 #include "market/nnlog.as"          // the decision record a value net trains on

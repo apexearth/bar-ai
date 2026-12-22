@@ -90,18 +90,7 @@ int OspSlotAt(const AIFloat3& in p)
 {
 	if ((gOpoAny <= 0) || !OnMap(p))
 		return -1;
-	int ospBest = -1;
-	float ospBd = OPO_WORK_R;
-	for (int ospS = 0; ospS < OPO_SLOTS; ++ospS) {
-		if (!gOpoLive[ospS])
-			continue;
-		const float ospD = p.distance2D(OpoPos(ospS));
-		if (ospD <= ospBd) {
-			ospBd = ospD;
-			ospBest = ospS;
-		}
-	}
-	return ospBest;
+	return OpoOwnerAt(p);   // apex-patch (local) 229: the nearest slot whose radius holds p and which is nearer than home (was the nearest within OPO_WORK_R)
 }
 
 void OspCensusReset()
@@ -201,7 +190,7 @@ string OspGateCalc(int s, int k)
 		if ((gOwnBig[ospI] is null) || (gOwnBig[ospI].circuitDef is null))
 			continue;
 		const AIFloat3 ospP = gOwnBig[ospI].GetPos(ai.frame);
-		if (OnMap(ospP) && (ospP.distance2D(ospC) <= OPO_WORK_R))
+		if (OnMap(ospP) && (ospP.distance2D(ospC) <= gOpoR[s]))   // apex-patch (local) 229
 			ospBig += Catalog::gCostM[int(gOwnBig[ospI].circuitDef.id)];
 	}
 	if (ospBig < AntiNukeCostM())
@@ -287,7 +276,7 @@ bool OspSkipHome(const AIFloat3& in p)
 	if (!OspOn() || (gOpoStaffed <= 0) || !OnMap(p))
 		return false;
 	for (int ospS = 0; ospS < OPO_SLOTS; ++ospS) {
-		if (gOpoLive[ospS] && (gOpoN[ospS] > 0) && (gOpoTech[ospS] >= 2) && (p.distance2D(OpoPos(ospS)) <= OPO_WORK_R)
+		if (gOpoLive[ospS] && (gOpoN[ospS] > 0) && (gOpoTech[ospS] >= 2) && (OpoOwnerAt(p) == ospS)   // apex-patch (local) 229: the radius and the home tie
 				&& (OspCeilCrew(ospS) > 0))
 			return true;
 	}

@@ -10,7 +10,7 @@ namespace Market {
 // ACCEPTED: plants keep 300 from the outpost's extractors only; towers are not looked for (the engine's own placement keeps them off the ground it holds).
 
 const float OGR_MEX_GAP = 300.f;     // a plant stands this far from every extractor of the outpost
-const float OGR_RING = 300.f;        // site search ring step, out to OPO_WORK_R
+const float OGR_RING = 300.f;        // site search ring step, out to the outpost's radius (OpoR, 229; OPO_WORK_R at 218)
 const float OGR_SITE_GAP = 120.f;    // a new site keeps this far from a request already standing
 
 int gOgrOnV = -1;
@@ -73,14 +73,12 @@ void OgrScan(bool force)
 			continue;
 		if (((gComState[ogI] & CS_ANY) == 0) || ComAbandoned(ogI) || !OnMap(gComPos[ogI]))
 			continue;
-		for (int ogS = 0; ogS < OPO_SLOTS; ++ogS) {
-			if (gOpoLive[ogS] && (gComPos[ogI].distance2D(OpoPos(ogS)) <= OPO_WORK_R)) {
-				gOgrDefs.insertLast(ogD);
-				gOgrSlot.insertLast(ogS);
-				gOgrDone.insertLast(gComState[ogI] == CS_FINISHED);
-				gOgrPos.insertLast(gComPos[ogI]);
-				break;
-			}
+		const int ogS = OpoOwnerAt(gComPos[ogI]);   // apex-patch (local) 229: the outpost that owns the ground (its radius, nearer than home)
+		if (ogS >= 0) {
+			gOgrDefs.insertLast(ogD);
+			gOgrSlot.insertLast(ogS);
+			gOgrDone.insertLast(gComState[ogI] == CS_FINISHED);
+			gOgrPos.insertLast(gComPos[ogI]);
 		}
 	}
 }
@@ -135,7 +133,7 @@ int OgrAirAt(int s)
 // A ledger row inside outpost s's area (ProposePlant's kin loops count only these for an outpost's hand).
 bool OgrRowIn(int s, uint row)
 {
-	return (row < gComPos.length()) && OnMap(gComPos[row]) && (gComPos[row].distance2D(OpoPos(s)) <= OPO_WORK_R);
+	return (row < gComPos.length()) && OnMap(gComPos[row]) && (OpoOwnerAt(gComPos[row]) == s);   // apex-patch (local) 229
 }
 
 // The copy count the tech proposer reads: the asker's own base's, whole bot for a home hand as today.
@@ -256,7 +254,7 @@ AIFloat3 OgrNanoAnchor(int s)
 {
 	const AIFloat3 ogC = OpoPos(s);
 	// apex-patch (local) 221: the gantry furthest under its nano want, when it (or its frame) stands at this outpost: the nano goes within 400 of it
-	if (OspOn() && GantryShortSite() && (gGantryShortPos.distance2D(ogC) <= OPO_WORK_R))
+	if (OspOn() && GantryShortSite() && (OpoOwnerAt(gGantryShortPos) == s))   // apex-patch (local) 229
 		return gGantryShortPos;
 	AIFloat3 ogBest = ogC;
 	float ogBd = 1e30f;
@@ -279,7 +277,7 @@ AIFloat3 OgrSite(int s, CCircuitDef@ def, bool plant, bool nano, float gap = 0.f
 	const AIFloat3 ogC = OpoPos(s);
 	const AIFloat3 ogOrg = nano ? OgrNanoAnchor(s) : ogC;
 	const float ogStep = nano ? 100.f : OGR_RING;
-	const int ogLast = nano ? 4 : 6;
+	const int ogLast = nano ? 4 : int(gOpoR[s] / OGR_RING + 0.999f);   // apex-patch (local) 229: rings out to the slot's radius (6 at 1,800)
 	const array<int>@ ogRows = MexRows();
 	for (int ogRing = (plant ? 1 : 0); ogRing <= ogLast; ++ogRing) {
 		const float ogR = float(ogRing) * ogStep;
@@ -290,7 +288,7 @@ AIFloat3 OgrSite(int s, CCircuitDef@ def, bool plant, bool nano, float gap = 0.f
 			if (!OnMap(ogAsk))
 				continue;
 			const AIFloat3 ogSite = ai.FindBuildSiteNear(def, ogAsk, 200.f);
-			if (!OnMap(ogSite) || (ogSite.distance2D(ogC) > OPO_WORK_R) || OgrSiteTaken(ogSite))
+			if (!OnMap(ogSite) || (OpoOwnerAt(ogSite) != s) || OgrSiteTaken(ogSite))   // apex-patch (local) 229: inside the slot's area and not home's ground
 				continue;
 			if (plant && OgrNearMex(ogRows, ogSite))
 				continue;
@@ -314,7 +312,7 @@ bool OgrOutside(int s, IUnitTask@ t)
 	if (t is null)
 		return false;
 	const AIFloat3 ogP = t.GetBuildPos();
-	return OnMap(ogP) && (ogP.distance2D(OpoPos(s)) > OPO_WORK_R);
+	return OnMap(ogP) && (OpoOwnerAt(ogP) != s);   // apex-patch (local) 229
 }
 
 // The mirror: a home hand handed an economy task inside a staffed outpost's area (the commander aside).
@@ -363,6 +361,8 @@ IUnitTask@ OgrExecute(CCircuitUnit@ unit, Want@ w, int s)
 		ogAt = OnvPlaceAt(w.def, s);
 	else
 		ogAt = OgrSite(s, w.def, ogPlant || ogBig, ogK == WK_NANO, ogGant ? OspGantGap(w.def) : 0.f);
+	if (!ogYard && (ogK != WK_NANO) && !ogGant)   // apex-patch (local) 229 review: only the radius-bound ring searches count (not a nano's tight rings, not a gantry's gap search)
+		OmbNoteSearch(s, ogD, ogAt, OnMap(ogAt));   // apex-patch (local) 229: a land site search, success or failure, counts toward this outpost's radius
 	if (!OnMap(ogAt)) {
 		gOgrNoAt[s] = ai.frame + 10 * SECOND;
 		gOgrNoDef[s] = ogD;
@@ -484,13 +484,7 @@ int OgrHomePlants()
 		if (ogU is null)
 			continue;
 		const AIFloat3 ogP = ogU.GetPos(ai.frame);
-		bool ogIn = false;
-		for (int ogS = 0; ogS < OPO_SLOTS; ++ogS) {
-			if (gOpoLive[ogS] && (ogP.distance2D(OpoPos(ogS)) <= OPO_WORK_R)) {
-				ogIn = true;
-				break;
-			}
-		}
+		const bool ogIn = (OpoOwnerAt(ogP) >= 0);   // apex-patch (local) 229
 		if (!ogIn)
 			++ogN;
 	}
@@ -521,9 +515,13 @@ void OgrMakeHome(int s)
 		if (ogU is null)
 			continue;
 		const int ogId = int(ogU.id);
-		if ((ogId >= 0) && (ogId < int(gCrewOf.length())) && (gCrewOf[ogId] == OPO_CREW0 + s))
+		if ((ogId >= 0) && (ogId < int(gCrewOf.length())) && (gCrewOf[ogId] == OPO_CREW0 + s)) {
 			gCrewOf[ogId] = 0;
+			gOpoOwn[ogId] = 0;   // apex-patch (local) 229 review
+			gOpoOwnTotAt = -1;
+		}
 	}
+	OmbOrdPurge(s);   // apex-patch (local) 229
 	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=home id=" + gOpoId[s] + " mex=" + gOpoMex[s]);
 	gOpoLive[s] = false;
 	gOpoIsle[s] = false;   // apex-patch (local) 227

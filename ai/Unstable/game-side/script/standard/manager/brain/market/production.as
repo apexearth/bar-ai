@@ -516,6 +516,19 @@ int CeilingConsInFlight()
 	return n;
 }
 
+// apex-patch (local) 229 review: the advanced constructors home owns / has ordered, an outpost's own ones left out (CeilingConsOwned itself still counts
+// them: it gates the crew split and the outposts' tech 2 switch).
+int CeilingConsHome()
+{
+	const int ombN = CeilingConsOwned() - OpoOwnCeilTotal();
+	return (ombN < 0) ? 0 : ombN;
+}
+int CeilingInFlightHome()
+{
+	const int ombN = CeilingConsInFlight() - OpoOwnOrderedCeil();
+	return (ombN < 0) ? 0 : ombN;
+}
+
 // EVERY CONSTRUCTOR WE OWN, ANY TIER, EXCLUDING THE COMMANDER.
 //
 // CeilingConsOwned above answers a narrower question -- cons that reach
@@ -543,7 +556,8 @@ int ConsOwnedAny()
 			continue;
 		n += gOwnCount[c];
 	}
-	return n;
+	n -= OpoOwnTotal();   // apex-patch (local) 229: an outpost's own constructors are extra to home's floor and every count that reads it (0 with apex_outpost_own_per_plant 0)
+	return (n < 0) ? 0 : n;
 }
 
 // Ordered but not standing. gOwnCount counts FINISHED units, and an order is
@@ -566,7 +580,8 @@ int ConsInFlightAny()
 		if (t.buildDef.IsMobile() && t.buildDef.IsBuilder() && !t.buildDef.IsRoleAny(Unit::Role::COMM.mask))
 			++n;
 	}
-	return n;
+	n -= OpoOwnOrderedTotal();   // apex-patch (local) 229: the outposts' own constructor orders in flight are not home's
+	return (n < 0) ? 0 : n;
 }
 
 // THE CONSTRUCTOR FLOOR, from apexearth's own two readings: "at like 12 income
@@ -1097,7 +1112,8 @@ int ConsWalking(bool inFlight)
 				&& !pd.IsRoleAny(Unit::Role::COMM.mask))
 				++n;
 		}
-		return n;
+		n -= OpoOwnOrderedWalk();   // apex-patch (local) 229
+		return (n < 0) ? 0 : n;
 	}
 	const array<int>@ own = OwnedDefs();
 	for (uint q = 0; q < own.length(); ++q) {
@@ -1106,7 +1122,8 @@ int ConsWalking(bool inFlight)
 			&& !Catalog::gFlyer[int(c)] && !Catalog::Def(int(c)).IsRoleAny(Unit::Role::COMM.mask))
 			n += gOwnCount[c];
 	}
-	return n;
+	n -= OpoOwnWalking();   // apex-patch (local) 229: an outpost's own walking constructors are extra to home's floor
+	return (n < 0) ? 0 : n;
 }
 
 // The lathe that is spending right now, at the nominal density: every static
@@ -1415,7 +1432,7 @@ int CeilingConsNeed()
 	const float up = float(UpgradeHandsWant()) + TeamTechOwed();
 	if (up > want)
 		want = up;
-	const int have = CeilingConsOwned() + CeilingConsInFlight();
+	const int have = CeilingConsHome() + CeilingInFlightHome();   // apex-patch (local) 229 review: an outpost's own advanced constructors do not fill home's floor
 	return (float(have) < want) ? (int(want) - have) : 0;
 }
 
@@ -2616,6 +2633,14 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	if (Brain::YardSlot(fac.id) >= 0) {
 		gNoOrder = "yard-jammed";
 		return null;
+	}
+	{   // apex-patch (local) 229: an outpost's own plant orders the constructors its outpost is short of (outpost_mini.as), extra to home's floor
+		CCircuitDef@ ombCon = OpoConOrder(fac);
+		if (ombCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + ombCon.GetName() + " (outpost-own)");
+			return ombCon;
+		}
 	}
 	// apex-patch (local): THE SCOUT FLOOR -- a plant that makes scouts keeps one of each tier up, ahead of the ranking.
 	// ACCEPTED: a lost scout is rebuilt every time, its metal and the plant's time with it.
@@ -4416,7 +4441,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				gain += unmetB;
 		}
 		if (unlockOn && (reach >= bestExt)) {
-			upOnly = mob * UpgradeUnlockM(CeilingConsOwned() + CeilingConsInFlight());
+			upOnly = mob * UpgradeUnlockM(CeilingConsHome() + CeilingInFlightHome());   // apex-patch (local) 229 review: home's hands
 			if (upOnly > 0.f) {
 				++gUnlockPriced;
 				gUnlockLastM = upOnly;
@@ -4428,7 +4453,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// watching: "we make a T2 lab but don't even make a T2 con to
 			// start off"). Dividing by ServingCons counted busy T1 hands
 			// against demand only a T2 con can touch.
-			const int ceilCons = CeilingConsOwned();
+			const int ceilCons = CeilingConsHome();   // apex-patch (local) 229 review
 			upOnly = mob * upD / float(1 + ceilCons);
 		}
 		const float drain = Catalog::gBuildPower[d] * (7.f / 80.f);

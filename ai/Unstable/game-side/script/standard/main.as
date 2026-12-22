@@ -363,6 +363,7 @@ void UnitFinishedInner(CCircuitUnit@ unit, bool produced = true)
 	Market::DrsForget(int(unit.id));   // apex-patch (local) 201: a new unit on a reused id starts with no rest and no job in hand
 	Air::LifeNoteBorn(unit);
 	Market::NoteFinished(unit);
+	Market::OpoNoteOwnBorn(unit);   // apex-patch (local) 229: a constructor born on an outpost's ground joins that outpost's own crew (outpost_mini.as)
 	Market::LiftNoteFinished(unit);
 	Market::ComUnitFinished(unit);
 	Market::LbhNoteFinished(unit);   // apex-patch (local) 223

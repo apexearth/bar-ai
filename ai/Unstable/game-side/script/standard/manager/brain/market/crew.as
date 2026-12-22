@@ -14,6 +14,9 @@ namespace Market {
 
 array<int> gCrewOf(32001, 0);   // per unit id: 1 field, 0 home (apex-patch (local) 216: 2 + slot for an outpost's crew, outpost.as)
 const int OPO_CREW0 = 2;        // apex-patch (local) 216: gCrewOf of a member of outpost slot s is OPO_CREW0 + s
+array<int> gOpoOwn(32001, 0);   // apex-patch (local) 229: per unit id, 1 + the outpost slot whose own constructor it is (outpost_mini.as), 0 for none; declared here so CrewForget and CrewRefresh may read it
+int gOpoOwnTotAt = -1;   // apex-patch (local) 229: the frame gOpoOwnTot was counted at (-1: stale)
+int gOpoOwnTot = 0;      // apex-patch (local) 229: own constructors alive, all outposts (OpoOwnTotal)
 int gCrewAt = -999999;
 float gCrewFieldBP = 0.f;
 float gCrewAllBP = 0.f;
@@ -78,6 +81,8 @@ void CrewRefresh()
 		CCircuitUnit@ u = gWorkers[i];
 		if ((u is null) || u.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 			continue;
+		if (OpoIsOwnUnit(u))   // apex-patch (local) 229: an outpost's own constructors are not part of the field crew's third
+			continue;
 		const float bp = Catalog::gBuildPower[int(u.circuitDef.id)];
 		gCrewAllBP += bp;
 		if (CrewIsField(u)) {
@@ -111,8 +116,11 @@ bool CrewIsField(CCircuitUnit@ u)
 
 void CrewForget(int id)
 {
-	if ((id >= 0) && (id < int(gCrewOf.length())))
+	if ((id >= 0) && (id < int(gCrewOf.length()))) {
 		gCrewOf[id] = 0;
+		gOpoOwn[id] = 0;   // apex-patch (local) 229
+		gOpoOwnTotAt = -1;
+	}
 }
 
 bool FieldWant(Want@ w)

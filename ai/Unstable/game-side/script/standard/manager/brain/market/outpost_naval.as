@@ -292,7 +292,7 @@ int OnvYardsAt(int s)
 		if ((onvT is null) || onvT.IsDead() || (onvT.buildDef is null) || !IsWetYardDef(onvT.buildDef))
 			continue;
 		const AIFloat3 onvP = onvT.GetBuildPos();
-		if (OnMap(onvP) && (onvP.distance2D(onvC) <= OPO_WORK_R))
+		if (OnMap(onvP) && (onvP.distance2D(onvC) <= gOpoR[s]))   // apex-patch (local) 229
 			++onvN;
 	}
 	return onvN;

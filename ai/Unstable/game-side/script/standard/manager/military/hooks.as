@@ -1082,7 +1082,7 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 }
 
 // apex-patch (local) 218: UNITS MADE AT AN OUTPOST GO FORWARD, NOT HOME. A ground combat unit whose first ask is inside an outpost's area
-// (Market::OPO_WORK_R of its centre) is sent to the army's gathering point (SqRally), or the nearest local front's hold point (204 fronts),
+// (Market::OpoR of its centre, 229) is sent to the army's gathering point (SqRally), or the nearest local front's hold point (204 fronts),
 // and elected as any other unit once it is within 500 of it, 90 s have passed, or it leaves the area. It is posted at null meanwhile, as the
 // mobile anti-nuke's post is. Units that an earlier rule claims (214 float cycle and spam, raids, fleet, sub packs) never get here.
 // ACCEPTED: the engine's pool tasks and rally point are the DLL's and stay home-based, so the unit is walked to the post first and handed to
@@ -1114,13 +1114,7 @@ bool OguGo(CCircuitUnit@ unit)
 		return false;
 	}
 	const AIFloat3 oguP = unit.GetPos(ai.frame);
-	int oguS = -1;
-	for (int oguK = 0; oguK < Market::OPO_SLOTS; ++oguK) {
-		if (Market::gOpoLive[oguK] && (oguP.distance2D(Market::OpoPos(oguK)) <= Market::OPO_WORK_R)) {
-			oguS = oguK;
-			break;
-		}
-	}
+	const int oguS = Market::OpoOwnerAt(oguP);   // apex-patch (local) 229: the outpost whose area (its radius, nearer than home) the unit stands in
 	if (oguS < 0) {
 		gOguAt[oguId] = -1;   // not made in an outpost's area, or already out of it
 		return false;

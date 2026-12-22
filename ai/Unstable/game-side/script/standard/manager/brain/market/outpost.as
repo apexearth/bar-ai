@@ -51,6 +51,13 @@ array<int> gOpoAdd(OPO_SLOTS, 0);       // joined since the last crew line
 array<int> gOpoRel(OPO_SLOTS, 0);       // released since the last crew line
 array<int> gOpoCoolTo(OPO_SLOTS, 0);   // no hand is added to the slot before this frame: its last hand found no job there
 array<int> gOpoLogAt(OPO_SLOTS, 0);
+// apex-patch (local) 229 (spec docs/superpowers/specs/2026-12-22-apex-outpost-minibase-design.md): OUTPOSTS AS MINI BASES. An outpost's area is a per-slot radius that
+// grows on building-site failures (outpost_mini.as, patch 150's rule), ground nearer home stays home's, and its own plants keep constructors of its own crew.
+array<float> gOpoR(OPO_SLOTS, OPO_WORK_R);   // 229: the area radius of slot s, 1,800 at founding, never shrinks while the slot lives
+array<int> gOpoRSteps(OPO_SLOTS, 0);         // 229: radius steps taken
+array<int> gOpoRRest(OPO_SLOTS, 0);          // 229: no step before this frame
+int gOpoStepV = -1;                          // 229: apex_outpost_r_step > 0, read once (-1: not read)
+int gOpoOwnV = -1;                           // 229: apex_outpost_own_per_plant > 0, read once (-1: not read)
 // apex-patch (local) 227: SUPREME ISTHMUS ISLAND AND SEA OUTPOSTS AT 2 EXTRACTORS (spec 2026-12-22-apex-isthmus-isle-outposts-design.md).
 // Four fixed groups of 2 spots (two cut-off plateaus, two underwater pairs) may found an outpost from 2 extractors; such a slot ends only at 0
 // extractors and crews only builders the engine's path data says can reach it (no unknown-ground escape; members are re-tested).
@@ -102,6 +109,22 @@ bool OpoPairOn()
 		gOpoPair = ai.GetTunable("apex_outpost_pair", TUNE_OUTPOST_PAIR) > 0.f;
 	}
 	return gOpoPair;
+}
+
+// apex-patch (local) 229: the radius switch, read once.
+bool OpoStepOn()
+{
+	if (gOpoStepV < 0)
+		gOpoStepV = (ai.GetTunable("apex_outpost_r_step", TUNE_OUTPOST_R_STEP) > 0.f) ? 1 : 0;
+	return gOpoStepV > 0;
+}
+
+// apex-patch (local) 229: the own-constructor switch, read once.
+bool OpoOwnOn()
+{
+	if (gOpoOwnV < 0)
+		gOpoOwnV = (ai.GetTunable("apex_outpost_own_per_plant", TUNE_OUTPOST_OWN_PER_PLANT) > 0.f) ? 1 : 0;
+	return gOpoOwnV > 0;
 }
 
 // apex-patch (local) 227: true once the map is Supreme Isthmus (size and all eight table spots); decided once gAllSpots is cached.
@@ -167,6 +190,65 @@ AIFloat3 OpoPos(int s)
 	return AIFloat3(gOpoX[s], 0.f, gOpoZ[s]);
 }
 
+// apex-patch (local) 229: the area radius of outpost s.
+float OpoR(int s)
+{
+	return gOpoR[s];
+}
+
+// apex-patch (local) 229, D2: the live outpost that owns the ground at p, or -1 (home's or the field's). The nearest slot whose area holds p;
+// with the radius switch on, p must also be nearer that slot's centre than home (a grown area never takes home's ground). ombStaffed: only
+// outposts with a crew count. With apex_outpost_r_step 0 there is no home tie: today's test at 1,800.
+int OpoOwnerAt(const AIFloat3& in ombP, bool ombStaffed = false)
+{
+	if ((gOpoAny <= 0) || !OnMap(ombP))
+		return -1;
+	const bool ombTie = OpoStepOn() && OgrOn() && Builder::gHomeSet;   // apex-patch (local) 229 review: the tie only where the outposts grow
+	const float ombHd = ombTie ? ombP.distance2D(Builder::gHomePos) : 1e30f;
+	int ombBest = -1;
+	float ombBd = 1e30f;
+	for (int ombS = 0; ombS < OPO_SLOTS; ++ombS) {
+		if (!gOpoLive[ombS] || (ombStaffed && (gOpoN[ombS] <= 0)))
+			continue;
+		const float ombD = ombP.distance2D(OpoPos(ombS));
+		if ((ombD <= gOpoR[ombS]) && (ombD < ombBd) && (ombD < ombHd)) {
+			ombBd = ombD;
+			ombBest = ombS;
+		}
+	}
+	return ombBest;
+}
+
+// apex-patch (local) 229, D5: slot s's own constructor (a live slot, the mark and the crew value agree).
+bool OpoIsOwnUnit(CCircuitUnit@ ombU)
+{
+	if (ombU is null)
+		return false;
+	const int ombId = int(ombU.id);
+	if ((ombId < 0) || (ombId >= int(gOpoOwn.length())) || (gOpoOwn[ombId] <= 0))
+		return false;
+	const int ombS = gOpoOwn[ombId] - 1;
+	return (ombS < OPO_SLOTS) && gOpoLive[ombS] && (gCrewOf[ombId] == OPO_CREW0 + ombS);
+}
+
+// apex-patch (local) 229: own constructors alive at all outposts together (counted once a frame).
+int OpoOwnTotal()
+{
+	if (!OpoOwnOn())
+		return 0;   // apex-patch (local) 229 review
+	if (gOpoOwnTotAt == ai.frame)
+		return gOpoOwnTot;
+	gOpoOwnTotAt = ai.frame;
+	gOpoOwnTot = 0;
+	if (gOpoAny <= 0)
+		return 0;
+	for (uint ombI = 0; ombI < gWorkers.length(); ++ombI) {
+		if (OpoIsOwnUnit(gWorkers[ombI]))
+			++gOpoOwnTot;
+	}
+	return gOpoOwnTot;
+}
+
 void OpoCount()
 {
 	gOpoAny = 0;
@@ -209,7 +291,7 @@ bool OpoFieldKind(int k)
 bool OpoWantIn(int s, Want@ w)
 {
 	// apex-patch (local) 218: the economy wants (outpost_grow.as) are an outpost crew's too, priced at the outpost's centre
-	return (w !is null) && (OpoFieldKind(w.kind) || (OgrOn() && OgrWantKind(w))) && OnMap(w.pos) && (w.pos.distance2D(OpoPos(s)) <= OPO_WORK_R);
+	return (w !is null) && (OpoFieldKind(w.kind) || (OgrOn() && OgrWantKind(w))) && OnMap(w.pos) && (OpoOwnerAt(w.pos) == s);   // apex-patch (local) 229: the area is the slot's radius, nearer home it is home's
 }
 
 // A place inside the work radius of an outpost that has a crew: that crew's, not the home or field crew's.
@@ -217,11 +299,8 @@ bool OpoAreaPos(const AIFloat3& in p)
 {
 	if ((gOpoStaffed <= 0) || !OnMap(p))
 		return false;
-	for (int s = 0; s < OPO_SLOTS; ++s) {
-		if (gOpoLive[s] && (gOpoN[s] > 0) && (p.distance2D(OpoPos(s)) <= OPO_WORK_R))
-			return true;
-	}
-	return false;
+	const int ombO = OpoOwnerAt(p);   // apex-patch (local) 229: the owner, as OpoWantIn reads it; staffed or not at all (was a loop over the staffed slots at OPO_WORK_R)
+	return (ombO >= 0) && (gOpoN[ombO] > 0);
 }
 
 bool OpoAreaWant(Want@ w)
@@ -237,7 +316,7 @@ bool OpoBars(CCircuitUnit@ unit, const AIFloat3& in at)
 		// apex-patch (local) 218: a home hand starts no floor or assist job inside a staffed outpost's area (that crew's), the commander aside
 		return OgrOn() && OpoAreaPos(at) && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
 	}
-	return !OnMap(at) || (at.distance2D(OpoPos(opS)) > OPO_WORK_R);
+	return !OnMap(at) || (OpoOwnerAt(at) != opS);   // apex-patch (local) 229: was the distance to the centre over OPO_WORK_R
 }
 
 // The side a hand elects on (crewelect.as): 0 for everyone but an outpost's crew.
@@ -267,6 +346,10 @@ bool OpoCrewList(CCircuitUnit@ unit, array<Want@>@ ranked)
 	for (uint i = 0; i < ranked.length(); ++i) {
 		if (OpoWantIn(opS, ranked[i]))
 			opKept.insertLast(ranked[i]);
+	}
+	if ((opKept.length() == 0) && OpoIsOwnUnit(unit)) {
+		OpoOwnIdle(unit, opS, ranked);   // apex-patch (local) 229, D6: an own constructor with no job here stays and helps the outpost's plant; it is not released
+		return true;
 	}
 	if (opKept.length() == 0) {
 		gCrewOf[opId] = 0;
@@ -312,12 +395,17 @@ void OpoJobNote(CCircuitUnit@ unit, Want@ w)
 	if (opMine >= 0) {
 		opNear = opMine;
 		opNd = w.pos.distance2D(OpoPos(opMine));
-	} else if (opNd > OPO_WORK_R) {
-		return;
+	} else {
+		// apex-patch (local) 229: another hand's job counts when it starts on ground an outpost owns (its radius, nearer than home)
+		const int ombOwn = OpoOwnerAt(w.pos);
+		if (ombOwn < 0)
+			return;
+		opNear = ombOwn;
+		opNd = w.pos.distance2D(OpoPos(ombOwn));
 	}
 	if (ai.frame < gOpoJobAt[opId])
 		return;
-	gOpoJobAt[opId] = ai.frame + ((opNd > OPO_WORK_R) ? 5 : 30) * SECOND;
+	gOpoJobAt[opId] = ai.frame + ((opNd > gOpoR[opNear]) ? 5 : 30) * SECOND;   // apex-patch (local) 229: the slot's radius
 	AiLog(Factory::T() + "apex: outpost-job t=" + ai.teamId + " id=" + gOpoId[opNear] + " unit=" + opId
 		+ " crew=" + ((opMine >= 0) ? "outpost" : "other") + " d=" + int(opNd) + " kind=" + KindName(w.kind));
 }
@@ -520,6 +608,11 @@ void OpoFound()
 		return;
 	gOpoLive[opFree] = true;
 	gOpoIsle[opFree] = opBestIsl;   // 227
+	gOpoR[opFree] = OPO_WORK_R;   // apex-patch (local) 229: every outpost starts at 1,800 and grows by failures (outpost_mini.as)
+	gOpoRSteps[opFree] = 0;
+	gOpoRRest[opFree] = 0;
+	OmbSearchReset(opFree);
+	OmbOrdPurge(opFree);
 	gOpoId[opFree] = gOpoNextId;
 	++gOpoNextId;
 	gOpoX[opFree] = opBestAt.x;
@@ -552,8 +645,11 @@ void OpoEnd(int s)
 		if (u is null)
 			continue;
 		const int opId = int(u.id);
-		if ((opId >= 0) && (opId < int(gCrewOf.length())) && (gCrewOf[opId] == OPO_CREW0 + s))
+		if ((opId >= 0) && (opId < int(gCrewOf.length())) && (gCrewOf[opId] == OPO_CREW0 + s)) {
 			gCrewOf[opId] = 0;
+			gOpoOwn[opId] = 0;   // apex-patch (local) 229: its own constructors are home hands from now on
+			gOpoOwnTotAt = -1;
+		}
 	}
 	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=end id=" + gOpoId[s] + " why=mex mex=" + gOpoMex[s]);
 	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=ban id=" + gOpoId[s] + " x=" + int(gOpoX[s]) + " z=" + int(gOpoZ[s])
@@ -561,6 +657,7 @@ void OpoEnd(int s)
 	gOpoBanX.insertLast(gOpoX[s]);
 	gOpoBanZ.insertLast(gOpoZ[s]);
 	gOpoBanTo.insertLast(ai.frame + OPO_BAN_S * SECOND);
+	OmbOrdPurge(s);   // apex-patch (local) 229
 	gOpoLive[s] = false;
 	gOpoIsle[s] = false;   // 227
 	gOpoN[s] = 0;
@@ -658,6 +755,8 @@ bool OpoReleaseOne(int s, bool opKeepCeil)
 		CCircuitUnit@ u = gWorkers[i];
 		if ((u is null) || (u.circuitDef is null) || (OpoSlotOf(u) != s))
 			continue;
+		if (OpoIsOwnUnit(u))
+			continue;   // apex-patch (local) 229: an own constructor is never released
 		if (opKeepCeil && ReachesCeiling(int(u.circuitDef.id)))
 			continue;   // apex-patch (local) 216: the tech 2 outpost's one advanced hand is not released only to be fetched back
 		const bool opBusy = OpoBusy(u);
@@ -686,8 +785,11 @@ void OpoClearCrews()
 		if (u is null)
 			continue;
 		const int opId = int(u.id);
-		if ((opId >= 0) && (opId < int(gCrewOf.length())) && (gCrewOf[opId] >= OPO_CREW0))
+		if ((opId >= 0) && (opId < int(gCrewOf.length())) && (gCrewOf[opId] >= OPO_CREW0)) {
 			gCrewOf[opId] = 0;
+			gOpoOwn[opId] = 0;   // apex-patch (local) 229
+			gOpoOwnTotAt = -1;
+		}
 	}
 	for (int s = 0; s < OPO_SLOTS; ++s) {
 		gOpoN[s] = 0;
@@ -705,6 +807,7 @@ void OpoRebalance()
 	int opNB = 0;
 	int opCeilHome = 0;
 	array<int> opCeilIn(OPO_SLOTS, 0);
+	array<int> opOwnIn(OPO_SLOTS, 0);   // apex-patch (local) 229: own constructors per outpost
 	for (int s = 0; s < OPO_SLOTS; ++s) {
 		gOpoN[s] = 0;
 		gOpoBP[s] = 0.f;
@@ -717,14 +820,27 @@ void OpoRebalance()
 		const float opBp = Catalog::gBuildPower[opDef];
 		if (opBp <= 0.f)
 			continue;
-		opAll += opBp;
-		++opNB;
 		const int opId = int(u.id);
+		const bool opOwn = OpoIsOwnUnit(u);   // apex-patch (local) 229: an own constructor is outside the fleet, the budget and the share target
+		if (!opOwn) {   // apex-patch (local) 229
+			opAll += opBp;   // apex-patch (local) 229
+			++opNB;   // apex-patch (local) 229
+		}
 		if ((opId < 0) || (opId >= int(gCrewOf.length())))
 			continue;
+		if (!opOwn && (gOpoOwn[opId] > 0)) {
+			gOpoOwn[opId] = 0;   // apex-patch (local) 229: a stale mark (its slot ended or its crew value changed)
+			gOpoOwnTotAt = -1;
+		}
 		const int opS = OpoSlotOf(u);
 		if ((opS >= 0) && gOpoIsle[opS] && !OpoIsleReach(u, opS)) {
 			// 227: an island member that can no longer reach it goes home; the pick applies the same test, so it is not taken back.
+			if (opOwn) {   // apex-patch (local) 229: it loses its mark and counts as a home hand from now on
+				gOpoOwn[opId] = 0;
+				gOpoOwnTotAt = -1;
+				opAll += opBp;
+				++opNB;
+			}
 			gCrewOf[opId] = 0;
 			++gOpoRel[opS];
 			if (ReachesCeiling(opDef))
@@ -735,9 +851,13 @@ void OpoRebalance()
 			}
 		} else if (opS >= 0) {
 			++gOpoN[opS];
-			gOpoBP[opS] += opBp;
-			if (ReachesCeiling(opDef))
-				++opCeilIn[opS];
+			if (opOwn) {   // apex-patch (local) 229: counted in gOpoN, not in the crew's build power or ceiling hands
+				++opOwnIn[opS];
+			} else {   // apex-patch (local) 229
+				gOpoBP[opS] += opBp;   // apex-patch (local) 229
+				if (ReachesCeiling(opDef))   // apex-patch (local) 229
+					++opCeilIn[opS];   // apex-patch (local) 229
+			}
 		} else if (gCrewOf[opId] >= OPO_CREW0) {
 			gCrewOf[opId] = 0;   // its outpost has ended
 		} else if ((gCrewOf[opId] == 0) && ReachesCeiling(opDef)) {
@@ -789,7 +909,7 @@ void OpoRebalance()
 	for (int s = 0; s < OPO_SLOTS; ++s) {
 		if (!gOpoLive[s])
 			continue;
-		while ((gOpoBP[s] - opTgt[s] > opOne) && OpoReleaseOne(s, (gOpoTech[s] >= 2) && (opCeilIn[s] <= 1) && (CeilingConsOwned() >= 2))) {
+		while ((gOpoBP[s] - opTgt[s] > opOne) && OpoReleaseOne(s, (gOpoTech[s] >= 2) && (opCeilIn[s] <= 1) && (CeilingConsHome() >= 2))) {
 		}
 	}
 	OpoCount();
@@ -798,11 +918,11 @@ void OpoRebalance()
 			continue;
 		for (int g = 0; g < 4; ++g) {
 			// Once we own 2 advanced constructors a tech 2 outpost's crew includes one (one stays home).
-			const bool opNeedC = (gOpoTech[s] >= 2) && (opCeilIn[s] == 0) && (CeilingConsOwned() >= 2) && (opCeilHome >= 2);
+			const bool opNeedC = (gOpoTech[s] >= 2) && (opCeilIn[s] == 0) && (CeilingConsHome() >= 2) && (opCeilHome >= 2);   // apex-patch (local) 229 review: home's advanced hands, not the outposts' own
 			if (ai.frame < gOpoCoolTo[s])
 				break;
 			// apex-patch (local) 216: every outpost gets a first builder while the budget holds, even when scaling took its target under one.
-			const bool opShort = ((opTgt[s] - gOpoBP[s]) >= opOne) || (gOpoN[s] == 0);
+			const bool opShort = ((opTgt[s] - gOpoBP[s]) >= opOne) || (gOpoN[s] - opOwnIn[s] == 0);   // apex-patch (local) 229: own constructors are not the first builder
 			if (!opShort && !opNeedC)
 				break;
 			bool opGotCeil = opNeedC;
@@ -840,7 +960,8 @@ void OpoRebalance()
 			+ " target=" + int(opTgt[s]) + " home=" + int(100.f * (opAll - gCrewFieldBP - gOpoCrewBP) / opAll)
 			+ " add=" + gOpoAdd[s] + " rel=" + gOpoRel[s] + " t2=" + opCeilIn[s]
 			+ " share=" + int(100.f * gOpoBP[s] / opAll) + " all=" + int(opAll) + " field=" + int(gCrewFieldBP)
-			+ " plants=" + (OgrOn() ? OgrPlantsAt(s, -1, false) : 0));   // apex-patch (local) 218
+			+ " plants=" + (OgrOn() ? OgrPlantsAt(s, -1, false) : 0)   // apex-patch (local) 218
+			+ " r=" + int(gOpoR[s]) + " own=" + opOwnIn[s] + "/" + OpoOwnCap(s));   // apex-patch (local) 229
 		gOpoAdd[s] = 0;
 		gOpoRel[s] = 0;
 	}
@@ -849,7 +970,7 @@ void OpoRebalance()
 //------------------------------------------------------------------------------
 // D6 defence
 //------------------------------------------------------------------------------
-// The allied extractors within OPO_WORK_R of our outposts: those no tower covers (and no allied plant owns) join the stake.
+// The allied extractors within an outpost's area (OpoR, 229) of our outposts: those no tower covers (and no allied plant owns) join the stake.
 void OpoAllySync()
 {
 	gOpoAlyPos.resize(0);
@@ -872,17 +993,7 @@ void OpoAllySync()
 		if (opExt <= 0.f)
 			continue;
 		const AIFloat3 opP = gAllyStPos[i];
-		int opNear = -1;
-		float opNd = OPO_WORK_R;
-		for (int s = 0; s < OPO_SLOTS; ++s) {
-			if (!gOpoLive[s])
-				continue;
-			const float opD = opP.distance2D(OpoPos(s));
-			if (opD <= opNd) {
-				opNd = opD;
-				opNear = s;
-			}
-		}
+		const int opNear = OpoOwnerAt(opP);   // apex-patch (local) 229: the outpost whose area holds it (was the nearest slot within OPO_WORK_R)
 		if (opNear < 0)
 			continue;
 		gSpotGrid.Query(opP.x, opP.z, 64.f);
@@ -938,7 +1049,7 @@ void OpoDefLog()
 		gOpoDefLogAt[s] = ai.frame + OPO_LOG_S * SECOND;
 		int opTowers = 0;
 		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t) {
-			if (gProtPos[PROT_DEF][t].distance2D(OpoPos(s)) <= OPO_WORK_R)
+			if (gProtPos[PROT_DEF][t].distance2D(OpoPos(s)) <= gOpoR[s])   // apex-patch (local) 229
 				++opTowers;
 		}
 		AiLog(Factory::T() + "apex: outpost-def t=" + ai.teamId + " id=" + gOpoId[s] + " own=" + gOpoMex[s] + " ally=" + gOpoDefAlly[s]
@@ -962,6 +1073,7 @@ void OpoUpdate()
 	OpoReadAllies();
 	OpoRecount();
 	OgrTick();   // apex-patch (local) 218: a T1 outpost becomes tech 2 once we own an advanced constructor
+	OmbFullTick();   // apex-patch (local) 229: the fullness trigger of the radius
 	OpoFound();
 	OnvTick();   // apex-patch (local) 222: each live outpost's wet yard site, at founding and every tick
 	OpoPublish();
