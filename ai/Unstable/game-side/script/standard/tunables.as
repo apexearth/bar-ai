@@ -1437,6 +1437,13 @@ const float TUNE_SCOUT_ROUTES = 1.f;
 // apex-patch (local): [count] scout planes each seat keeps while their fighters are up (was 1). Every idle one flies
 //   each overflight (apex_scout_over_s), so this is roughly how many go out per pass. ACCEPTED: more of them die.
 const float TUNE_SCOUT_WATCH_N = 3.f;
+// apex-patch (local): [toggle 0/1] every plant that makes scouts keeps one of each tier (T1 look, T2 radar) up,
+//   ordered ahead of its ranked queue. 0 = stock.
+const float TUNE_SCOUT_FLOOR = 1.f;
+// apex-patch (local): [toggle 0/1] T2 radar scouts join the overflight instead of the forward radar post. 0 = stock.
+const float TUNE_SCOUT_T2_OVER = 1.f;
+// apex-patch (local): [toggle 0/1] an LRPC battery's focus out of sight registers a wanted look. 0 = stock.
+const float TUNE_LRPC_LOOK = 1.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

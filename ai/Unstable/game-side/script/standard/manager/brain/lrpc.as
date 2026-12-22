@@ -36,6 +36,8 @@ bool LrPresumedDead(int id, int d, int los)
 	}
 	return gLrDmg[uint(k)] >= Catalog::gHealth[d];
 }
+int gLrLookSerial = -1;   // apex-patch (local): the focus last noted as a wanted look
+int gLrLookNext = 0;      // apex-patch (local): when the same focus may be noted again
 
 // An army on our half is a target, at its metal like a building (his 11-15: "if our artillery can severely damage an
 // attacking army they should ... if the enemy is encroaching, sick the lrpc on them"). Seen or on radar now only.
@@ -325,6 +327,16 @@ void UpdateLrpc()
 	}
 	if (!gLrHave)
 		return;
+	// apex-patch (local): a focus out of sight is a wanted look (NoteLook drops one in sight): what the scout sees
+	// clears a dead target from memory, so the battery moves on, or confirms it.
+	// A new focus is noted at once; the same focus again at most once a minute, so a confirmed target does not
+	// take a scout every pass. ACCEPTED: with no scout free the look is not flown and the battery fires as before.
+	if ((ai.GetTunable("apex_lrpc_look", TUNE_LRPC_LOOK) > 0.f)
+		&& ((gLrSerial != gLrLookSerial) || (ai.frame >= gLrLookNext))) {
+		gLrLookSerial = gLrSerial;
+		gLrLookNext = ai.frame + 60 * SECOND;
+		Military::NoteLook(Military::LOOK_LRPC, gLrFocus, (why != "") ? bestV : curV, 20);
+	}
 	// an army walks out of a gun's order between looks; while one is the focus, look every 3 s (review 11-16)
 	const int fc = int(gLrFocus.x / LR_CELL) + cols * int(gLrFocus.z / LR_CELL);
 	if ((fc >= 0) && (fc < cols * rows) && (cam[fc] > 0.f))

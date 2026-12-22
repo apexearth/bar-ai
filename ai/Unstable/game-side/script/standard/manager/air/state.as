@@ -896,6 +896,50 @@ bool IsLookDef(int d)
 		&& Catalog::Def(d).IsRoleAny(Unit::Role::SCOUT.mask);
 }
 
+// apex-patch (local): the T2 scout -- an unarmed radar flier past the look's 100-metal cap (the radar post's test).
+bool IsT2ScoutDef(int d)
+{
+	return (d > 0) && Catalog::gAvailable[d] && Catalog::gMobile[d]
+		&& Catalog::gFlyer[d] && !Catalog::gBuilder[d] && !Catalog::gKamikaze[d]
+		&& (Catalog::gPower[d] <= 1.f) && Catalog::gRadar[d] && (Catalog::gCostM[d] > 100.f)
+		&& !Market::IsLiftDef(d);
+}
+
+// apex-patch (local): THE SCOUT FLOOR. One scout of each tier this plant makes (T1 look, then T2 radar), held = alive,
+// building or queued; the first tier not held is ordered. Null when every tier it can make is held.
+CCircuitDef@ ScoutFloorOrder(const array<int>@ prods)
+{
+	if (prods is null)
+		return null;
+	const array<int>@ ownSf = Market::OwnedDefs();
+	for (int tier = 1; tier <= 2; ++tier) {
+		int pick = -1;
+		bool held = false;
+		for (uint q = 0; q < prods.length(); ++q) {
+			const int p = prods[q];
+			if (!((tier == 1) ? IsLookDef(p) : IsT2ScoutDef(p)))
+				continue;
+			if ((pick < 0) && Catalog::gAvailable[p])
+				pick = p;
+			if (Brain::PendAnyOf(p) > 0)
+				held = true;
+		}
+		if (pick < 0)
+			continue;
+		for (uint o = 0; !held && (ownSf !is null) && (o < ownSf.length()); ++o) {
+			const int od = ownSf[o];
+			if (!((tier == 1) ? IsLookDef(od) : IsT2ScoutDef(od)))
+				continue;
+			array<CCircuitUnit@>@ hv = ai.GetOwnUnitsOfDef(Catalog::Def(od), Builder::gHomePos, 0.f);
+			if ((hv !is null) && (hv.length() > 0))
+				held = true;
+		}
+		if (!held)
+			return Catalog::Def(pick);
+	}
+	return null;
+}
+
 // The share of looks that came back with something, measured on this game's
 // own flights and the only survival model a 52-metal plane gets.
 float LookDelivery()

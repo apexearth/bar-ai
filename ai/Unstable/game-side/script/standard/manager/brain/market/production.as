@@ -1943,6 +1943,16 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		gNoOrder = "yard-jammed";
 		return null;
 	}
+	// apex-patch (local): THE SCOUT FLOOR -- a plant that makes scouts keeps one of each tier up, ahead of the ranking.
+	// ACCEPTED: a lost scout is rebuilt every time, its metal and the plant's time with it.
+	if (ai.GetTunable("apex_scout_floor", TUNE_SCOUT_FLOOR) > 0.f) {
+		CCircuitDef@ scoutFl = Air::ScoutFloorOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (scoutFl !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + scoutFl.GetName() + " (scout-floor)");
+			return scoutFl;
+		}
+	}
 	// THE ESCORT FLOOR, ahead of everything: a constructor working without a
 	// guard is a write-off waiting to happen, and the cheapest answer costs a
 	// few seconds of one line. It outranks the all-quiet gate and the

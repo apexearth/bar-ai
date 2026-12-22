@@ -831,6 +831,10 @@ void ScoutOverflight()
 	const AIFloat3 foe = aiEnemyMgr.GetEnemyPos();
 	if (!OnMap(foe))
 		return;
+	// apex-patch (local): T2 radar scouts fly over with the rest instead of holding the forward post.
+	// ACCEPTED: a plane still flying from the last pass is not re-sent.
+	const bool t2Over = ai.GetTunable("apex_scout_t2_over", TUNE_SCOUT_T2_OVER) > 0.f;
+	int sentT1 = 0, sentT2 = 0;
 	// The radar plane stations FORWARD, not over the farm: its set reaches
 	// ~2,300 elmos, so 45% of the way to the enemy paints their approaches
 	// and the ground the silo wants lit ("our nukes don't land in smart
@@ -842,7 +846,8 @@ void ScoutOverflight()
 			if (!Catalog::gAvailable[rd] || !Catalog::gMobile[rd]
 				|| !Catalog::gFlyer[rd] || Catalog::gBuilder[rd]
 				|| !Catalog::gRadar[rd]
-				|| (Catalog::gCostM[rd] <= 100.f))
+				|| (Catalog::gCostM[rd] <= 100.f)
+				|| (t2Over && IsT2ScoutDef(rd)))   // apex-patch (local)
 				continue;
 			array<CCircuitUnit@>@ rs = Commanded(Catalog::Def(rd),
 					foe, 0.f);
@@ -882,7 +887,7 @@ void ScoutOverflight()
 		if (!Catalog::gAvailable[d] || !Catalog::gMobile[d]
 			|| !Catalog::gFlyer[d] || Catalog::gBuilder[d]
 			|| (Catalog::gPower[d] > 1.f)
-			|| (Catalog::gCostM[d] > 100.f)
+			|| ((Catalog::gCostM[d] > 100.f) && !(t2Over && IsT2ScoutDef(d)))   // apex-patch (local)
 			|| Market::IsLiftDef(d))   // a transport is cheap and unarmed but no scout: it was flown over their base (his 10-20)
 			continue;
 		array<CCircuitUnit@>@ us = Commanded(Catalog::Def(d),
@@ -923,8 +928,14 @@ void ScoutOverflight()
 			if (sent == 0)
 				firstName = Catalog::Def(d).GetName();
 			++sent;
+			if (IsT2ScoutDef(d))   // apex-patch (local)
+				++sentT2;
+			else
+				++sentT1;
 		}
 	}
+	if (sentT1 + sentT2 > 0)   // apex-patch (local)
+		AiLog("apex: scout-sortie t=" + ai.teamId + " t1=" + sentT1 + " t2=" + sentT2);
 	if (sent > 0)
 		AiLog("apex: overflight " + firstName + " sent=" + sent + " look=" + looked
 			+ " army=" + int(foe.x) + "," + int(foe.z) + " base=" + int(base.x) + "," + int(base.z));
