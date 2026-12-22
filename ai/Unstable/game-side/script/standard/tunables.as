@@ -1592,6 +1592,16 @@ const float TUNE_AN_CON_MAX = 2.f;
 // apex-patch (local): [toggle 0/1] a commander retreating because he is past his leash at T2 walks home
 // (Builder::gHomePos), not to the safe point, unless home is more threatened for him than where he stands.  // 99z
 const float TUNE_COM_FAR_HOME = 1.f;
+// apex-patch (local) 99zz: [toggle 0/1] a raid bomber ranks targets by value cut by distance and route air threat.
+const float TUNE_BOMB_NEAR = 1.f;
+// apex-patch (local) 99zz: [elmos] the distance at which a target counts half its value.
+const float TUNE_BOMB_NEAR_D = 400.f;
+// apex-patch (local) 99zz: [0-1] how much of its value the most AA-covered route loses.
+const float TUNE_BOMB_AA_W = 0.75f;
+// apex-patch (local) 99zz review: [threat] the route threat the AA cut is measured against at least (trace is not AA).
+const float TUNE_BOMB_AA_FLOOR = 1.f;
+// apex-patch (local) 99zz: [count] the richest candidates scored per pick (bounds the threat reads).
+const float TUNE_BOMB_NEAR_N = 16.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

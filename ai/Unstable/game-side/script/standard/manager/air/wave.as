@@ -443,6 +443,92 @@ void BsInsert(array<int>& ids, array<int>& defs, array<float>& keys, int tid, in
 	keys.insertAt(bsAt, key);
 }
 
+// apex-patch (local) 99zz: BsInsert that keeps each candidate's position beside it.
+void BsInsertP(array<int>& ids, array<int>& defs, array<float>& keys, array<AIFloat3>& pos, int tid, int d, float key,
+	const AIFloat3& in p)
+{
+	uint bnAt = keys.length();
+	while ((bnAt > 0) && (keys[bnAt - 1] < key))
+		--bnAt;
+	ids.insertAt(bnAt, tid);
+	defs.insertAt(bnAt, d);
+	keys.insertAt(bnAt, key);
+	pos.insertAt(bnAt, p);
+}
+
+// apex-patch (local) 99zz: A RAID BOMBER PICKS NEAR, QUIET TARGETS (user 2026-12-10: "once bombers go into enemy
+// base, they need to pick much closer targets, as they are being shredded by AA"). Of the richest apex_bomb_near_n
+// candidates, value / (1 + d / apex_bomb_near_d), cut by apex_bomb_aa_w of its route's air threat relative to the
+// worst route among them (no threat scale assumed). Uncovered first, as BsPick.
+// ACCEPTED: the threat is the straight line now, not where AA will be when he arrives.
+int gBnLogAt = 0;
+int gBnLogN = 0;
+int gBnPicks = 0;
+int BsPickNear(CCircuitUnit@ u, const array<int>& in ids, const array<int>& in defs, const array<float>& in keys,
+	const array<AIFloat3>& in pos)
+{
+	if ((u is null) || (ai.GetTunable("apex_bomb_near", TUNE_BOMB_NEAR) <= 0.f))
+		return BsPick(ids, defs);
+	uint bnN = ids.length();
+	const int bnCap = int(ai.GetTunable("apex_bomb_near_n", TUNE_BOMB_NEAR_N));
+	if ((bnCap > 0) && (bnN > uint(bnCap)))
+		bnN = uint(bnCap);
+	if (bnN == 0)
+		return -1;
+	const AIFloat3 bnHere = u.GetPos(ai.frame);
+	const float bnD0r = ai.GetTunable("apex_bomb_near_d", TUNE_BOMB_NEAR_D);
+	const float bnD0 = (bnD0r > 1.f) ? bnD0r : 1.f;
+	const float bnW = ai.GetTunable("apex_bomb_aa_w", TUNE_BOMB_AA_W);
+	array<float> bnThr(bnN);
+	float bnMax = 0.f;
+	for (uint bnI = 0; bnI < bnN; ++bnI) {
+		bnThr[bnI] = (OnMap(bnHere) && OnMap(pos[bnI])) ? RouteThreat(u, bnHere, pos[bnI]) : 0.f;
+		if (bnThr[bnI] > bnMax)
+			bnMax = bnThr[bnI];
+	}
+	const float bnFloor = ai.GetTunable("apex_bomb_aa_floor", TUNE_BOMB_AA_FLOOR);
+	const float bnRef = (bnMax > bnFloor) ? bnMax : bnFloor;   // review 99zz
+	int bnBest = -1, bnAny = -1;
+	float bnBestS = -1.f, bnAnyS = -1.f;
+	for (uint bnI = 0; bnI < bnN; ++bnI) {
+		float bnS = keys[bnI] / (1.f + pos[bnI].distance2D(bnHere) / bnD0);
+		if (bnRef > 0.f) {
+			const float bnF = 1.f - bnW * bnThr[bnI] / bnRef;
+			bnS = (bnF > 0.f) ? (bnS * bnF) : 0.f;
+		}
+		if (bnS > bnAnyS) {
+			bnAnyS = bnS;
+			bnAny = int(bnI);
+		}
+		float bnDmg = 0.f;
+		for (uint bnJ = 0; bnJ < gBsTarget.length(); ++bnJ) {
+			if (gBsTarget[bnJ] == ids[bnI])
+				bnDmg += gBsAlpha[bnJ];
+		}
+		if ((bnDmg < Catalog::gHealth[defs[bnI]]) && (bnS > bnBestS)) {
+			bnBestS = bnS;
+			bnBest = int(bnI);
+		}
+	}
+	if (bnBest < 0)
+		bnBest = bnAny;
+	if (bnBest < 0)
+		return -1;
+	++gBnPicks;
+	if (ai.frame >= gBnLogAt) {
+		gBnLogAt = ai.frame + 60 * SECOND;
+		gBnLogN = 0;
+	}
+	if (gBnLogN < 10) {
+		++gBnLogN;
+		AiLog(Factory::T() + "apex: bomb-near t=" + ai.teamId + " #" + int(u.id) + " -> "
+			+ Catalog::Def(defs[bnBest]).GetName() + " key=" + int(keys[bnBest])
+			+ " d=" + int(pos[bnBest].distance2D(bnHere)) + " thr=" + formatFloat(bnThr[bnBest], "", 0, 2) + " of=" + formatFloat(bnMax, "", 0, 2)
+			+ " cands=" + bnN + " picks=" + gBnPicks);
+	}
+	return ids[bnBest];
+}
+
 // The first target in order whose held bombers' damage is still short of its health; when all are covered, the first.
 int BsPick(const array<int>& in ids, const array<int>& in defs)
 {
@@ -612,6 +698,7 @@ void BsTick()
 	const bool raidOn = gStrike && gStrikeHas;
 	array<int> rId, rDef;
 	array<float> rKey;
+	array<AIFloat3> rPos;   // 99zz
 	array<int> dId, dDef;
 	array<float> dKey;
 	array<int> hId, hDef;   // apex-patch (local) 99n: in-sight eco targets for hunting survivors
@@ -640,7 +727,7 @@ void BsTick()
 			continue;
 		}
 		if (raidOn && BsEcoDef(d) && (ep.distance2D(gStrikeAt) <= clR))
-			BsInsert(rId, rDef, rKey, eid, d, Catalog::gCostM[d] * BsAntiMul(d));   // x: 99t
+			BsInsertP(rId, rDef, rKey, rPos, eid, d, Catalog::gCostM[d] * BsAntiMul(d), ep);   // x: 99t; 99zz: pos
 		if (seekOn && ((los & 1) != 0) && BsEcoDef(d)) {
 			hId.insertLast(eid);
 			hDef.insertLast(d);
@@ -687,7 +774,7 @@ void BsTick()
 			++gBsKills;
 		CCircuitUnit@ u = ai.GetTeamUnit(Id(gBsUnit[k]));
 		gBsTarget[k] = -1;   // off the cover count while it picks
-		int nt = isDef ? BsPick(dId, dDef) : BsPick(rId, rDef);
+		int nt = isDef ? BsPick(dId, dDef) : BsPickNear(u, rId, rDef, rKey, rPos);   // 99zz
 		if (!isDef && (nt < 0) && seekOn && (u !is null))   // apex-patch (local) 99n: hunt
 			nt = BsSeek(u, hId, hDef, hVal, hPos);
 		if ((u !is null) && (nt >= 0) && u.CmdAttackEnemy(nt)) {
@@ -714,7 +801,7 @@ void BsTick()
 			const bool inWave = gStrike && InWave(u.id);
 			if (inWave) {
 				if (raidOn && (rId.length() > 0) && (up.distance2D(gStrikeAt) <= clR))
-					BsTake(u, 0, BsPick(rId, rDef));
+					BsTake(u, 0, BsPickNear(u, rId, rDef, rKey, rPos));   // 99zz
 				continue;
 			}
 			if (!MusterLive() && (gBsInvN > 0) && Builder::gHomeSet && (up.distance2D(Builder::gHomePos) <= baseR))
