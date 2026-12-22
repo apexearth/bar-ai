@@ -1617,6 +1617,10 @@ const float TUNE_ISTH_HOVER_MIN = 4.f;
 const float TUNE_ISTH_HOVER_MARGIN = 1.5f;
 const float TUNE_ISTH_HOVER_KEEP = 0.5f;
 const float TUNE_ISTH_HOVER_BAN_S = 300.f;
+// apex-patch (local) 130: Isthmus air seats 14/15 strike the enemy islands: [on/off], [x] island value, [elmo] island radius
+const float TUNE_ISTH_AIR = 1.f;
+const float TUNE_ISTH_AIR_MUL = 3.f;
+const float TUNE_ISTH_AIR_R = 300.f;
 const float TUNE_COM_FRONT = 1.f;
 const float TUNE_COM_FRONT_S = 600.f;
 const float TUNE_COM_FRONT_R = 3000.f;

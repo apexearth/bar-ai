@@ -714,6 +714,7 @@ int gHrK = 0;                // the current target
 int gHrTickAt = -999999, gHrLaunchN = 0, gHrProgAt = 0, gHrOrdAt = 0, gHrTakeLogN = 0;
 float gHrBestD = 0.f;
 bool gHrOut = false, gHrRallyOk = false;
+int gHrHoldLogAt = 0;   // apex-patch (local) 130: why a pack waits
 AIFloat3 gHrRally;
 bool HrOn()
 {
@@ -912,7 +913,15 @@ void HrTick()
 		const float hrFoeM = ai.GetEnemyArmedCostNear(HrAt(hrK), 1000.f);
 		if ((hrReady < int(ai.GetTunable("apex_isth_hover_min", TUNE_ISTH_HOVER_MIN)))
 			|| (hrPackM < ai.GetTunable("apex_isth_hover_margin", TUNE_ISTH_HOVER_MARGIN) * hrFoeM))
+		{
+			// apex-patch (local) 130: 127's pack of 8 waited silently all game (2026-12-18)
+			if (ai.frame >= gHrHoldLogAt) {
+				gHrHoldLogAt = ai.frame + 60 * SECOND;
+				HrLog("hold", " ready=" + hrReady + " packM=" + int(hrPackM) + " foeM=" + int(hrFoeM) + " rally="
+					+ int(gHrRally.x) + "," + int(gHrRally.z));
+			}
 			return;
+		}
 		int hrN = 0;
 		for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {
 			CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));

@@ -516,7 +516,100 @@ void NaCands(float r, array<NaCand@>& out cs)
 			AiLog("apex: air-breach t=" + ai.teamId + " at=" + int(bAt.x) + "," + int(bAt.z) + " guns=" + c.n + " m=" + int(c.v) + " aa=" + int(c.aaT));
 		}
 	}
+	NaIsleCands(r, cs);   // apex-patch (local) 130
 	gNaCs = cs;
+}
+
+// apex-patch (local) 130: SUPREME ISTHMUS AIR SEATS STRIKE THE ENEMY ISLANDS (user 2026-12-18: "air from both teams,
+// which is spot 14 and 15, should also help contest both of the islands"; "Strike theirs only"; "Priced, weighted 3x").
+// Seat 14 (NE) targets seat 5's islands, seat 15 (SW) seat 4's. Each island 126 holds is one more cell: what we have
+// seen of theirs on it at its metal, x apex_isth_air_mul, with its anti-air as the risk. NaEval prices it as any other.
+int gNaIsleSea = -2;          // -2 not yet decided, -1 off, else the sea seat whose islands we strike
+int gNaIsleLogAt = 0;
+int NaIsleSea()
+{
+	if (gNaIsleSea != -2)
+		return gNaIsleSea;
+	if (!Builder::gHomeSet)
+		return -1;
+	gNaIsleSea = -1;
+	if ((ai.GetTunable("apex_isth_air", TUNE_ISTH_AIR) <= 0.f) || (int(AiTerrainWidth()) != 12288)
+		|| (int(AiTerrainHeight()) != 12288))
+		return gNaIsleSea;
+	const float niR = ai.GetTunable("apex_isth_seat_r", TUNE_ISTH_SEAT_R);
+	if (Builder::gHomePos.distance2D(AIFloat3(10150.f, 0.f, 600.f)) <= niR)
+		gNaIsleSea = 5;
+	else if (Builder::gHomePos.distance2D(AIFloat3(2200.f, 0.f, 11750.f)) <= niR)
+		gNaIsleSea = 4;
+	if (gNaIsleSea > 0)
+		AiLog(Factory::T() + "apex: isth-air t=" + ai.teamId + " sea=" + gNaIsleSea + " ev=seat home="
+			+ int(Builder::gHomePos.x) + "," + int(Builder::gHomePos.z));
+	return gNaIsleSea;
+}
+void NaIsleCands(float r, array<NaCand@>& cs)
+{
+	const int niSea = NaIsleSea();
+	if (niSea < 0)
+		return;
+	const float niR = ai.GetTunable("apex_isth_air_r", TUNE_ISTH_AIR_R);
+	const float niMul = ai.GetTunable("apex_isth_air_mul", TUNE_ISTH_AIR_MUL);
+	const bool niLog = ai.frame >= gNaIsleLogAt;
+	bool niLogged = false;
+	array<AIFloat3> niDone;
+	for (uint niI = 0; niI < Market::gIlTab.length() / Market::IL_W; ++niI) {
+		if (int(Market::gIlTab[niI * Market::IL_W]) != niSea)
+			continue;
+		const AIFloat3 niAt(Market::gIlTab[niI * Market::IL_W + 4], 0.f, Market::gIlTab[niI * Market::IL_W + 5]);
+		bool niSeen = false;
+		for (uint niJ = 0; niJ < niDone.length(); ++niJ)
+			if (niDone[niJ].distance2D(niAt) < 1.f)
+				niSeen = true;
+		if (niSeen)
+			continue;
+		niDone.insertLast(niAt);
+		NaCand c;
+		c.at = niAt;
+		for (uint e = 0; e < gNaAAP.length(); ++e) {
+			if (gNaAAP[e].distance2D(niAt) <= niR) {
+				c.v += Catalog::gCostM[gNaAAD[e]];
+				c.hp += Catalog::gHealth[gNaAAD[e]];
+				++c.n;
+			}
+		}
+		for (uint e = 0; e < gNaTurP.length(); ++e) {
+			if (gNaTurP[e].distance2D(niAt) <= niR) {
+				c.v += Catalog::gCostM[gNaTurD[e]];
+				c.hp += Catalog::gHealth[gNaTurD[e]];
+				++c.n;
+			}
+		}
+		for (uint e = 0; e < gNaEcoP.length(); ++e) {
+			if (gNaEcoP[e].distance2D(niAt) <= niR) {
+				c.v += gNaEcoV[e];
+				c.hp += Catalog::gHealth[gNaEcoD[e]];
+				++c.n;
+			}
+		}
+		if (c.n == 0)
+			continue;
+		for (uint e = 0; e < gNaAAP.length(); ++e) {
+			if (gNaAAP[e].distance2D(niAt) <= gNaAAR[e] + r * 0.5f) {
+				c.aaT += gNaAAV[e];
+				c.aaH += Catalog::gHealth[gNaAAD[e]];
+				if (gNaAAR[e] > c.aaR)
+					c.aaR = gNaAAR[e];
+			}
+		}
+		if (niLog) {
+			niLogged = true;
+			AiLog(Factory::T() + "apex: isth-air t=" + ai.teamId + " sea=" + niSea + " isle=" + int(niAt.x) + ","
+				+ int(niAt.z) + " m=" + int(c.v) + " aa=" + int(c.aaT) + " n=" + c.n);
+		}
+		c.v *= niMul;
+		cs.insertLast(c);
+	}
+	if (niLogged)
+		gNaIsleLogAt = ai.frame + 30 * SECOND;
 }
 
 // THEIR ARMY IS A CELL WHEN THEIR ECONOMY IS OUT OF REACH (todo/air-swarms-slow-push). Every cell was economy, so
