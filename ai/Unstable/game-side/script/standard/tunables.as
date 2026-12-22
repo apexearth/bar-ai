@@ -1559,6 +1559,12 @@ const float TUNE_HFRONT_AFFORD_S = 90.f;
 // The 108c banked-energy share is gone: storage of 4,000-12,000 could never hold a quarter of a Pulsar's or a
 // Bastion's energy (18,500 / 14,500; game of 2026-12-11); energy INCOME over the horizon must cover the cost instead.
 const float TUNE_HFRONT_AFFORD_PRESSED_S = 180.f;
+// apex-patch (local) 109: [toggle 0/1] the commander cloaks, walks up to an enemy T3 unit near him and D-guns it; from
+// one in water he steps away. 0 = as before.
+const float TUNE_COM_HUNT = 1.f;
+const float TUNE_COM_HUNT_R = 2.f;   // 109: [x D-gun range] how near a T3 unit must be to start
+const float TUNE_COM_HUNT_E = 1000.f;   // 109: [E] stored energy kept above the D-gun's cost, for the cloak
+const float TUNE_COM_HUNT_HP = 0.4f;   // 109: [share] his least health to start a hunt
 const float TUNE_AIRCON_SAFE_THR = 0.05f;   // 107: most threat to the flyer at a spot it may take
 // apex-patch (local) 99q: [E/s] energy income per naval anti-nuke kept at our yards for its energy. 0 = none.
 const float TUNE_MOBILE_AN_ECO_E = 1500.f;

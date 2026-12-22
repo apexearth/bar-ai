@@ -108,6 +108,9 @@ void CommWatch()
 			+ " home=" + (Builder::gHomeSet ? int(p.distance2D(Builder::gHomePos)) : -1)
 			+ " far=" + (ComFar(p) ? 1 : 0));
 	}
+	// apex-patch (local) 109: while he hunts a T3 unit, or steps away from one in water, his rules wait
+	if (ChTick(u))
+		return;
 	IUnitTask@ t = u.task;
 	const int tt = (t is null) ? -1 : int(t.GetType());
 	const int q = u.CmdQueueSize();

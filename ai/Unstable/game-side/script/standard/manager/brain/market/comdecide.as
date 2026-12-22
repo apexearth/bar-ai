@@ -824,6 +824,265 @@ void ComDecide(CCircuitUnit@ u, const string& in why)
 // Once a second from CommWatch. Assessed every second while anything is in
 // his horizon, every five otherwise; decided when the rule's pick changes, every
 // three seconds under threat, every thirty in peace.
+//------------------------------------------------------------------------------
+// apex-patch (local) 109: THE COMMANDER HUNTS A T3 UNIT NEAR HIM (user 2026-12-11: "Dgun T3 units close to it, say
+// within double the Dgun range. it needs to cloak and then walk to unit to dgun (unless enemy unit is in water, then
+// move away from it"). He is taken off his task and walked straight at it, cloaked; the engine's D-gun action fires
+// as he comes into reach (the script has no manual-fire order). One in water: he walks to 2x range from it, homeward.
+// ACCEPTED: enemy detectors and the target's own sight still see him cloaked; the walk in is the user's call.
+// LIVE-CHECK: the D-gun fires while he is script-free on a move (com-hunt ev=fired against ev=timeout).
+const int CH_NONE = 0;
+const int CH_HUNT = 1;
+const int CH_AWAY = 2;
+int gChMode = CH_NONE;
+int gChUnit = -1;
+int gChTarget = -1;
+int gChTargetDef = -1;
+int gChStartAt = 0;
+int gChDgo = 0;
+int gChNextAt = 0;
+int gChStartN = 0, gChEndN = 0;
+int gChFiredAt = -1;      // review 109: the D-gun order rose; he keeps on it 2 s before release (a stop cancels the shot)
+int gChAwayUntil = 0;     // review 109: after a step away, no step away for 60 s (a T3 fleet off the coast)
+array<int> gChBanId;
+array<int> gChBanUntil;
+
+bool ChOn() { return ai.GetTunable("apex_com_hunt", TUNE_COM_HUNT) > 0.f; }
+
+bool ChBanned(int chId)
+{
+	for (uint chI = gChBanId.length(); chI > 0; --chI) {
+		if (ai.frame >= gChBanUntil[chI - 1]) {
+			gChBanId.removeAt(chI - 1);
+			gChBanUntil.removeAt(chI - 1);
+		}
+	}
+	return gChBanId.find(chId) >= 0;
+}
+
+void ChBan(int chId, int chSec)
+{
+	gChBanId.insertLast(chId);
+	gChBanUntil.insertLast(ai.frame + chSec * SECOND);
+}
+
+// An enemy in sight or on radar, not dead or a ghost (the filter of comrush.as).
+bool ChSeen(int chLos)
+{
+	return (chLos >= 0) && ((chLos & (4 | 8 | 32 | 64)) == 0) && ((chLos & 3) != 0);
+}
+
+// Where the unit is now; false when it is dead or out of sight and radar.
+bool ChWhere(int chId, AIFloat3 &out chAt)
+{
+	chAt = AIFloat3(0.f, 0.f, 0.f);
+	const int chN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int chI = 0; chI < chN; ++chI) {
+		if (int(aiEnemyMgr.GetEnemyUnitIdAt(chI)) != chId)
+			continue;
+		if (!ChSeen(aiEnemyMgr.GetEnemyUnitLosAt(chI)))
+			return false;
+		chAt = aiEnemyMgr.GetEnemyUnitPosAt(chI);
+		return OnMap(chAt);
+	}
+	return false;
+}
+
+// The nearest enemy T3 ground or sea unit within chR of him, not banned.
+bool ChFind(const AIFloat3& in chHere, float chR, int &out chId, int &out chDef, AIFloat3 &out chAt)
+{
+	chId = -1;
+	chDef = -1;
+	chAt = chHere;
+	float chBest = chR;
+	const int chN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int chI = 0; chI < chN; ++chI) {
+		const int chD = aiEnemyMgr.GetEnemyUnitDefAt(chI);
+		if (!Catalog::ValidId(chD) || Catalog::gFlyer[chD] || !Catalog::gMobile[chD] || (DefTier(chD) < 3)
+			|| (Catalog::gMaxRange[chD] <= 0.f))   // review 109: armed only
+			continue;
+		if (!ChSeen(aiEnemyMgr.GetEnemyUnitLosAt(chI)))
+			continue;
+		const AIFloat3 chP = aiEnemyMgr.GetEnemyUnitPosAt(chI);
+		const float chDist = chP.distance2D(chHere);
+		if ((chDist > chBest) || !OnMap(chP))
+			continue;
+		const int chU = int(aiEnemyMgr.GetEnemyUnitIdAt(chI));
+		if (ChBanned(chU))
+			continue;
+		chBest = chDist;
+		chId = chU;
+		chDef = chD;
+		chAt = chP;
+	}
+	return chId >= 0;
+}
+
+bool ChWet(const AIFloat3& in chAt)
+{
+	return ai.GetElevationAt(chAt) < 0.f;
+}
+
+// chR from the unit, toward home (from it toward him with no home); him where he stands if that is off the map.
+AIFloat3 ChAwayPos(const AIFloat3& in chHere, const AIFloat3& in chAt, float chR)
+{
+	AIFloat3 chTo = Builder::gHomeSet ? Builder::gHomePos : chHere;
+	float chDx = chTo.x - chAt.x, chDz = chTo.z - chAt.z;
+	float chL = sqrt(chDx * chDx + chDz * chDz);
+	if (chL < 1.f) {
+		chDx = chHere.x - chAt.x;
+		chDz = chHere.z - chAt.z;
+		chL = sqrt(chDx * chDx + chDz * chDz);
+	}
+	if (chL < 1.f)
+		return chHere;
+	const AIFloat3 chP(chAt.x + chDx / chL * chR, chHere.y, chAt.z + chDz / chL * chR);
+	return OnMap(chP) ? chP : chHere;
+}
+
+void ChLog(CCircuitUnit@ u, const string& in chEv, float chDist, float chDgr)
+{
+	AiLog(Factory::T() + "apex: com-hunt t=" + ai.teamId + " ev=" + chEv
+		+ " target=" + (Catalog::ValidId(gChTargetDef) ? Catalog::Def(gChTargetDef).GetName() : "-")
+		+ " d=" + int(chDist) + " dgr=" + int(chDgr)
+		+ " hp=" + ((u is null) ? -1 : int(u.GetHealthPercent() * 100.f)) + " e=" + int(Eco::ECur())
+		+ " dgo=" + ((u is null) ? -1 : u.DGunOrders()) + " starts=" + gChStartN + " ends=" + gChEndN);
+}
+
+// Off his task and under script orders (the hold of air/wave.as BsTake).
+void ChTake(CCircuitUnit@ u)
+{
+	IUnitTask@ chT = u.task;
+	if (chT !is null)
+		chT.RemoveUnit(u);
+	u.SetScriptFree(true);
+	gChUnit = int(u.id);
+	gChStartAt = ai.frame;
+}
+
+// Back to his rules: uncloaked, free, stopped, and decided again at once.
+void ChEnd(CCircuitUnit@ u, const string& in chEv, float chDist, float chDgr)
+{
+	if (u !is null) {
+		u.CmdCloak(false);
+		u.SetScriptFree(false);
+		u.CmdStop();
+	}
+	++gChEndN;
+	ChLog(u, chEv, chDist, chDgr);
+	gChMode = CH_NONE;
+	gChTarget = -1;
+	gChTargetDef = -1;
+	gChFiredAt = -1;
+	gComAssessAt = -1;
+	gComNextAt = ai.frame;
+}
+
+// True while a hunt or a step away holds him: CommWatch then leaves him alone.
+bool ChTick(CCircuitUnit@ u)
+{
+	if ((gChMode != CH_NONE) && (int(u.id) != gChUnit)) {   // a new commander: the old hold died with the old one
+		gChMode = CH_NONE;
+		gChTarget = -1;
+	}
+	if (ai.frame < gChNextAt)
+		return gChMode != CH_NONE;
+	gChNextAt = ai.frame + SECOND;
+	const AIFloat3 chHere = u.GetPos(ai.frame);
+	const float chDgr = u.DGunRange();
+	if (!ChOn() || (chDgr <= 0.f)) {
+		if (gChMode != CH_NONE)
+			ChEnd(u, "off", 0.f, chDgr);
+		return false;
+	}
+	const float chR = chDgr * ai.GetTunable("apex_com_hunt_r", TUNE_COM_HUNT_R);
+	const float chHp = u.GetHealthPercent();
+	if (gChMode == CH_NONE) {
+		int chNewId, chNewDef;
+		AIFloat3 chNewAt;
+		if (!ChFind(chHere, chR, chNewId, chNewDef, chNewAt))
+			return false;
+		gChTarget = chNewId;
+		gChTargetDef = chNewDef;
+		if (ChWet(chNewAt)) {
+			if (ai.frame < gChAwayUntil) {   // review 109
+				gChTarget = -1;
+				gChTargetDef = -1;
+				return false;
+			}
+			ChTake(u);
+			gChMode = CH_AWAY;
+			u.CmdMoveTo(ChAwayPos(chHere, chNewAt, chR));
+			++gChStartN;
+			ChLog(u, "water", chNewAt.distance2D(chHere), chDgr);
+			return true;
+		}
+		if ((chHp < ai.GetTunable("apex_com_hunt_hp", TUNE_COM_HUNT_HP)) || !u.DGunReady(ai.frame, Eco::ECur())
+			|| (Eco::ECur() < u.DGunCostE() + ai.GetTunable("apex_com_hunt_e", TUNE_COM_HUNT_E))) {
+			gChTarget = -1;
+			gChTargetDef = -1;
+			return false;
+		}
+		ChTake(u);
+		gChMode = CH_HUNT;
+		gChFiredAt = -1;
+		gChDgo = u.DGunOrders();
+		u.CmdCloak(true);
+		u.SetDGunClose(true);
+		u.CmdMoveTo(chNewAt);
+		++gChStartN;
+		ChLog(u, "start", chNewAt.distance2D(chHere), chDgr);
+		return true;
+	}
+	AIFloat3 chAt;
+	const bool chSeen = ChWhere(gChTarget, chAt);
+	const float chDist = chSeen ? chAt.distance2D(chHere) : -1.f;
+	// review 109 (LIVE-CHECK): a builder task handed to him while script-free means the hold does not hold
+	IUnitTask@ chHas = u.task;
+	if ((chHas !is null) && (int(chHas.GetType()) != int(Task::Type::IDLE))) {
+		if (gChTarget >= 0)
+			ChBan(gChTarget, 60);
+		ChEnd(u, "retask" + int(chHas.GetType()), chDist, chDgr);
+		return false;
+	}
+	if ((gChMode == CH_HUNT) && (gChFiredAt < 0) && (u.DGunOrders() > gChDgo))
+		gChFiredAt = ai.frame;
+	if (gChMode == CH_HUNT) {
+		if (!chSeen) {
+			ChEnd(u, (gChFiredAt >= 0) ? "fired-gone" : "gone", chDist, chDgr);
+		} else if ((gChFiredAt >= 0) && (ai.frame - gChFiredAt >= 2 * SECOND)) {
+			ChEnd(u, "fired", chDist, chDgr);
+		} else if (ai.frame - gChStartAt > 20 * SECOND) {
+			ChBan(gChTarget, 60);
+			ChEnd(u, "timeout", chDist, chDgr);
+		} else if (chHp < 0.25f) {
+			ChEnd(u, "hurt", chDist, chDgr);
+		} else if (ChWet(chAt)) {
+			u.CmdCloak(false);
+			gChMode = CH_AWAY;
+			gChStartAt = ai.frame;
+			u.CmdMoveTo(ChAwayPos(chHere, chAt, chR));
+			ChLog(u, "water", chDist, chDgr);
+			return true;
+		} else {
+			u.SetDGunClose(true);
+			u.CmdMoveTo(chAt);
+			return true;
+		}
+		return false;
+	}
+	// CH_AWAY: done at 2x range, when it leaves the water or our sight, or after 20 s; it is let be for 30 s
+	if (!chSeen || !ChWet(chAt) || (chDist >= 0.95f * chR) || (ai.frame - gChStartAt > 20 * SECOND)) {
+		if (chSeen)
+			ChBan(gChTarget, 30);
+		gChAwayUntil = ai.frame + 60 * SECOND;   // review 109
+		ChEnd(u, "away", chDist, chDgr);
+		return false;
+	}
+	u.CmdMoveTo(ChAwayPos(chHere, chAt, chR));
+	return true;
+}
+
 void ComDecideTick(CCircuitUnit@ u)
 {
 	if ((u is null) || (u.circuitDef is null) || !CommRules() || (u.GetHealthPercent() <= 0.f))
