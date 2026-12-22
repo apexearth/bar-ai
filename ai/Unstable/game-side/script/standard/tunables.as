@@ -1679,6 +1679,8 @@ const float TUNE_AIRCON_SAFE_THR = 0.05f;   // 107: most threat to the flyer at 
 const float TUNE_MOBILE_AN_ECO_E = 1500.f;
 // apex-patch (local) 99q: [count] most naval anti-nukes kept for energy.
 const float TUNE_MOBILE_AN_ECO_MAX = 4.f;
+// apex-patch (local) 137: [count] most naval anti-nukes owed per bot, nuke share and energy share together. 0 = no cap.
+const float TUNE_MOBILE_AN_NAVY_MAX = 2.f;
 // apex-patch (local) 99r: [toggle 0/1] super guns aim themselves and are fed and sited (below). 0 = stock.
 const float TUNE_SUPER_GUN_AUTO = 1.f;
 // apex-patch (local) 99r: [metal] an LRPC costing at least this is a super gun (Ragnarok 70k; a Bertha a few k).
