@@ -13,6 +13,10 @@ bool HoldsUnit(CCircuitUnit@ unit)
 	const int id = unit.circuitDef.id;
 	if (BsHolds(unit))   // apex-patch (local) 99m: on its one target (BsTick)
 		return true;
+	// apex-patch (local) 188: a spare fighter on a raid (spare.as) keeps its orders, whether it is on our wave or an ally's.
+	// ACCEPTED: with its home base attacked by ground it finishes the raid first (gDefendHome opens only what comes below).
+	if (FspTouring(unit.id))
+		return true;
 	if (Market::LiftHolds(unit))
 		return true;
 	if (IsLookDef(id) && (ShellLook(unit) || AtomicLookHolds(unit) || LookDispatch(unit)))
@@ -302,7 +306,7 @@ void Intercept()
 		AIFloat3 aim = to;
 		bool aimed = false;
 		for (uint i = 0; i < wings.length(); ++i) {
-			if ((wings[i] is null) || InWave(wings[i].id))
+			if ((wings[i] is null) || InWave(wings[i].id) || FspTouring(wings[i].id))   // apex-patch (local) 188: a fighter on a raid finishes it
 				continue;
 			const bool listed = InList(gInterceptRoster, wings[i].id);
 			if (fixedRoster && !listed && !(worstRaid > rosterM)) {
@@ -408,6 +412,7 @@ void Release(const string& in why)
 		ai.PublishTeamValue("strike_s", Throughput(gWaveBombers));
 		ai.PublishTeamValue("strike_r",
 				ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R));
+		FspNoteLaunch();   // apex-patch (local) 188: a quiet-sky raid keeps the point it was launched at (spare.as)
 		if (VanguardLateOn())
 			gVanguardDue = true;
 		else
@@ -1004,6 +1009,7 @@ void RaidStep()
 	BsTick();
 	NukeTick();
 	RfyTick();
+	FspStep();   // apex-patch (local) 188
 }
 
 void Update()
@@ -1050,6 +1056,7 @@ void Update()
 		BsTick();   // apex-patch (local) 99m
 		NukeTick();   // apex-patch (local) 185
 		RfyTick();   // apex-patch (local) 187
+		FspStep();   // apex-patch (local) 188: the quiet sky, the spare fighters on the raids (also called every cycle from RaidStep)
 		// apex-patch (local) 99m: defend while an invader stands in our or an ally's base, regardless of AA (user
 		// 2026-12-10); the stock test read influence at the home point only, against the map-wide AA.
 		const bool defendHome = BsOn() ? (gBsInvN > 0) : (Military::BaseContested()
@@ -1077,6 +1084,7 @@ void Update()
 		// opens HoldsUnit directly, without pretending a strike is under way.
 	} else {
 		RfyQuiet();   // apex-patch (local) 187: the stock army has the air: no flown raid and no tail stays script-free
+		FspQuiet();   // apex-patch (local) 188: ...and no fighter stays on a raid of this patch
 	}
 
 	// A NON-LEAD player's wave: mass at home, then strike together. Half the
@@ -1084,7 +1092,7 @@ void Update()
 	if (!IsAirLead() && !gStrike
 		&& (ai.GetTunable("apex_air_home_wave", TUNE_AIR_HOME_WAVE) > 0.f)
 		&& (StandingHeldMass() * 2.f >= float(ScaledBombers()))
-		&& (ReadyFighters() >= EscortWant()))
+		&& (FspQuietNow() || (ReadyFighters() >= EscortWant())))   // apex-patch (local) 188: no launch waits for fighters in a quiet sky
 	{
 		NaLegacy("home wave massed");
 	}
@@ -1572,6 +1580,12 @@ bool RefitOn()
 {
 	if (gRefitFrom < 0)
 		return false;
+	if (FspQuietNow()) {   // apex-patch (local) 188: in a quiet sky no launch and no bomber purchase waits for fighters, full or not
+		AiLog(Factory::T() + "apex: refit t=" + ai.teamId + " close fighters=" + Fighters() + " target=" + gRefitTarget
+			+ " s=" + ((ai.frame - gRefitFrom) / SECOND) + " why=quiet");
+		gRefitFrom = -1;
+		return false;
+	}
 	const bool rfDone = Fighters() >= gRefitTarget;
 	if (rfDone || (ai.frame - gRefitFrom >= int(ai.GetTunable("apex_refit_s", TUNE_REFIT_S)) * SECOND)) {
 		AiLog(Factory::T() + "apex: refit t=" + ai.teamId + " close fighters=" + Fighters() + " target=" + gRefitTarget

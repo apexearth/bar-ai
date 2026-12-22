@@ -91,7 +91,10 @@ void Vanguard()
 	// published, which sent our fighters to an ally's older target.
 	AIFloat3 at = gStrikeAt;
 	float r = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
-	if (!gStrikeHas || !OnMap(at))
+	const bool vgFix = FspLaunchFixed();   // apex-patch (local) 188: a quiet-sky wave keeps the point it was launched at (every sweep rewrites gStrikeAt)
+	if (vgFix)
+		at = gFspLaunchAt;
+	if ((!gStrikeHas && !vgFix) || !OnMap(at))
 		return;
 	array<CCircuitUnit@> go;
 	for (int pass = 0; pass < 2; ++pass) {
@@ -117,6 +120,9 @@ void Vanguard()
 	// ALL OF THEM, FIRST: faster than the bombers, they clear the sky over the
 	// cell and draw its ground AA before the bombs arrive. A hunter is taken
 	// off its hunt so the stock task cannot turn it round on the way.
+	// apex-patch (local) 188: a wave built in a quiet sky spreads over the known anti-air guns instead (spare.as)
+	if (FspVanguard(go, at))
+		return;
 	const float foeFig = FoeFighterM();
 	float foeAA = EnemyAACost() - foeFig;
 	if (foeAA < 0.f)
@@ -151,14 +157,18 @@ void VanguardWatch()
 {
 	if (!gVanguardDue)
 		return;
-	if (!gStrike || !gStrikeHas || !OnMap(gStrikeAt)) {
+	AIFloat3 vwAt = gStrikeAt;
+	const bool vwFix = FspLaunchFixed();   // apex-patch (local) 188: a quiet-sky wave is watched at the point it was launched at
+	if (vwFix)
+		vwAt = gFspLaunchAt;
+	if (!gStrike || (!gStrikeHas && !vwFix) || !OnMap(vwAt)) {
 		gVanguardDue = false;
 		return;
 	}
 	const float r = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
 	float reach = 0.f;
 	for (uint e = 0; e < gNaAAP.length(); ++e)
-		if ((gNaAAR[e] > reach) && (gNaAAP[e].distance2D(gStrikeAt) <= gNaAAR[e] + r))
+		if ((gNaAAR[e] > reach) && (gNaAAP[e].distance2D(vwAt) <= gNaAAR[e] + r))
 			reach = gNaAAR[e];
 	const float trig = r + ((reach > 0.f) ? reach : r);
 	float near = -1.f;
@@ -174,7 +184,7 @@ void VanguardWatch()
 			if ((us[k] is null) || !InWave(us[k].id))
 				continue;
 			++nb;
-			const float dd = us[k].GetPos(ai.frame).distance2D(gStrikeAt);
+			const float dd = us[k].GetPos(ai.frame).distance2D(vwAt);
 			if ((near < 0.f) || (dd < near))
 				near = dd;
 		}
@@ -235,7 +245,7 @@ int FlightHave()
 bool FlightFighter(CCircuitUnit@ u)
 {
 	return (u !is null) && IsFighterDef(int(u.circuitDef.id))
-		&& !Covering(u.id) && !InWave(u.id) && (FlightOutIdx(u.id) < 0);
+		&& !Covering(u.id) && !InWave(u.id) && (FlightOutIdx(u.id) < 0) && !FspTouring(u.id);   // apex-patch (local) 188
 }
 
 // What seeing their base is worth: the economy the mirror says they have that

@@ -1443,6 +1443,8 @@ void AASplit(bool flyer, float tIn, float vIn, float& out rTarget, float& out rV
 			const float wingF = (ai.GetTunable("apex_wing_build", TUNE_WING_BUILD) > 0.f) ? Air::WingFighterWantM() : 0.f;
 			rTarget = (wingF > fTgt) ? wingF : fTgt;
 			rValue = Air::FighterMetalHeld();
+			if (Air::FspFull())
+				rTarget = rValue;   // apex-patch (local) 188: a quiet sky with the guard and the soak held has no fighter gap (the ground share below is untouched: it does not take it over)
 		} else {
 			rTarget -= fTgt;
 			rValue -= Air::FighterMetalHeld();
@@ -2998,6 +3000,12 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			&& (gOwnCount[d] + Brain::PendAnyOf(d) + screenDead >= Catalog::gLimit[d])) {
 			if (prankNow)
 				prank += " " + Catalog::Def(d).GetName() + ":limit";
+			continue;
+		}
+		// apex-patch (local) 188: a quiet sky with the guard and the soak held buys no fighter, by any route
+		if (Air::IsFighterDef(d) && Air::FspFull()) {
+			if (prankNow)
+				prank += " " + Catalog::Def(d).GetName() + ":fspfull";
 			continue;
 		}
 		if (Catalog::gRezzer[d]) {

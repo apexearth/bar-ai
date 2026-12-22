@@ -760,6 +760,8 @@ float SoakFighterGainFor(int d, float fillSec)
 {
 	if (!AirSoakOn() || TairOn() || !IsFighterDef(d) || !WingBuys() || (StandingHeldMass() <= 0.f))
 		return 0.f;
+	if (FspFull())   // apex-patch (local) 188: a quiet sky buys no fighter past the guard and the soak
+		return 0.f;
 	const int want = SoakWantN();
 	const int have = Fighters() + Brain::PendAnyOf(d);
 	const int b = BuyableBomberDef();
@@ -777,13 +779,18 @@ float SoakFighterGainFor(int d, float fillSec)
 
 float EscortFighterGainFor(int d, float fillSec)
 {
+	if (IsFighterDef(d) && FspFull())   // apex-patch (local) 188: a quiet sky buys no fighter past the guard and the soak
+		return 0.f;
 	if (TairOn())
 		return TairEscortGainFor(d, fillSec);
+	// apex-patch (local) 188: in a quiet sky EscortWant is 0 (no launch waits for an escort), so a home guard that is short
+	// is bought here at today's escort price: want = the guard, have = the fighters at home and ordered
+	const bool fspQ = FspQuietNow();
 	// Any player whose wing launches here: the lead, or one holding bombers.
-	if (!IsFighterDef(d) || !WingBuys() || (!IsAirLead() && (StandingHeldMass() <= 0.f)))
+	if (!IsFighterDef(d) || !WingBuys() || (!IsAirLead() && (StandingHeldMass() <= 0.f) && !fspQ))
 		return 0.f;
-	const int want = EscortWant();
-	const int have = Fighters() + Brain::PendAnyOf(d);
+	const int want = fspQ ? gFspGuardN : EscortWant();
+	const int have = (fspQ ? FspHomeN() : Fighters()) + Brain::PendAnyOf(d);
 	const int b = BuyableBomberDef();
 	if ((want <= 0) || (have >= want) || (b < 0))
 		return 0.f;
@@ -826,7 +833,10 @@ void HuntPrune()
 bool Hunts(CCircuitUnit@ unit)
 {
 	if (!IsFighterDef(int(unit.circuitDef.id)) || InWave(unit.id) || Covering(unit.id)
-		|| (FlightOutIdx(unit.id) >= 0))
+		|| (FlightOutIdx(unit.id) >= 0) || FspTouring(unit.id))
+		return false;
+	// apex-patch (local) 188: no plane is hunted in a quiet sky; a hunter is let go (spare fighters fly with the raids)
+	if (FspHuntStands(unit))
 		return false;
 	// A hunter is SURPLUS over the escort, every time it asks, not for life: with the count fallen a hunter kept
 	// hunting while the bombers flew bare (his 11-13 game: air.hunt=14, air.cover=1, 0 of 12 fighters home, a 9-bomber
@@ -866,7 +876,7 @@ int gHuntLogAt = 0;
 // kind cannot reach the air cover over their back lines.
 float HuntFighterGainFor(int d, float fillSec)
 {
-	if (!IsFighterDef(d))
+	if (!IsFighterDef(d) || FspFull())   // apex-patch (local) 188: a quiet sky buys no fighter past the guard and the soak
 		return 0.f;
 	const float team = Military::TeamArmyCost();
 	const float mine = aiMilitaryMgr.armyCost;

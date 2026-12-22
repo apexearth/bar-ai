@@ -187,7 +187,7 @@ float EvFighterShare()
 // The production price of one more fighter of def d: the shortfall against their air, over the fill window.
 float EveryFighterGainFor(int d, float fillSec)
 {
-	if (!IsFighterDef(d))
+	if (!IsFighterDef(d) || FspFull())   // apex-patch (local) 188: a quiet sky buys no fighter past the guard and the soak
 		return 0.f;
 	const float have = EvFighterHaveM();
 	const float mem = EvFighterMemM(d);
@@ -272,7 +272,7 @@ bool EvHuntLaunch(CCircuitUnit@ unit)
 		for (uint k = 0; k < us.length(); ++k) {
 			CCircuitUnit@ u = us[k];
 			if ((u is null) || (u.id == unit.id) || InWave(u.id) || Covering(u.id)
-				|| (FlightOutIdx(u.id) >= 0) || InList(gHunters, u.id))
+				|| (FlightOutIdx(u.id) >= 0) || InList(gHunters, u.id) || FspTouring(u.id))   // apex-patch (local) 188: not a fighter on a raid
 				continue;
 			cand.insertLast(u);
 		}

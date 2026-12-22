@@ -77,7 +77,7 @@ bool WingShort(int d)
 	if (IsBomberDef(d))
 		return Bombers() < ScaledBombers();
 	if (IsFighterDef(d))
-		return Fighters() < ScaledFighters();
+		return (Fighters() < ScaledFighters()) && !FspFull();   // apex-patch (local) 188: a quiet sky waits for no fighter past the guard and the soak
 	return false;
 }
 
@@ -96,13 +96,13 @@ float WingFighterWantM()
 // Planes the wing still waits for: a second advanced air plant may be wanted (want_plant.as AirLateCopy).
 bool WingShortAny()
 {
-	return Armed() && ((Bombers() < ScaledBombers()) || (Fighters() < ScaledFighters()));
+	return Armed() && ((Bombers() < ScaledBombers()) || ((Fighters() < ScaledFighters()) && !FspFull()));   // apex-patch (local) 188
 }
 
 bool Massed()
 {
 	// Finished planes: a count with frames in it released waves of none.
-	return (StandingHeldMass() >= float(ScaledBombers())) && (ReadyFighters() >= ScaledFighters());
+	return (StandingHeldMass() >= float(ScaledBombers())) && (FspQuietNow() || (ReadyFighters() >= ScaledFighters()));   // apex-patch (local) 188: no wave waits for fighters in a quiet sky
 }
 
 bool HaveAirCon()

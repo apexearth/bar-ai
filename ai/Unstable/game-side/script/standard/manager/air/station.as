@@ -85,7 +85,7 @@ void UpdateFighterStations()
 			continue;
 		for (uint i = 0; i < wings.length(); ++i) {
 			CCircuitUnit@ w = wings[i];
-			if ((w is null) || InWave(w.id))
+			if ((w is null) || InWave(w.id) || FspTouring(w.id))   // apex-patch (local) 188
 				continue;   // out on a strike; those orders are not ours
 			AIFloat3 at;
 			if (!StationFor(idx, at)) {
@@ -145,7 +145,7 @@ void RecycleOldFighters()
 	// wing leaving at once.
 	for (uint i = 0; i < wings.length(); ++i) {
 		CCircuitUnit@ w = wings[i];
-		if ((w is null) || Covering(w.id))
+		if ((w is null) || Covering(w.id) || FspTouring(w.id))   // apex-patch (local) 188
 			continue;
 		w.CmdMoveTo(foe);
 		++gRecycled;

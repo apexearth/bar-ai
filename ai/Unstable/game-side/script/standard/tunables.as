@@ -1850,6 +1850,14 @@ const float TUNE_RAID_TIE = 0.25f;   // apex-patch (local) 187: targets within t
 const float TUNE_RAID_PLACE = 150.f;   // apex-patch (local) 187: spacing of the places a launched wave flies to
 const float TUNE_RAID_RESEND_S = 5.f;   // apex-patch (local) 187: seconds a flying raid bomber may stand with no order before it gets one again
 const float TUNE_RAID_CAP_S = 360.f;   // apex-patch (local) 187: a flown raid ends this long after its launch at the latest, and so does a bomber's hold on a standing target
+const float TUNE_FTR_SPARE = 1.f;   // apex-patch (local) 188 [toggle 0/1] air/spare.as: in a quiet sky (no armed enemy plane seen by any seat for apex_ftr_quiet_s) the fighters but the home guard fly with the raids (own wave, or an ally's), draw the anti-air fire, and no fighter is bought past the guard plus the soak; 0 = exactly as before 188
+const float TUNE_FTR_QUIET_MIN = 20.f;   // apex-patch (local) 188: minutes of play before the sky can be quiet
+const float TUNE_FTR_QUIET_S = 300.f;   // apex-patch (local) 188: seconds with no armed enemy plane seen (in sight or on radar, identified) by any seat before the sky is quiet
+const float TUNE_FTR_SEEN_S = 600.f;   // apex-patch (local) 188: seconds (at most 600) of enemy planes seen that the home guard is sized on (the square-law count)
+const float TUNE_FTR_GUARD_MIN = 8.f;   // apex-patch (local) 188: the home guard's floor, in fighters per seat
+const float TUNE_FTR_GUARD_MUL = 2.f;   // apex-patch (local) 188: the home guard is this many times the fighters that beat the enemy planes seen
+const float TUNE_FTR_JOIN_MIN = 10.f;   // apex-patch (local) 188: bombers an ally's raid needs before spare fighters join it
+const float TUNE_FTR_STALE_S = 10.f;   // apex-patch (local) 188: seconds an ally's published raid is believed without a renewal (at least 12 s per Perf::Stretch, the air update's slowest cadence)
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

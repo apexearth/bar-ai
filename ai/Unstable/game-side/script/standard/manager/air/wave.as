@@ -88,6 +88,7 @@ void BuildWave()
 	gWaveBombers = 0;
 	gWaveMass = 0.f;
 	gWaveFighters = 0;
+	FspEndOwn();   // apex-patch (local) 188: fighters of the last raid's tour are let go before the roster is built
 	// apex_gather: the wave is what stands where it gathers (the team rally, else home); a plane elsewhere --
 	// still flying in, or handed over at an ally's base -- is sent there for the next wave
 	const bool gth = Military::AirGthOn();
@@ -110,7 +111,7 @@ void BuildWave()
 		if (us is null)
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
-			if ((us[k] is null) || Covering(us[k].id) || BsHolds(us[k]))   // apex-patch (local) 99m: a held bomber stays on its target
+			if ((us[k] is null) || Covering(us[k].id) || BsHolds(us[k]) || FspTouring(us[k].id))   // apex-patch (local) 99m: a held bomber stays on its target; 188: a fighter already with an ally's raid stays there
 				continue;
 			if (gth && OnMap(gatherAt) && (us[k].GetPos(ai.frame).distance2D(gatherAt) > gatherR)) {
 				IUnitTask@ ut = us[k].task;
@@ -134,9 +135,16 @@ void BuildWave()
 		}
 	}
 	if (ftrRes) {
-		const uint ftrGo = ftrHome.length() / 2;
+		// apex-patch (local) 188: in a quiet sky (no armed enemy plane seen for 5 min) all the fighters at home but the guard go
+		// with a wave of 3 or more bombers, not half of them (spare.as FspWaveSpare); otherwise half, as before
+		array<CCircuitUnit@> fspGo;
+		const bool fspQ = FspWaveSpare(ftrHome, gWaveBombers, fspGo);
+		const uint ftrGo = fspQ ? fspGo.length() : (ftrHome.length() / 2);
 		for (uint j = 0; j < ftrGo; ++j) {
-			gWave.insertLast(ftrHome[j].id);
+			if (fspQ)
+				gWave.insertLast(fspGo[j].id);
+			else
+				gWave.insertLast(ftrHome[j].id);
 			++gWaveFighters;
 		}
 		AiLog(Factory::T() + "apex: fighter-reserve t=" + ai.teamId + " home=" + (ftrHome.length() - ftrGo)
@@ -344,10 +352,11 @@ int SoakWantN()
 	return sn;
 }
 
-int HeldFighters() { const int n = Fighters() - gWaveFighters; return (n < 0) ? 0 : n; }
+// apex-patch (local) 188: fighters out with an ally's raid (spare.as) are not at home; 0 with the switch off or none out
+int HeldFighters() { const int n = Fighters() - gWaveFighters - FspAllyOut(); return (n < 0) ? 0 : n; }
 int HomeFighters()
 {
-	const int n = CmdHave(gFighter) + CmdHave(gFighter1) - gWaveFighters;
+	const int n = CmdHave(gFighter) + CmdHave(gFighter1) - gWaveFighters - FspAllyOut();
 	return (n < 0) ? 0 : n;
 }
 
@@ -365,7 +374,7 @@ int ReadyFighters()
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
 			if ((us[k] !is null) && !InWave(us[k].id) && !Covering(us[k].id)
-				&& (FlightOutIdx(us[k].id) < 0) && !InList(gHunters, us[k].id))
+				&& (FlightOutIdx(us[k].id) < 0) && !InList(gHunters, us[k].id) && !FspTouring(us[k].id))   // apex-patch (local) 188
 				++n;
 		}
 	}
@@ -376,6 +385,8 @@ int ReadyFighters()
 // it, as the home wave is half the lead's bombers.
 int EscortWant()
 {
+	if (FspQuietNow())   // apex-patch (local) 188: no launch waits for an escort in a quiet sky (the spare fighters go with it)
+		return 0;
 	const int f = ScaledFighters();
 	const int w = EvEscortCap(IsAirLead() ? f : ((f + 1) / 2));
 	const int need = NaEscortNeedN();
@@ -389,6 +400,7 @@ void RecallWave()
 {
 	BsReleaseAll(0, "run end");   // apex-patch (local) 99m: raid holds end before the recall orders
 	RfyReleaseRun();   // apex-patch (local) 187: the holds of mode 3 end here too (a run that ended on idleness lets those on a standing target finish it)
+	FspEndOwn();   // apex-patch (local) 188: the fighters touring the guns are let go (home) before the recall below
 	if (!Builder::gHomeSet)
 		return;
 	int kept = 0;

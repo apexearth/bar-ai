@@ -164,7 +164,7 @@ float NaEscortDps()
 		const float per = NaAirDps(int(fd.id));
 		for (uint k = 0; k < us.length(); ++k) {
 			if ((us[k] !is null) && !Covering(us[k].id) && (FlightOutIdx(us[k].id) < 0)
-				&& !InList(gHunters, us[k].id))
+				&& !InList(gHunters, us[k].id) && !FspTouring(us[k].id))   // apex-patch (local) 188: a fighter on a raid is no escort at home
 				a += per;
 		}
 	}
@@ -195,7 +195,7 @@ void NaSoakScan()
 			continue;
 		for (uint k = 0; k < us.length(); ++k) {
 			if ((us[k] !is null) && !Covering(us[k].id) && (FlightOutIdx(us[k].id) < 0)
-				&& !InList(gHunters, us[k].id)) {
+				&& !InList(gHunters, us[k].id) && !FspTouring(us[k].id)) {   // apex-patch (local) 188
 				gNaSoakH += Catalog::gHealth[int(fd.id)];
 				gNaSoakM += Catalog::gCostM[int(fd.id)];
 			}
@@ -258,7 +258,7 @@ float NaEscortEtaS(float missDps)
 bool NaEscortWaitPays(const NaCand@ c, NaPrice@ now, float escD, int n, float h, float dps1, float cost1, float spd,
 	float obs)
 {
-	if (!NaEscortOn() || (gNaFtrNeed <= escD) || (now is null))
+	if (!NaEscortOn() || (gNaFtrNeed <= escD) || (now is null) || FspQuietNow())   // apex-patch (local) 188: no launch waits for fighters in a quiet sky
 		return false;
 	const float tE = NaEscortEtaS(gNaFtrNeed - escD);
 	if (tE <= 0.f)
