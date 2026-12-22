@@ -1328,7 +1328,7 @@ Want@ ProposeStep(int step, CCircuitUnit@ unit)
 	// the 16-AI benchmark (his 10-19: back off what a unit cannot get to). And the executor's own safety test, the
 	// refusal those aborts actually were (threat 2.8 against a constructor's power 0).
 	if ((w !is null) && (w.kind == WK_RECLAIM) && OnMap(w.pos)
-		&& (NearPathBlocked(w.pos) || ((w.target is null) && !Catalog::gRezzer[int(unit.circuitDef.id)] && !ai.BuildSiteSafe(unit, w.pos))))
+		&& ((NearPathBlocked(w.pos) && !((w.target !is null) && Military::ExbNamed(w.spotId))) || ((w.target is null) && !Catalog::gRezzer[int(unit.circuitDef.id)] && !ai.BuildSiteSafe(unit, w.pos))))
 	{
 		++gReclBlkDropN;
 		if (ai.frame >= gReclBlkLogAt) {
@@ -2332,6 +2332,11 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		IUnitTask@ gw = GiftWalk(unit);
 		if (gw !is null)
 			return gw;
+	}
+	{
+		IUnitTask@ exbHold = Military::ExbKeep(unit);   // apex-patch (local) 194: he is clearing a factory's exit
+		if (exbHold !is null)
+			return exbHold;
 	}
 	// SEEN THEIR AIR WITH NOTHING THAT SHOOTS UP INTERRUPTS THE JOB
 	// (apexearth: "it should interrupt what we are currently doing as a

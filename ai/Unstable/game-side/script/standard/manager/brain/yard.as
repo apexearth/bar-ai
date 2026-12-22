@@ -575,6 +575,7 @@ void ExitPathClear()
 			const int n = NanosEat(u, share);
 			if (n == 0)
 				Military::NotePenVerdict(plantId, u.id, u.GetPos(ai.frame), AIFloat3(0.f, 0.f, 1.f), flow);
+			Military::ExbNote(u, n);   // apex-patch (local) 194
 			++own;
 			if (ate.length() < 160)
 				ate += " " + u.circuitDef.GetName() + ((n > 0) ? ("x" + n) : "@mkt");

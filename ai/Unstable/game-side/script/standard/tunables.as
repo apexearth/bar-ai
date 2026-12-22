@@ -568,6 +568,7 @@ const float TUNE_SHIELD_LAY_R = 2000.f;   // apex-patch (local) 104: how far a p
 // [toggle 0/1] -- Stuck units get an unblock nudge (reclaim/move of what pins
 //   them); 0 disables.
 const float TUNE_UNBLOCK = 1.f;
+const float TUNE_EXIT_CLEAR_S = 8.f;   // [s] apex-patch (local) 194: our building in a factory's exit (ours or a teammate's) this long is eaten by our nearest constructor, held on it until it is gone, and an order still raising it is dropped (0 = only offered to the reclaim market, as before)
 
 // ---------------------------------------------------------------------------
 // Nukes (manager/brain/nukes.as) -- restored 2026-08-24 with the pre-kill

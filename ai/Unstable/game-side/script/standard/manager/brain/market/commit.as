@@ -667,7 +667,8 @@ string ComBigEnergyRisingDesc()
 // The orphan register: a frame whose request died is FRAMED with no task.
 bool ComIsOrphan(uint i)
 {
-	return (gComState[i] == CS_FRAMED) && (gComTask[i] is null);
+	return (gComState[i] == CS_FRAMED) && (gComTask[i] is null)
+		&& !Military::ExbNamed(int(gComId[i]));   // apex-patch (local) 194: a frame dropped out of a factory's exit is not finished
 }
 
 uint ComOrphanCount(int defId)
