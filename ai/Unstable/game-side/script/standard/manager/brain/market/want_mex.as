@@ -303,7 +303,7 @@ bool OutForUpgrades(CCircuitUnit@ unit)
 	if (!ReachesCeiling(ud) || unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 		return false;
 	if (CrewSplitOn())
-		return CrewIsField(unit);
+		return CrewIsField(unit) || OpoMember(unit);   // apex-patch (local) 216: an outpost's hand is out as well
 	UpgradeHandsWant();
 	if (gUpHandsB <= 0)
 		return false;

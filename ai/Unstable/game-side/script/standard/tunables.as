@@ -2006,6 +2006,14 @@ const float TUNE_HOVER_RAID_MIN = 4.f;   // [units] apex-patch (local) 214: the 
 const float TUNE_HOVER_RAID_MARGIN = 1.5f;   // [ratio] apex-patch (local) 214: the pack's metal over the enemy's armed metal within 1000 of the target that launches it
 const float TUNE_HOVER_RAID_KEEP = 0.5f;   // [share] apex-patch (local) 214: a pack under this share of its launch count goes back
 const float TUNE_HOVER_RAID_BAN_S = 300.f;   // [seconds] apex-patch (local) 214: a target the pack could get no nearer to in 60 s is banned this long
+const float TUNE_OUTPOST = 1.f;   // [toggle 0/1] apex-patch (local) 216: clusters of our extractors far from home become outposts, shared with the team, each with a crew sized by its income share that claims, upgrades and guards there, and the allied extractors near it join the protection stake (0 = 214 exactly: no founding, publishing, crew or stake)
+const float TUNE_OUTPOST_MIN_MEX = 3.f;   // [extractors] apex-patch (local) 216: a group of our extractors this many or more, within 1,200 of their mean, can be founded as an outpost
+const float TUNE_OUTPOST_GAP = 2500.f;   // [elmos] apex-patch (local) 216: an outpost's centre is more than this from home and from our other outposts
+const float TUNE_OUTPOST_INCOME = 20.f;   // [metal/s] apex-patch (local) 216: no outpost is founded while our metal income is under this
+const float TUNE_OUTPOST_MAX = 3.f;   // [outposts] apex-patch (local) 216: at most this many outposts per seat (clamped to 4)
+const float TUNE_OUTPOST_CREW_CAP = 0.25f;   // [share of build power] apex-patch (local) 216: one outpost's crew holds at most this share of our build power
+const float TUNE_OUTPOST_HOME_KEEP = 0.4f;   // [share of build power] apex-patch (local) 216: the home crew always keeps at least this share (the field crew's third and the outposts come out of the rest)
+const float TUNE_OUTPOST_ALLY_W = 0.5f;   // apex-patch (local) 216: an allied extractor within 1,800 of our outpost, no tower over it, joins the protection stake at this share of its worth
 const float TUNE_HOLD_AHEAD_WIN = 600.f;   // [elmos] apex-patch (local) 212: a seat whose front is at 1.0 or more by the seen count, with no alarm, holds this far ahead of its forward-most tower (150 = as in 207)
 const float TUNE_SEEN_COUNT = 1.f;   // [toggle 0/1] apex-patch (local) 210: the attack decisions (the team push, the fronts, the alarm, the pressed test) count the enemy army seen now (in sight or on radar), radar dots at apex_blip_w, and only the towers that reach the front's route; production, anti-air and strikes keep the full estimate (0 = every reading as in 207)
 const float TUNE_SEEN_MEM_S = 0.f;   // [seconds] apex-patch (local) 210: an enemy unit that left our sight and radar still counts as seen this long

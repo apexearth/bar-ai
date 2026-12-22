@@ -1,0 +1,866 @@
+namespace Market {
+// apex-patch (local) 216 (spec docs/superpowers/specs/2026-12-21-apex-outpost-found-design.md): OUTPOSTS -- FOUNDING, CREWS AND DEFENCE.
+//
+// User 2026-12-21, after a headless match on All That Glitters: "apex expanded quite wide, but there is not much factories/labs/gantries or
+// cannons in a large part of the map". An outpost is a named cluster of our extractors far from home, shared with the team, with its own crew
+// of builders sized by its share of our metal income, guarding our extractors and the allied extractors near it. 217 onwards grows it into a base.
+//
+//   D1 founding   every 30 s: >= apex_outpost_min_mex of our extractors within 1,200 of their mean, the mean more than apex_outpost_gap from
+//                 home and from our other outposts, not on their side of the map, our metal income at least apex_outpost_income, fewer than
+//                 apex_outpost_max outposts, not banned. The best group by metal income (halved near an ally) is founded.
+//   D2 sharing    each seat publishes its outposts (position, extractors, tech per slot, one stamp); values over 60 s old are ignored.
+//   D3 ending     under 2 of our extractors for 60 s: the outpost ends, its crew goes home at once, its centre is banned for 300 s.
+//   D4 crews      gCrewOf 2 + slot. Target build power = income share x our build power, at least one builder, at most apex_outpost_crew_cap
+//                 of all of it; the home crew keeps apex_outpost_home_keep. Nearest home-crew builders first; no commander.
+//   D5 work       an outpost crew's list is field-kind wants within 1,800 of its centre; empty -> back to the home crew.
+//   D6 defence    allied extractors within 1,800 of an outpost join the protection field's stake at apex_outpost_ally_w of their worth.
+// With apex_outpost 0 nothing here runs: no founding, no publishing, no crew 2+, no stake change.
+//
+// ACCEPTED: an outpost keeps the centre it was founded at; only its extractor count and income are recounted.
+// ACCEPTED: a hoist or a panic that runs before CrewApply (decide.as) can still send an outpost builder elsewhere; outpost-job logs show it.
+
+const int   OPO_SLOTS = 4;            // outposts held at once, at most (apex_outpost_max is clamped to this)
+// OPO_CREW0 (gCrewOf of a member of slot s is OPO_CREW0 + s) is declared in crew.as: globals must precede their first use in include order.
+const float OPO_CLUSTER_R = 1200.f;   // a group's extractors lie within this of their mean
+const float OPO_WORK_R = 1800.f;      // an outpost crew works, and defends allied extractors, within this of the centre
+const float OPO_ALLY_R = 2500.f;      // an allied base or outpost this near halves a group's score
+const float OPO_PLANT_R = 900.f;      // an allied extractor this near an allied plant is that ally's base, not ours to guard
+const int   OPO_END_S = 60;           // seconds under 2 extractors before an outpost ends
+const int   OPO_BAN_S = 300;          // seconds a dead outpost's centre cannot be founded again
+const int   OPO_TICK_S = 30;          // founding, recount, sharing and crew rebalance clock
+const int   OPO_LOG_S = 60;           // log clock per outpost
+const int   OPO_FRESH_S = 60;         // an ally's published outposts older than this are ignored
+const int   OPO_ALLY_KEY0 = 8192;     // gPfKey of an allied extractor is -(OPO_ALLY_KEY0 + spot) - 1: past any ledger row, apart from every unit id
+const string TV_OPOS = "opos";        // the frame a seat last published its outposts
+
+bool gOpoOnRead = false;
+bool gOpoOn = false;
+array<bool> gOpoLive(OPO_SLOTS, false);
+array<int> gOpoId(OPO_SLOTS, 0);
+array<float> gOpoX(OPO_SLOTS, 0.f);
+array<float> gOpoZ(OPO_SLOTS, 0.f);
+array<int> gOpoMex(OPO_SLOTS, 0);       // our extractors within OPO_CLUSTER_R of the centre, at the last recount
+array<float> gOpoInc(OPO_SLOTS, 0.f);   // their metal income
+array<int> gOpoTech(OPO_SLOTS, 1);
+array<int> gOpoLow(OPO_SLOTS, -1);      // frame the count first read under 2, -1 while it holds
+array<int> gOpoN(OPO_SLOTS, 0);         // crew members
+array<float> gOpoBP(OPO_SLOTS, 0.f);    // their build power
+array<int> gOpoAdd(OPO_SLOTS, 0);       // joined since the last crew line
+array<int> gOpoRel(OPO_SLOTS, 0);       // released since the last crew line
+array<int> gOpoCoolTo(OPO_SLOTS, 0);   // no hand is added to the slot before this frame: its last hand found no job there
+array<int> gOpoLogAt(OPO_SLOTS, 0);
+array<int> gOpoDefLogAt(OPO_SLOTS, 0);
+array<int> gOpoDefAlly(OPO_SLOTS, 0);   // allied extractors within OPO_WORK_R of the outpost
+array<int> gOpoDefCov(OPO_SLOTS, 0);    // ...covered by a tower or standing at an allied plant
+array<int> gOpoDefUnc(OPO_SLOTS, 0);    // ...in the stake
+int gOpoNextId = 1;
+int gOpoAny = 0;          // live outposts
+int gOpoStaffed = 0;      // live outposts with a crew member
+float gOpoCrewBP = 0.f;   // build power of every outpost crew together
+int gOpoTickAt = 0;
+array<int> gOpoSkipAt(5, 0);   // next skip line per reason
+array<float> gOpoBanX;
+array<float> gOpoBanZ;
+array<int> gOpoBanTo;
+array<float> gOpoAoX;     // allied outposts read from their team values, at the last tick
+array<float> gOpoAoZ;
+array<AIFloat3> gOpoAlyPos;   // the allied extractors in the stake
+array<float> gOpoAlyW;
+array<int> gOpoAlyKey;
+array<int> gOpoJobAt(32001, 0);
+
+bool OpoOn()
+{
+	if (!gOpoOnRead) {
+		gOpoOnRead = true;
+		gOpoOn = ai.GetTunable("apex_outpost", TUNE_OUTPOST) > 0.f;
+	}
+	return gOpoOn;
+}
+
+int OpoMaxN()
+{
+	int opM = int(ai.GetTunable("apex_outpost_max", TUNE_OUTPOST_MAX));
+	if (opM > OPO_SLOTS)
+		opM = OPO_SLOTS;
+	return (opM < 0) ? 0 : opM;
+}
+
+float OpoHomeKeep()
+{
+	float opK = ai.GetTunable("apex_outpost_home_keep", TUNE_OUTPOST_HOME_KEEP);
+	if (opK < 0.f)
+		opK = 0.f;
+	return (opK > 1.f) ? 1.f : opK;
+}
+
+AIFloat3 OpoPos(int s)
+{
+	return AIFloat3(gOpoX[s], 0.f, gOpoZ[s]);
+}
+
+void OpoCount()
+{
+	gOpoAny = 0;
+	gOpoStaffed = 0;
+	gOpoCrewBP = 0.f;
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (!gOpoLive[s])
+			continue;
+		++gOpoAny;
+		if (gOpoN[s] > 0)
+			++gOpoStaffed;
+		gOpoCrewBP += gOpoBP[s];
+	}
+}
+
+// The outpost slot this hand crews, or -1.
+int OpoSlotOf(CCircuitUnit@ unit)
+{
+	if (gOpoAny <= 0)
+		return -1;
+	const int opId = int(unit.id);
+	if ((opId < 0) || (opId >= int(gCrewOf.length())))
+		return -1;
+	const int opS = gCrewOf[opId] - OPO_CREW0;
+	return ((opS >= 0) && (opS < OPO_SLOTS) && gOpoLive[opS]) ? opS : -1;
+}
+
+bool OpoMember(CCircuitUnit@ unit)
+{
+	return OpoSlotOf(unit) >= 0;
+}
+
+// The field kinds an outpost crew works, as the field crew's (crew.as FieldWant) less the distance rule.
+bool OpoFieldKind(int k)
+{
+	return (k == WK_MEX) || (k == WK_MEXUP) || (k == WK_PROTECT) || (k == WK_SENSE)
+		|| (k == WK_RECLAIM) || (k == WK_ASSIST);
+}
+
+bool OpoWantIn(int s, Want@ w)
+{
+	return (w !is null) && OpoFieldKind(w.kind) && OnMap(w.pos) && (w.pos.distance2D(OpoPos(s)) <= OPO_WORK_R);
+}
+
+// A place inside the work radius of an outpost that has a crew: that crew's, not the home or field crew's.
+bool OpoAreaPos(const AIFloat3& in p)
+{
+	if ((gOpoStaffed <= 0) || !OnMap(p))
+		return false;
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (gOpoLive[s] && (gOpoN[s] > 0) && (p.distance2D(OpoPos(s)) <= OPO_WORK_R))
+			return true;
+	}
+	return false;
+}
+
+bool OpoAreaWant(Want@ w)
+{
+	return (w !is null) && OpoFieldKind(w.kind) && OpoAreaPos(w.pos);
+}
+
+// An outpost hand may not take a job farther than the work radius from its centre.
+bool OpoBars(CCircuitUnit@ unit, const AIFloat3& in at)
+{
+	const int opS = OpoSlotOf(unit);
+	if (opS < 0)
+		return false;
+	return !OnMap(at) || (at.distance2D(OpoPos(opS)) > OPO_WORK_R);
+}
+
+// The side a hand elects on (crewelect.as): 0 for everyone but an outpost's crew.
+int OpoSide(CCircuitUnit@ unit)
+{
+	return OpoSlotOf(unit) + 1;
+}
+
+// Room for a field hand of build power bp without taking the home crew under its keep.
+bool OpoFieldRoom(float bp)
+{
+	if (gOpoCrewBP <= 0.f)
+		return true;
+	return (gCrewFieldBP + bp + gOpoCrewBP) <= gCrewAllBP * (1.f - OpoHomeKeep());
+}
+
+// D5: shape an outpost hand's list. True when it keeps a list of this outpost's jobs; false when it was released home.
+bool OpoCrewList(CCircuitUnit@ unit, array<Want@>@ ranked)
+{
+	const int opId = int(unit.id);
+	const int opS = gCrewOf[opId] - OPO_CREW0;
+	if ((opS < 0) || (opS >= OPO_SLOTS) || !gOpoLive[opS]) {
+		gCrewOf[opId] = 0;
+		return false;
+	}
+	array<Want@> opKept;
+	for (uint i = 0; i < ranked.length(); ++i) {
+		if (OpoWantIn(opS, ranked[i]))
+			opKept.insertLast(ranked[i]);
+	}
+	if (opKept.length() == 0) {
+		gCrewOf[opId] = 0;
+		++gOpoRel[opS];
+		gOpoCoolTo[opS] = ai.frame + 90 * SECOND;   // apex-patch (local) 216: no join-and-release loop every rebalance
+		if (gOpoN[opS] > 0) {
+			--gOpoN[opS];
+			const float opBp = Catalog::gBuildPower[int(unit.circuitDef.id)];
+			gOpoBP[opS] = (gOpoBP[opS] > opBp) ? (gOpoBP[opS] - opBp) : 0.f;
+			OpoCount();
+		}
+		return false;
+	}
+	ranked.resize(0);
+	for (uint i = 0; i < opKept.length(); ++i)
+		ranked.insertLast(opKept[i]);
+	return true;
+}
+
+// The outpost job log (the "no mixing" check): every job an outpost hand starts with its distance to its centre, and any other hand's job
+// that starts inside an outpost's work radius. Per hand, 5 s apart when it is outside the radius, else 30 s.
+void OpoJobNote(CCircuitUnit@ unit, Want@ w)
+{
+	if ((gOpoAny <= 0) || (w is null) || !OnMap(w.pos))
+		return;
+	const int opId = int(unit.id);
+	if ((opId < 0) || (opId >= int(gOpoJobAt.length())))
+		return;
+	const int opMine = OpoSlotOf(unit);
+	int opNear = -1;
+	float opNd = 1e30f;
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (!gOpoLive[s])
+			continue;
+		const float opD = w.pos.distance2D(OpoPos(s));
+		if (opD < opNd) {
+			opNd = opD;
+			opNear = s;
+		}
+	}
+	if (opNear < 0)
+		return;
+	if (opMine >= 0) {
+		opNear = opMine;
+		opNd = w.pos.distance2D(OpoPos(opMine));
+	} else if (opNd > OPO_WORK_R) {
+		return;
+	}
+	if (ai.frame < gOpoJobAt[opId])
+		return;
+	gOpoJobAt[opId] = ai.frame + ((opNd > OPO_WORK_R) ? 5 : 30) * SECOND;
+	AiLog(Factory::T() + "apex: outpost-job t=" + ai.teamId + " id=" + gOpoId[opNear] + " unit=" + opId
+		+ " crew=" + ((opMine >= 0) ? "outpost" : "other") + " d=" + int(opNd) + " kind=" + KindName(w.kind));
+}
+
+//------------------------------------------------------------------------------
+// D1 founding
+//------------------------------------------------------------------------------
+bool OpoBanned(const AIFloat3& in p)
+{
+	for (uint i = 0; i < gOpoBanTo.length(); ) {
+		if (gOpoBanTo[i] <= ai.frame) {
+			gOpoBanX.removeAt(i);
+			gOpoBanZ.removeAt(i);
+			gOpoBanTo.removeAt(i);
+			continue;
+		}
+		if (p.distance2D(AIFloat3(gOpoBanX[i], 0.f, gOpoBanZ[i])) <= OPO_CLUSTER_R)
+			return true;
+		++i;
+	}
+	return false;
+}
+
+// An ally's start, a plant of theirs or one of their published outposts within OPO_ALLY_R of p.
+bool OpoAllyNear(const AIFloat3& in p)
+{
+	for (uint i = 0; i < gOpoAoX.length(); ++i) {
+		if (p.distance2D(AIFloat3(gOpoAoX[i], 0.f, gOpoAoZ[i])) <= OPO_ALLY_R)
+			return true;
+	}
+	for (uint i = 0; i < gAllyPlPos.length(); ++i) {
+		if (p.distance2D(gAllyPlPos[i]) <= OPO_ALLY_R)
+			return true;
+	}
+	array<Id>@ opMates = ai.GetTeamIds();
+	for (uint i = 0; (opMates !is null) && (i < opMates.length()); ++i) {
+		const int opT = int(opMates[i]);
+		if (opT == ai.teamId)
+			continue;
+		const AIFloat3 opHome(ai.ReadTeamValue(opT, "homex", -1.f), 0.f, ai.ReadTeamValue(opT, "homez", -1.f));
+		if (OnMap(opHome) && (p.distance2D(opHome) <= OPO_ALLY_R))
+			return true;
+	}
+	return false;
+}
+
+// D2, the reading side: the allies' published outposts that are fresh.
+void OpoReadAllies()
+{
+	gOpoAoX.resize(0);
+	gOpoAoZ.resize(0);
+	array<Id>@ opMates = ai.GetTeamIds();
+	for (uint i = 0; (opMates !is null) && (i < opMates.length()); ++i) {
+		const int opT = int(opMates[i]);
+		if (opT == ai.teamId)
+			continue;
+		const float opStamp = ai.ReadTeamValue(opT, TV_OPOS, -1.f);
+		if ((opStamp < 0.f) || (ai.frame - int(opStamp) > OPO_FRESH_S * SECOND))
+			continue;
+		for (int s = 0; s < OPO_SLOTS; ++s) {
+			if (ai.ReadTeamValue(opT, "opo" + s + "m", 0.f) <= 0.f)
+				continue;
+			const AIFloat3 opAt(ai.ReadTeamValue(opT, "opo" + s + "x", -1.f), 0.f, ai.ReadTeamValue(opT, "opo" + s + "z", -1.f));
+			if (!OnMap(opAt))
+				continue;
+			gOpoAoX.insertLast(opAt.x);
+			gOpoAoZ.insertLast(opAt.z);
+		}
+	}
+}
+
+// D2, the writing side.
+void OpoPublish()
+{
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		ai.PublishTeamValue("opo" + s + "m", gOpoLive[s] ? float(gOpoMex[s]) : 0.f);
+		ai.PublishTeamValue("opo" + s + "x", gOpoX[s]);
+		ai.PublishTeamValue("opo" + s + "z", gOpoZ[s]);
+		ai.PublishTeamValue("opo" + s + "t", float(gOpoTech[s]));
+	}
+	ai.PublishTeamValue(TV_OPOS, float(ai.frame));
+}
+
+void OpoSkip(int opWhy, const string &in opName, const AIFloat3& in opAt, int opN, float opInc)
+{
+	if (ai.frame < gOpoSkipAt[opWhy - 1])
+		return;
+	gOpoSkipAt[opWhy - 1] = ai.frame + OPO_LOG_S * SECOND;
+	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=skip why=" + opName + " x=" + int(opAt.x) + " z=" + int(opAt.z)
+		+ " mex=" + opN + " inc=" + NnF(opInc, 1));
+}
+
+void OpoFound()
+{
+	const array<int>@ opRows = MexRows();
+	int opMin = int(ai.GetTunable("apex_outpost_min_mex", TUNE_OUTPOST_MIN_MEX));
+	if (opMin < 1)
+		opMin = 1;
+	if (opRows.length() < uint(opMin))
+		return;
+	const float opGap = ai.GetTunable("apex_outpost_gap", TUNE_OUTPOST_GAP);
+	const float opIncGate = ai.GetTunable("apex_outpost_income", TUNE_OUTPOST_INCOME);
+	const float opIncMul = IncomeMult();
+	const int opMax = OpoMaxN();
+	int opLive = 0;
+	int opFree = -1;
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (gOpoLive[s])
+			++opLive;
+		else if (opFree < 0)
+			opFree = s;
+	}
+	float opBestScore = -1.f;
+	AIFloat3 opBestAt;
+	int opBestN = 0;
+	float opBestInc = 0.f;
+	bool opBestAlly = false;
+	for (uint a = 0; a < opRows.length(); ++a) {
+		const uint opIa = uint(opRows[a]);
+		array<int> opMem;
+		for (uint b = 0; b < opRows.length(); ++b) {
+			const uint opIb = uint(opRows[b]);
+			if (gLPos[opIb].distance2D(gLPos[opIa]) <= OPO_CLUSTER_R)
+				opMem.insertLast(int(opIb));
+		}
+		// Drop the farthest from the mean until every one lies within OPO_CLUSTER_R of it.
+		bool opOk = false;
+		AIFloat3 opMean;
+		while (opMem.length() >= uint(opMin)) {
+			float opSx = 0.f, opSz = 0.f;
+			for (uint m = 0; m < opMem.length(); ++m) {
+				opSx += gLPos[uint(opMem[m])].x;
+				opSz += gLPos[uint(opMem[m])].z;
+			}
+			opMean = AIFloat3(opSx / float(opMem.length()), 0.f, opSz / float(opMem.length()));
+			float opFar = 0.f;
+			uint opFarAt = 0;
+			for (uint m = 0; m < opMem.length(); ++m) {
+				const float opDm = gLPos[uint(opMem[m])].distance2D(opMean);
+				if (opDm > opFar) {
+					opFar = opDm;
+					opFarAt = m;
+				}
+			}
+			if (opFar <= OPO_CLUSTER_R) {
+				opOk = true;
+				break;
+			}
+			opMem.removeAt(opFarAt);
+		}
+		if (!opOk)
+			continue;
+		float opInc = 0.f;
+		for (uint m = 0; m < opMem.length(); ++m)
+			opInc += gLIncome[uint(opMem[m])] * opIncMul * gLExtract[uint(opMem[m])];
+		const int opN = int(opMem.length());
+		// The truth table, in its order.
+		int opWhy = 0;
+		if (opMean.distance2D(Builder::gHomePos) <= opGap)
+			opWhy = 1;
+		for (int s = 0; (opWhy == 0) && (s < OPO_SLOTS); ++s) {
+			if (gOpoLive[s] && (opMean.distance2D(OpoPos(s)) <= opGap))
+				opWhy = 1;
+		}
+		if ((opWhy == 0) && (XfZoneOf(opMean) == 2))
+			opWhy = 2;
+		else if ((opWhy == 0) && (Eco::MInc() < opIncGate))
+			opWhy = 3;
+		else if ((opWhy == 0) && ((opLive >= opMax) || (opFree < 0)))
+			opWhy = 4;
+		else if ((opWhy == 0) && OpoBanned(opMean))
+			opWhy = 5;
+		if (opWhy != 0) {
+			const array<string> opNames = {"gap", "zone", "income", "max", "ban"};
+			OpoSkip(opWhy, opNames[uint(opWhy - 1)], opMean, opN, opInc);
+			continue;
+		}
+		const bool opAlly = OpoAllyNear(opMean);
+		const float opScore = opInc * (opAlly ? 0.5f : 1.f);
+		if (opScore > opBestScore) {
+			opBestScore = opScore;
+			opBestAt = opMean;
+			opBestN = opN;
+			opBestInc = opInc;
+			opBestAlly = opAlly;
+		}
+	}
+	if ((opBestScore < 0.f) || (opFree < 0))
+		return;
+	gOpoLive[opFree] = true;
+	gOpoId[opFree] = gOpoNextId;
+	++gOpoNextId;
+	gOpoX[opFree] = opBestAt.x;
+	gOpoZ[opFree] = opBestAt.z;
+	gOpoMex[opFree] = opBestN;
+	gOpoInc[opFree] = opBestInc;
+	gOpoTech[opFree] = (CeilingConsOwned() > 0) ? 2 : 1;   // 216 records it; 217 grows the outpost by it
+	gOpoLow[opFree] = -1;
+	gOpoCoolTo[opFree] = 0;
+	gOpoN[opFree] = 0;
+	gOpoBP[opFree] = 0.f;
+	gOpoAdd[opFree] = 0;
+	gOpoRel[opFree] = 0;
+	gOpoLogAt[opFree] = ai.frame + OPO_LOG_S * SECOND;
+	gOpoDefLogAt[opFree] = ai.frame + OPO_LOG_S * SECOND;
+	OpoCount();
+	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=found id=" + gOpoId[opFree] + " x=" + int(opBestAt.x) + " z=" + int(opBestAt.z)
+		+ " mex=" + opBestN + " inc=" + NnF(opBestInc, 1) + " tech=" + gOpoTech[opFree] + " ally=" + (opBestAlly ? 1 : 0));
+}
+
+//------------------------------------------------------------------------------
+// D3 recount and ending
+//------------------------------------------------------------------------------
+void OpoEnd(int s)
+{
+	// The crew goes home at once; the buildings stay ours.
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		CCircuitUnit@ u = gWorkers[i];
+		if (u is null)
+			continue;
+		const int opId = int(u.id);
+		if ((opId >= 0) && (opId < int(gCrewOf.length())) && (gCrewOf[opId] == OPO_CREW0 + s))
+			gCrewOf[opId] = 0;
+	}
+	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=end id=" + gOpoId[s] + " why=mex mex=" + gOpoMex[s]);
+	AiLog(Factory::T() + "apex: outpost t=" + ai.teamId + " ev=ban id=" + gOpoId[s] + " x=" + int(gOpoX[s]) + " z=" + int(gOpoZ[s])
+		+ " secs=" + OPO_BAN_S);
+	gOpoBanX.insertLast(gOpoX[s]);
+	gOpoBanZ.insertLast(gOpoZ[s]);
+	gOpoBanTo.insertLast(ai.frame + OPO_BAN_S * SECOND);
+	gOpoLive[s] = false;
+	gOpoN[s] = 0;
+	gOpoBP[s] = 0.f;
+	gOpoMex[s] = 0;
+	gOpoLow[s] = -1;
+	OpoCount();
+}
+
+void OpoRecount()
+{
+	const array<int>@ opRows = MexRows();
+	const float opIncMul = IncomeMult();
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (!gOpoLive[s])
+			continue;
+		const AIFloat3 opC = OpoPos(s);
+		int opN = 0;
+		float opInc = 0.f;
+		for (uint q = 0; q < opRows.length(); ++q) {
+			const uint opI = uint(opRows[q]);
+			if (gLPos[opI].distance2D(opC) <= OPO_CLUSTER_R) {
+				++opN;
+				opInc += gLIncome[opI] * opIncMul * gLExtract[opI];
+			}
+		}
+		gOpoMex[s] = opN;
+		gOpoInc[s] = opInc;
+		if (opN >= 2) {
+			gOpoLow[s] = -1;
+		} else if (gOpoLow[s] < 0) {
+			gOpoLow[s] = ai.frame;
+		} else if (ai.frame - gOpoLow[s] >= OPO_END_S * SECOND) {
+			OpoEnd(s);
+		}
+	}
+}
+
+//------------------------------------------------------------------------------
+// D4 crews
+//------------------------------------------------------------------------------
+// Part-way through a building: its task has a frame standing.
+bool OpoBusy(CCircuitUnit@ unit)
+{
+	IUnitTask@ opT = unit.task;
+	return (opT !is null) && (opT.GetType() == Task::Type::BUILDER) && (opT.target !is null);
+}
+
+// The nearest home-crew hand that could join slot s (its job done, a commander never); a ceiling hand when wantCeil.
+CCircuitUnit@ OpoPick(int s, bool wantCeil)
+{
+	const AIFloat3 opC = OpoPos(s);
+	CCircuitUnit@ opBest = null;
+	float opBestD = 1e30f;
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		CCircuitUnit@ u = gWorkers[i];
+		if ((u is null) || (u.circuitDef is null) || u.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || !CrewHand(u))
+			continue;
+		const int opId = int(u.id);
+		if ((opId < 0) || (opId >= int(gCrewOf.length())) || (gCrewOf[opId] != 0))
+			continue;
+		const int opDef = int(u.circuitDef.id);
+		if ((Catalog::gBuildPower[opDef] <= 0.f) || (wantCeil && !ReachesCeiling(opDef)) || OpoBusy(u))
+			continue;
+		const float opD = u.GetPos(ai.frame).distance2D(opC);
+		if ((opD < opBestD) && FloorCanReach(u, opC)) {
+			opBestD = opD;
+			@opBest = u;
+		}
+	}
+	return opBest;
+}
+
+// Release the member of slot s farthest from its centre (one not mid-building first); false when it has none.
+bool OpoReleaseOne(int s, bool opKeepCeil)
+{
+	const AIFloat3 opC = OpoPos(s);
+	CCircuitUnit@ opWorst = null;
+	float opWorstD = -1.f;
+	bool opWorstBusy = true;
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		CCircuitUnit@ u = gWorkers[i];
+		if ((u is null) || (u.circuitDef is null) || (OpoSlotOf(u) != s))
+			continue;
+		if (opKeepCeil && ReachesCeiling(int(u.circuitDef.id)))
+			continue;   // apex-patch (local) 216: the tech 2 outpost's one advanced hand is not released only to be fetched back
+		const bool opBusy = OpoBusy(u);
+		const float opD = u.GetPos(ai.frame).distance2D(opC);
+		if ((opWorst is null) || (opWorstBusy && !opBusy) || ((opWorstBusy == opBusy) && (opD > opWorstD))) {
+			@opWorst = u;
+			opWorstD = opD;
+			opWorstBusy = opBusy;
+		}
+	}
+	if (opWorst is null)
+		return false;
+	const float opBp = Catalog::gBuildPower[int(opWorst.circuitDef.id)];
+	gCrewOf[int(opWorst.id)] = 0;
+	if (gOpoN[s] > 0)
+		--gOpoN[s];
+	gOpoBP[s] = (gOpoBP[s] > opBp) ? (gOpoBP[s] - opBp) : 0.f;
+	++gOpoRel[s];
+	return true;
+}
+
+void OpoClearCrews()
+{
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		CCircuitUnit@ u = gWorkers[i];
+		if (u is null)
+			continue;
+		const int opId = int(u.id);
+		if ((opId >= 0) && (opId < int(gCrewOf.length())) && (gCrewOf[opId] >= OPO_CREW0))
+			gCrewOf[opId] = 0;
+	}
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		gOpoN[s] = 0;
+		gOpoBP[s] = 0.f;
+	}
+	OpoCount();
+}
+
+void OpoRebalance()
+{
+	if (gOpoAny <= 0)
+		return;
+	// The fleet and each crew, counted fresh.
+	float opAll = 0.f;
+	int opNB = 0;
+	int opCeilHome = 0;
+	array<int> opCeilIn(OPO_SLOTS, 0);
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		gOpoN[s] = 0;
+		gOpoBP[s] = 0.f;
+	}
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		CCircuitUnit@ u = gWorkers[i];
+		if ((u is null) || (u.circuitDef is null) || u.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+			continue;
+		const int opDef = int(u.circuitDef.id);
+		const float opBp = Catalog::gBuildPower[opDef];
+		if (opBp <= 0.f)
+			continue;
+		opAll += opBp;
+		++opNB;
+		const int opId = int(u.id);
+		if ((opId < 0) || (opId >= int(gCrewOf.length())))
+			continue;
+		const int opS = OpoSlotOf(u);
+		if (opS >= 0) {
+			++gOpoN[opS];
+			gOpoBP[opS] += opBp;
+			if (ReachesCeiling(opDef))
+				++opCeilIn[opS];
+		} else if (gCrewOf[opId] >= OPO_CREW0) {
+			gCrewOf[opId] = 0;   // its outpost has ended
+		} else if ((gCrewOf[opId] == 0) && ReachesCeiling(opDef)) {
+			++opCeilHome;
+		}
+	}
+	OpoCount();
+	if ((opNB == 0) || (opAll <= 1.f))
+		return;
+	const float opOne = opAll / float(opNB);
+	float opSumInc = 0.f;
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (gOpoLive[s])
+			opSumInc += gOpoInc[s];
+	}
+	float opTotInc = Eco::MInc();
+	if (opTotInc < opSumInc)
+		opTotInc = opSumInc;
+	if (opTotInc < 1.f)
+		return;
+	// What the outposts may hold: all but the home keep, less the field crew's third (taken first while it has jobs).
+	const float opReserve = (gCrewJobs > 0) ? (opAll / 3.f) : gCrewFieldBP;
+	float opBudget = opAll * (1.f - OpoHomeKeep()) - opReserve;
+	if (opBudget < 0.f)
+		opBudget = 0.f;
+	float opCapShare = ai.GetTunable("apex_outpost_crew_cap", TUNE_OUTPOST_CREW_CAP);
+	if (opCapShare > 1.f)
+		opCapShare = 1.f;
+	const float opCap = opAll * opCapShare;
+	array<float> opTgt(OPO_SLOTS, 0.f);
+	float opSumT = 0.f;
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (!gOpoLive[s])
+			continue;
+		float opT = opAll * (gOpoInc[s] / opTotInc);
+		if (opT < opOne)
+			opT = opOne;
+		if (opT > opCap)
+			opT = opCap;
+		opTgt[s] = opT;
+		opSumT += opT;
+	}
+	if ((opSumT > opBudget) && (opSumT > 0.f)) {
+		const float opK = opBudget / opSumT;
+		for (int s = 0; s < OPO_SLOTS; ++s)
+			opTgt[s] *= opK;
+	}
+	// Release what is over target by more than one builder, then add what is short by one.
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (!gOpoLive[s])
+			continue;
+		while ((gOpoBP[s] - opTgt[s] > opOne) && OpoReleaseOne(s, (gOpoTech[s] >= 2) && (opCeilIn[s] <= 1) && (CeilingConsOwned() >= 2))) {
+		}
+	}
+	OpoCount();
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (!gOpoLive[s])
+			continue;
+		for (int g = 0; g < 4; ++g) {
+			// Once we own 2 advanced constructors a tech 2 outpost's crew includes one (one stays home).
+			const bool opNeedC = (gOpoTech[s] >= 2) && (opCeilIn[s] == 0) && (CeilingConsOwned() >= 2) && (opCeilHome >= 2);
+			if (ai.frame < gOpoCoolTo[s])
+				break;
+			// apex-patch (local) 216: every outpost gets a first builder while the budget holds, even when scaling took its target under one.
+			const bool opShort = ((opTgt[s] - gOpoBP[s]) >= opOne) || (gOpoN[s] == 0);
+			if (!opShort && !opNeedC)
+				break;
+			bool opGotCeil = opNeedC;
+			CCircuitUnit@ opU = null;
+			if (opNeedC)
+				@opU = OpoPick(s, true);
+			if ((opU is null) && opShort) {
+				@opU = OpoPick(s, false);
+				opGotCeil = false;
+			}
+			if (opU is null)
+				break;
+			const int opDef = int(opU.circuitDef.id);
+			const float opBp = Catalog::gBuildPower[opDef];
+			if ((gOpoCrewBP + opBp > opBudget) || (gOpoBP[s] + opBp > opCap))
+				break;
+			gCrewOf[int(opU.id)] = OPO_CREW0 + s;
+			++gOpoN[s];
+			gOpoBP[s] += opBp;
+			gOpoCrewBP += opBp;
+			++gOpoAdd[s];
+			if (opGotCeil || ReachesCeiling(opDef)) {
+				++opCeilIn[s];
+				if (opCeilHome > 0)
+					--opCeilHome;
+			}
+		}
+	}
+	OpoCount();
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (!gOpoLive[s] || (ai.frame < gOpoLogAt[s]))
+			continue;
+		gOpoLogAt[s] = ai.frame + OPO_LOG_S * SECOND;
+		AiLog(Factory::T() + "apex: outpost-crew t=" + ai.teamId + " id=" + gOpoId[s] + " n=" + gOpoN[s] + " bp=" + int(gOpoBP[s])
+			+ " target=" + int(opTgt[s]) + " home=" + int(100.f * (opAll - gCrewFieldBP - gOpoCrewBP) / opAll)
+			+ " add=" + gOpoAdd[s] + " rel=" + gOpoRel[s] + " t2=" + opCeilIn[s]
+			+ " share=" + int(100.f * gOpoBP[s] / opAll) + " all=" + int(opAll) + " field=" + int(gCrewFieldBP));
+		gOpoAdd[s] = 0;
+		gOpoRel[s] = 0;
+	}
+}
+
+//------------------------------------------------------------------------------
+// D6 defence
+//------------------------------------------------------------------------------
+// The allied extractors within OPO_WORK_R of our outposts: those no tower covers (and no allied plant owns) join the stake.
+void OpoAllySync()
+{
+	gOpoAlyPos.resize(0);
+	gOpoAlyW.resize(0);
+	gOpoAlyKey.resize(0);
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		gOpoDefAlly[s] = 0;
+		gOpoDefCov[s] = 0;
+		gOpoDefUnc[s] = 0;
+	}
+	const float opW = ai.GetTunable("apex_outpost_ally_w", TUNE_OUTPOST_ALLY_W);
+	if ((gOpoAny <= 0) || (opW <= 0.f))
+		return;
+	const float opH = PfHorizon();
+	const float opIncMul = IncomeMult();
+	const float opCoverR = Brain::LightTowerRange();
+	array<int> opSeen;
+	for (uint i = 0; i < gAllyStPos.length(); ++i) {
+		const float opExt = Catalog::gExtractsM[gAllyStDef[i]];
+		if (opExt <= 0.f)
+			continue;
+		const AIFloat3 opP = gAllyStPos[i];
+		int opNear = -1;
+		float opNd = OPO_WORK_R;
+		for (int s = 0; s < OPO_SLOTS; ++s) {
+			if (!gOpoLive[s])
+				continue;
+			const float opD = opP.distance2D(OpoPos(s));
+			if (opD <= opNd) {
+				opNd = opD;
+				opNear = s;
+			}
+		}
+		if (opNear < 0)
+			continue;
+		gSpotGrid.Query(opP.x, opP.z, 64.f);
+		int opSpot = -1;
+		for (uint q = 0; (q < gSpotGrid.hit.length()) && (opSpot < 0); ++q) {
+			const int opSi = gSpotGrid.hit[q];
+			if ((opSi >= 0) && (uint(opSi) < gAllSpots.length()) && (gAllSpots[uint(opSi)].distance2D(opP) < 64.f))
+				opSpot = opSi;
+		}
+		if (opSpot < 0)
+			continue;
+		if (opSeen.find(opSpot) >= 0)
+			continue;   // a second allied building on the same spot
+		opSeen.insertLast(opSpot);
+		const int opKey = -(OPO_ALLY_KEY0 + opSpot) - 1;
+		++gOpoDefAlly[opNear];
+		bool opBase = false;
+		for (uint k = 0; (k < gAllyPlPos.length()) && !opBase; ++k)
+			opBase = (opP.distance2D(gAllyPlPos[k]) < OPO_PLANT_R);
+		if (opBase || MexHasCover(opP, opCoverR)) {
+			++gOpoDefCov[opNear];
+			continue;
+		}
+		const float opWorth = gAllSpotInc[uint(opSpot)] * opIncMul * opExt * opH * opW;
+		if (opWorth <= 0.f)
+			continue;
+		++gOpoDefUnc[opNear];
+		gOpoAlyPos.insertLast(opP);
+		gOpoAlyW.insertLast(opWorth);
+		gOpoAlyKey.insertLast(opKey);
+	}
+}
+
+// Called by PfRebuild (protect_field.as) before it commits the pass: the allied extractors join the stake.
+void OpoStakeAdd()
+{
+	if (gOpoAlyPos.length() == 0)
+		return;
+	for (uint i = 0; i < gOpoAlyPos.length(); ++i) {
+		gPfNPos.insertLast(gOpoAlyPos[i]);
+		gPfNWorth.insertLast(gOpoAlyW[i]);
+		gPfNIsMex.insertLast(true);
+		gPfNKey.insertLast(gOpoAlyKey[i]);
+		gPfTotal += gOpoAlyW[i];
+	}
+}
+
+void OpoDefLog()
+{
+	for (int s = 0; s < OPO_SLOTS; ++s) {
+		if (!gOpoLive[s] || (ai.frame < gOpoDefLogAt[s]))
+			continue;
+		gOpoDefLogAt[s] = ai.frame + OPO_LOG_S * SECOND;
+		int opTowers = 0;
+		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t) {
+			if (gProtPos[PROT_DEF][t].distance2D(OpoPos(s)) <= OPO_WORK_R)
+				++opTowers;
+		}
+		AiLog(Factory::T() + "apex: outpost-def t=" + ai.teamId + " id=" + gOpoId[s] + " own=" + gOpoMex[s] + " ally=" + gOpoDefAlly[s]
+			+ " cov=" + gOpoDefCov[s] + " uncov=" + gOpoDefUnc[s] + " towers=" + opTowers);
+	}
+}
+
+//------------------------------------------------------------------------------
+// The clock
+//------------------------------------------------------------------------------
+void OpoUpdate()
+{
+	if (!OpoOn() || (ai.frame < gOpoTickAt))
+		return;
+	gOpoTickAt = ai.frame + OPO_TICK_S * SECOND;
+	if (!Builder::gHomeSet)
+		return;
+	CacheSpots();
+	AllyStaticsSync();
+	OpoReadAllies();
+	OpoRecount();
+	OpoFound();
+	OpoPublish();
+	if (CrewSplitOn()) {
+		CrewRefresh();
+		OpoRebalance();
+	} else if (gOpoCrewBP > 0.f) {
+		OpoClearCrews();
+	}
+	OpoAllySync();
+	OpoDefLog();
+}
+
+}  // namespace Market

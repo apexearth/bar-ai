@@ -129,6 +129,8 @@ Want@ ProposeUnlockAssist(CCircuitUnit@ unit, bool defence)
 		const AIFloat3 bp = lt.GetBuildPos();
 		if (CrewSplitOn() && !CrewIsField(unit) && FieldSite(bp))
 			continue;   // the home crew does not walk out to field work
+		if (OpoBars(unit, bp))
+			continue;   // apex-patch (local) 216: nor does an outpost's hand go beyond its outpost
 		// Guards count against the cap. They never become Workers -- they sit
 		// on a Guard task -- so counting only the crew, every free hand saw a
 		// short site and piled on: the priced assist above already folds them
@@ -696,6 +698,8 @@ Want@ AssistEcoPick(CCircuitUnit@ unit, Want@ priced)
 				++gAuCeil;
 			continue;
 		}
+		if (OpoBars(unit, gAePos[i]))
+			continue;   // apex-patch (local) 216: an outpost's hand joins nothing beyond its outpost
 		if (ceil && gAeBasicCan[i])
 			continue;   // a ceiling hand leaves to basic hands what they can do
 		// A hand that cannot start the frame may still walk with the one that can and lathe it once it stands

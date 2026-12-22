@@ -4720,6 +4720,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			if (!isComm) {
 				ExpandFarNoteElect(ranked[i].kind);
 				ErNoteExec(ranked[i].kind);
+				OpoJobNote(unit, ranked[i]);   // apex-patch (local) 216: the job an outpost hand starts, and its distance to its outpost
 			}
 			if (DecideLogOn())
 				AiLog("apex: exec t=" + ai.teamId + " " + unit.circuitDef.GetName()

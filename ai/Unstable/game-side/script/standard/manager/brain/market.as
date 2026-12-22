@@ -99,6 +99,7 @@
 #include "market/plan.as"           // the seat plan: top-down jobs, builders as hands (todo/seat-plan.md)
 #include "market/roles.as"          // constructor roles: the split of need, who holds which
 #include "market/crew.as"           // the field crew and the home crew
+#include "market/outpost.as"        // apex-patch (local) 216: outposts: founding, sharing, crews and defence
 #include "market/defrole.as"        // advanced hands held on advanced guns while that gap is open
 #include "market/nnweights.as"      // the value net, written by tools/nntrain.py into the deployed copy
 #include "market/nnlog.as"          // the decision record a value net trains on

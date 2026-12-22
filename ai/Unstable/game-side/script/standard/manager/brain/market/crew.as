@@ -12,7 +12,8 @@ namespace Market {
 // everything else, and never walks out to help a field job. Before our first
 // advanced constructor there is no split -- the opening is the expansion.
 
-array<int> gCrewOf(32001, 0);   // per unit id: 1 field, 0 home
+array<int> gCrewOf(32001, 0);   // per unit id: 1 field, 0 home (apex-patch (local) 216: 2 + slot for an outpost's crew, outpost.as)
+const int OPO_CREW0 = 2;        // apex-patch (local) 216: gCrewOf of a member of outpost slot s is OPO_CREW0 + s
 int gCrewAt = -999999;
 float gCrewFieldBP = 0.f;
 float gCrewAllBP = 0.f;
@@ -58,7 +59,7 @@ void CrewRefresh()
 	const array<int>@ lidx = LedgerIdx();
 	int jobs = 0;
 	for (uint si = 0; si < gAllSpots.length(); ++si) {
-		if (!FieldSite(gAllSpots[si]))
+		if (!FieldSite(gAllSpots[si]) || OpoAreaPos(gAllSpots[si]))   // apex-patch (local) 216: an outpost crew's spots are not field jobs
 			continue;
 		const int row = (si < lidx.length()) ? lidx[si] : LedgerFind(int(si));
 		if (row >= 0) {
@@ -137,9 +138,12 @@ bool CrewApply(CCircuitUnit@ unit, array<Want@>@ ranked)
 		return false;
 	}
 	CrewRefresh();
+	// apex-patch (local) 216: an outpost's hand works its outpost's jobs only; with none it goes home and elects as a home hand.
+	if ((gCrewOf[id] >= OPO_CREW0) && OpoCrewList(unit, ranked))
+		return true;
 	bool hasField = false;
 	for (uint i = 0; (i < ranked.length()) && !hasField; ++i)
-		hasField = FieldWant(ranked[i]);
+		hasField = FieldWant(ranked[i]) && !OpoAreaWant(ranked[i]);   // apex-patch (local) 216: an outpost crew's jobs are not the field crew's
 	const float bp = Catalog::gBuildPower[int(unit.circuitDef.id)];
 	if (gCrewOf[id] == 1) {
 		// Over the third, more hands than jobs, or nothing out there for it: home.
@@ -148,7 +152,7 @@ bool CrewApply(CCircuitUnit@ unit, array<Want@>@ ranked)
 			gCrewFieldBP -= bp;
 			--gCrewFieldN;
 		}
-	} else if (hasField && (gCrewFieldBP + bp <= gCrewAllBP / 3.f) && (gCrewFieldN < gCrewJobs)) {
+	} else if (hasField && (gCrewFieldBP + bp <= gCrewAllBP / 3.f) && (gCrewFieldN < gCrewJobs) && OpoFieldRoom(bp)) {   // apex-patch (local) 216: OpoFieldRoom keeps the home crew's share
 		gCrewOf[id] = 1;
 		gCrewFieldBP += bp;
 		++gCrewFieldN;
@@ -160,7 +164,7 @@ bool CrewApply(CCircuitUnit@ unit, array<Want@>@ ranked)
 		// share is only ever compared with the other field jobs.
 		const bool fieldPriced = FieldPricedOn();
 		for (uint i = 0; i < ranked.length(); ++i) {
-			if (!FieldWant(ranked[i]))
+			if (!FieldWant(ranked[i]) || OpoAreaWant(ranked[i]))   // apex-patch (local) 216
 				continue;
 			if (fieldPriced && ((ranked[i].kind == WK_PROTECT) || (ranked[i].kind == WK_SENSE))) {
 				gCrewDrawn = true;
@@ -173,7 +177,7 @@ bool CrewApply(CCircuitUnit@ unit, array<Want@>@ ranked)
 			break;
 		}
 		for (uint i = 0; i < ranked.length(); ) {
-			if (FieldWant(ranked[i]))
+			if (FieldWant(ranked[i]) && !OpoAreaWant(ranked[i]))   // apex-patch (local) 216
 				++i;
 			else
 				ranked.removeAt(i);
@@ -184,7 +188,7 @@ bool CrewApply(CCircuitUnit@ unit, array<Want@>@ ranked)
 	// is left alone rather than idling the hand.
 	array<Want@> kept;
 	for (uint i = 0; i < ranked.length(); ++i)
-		if (!FieldWant(ranked[i]))
+		if (!FieldWant(ranked[i]) && !OpoAreaWant(ranked[i]))   // apex-patch (local) 216: nor an outpost crew's jobs
 			kept.insertLast(ranked[i]);
 	if (kept.length() > 0) {
 		ranked.resize(0);

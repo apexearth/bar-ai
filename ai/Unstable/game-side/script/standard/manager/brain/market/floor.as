@@ -601,6 +601,8 @@ CCircuitUnit@ BestJobBoss(CCircuitUnit@ unit)
 	if (CrewSplitOn() && !CrewIsField(unit) && FieldSite(job.GetBuildPos())
 		&& !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 		return null;   // the home crew does not walk out to field work
+	if (OpoBars(unit, job.GetBuildPos()))
+		return null;   // apex-patch (local) 216: an outpost's hand takes no job beyond its outpost's work radius
 	@gBossJob = job;
 	array<CCircuitUnit@>@ on = job.GetUnits();
 	if ((on is null) || (on.length() == 0))
@@ -632,6 +634,8 @@ CCircuitUnit@ FloorBoss(CCircuitUnit@ unit, bool nearOnly)
 		if (w.task.GetType() != Task::Type::BUILDER)
 			continue;
 		if (homeCrew && FieldSite(w.task.GetBuildPos()))
+			continue;
+		if (OpoBars(unit, w.task.GetBuildPos()))   // apex-patch (local) 216
 			continue;
 		if (isComm ? ComFar(w.GetPos(ai.frame)) : (leashed && EcoFar(w.GetPos(ai.frame))))
 			continue;
