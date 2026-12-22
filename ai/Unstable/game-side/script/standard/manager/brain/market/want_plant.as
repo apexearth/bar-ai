@@ -958,7 +958,7 @@ bool SpendMandateLive()
 		return false;
 	// ACCEPTED: storage <= 1 never clears the float; never that low with a commander alive.
 	const float sfSt = Eco::MStor();
-	if (OverflowM() > 0.f) {
+	if (OverflowLegacyM() > 0.f) {   // apex-patch (local) 144: a FULL bank floats, not the 10% bank term
 		if (gSfFrom < 0)
 			gSfFrom = ai.frame;
 	} else if ((sfSt > 1.f) && (Eco::MCur() < 0.5f * sfSt)) {

@@ -1370,16 +1370,59 @@ float BPGap()
 // Metal income nothing is spending: the arithmetic case for more build
 // capacity. A new builder's return includes the overflow it would capture --
 // this is the closed-loop build-power term, not a model.
-float OverflowM()
+// apex-patch (local) 144 (spec docs/superpowers/specs/2026-12-19-apex-spend-bank-storage-design.md): the spare metal also counts the bank above apex_bank_floor of
+// storage (user 2026-12-19: "expand eco, bp and units production more aggressively while metal is above 10% of total
+// bots storage capacity"), spread over apex_bank_spend_s. With the floor at 0 this is today's rule exactly.
+int gBkLogAt = 0;
+int gBkFrame = -1;
+bool gBkRich = false;
+float gBkVal = 0.f;
+// the income term as it was before 144: income over pull, real only once the bank is filling (80% of storage)
+float OverflowLegacyM()
 {
-	const float over = Eco::MInc() - Eco::MPull();
-	if (over <= 0.f)
+	const float bkOver = Eco::MInc() - Eco::MPull();
+	if (bkOver <= 0.f)
 		return 0.f;
 	// Only real once the bank is filling; a draining bank absorbs the gap.
-	const float st = Eco::MStor();
-	if ((st > 1.f) && (Eco::MCur() < 0.8f * st))
+	const float bkSt = Eco::MStor();
+	if ((bkSt > 1.f) && (Eco::MCur() < 0.8f * bkSt))
 		return 0.f;
-	return over;
+	return bkOver;
+}
+
+// one read of the tunables and the economy per frame: OverflowM is asked dozens of times a frame
+void BkRefresh()
+{
+	if (gBkFrame == ai.frame)
+		return;
+	gBkFrame = ai.frame;
+	const float bkF = ai.GetTunable("apex_bank_floor", TUNE_BANK_FLOOR);
+	const float bkSt = Eco::MStor();
+	const float bkLegacy = OverflowLegacyM();
+	float bkSpare = 0.f;
+	gBkRich = (bkF > 0.f) && (bkSt > 1.f) && (Eco::MCur() > bkF * bkSt);
+	if (gBkRich) {
+		const float bkS = ai.GetTunable("apex_bank_spend_s", TUNE_BANK_SPEND_S);
+		bkSpare = (Eco::MCur() - bkF * bkSt) / ((bkS > 1.f) ? bkS : 60.f);
+	}
+	gBkVal = bkLegacy + bkSpare;
+	if ((bkF > 0.f) && (ai.frame >= gBkLogAt)) {
+		gBkLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: bank-spend t=" + ai.teamId + " cur=" + int(Eco::MCur()) + " stor=" + int(bkSt)
+			+ " floor=" + int(bkF * bkSt) + " spare=" + formatFloat(bkSpare, "", 0, 1) + " over=" + formatFloat(bkLegacy, "", 0, 1));
+	}
+}
+
+bool BankRich()
+{
+	BkRefresh();
+	return gBkRich;
+}
+
+float OverflowM()
+{
+	BkRefresh();
+	return gBkVal;
 }
 
 // THE BANK IS PINNED: we are producing more energy than we consume, right now,
@@ -1867,14 +1910,180 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	return w;
 }
 
+// apex-patch (local) 144 (spec docs/superpowers/specs/2026-12-19-apex-spend-bank-storage-design.md): storage is built again, to the measure the user asked for
+// ("Build storage earlier"; "we need to add T1 energy and metal storage builds, that convert to T2 storage like
+// other eco"). T1 metal storage while storage holds under apex_mstore_s seconds of income; a kind's T2 storage once
+// apex_stor_up_n completed T1 stand (T1 energy storage itself stays with ProposeStorage's converter band). The
+// reclaim niche this slot once served is not brought back: the old reason ("31 storages stood in one 1v1") is
+// answered by the 30 s test and the one-live-request-per-kind rule.
+array<int> gStoreLogAt = {0};
+array<float> gSuMin = {-1.f, -1.f};
+array<float> gSuPeak = {0.f, 0.f};
+array<int> gSuLogAt = {0, 0};
+
+float SuCap(int suD, int suK)
+{
+	return (suK == 0) ? Catalog::gStoreM[suD] : Catalog::gStoreE[suD];
+}
+
+// a plain storage of the kind: not a gun, shield, converter or generator (decided once per def)
+array<int> gSuIs;   // 0 unknown, 1 metal, 2 energy, 3 neither
+array<bool> gSuBuildable;   // some builder of ours can build it
+int SuKindOf(int suD)
+{
+	if ((suD < 1) || (suD > Catalog::gDefCount))
+		return 3;
+	if (gSuIs.length() == 0)
+		gSuIs.resize(uint(Catalog::gDefCount + 1));
+	if (gSuIs[uint(suD)] == 0) {
+		int suR = 3;
+		// live 144: judged by stats, a mex (50 metal) read as T1 metal storage and t1 ate three working armmex. The
+		// user's rule: the four storage buildings of each faction, by name, and nothing else.
+		const string suNm = Catalog::Def(suD).GetName();
+		if ((suNm == "armmstor") || (suNm == "cormstor") || (suNm == "legmstor")
+			|| (suNm == "armuwadvms") || (suNm == "coruwadvms") || (suNm == "legamstor"))
+			suR = 1;
+		else if ((suNm == "armestor") || (suNm == "corestor") || (suNm == "legestor")
+			|| (suNm == "armuwadves") || (suNm == "coruwadves") || (suNm == "legadvestore"))
+			suR = 2;
+		gSuIs[uint(suD)] = suR;
+	}
+	return gSuIs[uint(suD)];
+}
+
+bool SuKindDef(int suD, int suK)
+{
+	return SuKindOf(suD) == suK + 1;
+}
+
+// the defs some builder of ours (available, in a build list) can place
+bool SuBuildable(int suD)
+{
+	if ((gSuBuildable.length() == 0) && (Catalog::gDefCount > 0)) {
+		gSuBuildable.resize(uint(Catalog::gDefCount + 1));
+		for (int suB = 1; suB <= Catalog::gDefCount; ++suB) {
+			if (!Catalog::gBuilder[suB] || !Catalog::gAvailable[suB])
+				continue;
+			const array<int>@ suL = Catalog::BuildsOf(suB);
+			for (uint suJ = 0; suJ < suL.length(); ++suJ)
+				if ((suL[suJ] >= 1) && (suL[suJ] <= Catalog::gDefCount) && Catalog::gAvailable[suL[suJ]])
+					gSuBuildable[uint(suL[suJ])] = true;
+		}
+	}
+	return (suD >= 0) && (suD < int(gSuBuildable.length())) && gSuBuildable[uint(suD)];
+}
+
+// the smallest storage of the kind we can build: the T1 size (a T2 is over half as big again)
+float SuMinCap(int suK)
+{
+	if (gSuMin[uint(suK)] >= 0.f)
+		return gSuMin[uint(suK)];
+	if (Catalog::gDefCount <= 0)
+		return 0.f;
+	float suM = 1e9f;
+	for (int suD = 1; suD <= Catalog::gDefCount; ++suD)
+		if (SuKindDef(suD, suK) && SuBuildable(suD) && (SuCap(suD, suK) < suM))
+			suM = SuCap(suD, suK);
+	if (suM > 1e8f)
+		return 0.f;
+	gSuMin[uint(suK)] = suM;
+	return suM;
+}
+
+// completed storage of the kind: T1 capacity and count, T2 capacity (finished units only, gOwnCount); once a frame
+array<int> gSuMemoAt = {-1, -1};
+array<float> gSuMemo1 = {0.f, 0.f};
+array<float> gSuMemo2 = {0.f, 0.f};
+array<int> gSuMemoN = {0, 0};
+void SuState(int suK, float &out suT1, float &out suT2, int &out suN1)
+{
+	const uint suU = uint(suK);
+	if (gSuMemoAt[suU] != ai.frame) {
+		gSuMemoAt[suU] = ai.frame;
+		gSuMemo1[suU] = 0.f;
+		gSuMemo2[suU] = 0.f;
+		gSuMemoN[suU] = 0;
+		const float suMin = SuMinCap(suK);
+		for (int suD = 1; (suD <= Catalog::gDefCount) && (suD < int(gOwnCount.length())); ++suD) {
+			if ((gOwnCount[uint(suD)] <= 0) || !SuKindDef(suD, suK))
+				continue;
+			const float suC = SuCap(suD, suK) * float(gOwnCount[uint(suD)]);
+			if (SuCap(suD, suK) <= suMin * 1.5f) {
+				gSuMemo1[suU] += suC;
+				gSuMemoN[suU] += gOwnCount[uint(suD)];
+			} else
+				gSuMemo2[suU] += suC;
+		}
+		if (gSuMemo1[suU] > gSuPeak[suU])
+			gSuPeak[suU] = gSuMemo1[suU];
+	}
+	suT1 = gSuMemo1[suU];
+	suT2 = gSuMemo2[suU];
+	suN1 = gSuMemoN[suU];
+}
+
 Want@ ProposeStore(CCircuitUnit@ unit)
 {
-	// Storage is never proposed (apexearth 2026-08-27: "We make tons of metal
-	// storage - we don't need it. Stop making storage."). The reclaim-headroom
-	// niche it served read gReclaimTarget, a global every reclaim PROPOSAL
-	// set, so the lab-reclaim churn kept it armed and 31 storages stood in
-	// one 44-minute 1v1. A refund past headroom just overflows.
 	Want w;
+	const float msS = ai.GetTunable("apex_mstore_s", TUNE_MSTORE_S);
+	const float msUp = ai.GetTunable("apex_stor_up_n", TUNE_STOR_UP_N);
+	if ((msS <= 0.f) && (msUp <= 0.f))
+		return w;
+	const int msUid = int(unit.circuitDef.id);
+	const array<int>@ msBuilds = Catalog::BuildsOf(msUid);
+	const AIFloat3 msSite = EcoSiteFor(unit);
+	for (int msK = 0; msK < 2; ++msK) {
+		int msLo = -1;
+		int msHi = -1;
+		bool msLive = false;
+		for (uint msI = 0; msI < msBuilds.length(); ++msI) {
+			const int msD = msBuilds[msI];
+			if (!Catalog::gAvailable[msD] || Catalog::gFloater[msD] || Catalog::gSub[msD] || !SuKindDef(msD, msK))
+				continue;
+			if (Requests::LiveOfDef(Catalog::Def(msD)))
+				msLive = true;
+			if ((msLo < 0) || (SuCap(msD, msK) < SuCap(msLo, msK)))
+				msLo = msD;
+			if ((msHi < 0) || (SuCap(msD, msK) > SuCap(msHi, msK)))
+				msHi = msD;
+		}
+		if ((msLo < 0) || msLive)
+			continue;
+		float msT1 = 0.f;
+		float msT2 = 0.f;
+		int msN1 = 0;
+		SuState(msK, msT1, msT2, msN1);
+		int msPick = -1;
+		if ((msUp > 0.f) && (SuCap(msHi, msK) > SuCap(msLo, msK) * 1.5f) && (float(msN1) >= msUp)
+			&& (msT2 < gSuPeak[uint(msK)]))   // no more T2 once it covers the T1s
+			msPick = msHi;
+		else if ((msK == 0) && (msS > 0.f) && (Eco::MStor() < msS * Eco::MInc()))
+			msPick = msLo;
+		if (msPick < 0)
+			continue;
+		const float msInc = (msK == 0) ? Eco::MInc() : Eco::EInc();
+		float msGain = SuCap(msPick, msK);
+		if (msGain > msInc * 30.f)
+			msGain = msInc * 30.f;
+		if (msK == 1)
+			msGain *= BestConvRatio();
+		if (msGain <= 0.f)
+			continue;
+		Want c;
+		ValueOf(msPick, msGain, WalkSecTo(unit, msSite), Catalog::gBuildPower[msUid], c, true, 0.f,
+			EcoHorizonOn() || EcoReturnOn());
+		if (c.value > w.value) {
+			w = c;
+			w.kind = WK_STORE;
+			@w.def = Catalog::Def(msPick);
+			w.pos = msSite;
+		}
+	}
+	if ((w.value > 0.f) && (w.def !is null) && (ai.frame >= gStoreLogAt[0])) {
+		gStoreLogAt[0] = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: mstore t=" + ai.teamId + " def=" + w.def.GetName() + " stor=" + int(Eco::MStor())
+			+ " inc=" + int(Eco::MInc()) + " v=" + formatFloat(w.value * 1000.f, "", 0, 2));
+	}
 	return w;
 }
 

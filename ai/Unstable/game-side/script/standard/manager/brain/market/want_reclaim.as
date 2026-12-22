@@ -1288,10 +1288,85 @@ float PlantEnclosure(CCircuitUnit@ f)
 	return enc;
 }
 
+// apex-patch (local) 144 (spec docs/superpowers/specs/2026-12-19-apex-spend-bank-storage-design.md): a T1 storage is eaten only after its kind's T2 storage has
+// finished, and only while the total never falls below the T1 capacity the seat had (gSuPeak, the most T1 capacity
+// standing at any look). That is the spec's eaten <= completed-T2 capacity, kept as a peak so a missed election cannot
+// drift a counter.
+Want@ StorEatWant(CCircuitUnit@ unit)
+{
+	Want w;
+	if (ai.GetTunable("apex_stor_up_n", TUNE_STOR_UP_N) <= 0.f)
+		return w;
+	for (int suK = 0; suK < 2; ++suK) {
+		float suT1 = 0.f;
+		float suT2 = 0.f;
+		int suN1 = 0;
+		SuState(suK, suT1, suT2, suN1);
+		if ((suT2 <= 0.f) || (suN1 <= 0))
+			continue;
+		const float suMin = SuMinCap(suK);
+		if (suMin <= 0.f)
+			continue;
+		// the victim: the nearest standing T1 storage of this kind whose loss keeps the total at the peak
+		CCircuitUnit@ suV = null;
+		float suVD = 1e9f;
+		for (int suD = 1; (suD <= Catalog::gDefCount) && (suD < int(gOwnCount.length())); ++suD) {
+			if ((gOwnCount[uint(suD)] <= 0) || !SuKindDef(suD, suK) || (SuCap(suD, suK) > suMin * 1.5f))
+				continue;
+			if ((suT1 - SuCap(suD, suK)) + suT2 < gSuPeak[uint(suK)])
+				continue;
+			array<CCircuitUnit@>@ suUs = ai.GetOwnUnitsOfDef(Catalog::Def(suD), unit.GetPos(ai.frame), 100000.f);
+			if (suUs is null)
+				continue;
+			for (uint suI = 0; suI < suUs.length(); ++suI) {
+				if ((suUs[suI] is null) || ReclaimClaimed(suUs[suI].id, unit.id))
+					continue;
+				const float suDist = suUs[suI].GetPos(ai.frame).distance2D(unit.GetPos(ai.frame));
+				if ((suDist < suVD) && (ReachVictimMul(unit, suUs[suI].GetPos(ai.frame), suD) > 0.f)) {
+					suVD = suDist;
+					@suV = suUs[suI];
+				}
+			}
+		}
+		if (suV is null)
+			continue;
+		const int suVid = int(suV.circuitDef.id);
+		const float suHz = ai.GetTunable("apex_reclaim_amort", TUNE_RECLAIM_AMORT);
+		w.kind = WK_RECLAIM;
+		@w.def = Catalog::Def(suVid);
+		w.pos = suV.GetPos(ai.frame);
+		w.spotId = int(suV.id);
+		w.gain = Catalog::gCostM[suVid] / ((suHz > 1.f) ? suHz : 300.f);
+		w.mCost = 1.f;
+		w.tCost = (Catalog::gCostM[suVid] / 90.f) * WageOf(unit);
+		w.value = w.gain / (w.mCost + w.tCost);
+		const float suHm = ReclaimHandMul(unit);
+		w.gain *= suHm;
+		w.value *= suHm;
+		@w.target = suV;
+		w.retire = true;
+		if (ai.frame >= gSuLogAt[uint(suK)]) {
+			gSuLogAt[uint(suK)] = ai.frame + 30 * SECOND;
+			float suEaten = gSuPeak[uint(suK)] - suT1;
+			if (suEaten < 0.f)
+				suEaten = 0.f;
+			AiLog(Factory::T() + "apex: stor-up t=" + ai.teamId + " kind=" + ((suK == 0) ? "m" : "e") + " t2=" + int(suT2)
+				+ " eat=" + Catalog::Def(suVid).GetName() + " eaten=" + int(suEaten) + "/allowed=" + int(suT2));
+		}
+		return w;
+	}
+	return w;
+}
+
 Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 {
 	Want w;
 	RefreshPlot();
+	{   // apex-patch (local) 144: a T1 storage whose T2 replacement has finished
+		Want@ suW = StorEatWant(unit);
+		if ((suW !is null) && (suW.kind == WK_RECLAIM))
+			return suW;
+	}
 	{
 		float pv = 0.f, pg = 0.f;
 		CCircuitUnit@ pt = PlotVictim(unit, pv, pg);

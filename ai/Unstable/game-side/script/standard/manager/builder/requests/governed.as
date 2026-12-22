@@ -280,7 +280,7 @@ uint NanoWaveCap()
 	if (nwBase <= 0.f)
 		return 0;
 	float nwN = nwBase;
-	if (Market::MetalWasting()) {
+	if (Market::BankRich()) {   // apex-patch (local) 144: the 10% bank rule, not the full-bank test
 		const float nwW = ai.GetTunable("apex_nano_wave_waste", TUNE_NANO_WAVE_WASTE);
 		if (nwW > nwN)
 			nwN = nwW;

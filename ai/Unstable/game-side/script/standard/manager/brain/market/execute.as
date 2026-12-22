@@ -1533,7 +1533,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			if (ai.frame >= gNwLogAt) {
 				gNwLogAt = ai.frame + 30 * SECOND;
 				AiLog("apex: nano-wave t=" + ai.teamId + " live=" + Requests::InFlight(w.def) + " cap=" + nwCap
-					+ " waste=" + (MetalWasting() ? 1 : 0) + " joined=" + gNwJoined + " refused=" + gNwRefused);
+					+ " waste=" + (BankRich() ? 1 : 0) + " joined=" + gNwJoined + " refused=" + gNwRefused);
 			}
 		}
 
@@ -1954,12 +1954,9 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		return cFirst;
 	}
 	if (w.kind == WK_STORE) {
-		// Law 2, a tripwire: his ruling is "Stop making storage" and
-		// ProposeStore proposes nothing -- anything reaching this branch is a
-		// regression re-arming storage from some other path.
-		AiLog("apex: INVARIANT no-storage refused t=" + ai.teamId + " "
-			+ w.def.GetName());
-		return null;
+		// apex-patch (local) 144: ProposeStore offers storage again (the 2026-08-27 tripwire retired with the ruling)
+		const AIFloat3 stAt = OffFactoryExit(ClearOfSpots(w.pos, 120.f));
+		return Requests::Take(unit, w.def, Task::BuildType::CONVERT, Task::Priority::NORMAL, stAt, 120.f, 0.f);
 	}
 	if (w.kind == WK_PLANT) {
 		IUnitTask@ jt = JoinBig(unit, w);

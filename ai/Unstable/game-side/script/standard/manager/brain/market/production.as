@@ -2047,7 +2047,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	// stalls; muted, we read factory duty 38-45% with 28% of all metal
 	// made wasted through the decisive midgame (nanofix-s3). eFeedA below
 	// still prices the stall into every army gain.
-	const bool orcStall = HardEStall() && (OverflowM() <= 0.5f);
+	const bool orcStall = HardEStall() && (OverflowLegacyM() <= 0.5f);   // apex-patch (local) 144: the mute lifts on a full bank, as before
 	if (orcStall) {
 		if (!OpenRaceOn()) {
 			gNoOrder = "e-stall";

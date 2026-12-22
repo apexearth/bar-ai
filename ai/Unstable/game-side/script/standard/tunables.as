@@ -1815,6 +1815,10 @@ const float TUNE_GANT_CREW_N = 2.f;   // apex-patch (local) 142: constructors ou
 const float TUNE_GANT_COM_R = 2500.f;   // apex-patch (local) 142: the host's commander helps its gantry within this reach (0 off)
 const float TUNE_NANO_WAVE = 4.f;   // apex-patch (local) 143: construction-turret sites rising at once per seat (0 = today's rule)
 const float TUNE_NANO_WAVE_WASTE = 8.f;   // apex-patch (local) 143: the same while metal is wasting
+const float TUNE_BANK_FLOOR = 0.10f;   // apex-patch (local) 144: the bank above this share of storage is spare metal (0 = today's 80% rule)
+const float TUNE_BANK_SPEND_S = 60.f;   // apex-patch (local) 144: the spare bank is spent over this many seconds
+const float TUNE_MSTORE_S = 30.f;   // apex-patch (local) 144: T1 metal storage is built while storage holds under this many seconds of income (0 off)
+const float TUNE_STOR_UP_N = 3.f;   // apex-patch (local) 144: completed T1 storages of a kind before its T2 storage is offered (0 off)
 const float TUNE_TEAM_GANTRY = 1.f;   // [toggle 0/1] teamgant.as: a middle seat hosts the team's first gantry on the team's purse and the others pay what it is short (his 10-31)
 const float TUNE_TEAM_PAY = 1.f;   // [toggle 0/1] teamtech.as: the other seats pay the tech seat's shortfall while its advanced lab or its constructors for the team wait on metal (his 10-29); A/B gate, deleted with the result
 
