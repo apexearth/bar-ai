@@ -1080,7 +1080,15 @@ void FlPlaceStep()
 	}
 	uint flBest = 0;
 	float flBd = -1.f;
+	// apex-patch (local) 222: a yard inside an outpost's area is not the defend place while another yard stands (it still counts for repair and alarms)
+	bool flHomeY = false;
+	for (uint flH = 0; flH < gFlYardPos.length(); ++flH) {
+		if (!Market::OnvInOutpost(gFlYardPos[flH]))
+			flHomeY = true;
+	}
 	for (uint flJ = 0; flJ < gFlYardPos.length(); ++flJ) {
+		if (flHomeY && Market::OnvInOutpost(gFlYardPos[flJ]))
+			continue;
 		const float flD = OnMap(flFoe) ? gFlYardPos[flJ].distance2D(flFoe) : 0.f;
 		if ((flBd < 0.f) || (flD < flBd)) {
 			flBd = flD;

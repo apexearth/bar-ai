@@ -2852,3 +2852,7 @@ const float TUNE_WANTTEST = 0.f;   // script: manager/brain/market/wanttest.as
 const float TUNE_AHA_MASS = 1.f;
 // apex-patch (local) 221: [toggle 0/1] a tech 2 outpost's crew also builds a gantry, an anti-nuke (a nuke threat known, nothing covering it) and a silo (home has one, our side of the map), one of each at most per outpost; home's anti-nuke count leaves outpost areas out. 0 = 218 as installed (apex_outpost_grow 0 or apex_outpost 0 turn it off too)
 const float TUNE_OUTPOST_SUPERS = 1.f;
+// apex-patch (local) 222: [toggle 0/1] an outpost by water connected to the enemy gets one shipyard of its own (only when home already owns a water plant outside every outpost, and the outpost's metal income reaches apex_outpost_wet_inc); the fleet's defend place and the sea build-out's anchor leave outpost yards alone. 0 = 221 as installed (apex_outpost_grow 0 or apex_outpost 0 turn it off too)
+const float TUNE_OUTPOST_NAVAL = 1.f;
+const float TUNE_OUTPOST_WET_INC = 10.f;   // [metal/s] apex-patch (local) 222: the outpost's own metal income needed before it buys a yard
+const float TUNE_OUTPOST_WET_R = 900.f;    // [elmos] apex-patch (local) 222: a yard site must lie this near the outpost's centre

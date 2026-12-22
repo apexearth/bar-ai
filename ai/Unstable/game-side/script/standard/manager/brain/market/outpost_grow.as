@@ -107,11 +107,14 @@ int OgrCapCount(int s)
 {
 	OgrScan(false);
 	const bool ogSkipG = OspOn();
+	const bool ogSkipW = OnvOn();   // apex-patch (local) 222: the naval outpost's yard is outside the cap too
 	int ogN = 0;
 	for (uint ogK = 0; ogK < gOgrDefs.length(); ++ogK) {
 		if (gOgrSlot[ogK] != s)
 			continue;
 		if (ogSkipG && IsGantryDef(gOgrDefs[ogK]))
+			continue;
+		if (ogSkipW && (PlantClass(gOgrDefs[ogK]) == PC_WATER))
 			continue;
 		++ogN;
 	}
@@ -150,7 +153,7 @@ bool OgrPlantOk(int s, int d)
 	if (!Catalog::ValidId(d) || Catalog::gMobile[d])
 		return false;
 	if (Catalog::gFloater[d] || (PlantClass(d) == PC_WATER) || PlantMakesShips(d))
-		return false;
+		return OnvYardOk(s, d);   // apex-patch (local) 222: false (as 218) unless it is the one yard of a naval outpost (outpost_naval.as); the mobile anti-nuke strip below is for land plants only
 	// apex-patch (local) 218 review: the owed mobile anti-nuke plant (ProposePlant's anOwed) is sited inside home (AnPlantSiteOk), which this
 	// executor never asks: a plant that makes a mobile anti-nuke stays home-only (gantries and other supers are stripped in OgrShape)
 	const array<int>@ ogB = Catalog::gBuildsList[d];
@@ -260,6 +263,8 @@ AIFloat3 OgrNanoAnchor(int s)
 	for (uint ogK = 0; ogK < gOgrDefs.length(); ++ogK) {
 		if ((gOgrSlot[ogK] != s) || !gOgrDone[ogK])
 			continue;
+		if (OnvOn() && (PlantClass(gOgrDefs[ogK]) == PC_WATER))
+			continue;   // apex-patch (local) 222: a land nano turret is not searched round the outpost's yard
 		const float ogD = gOgrPos[ogK].distance2D(ogC);
 		if (ogD < ogBd) {
 			ogBd = ogD;
@@ -351,7 +356,13 @@ IUnitTask@ OgrExecute(CCircuitUnit@ unit, Want@ w, int s)
 	}
 	if ((ai.frame < gOgrNoAt[s]) && (gOgrNoDef[s] == ogD))
 		return null;
-	const AIFloat3 ogAt = OgrSite(s, w.def, ogPlant || ogBig, ogK == WK_NANO, ogGant ? OspGantGap(w.def) : 0.f);
+	// apex-patch (local) 222: a naval outpost's yard stands at the slot's cached wet site (outpost_naval.as), not on the land ring search
+	const bool ogYard = ogPlant && OnvOn() && IsWetYardDef(w.def);
+	AIFloat3 ogAt;
+	if (ogYard)
+		ogAt = OnvPlaceAt(w.def, s);
+	else
+		ogAt = OgrSite(s, w.def, ogPlant || ogBig, ogK == WK_NANO, ogGant ? OspGantGap(w.def) : 0.f);
 	if (!OnMap(ogAt)) {
 		gOgrNoAt[s] = ai.frame + 10 * SECOND;
 		gOgrNoDef[s] = ogD;
@@ -360,6 +371,10 @@ IUnitTask@ OgrExecute(CCircuitUnit@ unit, Want@ w, int s)
 			AiLog(Factory::T() + "apex: outpost-build t=" + ai.teamId + " id=" + gOpoId[s] + " kind=" + KindName(ogK)
 				+ " def=" + w.def.GetName() + " site=none");
 		}
+		return null;
+	}
+	if (ogYard && YardRefuse(unit, w.def, ogAt)) {   // apex-patch (local) 222: a hand that cannot reach the wet site is not sent (another crew hand may be)
+		OnvSkipLog(s, "reach");
 		return null;
 	}
 	Task::BuildType ogBt = Task::BuildType::FACTORY;
@@ -391,6 +406,8 @@ IUnitTask@ OgrExecute(CCircuitUnit@ unit, Want@ w, int s)
 	if (OgrOutside(s, ogTask))
 		return null;   // folded onto a request standing elsewhere: no outpost hand walks home to it
 	w.pos = ogAt;
+	if (ogYard)
+		OnvGateReset(s);   // apex-patch (local) 222 review: the next hand re-reads the has-one count
 	AiLog(Factory::T() + "apex: outpost-build t=" + ai.teamId + " id=" + gOpoId[s] + " kind=" + KindName(ogK)
 		+ " def=" + w.def.GetName() + " d=" + int(ogAt.distance2D(OpoPos(s))));
 	if (ogC >= 0)   // apex-patch (local) 221

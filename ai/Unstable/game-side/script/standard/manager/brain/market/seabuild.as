@@ -353,7 +353,7 @@ Want@ SeaGrowWant(CCircuitUnit@ sbU)
 	}
 	if ((sbDef is null) || Requests::LiveOfDef(sbDef))
 		return null;
-	CCircuitUnit@ sbY = SbYardOf(sbU.GetPos(ai.frame));
+	CCircuitUnit@ sbY = OnvYardNear(sbU.GetPos(ai.frame));   // apex-patch (local) 222: a T2 yard, the seaplane platform and the naval gantry anchor at a home yard, not an outpost's (SbYardOf with the switch off)
 	if (sbY is null)
 		return null;
 	const AIFloat3 sbSite = ai.FindBuildSiteNear(sbDef, sbY.GetPos(ai.frame), 700.f);
@@ -530,7 +530,7 @@ Want@ SeaT2YardWant(CCircuitUnit@ sbU)
 	}
 	if ((sbDef is null) || Requests::LiveOfDef(sbDef))
 		return null;
-	CCircuitUnit@ sbY = SbYardOf(sbU.GetPos(ai.frame));
+	CCircuitUnit@ sbY = OnvYardNear(sbU.GetPos(ai.frame));   // apex-patch (local) 222: a T2 yard, the seaplane platform and the naval gantry anchor at a home yard, not an outpost's (SbYardOf with the switch off)
 	if (sbY is null)
 		return null;
 	const AIFloat3 sbSite = ai.FindBuildSiteNear(sbDef, sbY.GetPos(ai.frame), 700.f);

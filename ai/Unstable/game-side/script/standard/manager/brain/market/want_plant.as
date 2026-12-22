@@ -4043,6 +4043,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	}
 	const int uid = int(unit.circuitDef.id);
 	const int ogS = OgrAskSlot(unit);   // apex-patch (local) 218: an outpost hand counts only its own base's plants below (-1 = every plant, as before)
+	const bool onvAsk = (ogS >= 0) && OnvWants(ogS);   // apex-patch (local) 222: a naval outpost's hand may propose its one yard (false with the switch off)
 	const array<int>@ builds = Catalog::BuildsOf(uid);
 	// Expansion stream while ground remains, PLUS the production appetite a
 	// new line would serve -- a lost lab re-prices itself from the army gap
@@ -4092,7 +4093,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	}
 	if (gapLeft < 0.f)
 		gapLeft = 0.f;
-	if ((stream + pipeTerm + prodHalf <= 0.05f) && !evOn && !yfMine && !anMine) {   // apex-patch (local) 99w: an owed plant is priced
+	if ((stream + pipeTerm + prodHalf <= 0.05f) && !evOn && !yfMine && !anMine && !onvAsk) {   // apex-patch (local) 99w: an owed plant is priced; 222: and a naval outpost's yard
 		{ PlantSkipNote(unit, -1, "noterm"); return w; }
 	}
 	// None of these varies with the candidate plant; the two flags and the
@@ -4135,6 +4136,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		if (StrikeHoldsPlant(d))
 			continue;   // his 10-24: no air lab in a rush; "stop making factories and just build army from what you have"
 		const bool evAir = evOn && (dClass == PC_AIR);
+		const bool onvY = onvAsk && (dClass == PC_WATER) && OnvYardOk(ogS, d);   // apex-patch (local) 222: this yard is the naval outpost's one
 		if ((yfOwed > 0) && ((dClass != PC_WATER) || !yfMine || ((PlantTier(d) >= 2) != (yfOwed >= 2))))
 			{ PlantSkipNote(unit, d, "yard-first"); continue; }   // apex-patch (local) 99u: the owed yard first
 		if ((anOwed > 0) && ((d != anOwed) || !anMine))
@@ -4144,7 +4146,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		float cBp = 0.f;
 		const float cThr = evAir ? -1.f : CopyLineMps(d, cBp);
 		const bool padCopy = cThr >= 0.f;
-		const bool overD = waterOnly && !evAir && !anMine && ((dClass != PC_WATER) || !(navalEx || yfMine))
+		const bool overD = waterOnly && !evAir && !anMine && ((dClass != PC_WATER) || !(navalEx || yfMine || onvY))
 			&& !LineMixSecond(d);   // 99u/99w; apex-patch (local) 152: the other land class is a second line, not over it
 		if (overD && !padCopy)
 			{ PlantSkipNote(unit, d, "overline"); continue; }
@@ -4193,7 +4195,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		if (Builder::AbortBackoff(d))
 			{ PlantSkipNote(unit, d, "backoff"); continue; }
 		if (dClass == PC_WATER) {
-			if (!NavalLead() && !yfMine)   // 99u: an owed yard is anyone's
+			if (!NavalLead() && !yfMine && !onvY)   // 99u: an owed yard is anyone's; 222: and a naval outpost's one yard
 				continue;
 			if (!PlantMakesShips(d) && (NavShipyardDef() > 0))
 				continue;   // a hover platform is not a navy
@@ -4207,14 +4209,21 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				continue;
 			// A bot con elected to a beach it cannot build from re-elects
 			// the same site forever (unreach-safe x6, no shipyard in 20 min).
-			site = WetPlantSiteFor(Catalog::Def(d),
-					Builder::gHomeSet ? Builder::gHomePos : here, uid, here);
+			if (onvY)   // apex-patch (local) 222: the outpost's own cached wet site, never home's (the shared caches stay home's)
+				site = OnvSite(ogS);
+			else
+				site = WetPlantSiteFor(Catalog::Def(d),
+						Builder::gHomeSet ? Builder::gHomePos : here, uid, here);
 			if (!OnMap(site)) {
 				if (ai.frame >= gNextWetReachLog) {
 					gNextWetReachLog = ai.frame + 60 * SECOND;
 					AiLog("apex: wet-unreach t=" + ai.teamId + " " + unit.circuitDef.GetName()
 						+ " " + Catalog::Def(d).GetName());
 				}
+				continue;
+			}
+			if (onvY && YardRefuse(unit, Catalog::Def(d), site)) {   // apex-patch (local) 222: a hand that cannot reach the outpost's water proposes no yard
+				OnvSkipLog(ogS, "reach");
 				continue;
 			}
 			// A YARD JUST SUNK IS NOT REBUILT INTO THE SAME FLEET (his
@@ -4334,7 +4343,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		float gain = conHalf + prodOwn;
 		// apex-patch (local) 99w: an OWED plant (99u's yard, the anti-nuke plant) is not dropped as worthless: other
 		// plants are held for it, so a near-zero value left nothing proposed at all
-		const bool owedD = (yfMine && (dClass == PC_WATER) && PlantMakesShips(d)) || (anMine && (d == anOwed));
+		const bool owedD = (yfMine && (dClass == PC_WATER) && PlantMakesShips(d)) || (anMine && (d == anOwed)) || onvY;   // apex-patch (local) 222: a naval outpost's yard is gated by income and by home's own yard, so it is not priced out (gain floor, no payback cut)
 		if (owedD) {
 			const float owedFloor = ai.GetTunable("apex_owed_plant_gain", TUNE_OWED_PLANT_GAIN);
 			if (gain < owedFloor)

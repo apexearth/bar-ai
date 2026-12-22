@@ -858,6 +858,7 @@ void OpoUpdate()
 	OpoRecount();
 	OgrTick();   // apex-patch (local) 218: a T1 outpost becomes tech 2 once we own an advanced constructor
 	OpoFound();
+	OnvTick();   // apex-patch (local) 222: each live outpost's wet yard site, at founding and every tick
 	OpoPublish();
 	if (CrewSplitOn()) {
 		CrewRefresh();
