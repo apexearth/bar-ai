@@ -1985,6 +1985,11 @@ const float TUNE_COM_CLOAK_GUARD = 1.f;   // [toggle 0/1] apex-patch (local) 160
 const float TUNE_COM_CLOAK_R = 3.f;   // apex-patch (local) 160: cloak guard reach, in D-gun ranges
 const float TUNE_COM_CLOAK_E = 300.f;   // apex-patch (local) 160: the guard cloaks at his D-gun cost plus this much energy, and drops it below the D-gun cost
 const float TUNE_COM_CLOAK_M = 1500.f;   // apex-patch (local) 160: an armed mobile enemy of this metal cost also draws the cloak
+const float TUNE_COM_CLOAK_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 200: the commander holds fire, stops and cloaks before he walks to a T3 unit, and stays quiet while one is near (0 = as before 200)
+const float TUNE_COM_CLOAK_WAIT_S = 5.f;   // apex-patch (local) 200: seconds he must be quiet (no shot, no job, no order) before the walk (the game refuses a cloak for 4.3 s after a decloak it forced, such as a shot)
+const float TUNE_COM_CLOAK_LATE_S = 8.f;   // apex-patch (local) 200: he sets off uncloaked after this many seconds if the quiet is not reached
+const float TUNE_COM_CLOAK_PREP_S = 30.f;   // apex-patch (local) 200: one guard prep (held quiet before a T3 unit) lasts at most this many seconds without a hunt starting
+const float TUNE_COM_CLOAK_REST_S = 60.f;   // apex-patch (local) 200: after a prep ran out, no new prep for this many seconds (the old guard, cloak only, applies)
 const float TUNE_COM_BUSY = 1.f;   // [toggle 0/1] apex-patch (local) 160: an idle commander assists or guards inside the base (0 = off)
 const float TUNE_CON_HELP = 1.f;   // [toggle 0/1] apex-patch (local) 161: a constructor that waits assists a busy one, guards a factory with a queue, or patrols the base (0 = off)
 const float TUNE_CON_HELP_S = 10.f;   // apex-patch (local) 161: seconds a constructor waits before it helps

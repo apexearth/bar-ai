@@ -112,7 +112,7 @@ void CommWatch()
 	CgTick(u);   // apex-patch (local) 160: before the early returns, so a cloak we set is always dropped in time
 	if (ChTick(u))
 		return;
-	if (CfTick(u))   // apex-patch (local) 113: walking to the front, fighting there, or home healing
+	if (!CcfStill(u) && CfTick(u))   // apex-patch (local) 113: walking to the front, fighting there, or home healing (200: not while the guard holds him quiet)
 		return;
 	IUnitTask@ t = u.task;
 	const int tt = (t is null) ? -1 : int(t.GetType());
