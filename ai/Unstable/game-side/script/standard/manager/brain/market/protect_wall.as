@@ -1291,16 +1291,67 @@ int gHfSuperLogAt = 0;
 // review 108f: the last frame the heavy was refused as unaffordable (cap, energy, estall), and the last hoist
 int gHfPoorAt = -999999;
 int gHfTryAt = -999999;
+// apex-patch (local) 208: when the hold began (or the heavy count last rose), the heavy count then, the end of a timed release, the log state
+int gHfHoldSince = -1;
+int gHfHaveSeen = 0;
+int gHfFreeUntil = -999999;
+int gHfFreeLogAt = 0;
+bool gHfWasFree = false;
 bool HfSuperHold(CCircuitUnit@ hsU)
 {
-	if ((ai.GetTunable("apex_hfront_super_wait", TUNE_HFRONT_SUPER_WAIT) <= 0.f) || !HfPressedNow())
+	if ((ai.GetTunable("apex_hfront_super_wait", TUNE_HFRONT_SUPER_WAIT) <= 0.f) || !HfPressedNow()) {
+		gHfHoldSince = -1;   // apex-patch (local) 208: the front is no longer pressed, the count starts again
+		gHfWasFree = false;
 		return false;
-	if (ai.frame - gHfPoorAt < 30 * SECOND)   // review 108f: a heavy we cannot afford holds nothing back
+	}
+	if (ai.frame - gHfPoorAt < 30 * SECOND) {   // review 108f: a heavy we cannot afford holds nothing back
+		gHfHoldSince = -1;   // apex-patch (local) 208: time not holding does not count
 		return false;
-	if (HfHave() >= HfWant())
+	}
+	if (HfHave() >= HfWant()) {
+		gHfHoldSince = -1;
 		return false;
-	if (HfPick(hsU, true) is null)
+	}
+	if (HfPick(hsU, true) is null) {
+		gHfHoldSince = -1;
 		return false;
+	}
+	// apex-patch (local) 208: the hold lets go while metal floats, and after standing too long with no new heavy
+	{
+		const float hsFloat = ai.GetTunable("apex_hfront_super_float", TUNE_HFRONT_SUPER_FLOAT);
+		const float hsShare = (Eco::MStor() > 1.f) ? (Eco::MCur() / Eco::MStor()) : 0.f;
+		const int hsMaxF = int(ai.GetTunable("apex_hfront_super_max_s", TUNE_HFRONT_SUPER_MAX_S)) * SECOND;
+		string hsFreeWhy = "";
+		if ((hsFloat > 0.f) && (hsShare >= hsFloat)) {
+			hsFreeWhy = "float";
+			gHfHoldSince = -1;   // not holding: the count starts again
+		} else if (hsMaxF > 0) {
+			if (ai.frame < gHfFreeUntil) {
+				gHfHoldSince = gHfFreeUntil;   // the hold's count starts when the free window ends
+				gHfHaveSeen = HfHave();
+				hsFreeWhy = "timeout";
+			} else {
+				if ((gHfHoldSince < 0) || (HfHave() > gHfHaveSeen))
+					gHfHoldSince = ai.frame;
+				gHfHaveSeen = HfHave();
+				if (ai.frame - gHfHoldSince >= hsMaxF) {
+					gHfFreeUntil = ai.frame + hsMaxF;
+					gHfHoldSince = gHfFreeUntil;
+					hsFreeWhy = "timeout";
+				}
+			}
+		}
+		if (hsFreeWhy != "") {
+			if (!gHfWasFree || (ai.frame >= gHfFreeLogAt)) {
+				gHfFreeLogAt = ai.frame + 60 * SECOND;
+				AiLog("apex: hfront-super-free t=" + ai.teamId + " why=" + hsFreeWhy + " share=" + int(hsShare * 100.f)
+					+ " have=" + HfHave() + " want=" + HfWant());
+			}
+			gHfWasFree = true;
+			return false;
+		}
+		gHfWasFree = false;
+	}
 	if (ai.frame >= gHfSuperLogAt) {
 		gHfSuperLogAt = ai.frame + 30 * SECOND;
 		AiLog("apex: hfront-super-hold t=" + ai.teamId + " have=" + HfHave() + " want=" + HfWant()

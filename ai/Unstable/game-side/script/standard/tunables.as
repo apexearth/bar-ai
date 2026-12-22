@@ -1601,6 +1601,10 @@ const float TUNE_HFRONT_PRESCREEN_WAIT = 360.f;
 const float TUNE_HFRONT_AFFORD_PRESSED_S = 180.f;
 // apex-patch (local) 108f: no super (LRPC and the like) for a hand that could build an owed heavy at a pressed front
 const float TUNE_HFRONT_SUPER_WAIT = 1.f;
+// apex-patch (local) 208: the hold lets go while this bot's metal storage is at least this full (0 = never on float)
+const float TUNE_HFRONT_SUPER_FLOAT = 0.5f;
+// apex-patch (local) 208: the hold lets go for this long after standing this long with no new heavy (0 = no limit)
+const float TUNE_HFRONT_SUPER_MAX_S = 180.f;
 // apex-patch (local) 113: bombers pause while the front is pressed (and apex_bomb_pause_hold_s after); Dragon and
 // Tyrannus are kept. The commander's early tower facing the enemy, and his front fight for the opening.
 const float TUNE_BOMB_PAUSE = 1.f;
