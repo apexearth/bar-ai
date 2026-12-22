@@ -3143,6 +3143,42 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			}
 		}
 	}
+	// apex-patch (local) 159: a tower on the rim where raids came from, by the leak tower's forced path
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && RdpOn()) {
+		RdpRefresh();
+		CCircuitDef@ rpxGun = null;
+		if (gRdpOk)
+			@rpxGun = RdpPick(unit);
+		if ((rpxGun !is null) && !CrewIsField(unit)
+			&& (WalkSecTo(unit, gRdpPos) <= ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S))) {
+			const int rpxD = int(rpxGun.id);
+			const float rpxHor = ai.GetTunable("apex_hfront_afford_s", TUNE_HFRONT_AFFORD_S);
+			string rpxWhy = "";
+			if (Catalog::gCostM[rpxD] > EcoPowerM() * rpxHor)
+				rpxWhy = "cap";
+			else if (Eco::EInc() * rpxHor < Catalog::gCostE[rpxD])
+				rpxWhy = "energy";
+			else if (HardEStall())
+				rpxWhy = "estall";
+			if (rpxWhy.length() == 0) {
+				Want@ rpxW = Want();
+				rpxW.kind = WK_PROTECT;
+				rpxW.spotId = PROT_DEF;
+				@rpxW.def = rpxGun;
+				rpxW.pos = gRdpPos;
+				rpxW.posted = true;
+				const AIFloat3 rpxUAt = unit.GetPos(ai.frame);
+				const float rpxSpd = Catalog::gSpeed[int(unit.circuitDef.id)];
+				ValueOf(rpxD, 1.f, (rpxSpd > 1.f) ? (rpxUAt.distance2D(gRdpPos) / rpxSpd) : 30.f,
+						Catalog::gBuildPower[int(unit.circuitDef.id)], rpxW, true);
+				ranked.insertAt(0, rpxW);
+				RdpNoteOrder();
+				why = "raidpost";
+				coverPush = true;
+				RdpLog(uint(gRdpSec * 2 + gRdpDom), gRdpPos, gRdpHave, gRdpMax, rpxGun.GetName(), "order");
+			}
+		}
+	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && BaseFrontOn() && PlantFramed()) {
 		BaseFrontRefresh();
 		const AIFloat3 uAt = unit.GetPos(ai.frame);
@@ -3640,7 +3676,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	if ((bdhSnap.length() > 1) && (ranked.length() > 0) && (why != "draw") && (why != "ladder")
 		&& (why != "estall") && (why != "aa") && (why != "defpanic") && (why != "penned")
 		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen")   // 108: a floor, not a ticket
-		&& (why != "leaktower") && (why != "comllt"))   // 111: likewise; review 113: his tower too
+		&& (why != "leaktower") && (why != "raidpost") && (why != "comllt"))   // 111: likewise; review 113: his tower too; 159
 	{
 		const int hk = ranked[0].kind;
 		if (((hk == WK_NANO) && !Brain::BudgetHoldPasses(Brain::BDH_BPHOIST, Brain::BUILDPOWER, uint(unit.id)))
@@ -4176,7 +4212,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				gIncGun[int(unit.id)] = (depth == 0)
 						&& ((why == "cover") || (why == "aa") || (why == "defpanic")
 							// apex-patch (local) 118: the forced front-tower order, priced near 0, was dropped by the next election
-							|| (((why == "heavyfront") || (why == "heavyscreen") || (why == "leaktower") || (why == "gantguard"))   // 142
+							|| (((why == "heavyfront") || (why == "heavyscreen") || (why == "leaktower") || (why == "raidpost") || (why == "gantguard"))   // 142; 159
 								&& (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_DEF)
 								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f)));
 				// The walk this job started with, so a later election can ask

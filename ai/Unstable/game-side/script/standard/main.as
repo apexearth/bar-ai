@@ -552,6 +552,7 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 		return;
 	if (WasFinished(int(unit.id))) {
 		Market::AatNoteLoss(unit.GetPos(ai.frame), cdef, attackerDef);
+		Market::RdpNoteLoss(unit.GetPos(ai.frame), cdef, attackerDef);   // apex-patch (local) 159
 		Military::HuntNoteDeath(unit.GetPos(ai.frame), cdef.costM, true, true);
 		Military::WindowNoteDeath(int(cdef.id), unit.GetPos(ai.frame), cdef.costM, true, true);
 		Military::SiegeNoteDeath(unit.GetPos(ai.frame), cdef.costM, true, true);

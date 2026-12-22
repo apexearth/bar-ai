@@ -1847,6 +1847,12 @@ const float TUNE_ESTORE_SECS = 15.f;   // apex-patch (local) 157: seconds of ene
 const float TUNE_MSTORE_HOLD = 1.f;   // [toggle 0/1] apex-patch (local) 157: no new T1 metal storage while the seat has no energy storage standing or while metal is short (0 = off)
 const float TUNE_CONV_GAP_CAP = 1.f;   // [toggle 0/1] apex-patch (local) 158: while metal is short the converters in flight per tier are sized to the gap, and T1 hands help on a big one (0 = 155 and 156 as they were)
 const float TUNE_CONV_T1_RELIEF_N = 2.f;   // apex-patch (local) 158: T1 hands may build converters while the gap is the T2 in flight plus this many advanced converters
+const float TUNE_RAID_POSTS = 1.f;   // [toggle 0/1] apex-patch (local) 159: after apex_raidmem_from_s, raided sectors get towers on the base rim facing them (0 = off)
+const float TUNE_RAIDMEM_FROM_S = 600.f;   // apex-patch (local) 159: game seconds from which losses to an enemy are booked to a sector
+const float TUNE_RAIDMEM_HALF_S = 900.f;   // apex-patch (local) 159: half-life of a sector's lost metal
+const float TUNE_RAID_POST_M = 800.f;   // apex-patch (local) 159: metal lost in a sector and domain that qualifies it for a post (two raids also do)
+const float TUNE_RAID_POST_COVER = 1.5f;   // apex-patch (local) 159: the post wants tower metal near it of this x the sector's biggest raid
+const float TUNE_RAID_POST_MAX = 4.f;   // apex-patch (local) 159: towers per domain per post at most
 const float TUNE_HANDS_RICH = 1.f;   // [toggle 0/1] apex-patch (local) 154: while the bank is rich, hands are bought by the metal pull, not held by the army share, and the converter floor pauses (0 = off)
 const float TUNE_HANDS_PULL_FRAC = 0.6f;   // apex-patch (local) 154: a rich bank buys hands while the metal pull is under this share of the income
 const float TUNE_ROTATE = 1.f;   // [toggle 0/1] apex-patch (local) 153: combat units' prices are scaled by a per-seat freshness that drops when ordered and recovers while not (0 = off)

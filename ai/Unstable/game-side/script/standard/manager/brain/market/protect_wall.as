@@ -1280,6 +1280,7 @@ int HfWant()
 bool HfKeepWhy(const string& in hkWhy)
 {
 	return (hkWhy == "heavyfront") || (hkWhy == "heavyscreen") || (hkWhy == "leaktower")
+		|| (hkWhy == "raidpost")   // apex-patch (local) 159
 		|| (hkWhy == "comllt")   // apex-patch (local) 113
 		|| (hkWhy == "gantguard")   // apex-patch (local) 142
 		|| (hkWhy == "isthisle") || (hkWhy == "isthjoin");   // apex-patch (local) 126 (132: isthjoin): a priced-at-zero island item or complex still goes
@@ -1870,6 +1871,392 @@ void LwLog(const string& in lwDef, bool lwForce)
 		+ " have=" + gLwHave + " fwd=" + formatFloat(gLwFwd, "", 0, 2) + " refused=" + gLwRefusedN);
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 159 (spec docs/superpowers/specs/2026-12-19-apex-raid-posts-design.md): RAIDS ARE REMEMBERED, AND THE SIDE THEY
+// CAME FROM GETS TOWERS (user 2026-12-19: "after 10 mins or so in an established game, raids will come from different
+// directions. ai needs to remember where they came from and build t1 and/or t2 ground and air static defenses there").
+// Eight 45 degree sectors round the base centre, ground and air each; a loss of ours to an enemy within the base radius + 800 is
+// booked to the victim's sector. A qualifying sector gets towers on the rim along its bisector, by 111's forced-front path.
+// ACCEPTED: the victim's position stands in for the raid's direction.
+//------------------------------------------------------------------------------
+const float RDP_PI = 3.14159265f;
+const int RDP_HOLD = 90 * SECOND;     // an order holds the seat's next one this long, and is refused if no tower stands by then
+const int RDP_PEND = 180 * SECOND;    // an order counts toward its post's towers this long
+const int RDP_TRIED = 300 * SECOND;   // a refused post waits this long
+array<float> gRdmLost(16, 0.f);
+array<int> gRdmLostAt(16, 0);
+array<float> gRdmRaids(16, 0.f);   // apex-patch (local) 159: decayed like the lost metal
+array<float> gRdmBig(16, 0.f);
+array<float> gRdmCur(16, 0.f);
+array<int> gRdmLast(16, -999999);
+array<bool> gRdmQual(16, false);
+array<int> gRdpG1L;
+array<int> gRdpG1H;
+array<int> gRdpG2;
+array<int> gRdpA1L;
+array<int> gRdpA1H;
+array<int> gRdpA2;
+array<int> gRdpGAll;
+array<int> gRdpAAll;
+bool gRdpIdsOk = false;
+array<AIFloat3> gRdpOrdAt;
+array<int> gRdpOrdFrame;
+array<int> gRdpOrdDom;
+array<AIFloat3> gRdpTriedAt;
+array<int> gRdpTriedFrame;
+array<int> gRdpTriedDom;   // apex-patch (local) 159: a refused ground post does not bar the air one
+int gRdpAt = -999999;
+bool gRdpOk = false;
+AIFloat3 gRdpPos;
+int gRdpDom = 0;
+int gRdpSec = 0;
+int gRdpHave = 0;
+float gRdpCover = 0.f;
+float gRdpMax = 0.f;
+int gRdpRefused = 0;
+
+bool RdpOn()
+{
+	return ai.GetTunable("apex_raid_posts", TUNE_RAID_POSTS) > 0.f;
+}
+
+void RdpAdd(array<int>& rdL, const string& in rdN)
+{
+	CCircuitDef@ rdD = ai.GetCircuitDef(rdN);
+	if (rdD !is null)
+		rdL.insertLast(int(rdD.id));
+}
+
+// every name is in the unitdefs; a def a game lacks is simply not in its list
+void RdpIds()
+{
+	if (gRdpIdsOk)
+		return;
+	gRdpIdsOk = true;
+	RdpAdd(gRdpG1L, "armllt");
+	RdpAdd(gRdpG1L, "corllt");
+	RdpAdd(gRdpG1L, "leglht");
+	RdpAdd(gRdpG1H, "armhlt");
+	RdpAdd(gRdpG1H, "corhlt");
+	RdpAdd(gRdpG1H, "legdtr");
+	RdpAdd(gRdpG2, "armpb");
+	RdpAdd(gRdpG2, "corvipe");
+	RdpAdd(gRdpG2, "legapopupdef");
+	RdpAdd(gRdpA1L, "armrl");
+	RdpAdd(gRdpA1L, "corrl");
+	RdpAdd(gRdpA1L, "legrl");
+	RdpAdd(gRdpA1H, "armcir");
+	RdpAdd(gRdpA1H, "cormadsam");
+	RdpAdd(gRdpA1H, "legrhapsis");
+	RdpAdd(gRdpA2, "armflak");
+	RdpAdd(gRdpA2, "corflak");
+	RdpAdd(gRdpA2, "legflak");
+	for (uint rdI = 0; rdI < gRdpG1L.length(); ++rdI)
+		gRdpGAll.insertLast(gRdpG1L[rdI]);
+	for (uint rdI = 0; rdI < gRdpG1H.length(); ++rdI)
+		gRdpGAll.insertLast(gRdpG1H[rdI]);
+	for (uint rdI = 0; rdI < gRdpG2.length(); ++rdI)
+		gRdpGAll.insertLast(gRdpG2[rdI]);
+	for (uint rdI = 0; rdI < gRdpA1L.length(); ++rdI)
+		gRdpAAll.insertLast(gRdpA1L[rdI]);
+	for (uint rdI = 0; rdI < gRdpA1H.length(); ++rdI)
+		gRdpAAll.insertLast(gRdpA1H[rdI]);
+	for (uint rdI = 0; rdI < gRdpA2.length(); ++rdI)
+		gRdpAAll.insertLast(gRdpA2[rdI]);
+}
+
+const array<int>@ RdpAll(int rdDom)
+{
+	if (rdDom == 1)
+		return gRdpAAll;
+	return gRdpGAll;
+}
+
+// cls 0 = the light T1 tower, 1 = the T1 heavy, 2 = the T2 tower
+const array<int>@ RdpList(int rdDom, int rdCls)
+{
+	if (rdDom == 1) {
+		if (rdCls == 0)
+			return gRdpA1L;
+		if (rdCls == 1)
+			return gRdpA1H;
+		return gRdpA2;
+	}
+	if (rdCls == 0)
+		return gRdpG1L;
+	if (rdCls == 1)
+		return gRdpG1H;
+	return gRdpG2;
+}
+
+int RdpSector(const AIFloat3& in rdAt, const AIFloat3& in rdC)
+{
+	const float rdA = atan2(rdAt.z - rdC.z, rdAt.x - rdC.x) + RDP_PI;
+	int rdS = int(rdA / (RDP_PI * 0.25f));
+	if (rdS > 7)
+		rdS = 7;
+	if (rdS < 0)
+		rdS = 0;
+	return rdS;
+}
+
+float RdpLostNow(uint rdK)
+{
+	const float rdHalf = ai.GetTunable("apex_raidmem_half_s", TUNE_RAIDMEM_HALF_S) * float(SECOND);
+	if (rdHalf <= 1.f)
+		return gRdmLost[rdK];
+	return gRdmLost[rdK] * pow(0.5f, float(ai.frame - gRdmLostAt[rdK]) / rdHalf);
+}
+
+// apex-patch (local) 159: raid count and the biggest raid fade with the lost metal's half-life (both are stamped by gRdmLostAt)
+float RdpFadeNow(uint rdK)
+{
+	const float rdHalf = ai.GetTunable("apex_raidmem_half_s", TUNE_RAIDMEM_HALF_S) * float(SECOND);
+	if (rdHalf <= 1.f)
+		return 1.f;
+	return pow(0.5f, float(ai.frame - gRdmLostAt[rdK]) / rdHalf);
+}
+
+float RdpRaidsNow(uint rdK)
+{
+	return gRdmRaids[rdK] * RdpFadeNow(rdK);
+}
+
+float RdpBigNow(uint rdK)
+{
+	return gRdmBig[rdK] * RdpFadeNow(rdK);
+}
+
+// apex-patch (local) 159: our standing defence metal of ONE domain near the post (AA for air, ground guns for ground)
+float RdpCoverM(const AIFloat3& in rdP, float rdR, int rdDom)
+{
+	const array<int>@ rdL = RdpAll(rdDom);
+	float rdM = 0.f;
+	for (uint rdI = 0; rdI < gProtPos[PROT_DEF].length(); ++rdI) {
+		if (rdI >= gProtDefId[PROT_DEF].length())
+			break;
+		const int rdD = gProtDefId[PROT_DEF][rdI];
+		if ((rdD <= 0) || (rdD > Catalog::gDefCount) || (rdL.find(rdD) < 0))
+			continue;
+		if (gProtPos[PROT_DEF][rdI].distance2D(rdP) < rdR)
+			rdM += Catalog::gCostM[rdD];
+	}
+	return rdM;
+}
+
+bool RdpBooking()
+{
+	return RdpOn() && Base::gAnchorSet
+		&& (float(ai.frame) >= ai.GetTunable("apex_raidmem_from_s", TUNE_RAIDMEM_FROM_S) * float(SECOND));
+}
+
+// Our finished building or constructor killed by an identified (or shell-named) enemy, main.as UnitDestroyedByInner.
+void RdpNoteLoss(const AIFloat3& in rdAt, const CCircuitDef@ rdMine, const CCircuitDef@ rdAtk)
+{
+	if ((rdMine is null) || (rdAtk is null) || (rdMine.costM <= 0.f) || !RdpBooking() || !OnMap(rdAt))
+		return;
+	if (Catalog::gMobile[int(rdMine.id)] && !Catalog::gBuilder[int(rdMine.id)])
+		return;
+	if (rdAt.distance2D(Base::gAnchor) > BaseR() + 800.f)
+		return;
+	const uint rdK = uint(RdpSector(rdAt, Base::gAnchor) * 2 + (rdAtk.IsAbleToFly() ? 1 : 0));
+	gRdmRaids[rdK] = RdpRaidsNow(rdK);   // 159: fade to now before the stamp moves
+	gRdmBig[rdK] = RdpBigNow(rdK);
+	gRdmLost[rdK] = RdpLostNow(rdK) + rdMine.costM;
+	gRdmLostAt[rdK] = ai.frame;
+	if (ai.frame - gRdmLast[rdK] > 60 * SECOND) {
+		gRdmRaids[rdK] += 1.f;
+		gRdmCur[rdK] = 0.f;
+	}
+	gRdmCur[rdK] += rdMine.costM;
+	if (gRdmCur[rdK] > gRdmBig[rdK])
+		gRdmBig[rdK] = gRdmCur[rdK];
+	gRdmLast[rdK] = ai.frame;
+}
+
+// on the base rim along the sector's bisector, pulled inward until it is on the map
+AIFloat3 RdpPostAt(int rdSec)
+{
+	const float rdAng = (float(rdSec) + 0.5f) * (RDP_PI * 0.25f) - RDP_PI;
+	float rdR = BaseR();
+	AIFloat3 rdP = Base::gAnchor + AIFloat3(cos(rdAng), 0.f, sin(rdAng)) * rdR;
+	for (int rdI = 0; (rdI < 8) && !OnMap(rdP); ++rdI) {
+		rdR *= 0.8f;
+		rdP = Base::gAnchor + AIFloat3(cos(rdAng), 0.f, sin(rdAng)) * rdR;
+	}
+	return rdP;
+}
+
+bool RdpStageT2()
+{
+	for (uint rdI = 0; rdI < Factory::gFacUnits.length(); ++rdI) {
+		CCircuitUnit@ rdF = Factory::gFacUnits[rdI];
+		if ((rdF is null) || (rdF.circuitDef is null))
+			continue;
+		if (PlantTier(int(rdF.circuitDef.id)) >= 2)
+			return true;
+	}
+	return false;
+}
+
+int RdpOrdNear(const AIFloat3& in rdP, float rdR, int rdWithin, int rdDom)
+{
+	int rdN = 0;
+	for (uint rdI = 0; rdI < gRdpOrdAt.length(); ++rdI)
+		if ((ai.frame - gRdpOrdFrame[rdI] < rdWithin) && (gRdpOrdDom[rdI] == rdDom) && (gRdpOrdAt[rdI].distance2D(rdP) <= rdR))
+			++rdN;
+	return rdN;
+}
+
+int RdpOrdRecent(int rdWithin)
+{
+	int rdN = 0;
+	for (uint rdI = 0; rdI < gRdpOrdFrame.length(); ++rdI)
+		if (ai.frame - gRdpOrdFrame[rdI] < rdWithin)
+			++rdN;
+	return rdN;
+}
+
+bool RdpTried(const AIFloat3& in rdP, int rdDom)
+{
+	for (uint rdI = 0; rdI < gRdpTriedAt.length(); ++rdI)
+		if ((gRdpTriedDom[rdI] == rdDom) && (gRdpTriedAt[rdI].distance2D(rdP) <= 400.f))
+			return true;
+	return false;
+}
+
+// an order with no tower of its domain standing near it after RDP_HOLD was refused: the post waits RDP_TRIED (111's rule)
+void RdpSettle()
+{
+	for (int rdI = int(gRdpOrdAt.length()) - 1; rdI >= 0; --rdI) {
+		const uint rdK = uint(rdI);
+		if (ai.frame - gRdpOrdFrame[rdK] < RDP_HOLD)
+			continue;
+		array<AIFloat3> rdNear;
+		HfStanding(RdpAll(gRdpOrdDom[rdK]), gRdpOrdAt[rdK], 300.f, rdNear);
+		if (rdNear.length() > 0)
+			continue;
+		gRdpTriedAt.insertLast(gRdpOrdAt[rdK]);
+		gRdpTriedFrame.insertLast(ai.frame);
+		gRdpTriedDom.insertLast(gRdpOrdDom[rdK]);   // 159
+		gRdpOrdAt.removeAt(rdK);
+		gRdpOrdFrame.removeAt(rdK);
+		gRdpOrdDom.removeAt(rdK);
+		++gRdpRefused;
+	}
+	for (int rdI = int(gRdpTriedAt.length()) - 1; rdI >= 0; --rdI)
+		if (ai.frame - gRdpTriedFrame[uint(rdI)] >= RDP_TRIED) {
+			gRdpTriedAt.removeAt(uint(rdI));
+			gRdpTriedFrame.removeAt(uint(rdI));
+			gRdpTriedDom.removeAt(uint(rdI));   // 159
+		}
+}
+
+void RdpLog(uint rdK, const AIFloat3& in rdP, int rdHave, float rdWant, const string& in rdDef, const string& in rdWhy)
+{
+	AiLog(Factory::T() + "apex: raid-mem t=" + ai.teamId + " sec=" + (rdK / 2) + " dom=" + (((rdK % 2) == 1) ? "air" : "ground")
+		+ " raids=" + int(RdpRaidsNow(rdK) + 0.5f) + " lost=" + int(RdpLostNow(rdK)) + " big=" + int(RdpBigNow(rdK))
+		+ " post=" + int(rdP.x) + "," + int(rdP.z) + " have=" + rdHave + " want=" + int(rdWant) + " def=" + rdDef
+		+ " why=" + rdWhy);
+}
+
+// Every 5 s: the qualifying sector and domain with the most metal lost that still wants towers.
+void RdpRefresh()
+{
+	if (ai.frame - gRdpAt < 5 * SECOND)
+		return;
+	gRdpAt = ai.frame;
+	gRdpOk = false;
+	if (!RdpBooking())
+		return;
+	RdpIds();
+	RdpSettle();
+	if (RdpOrdRecent(RDP_HOLD) > 0)
+		return;   // one post order in flight per seat
+	const float rdM = ai.GetTunable("apex_raid_post_m", TUNE_RAID_POST_M);
+	const float rdCovK = ai.GetTunable("apex_raid_post_cover", TUNE_RAID_POST_COVER);
+	const float rdMax = ai.GetTunable("apex_raid_post_max", TUNE_RAID_POST_MAX);
+	float rdBest = 0.f;
+	for (uint rdK = 0; rdK < 16; ++rdK) {
+		if (gRdmLast[rdK] < 0)
+			continue;
+		const float rdL = RdpLostNow(rdK);
+		if ((RdpRaidsNow(rdK) < 1.5f) && (rdL < rdM))   // 159: two raids, faded, still read 1.5+ for a while
+			continue;
+		const int rdSec = int(rdK / 2);
+		const int rdDom = int(rdK % 2);
+		const AIFloat3 rdP = RdpPostAt(rdSec);
+		if (!gRdmQual[rdK]) {
+			gRdmQual[rdK] = true;
+			RdpLog(rdK, rdP, -1, rdMax, "-", "qualifies");
+		}
+		if (!OnMap(rdP) || RdpTried(rdP, rdDom))
+			continue;
+		if (MetalShort(0.f) && (ai.frame - gRdmLast[rdK] >= 120 * SECOND))
+			continue;
+		const float rdCov = RdpCoverM(rdP, 600.f, rdDom);
+		if (rdCov >= rdCovK * RdpBigNow(rdK))
+			continue;
+		array<AIFloat3> rdStand;
+		HfStanding(RdpAll(rdDom), rdP, 600.f, rdStand);
+		const int rdHave = int(rdStand.length()) + RdpOrdNear(rdP, 600.f, RDP_PEND, rdDom);
+		if (float(rdHave) >= rdMax)
+			continue;
+		if (rdL <= rdBest)
+			continue;
+		rdBest = rdL;
+		gRdpOk = true;
+		gRdpPos = rdP;
+		gRdpDom = rdDom;
+		gRdpSec = rdSec;
+		gRdpHave = rdHave;
+		gRdpCover = rdCov;
+		gRdpMax = rdMax;
+	}
+}
+
+// This hand's tower for the post: the stage's own, else the T1 heavy once a light one stands, else the light one.
+CCircuitDef@ RdpPick(CCircuitUnit@ rdU)
+{
+	RdpIds();
+	const array<int>@ rdB = Catalog::BuildsOf(int(rdU.circuitDef.id));
+	if (rdB is null)
+		return null;
+	array<AIFloat3> rdLight;
+	HfStanding(RdpList(gRdpDom, 0), gRdpPos, 600.f, rdLight);
+	array<int> rdOrd;
+	if (RdpStageT2()) {
+		rdOrd.insertLast(2);
+		rdOrd.insertLast(1);
+		rdOrd.insertLast(0);
+	} else {
+		if (rdLight.length() > 0)
+			rdOrd.insertLast(1);
+		rdOrd.insertLast(0);
+	}
+	for (uint rdI = 0; rdI < rdOrd.length(); ++rdI) {
+		const array<int>@ rdL = RdpList(gRdpDom, rdOrd[rdI]);
+		for (uint rdJ = 0; rdJ < rdL.length(); ++rdJ) {
+			if ((rdL[rdJ] > 0) && (rdB.find(rdL[rdJ]) >= 0) && Catalog::gAvailable[rdL[rdJ]])
+				return Catalog::Def(rdL[rdJ]);
+		}
+	}
+	return null;
+}
+
+void RdpNoteOrder()
+{
+	for (int rdI = int(gRdpOrdAt.length()) - 1; rdI >= 0; --rdI)
+		if (ai.frame - gRdpOrdFrame[uint(rdI)] >= RDP_PEND) {
+			gRdpOrdAt.removeAt(uint(rdI));
+			gRdpOrdFrame.removeAt(uint(rdI));
+			gRdpOrdDom.removeAt(uint(rdI));
+		}
+	gRdpOrdAt.insertLast(gRdpPos);
+	gRdpOrdFrame.insertLast(ai.frame);
+	gRdpOrdDom.insertLast(gRdpDom);
+	gRdpOk = false;   // 159: one order per refresh; the next waits for RdpRefresh (which holds RDP_HOLD)
+}
 void HfLog(const string& in hfEv, const string& in hfDef, const AIFloat3& in hfP, bool hfForce)
 {
 	if (!hfForce && (ai.frame < gHfLogAt))
