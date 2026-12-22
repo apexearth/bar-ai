@@ -18,6 +18,8 @@ const string TV_FALG = "falg";     // ... the turrets alone
 const string TV_FALN = "faln";     // + a seat's number: this seat's ground army near that seat's hold point
 const string TV_FALF = "falf";     // the leader's frame
 const string TV_FALT = "falt";     // the seat the leader's alarm is at, -1 = none
+const string TV_FALS = "fals";     // apex-patch (local) 213: the frame this seat's current ask began, -1 = not asking
+const string TV_FALR = "falr";     // apex-patch (local) 213: the frame this seat's rest ends (it cannot ask before)
 
 const float FAL_MIN_M = 3000.f;    // an army, not a raid
 const float FAL_FOE_R = 2500.f;
@@ -40,6 +42,10 @@ int gFalGroups = 0;                // main groups sent there this tick
 int gFalLogAt = 0;
 int gFalAskAt = 0;                 // apex-patch (local) 212: the frame this seat began to ask
 int gFalRestTo = 0;                // ... and it cannot ask again before this frame (after an alarm that timed out)
+float gFalRestFoe = 0.f;           // apex-patch (local) 213: the enemy seen at the hold point when the front's rest began (a surge is measured against it)
+bool gFalWasRest = false;          // ... the last tick was inside a rest
+int gFalBaseAt = 0;                // ... the frame that baseline was taken
+int gFalSkipAt = 0;                // ... the next rest-skip log
 
 bool FalOn()
 {
@@ -131,6 +137,15 @@ void FalNear()
 	}
 }
 
+// apex-patch (local) 213: the front id a seat stands in, as the deciding seat published it; -1 none or stale
+int FalFrontOf(int falLd, int falSeat)
+{
+	if (!FrOn() || !HopFresh(falLd, TV_LPF, 15))
+		return -1;
+	const float falV = ai.ReadTeamValue(falLd, TV_LPM + falSeat, -1.f);
+	return (falV >= 0.f) ? int(falV + 0.5f) : -1;
+}
+
 // every tick: what this seat sees at its own hold point
 void FalSense()
 {
@@ -139,7 +154,9 @@ void FalSense()
 	if (!gHopAtOk) {
 		gFalAsk = false;
 		gFalSince = -1;
+		gFalWasRest = false;   // apex-patch (local) 213
 		ai.PublishTeamValue(TV_FALQ, 0.f);
+		ai.PublishTeamValue(TV_FALS, -1.f);   // apex-patch (local) 213
 		return;
 	}
 	// apex-patch (local) 210: with the seen count, the enemy army within FAL_FOE_R of the hold point that we see now
@@ -155,17 +172,67 @@ void FalSense()
 	}
 	// apex-patch (local) 212 D1: AN ALARM LASTS AT MOST apex_alarm_max_s (user 2026-12-21: t5 asked at 6.0 min and was still asking at 51.7).
 	// It ends then, and this seat cannot ask again for apex_alarm_rest_s; the seats that answered are released by FalRead as for any end.
+	// apex-patch (local) 213: ONE CLOCK PER FRONT (user 2026-12-21: "Design the fix"; spec 2026-12-21-apex-front-alarm-clock-design.md). With
+	// apex_alarm_per_front the age counts from the earliest ask start among the asking seats of this seat's front, when it is reached every
+	// seat of the front ends its ask and rests, and no seat of the front begins to ask in a rest unless the enemy seen at its hold point is
+	// apex_alarm_surge times what it saw when the rest began. A seat with no front keeps 212's own clock; with the switch 0 it is 212's.
+	// ACCEPTED: when fronts merge or split during an alarm, the new front takes the oldest start among its seats.
+	// ACCEPTED: during a rest, the seats there fight at their own hold points; only the call for help stops.
+	const bool falPf = ai.GetTunable("apex_alarm_per_front", TUNE_ALARM_PER_FRONT) > 0.f;
+	const int falLd = HopLeader();
+	const int falFr = falPf ? FalFrontOf(falLd, ai.teamId) : -1;
+	const int falRestLen = int(ai.GetTunable("apex_alarm_rest_s", TUNE_ALARM_REST_S)) * SECOND;
+	int falEarly = gFalAsk ? gFalAskAt : -1;   // the earliest ask start in this front
+	int falRestEnd = gFalRestTo;               // the latest rest end in this front
+	bool falMateOff = false;                   // a seat of the front timed out after this seat began to ask
+	float falFrontFoe = falFoe;                // the most enemy any seat of the front sees at its hold point
+	for (uint falJ = 0; (falFr >= 0) && (falMates !is null) && (falJ < falMates.length()); ++falJ) {
+		const int falPt = int(falMates[falJ]);
+		if ((falPt == ai.teamId) || !HopFresh(falPt, TV_HOPB, 15) || (FalFrontOf(falLd, falPt) != falFr))
+			continue;
+		const int falPs = int(ai.ReadTeamValue(falPt, TV_FALS, -1.f));
+		if ((falPs >= 0) && ((falEarly < 0) || (falPs < falEarly)))
+			falEarly = falPs;
+		const int falPr = int(ai.ReadTeamValue(falPt, TV_FALR, 0.f));
+		const float falPm = ai.ReadTeamValue(falPt, TV_FALM, 0.f);
+		if (falPm > falFrontFoe)
+			falFrontFoe = falPm;
+		if (falPr > falRestEnd)
+			falRestEnd = falPr;
+		// relies on every seat sharing apex_alarm_rest_s (a mate's rest start is read back from its end)
+		if (gFalAsk && (falPr > ai.frame) && (falPr - falRestLen >= gFalAskAt))
+			falMateOff = true;
+	}
 	const float falMaxS = ai.GetTunable("apex_alarm_max_s", TUNE_ALARM_MAX_S);
-	if (gFalAsk && (falMaxS > 0.f) && (ai.frame - gFalAskAt >= int(falMaxS) * SECOND)) {
-		AiLog(Factory::T() + "apex: front-alarm t=" + ai.teamId + " ev=off why=timeout secs=" + int(float(ai.frame - gFalAskAt) / float(SECOND))
-			+ " foe=" + int(falFoe) + " ours=" + int(falOur));
+	if (gFalAsk && (((falMaxS > 0.f) && (ai.frame - falEarly >= int(falMaxS) * SECOND)) || falMateOff)) {
+		string falScope = "";
+		if (falFr >= 0)
+			falScope = " scope=front front=" + falFr;
+		AiLog(Factory::T() + "apex: front-alarm t=" + ai.teamId + " ev=off why=timeout" + falScope
+			+ " secs=" + int(float(ai.frame - falEarly) / float(SECOND)) + " foe=" + int(falFoe) + " ours=" + int(falOur));
 		gFalAsk = false;
 		gFalSince = -1;
-		gFalRestTo = ai.frame + int(ai.GetTunable("apex_alarm_rest_s", TUNE_ALARM_REST_S)) * SECOND;
+		gFalRestTo = ai.frame + falRestLen;
+		if (gFalRestTo > falRestEnd)
+			falRestEnd = gFalRestTo;
+	}
+	const bool falResting = ai.frame < falRestEnd;
+	// 213: the baseline a surge is measured against is front-wide, taken when this seat first sees a rest, or one that began after the last baseline
+	if (falResting && (!gFalWasRest || (falRestEnd - falRestLen > gFalBaseAt))) {
+		gFalRestFoe = falFrontFoe;
+		gFalBaseAt = ai.frame;
+	}
+	gFalWasRest = falResting;
+	const float falSurgeK = ai.GetTunable("apex_alarm_surge", TUNE_ALARM_SURGE);
+	const bool falSurge = falResting && (falFr >= 0) && (falSurgeK > 0.f) && (falFoe >= falSurgeK * ((gFalRestFoe > FAL_MIN_M) ? gFalRestFoe : FAL_MIN_M));
+	if (!gFalAsk && falResting && !falSurge && (falFr >= 0) && (falFoe >= FAL_MIN_M) && (falFoe > falOur) && (ai.frame >= gFalSkipAt)) {
+		gFalSkipAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: front-alarm t=" + ai.teamId + " ev=rest-skip front=" + falFr + " left=" + int(float(falRestEnd - ai.frame) / float(SECOND))
+			+ " foe=" + int(falFoe) + " ours=" + int(falOur) + " base=" + int(gFalRestFoe));
 	}
 	// a few stragglers are no army: without that, one tank at a lost front would stop every push
 	const bool falTurn = gFalAsk ? ((falFoe < FAL_CALM * falOur) || (falFoe < HOP_FOE_M))
-		: ((falFoe >= FAL_MIN_M) && (falFoe > falOur) && (ai.frame >= gFalRestTo));
+		: ((falFoe >= FAL_MIN_M) && (falFoe > falOur) && (!falResting || falSurge));
 	if (!falTurn) {
 		gFalSince = -1;
 	} else if (gFalSince < 0) {
@@ -173,16 +240,22 @@ void FalSense()
 	} else if (ai.frame - gFalSince >= (gFalAsk ? FAL_OFF_S : FAL_ON_S) * SECOND) {
 		gFalAsk = !gFalAsk;
 		gFalSince = -1;
-		if (gFalAsk)
+		if (gFalAsk) {
 			gFalAskAt = ai.frame;
-		else
+			if (falResting)
+				AiLog(Factory::T() + "apex: front-alarm t=" + ai.teamId + " ev=surge front=" + falFr + " foe=" + int(falFoe) + " base=" + int(gFalRestFoe)
+					+ " ours=" + int(falOur));
+		} else {
 			AiLog(Factory::T() + "apex: front-alarm t=" + ai.teamId + " ev=off why=calm secs=" + int(float(ai.frame - gFalAskAt) / float(SECOND))
 				+ " foe=" + int(falFoe) + " ours=" + int(falOur));
+		}
 	}
 	ai.PublishTeamValue(TV_FALM, falFoe);
 	ai.PublishTeamValue(TV_FALO, falOur);
 	ai.PublishTeamValue(TV_FALG, falGuns);
 	ai.PublishTeamValue(TV_FALQ, gFalAsk ? 1.f : 0.f);
+	ai.PublishTeamValue(TV_FALS, gFalAsk ? float(gFalAskAt) : -1.f);   // apex-patch (local) 213
+	ai.PublishTeamValue(TV_FALR, float(gFalRestTo));
 }
 
 bool FalAsks(int falT)
@@ -309,8 +382,10 @@ void FalReleaseAll(const string &in falWhy)
 void FalStop()
 {
 	FalReleaseAll("off");
-	if (gFalAsk)
+	if (gFalAsk) {
 		ai.PublishTeamValue(TV_FALQ, 0.f);
+		ai.PublishTeamValue(TV_FALS, -1.f);   // apex-patch (local) 213
+	}
 	gFalAsk = false;
 	gFalSince = -1;
 	gFalSeat = -1;
