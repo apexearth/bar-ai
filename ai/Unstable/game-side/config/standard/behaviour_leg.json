@@ -686,6 +686,10 @@
 				"power": 2.2,
 				"retreat": 0.00
 			},
+			"legapollyon": {  // apex-patch (local): Scavenger T3 the Legion bots build; had no entry
+				"role": ["super"],
+				"power": 2.0
+			},
 			"legelrpcmech": {
 				"role": ["artillery"],
 				//"attribute": ["siege", "support"],
