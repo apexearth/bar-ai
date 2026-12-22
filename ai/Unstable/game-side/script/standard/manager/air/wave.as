@@ -97,6 +97,11 @@ void BuildWave()
 	if (!atRally && (aiMilitaryMgr.GetBaseDefRange() > gatherR))
 		gatherR = aiMilitaryMgr.GetBaseDefRange();
 	int away = 0;
+	// apex-patch (local) 99p: AT LEAST AS MANY FIGHTERS STAY HOME AS GO (user 2026-12-10: "so the base is not left
+	// completely open for a counter attack"): fighters at home are gathered, then half of them join.
+	array<CCircuitUnit@> ftrHome;
+	const bool ftrRes = ai.GetTunable("apex_fighter_reserve", TUNE_FIGHTER_RESERVE) > 0.f;
+	gRefitAtLaunch = Fighters();
 	for (int i = 0; i < 5; ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
@@ -114,6 +119,10 @@ void BuildWave()
 				++away;
 				continue;
 			}
+			if ((i >= 3) && ftrRes) {   // v0.5.28: StrikeDef 3 and 4 are the fighters
+				ftrHome.insertLast(us[k]);
+				continue;
+			}
 			gWave.insertLast(us[k].id);
 			if (i < 3) {
 				gRunWave.insertLast(us[k].id);
@@ -123,6 +132,15 @@ void BuildWave()
 				++gWaveFighters;
 			}
 		}
+	}
+	if (ftrRes) {
+		const uint ftrGo = ftrHome.length() / 2;
+		for (uint j = 0; j < ftrGo; ++j) {
+			gWave.insertLast(ftrHome[j].id);
+			++gWaveFighters;
+		}
+		AiLog(Factory::T() + "apex: fighter-reserve t=" + ai.teamId + " home=" + (ftrHome.length() - ftrGo)
+			+ " sent=" + ftrGo + " bombers=" + gWaveBombers);
 	}
 	Military::JwRefused(int(Task::FightType::BOMB), away);
 }
@@ -687,7 +705,7 @@ void BsTick()
 					BsTake(u, 0, BsPick(rId, rDef));
 				continue;
 			}
-			if ((gBsInvN > 0) && Builder::gHomeSet && (up.distance2D(Builder::gHomePos) <= baseR))
+			if (!MusterLive() && (gBsInvN > 0) && Builder::gHomeSet && (up.distance2D(Builder::gHomePos) <= baseR))
 				BsTake(u, 1, BsPick(dId, dDef));
 		}
 	}

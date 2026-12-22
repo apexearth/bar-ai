@@ -2480,6 +2480,11 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				prank += " " + Catalog::Def(d).GetName() + ":ecoseat";
 			continue;
 		}
+		if (Air::IsBomberDef(d) && Air::RefitOn()) {   // apex-patch (local) 99p: fighters first after a raid
+			if (prankNow)
+				prank += " " + Catalog::Def(d).GetName() + ":refit";
+			continue;
+		}
 		// Metal first: the unlock in flight takes the feed (guards.as).
 		// ...except the fleet where our land is cut off: every yard builds
 		// fighting ships from the start (his ruling 2026-09-28). A recon scout is
@@ -2490,7 +2495,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		if (metalPath && !Catalog::gBuilder[d] && !Air::IsLookDef(d)
 			&& !((Catalog::gFloater[d] || Catalog::gSub[d]) && LandLocked())
 			&& !(Air::IsFighterDef(d) && (Air::EveryFighterGainFor(d, 180.f) > 0.f))
-			&& !(Air::IsFighterDef(d) && Air::NaEscortOn() && (Air::EscortFighterGainFor(d, 180.f) > 0.f))) {
+			&& !(Air::IsFighterDef(d) && Air::NaEscortOn() && (Air::EscortFighterGainFor(d, 180.f) > 0.f))
+			&& !(Air::IsFighterDef(d) && Air::RefitOn())) {   // apex-patch (local) 99p
 			if (prankNow)
 				prank += " " + Catalog::Def(d).GetName() + ":metalpath";
 			continue;
@@ -2498,7 +2504,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// Not lifted by a full bank (the spill exception below is for ground lines a tier behind): a basic air plant beside
 		// an advanced one ordered 147 T1 fighters in ten minutes of his 10-19 Odderon game, 926 standing at minute 48.
 		if (t1AirMute && !Catalog::gBuilder[d] && (Catalog::gPower[d] > 1.f)
-			&& !((ai.GetTunable("apex_wing_build", TUNE_WING_BUILD) > 0.f) && Air::WingShort(d)))
+			&& !((ai.GetTunable("apex_wing_build", TUNE_WING_BUILD) > 0.f) && Air::WingShort(d))
+			&& !(Air::IsFighterDef(d) && Air::RefitOn()))   // apex-patch (local) 99p
 			continue;
 		// THE WING'S LOOK: an air scout bought for what seeing their economy
 		// adds to the first bomber's price (Air::LookGainFor). A second demand

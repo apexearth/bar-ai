@@ -355,6 +355,7 @@ void Intercept()
 
 void Release(const string& in why)
 {
+	LhReset();   // apex-patch (local) 99p
 	gStrike = true;
 	BuildWave();
 	// A frame is not a bomber: a wave of none ends on the next tick and is
@@ -483,6 +484,7 @@ void ReArm()
 		AiLog(Factory::T() + "apex: wave home -- cell cleared at " + int(gNaCellAt.x) + "," + int(gNaCellAt.z)
 			+ " bombers=" + have + "/" + gWaveLaunched + " n=" + gNaCellCleared);
 	}
+	RunEndAdjust();   // apex-patch (local) 99p: raid size and refit
 	gNaCellOn = false;
 	RecallWave();
 	ai.PublishTeamValue("strike_r", 0.f);
@@ -1384,12 +1386,221 @@ void LhEnd(bool go, const AIFloat3& in at)
 	gLhLookFrom = -1;
 	gLhLookId = -1;
 	gLhLeadSent = false;
+	MusterEnd(go);   // apex-patch (local) 99p
 }
 
 // True: hold this GO.
+// apex-patch (local) 99p: a decision that never reached the hold (team air, a strike out, no group) or a launch from
+// another path clears it, so a stale timer cannot let a later GO skip its look or muster.
+void LhReset()
+{
+	gLhLookFrom = -1;
+	gLhLookId = -1;
+	gLhLeadSent = false;
+	if (gMusterOn)
+		AiLog(Factory::T() + "apex: muster t=" + ai.teamId + " reset waited=" + ((ai.frame - gMuFrom) / SECOND));
+	gMusterOn = false;
+	gMuFrom = -1;
+}
+
 bool LhHolds(const AIFloat3& in at)
 {
-	return LhLookHolds(at);
+	if (RefitOn())   // apex-patch (local) 99p: fighters first
+		return true;
+	const bool lhLook = LhLookHolds(at);
+	const bool lhMuster = MusterHolds();   // apex-patch (local) 99p
+	return lhLook || lhMuster;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 99p: THE RAID MUSTERS (user 2026-12-10: "the bombing raids seem too small now"). The wave took
+// only bombers already at home: team 1 held 24 and flew 2, the rest patrolling (99m) or defending an ally. On a GO,
+// held bombers are called home and the launch waits for apex_muster_frac of their mass, at most apex_muster_s.
+//------------------------------------------------------------------------------
+bool gMusterOn = false;
+int gMuFrom = -1;
+int gMuCalled = 0;
+
+float MusterPresent()
+{
+	const float muR = BsBaseR();
+	float muP = 0.f;
+	for (int i = 0; i < 3; ++i) {   // v0.5.28: StrikeDef 0-2 are the bombers
+		CCircuitDef@ d = StrikeDef(i);
+		if (d is null)
+			continue;
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
+		if (us is null)
+			continue;
+		for (uint k = 0; k < us.length(); ++k) {
+			if ((us[k] is null) || BsHolds(us[k]) || InWave(us[k].id))
+				continue;
+			if (us[k].GetPos(ai.frame).distance2D(Builder::gHomePos) <= muR)
+				muP += BomberUnits(d);
+		}
+	}
+	return muP;
+}
+
+// Every held bomber away from home flies home (patrol and defence posts are left for the raid).
+void MusterCall()
+{
+	const float muR = BsBaseR();
+	gMuCalled = 0;
+	for (int i = 0; i < 3; ++i) {   // v0.5.28: StrikeDef 0-2 are the bombers
+		CCircuitDef@ d = StrikeDef(i);
+		if (d is null)
+			continue;
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
+		if (us is null)
+			continue;
+		for (uint k = 0; k < us.length(); ++k) {
+			if ((us[k] is null) || BsHolds(us[k]) || InWave(us[k].id))
+				continue;
+			if (us[k].GetPos(ai.frame).distance2D(Builder::gHomePos) > muR) {
+				us[k].CmdMoveTo(Builder::gHomePos);
+				++gMuCalled;
+			}
+		}
+	}
+}
+
+bool MusterHolds()
+{
+	const float muFrac = ai.GetTunable("apex_muster_frac", TUNE_MUSTER_FRAC);
+	if ((muFrac <= 0.f) || !Builder::gHomeSet)
+		return false;
+	if (gMusterOn && !MusterLive()) {
+		gMusterOn = false;
+		gMuFrom = -1;
+	}
+	const float muHeld = StandingHeldMass();   // finished bombers only: Have() counts frames
+	const float muPres = MusterPresent();
+	if (muPres >= muFrac * muHeld)
+		return false;
+	if (!gMusterOn) {
+		gMusterOn = true;
+		gMuFrom = ai.frame;
+		BsReleaseAll(1, "muster");
+		MusterCall();
+		AiLog(Factory::T() + "apex: muster t=" + ai.teamId + " present=" + int(muPres) + " held=" + int(muHeld)
+			+ " called=" + gMuCalled + " waited=0 go=0");
+	}
+	return ai.frame - gMuFrom < int(ai.GetTunable("apex_muster_s", TUNE_MUSTER_S)) * SECOND;
+}
+
+// The muster outlives a WAIT for a grace window (it would otherwise flap: called home, re-taken for defence, called
+// again); it ends on a launch, on a reset, or when it lapses.
+bool MusterLive()
+{
+	return gMusterOn && (ai.frame - gMuFrom <= int(ai.GetTunable("apex_muster_s", TUNE_MUSTER_S) + 30.f) * SECOND);
+}
+
+void MusterEnd(bool go)
+{
+	if (!go && MusterLive())
+		return;
+	if (gMusterOn)
+		AiLog(Factory::T() + "apex: muster t=" + ai.teamId + " present=" + int(MusterPresent())
+			+ " held=" + int(StandingHeldMass()) + " waited=" + ((ai.frame - gMuFrom) / SECOND) + " go=" + (go ? 1 : 0));
+	gMusterOn = false;
+	gMuFrom = -1;
+}
+
+// apex-patch (local) 99p: A RAID TOO SMALL FOR ITS CELL MAKES THE NEXT ONE BIGGER (user 2026-12-10: "if that bombing
+// raid was too small to destroy target ... increase the number of bombers for next raid"): x1.5 on the bar per run
+// that ends with buildings still known in its cell, up to x4; x0.8 per run that clears it, down to x1.
+float gRaidMul = 1.f;
+
+// apex-patch (local) 99p: FIGHTERS FIRST AFTER A RAID (user 2026-12-10: "prioritise rebuilding fighters then bombers
+// after a raid"). From a run's end until the fighters standing at its launch are back, or apex_refit_s, air plants
+// build no bombers and fighters skip the mutes, and a bomber GO waits.
+// ACCEPTED: an air war lost does not starve bombers past apex_refit_s.
+int gRefitFrom = -1;
+int gRefitTarget = 0;
+int gRefitAtLaunch = 0;
+
+bool RefitOn()
+{
+	if (gRefitFrom < 0)
+		return false;
+	const bool rfDone = Fighters() >= gRefitTarget;
+	if (rfDone || (ai.frame - gRefitFrom >= int(ai.GetTunable("apex_refit_s", TUNE_REFIT_S)) * SECOND)) {
+		AiLog(Factory::T() + "apex: refit t=" + ai.teamId + " close fighters=" + Fighters() + " target=" + gRefitTarget
+			+ " s=" + ((ai.frame - gRefitFrom) / SECOND) + " why=" + (rfDone ? "target" : "cap"));
+		gRefitFrom = -1;
+		return false;
+	}
+	return true;
+}
+
+void RunEndAdjust()
+{
+	if (gNaCellOn && (ai.GetTunable("apex_raid_grow", TUNE_RAID_GROW) > 0.f)) {
+		const float rgR = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
+		const bool rgClear = aiEnemyMgr.GetEnemyStructCostAt(gNaCellAt, rgR) <= 1.f;
+		if (rgClear)
+			gRaidMul = (gRaidMul * 0.8f < 1.f) ? 1.f : gRaidMul * 0.8f;
+		else
+			gRaidMul = (gRaidMul * 1.5f > 4.f) ? 4.f : gRaidMul * 1.5f;
+		AiLog(Factory::T() + "apex: raid-size t=" + ai.teamId + " mul=" + Market::NnF(gRaidMul, 2)
+			+ " cleared=" + (rgClear ? 1 : 0));
+	}
+	if ((ai.GetTunable("apex_refit_s", TUNE_REFIT_S) > 0.f) && (Fighters() < gRefitAtLaunch)) {
+		gRefitFrom = ai.frame;
+		gRefitTarget = gRefitAtLaunch;
+		AiLog(Factory::T() + "apex: refit t=" + ai.teamId + " open fighters=" + Fighters() + " target=" + gRefitTarget);
+	}
+}
+
+// apex-patch (local) 99p: the hoard's cell, for the log: its two richest building groups.
+string NaCellTop(const AIFloat3& in at, float r)
+{
+	array<int> ctD;
+	array<float> ctV;
+	array<int> ctN;
+	for (uint e = 0; e < gNaEcoP.length(); ++e) {
+		if (gNaEcoP[e].distance2D(at) > r)
+			continue;
+		const int ctAt = ctD.find(gNaEcoD[e]);
+		if (ctAt < 0) {
+			ctD.insertLast(gNaEcoD[e]);
+			ctV.insertLast(gNaEcoV[e]);
+			ctN.insertLast(1);
+		} else {
+			ctV[ctAt] += gNaEcoV[e];
+			++ctN[ctAt];
+		}
+	}
+	string ctS = "";
+	for (int pass = 0; pass < 2; ++pass) {
+		int ctB = -1;
+		for (uint j = 0; j < ctV.length(); ++j)
+			if ((ctV[j] >= 0.f) && ((ctB < 0) || (ctV[j] > ctV[ctB])))
+				ctB = int(j);
+		if (ctB < 0)
+			break;
+		ctS += ((pass > 0) ? "," : "") + Catalog::Def(ctD[ctB]).GetName() + "x" + ctN[ctB];
+		ctV[ctB] = -1.f;
+	}
+	return ctS;
+}
+
+// apex-patch (local) 99p: edge first (user 2026-12-10: "pick targets closer to the edge of the base first, to ensure
+// more likelyhood of damage"): a cell's value x (0.6 + 0.4 x the share of their economy nearer their anchor).
+float NaEdgeF(const AIFloat3& in at)
+{
+	if ((ai.GetTunable("apex_edge_first", TUNE_EDGE_FIRST) <= 0.f) || (gNaEcoP.length() == 0))
+		return 1.f;
+	const AIFloat3 efFoe = NaFoe();
+	if (!OnMap(efFoe))
+		return 1.f;
+	const float efD = at.distance2D(efFoe);
+	int efIn = 0;
+	for (uint e = 0; e < gNaEcoP.length(); ++e)
+		if (gNaEcoP[e].distance2D(efFoe) < efD)
+			++efIn;
+	return 0.6f + 0.4f * float(efIn) / float(gNaEcoP.length());
 }
 
 }  // namespace Air

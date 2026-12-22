@@ -168,6 +168,8 @@ float NaEscortDps()
 				a += per;
 		}
 	}
+	if (ai.GetTunable("apex_fighter_reserve", TUNE_FIGHTER_RESERVE) > 0.f)
+		a *= 0.5f;   // apex-patch (local) 99p: half the home fighters stay home
 	return a;
 }
 
@@ -415,6 +417,7 @@ void NaCands(float r, array<NaCand@>& out cs)
 				++c.n;
 			}
 		}
+		c.v *= NaEdgeF(c.at);   // apex-patch (local) 99p: the edge of their base first
 		for (uint e = 0; e < gNaAAP.length(); ++e) {
 			if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e] + r * 0.5f) {
 				c.aaT += gNaAAV[e];
@@ -1061,10 +1064,13 @@ int NaAsk(int kind, int n, float grpM, float hpSum, float dpsSum, float spd, flo
 int NaDecide(int kind, const string why)
 {
 	if (!Builder::gHomeSet || TairOn()) {
+		if (kind == 0)
+			LhReset();   // apex-patch (local) 99p
 		EvNoteSkip(kind, "teamair");
 		return -1;
 	}
 	if ((kind == 0) && gStrike) {
+		LhReset();   // apex-patch (local) 99p
 		EvNoteSkip(kind, "out");
 		return -1;
 	}
@@ -1074,6 +1080,8 @@ int NaDecide(int kind, const string why)
 	NaSnapGroup(kind, grpM, hpSum, dpsSum, spd, ctr);
 	const int n = int(gNaU.length());
 	if ((n == 0) || (spd <= 0.f)) {
+		if (kind == 0)
+			LhReset();   // apex-patch (local) 99p
 		EvNoteSkip(kind, "none");
 		Perf::Add("air.nnair", _t);
 		return -1;
@@ -1159,6 +1167,8 @@ int NaDecide(int kind, const string why)
 	NaPrice@ best = NaPrice();
 	bool have = false;
 	uint bestI = 0;
+	bool bestClr = false;   // apex-patch (local) 99p: a cell the wing can clear outranks a richer one it cannot
+	const bool clrOn = (kind == 0) && (ai.GetTunable("apex_edge_first", TUNE_EDGE_FIRST) > 0.f);
 	const float escD = (kind == 0) ? NaEscortDps() : 0.f;
 	bool ecoReach = false;
 	gNaAskP.resize(0);
@@ -1180,7 +1190,9 @@ int NaDecide(int kind, const string why)
 		NaLogCand(kind, i, n, cost1, p);
 		if ((p.killF > 0.f) || (ci.aaT + pAA + fAA <= 0.f))
 			ecoReach = true;
-		if (!have || (p.netM > best.netM)) {
+		const bool pClr = clrOn && (p.killF >= 0.5f);
+		if (!have || (pClr && !bestClr) || ((pClr == bestClr) && (p.netM > best.netM))) {
+			bestClr = pClr;
 			@best = p;
 			have = true;
 			bestI = i;
@@ -1344,6 +1356,9 @@ int NaDecide(int kind, const string why)
 			+ " bombers=" + HomeBombers() + " cell=" + int(best.at.x) + "," + int(best.at.z) + " prize=" + int(best.v)
 			+ " net=" + int(best.netM) + " escNeedDps=" + int(gNaFtrNeed) + " escDps=" + int(NaEscortDps())
 			+ " n=" + gHoardGoN);
+		AiLog(Factory::T() + "apex: hoard-cell t=" + ai.teamId + " edge=" + Market::NnF(NaEdgeF(best.at), 2)   // 99p
+			+ " clear=" + (bestClr ? 1 : 0) + " killF=" + Market::NnF(best.killF, 2) + " top=" + NaCellTop(best.at, r)
+			+ " raidMul=" + Market::NnF(gRaidMul, 2));
 	}
 	// apex-patch (local) 99o: one hold on a bomber GO (strike look; 99p adds the muster). Any other outcome ends it.
 	if (kind == 0) {

@@ -450,6 +450,8 @@ float DeadlineBombBar()
 	}
 	if (bar < float(AIR_BOMBERS))
 		bar = float(AIR_BOMBERS);
+	if (ai.GetTunable("apex_raid_grow", TUNE_RAID_GROW) > 0.f)   // apex-patch (local) 99p
+		bar *= gRaidMul;
 	return bar;
 }
 bool gStrike       = false;

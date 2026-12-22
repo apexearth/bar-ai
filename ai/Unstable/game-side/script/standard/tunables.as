@@ -696,7 +696,7 @@ const float TUNE_INTERCEPT_MIN_FIGHTERS = 4.f;
 //   (enough to match the route's air threat, never none); 0 = they fly alone.
 //   See docs/tunables.md.
 const float TUNE_AIR_COVER = 1.f;
-const float TUNE_AIR_VANGUARD_LATE = 0.f;   // [toggle 0/1] wave fighters guard the bombers and break ahead only when the bombers reach the target cell plus its AA reach (his 11-09: fighters sent at launch arrived first and gave the strike away)
+const float TUNE_AIR_VANGUARD_LATE = 1.f;   // apex-patch (local) 99p: on (was 0).   // [toggle 0/1] wave fighters guard the bombers and break ahead only when the bombers reach the target cell plus its AA reach (his 11-09: fighters sent at launch arrived first and gave the strike away)
 // apex-patch (local): [share of the wing's metal] a bomber strike goes, by rule or by the cadence, only when its priced
 //   net exceeds this share of the wing's cost, not merely zero. 0 = stock.
 const float TUNE_AIR_NET_MARGIN = 0.15f;
@@ -1495,6 +1495,18 @@ const float TUNE_STRIKE_LOOK = 1.f;
 const float TUNE_STRIKE_LOOK_S = 60.f;
 // apex-patch (local) 99o: [s] the longest a launch waits for its look.
 const float TUNE_STRIKE_LOOK_WAIT_S = 45.f;
+// apex-patch (local) 99p: [share] a bomber launch waits until this share of the held bombers' mass is home. 0 = off.
+const float TUNE_MUSTER_FRAC = 0.8f;
+// apex-patch (local) 99p: [s] the longest a launch waits to muster.
+const float TUNE_MUSTER_S = 60.f;
+// apex-patch (local) 99p: [toggle 0/1] a run that leaves its cell standing makes the next bar x1.5 (to x4). 0 = stock.
+const float TUNE_RAID_GROW = 1.f;
+// apex-patch (local) 99p: [toggle 0/1] cells at the edge of their base, and cells the wing can clear, first.
+const float TUNE_EDGE_FIRST = 1.f;
+// apex-patch (local) 99p: [toggle 0/1] half the fighters at home stay; none fly ahead of under 3 bombers.
+const float TUNE_FIGHTER_RESERVE = 1.f;
+// apex-patch (local) 99p: [s] after a run, fighters are rebuilt before bombers for at most this long. 0 = off.
+const float TUNE_REFIT_S = 180.f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;

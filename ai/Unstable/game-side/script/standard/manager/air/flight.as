@@ -81,6 +81,12 @@ AIFloat3 DecoyDest(const AIFloat3& in at, float r, uint i, uint n)
 // included -- that would otherwise meet the bombs.
 void Vanguard()
 {
+	// apex-patch (local) 99p: fighters never fly ahead of fewer than three bombers (user 2026-12-10: "i am seeing
+	// fighters being sent to the enemy base"); they stay with the wave.
+	if ((ai.GetTunable("apex_fighter_reserve", TUNE_FIGHTER_RESERVE) > 0.f) && (gWaveBombers < 3)) {
+		AiLog(Factory::T() + "apex: air vanguard skipped bombers=" + gWaveBombers + " fighters=" + gWaveFighters);
+		return;
+	}
 	// Our own strike's cell: StrikePoint reads the first ally with one
 	// published, which sent our fighters to an ally's older target.
 	AIFloat3 at = gStrikeAt;
