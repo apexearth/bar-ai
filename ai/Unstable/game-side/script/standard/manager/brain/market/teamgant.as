@@ -395,7 +395,6 @@ bool GfhAdvPlant(int d)
 // a water gantry is a candidate only for a seat with a standing yard and a wet plant site.
 //------------------------------------------------------------------------------
 int gOt3At = 0;
-float gOt3Base = -1.f;
 int gOt3LogAt = 0;
 
 bool OwnT3On()
@@ -458,6 +457,99 @@ bool OwnT3Afford(float ot3Bill)
 {
 	return (Eco::MCur() >= ot3Bill) || (BankRich() && (Eco::MCur() >= 0.5f * ot3Bill));
 }
+
+// 150's hoist rests 2 minutes after each order. It also waited for the base to grow, so a dropped order was not repeated
+// (2026-12-20: t0's was dropped at 23.1 min, and at 35 min it had none).
+bool OwnT3Hoistable()
+{
+	return ai.frame >= gOt3At;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 177: OUR OWN GANTRY BEFORE BERTHAS AND MORE T2 PLANTS (user 2026-12-20: "why did catraxx decide to build
+// 3x T2 labs before a gantry"). t5 could pay for its own from 16 min and ordered it at 24.3: ProposeSuper returned a Big
+// Bertha over it every time (want_super.as), and 140's hold on second T2 plants had ended with the team's first gantry.
+// Spec docs/superpowers/specs/2026-12-20-apex-own-gantry-first-design.md.
+//------------------------------------------------------------------------------
+int gOgfAt = -1;
+bool gOgfWant = false;   // our own gantry is due: allowed, its hoist free, and we can pay for it
+bool gOgfHold = false;   // ... and second advanced plants wait for it
+bool gOgfWas = false;
+int gOgfPrevAt = -1;
+int gOgfUsed = 0;        // frames held
+int gOgfLogAt = 0;
+
+bool OwnGantPays()
+{
+	if ((EcoRoleGrowing() && !EcoSeatT3()) || (SuperBudget() <= 0.f) || StrikeBuilding())
+		return false;   // ProposeSuper offers no gantry on these
+	if (IsthYardHold())
+		return false;   // review 177: decide.as drops the gantry until a sea seat's first yard is ordered
+	// the cheapest we may build: a water gantry needs a yard of ours (review 177)
+	const bool ogfYard = OwnT3SeatYard();
+	float ogfBill = -1.f;
+	for (int ogfD = 1; ogfD <= Catalog::gDefCount; ++ogfD) {
+		if (!Catalog::gAvailable[ogfD] || !IsGantryDef(ogfD) || (!ogfYard && (PlantClass(ogfD) == PC_WATER)))
+			continue;
+		const float ogfB = SuperBill(ogfD);
+		if ((ogfBill < 0.f) || (ogfB < ogfBill))
+			ogfBill = ogfB;
+	}
+	if (ogfBill <= 0.f)
+		return false;
+	if (OwnT3Afford(ogfBill))
+		return true;
+	TrackIncome();
+	const float ogfInc = (gIncEma > 0.f) ? gIncEma : Eco::MInc();
+	const float ogfSec = ai.GetTunable("apex_gantry_afford_s", TUNE_GANTRY_AFFORD_S);
+	return ogfBill < ogfInc * ((ogfSec > 1.f) ? ogfSec : 100.f) * PlanMul(SC_GANTRY);
+}
+
+void OgfRead()
+{
+	if (gOgfAt == ai.frame)
+		return;
+	gOgfAt = ai.frame;
+	string ogfWhy = "";
+	if ((ai.GetTunable("apex_own_gant_first", TUNE_OWN_GANT_FIRST) <= 0.f) || !OwnT3Eligible())
+		ogfWhy = "closed";
+	else if (!OwnT3Hoistable())
+		ogfWhy = "rest";
+	else if (!OwnGantPays())
+		ogfWhy = "poor";
+	gOgfWant = (ogfWhy == "");
+	if (gTgState > 0)
+		gOgfUsed = 0;   // one is ordered or stands: a later one gets its own time
+	if (gOgfWant && gOgfWas && (gOgfPrevAt >= 0))
+		gOgfUsed += ai.frame - gOgfPrevAt;
+	if (gOgfWant && (gOgfUsed > int(ai.GetTunable("apex_gantry_first_max_s", TUNE_GANTRY_FIRST_MAX_S) * float(SECOND))))
+		ogfWhy = "lapsed";
+	gOgfHold = (ogfWhy == "");
+	gOgfPrevAt = ai.frame;
+	if (((gOgfHold != gOgfWas) || gOgfHold) && (ai.frame >= gOgfLogAt)) {
+		gOgfLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: own-gant t=" + ai.teamId + (gOgfHold ? " on" : (" off why=" + ogfWhy))
+			+ " age=" + (gOgfUsed / SECOND) + " held=" + ((gGfhHeld.length() > 0) ? gGfhHeld : "none"));
+		gGfhHeld = "";
+	}
+	gOgfWas = gOgfHold;
+}
+
+bool OwnGantWanted()
+{
+	OgfRead();
+	return gOgfWant;
+}
+
+// no second advanced plant: the team waits for its first gantry (140), or we for our own (177)
+bool AdvPlantHold()
+{
+	if (GantFirstHold())
+		return true;
+	OgfRead();
+	return gOgfHold;
+}
+
 // our advanced plants: standing, framed or ordered (a released order aside); at least 1 once we own one
 int gGfhOwnAt = -1;
 int gGfhOwn = 0;

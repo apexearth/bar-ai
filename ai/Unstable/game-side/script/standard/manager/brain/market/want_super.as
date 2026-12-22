@@ -1256,6 +1256,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 {
 	Want w;
 	Want wIns;
+	Want wGant;   // apex-patch (local) 177: the best gantry, whatever else is on offer
 	if (!gLineWorthLogged) {
 		gLineWorthLogged = true;
 		string s = "";
@@ -1290,6 +1291,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		// apex-patch (local) 140: the team builds its first gantry first (teamgant.as GantFirstHold)
 		if (GantFirstHold() && ((sc == SC_LRPC) || (sc == SC_SILO) || ((sc == SC_ANTINUKE) && !AntiThreatKnown(sc))
 				|| ((sc != SC_GANTRY) && GfhAdvPlant(d) && (GfhOwnAdv() >= 1))))
+			{ GfhNoteHeld(SuperName(sc) + ":" + Catalog::Def(d).GetName()); continue; }
+		if ((sc != SC_GANTRY) && GfhAdvPlant(d) && (GfhOwnAdv() >= 1) && AdvPlantHold())   // 177
 			{ GfhNoteHeld(SuperName(sc) + ":" + Catalog::Def(d).GetName()); continue; }
 		if ((sc == SC_GANTRY) && StrikeBuilding())
 			continue;   // a tier-up waits for the strike (strike.as)
@@ -1596,6 +1599,13 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				+ " best=" + ((w.def is null) ? "none" : (SuperName(w.spotId) + ":" + w.def.GetName()))
 				+ " bestV=" + formatFloat(w.value * 1000.f, "", 0, 2));
 		}
+		if ((sc == SC_GANTRY) && ((wGant.def is null) || (c.value > wGant.value))) {   // 177
+			wGant = c;
+			wGant.kind = WK_SUPER;
+			@wGant.def = Catalog::Def(d);
+			wGant.pos = at;
+			wGant.spotId = sc;
+		}
 		// A candidate the push refuses may not hide one it would take: a
 		// second anti-nuke outranked the gantry for nine minutes, the push
 		// skipped it, the draw never picked it, and nothing was built.
@@ -1621,7 +1631,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		CCircuitDef@ ap = StrikeBuilding() ? null : Air::IntelPlantToBuild();
 		if ((ap !is null) && DuelAirTechHeld(int(ap.id)))
 			@ap = null;
-		if ((ap !is null) && GantFirstHold() && GfhAdvPlant(int(ap.id)) && (GfhOwnAdv() >= 1)) {   // 140
+		if ((ap !is null) && AdvPlantHold() && GfhAdvPlant(int(ap.id)) && (GfhOwnAdv() >= 1)) {   // 140
 			GfhNoteHeld("airplant:" + ap.GetName());
 			@ap = null;
 		}
@@ -1673,7 +1683,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			smWhy = "nodef";
 		else if (!unit.circuitDef.CanBuild(smDef))
 			smWhy = "cantbuild";
-		else if (GantFirstHold() && GfhAdvPlant(smD) && (GfhOwnAdv() >= 1))   // 140
+		else if (AdvPlantHold() && GfhAdvPlant(smD) && (GfhOwnAdv() >= 1))   // 140
 			smWhy = "gantfirst";
 		else if (AnyPlantInFlight())
 			smWhy = "inflight";
@@ -1730,6 +1740,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 	if ((wIns.def !is null) && (wIns.spotId == SC_GANTRY) && TeamGantIsHost() && GantFirstHold()
 		&& !((w.def !is null) && (w.spotId == SC_ANTINUKE) && AntiThreatKnown(SC_ANTINUKE)))
 		w = wIns;
+	// apex-patch (local) 177: our own gantry, when due, is offered before any other super but an anti-nuke against a known nuke
+	if ((wGant.def !is null) && OwnGantWanted()
+		&& !((w.def !is null) && (w.spotId == SC_ANTINUKE) && AntiThreatKnown(SC_ANTINUKE)))
+		w = wGant;
 	GantryWhyLog(unit, gGantryWhy, gGantryV, w);
 	if ((w.def is null) && (wIns.def !is null))
 		w = wIns;

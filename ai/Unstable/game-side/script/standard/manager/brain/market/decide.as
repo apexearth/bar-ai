@@ -255,7 +255,7 @@ int MemoKey(int slot, CCircuitUnit@ unit, bool flags = true)
 	if (slot == 8)
 		k = k * 31 + gLFreeStamp;
 	if (slot == 12)   // apex-patch (local) 140: the gantry-first hold changes what ProposeSuper offers
-		k = k * 2 + (GantFirstHold() ? 1 : 0);
+		k = k * 8 + (GantFirstHold() ? 1 : 0) + (OwnGantWanted() ? 2 : 0) + (AdvPlantHold() ? 4 : 0);   // 177: so does our own due gantry
 	if (MemoPosSlot(slot)) {
 		if (gMemoCell <= 1.f)
 			gMemoCell = Brain::LightTowerRange();
@@ -2760,11 +2760,13 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	}
 	// apex-patch (local) 140: while the team holds for its first gantry, no second advanced plant (teamgant.as)
 	// ...and no LRPC, silo or insurance anti-nuke, whatever path offered them (review 140)
-	if (!aaPanic && GantFirstHold()) {
+	// 177: the plants wait for our own gantry too; the other classes only for the team's
+	if (!aaPanic && AdvPlantHold()) {
+		const bool gfhTeam = GantFirstHold();
 		for (uint gfhI = 0; gfhI < ranked.length(); ) {
 			const int gfhK = ranked[gfhI].kind;
 			const int gfhSc = ranked[gfhI].spotId;
-			const bool gfhCls = (gfhK == WK_SUPER) && ((gfhSc == SC_LRPC) || (gfhSc == SC_SILO)
+			const bool gfhCls = gfhTeam && (gfhK == WK_SUPER) && ((gfhSc == SC_LRPC) || (gfhSc == SC_SILO)
 				|| ((gfhSc == SC_ANTINUKE) && !AntiThreatKnown(gfhSc)));
 			const bool gfhAdv = ((gfhK == WK_PLANT) || (gfhK == WK_TECH) || (gfhK == WK_SUPER)) && (ranked[gfhI].def !is null)
 				&& GfhAdvPlant(int(ranked[gfhI].def.id)) && (GfhOwnAdv() >= 1);
@@ -2841,8 +2843,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		}
 	}
 	// apex-patch (local) 150: a seat's own first gantry, once the team gantry stands (teamgant.as OwnT3Eligible)
-	if (!aaPanic && !superPush && OwnT3Eligible()
-		&& ((gOt3Base < 0.f) || ((BaseR() > gOt3Base) && (ai.frame >= gOt3At)))) {
+	if (!aaPanic && !superPush && OwnT3Eligible() && OwnT3Hoistable()) {
 		bool ot3Found = false;
 		for (uint ot3I = 0; ot3I < ranked.length(); ++ot3I) {
 			if ((ranked[ot3I].kind != WK_SUPER) || (ranked[ot3I].spotId != SC_GANTRY) || (ranked[ot3I].def is null))
@@ -2854,7 +2855,6 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			}
 			superPush = true;
 			why = "ownt3";
-			gOt3Base = BaseR();   // once per seat; again only after the base has grown and rested 2 minutes
 			gOt3At = ai.frame + 2 * MINUTE;
 			ot3Found = true;
 			AiLog(Factory::T() + "apex: own-t3 t=" + ai.teamId + " def=" + ranked[0].def.GetName() + " why=ownt3 by="

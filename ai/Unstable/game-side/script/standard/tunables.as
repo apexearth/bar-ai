@@ -1911,6 +1911,7 @@ const float TUNE_KIT = 1.f;   // [toggle 0/1] apex-patch (local) 151: every seat
 const float TUNE_KIT_SPARE = 3.f;   // apex-patch (local) 151: own-faction T2 constructors a seat must hold before it gives one to a teammate missing the faction
 const float TUNE_KIT_REST_S = 60.f;   // apex-patch (local) 151: seconds of rest after each faction-kit gift
 const float TUNE_KIT_VARIETY = 1.25f;   // apex-patch (local) 151: value multiplier of a T2 lab or gantry of another faction beside one of the seat's own
+const float TUNE_OWN_GANT_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 177: while a seat's own first gantry is allowed and affordable it is offered before Berthas and silos, and no second T2 plant is started for up to apex_gantry_first_max_s (0 = off)
 const float TUNE_OWN_T3 = 1.f;   // [toggle 0/1] apex-patch (local) 150: once the team gantry stands (or no host / the host role lapsed) a seat with a T2 plant that can afford one hoists its own land gantry (0 = off)
 const float TUNE_BASE_GROW = 1.f;   // [toggle 0/1] apex-patch (local) 150: the base radius doubles, up to the map, while building-site searches keep failing (0 keeps it at apex_eco_leash)
 const float TUNE_BASE_GROW_FAILS = 3.f;   // apex-patch (local) 150: failed site searches in 2 minutes (and at least half of the searches) that double the base radius
