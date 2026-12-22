@@ -5,11 +5,11 @@ namespace Market {
 // cannons in a large part of the map". An outpost is a named cluster of our extractors far from home, shared with the team, with its own crew
 // of builders sized by its share of our metal income, guarding our extractors and the allied extractors near it. 217 onwards grows it into a base.
 //
-//   D1 founding   every 30 s: >= apex_outpost_min_mex of our extractors within 1,200 of their mean, the mean more than apex_outpost_gap from
+//   D1 founding   every 30 s: >= apex_outpost_min_mex (226: at most 2 with apex_outpost_pair) of our extractors within 1,200 of their mean, the mean more than apex_outpost_gap from
 //                 home and from our other outposts, not on their side of the map, our metal income at least apex_outpost_income, fewer than
 //                 apex_outpost_max outposts, not banned. The best group by metal income (halved near an ally) is founded.
 //   D2 sharing    each seat publishes its outposts (position, extractors, tech per slot, one stamp); values over 60 s old are ignored.
-//   D3 ending     under 2 of our extractors for 60 s: the outpost ends, its crew goes home at once, its centre is banned for 300 s.
+//   D3 ending     under 2 of our extractors (226: under 1 with apex_outpost_pair) for 60 s: the outpost ends, its crew goes home at once, its centre is banned for 300 s.
 //   D4 crews      gCrewOf 2 + slot. Target build power = income share x our build power, at least one builder, at most apex_outpost_crew_cap
 //                 of all of it; the home crew keeps apex_outpost_home_keep. Nearest home-crew builders first; no commander.
 //   D5 work       an outpost crew's list is field-kind wants within 1,800 of its centre; empty -> back to the home crew.
@@ -35,6 +35,8 @@ const string TV_OPOS = "opos";        // the frame a seat last published its out
 
 bool gOpoOnRead = false;
 bool gOpoOn = false;
+bool gOpoPairRead = false;   // apex-patch (local) 226
+bool gOpoPair = false;   // apex-patch (local) 226
 array<bool> gOpoLive(OPO_SLOTS, false);
 array<int> gOpoId(OPO_SLOTS, 0);
 array<float> gOpoX(OPO_SLOTS, 0.f);
@@ -76,6 +78,16 @@ bool OpoOn()
 		gOpoOn = ai.GetTunable("apex_outpost", TUNE_OUTPOST) > 0.f;
 	}
 	return gOpoOn;
+}
+
+// apex-patch (local) 226: the pair switch, read once.
+bool OpoPairOn()
+{
+	if (!gOpoPairRead) {
+		gOpoPairRead = true;
+		gOpoPair = ai.GetTunable("apex_outpost_pair", TUNE_OUTPOST_PAIR) > 0.f;
+	}
+	return gOpoPair;
 }
 
 int OpoMaxN()
@@ -348,6 +360,9 @@ void OpoFound()
 	int opMin = int(ai.GetTunable("apex_outpost_min_mex", TUNE_OUTPOST_MIN_MEX));
 	if (opMin < 1)
 		opMin = 1;
+	// apex-patch (local) 226: with the pair switch on, 2 extractors found an outpost on every map.
+	if (OpoPairOn() && (opMin > 2))
+		opMin = 2;
 	if (opRows.length() < uint(opMin))
 		return;
 	const float opGap = ai.GetTunable("apex_outpost_gap", TUNE_OUTPOST_GAP);
@@ -492,6 +507,7 @@ void OpoRecount()
 {
 	const array<int>@ opRows = MexRows();
 	const float opIncMul = IncomeMult();
+	const int opHold = OpoPairOn() ? 1 : 2;   // apex-patch (local) 226: extractors that keep an outpost alive
 	for (int s = 0; s < OPO_SLOTS; ++s) {
 		if (!gOpoLive[s])
 			continue;
@@ -507,7 +523,7 @@ void OpoRecount()
 		}
 		gOpoMex[s] = opN;
 		gOpoInc[s] = opInc;
-		if (opN >= 2) {
+		if (opN >= opHold) {   // apex-patch (local) 226: was opN >= 2
 			gOpoLow[s] = -1;
 		} else if (gOpoLow[s] < 0) {
 			gOpoLow[s] = ai.frame;
