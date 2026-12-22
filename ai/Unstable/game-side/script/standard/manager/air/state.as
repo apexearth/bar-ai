@@ -736,6 +736,28 @@ string StrikeWhy(int d)
 // Every wave waits for its escort (EscortWant), so a missing fighter holds
 // every bomber at home: it earns what the wing's last bomber does, over the
 // share of the escort still missing.
+// apex-patch (local) 100: THE SOAK IS BOUGHT (user 2026-12-11: "also buy fighters"). No wave waits for it, so it earns
+// only its share of the wing's last bomber, apex_air_soak_frac, over the share still missing. Scored with the escort in
+// production; it is not an answer to their air (no metalpath exemption, not AnswerFighterOwed).
+float SoakFighterGainFor(int d, float fillSec)
+{
+	if (!AirSoakOn() || TairOn() || !IsFighterDef(d) || !WingBuys() || (StandingHeldMass() <= 0.f))
+		return 0.f;
+	const int want = SoakWantN();
+	const int have = Fighters() + Brain::PendAnyOf(d);
+	const int b = BuyableBomberDef();
+	if ((want <= 0) || (have >= want) || (b < 0))
+		return 0.f;
+	int held = HeldBombers();
+	const int pool = int(TeamWingHeld());
+	if (pool > held)
+		held = pool;
+	const int last = ScaledBombers() - 1;
+	const float gain = MarginalGain(b, (held < last) ? held : last);
+	return gain * ai.GetTunable("apex_air_soak_frac", TUNE_AIR_SOAK_FRAC) * float(want - have) / float(want)
+		/ ((fillSec > 1.f) ? fillSec : 180.f);
+}
+
 float EscortFighterGainFor(int d, float fillSec)
 {
 	if (TairOn())
@@ -795,7 +817,9 @@ bool Hunts(CCircuitUnit@ unit)
 	if (InList(gHunters, unit.id)) {
 		HuntPrune();
 		// kept against the same reserve it was admitted on (every-seat air admits over the held bombers' escort)
-		const int keep = EveryOn() ? EvEscortWant() : ScaledFighters();
+		int keep = EveryOn() ? EvEscortWant() : ScaledFighters();
+		if (SoakWantN() > keep)
+			keep = SoakWantN();   // apex-patch (local) 100: the soak is no hunter's surplus
 		if (Fighters() - gWaveFighters - int(gHunters.length()) >= keep)
 			return true;
 		gHunters.removeAt(uint(gHunters.find(unit.id)));
@@ -806,7 +830,8 @@ bool Hunts(CCircuitUnit@ unit)
 	if (aiEnemyMgr.GetEnemyCostFresh(RT::AIR) <= 0.f)
 		return false;
 	HuntPrune();
-	if (Fighters() - gWaveFighters - int(gHunters.length()) <= ScaledFighters())
+	const int hnKeep = (SoakWantN() > ScaledFighters()) ? SoakWantN() : ScaledFighters();   // apex-patch (local) 100
+	if (Fighters() - gWaveFighters - int(gHunters.length()) <= hnKeep)
 		return false;
 	gHunters.insertLast(unit.id);
 	if (ai.frame >= gHuntLogAt) {

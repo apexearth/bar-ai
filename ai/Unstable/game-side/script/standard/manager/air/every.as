@@ -224,8 +224,10 @@ int EvEscortThreatN(int f)
 // The escort the held wing waits for: its own bombers at the wing's ratio, not the wing it might grow into.
 int EvEscortWant()
 {
-	return int(ceil(float(EvEscortCap((HeldBombers() * AIR_FIGHTERS + AIR_BOMBERS - 1) / AIR_BOMBERS))
+	const int ew = int(ceil(float(EvEscortCap((HeldBombers() * AIR_FIGHTERS + AIR_BOMBERS - 1) / AIR_BOMBERS))
 			* ai.GetTunable("apex_escort_mul", TUNE_ESCORT_MUL)));   // apex-patch (local)
+	const int es = SoakWantN();   // apex-patch (local) 100: the soak is no hunter's surplus
+	return (es > ew) ? es : ew;
 }
 
 // The wing's escort at most what their known fighters call for, read for the fighter we would build.

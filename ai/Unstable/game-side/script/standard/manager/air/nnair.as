@@ -173,6 +173,40 @@ float NaEscortDps()
 	return a;
 }
 
+// apex-patch (local) 100: the fighters that fly with the next wave (free at home, half under 99p) as health and
+// metal: they take their share of the AA on the way and over the cell (NaEval).
+int gNaSoakAt = -1;
+float gNaSoakH = 0.f, gNaSoakM = 0.f;
+void NaSoakScan()
+{
+	if (gNaSoakAt == ai.frame)
+		return;
+	gNaSoakAt = ai.frame;
+	gNaSoakH = 0.f;
+	gNaSoakM = 0.f;
+	if (!AirSoakOn())
+		return;
+	for (int pass = 0; pass < 2; ++pass) {
+		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
+		if (fd is null)
+			continue;
+		array<CCircuitUnit@>@ us = Commanded(fd, Builder::gHomePos, 0.f);
+		if (us is null)
+			continue;
+		for (uint k = 0; k < us.length(); ++k) {
+			if ((us[k] !is null) && !Covering(us[k].id) && (FlightOutIdx(us[k].id) < 0)
+				&& !InList(gHunters, us[k].id)) {
+				gNaSoakH += Catalog::gHealth[int(fd.id)];
+				gNaSoakM += Catalog::gCostM[int(fd.id)];
+			}
+		}
+	}
+	if (ai.GetTunable("apex_fighter_reserve", TUNE_FIGHTER_RESERVE) > 0.f) {
+		gNaSoakH *= 0.5f;
+		gNaSoakM *= 0.5f;
+	}
+}
+
 float NaEscorted(int kind, float ftrA, float escD)
 {
 	if ((kind != 0) || (escD <= 0.f))
@@ -811,10 +845,19 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 {
 	const float N = float(n);
 	const float pathD = (spd > 0.f) ? pathAAx / spd : 0.f;
-	float lostIn = (h > 0.f) ? pathD / h : N;
+	// apex-patch (local) 100: a bomber wing's fighters take their share of the AA, by health
+	// ...at most the wing's own health: a tiny wing is not hidden behind the whole fighter pool
+	float soakS = 1.f, soakHf = 0.f;
+	if (back && (h > 0.f) && (N > 0.f)) {
+		NaSoakScan();
+		soakHf = (gNaSoakH > N * h) ? N * h : gNaSoakH;
+		if (soakHf > 0.f)
+			soakS = N * h / (N * h + soakHf);
+	}
+	float lostIn = (h > 0.f) ? pathD * soakS / h : N;
 	lostIn = (lostIn > N) ? N : lostIn;
 	const float N1 = N - lostIn;
-	const float A = c.aaT + ftrA;
+	const float A = (c.aaT + ftrA) * soakS;   // apex-patch (local) 100
 	float killF = 0.f, tk = 0.f, lostT = 0.f;
 	// A GUNSHIP WING SHOOTS THE AA THAT SHOOTS IT (his 11-13: a 80-103 gunship wing held all game, "too scared to use
 	// them"). Both sides fall as they fire, so the square law: the wing outlasts AA of health H and dps A when
@@ -860,7 +903,7 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 		&& (h > 0.f) && (N1 > 0.f))
 	{
 		const float dwellS = 2.f * c.aaR / spd;
-		lostT += c.aaT * dwellS / h;
+		lostT += c.aaT * soakS * dwellS / h;   // apex-patch (local) 100
 		if (lostT > N1) {
 			lostT = N1;
 			killF = 0.f;
@@ -870,10 +913,21 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	N2 = (N2 > 0.f) ? N2 : 0.f;
 	float lostOut = 0.f;
 	if (back && (h > 0.f)) {
-		lostOut = pathD / h;
+		lostOut = pathD * soakS / h;   // apex-patch (local) 100
 		lostOut = (lostOut > N2) ? N2 : lostOut;
 	}
 	float lossN = lostIn + lostT + lostOut;
+	// apex-patch (local) 100: what the soak fighters lose, at their metal per health
+	// ...and the AA they could not absorb, once they are dead, falls on the bombers
+	float ftrLostM = 0.f;
+	if ((soakS < 1.f) && (soakHf > 0.f) && (gNaSoakH > 0.f)) {
+		float dmgF = lossN * h * (1.f - soakS) / soakS;
+		if (dmgF > soakHf) {
+			lossN += (dmgF - soakHf) / h;
+			dmgF = soakHf;
+		}
+		ftrLostM = dmgF * gNaSoakM / gNaSoakH;
+	}
 	// MEASURED BEATS MODELLED: a scored run of this type carries the AA we never saw
 	// ...as a number of planes, not a share: AA kills so many per pass, so a wing
 	// bigger than the measured run loses no more than it did (his 10-11: mass and rush)
@@ -902,10 +956,10 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	if (res !is null) {
 		res.at = c.at; res.v = c.v; res.hp = c.hp; res.n = c.n; res.aaT = c.aaT; res.army = c.army;
 		res.aaPath = pathAAx; res.aaFtr = ftrA; res.flyS = flyS; res.killS = tk;
-		res.killF = killF; res.lossN = lossN; res.lossM = lossN * cost1;
-		res.netM = got - lossN * cost1;
+		res.killF = killF; res.lossN = lossN; res.lossM = lossN * cost1 + ftrLostM;   // apex-patch (local) 100
+		res.netM = got - lossN * cost1 - ftrLostM;
 	}
-	return got - lossN * cost1;
+	return got - lossN * cost1 - ftrLostM;
 }
 
 // The group a decision is about: held bombers (kind 0) or gunships (kind 1).

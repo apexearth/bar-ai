@@ -293,6 +293,57 @@ float StandingHeldMass()
 	}
 	return m;
 }
+// apex-patch (local) 100: FIGHTERS SOAK THE BOMBERS' AA (user 2026-12-11: "fighters can still soak up ground AA").
+// The fighters held for the bombers held at home: apex_air_soak_frac of their metal in the fighter we would build, at
+// most apex_air_soak_max, whether or not their fighters are seen. Half fly with the wave (99p), each guarding a bomber
+// (air.cover), so they keep its pace. Bought (EscortFighterGainFor) and kept off the hunt (EvEscortWant); the launch
+// gate (EscortWant) does not wait for them.
+int gSoakAt = -1, gSoakN = 0, gSoakLogAt = 0;
+bool AirSoakOn()
+{
+	return ai.GetTunable("apex_air_soak", TUNE_AIR_SOAK) > 0.f;
+}
+
+int SoakWantN()
+{
+	if (!AirSoakOn())
+		return 0;
+	if ((gSoakAt >= 0) && (ai.frame < gSoakAt + 2 * SECOND))
+		return gSoakN;
+	gSoakAt = ai.frame;
+	gSoakN = 0;
+	CCircuitDef@ sfd = ((gFighter !is null) && (Have(gPlant2) > 0)) ? gFighter : gFighter1;
+	if (sfd is null)
+		return 0;
+	const float sfm = Catalog::gCostM[int(sfd.id)];
+	if (sfm <= 0.f)
+		return 0;
+	float sbm = 0.f;
+	for (int i = 0; i < 3; ++i) {   // v0.5.28: StrikeDef 0-2 are the bombers
+		CCircuitDef@ d = StrikeDef(i);
+		if (d is null)
+			continue;
+		array<CCircuitUnit@>@ us = Commanded(d, Builder::gHomePos, 0.f);
+		if (us is null)
+			continue;
+		for (uint k = 0; k < us.length(); ++k) {
+			if ((us[k] !is null) && !InWave(us[k].id))
+				sbm += Catalog::gCostM[int(d.id)];
+		}
+	}
+	int sn = int(ceil(sbm * ai.GetTunable("apex_air_soak_frac", TUNE_AIR_SOAK_FRAC) / sfm));
+	const int scap = int(ai.GetTunable("apex_air_soak_max", TUNE_AIR_SOAK_MAX));
+	if (sn > scap)
+		sn = scap;
+	gSoakN = sn;
+	if ((sn > 0) && (ai.frame >= gSoakLogAt)) {
+		gSoakLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: air-soak t=" + ai.teamId + " bomberM=" + int(sbm) + " want=" + sn
+			+ " def=" + sfd.GetName() + " fighters=" + Fighters() + " ready=" + ReadyFighters());
+	}
+	return sn;
+}
+
 int HeldFighters() { const int n = Fighters() - gWaveFighters; return (n < 0) ? 0 : n; }
 int HomeFighters()
 {

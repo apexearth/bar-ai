@@ -1510,6 +1510,9 @@ const float TUNE_REFIT_S = 180.f;
 // apex-patch (local) 99q: [toggle 0/1] mobile anti-nukes ordered when owed and posted. 0 = stock (never built).
 const float TUNE_HEAVY_STAND = 1.f;   // apex-patch (local) 99zzzzzzz [toggle 0/1] military/superguard.as HeavyStandMark: every ground armed heavy T3 type (role super, charger, or >= apex_super_cost) gets retreat 0 and the spearhead flag when the first one is tasked, before the stock army takes it; RetreatRefresh leaves them alone
 const float TUNE_AN_FRONT = 1.f;   // apex-patch (local) 99zzzzzz [toggle 0/1] military/hooks.as MobAnElect: every land mobile anti-nuke stands behind a ground squad near the front (spread by rank, following it), every anti-nuke ship guards the fleet; 0 = 99q's split
+const float TUNE_AIR_SOAK = 1.f;   // apex-patch (local) 100 [toggle 0/1] air/wave.as SoakWantN, air/nnair.as NaEval: fighters are held for the bombers held (apex_air_soak_frac of their metal) and bought, whether or not their fighters are seen; half fly with the wave guarding a bomber each, and the raid price splits the AA between bombers and fighters by health; 0 = stock
+const float TUNE_AIR_SOAK_FRAC = 0.4f;   // apex-patch (local) 100: fighter metal held per metal of bombers held at home (half flies under apex_fighter_reserve)
+const float TUNE_AIR_SOAK_MAX = 60.f;   // apex-patch (local) 100: most fighters held for the soak
 const float TUNE_AN_FRONT_BACK = 300.f;   // apex-patch (local) 99zzzzzz: elmos a front-posted mobile anti-nuke stands behind its squad's centre, toward home
 const float TUNE_MOBILE_AN = 1.f;
 // apex-patch (local) 99q: [count] most mobile anti-nukes of a kind owed against nukes (silos + 1 up to this).
