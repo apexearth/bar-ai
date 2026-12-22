@@ -1538,6 +1538,11 @@ const float TUNE_AIR_SOAK_MAX = 60.f;   // apex-patch (local) 100: most fighters
 // apex-patch (local) 121: [toggle 0/1] military/hooks.as MobAnElect: every land mobile anti-nuke covers its share of
 // our sector of the front line from as far back as its radius allows; 0 = 99zzzzzz's squad post
 const float TUNE_AN_LINE = 1.f;
+// apex-patch (local) 137: land mobile anti-nukes stand behind the army's standing point: [on/off], the setback as
+// a share of the interception radius, [elmo] sideways spacing between a bot's anti-nukes
+const float TUNE_AN_ARMY = 1.f;
+const float TUNE_AN_ARMY_BACK = 0.5f;
+const float TUNE_AN_ARMY_SPREAD = 250.f;
 // apex-patch (local) 121: [fraction] of the interception radius a line post plans with (a margin for drift)
 const float TUNE_AN_LINE_COVER = 0.8f;
 // apex-patch (local) 121: [elmos] the least distance a line post stands behind the line

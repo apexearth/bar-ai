@@ -820,6 +820,100 @@ bool MobAnLinePost(CCircuitUnit@ unit, AIFloat3& out post, string& out why, stri
 	return true;
 }
 
+// apex-patch (local) 137: LAND MOBILE ANTI-NUKES FOLLOW THE ARMY (user 2026-12-18, asked what they protect: "Follow
+// the army"). 121 posted them ~1000 behind our own territory edge, which sits by the base: t0 and t15 stood at home,
+// t3's stood ~2600 to the side of its army, and the ones inside the base were walled in by nanos and wind. Each now
+// stands on the line from home to the army's standing point (gLaneAt, 114), half its interception radius behind it;
+// stepped forward out of our base footprint, then back out of enemy reach (safety wins); a bot's anti-nukes spread
+// sideways. Spec docs/superpowers/specs/2026-12-18-apex-an-army-design.md.
+// ACCEPTED: where the army itself stands inside our base, so do they, and they may still be penned there.
+int gAaOn = -1;
+float gAaBack = 0.5f, gAaSpread = 250.f;
+int gAaNext = 0;
+AIFloat3 gAaP;
+AIFloat3 gAaSide(1.f, 0.f, 0.f);
+float gAaS = 0.f, gAaD = 0.f, gAaRad = -1.f;
+string gAaWhy = "army";
+bool MobAnArmyPost(CCircuitUnit@ unit, AIFloat3& out post, string& out why, string& out info)
+{
+	post = Builder::gHomePos;
+	why = "";
+	info = "";
+	if (gAaOn < 0) {
+		gAaOn = (ai.GetTunable("apex_an_army", TUNE_AN_ARMY) > 0.f) ? 1 : 0;
+		gAaBack = ai.GetTunable("apex_an_army_back", TUNE_AN_ARMY_BACK);
+		gAaSpread = ai.GetTunable("apex_an_army_spread", TUNE_AN_ARMY_SPREAD);
+	}
+	if ((gAaOn == 0) || !Builder::gHomeSet || !OnMap(gLaneAt))
+		return false;
+	const float aaRad = Catalog::gAntiR[int(unit.circuitDef.id)];
+	if (aaRad <= 0.f)
+		return false;
+	if ((ai.frame >= gAaNext) || (aaRad != gAaRad)) {   // once per 10 s per bot (the lane moves no faster), or per radius
+		gAaNext = ai.frame + 10 * SECOND;
+		gAaRad = aaRad;
+		const AIFloat3 aaHome = Builder::gHomePos;
+		gAaD = gLaneAt.distance2D(aaHome);
+		gAaS = aaRad * gAaBack;
+		AIFloat3 aaU(1.f, 0.f, 0.f);
+		if (gAaD >= 1.f) {
+			aaU = gLaneAt - aaHome;
+			aaU.y = 0.f;
+			aaU = aaU * (1.f / gAaD);
+		}
+		gAaSide = AIFloat3(-aaU.z, 0.f, aaU.x);
+		if (gAaD <= gAaS) {
+			gAaP = aaHome;   // home already covers the army
+			gAaWhy = "army-home";
+		} else {
+			float aaAlong = gAaD - gAaS;
+			gAaWhy = "army";
+			AIFloat3 aaP = aaHome + aaU * aaAlong;
+			for (int aaI = 0; (aaI < 40) && (aaAlong < gAaD) && Base::Inside(aaP); ++aaI) {
+				aaAlong += 100.f;
+				if (aaAlong > gAaD)
+					aaAlong = gAaD;
+				aaP = aaHome + aaU * aaAlong;
+				gAaWhy = "inbase";
+			}
+			for (int aaI = 0; (aaI < 40) && (aaAlong > 0.f) && (Builder::ReachSlack(aaP) < 0.f); ++aaI) {
+				aaAlong -= 200.f;
+				if (aaAlong < 0.f)
+					aaAlong = 0.f;
+				aaP = aaHome + aaU * aaAlong;
+				gAaWhy = "reach";
+			}
+			aaP.y = 0.f;
+			gAaP = aaP;
+		}
+	}
+	uint aaRank = 0, aaCount = 1;   // by id among our living land anti-nukes, as 121
+	for (uint aaQ = 0; aaQ < gMaPostId.length(); ++aaQ) {
+		if (gMaPostId[aaQ] == int(unit.id))
+			continue;
+		CCircuitUnit@ aaO = ai.GetTeamUnit(Id(gMaPostId[aaQ]));
+		if ((aaO is null) || (aaO.circuitDef is null) || Market::IsNavyDef(int(aaO.circuitDef.id)))
+			continue;
+		++aaCount;
+		if (gMaPostId[aaQ] < int(unit.id))
+			++aaRank;
+	}
+	// review 137: the spread is held to the same safety as the post; halved toward it until on the map and out of reach
+	float aaOff = (float(aaRank) - 0.5f * float(aaCount - 1)) * gAaSpread;
+	post = gAaP + gAaSide * aaOff;
+	for (int aaH = 0; (aaH < 4) && (!OnMap(post) || (Builder::ReachSlack(post) < 0.f)); ++aaH) {
+		aaOff *= 0.5f;
+		post = gAaP + gAaSide * aaOff;
+	}
+	post.y = 0.f;
+	if (!OnMap(post) || (Builder::ReachSlack(post) < 0.f))
+		post = gAaP;
+	why = gAaWhy;
+	info = " lane=" + int(gLaneAt.x) + "," + int(gLaneAt.z) + " d=" + int(gAaD) + " back=" + int(gAaS)
+		+ " rank=" + aaRank + "/" + aaCount;
+	return true;
+}
+
 // 121: one line per unit when its post moves over 300 or its reason changes, at most every 20 s
 void MobAnLineLog(CCircuitUnit@ unit, const string& in why, const AIFloat3& in at, const string& in info)
 {
@@ -904,7 +998,10 @@ IUnitTask@ MobAnElect(CCircuitUnit@ unit)
 	} else if (MobAnLineOn()) {   // apex-patch (local) 121: the line; else the last post; else 99zzzzzz's squad
 		AIFloat3 maPt;
 		string maWhy, maInfo;
-		if (MobAnLinePost(unit, maPt, maWhy, maInfo)) {
+		if (MobAnArmyPost(unit, maPt, maWhy, maInfo)) {   // apex-patch (local) 137: behind the army first
+			maAt = maPt;
+			maTag = "front";
+		} else if (MobAnLinePost(unit, maPt, maWhy, maInfo)) {
 			maAt = maPt;
 			maTag = "front";
 		} else if ((maWas == "front") && (maMine >= 0) && (uint(maMine) < gMaPostAt.length())) {
