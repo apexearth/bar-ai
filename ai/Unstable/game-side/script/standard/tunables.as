@@ -1843,6 +1843,9 @@ const float TUNE_CONV_REPLACE = 1.f;   // [toggle 0/1] apex-patch (local) 156: a
 const float TUNE_PLOT_PROTECT = 1.f;   // [toggle 0/1] apex-patch (local) 156: a plot clears only T1 energy, T1 converters, spare T1 metal storage and walls, and a crowded plot grows the base (0 = off)
 const float TUNE_ESTORE_FLOOR = 1.f;   // [toggle 0/1] apex-patch (local) 157: from apex_estore_floor_s a seat with no energy storage gets one T1 energy storage, ahead of 147's floor (0 = off)
 const float TUNE_ESTORE_FLOOR_S = 180.f;   // apex-patch (local) 157: seconds into the game from which the energy storage is wanted
+const float TUNE_CONV_SLIDER = 1.f;   // [toggle 0/1] apex-patch (local) 164: converters are built while the bank EMA stands above the conversion slider or energy is shipped, sized by one gap (0 = as before)
+const float TUNE_CONV_SLIDER_FROM_S = 180.f;   // apex-patch (local) 164 review: game seconds before slider-short can be true
+const float TUNE_CONV_SLIDER_MARGIN = 0.03f;   // apex-patch (local) 164: the bank fraction above the slider that reads short
 const float TUNE_SEA_YARD_REACH = 1.f;   // [toggle 0/1] apex-patch (local) 163: a wet yard is worked only by a hand that can reach it, the site moves shoreward for a land asker, and the sea seat tries its second spot (0 = as before)
 const float TUNE_SEA_YARD_RETRY_S = 180.f;   // apex-patch (local) 163: seconds the sea seat waits after both spots failed twice before it starts again at the first
 const float TUNE_ESTORE_SCALE_S = 720.f;   // apex-patch (local) 162: game seconds before storage scaling starts, and only with a finished T2 lab or gantry (0 = as 157, scaling from the first store)

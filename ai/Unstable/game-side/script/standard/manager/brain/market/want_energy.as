@@ -1534,12 +1534,85 @@ void ConvFloorLog()
 		+ (gCvfOn ? " on" : " off"));
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 164 (spec docs/superpowers/specs/2026-12-19-apex-conv-slider-design.md): BUILD CONVERTERS UNTIL THE BANK SITS AT THE
+// SLIDER (user 2026-12-19: "converters should be built until energy conversion slider is hit, they will turn off themselves"). Isthmus
+// t8: bank 96% against a 0.75 slider, floor excess=2084, 158's conv-tier gap=-600, bankRefused=262, nothing in flight. The two figures
+// were different measures: the floor log's excess is the raw 20 s average, the tier log's gap had ConvCapInFlight() taken off it, and
+// that sum counts a converter with a hand on it at its FULL capacity from the first second (a frame at 2% reads as 100%). Every sizing
+// question now reads ConvSizeGap(): one gap, and in-flight capacity is taken off it the same way everywhere.
+//------------------------------------------------------------------------------
+bool ConvSliderOn()
+{
+	return ConvFloorEnabled() && (ai.GetTunable("apex_conv_slider", TUNE_CONV_SLIDER) > 0.f);
+}
+float gCvsBank = -1.f;   // 30 s EMA of ECur / EStor
+float gCvsSent = 0.f;    // 10 s EMA of energy.sent, E/s
+int gCvsHiS = 0;         // seconds the bank EMA has stood at 0.90 or more
+int gCvsLowS = 0;        // seconds the bank EMA has stood at or under slider + margin
+bool gCvsShort = false;
+int gCvsLogAt = 0;
+void ConvSliderTick(float cvsFrac)
+{
+	if (!ConvSliderOn()) {
+		gCvsShort = false;
+		gCvsBank = -1.f;
+		gCvsSent = 0.f;   // apex-patch (local) 164 review: everything resets with the tunable off
+		gCvsHiS = 0;
+		gCvsLowS = 0;
+		return;
+	}
+	const float cvsLevel = ConvLevel();
+	if (gCvsBank < 0.f)
+		gCvsBank = cvsLevel;   // 164 review: seeded at the slider, so frame zero's full bank is not a first sample
+	gCvsBank += (cvsFrac - gCvsBank) / 30.f;
+	gCvsSent += (aiEconomyMgr.energy.sent - gCvsSent) / 10.f;
+	const bool cvsLate = ai.frame >= int(ai.GetTunable("apex_conv_slider_from_s", TUNE_CONV_SLIDER_FROM_S)) * SECOND;
+	gCvsHiS = (cvsLate && (gCvsBank >= 0.9f)) ? (gCvsHiS + 1) : 0;
+	const bool cvsBank = cvsLate && (gCvsBank > cvsLevel + ai.GetTunable("apex_conv_slider_margin", TUNE_CONV_SLIDER_MARGIN));
+	gCvsLowS = cvsBank ? 0 : (gCvsLowS + 1);
+	const bool cvsWas = gCvsShort;
+	string cvsWhy = "bank";
+	if (cvsBank)
+		gCvsShort = true;   // sent is logged, not a trigger
+	else if (gCvsShort && (!cvsLate || (gCvsLowS >= 60))) {
+		gCvsShort = false;
+		cvsWhy = "clear";
+	}
+	if ((gCvsShort != cvsWas) || (gCvsShort && (ai.frame >= gCvsLogAt))) {
+		gCvsLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: conv-slider t=" + ai.teamId + " bank=" + formatFloat(gCvsBank, "", 0, 2) + " level="
+			+ formatFloat(cvsLevel, "", 0, 2) + " sent=" + int(gCvsSent) + " short=" + (gCvsShort ? 1 : 0) + " minN=" + ConvMinN()
+			+ " why=" + cvsWhy);
+	}
+}
+// converters of a tier in flight at least: two once the bank has stood at 0.90 for 60 s while short
+int ConvMinN()
+{
+	return (gCvsShort && (gCvsHiS >= 60)) ? 2 : 1;
+}
+// THE gap every sizing rule reads (before anything in flight is taken off): the floor's excess, and while short the larger of what
+// is shipped and one unit of capacity
+float ConvSizeGap()
+{
+	if (!gCvsShort)
+		return gCvfExc;
+	float cvgG = gCvfExc;
+	if (gCvsSent > cvgG)
+		cvgG = gCvsSent;
+	float cvgU = ConvUnitCap(2);
+	if (cvgU <= 0.f)
+		cvgU = ConvUnitCap(1);
+	return (cvgU > cvgG) ? cvgU : cvgG;
+}
+
 // The one 1 s sampler. A reader that comes back after 20 s of silence starts the window over.
 void ConvFloorTick()
 {
 	if (!ConvFloorEnabled()) {
 		gCvfOn = false;
 		gCvfN = 0;
+		gCvsShort = false;   // 164
 		return;
 	}
 	ConvTierLog();   // apex-patch (local) 156
@@ -1576,6 +1649,7 @@ void ConvFloorTick()
 	}
 	gCvfBank = cvfSumB / float(gCvfN);
 	gCvfExc = cvfSumX / float(gCvfN);
+	ConvSliderTick(cvfFrac);   // apex-patch (local) 164
 	const float cvfLevel = ConvLevel();
 	const bool cvfWas = gCvfOn;
 	if (!gCvfOn && (gCvfN >= 10)
@@ -1653,7 +1727,7 @@ bool ConvSerialBlocked(int csTier)
 	if ((csTier <= 0) || !ConvSerialNow())
 		return false;
 	// a gap under the floor's 30 E/s keeps the old one per tier
-	const bool csGap = ConvGapCapOn() && ((gCvfExc - ConvCapInFlight()) >= 30.f);
+	const bool csGap = ConvGapCapOn() && (gCvsShort || ((ConvSizeGap() - ConvCapInFlight()) >= 30.f));   // 164: one gap
 	return ConvSerialInFlight(csTier) >= (csGap ? ConvGapCap(csTier) : 1);   // apex-patch (local) 158
 }
 
@@ -1664,6 +1738,8 @@ bool EHeldUnconv()
 		return false;
 	if (HandsRichOn() || !EMetalShortNow() || HardEStall())
 		return false;
+	if (gCvsShort)
+		return false;   // apex-patch (local) 164: the bank is above the slider, so energy is not held for converters; they are built
 	return (ESurplusE() - ConvCapInFlight()) >= ConverterUnitE();
 }
 
@@ -1926,8 +2002,11 @@ int ConvGapCap(int gcTier)
 	const int gcMax = (gcTier == 2) ? int(ai.GetTunable("apex_conv_floor_t2_inflight", TUNE_CONV_FLOOR_T2_INFLIGHT))
 			: int(ai.GetTunable("apex_conv_floor_inflight", TUNE_CONV_FLOOR_INFLIGHT));
 	int gcN = 1;
-	if ((gcUnit > 0.f) && (gCvfExc > 0.f))
-		gcN = int(ceil(gCvfExc / gcUnit));
+	const float gcGap = ConvSizeGap();   // apex-patch (local) 164
+	if ((gcUnit > 0.f) && (gcGap > 0.f))
+		gcN = int(ceil(gcGap / gcUnit));
+	if (gcN < ConvMinN())
+		gcN = ConvMinN();
 	if (gcN > gcMax)
 		gcN = gcMax;
 	return (gcN < 1) ? 1 : gcN;
@@ -1942,7 +2021,7 @@ bool ConvT1Relief()
 	if (rlUnit <= 0.f)
 		return false;
 	// apex-patch (local) 158: T1 hands already on the way count against the gap too
-	const float rlGap = gCvfExc - float(ConvSerialInFlight(2)) * rlUnit - float(ConvSerialInFlight(1)) * ConvUnitCap(1);
+	const float rlGap = ConvSizeGap() - float(ConvSerialInFlight(2)) * rlUnit - float(ConvSerialInFlight(1)) * ConvUnitCap(1);
 	return rlGap >= ai.GetTunable("apex_conv_t1_relief_n", TUNE_CONV_T1_RELIEF_N) * rlUnit;
 }
 int gCtLogAt = 0;
@@ -1953,7 +2032,8 @@ void ConvTierLog()
 	gCtLogAt = ai.frame + 60 * SECOND;
 	ConvTierRefresh();
 	AiLog(Factory::T() + "apex: conv-tier t=" + ai.teamId + " t1=" + gCvN1 + " t2=" + gCvN2 + " t2cap=" + int(gCvT2)
-		+ " floorT1=" + (ConvT2Only() ? 0 : 1) + " lapse=" + (gCtLapse ? 1 : 0) + " gap=" + int(gCvfExc - ConvCapInFlight())
+		+ " floorT1=" + (ConvT2Only() ? 0 : 1) + " lapse=" + (gCtLapse ? 1 : 0) + " gap=" + int(ConvSizeGap() - ConvCapInFlight())
+		+ " excess=" + int(gCvfExc) + " inflightE=" + int(ConvCapInFlight()) + " short=" + (gCvsShort ? 1 : 0)
 		+ " cap1=" + ConvGapCap(1) + " cap2=" + ConvGapCap(2) + " t1relief=" + (ConvT1Relief() ? 1 : 0));
 }
 
@@ -1975,6 +2055,10 @@ bool ConvFloorShortRaw()
 {
 	if (!ConvFloorOn())
 		return false;
+	if (HandsRichOn())
+		return false;   // apex-patch (local) 164 review: 154's pause and the lapse detection read as before
+	if (gCvsShort)
+		return true;   // slider-short is short whatever the net gap reads
 	return (gCvfExc - ConvCapInFlight()) >= 30.f;
 }
 
@@ -1997,6 +2081,8 @@ Want@ ConvFloorWant(CCircuitUnit@ unit)
 {
 	if (!ConvFloorShort())
 		return null;
+	if (gCvsShort && (ConvCapE() + ConvCapInFlight() >= ConvBandE()))
+		return null;   // apex-patch (local) 164 review: the band is full, as ProposeConvert tests it
 	const int cvfU = int(unit.circuitDef.id);
 	const array<int>@ cvfB = Catalog::BuildsOf(cvfU);
 	int cvfAdv = -1;
@@ -2041,8 +2127,8 @@ Want@ ConvFloorWant(CCircuitUnit@ unit)
 	if (cvfWalk > ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S))
 		return null;
 	float cvfChew = Catalog::gConvCapacity[cvfPick];
-	if (cvfChew > gCvfExc)
-		cvfChew = gCvfExc;
+	if (cvfChew > ConvSizeGap())
+		cvfChew = ConvSizeGap();   // apex-patch (local) 164
 	Want cvfW;
 	ValueOf(cvfPick, cvfChew * Catalog::gConvRatio[cvfPick], cvfWalk,
 		Catalog::gBuildPower[cvfU], cvfW, true, 0.f, EcoHorizonOn() || EcoReturnOn());
@@ -2418,7 +2504,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	// carrying no traffic. Each early exit below is now countable rather than
 	// silent; the last line says which one is eating the want.
 	++gCwCalls;
-	if ((eStore2 > 1.f) && (eAhead <= 1.f)
+	if ((eStore2 > 1.f) && (eAhead <= 1.f) && !gCvsShort   // apex-patch (local) 164: slider-short lifts the bank exit
 		&& (Eco::ECur() < 0.85f * eStore2)) {
 		++gCwBank;
 		ConvWhyLog();
@@ -2439,6 +2525,11 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		eSurplus = ErConvRoomE();
 	if (eAhead > eSurplus)
 		eSurplus = eAhead;
+	if (gCvsShort) {   // apex-patch (local) 164: the noSurplus exit reads the one sizing gap
+		const float cvsRoom = ConvSizeGap() - ConvCapInFlight();
+		if (cvsRoom > eSurplus)
+			eSurplus = cvsRoom;
+	}
 	gCwSurplus = eSurplus;
 	// A pinned bank is its own evidence -- see EnergyPinned. The EMA is the
 	// wrong instrument there, so it does not get to veto.
