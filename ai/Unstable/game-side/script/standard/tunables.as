@@ -1555,6 +1555,10 @@ const float TUNE_HFRONT_R = 2000.f;   // 108: [elmos] a bot's front zone around 
 const float TUNE_HFRONT_MAX = 4.f;   // 108: [count] most heavies in a front zone
 const float TUNE_HFRONT_SCREEN = 3.f;   // 108: [count] light T2 towers in front of each heavy (0 = none)
 const float TUNE_HFRONT_SCREEN_D = 300.f;   // 108: [elmos] how far in front of the heavy the screen stands
+// apex-patch (local) 117: [toggle 0/1] no new screen while the screens near the front (standing + ordered, ours and
+// allies') reach apex_hfront_screen x the heavies there (98 placed against 13 heavies, 2026-12-11)
+const float TUNE_HFRONT_SCREEN_CAP = 1.f;
+const float TUNE_HFRONT_SCREEN_FILL = 180.f;   // 117: [elmos] a screen this near a spot fills it (was 120)
 // apex-patch (local) 108c: [s] a front heavy or screen tower may cost up to this many seconds of our economic power
 // (the base-front 10 s refused a 3,000 m Bulwark until 35 min, game of 2026-12-11).
 const float TUNE_HFRONT_AFFORD_S = 90.f;

@@ -1436,6 +1436,7 @@ bool HfSlot(AIFloat3& out hfAt)
 	return hfOk;
 }
 // The first empty screen point in front of the heavy nearest the foe.
+int gHscLogAt = 0;   // apex-patch (local) 117
 bool HfScreenSpot(AIFloat3& out hfAt)
 {
 	hfAt = gHfFront;
@@ -1443,6 +1444,33 @@ bool HfScreenSpot(AIFloat3& out hfAt)
 	if (hfN <= 0)
 		return false;
 	const float hfDist = ai.GetTunable("apex_hfront_screen_d", TUNE_HFRONT_SCREEN_D);
+	// apex-patch (local) 117: THREE PER HEAVY, COUNTED (user 2026-12-11: "a lot more than expected light T2 defense").
+	// Spots alone did not bound it: a tower the site search moved past 120 left its spot "empty" to be ordered again.
+	const bool hscOn = ai.GetTunable("apex_hfront_screen_cap", TUNE_HFRONT_SCREEN_CAP) > 0.f;
+	const float hscFill = hscOn ? ai.GetTunable("apex_hfront_screen_fill", TUNE_HFRONT_SCREEN_FILL) : 120.f;
+	if (hscOn) {
+		// review 117: a pending order whose tower already stands (within 400: the site search moves it) counts once
+		int hscOrd = 0;
+		for (uint hscI = 0; hscI < gHfOrdAt.length(); ++hscI) {
+			if (gHfOrdHeavy[hscI] || (ai.frame - gHfOrdUntil[hscI] >= HF_PEND))
+				continue;
+			bool hscUp = false;
+			for (uint hscJ = 0; (hscJ < gHfScreenAt.length()) && !hscUp; ++hscJ)
+				hscUp = gHfScreenAt[hscJ].distance2D(gHfOrdAt[hscI]) <= 400.f;
+			if (!hscUp)
+				++hscOrd;
+		}
+		const int hscHave = int(gHfScreenAt.length()) + hscOrd;
+		const int hscCap = hfN * int(gHfHeavyAt.length());
+		if (hscHave >= hscCap) {
+			if (ai.frame >= gHscLogAt) {
+				gHscLogAt = ai.frame + 60 * SECOND;
+				AiLog(Factory::T() + "apex: heavy-screen-cap t=" + ai.teamId + " screens=" + gHfScreenAt.length()
+					+ " ord=" + hscOrd + " heavies=" + gHfHeavyAt.length() + " cap=" + hscCap);
+			}
+			return false;
+		}
+	}
 	array<AIFloat3> hfH = gHfHeavyAt;
 	while (hfH.length() > 0) {
 		uint hfNear = 0;
@@ -1462,9 +1490,9 @@ bool HfScreenSpot(AIFloat3& out hfAt)
 			const AIFloat3 hfP = hfC + hfDir * hfDist + hfSide * hfOff;
 			if (!OnMap(hfP))
 				continue;
-			bool hfFull = HfOrdNear(hfP, 120.f, false);
+			bool hfFull = HfOrdNear(hfP, hscFill, false);   // 117: was 120
 			for (uint hfS = 0; (hfS < gHfScreenAt.length()) && !hfFull; ++hfS)
-				hfFull = gHfScreenAt[hfS].distance2D(hfP) <= 120.f;
+				hfFull = gHfScreenAt[hfS].distance2D(hfP) <= hscFill;
 			if (!hfFull) {
 				hfAt = hfP;
 				return true;
