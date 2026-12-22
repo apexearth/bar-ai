@@ -1120,6 +1120,10 @@ AIFloat3 gHfFront, gHfFoe;
 bool gHfFrontOk = false, gHfPressed = false;
 int gHfAt = -999999, gHfLogAt = 0;
 float gHfFoeM = 0.f, gHfOurM = 0.f;
+// apex-patch (local) 119: the pinned heavy slot, the foe direction its screens face, when it was planned and last used
+AIFloat3 gHfPlanAt, gHfPlanFoe;
+bool gHfPlanOk = false;
+int gHfPlanSince = 0, gHfPlanSeen = 0, gHpsLogAt = 0;
 bool HfOn()
 {
 	return ai.GetTunable("apex_hfront", TUNE_HFRONT) > 0.f;
@@ -1214,6 +1218,8 @@ void HfNoteOrder(const AIFloat3& in hfP, bool hfHeavy)
 	gHfOrdAt.insertLast(hfP);
 	gHfOrdUntil.insertLast(ai.frame);   // review 108: now the order's frame
 	gHfOrdHeavy.insertLast(hfHeavy);
+	if (hfHeavy && gHfPlanOk && (gHfPlanAt.distance2D(hfP) <= 350.f))   // apex-patch (local) 119: the plan's heavy is ordered
+		gHfPlanOk = false;
 }
 // Every 5 s: the front, the team's heavies and screens there, and whether we are pushed.
 void HfRefresh()
@@ -1476,7 +1482,6 @@ bool HfScreenSpot(AIFloat3& out hfAt, int hfD)
 	const int hfN = int(ai.GetTunable("apex_hfront_screen", TUNE_HFRONT_SCREEN));
 	if (hfN <= 0)
 		return false;
-	const float hfDist = ai.GetTunable("apex_hfront_screen_d", TUNE_HFRONT_SCREEN_D);
 	// apex-patch (local) 117: THREE PER HEAVY, COUNTED (user 2026-12-11: "a lot more than expected light T2 defense").
 	// Spots alone did not bound it: a tower the site search moved past 120 left its spot "empty" to be ordered again.
 	const bool hscOn = ai.GetTunable("apex_hfront_screen_cap", TUNE_HFRONT_SCREEN_CAP) > 0.f;
@@ -1512,16 +1517,9 @@ bool HfScreenSpot(AIFloat3& out hfAt, int hfD)
 				hfNear = hfI;
 		const AIFloat3 hfC = hfH[hfNear];
 		hfH.removeAt(hfNear);
-		AIFloat3 hfDir = gHfFoe - hfC;
-		hfDir.y = 0.f;
-		if (hfDir.SqLength2D() < 1.f)
-			continue;
-		hfDir.SafeNormalize2D();
-		const AIFloat3 hfSide(-hfDir.z, 0.f, hfDir.x);
 		for (int hfK = 0; hfK < hfN; ++hfK) {
-			const float hfOff = (hfK == 0) ? 0.f : ((hfK % 2 == 1) ? 1.f : -1.f) * 200.f * float((hfK + 1) / 2);
-			const AIFloat3 hfP = hfC + hfDir * hfDist + hfSide * hfOff;
-			if (!OnMap(hfP))
+			AIFloat3 hfP;
+			if (!HfScreenPt(hfC, hfK, gHfFoe, hfP) || !OnMap(hfP))   // 119: the point formula is shared with the pre-screen
 				continue;
 			bool hfFull = HfOrdNear(hfP, hscFill, false);   // 117: was 120
 			for (uint hfS = 0; (hfS < gHfScreenAt.length()) && !hfFull; ++hfS)
@@ -1533,6 +1531,167 @@ bool HfScreenSpot(AIFloat3& out hfAt, int hfD)
 		}
 	}
 	return false;
+}
+// apex-patch (local) 119: screen point hspK in front of hspC, toward hspFoe, with 108's spacing (0, +200, -200, +400
+// sideways); false when hspC has no direction to the foe.
+bool HfScreenPt(const AIFloat3& in hspC, int hspK, const AIFloat3& in hspFoe, AIFloat3& out hspP)
+{
+	hspP = hspC;
+	AIFloat3 hspDir = hspFoe - hspC;
+	hspDir.y = 0.f;
+	if (hspDir.SqLength2D() < 1.f)
+		return false;
+	hspDir.SafeNormalize2D();
+	const AIFloat3 hspSide(-hspDir.z, 0.f, hspDir.x);
+	const float hspOff = (hspK == 0) ? 0.f : ((hspK % 2 == 1) ? 1.f : -1.f) * 200.f * float((hspK + 1) / 2);
+	hspP = hspC + hspDir * ai.GetTunable("apex_hfront_screen_d", TUNE_HFRONT_SCREEN_D) + hspSide * hspOff;
+	return true;
+}
+// apex-patch (local) 119: THE SCREEN BEFORE THE HEAVY (user 2026-12-18: "build 2x t2 towers per heavy laser first, then
+// the heavy laser tower"; both finished first, the third after the heavy as 117 has it). The heavy's slot is chosen
+// and pinned, apex_hfront_prescreen screens go up in front of it, and the heavy is ordered once they stand.
+// Spec: docs/superpowers/specs/2026-12-18-apex-screen-first-design.md.
+// ACCEPTED: an ally's tower from GetAllyDefences() counts as finished (the list does not say); screens left at a slot
+// the front moved away from stay (117's cap bounds the total); the wait counts only while the heavy is owed and
+// affordable (a gap over 60 s restarts it), so the heavy is never sent unscreened just for having been poor.
+// review 119: the screen points face the foe as it was when the slot was pinned (a fresh foe direction slid them away
+// from towers already built); each tower counts for its nearest point only (points 200 apart, fill 180: one tower
+// between two filled both); a plan left unused for 60 s restarts its wait.
+float HpsFill()
+{
+	return (ai.GetTunable("apex_hfront_screen_cap", TUNE_HFRONT_SCREEN_CAP) > 0.f)
+		? ai.GetTunable("apex_hfront_screen_fill", TUNE_HFRONT_SCREEN_FILL) : 120.f;
+}
+// Every screen tower, ours and allies', each once: where it is and whether it is finished. An ally's counts as
+// finished unless it sits on one of ours (the ally list may hold ours, nanoframes included).
+void HpsScreens(array<AIFloat3>& out hpsAt, array<bool>& out hpsFin)
+{
+	hpsAt.resize(0);
+	hpsFin.resize(0);
+	for (uint hpsI = 0; hpsI < gHfScreenId.length(); ++hpsI) {
+		if (gHfScreenId[hpsI] <= 0)
+			continue;
+		array<CCircuitUnit@>@ hpsUs = ai.GetOwnUnitsOfDef(Catalog::Def(gHfScreenId[hpsI]), Builder::gHomePos, 0.f);
+		if (hpsUs is null)
+			continue;
+		for (uint hpsK = 0; hpsK < hpsUs.length(); ++hpsK) {
+			if (hpsUs[hpsK] is null)
+				continue;
+			hpsAt.insertLast(hpsUs[hpsK].GetPos(ai.frame));
+			hpsFin.insertLast(Main::WasFinished(int(hpsUs[hpsK].id)));
+		}
+	}
+	const array<float>@ hpsAd = ai.GetAllyDefences();
+	if (hpsAd is null)
+		return;
+	const uint hpsOwnN = hpsAt.length();
+	for (uint hpsK = 0; hpsK + 2 < hpsAd.length(); hpsK += 3) {
+		if (gHfScreenId.find(int(hpsAd[hpsK + 2])) < 0)
+			continue;
+		const AIFloat3 hpsQ(hpsAd[hpsK], 0.f, hpsAd[hpsK + 1]);
+		bool hpsMine = false;
+		for (uint hpsJ = 0; (hpsJ < hpsOwnN) && !hpsMine; ++hpsJ)
+			hpsMine = hpsAt[hpsJ].distance2D(hpsQ) < 50.f;
+		if (!hpsMine) {
+			hpsAt.insertLast(hpsQ);
+			hpsFin.insertLast(true);
+		}
+	}
+}
+// The owed heavy's next step: -1 no slot; 0 order the heavy at hpsAt; 1 order a screen at hpsAt; 2 wait. hpsSd is this
+// hand's screen def (null if it cannot build one), for the no-path marks.
+int HfPreScreen(int hfHd, CCircuitDef@ hpsSd, AIFloat3& out hpsAt)
+{
+	hpsAt = gHfFront;
+	const int hpsN = int(ai.GetTunable("apex_hfront_prescreen", TUNE_HFRONT_PRESCREEN));
+	if (hpsN <= 0)
+		return HfSlot(hpsAt, hfHd) ? 0 : -1;
+	const float hpsR = ai.GetTunable("apex_hfront_r", TUNE_HFRONT_R);
+	bool hpsKeep = gHfPlanOk && (gHfPlanAt.distance2D(gHfFront) <= hpsR) && !HfOrdNear(gHfPlanAt, 350.f, true, true)
+		&& !HfSpotMarked(gHfPlanAt, hfHd);
+	for (uint hpsI = 0; (hpsI < gHfHeavyAt.length()) && hpsKeep; ++hpsI)
+		hpsKeep = gHfHeavyAt[hpsI].distance2D(gHfPlanAt) > 350.f;
+	if (!hpsKeep) {
+		AIFloat3 hpsNew;
+		if (!HfSlot(hpsNew, hfHd)) {
+			gHfPlanOk = false;
+			return -1;
+		}
+		gHfPlanAt = hpsNew;
+		gHfPlanFoe = gHfFoe;
+		gHfPlanOk = true;
+		gHfPlanSince = ai.frame;
+	} else if (ai.frame - gHfPlanSeen > 60 * SECOND) {
+		gHfPlanSince = ai.frame;   // review 119: the heavy was not owed meanwhile; its screens get their full wait
+	}
+	gHfPlanSeen = ai.frame;
+	hpsAt = gHfPlanAt;
+	const float hpsFill = HpsFill();
+	const int hpsSdId = (hpsSd !is null) ? int(hpsSd.id) : -1;
+	array<AIFloat3> hpsPts;
+	for (int hpsK = 0; (hpsK < 4) && (int(hpsPts.length()) < hpsN); ++hpsK) {
+		AIFloat3 hpsP;
+		if (!HfScreenPt(gHfPlanAt, hpsK, gHfPlanFoe, hpsP) || !OnMap(hpsP))
+			continue;
+		if ((hpsSdId > 0) && HfSpotMarked(hpsP, hpsSdId))
+			continue;
+		hpsPts.insertLast(hpsP);
+	}
+	const int hpsUsable = int(hpsPts.length());
+	// each tower goes to its nearest point within fill: 1 = one under way there, 2 = one finished there
+	array<int> hpsState(hpsPts.length(), 0);
+	array<AIFloat3> hpsTw;
+	array<bool> hpsTf;
+	HpsScreens(hpsTw, hpsTf);
+	for (uint hpsT = 0; hpsT < hpsTw.length(); ++hpsT) {
+		int hpsBest = -1;
+		float hpsBestD = hpsFill;
+		for (uint hpsJ = 0; hpsJ < hpsPts.length(); ++hpsJ) {
+			const float hpsD = hpsPts[hpsJ].distance2D(hpsTw[hpsT]);
+			if (hpsD <= hpsBestD) {
+				hpsBest = int(hpsJ);
+				hpsBestD = hpsD;
+			}
+		}
+		if (hpsBest < 0)
+			continue;
+		const int hpsMark = hpsTf[hpsT] ? 2 : 1;
+		if (hpsState[uint(hpsBest)] < hpsMark)
+			hpsState[uint(hpsBest)] = hpsMark;
+	}
+	int hpsFinN = 0, hpsOrd = 0;
+	bool hpsFree = false;
+	AIFloat3 hpsFreeP = gHfPlanAt;
+	for (uint hpsJ = 0; hpsJ < hpsPts.length(); ++hpsJ) {
+		if (hpsState[hpsJ] == 2)
+			++hpsFinN;
+		else if ((hpsState[hpsJ] == 1) || HfOrdNear(hpsPts[hpsJ], hpsFill, false))
+			++hpsOrd;
+		else if (!hpsFree) {
+			hpsFree = true;
+			hpsFreeP = hpsPts[hpsJ];
+		}
+	}
+	const int hpsAge = (ai.frame - gHfPlanSince) / SECOND;
+	string hpsAct = "wait";
+	int hpsRet = 2;
+	if (hpsFinN >= hpsUsable) {
+		hpsAct = (hpsUsable < hpsN) ? "short" : "heavy";
+		hpsRet = 0;
+	} else if (hpsAge >= int(ai.GetTunable("apex_hfront_prescreen_wait", TUNE_HFRONT_PRESCREEN_WAIT))) {
+		hpsAct = "timeout";
+		hpsRet = 0;
+	} else if (hpsFree) {
+		hpsAct = "screen";
+		hpsAt = hpsFreeP;
+		hpsRet = 1;
+	}
+	if ((hpsRet == 0) || (ai.frame >= gHpsLogAt)) {
+		gHpsLogAt = ai.frame + 20 * SECOND;
+		AiLog(Factory::T() + "apex: heavy-prescreen t=" + ai.teamId + " at=" + int(gHfPlanAt.x) + "," + int(gHfPlanAt.z)
+			+ " fin=" + hpsFinN + "/" + hpsN + " ord=" + hpsOrd + " usable=" + hpsUsable + " age=" + hpsAge + " act=" + hpsAct);
+	}
+	return hpsRet;
 }
 //------------------------------------------------------------------------------
 // apex-patch (local) 111: STRONGER TOWERS WHERE THE ENEMY GETS THROUGH (user 2026-12-11: "i need more defenses

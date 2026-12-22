@@ -1568,6 +1568,11 @@ const float TUNE_FRONT_SKIP_MARK = 1.f;
 // apex-patch (local) 108c: [s] a front heavy or screen tower may cost up to this many seconds of our economic power
 // (the base-front 10 s refused a 3,000 m Bulwark until 35 min, game of 2026-12-11).
 const float TUNE_HFRONT_AFFORD_S = 90.f;
+// apex-patch (local) 119: [n] finished light T2 screens in front of a front heavy's slot before the heavy is ordered;
+// the third follows the heavy (117). 0 = 108's order: the heavy first.
+const float TUNE_HFRONT_PRESCREEN = 2.f;
+// apex-patch (local) 119: [s] a pinned heavy slot waits at most this long for its screens, then the heavy goes anyway
+const float TUNE_HFRONT_PRESCREEN_WAIT = 360.f;
 // apex-patch (local) 108d: [s] while pressed, the affordable horizon (metal and energy) for a front heavy or screen.
 // The 108c banked-energy share is gone: storage of 4,000-12,000 could never hold a quarter of a Pulsar's or a
 // Bastion's energy (18,500 / 14,500; game of 2026-12-11); energy INCOME over the horizon must cover the cost instead.

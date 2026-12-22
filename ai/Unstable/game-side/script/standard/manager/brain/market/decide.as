@@ -2948,11 +2948,20 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 						{ hfWhy = "energy:" + int(hfEFlow) + "<" + int(Catalog::gCostE[hfHd]); gHfPoorAt = ai.frame; }
 					else if (HardEStall())
 						{ hfWhy = "estall"; gHfPoorAt = ai.frame; }
-					else if (!HfSlot(hfAt, hfHd))   // 118: the def, for the marks
-						hfWhy = "noslot";
 					else {
-						@hfGun = hfH;
-						hfHeavy = true;
+						// apex-patch (local) 119: the slot is pinned and screened first; the heavy once its screens stand
+						CCircuitDef@ hpsS = HfPick(unit, false);
+						const int hpsStep = HfPreScreen(hfHd, hpsS, hfAt);   // 118: the def, for the marks
+						if (hpsStep < 0)
+							hfWhy = "noslot";
+						else if (hpsStep == 0) {
+							@hfGun = hfH;
+							hfHeavy = true;
+						} else if ((hpsStep == 1) && (hpsS !is null) && (Catalog::gCostM[int(hpsS.id)] <= hfCap)
+								&& (hfEFlow >= Catalog::gCostE[int(hpsS.id)]))
+							@hfGun = hpsS;   // a heavyscreen want: booked by HfNoteOrder as a screen
+						else
+							hfWhy = "prescreen-wait";
 					}
 				}
 			}
