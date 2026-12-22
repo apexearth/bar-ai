@@ -89,6 +89,7 @@ local NAMES = {
 	"apex_m_realize",
 	"apex_m_waste_worth",
 	"apex_dgun_ff",
+	"apex_dgun_ff_cost",           -- DGunAction.cpp: a friendly in the beam holds the shot only if mobile and >= this metal (13000)
 	"apex_con_escort",
 	"apex_escort_max_cost",
 	"apex_mex_cover_floor",
