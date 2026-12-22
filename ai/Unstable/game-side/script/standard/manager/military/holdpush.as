@@ -29,7 +29,8 @@ const string TV_HOPGZ = "hopgz";
 const string TV_HOPQD = "hopqd";   // distance of its nearest main group to the raid it looks at, -1 = none
 const string TV_HOPQM = "hopqm";   // main metal it has sent there
 const string TV_HOPK = "hopk";     // its bank, share of storage
-const string TV_HOPKR = "hopkr";   // room left in it
+const string TV_HOPKR = "hopkr";   // what its bank takes as a gift: up to HOP_GIFT_KEEP of storage
+const string TV_HOPSU = "hopsu";   // apex-patch (local) 176: metal it can give away now, 0 while it may not
 
 const int HOP_HOLD = 0;
 const int HOP_GATHER = 1;
@@ -78,6 +79,7 @@ int gHopPointAt = 0;
 int gHopLogAt = 0;
 int gHopGiftAt = 0;
 int gHopGiftLogAt = 0;
+int gHopHeldLogAt = 0;
 float gHopGiftM = 0.f;
 
 // main groups of this tick
@@ -704,40 +706,80 @@ void HopOrders()
 		gHopLaunch = false;
 }
 
-// An economy seat's metal above HOP_GIFT_KEEP of its storage goes to the fighting seat with the emptiest bank.
+// apex-patch (local) 176: why this seat may give no metal now, "" when it may. The team's T2 and first gantry come first.
+string HopGiftHold()
+{
+	if (Market::TeamGantActive() && (ai.ReadTeamValue(Market::gTgSeat, Market::TV_TG_SHORT, 0.f) > 0.f))
+		return "short";
+	if (Market::TeamTechActive() && (ai.ReadTeamValue(Market::gTtSeat, Market::TV_TT_SHORT, 0.f) > 0.f))
+		return "short";
+	const bool hopHost = Market::TeamGantIsHost();
+	if (ai.GetTunable("apex_metal_share", TUNE_METAL_SHARE) <= 0.f)
+		return (!gHopEco || hopHost || Market::TeamTechIsSeat()) ? "off" : "";
+	// the host saves for the team's first gantry from the moment it can be paid until it stands
+	if (hopHost && ((Market::gTgState == 1)
+			|| ((Market::gTgState == 0) && (ai.ReadTeamValue(ai.teamId, Market::TV_TG_READY, 0.f) > 0.5f))))
+		return "host";
+	return "";
+}
+
+// A FULL BANK GIVES TO AN EMPTY ONE (172 D9, widened by 176: any seat, not only an economy seat). Metal above HOP_GIFT_KEEP
+// of storage is surplus. Every seat decides alone, so the pairs come from what all publish: the sender with the n-th largest
+// surplus gives to the n-th emptiest fighting seat under HOP_GIFT_TO. ACCEPTED: values are up to 5 s old, so two senders
+// may pick one receiver; it spends the extra or gives it on.
 void HopGift()
 {
 	if (ai.frame < gHopGiftAt)
 		return;
 	gHopGiftAt = ai.frame + 5 * SECOND;
 	const float hopSt = Eco::MStor();
-	const float hopFill = (hopSt > 1.f) ? (Eco::MCur() / hopSt) : 1.f;
+	const float hopCur = Eco::MCur();
+	const float hopFill = (hopSt > 1.f) ? (hopCur / hopSt) : 1.f;
+	const float hopRoomMe = HOP_GIFT_KEEP * hopSt - hopCur;
 	ai.PublishTeamValue(TV_HOPK, gHopEco ? 1.f : hopFill);
-	ai.PublishTeamValue(TV_HOPKR, (hopSt > Eco::MCur()) ? (hopSt - Eco::MCur()) : 0.f);
-	if (!gHopEco || Market::TeamGantIsHost() || Market::TeamTechIsSeat())
+	ai.PublishTeamValue(TV_HOPKR, (hopRoomMe > 0.f) ? hopRoomMe : 0.f);
+	const float hopOver = (hopSt > 1.f) ? -hopRoomMe : 0.f;
+	string hopWhy = (hopOver >= 10.f) ? HopGiftHold() : "none";
+	ai.PublishTeamValue(TV_HOPSU, (hopWhy == "") ? hopOver : 0.f);
+	if (hopOver < 10.f)
 		return;
-	if (Market::TeamGantActive() && (ai.ReadTeamValue(Market::gTgSeat, Market::TV_TG_SHORT, 0.f) > 0.f))
-		return;
-	if (Market::TeamTechActive() && (ai.ReadTeamValue(Market::gTtSeat, Market::TV_TT_SHORT, 0.f) > 0.f))
-		return;
-	float hopAmt = Eco::MCur() - HOP_GIFT_KEEP * hopSt;
-	if (hopAmt < 10.f)
-		return;
-	int hopTo = -1;
-	float hopLow = HOP_GIFT_TO;
+	int hopRank = 0;     // senders ahead of us
+	int hopSenders = 1;
+	array<int> hopRId;   // receivers, emptiest first; ties to the lower id
+	array<float> hopRK;
 	array<Id>@ hopMates = ai.GetTeamIds();
-	for (uint hopI = 0; (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
+	for (uint hopI = 0; (hopWhy == "") && (hopMates !is null) && (hopI < hopMates.length()); ++hopI) {
 		const int hopT = int(hopMates[hopI]);
 		if ((hopT == ai.teamId) || !HopFresh(hopT, TV_HOPB, 15))
 			continue;
-		const float hopK = ai.ReadTeamValue(hopT, TV_HOPK, 1.f);
-		if (hopK < hopLow) {
-			hopLow = hopK;
-			hopTo = hopT;
+		const float hopSu = ai.ReadTeamValue(hopT, TV_HOPSU, 0.f);
+		if (hopSu >= 10.f) {
+			++hopSenders;
+			if ((hopSu > hopOver) || ((hopSu == hopOver) && (hopT < ai.teamId)))
+				++hopRank;
 		}
+		const float hopK = ai.ReadTeamValue(hopT, TV_HOPK, 1.f);
+		if (hopK >= HOP_GIFT_TO)
+			continue;
+		uint hopAt = 0;
+		while ((hopAt < hopRId.length()) && ((hopRK[hopAt] < hopK) || ((hopRK[hopAt] == hopK) && (hopRId[hopAt] < hopT))))
+			++hopAt;
+		hopRId.insertAt(hopAt, hopT);
+		hopRK.insertAt(hopAt, hopK);
 	}
-	if (hopTo < 0)
+	if ((hopWhy == "") && (hopRank >= int(hopRId.length())))
+		hopWhy = "none-empty";
+	if (hopWhy != "") {
+		if (ai.frame >= gHopHeldLogAt) {
+			gHopHeldLogAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: hp-gift t=" + ai.teamId + " held why=" + hopWhy + " over=" + int(hopOver)
+				+ " bank%=" + int(hopFill * 100.f) + " rank=" + hopRank + " senders=" + hopSenders
+				+ " receivers=" + hopRId.length());
+		}
 		return;
+	}
+	const int hopTo = hopRId[uint(hopRank)];
+	float hopAmt = hopOver;
 	const float hopRoom = ai.ReadTeamValue(hopTo, TV_HOPKR, 0.f);
 	if (hopAmt > hopRoom)
 		hopAmt = hopRoom;
@@ -748,7 +790,8 @@ void HopGift()
 	if (ai.frame >= gHopGiftLogAt) {
 		gHopGiftLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: hp-gift t=" + ai.teamId + " sum=" + int(gHopGiftM) + " last=" + int(hopAmt)
-			+ " to=t" + hopTo + " bank%=" + int(hopFill * 100.f));
+			+ " to=t" + hopTo + " bank%=" + int(hopFill * 100.f) + " rank=" + hopRank + " senders=" + hopSenders
+			+ " receivers=" + hopRId.length());
 	}
 }
 
