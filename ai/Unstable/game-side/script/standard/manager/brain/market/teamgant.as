@@ -200,6 +200,7 @@ void TeamGantTick()
 {
 	BaseStatusTick();   // apex-patch (local) 150
 	HandsRichLog();   // apex-patch (local) 154
+	ESurplusLog();   // apex-patch (local) 155
 	if (!TeamGantOn() || (ai.frame < gTgAt))
 		return;
 	gTgAt = ai.frame + 5 * SECOND;

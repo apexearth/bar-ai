@@ -1554,7 +1554,11 @@ void ConvFloorTick()
 	float cvfX = aiEconomyMgr.energy.excess;
 	if (cvfX < 0.f)
 		cvfX = 0.f;
-	if (cvfFrac >= 0.98f) {
+	if (ESurpSentOn()) {
+		const float cvfEs = ESurplusNowE();   // apex-patch (local) 155: excess + sent, no 98% gate
+		if (cvfEs > cvfX)
+			cvfX = cvfEs;
+	} else if (cvfFrac >= 0.98f) {
 		const float cvfSp = Eco::EInc() - Eco::EPull();
 		if (cvfSp > 0.f)
 			cvfX += cvfSp;
@@ -1584,6 +1588,89 @@ void ConvFloorTick()
 	}
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 155 (spec docs/superpowers/specs/2026-12-19-apex-energy-sent-design.md): CONVERT THE ENERGY WE SHIP AWAY
+// (user 2026-12-19: "energy is still being wasted"). A near-full bank leaves for allies as `sent`, not `excess`, so 147's
+// floor and the converter rule read zero surplus while metal sat at 0 and energy at 80-96%; energy kept winning the election.
+// ESurplusE is gen-wasting's own measure (price.as TrackEPull: excess + sent, smoothed), not a second one.
+//------------------------------------------------------------------------------
+int gEsLogAt = 0;
+
+bool ESurpSentOn()
+{
+	return ai.GetTunable("apex_e_surplus_sent", TUNE_E_SURPLUS_SENT) > 0.f;
+}
+
+float ESurplusE()
+{
+	TrackEPull();
+	return (gEExcessEma > gESurplusEma) ? gEExcessEma : gESurplusEma;
+}
+
+// what the engine throws away or ships right now: the smoothed surplus lags a converter that has just started running
+float ESurplusNowE()
+{
+	const float esnX = aiEconomyMgr.energy.excess + aiEconomyMgr.energy.sent;
+	const float esnS = ESurplusE();
+	return (esnX < esnS) ? ((esnX > 0.f) ? esnX : 0.f) : esnS;
+}
+
+// metal is the shortage: out of feed, or under 144's 10% bank floor
+bool EMetalShortNow()
+{
+	return MetalShort(0.f) || !BankRich();
+}
+
+// while metal is short, one converter per tier at a time (ordered or framed)
+// converters of a tier ordered or framed, not counting an order with no worker for over a minute (a stuck one)
+int ConvSerialInFlight(int sfTier)
+{
+	int sfN = 0;
+	for (uint sfI = 0; sfI < Requests::gLive.length(); ++sfI) {
+		IUnitTask@ sfT = Requests::gLive[sfI];
+		if ((sfT is null) || sfT.IsDead() || (sfT.buildDef is null))
+			continue;
+		if (ConvFloorTier(int(sfT.buildDef.id)) != sfTier)
+			continue;
+		if ((Requests::Workers(sfT) == 0) && (ai.frame - Requests::gLiveAt[sfI] > 60 * SECOND))
+			continue;
+		++sfN;
+	}
+	return sfN;
+}
+
+bool ConvSerialNow()
+{
+	if (HandsRichOn())
+		return false;   // 154 pauses converting
+	return (ai.GetTunable("apex_conv_serial", TUNE_CONV_SERIAL) > 0.f) && EMetalShortNow();
+}
+
+bool ConvSerialBlocked(int csTier)
+{
+	return (csTier > 0) && ConvSerialNow() && (ConvSerialInFlight(csTier) >= 1);
+}
+
+// unconverted energy is the shortage: no new energy while it stands above one converter, a stall aside
+bool EHeldUnconv()
+{
+	if (ai.GetTunable("apex_e_hold_unconv", TUNE_E_HOLD_UNCONV) <= 0.f)
+		return false;
+	if (HandsRichOn() || !EMetalShortNow() || HardEStall())
+		return false;
+	return (ESurplusE() - ConvCapInFlight()) >= ConverterUnitE();
+}
+
+void ESurplusLog()
+{
+	if (ai.frame < gEsLogAt)
+		return;
+	gEsLogAt = ai.frame + 30 * SECOND;
+	AiLog(Factory::T() + "apex: e-surplus t=" + ai.teamId + " excess=" + int(aiEconomyMgr.energy.excess) + " sent="
+		+ int(aiEconomyMgr.energy.sent) + " unconv=" + int(ESurplusE() - ConvCapInFlight()) + " conv-cap=" + int(ConvCapE())
+		+ " inflight=" + int(ConvCapInFlight()) + " metal-short=" + (EMetalShortNow() ? 1 : 0) + " energy-held="
+		+ (EHeldUnconv() ? 1 : 0));
+}
 bool ConvFloorOn()
 {
 	ConvFloorTick();
@@ -1637,6 +1724,11 @@ bool ConvFloorShort()
 	return ConvFloorShortRaw();
 }
 
+int ConvSerialAwareInFlight(int saTier)
+{
+	return ConvSerialNow() ? ConvSerialInFlight(saTier) : ConvFloorInFlight(saTier);
+}
+
 // The floor want of one builder: the best advanced converter it can raise while fewer than apex_conv_floor_inflight
 // stand ordered, else the best basic one on the same cap. Priced at the metal the excess it absorbs would make.
 Want@ ConvFloorWant(CCircuitUnit@ unit)
@@ -1658,11 +1750,13 @@ Want@ ConvFloorWant(CCircuitUnit@ unit)
 		else if ((cvfTr == 1) && ((cvfBas < 0) || (Catalog::gConvCapacity[cvfD] > Catalog::gConvCapacity[cvfBas])))
 			cvfBas = cvfD;
 	}
-	const int cvfMax = int(ai.GetTunable("apex_conv_floor_inflight", TUNE_CONV_FLOOR_INFLIGHT));
+	int cvfMax = int(ai.GetTunable("apex_conv_floor_inflight", TUNE_CONV_FLOOR_INFLIGHT));
+	if ((cvfMax > 1) && ConvSerialNow())
+		cvfMax = 1;   // apex-patch (local) 155
 	int cvfPick = -1;
-	if ((cvfAdv >= 0) && (ConvFloorInFlight(2) < cvfMax))
+	if ((cvfAdv >= 0) && (ConvSerialAwareInFlight(2) < cvfMax))
 		cvfPick = cvfAdv;
-	else if ((cvfBas >= 0) && (ConvFloorInFlight(1) < cvfMax))
+	else if ((cvfBas >= 0) && (ConvSerialAwareInFlight(1) < cvfMax))
 		cvfPick = cvfBas;
 	if (cvfPick < 0)
 		return null;
@@ -1930,6 +2024,8 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		if (Catalog::gConvCapacity[d] <= 0.f)
 			continue;
 		++gCwCand;
+		if (ConvSerialBlocked(ConvFloorTier(d)))
+			continue;   // apex-patch (local) 155: metal is short and one of this tier is already on its way
 		// Same law as the generator ladder: never build a converter the
 		// per-cell dwarf test already marks edible.
 		// Per HAND, not globally -- see ConvObsoleteFor. Most constructors

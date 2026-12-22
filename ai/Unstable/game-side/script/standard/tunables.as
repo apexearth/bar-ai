@@ -1834,6 +1834,9 @@ const float TUNE_CONV_FLOOR_INFLIGHT = 2.f;   // apex-patch (local) 147: convert
 const float TUNE_CONV_FLOOR_WALK_S = 40.f;   // apex-patch (local) 147: the floor want is not offered to a constructor farther than this many seconds' walk from its site
 const float TUNE_RICH_LINES = 1.f;   // [toggle 0/1] apex-patch (local) 148: while the bank is rich each working plant counts its share of the spare bank as army demand, and a T3 plant never idles (0 = off)
 const float TUNE_SEA_T2 = 1.f;   // [toggle 0/1] apex-patch (local) 149: every sea seat gets a T2 yard once it has a T2 plant, its T2 sea constructors upgrade naval eco, and no T1 naval converter or tidal is eaten before its T2 kind stands (0 = off)
+const float TUNE_E_SURPLUS_SENT = 1.f;   // [toggle 0/1] apex-patch (local) 155: the surplus converters are sized by counts the energy sent to allies as well as the excess (0 = off)
+const float TUNE_CONV_SERIAL = 1.f;   // [toggle 0/1] apex-patch (local) 155: while metal is short at most one converter per tier is ordered or framed at a time (0 = off)
+const float TUNE_E_HOLD_UNCONV = 1.f;   // [toggle 0/1] apex-patch (local) 155: no new energy while metal is short and unconverted energy stands above one converter (0 = off)
 const float TUNE_HANDS_RICH = 1.f;   // [toggle 0/1] apex-patch (local) 154: while the bank is rich, hands are bought by the metal pull, not held by the army share, and the converter floor pauses (0 = off)
 const float TUNE_HANDS_PULL_FRAC = 0.6f;   // apex-patch (local) 154: a rich bank buys hands while the metal pull is under this share of the income
 const float TUNE_ROTATE = 1.f;   // [toggle 0/1] apex-patch (local) 153: combat units' prices are scaled by a per-seat freshness that drops when ordered and recovers while not (0 = off)
