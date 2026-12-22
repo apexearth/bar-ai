@@ -90,6 +90,9 @@ local NAMES = {
 	"apex_m_waste_worth",
 	"apex_dgun_ff",
 	"apex_dgun_ff_cost",           -- DGunAction.cpp: a friendly in the beam holds the shot only if mobile and >= this metal (13000)
+	"apex_def_sight_share",        -- protect_measured.as: sightings count at the recent loss share (1; 0 off)
+	"apex_def_sight_floor",        -- protect_measured.as: floor of that share (0.25)
+	"apex_t2_spread",              -- protect_fill.as: each nearby standing T2+ gun multiplies a T2 site's value (0.5; 1 off)
 	"apex_con_escort",
 	"apex_escort_max_cost",
 	"apex_mex_cover_floor",

@@ -86,6 +86,8 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 ## Defence, towers, AA, insurance
 
 - `TUNE_DEF_MEASURED` = 1. His 10-15. In a 4v4 the measured attack rate was 1-8% of the assumed one. Needs the gadget (S8). On since v0.3.2; `apex: defmeasured-stat`.
+- `TUNE_DEF_SIGHT_SHARE` = 1, `TUNE_DEF_SIGHT_FLOOR` = 0.25 (ANikoliouk, PR #15 131). Sightings near home and the extractors count as attacks at recent losses / recent sightings, floored at 0.25 (an estimate); losses still count in full. Team games: passing armies priced every extractor as attacked every 30 s (one seat: 33 sightings, 4 losses by minute 8). 4v4 Comet vs BARb, 6 seeds: our defence metal at 12/20 min 13.1k/24.9k -> 11.3k/21.0k, eco metal and income inside the noise (results/pr15-131). `share=` in `defmeasured-stat`.
+- `TUNE_T2_SPREAD` = 0.5 (ANikoliouk, PR #15 131). Each standing T2+ gun of ours or an ally's within a new T2 gun's reach of a site multiplies that site's value by this (1 = off); 10 Doombringers had stood in one gap. Hand-set, not derived. Same 4v4: no visible effect (results/pr15-131). `xSpread=` in `defwhy`.
 - `TUNE_LEAK_SCREEN_M` = 800. An estimate (~8 Ticks), not measured. Live only in `MexTiltCap`: the `MexFloorFactor` term (`1 - army/screen`, at most 1) never beats the gun floor (`MexGunsWanted` >= 1), so it changes no price (found 11-18; issues/ticks-flank-extractors.md).
 - `TUNE_DEF_SITE_WALK` = 1. His complaint: a con should cover the mex it just built; 0 is the distance-blind arm.
 - `TUNE_DEFEND_LEASH` = 0.55. 0.35 lost more (ceded the corridor's mexes).
