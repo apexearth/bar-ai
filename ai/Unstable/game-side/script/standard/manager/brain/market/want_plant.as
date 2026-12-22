@@ -3124,6 +3124,8 @@ int gApConDef = 0;      // 99y: the constructor owed now (0 none)
 int gApConN = 0;        // 99y: constructors ordered this episode
 int gApNoneLogAt = 0;
 int gApConAt = -1;      // review 99y: frame of the last constructor order
+int gApGaveAt = -1;     // apex-patch (local) 186: when it gave up (it asks again after apex_an_retry_s)
+int gApOwedAt = -1000000;   // apex-patch (local) 186: the last frame an owed plant was returned (decide.as hoists it)
 string gApStep = "none";
 
 bool AnPlantMakes(int d)
@@ -3144,10 +3146,19 @@ bool AnPlantMakes(int d)
 int AnPlantOwed()
 {
 	if ((ai.GetTunable("apex_an_plant", TUNE_AN_PLANT) <= 0.f) || !MobAnOn() || EcoOnly() || EcoQuiet()
-		|| (MobAnOwedLand() <= MobAnHave(false))) {
+		|| (MobAnOwedLand() <= MobAnHaveOwn())) {   // apex-patch (local) 186: a spare built for a teammate is not ours
 		gApSince = -1;   // review 99w: nothing owed, so a later debt starts its own clock and hold
 		gApGave = false;
 		gApConDef = 0;   // 99y: the episode ends
+		gApConN = 0;
+		gApTarget = 0;
+		return 0;
+	}
+	// apex-patch (local) 186: while a teammate can supply the unit, no plant is asked for and no other plant is held
+	if (MobAnSupplied()) {
+		gApSince = -1;
+		gApGave = false;
+		gApConDef = 0;
 		gApConN = 0;
 		gApTarget = 0;
 		return 0;
@@ -3245,12 +3256,19 @@ int AnPlantOwed()
 		apBusy = (gComState[ci] != CS_FINISHED) && (gComDef[ci] == apTgt);
 	if (apBusy && !gApGave)
 		gApSince = ai.frame;
+	// apex-patch (local) 186: after giving up it rests apex_an_retry_s and asks again (nothing else started the plant again)
+	if (gApGave && MobAnSupplyOn() && (ai.frame - gApGaveAt >= int(ai.GetTunable("apex_an_retry_s", TUNE_AN_RETRY_S)) * SECOND)) {
+		gApGave = false;
+		gApSince = ai.frame;
+		AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " retry " + Catalog::Def(apTgt).GetName() + " step=" + apStep);
+	}
 	if (gApGave)
 		return 0;
 	if (gApSince < 0) {
 		gApSince = ai.frame;
 	} else if (ai.frame - gApSince > int(ai.GetTunable("apex_an_plant_s", TUNE_AN_PLANT_S)) * SECOND) {
 		gApGave = true;   // owed too long with nothing started: other plants go ahead
+		gApGaveAt = ai.frame;   // apex-patch (local) 186
 		AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " gave-up " + Catalog::Def(apTgt).GetName()
 			+ " step=" + apStep);
 		return 0;
@@ -3266,6 +3284,7 @@ int AnPlantOwed()
 		if (ai.frame - apRef > int(ai.GetTunable("apex_an_ask_s", TUNE_AN_ASK_S)) * SECOND)
 			gApConDef = AnConFor(apTgt);
 	}
+	gApOwedAt = ai.frame;   // apex-patch (local) 186
 	return apTgt;
 }
 
@@ -3492,6 +3511,16 @@ bool LineMixSecond(int lsD)
 	}
 	return lsEx;
 }
+// apex-patch (local) 186: a site for the owed anti-nuke plant: on the map, out of the enemy's reach, and inside the base once
+// the base plan has grown (before that there is no footprint to be inside of).
+bool AnPlantSiteOk(const AIFloat3& in anAt)
+{
+	if (!OnMap(anAt) || Builder::InEnemyReach(anAt))
+		return false;
+	// Base::Inside is a depth band (lateral slack is 100000), so it can refuse a flank site behind the anchor: within the base radius also passes
+	return !Base::Ready() || !Base::gGrown || Base::Inside(anAt) || (Builder::gHomeSet && (anAt.distance2D(Builder::gHomePos) <= BaseR()));
+}
+
 Want@ ProposePlant(CCircuitUnit@ unit)
 {
 	Want w;
@@ -4167,6 +4196,21 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		const double _tL = Perf::T0();
 		w.pos = LatheSite(w.def, Catalog::Def(int(unit.circuitDef.id)), winAsk);
 		Perf::Add("plant.lathesite", _tL);
+	}
+	// apex-patch (local) 186: the owed anti-nuke plant stands inside the base and out of the enemy's reach (t1's replacement was
+	// destroyed half built at 5112,7253, well forward of its base); none is proposed where that cannot be had
+	if ((w.def !is null) && anMine && (int(w.def.id) == anOwed) && MobAnSupplyOn() && !AnPlantSiteOk(w.pos)) {
+		if (homeAnchorSet && AnPlantSiteOk(homeAnchor)) {
+			w.pos = homeAnchor;
+		} else {
+			if (ai.frame >= gNspSiteLogAt) {
+				gNspSiteLogAt = ai.frame + 30 * SECOND;
+				AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " def=" + w.def.GetName() + " site=held at=" + int(w.pos.x) + "," + int(w.pos.z));
+			}
+			gApGave = true;   // the rest starts at once: other plants are not held for apex_an_plant_s
+			gApGaveAt = ai.frame;
+			return Want();
+		}
 	}
 	if (candLog && (cand.length() > 0)) {
 		gNextPlantCandLog = ai.frame + 20 * SECOND;

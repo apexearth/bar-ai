@@ -240,6 +240,7 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Market::TeamGantTick(); Market::BigGunTick(); Market::TeamGantStat(); Perf::Add("up.teamgant", _t); }
 	} else if (c == 5) {
 		if (UpEvery(4, 2)) { double _t = Perf::T0(); Military::UpdateConGift(); Perf::Add("up.congift", _t); }
+		if (UpEvery(4, 2)) { double _t = Perf::T0(); Market::MobAnSupplyTick(); Perf::Add("up.ansupply", _t); }   // apex-patch (local) 186
 		if (UpEvery(4, 2)) { double _t = Perf::T0(); Military::UpdateSeatMerge(); Perf::Add("up.seatmerge", _t); }
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Air::UpdateFighterStations(); Perf::Add("up.airstations", _t); }
 		if (UpEvery(4, 3)) { double _t = Perf::T0(); Air::RecycleOldFighters(); Perf::Add("up.airrecycle", _t); }
@@ -341,6 +342,7 @@ void AiUnitGiven(CCircuitUnit@ unit)
 		gFinishedClearPending = -1;   // ours before, given away and back
 	UnitFinishedInner(unit, false);
 	Market::GiftWalkNote(unit);
+	Market::MobAnNoteGiven(unit);   // apex-patch (local) 186: counted for the cap on gifts per bot
 	AiLog(Factory::T() + "apex: unit-given "
 		+ ((unit.circuitDef !is null) ? unit.circuitDef.GetName() : "?") + " #" + unit.id
 		+ " t2con=" + Market::CeilingConsAny());
@@ -401,6 +403,7 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
 	if (unit is null)
 		return;
 	Military::SpamNoteDeath(unit);
+	Market::MobAnNoteLost(unit);   // apex-patch (local) 186: the calm period after a mobile anti-nuke is lost
 	Market::CalibNoteGone(unit, false);
 	Market::ComUnitDead(unit);
 	Builder::ConSlotRelease(int(unit.id));

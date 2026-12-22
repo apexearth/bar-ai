@@ -2542,7 +2542,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	// apex-patch (local) 99w: with both forced orders owed at one lab they take turns (t3's T2 vehicle plant gave all
 	// its decisions to anti-air while 5 mobile anti-nukes were owed)
 	const int aad = (AatOn() && !EcoOnly()) ? AatLabOrder(prods) : 0;
-	const int mad = !EcoOnly() ? MobAnLabOrder(prods) : 0;
+	const int mad = !EcoOnly() ? MobAnLabOrder(prods) : MobAnSpareOrder(prods);   // apex-patch (local) 186: an economy seat owes none but may build a spare
 	const string aaKey = "" + fac.id;
 	bool anTurn = false;
 	if ((aad > 0) && (mad > 0) && (ai.GetTunable("apex_an_aa_turns", TUNE_AN_AA_TURNS) > 0.f)) {
@@ -2562,6 +2562,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	{   // apex-patch (local) 99q: an owed mobile anti-nuke comes before the price ranking
 		if (mad > 0) {
 			gAnAaLast.set(aaKey, 2);
+			MobAnSupplyNoteOrder(mad);   // apex-patch (local) 186: a spare in flight is not ordered again
 			const bool madNavy = IsNavyDef(mad);
 			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
 				+ " #" + fac.id + " -> produce:" + Catalog::Def(mad).GetName()

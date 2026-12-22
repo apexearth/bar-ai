@@ -2952,6 +2952,26 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			AiLog(Factory::T() + "apex: own-t3 t=" + ai.teamId + " def=- why=wait gantry=" + gGantryWhy);
 		}
 	}
+	// apex-patch (local) 186: a builder able to build the owed anti-nuke plant takes it ahead of its other jobs, as 177 does the gantry
+	// (want_plant.as AnPlantOwed returns it only while no teammate can supply and it has not given up)
+	if (!aaPanic && !superPush && MobAnSupplyOn() && (gApTarget > 0) && (gApStep != "con") && (ai.frame - gApOwedAt <= 15 * SECOND)) {
+		for (uint anhI = 0; anhI < ranked.length(); ++anhI) {
+			if ((ranked[anhI].kind != WK_PLANT) || (ranked[anhI].def is null) || (int(ranked[anhI].def.id) != gApTarget))
+				continue;
+			if (anhI > 0) {
+				Want@ anhW = ranked[anhI];
+				ranked.removeAt(anhI);
+				ranked.insertAt(0, anhW);
+			}
+			superPush = true;
+			why = "anplant";
+			if (ai.frame >= gNspHoistLogAt) {
+				gNspHoistLogAt = ai.frame + 30 * SECOND;
+				AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " hoist def=" + ranked[0].def.GetName() + " by=" + unit.circuitDef.GetName() + " #" + unit.id);
+			}
+			break;
+		}
+	}
 	// apex-patch (local) 182: the spend mandate's plant is taken, not priced against the rest (want_super.as, FwdOn)
 	if (!aaPanic && !superPush && FwdOn()) {
 		for (uint fwdRi = 0; fwdRi < ranked.length(); ++fwdRi) {

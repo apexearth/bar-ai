@@ -1777,6 +1777,33 @@ const float TUNE_AN_CHAIN = 1.f;
 const float TUNE_AN_ASK_S = 60.f;
 // apex-patch (local) 99y: [count] constructors ordered for the chain per owed episode.
 const float TUNE_AN_CON_MAX = 2.f;
+// apex-patch (local) 186: [toggle 0/1] the team keeps every bot supplied with mobile anti-nukes: a bot with the plant builds a spare
+//   and gives it to a teammate in debt that has none; the own plant is asked for only when nobody can supply. 0 = as before.
+const float TUNE_AN_SUPPLY = 1.f;
+// apex-patch (local) 186: [s] a bot that lost a mobile anti-nuke asks the team for none this long (a falling base is no place to send them).
+const float TUNE_AN_SUPPLY_CALM_S = 120.f;
+// apex-patch (local) 186: [s] after giving up, the owed anti-nuke plant rests this long and is asked for again.
+const float TUNE_AN_RETRY_S = 120.f;
+// apex-patch (local) 186: [s] one gift per this long to the same bot (its published debt needs the time to fall).
+const float TUNE_AN_SUPPLY_GIVE_S = 30.f;
+// apex-patch (local) 186: [s] a spare ordered and not finished after this long is released.
+const float TUNE_AN_SUPPLY_WAIT_S = 360.f;
+// apex-patch (local) 186: [s] a bot whose debt has not fallen for this long asks for its own plant again, whatever the team can supply.
+const float TUNE_AN_SUPPLY_LATE_S = 480.f;
+// apex-patch (local) 186: [s] a finished spare with no taker stays on offer this long, then is kept.
+const float TUNE_AN_SUPPLY_OFFER_S = 120.f;
+// apex-patch (local) 186: [s] after a gift, the receiver's published debt is checked this long later.
+const float TUNE_AN_SUPPLY_CHK_S = 45.f;
+// apex-patch (local) 186: [s] a receiver whose debt did not fall after a gift is not supplied this long.
+const float TUNE_AN_SUPPLY_BAD_S = 600.f;
+// apex-patch (local) 186: [count] at most this many gifts to one bot within apex_an_supply_cap_s.
+const float TUNE_AN_SUPPLY_CAP_N = 2.f;
+// apex-patch (local) 186: [s] the window of the cap above.
+const float TUNE_AN_SUPPLY_CAP_S = 600.f;
+// apex-patch (local) 186: [s] a spare ordered and not seen in production after this long is released.
+const float TUNE_AN_SUPPLY_SEEN_S = 60.f;
+// apex-patch (local) 186: [s] a claim on a bot with no order after this long is let go (and not made again for as long).
+const float TUNE_AN_SUPPLY_CLAIM_S = 90.f;
 // apex-patch (local): [toggle 0/1] a commander retreating because he is past his leash at T2 walks home
 // (Builder::gHomePos), not to the safe point, unless home is more threatened for him than where he stands.  // 99z
 const float TUNE_COM_FAR_HOME = 1.f;

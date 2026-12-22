@@ -149,7 +149,8 @@ float GiftFightEndSec(float need)
 bool GiftableDef(int d)
 {
 	return Catalog::gMobile[d] && !Catalog::gBuilder[d] && !Catalog::gFlyer[d]
-		&& !Catalog::gRezzer[d] && (Catalog::gPower[d] > 1.f);
+		&& !Catalog::gRezzer[d] && (Catalog::gPower[d] > 1.f)
+		&& !(Catalog::gAntiNuke[d] && Market::MobAnSupplyOn());   // apex-patch (local) 186: a mobile anti-nuke handed over by the team's supply is never given on
 }
 
 void UpdateGifts()

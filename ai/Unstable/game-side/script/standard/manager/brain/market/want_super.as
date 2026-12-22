@@ -1983,6 +1983,471 @@ int MobAnHave(bool navy)
 	return maH;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 186: THE TEAM KEEPS EVERY BOT SUPPLIED WITH MOBILE ANTI-NUKES (user 2026-12-20: "did mobile anti nukes
+// get stopped being built?"). In the game of 11:06 t1, t5, t7 and t14 stood at 2 owed / 0 held for over 40 minutes while
+// three plants that make them stood idle: AnPlantOwed gave up for good after 300 s. A bot with the plant now builds one more
+// for a teammate in debt that has none and gives it at the plant; the own plant is asked for only when nobody can supply.
+// Spec docs/superpowers/specs/2026-12-20-apex-anti-nuke-supply-design.md.
+// Published every 10 s (an unset value reads as: not a supplier, no debt, no claim):
+//   nspmk   the cheapest land mobile anti-nuke a finished plant of ours makes (def id, 0 none)
+//   nspdebt the land debt: owed less owned and on order (0 for an economy seat and for 120 s after a loss)
+//   nspfor  the team id (+1) of the bot a spare is being built for (0 none)
+//   nspgto, nspgat  the bot (+1) we last gave one to, and the frame
+//   nspfin  1 while our spare stands finished and is on offer
+//   nsprecv how many mobile anti-nukes were given to us within apex_an_supply_cap_s
+//------------------------------------------------------------------------------
+int gNspSt = 0;          // the spare: 0 none, 1 ordered or being built, 2 finished and waiting, 3 given, not yet seen gone
+int gNspFor = -1;        // the team id it is for (-1 none)
+bool gNspSeen = false;   // it shows in MobAnHave (queued, being built or finished)
+int gNspHave0 = 0;       // MobAnHave(false) when it was ordered
+int gNspFin0 = 0;        // finished land mobile anti-nukes when it was ordered
+int gNspOrdAt = -1;
+int gNspDef = 0;         // the def ordered
+int gNspMk = 0;          // the cheapest land mobile anti-nuke a finished plant of ours makes
+int gNspTickAt = 0;
+int gNspLostAt = -1000000;   // the last frame a finished land mobile anti-nuke of ours was lost
+int gNspGiveId = -1;
+int gNspGiveAt = -1000000;
+int gNspGiftTo = -1;
+int gNspSupplier = -1;   // a teammate able to supply us, nearest first (-1 none)
+int gNspDebtRef = -1;    // since when our debt has not fallen (-1 no debt)
+int gNspDebtPrev = 0;
+int gNspSiteLogAt = 0;
+int gNspLostLogAt = 0;
+int gNspHoistLogAt = 0;
+array<int> gNspGivenId;   // units given away: the loss hook must not count them (GiveUnits reports each as destroyed), and none is given twice
+array<int> gNspGivenAt;
+int gNspFinAt = -1;       // when the spare finished (or was offered from stock)
+int gNspClaimAt = -1;     // when the present claim, with no order yet, began
+int gNspHoldUntil = 0;    // no claim before this frame
+int gNspGiftDebt = 0;     // the receiver's published debt when we gave
+array<int> gNspBadId;     // receivers whose debt did not fall after a gift: not supplied for apex_an_supply_bad_s
+array<int> gNspBadAt;
+array<int> gNspRecvAt;    // when mobile anti-nukes were given to us
+
+bool MobAnSupplyOn()
+{
+	return MobAnOn() && (ai.GetTunable("apex_an_supply", TUNE_AN_SUPPLY) > 0.f);
+}
+
+// Finished land mobile anti-nukes of ours.
+int NspFinished()
+{
+	int nsN = 0;
+	const array<int>@ nsD = MobAnDefs();
+	for (uint k = 0; k < nsD.length(); ++k) {
+		if (!IsNavyDef(nsD[k]) && (uint(nsD[k]) < gOwnCount.length()))
+			nsN += gOwnCount[uint(nsD[k])];
+	}
+	return nsN;
+}
+
+// What the seat holds for itself: the spare under way counts for the teammate it is for. Equals MobAnHave(false) when no spare.
+int MobAnHaveOwn()
+{
+	return MobAnHave(false) - ((MobAnSupplyOn() && (gNspSt >= 1) && gNspSeen) ? 1 : 0);
+}
+
+// The cheapest land mobile anti-nuke a finished plant of ours makes (0 none).
+int NspPlantDef()
+{
+	int nsBest = 0;
+	const array<int>@ nsOwn = OwnedDefs();
+	for (uint oi = 0; oi < nsOwn.length(); ++oi) {
+		const int nsP = nsOwn[oi];
+		if ((gOwnCount[nsP] <= 0) || Catalog::gMobile[nsP] || (Catalog::gBuildsList[nsP].length() == 0))
+			continue;
+		const array<int>@ nsB = Catalog::gBuildsList[nsP];
+		for (uint i = 0; i < nsB.length(); ++i) {
+			const int nsD = nsB[i];
+			if (Catalog::ValidId(nsD) && Catalog::gAvailable[nsD] && Catalog::gMobile[nsD] && Catalog::gAntiNuke[nsD]
+				&& !Catalog::gBuilder[nsD] && !IsNavyDef(nsD)
+				&& ((nsBest == 0) || (Catalog::gCostM[nsD] < Catalog::gCostM[nsBest])))
+				nsBest = nsD;
+		}
+	}
+	return nsBest;
+}
+
+// A teammate that published within 10 s and is still in the game (gift.as TV_GAT, seatout).
+bool NspFresh(int nsId)
+{
+	return (float(ai.frame) - ai.ReadTeamValue(nsId, Military::TV_GAT, -1000000.f) <= 10.f * float(SECOND))
+		&& (ai.ReadTeamValue(nsId, "seatout", 0.f) <= 0.f);
+}
+
+bool NspHome(int nsId, AIFloat3& out nsAt)
+{
+	const float nsX = ai.ReadTeamValue(nsId, "homex", -1.f);
+	const float nsZ = ai.ReadTeamValue(nsId, "homez", -1.f);
+	if ((nsX < 0.f) || (nsZ < 0.f))
+		return false;
+	nsAt = AIFloat3(nsX, 0.f, nsZ);
+	return true;
+}
+
+int NspDebtOf(int nsId)
+{
+	return (nsId >= 0) ? int(ai.ReadTeamValue(nsId, "nspdebt", 0.f) + 0.5f) : 0;
+}
+
+void NspLog(const string& in nsEv, int nsDef, int nsTo, const string& in nsWhy)
+{
+	string nsName = "-";
+	if (nsDef > 0)
+		nsName = Catalog::Def(nsDef).GetName();
+	AiLog(Factory::T() + "apex: an-supply t=" + ai.teamId + " ev=" + nsEv + " def=" + nsName + " to=" + nsTo
+		+ " debt=" + NspDebtOf(nsTo) + " have=" + MobAnHave(false) + ((nsWhy.length() > 0) ? (" why=" + nsWhy) : ""));
+}
+
+// Other suppliers that stand behind the debt of nsTo. For the choice every other supplier counts; for the gift only those whose
+// spare is finished and whose team id is lower, so two that hold one for the same bot do not both stand back.
+int NspClaims(int nsTo, const array<Id>@ nsMates, bool nsAll)
+{
+	int nsC = 0;
+	for (uint i = 0; i < nsMates.length(); ++i) {
+		const int nsM = int(nsMates[i]);
+		if ((nsM == ai.teamId) || (nsM == nsTo) || !NspFresh(nsM))
+			continue;
+		if (!nsAll && ((nsM > ai.teamId) || (ai.ReadTeamValue(nsM, "nspfin", 0.f) <= 0.f)))
+			continue;
+		if (int(ai.ReadTeamValue(nsM, "nspfor", 0.f) + 0.5f) == nsTo + 1)
+			++nsC;
+	}
+	return nsC;
+}
+
+// A receiver whose debt did not fall after our gift is not supplied for apex_an_supply_bad_s.
+bool NspBad(int nsId)
+{
+	const int nsSpan = int(ai.GetTunable("apex_an_supply_bad_s", TUNE_AN_SUPPLY_BAD_S)) * SECOND;
+	for (uint i = 0; i < gNspBadId.length(); ++i) {
+		if ((gNspBadId[i] == nsId) && (ai.frame - gNspBadAt[i] < nsSpan))
+			return true;
+	}
+	return false;
+}
+
+// A gift to nsTo within apex_an_supply_give_s, by any seat of ours: its published debt has not had the time to fall.
+bool NspRecentGift(int nsTo, const array<Id>@ nsMates)
+{
+	const float nsGive = ai.GetTunable("apex_an_supply_give_s", TUNE_AN_SUPPLY_GIVE_S) * float(SECOND);
+	for (uint i = 0; i < nsMates.length(); ++i) {
+		const int nsM = int(nsMates[i]);
+		if ((int(ai.ReadTeamValue(nsM, "nspgto", 0.f) + 0.5f) == nsTo + 1)
+			&& (float(ai.frame) - ai.ReadTeamValue(nsM, "nspgat", -1000000.f) < nsGive))
+			return true;
+	}
+	return false;
+}
+
+// The teammate in debt that has no plant, that we supply: nsPrefer if it still qualifies, else the nearest to our home with
+// debt left after the other suppliers' claims. Its home must be reachable by land from ours. -1 none.
+// ACCEPTED: our home stands for the plant, and two suppliers that choose the same bot in the same second build one unit too many.
+int NspPick(const array<Id>@ nsMates, int nsPrefer, int nsDef, bool nsAll)
+{
+	if ((nsMates is null) || (nsDef <= 0) || !Builder::gHomeSet)
+		return -1;
+	int nsBest = -1;
+	float nsBestD = 0.f;
+	bool nsPrefOk = false;
+	for (uint i = 0; i < nsMates.length(); ++i) {
+		const int nsB = int(nsMates[i]);
+		if ((nsB == ai.teamId) || !NspFresh(nsB))
+			continue;
+		if (ai.ReadTeamValue(nsB, "nspmk", 0.f) > 0.f)
+			continue;   // it has its own plant
+		const int nsDebt = NspDebtOf(nsB);
+		if ((nsDebt <= 0) || NspRecentGift(nsB, nsMates) || (nsDebt - NspClaims(nsB, nsMates, nsAll) <= 0))
+			continue;
+		// no bound on gifts otherwise: units that die behind the army would drain the team
+		if (NspBad(nsB) || (int(ai.ReadTeamValue(nsB, "nsprecv", 0.f) + 0.5f) >= int(ai.GetTunable("apex_an_supply_cap_n", TUNE_AN_SUPPLY_CAP_N))))
+			continue;
+		AIFloat3 nsHome;
+		if (!NspHome(nsB, nsHome) || !ai.CanDefReachAt(Catalog::Def(nsDef), Builder::gHomePos, nsHome, 200.f))
+			continue;
+		if (nsB == nsPrefer)
+			nsPrefOk = true;
+		const float nsD = nsHome.distance2D(Builder::gHomePos);
+		if ((nsBest < 0) || (nsD < nsBestD)) {
+			nsBest = nsB;
+			nsBestD = nsD;
+		}
+	}
+	return nsPrefOk ? nsPrefer : nsBest;
+}
+
+void NspDrop(const string& in nsWhy)
+{
+	NspLog("drop", gNspDef, gNspFor, nsWhy);
+	gNspSt = 0;
+	gNspSeen = false;
+	gNspFor = -1;
+}
+
+// The finished spare goes to the bot it was built for, or to the next one in debt. With none it stays on offer, tried again each
+// tick, for apex_an_supply_offer_s; then we keep it (and offer it from stock when a bot is in debt again).
+void NspGive(const array<Id>@ nsMates)
+{
+	const int nsTo = NspPick(nsMates, gNspFor, gNspDef, false);
+	if (nsTo < 0) {
+		if (ai.frame - gNspFinAt > int(ai.GetTunable("apex_an_supply_offer_s", TUNE_AN_SUPPLY_OFFER_S)) * SECOND)
+			NspDrop("none");
+		return;
+	}
+	// the unit that has not been posted yet is still at the plant
+	CCircuitUnit@ nsU = null;
+	CCircuitUnit@ nsPosted = null;
+	const array<int>@ nsDefs = MobAnDefs();
+	for (uint k = 0; (k < nsDefs.length()) && (nsU is null); ++k) {
+		if (IsNavyDef(nsDefs[k]))
+			continue;
+		array<CCircuitUnit@>@ nsUs = ai.GetOwnUnitsOfDef(Catalog::Def(nsDefs[k]), Builder::gHomePos,
+			float(AiTerrainWidth() + AiTerrainHeight()));
+		for (uint j = 0; (nsUs !is null) && (j < nsUs.length()) && (nsU is null); ++j) {
+			CCircuitUnit@ nsC = nsUs[j];
+			if ((nsC is null) || !Main::WasFinished(int(nsC.id)) || (gNspGivenId.find(int(nsC.id)) >= 0))
+				continue;
+			if (Military::gMaPostId.find(int(nsC.id)) < 0)
+				@nsU = nsC;
+			else if (nsPosted is null)
+				@nsPosted = nsC;
+		}
+	}
+	if (nsU is null)
+		@nsU = nsPosted;
+	if (nsU is null) {
+		NspDrop("nounit");
+		return;
+	}
+	gNspGivenId.insertLast(int(nsU.id));   // before the call: giving may be reported like a loss
+	gNspGivenAt.insertLast(ai.frame);
+	array<CCircuitUnit@> nsGive;
+	nsGive.insertLast(nsU);
+	gNspGiftDebt = NspDebtOf(nsTo);
+	ai.GiveUnits(nsGive, nsTo);
+	gNspGiveId = int(nsU.id);
+	gNspGiveAt = ai.frame;
+	gNspGiftTo = nsTo;
+	NspLog("give", gNspDef, nsTo, "");
+	gNspSt = 3;
+	gNspSeen = false;
+	gNspFor = -1;
+}
+
+// A mobile anti-nuke given to us (main.as AiUnitGiven): counted for the cap on gifts per bot.
+void MobAnNoteGiven(CCircuitUnit@ unit)
+{
+	if ((unit is null) || (unit.circuitDef is null) || !MobAnSupplyOn())
+		return;
+	const int nsD = int(unit.circuitDef.id);
+	if (!Catalog::gMobile[nsD] || !Catalog::gAntiNuke[nsD] || Catalog::gBuilder[nsD] || IsNavyDef(nsD))
+		return;
+	gNspRecvAt.insertLast(ai.frame);
+}
+
+// Every 10 s (main.as): publish, look for a supplier for us, and run the spare.
+void MobAnSupplyTick()
+{
+	if (ai.frame < gNspTickAt)
+		return;
+	gNspTickAt = ai.frame + 10 * SECOND;
+	if (!MobAnSupplyOn())
+		return;
+	for (uint nsP = 0; nsP < gNspGivenAt.length(); ) {
+		if (ai.frame - gNspGivenAt[nsP] > 120 * SECOND) {
+			gNspGivenId.removeAt(nsP);
+			gNspGivenAt.removeAt(nsP);
+		} else {
+			++nsP;
+		}
+	}
+	const int nsBadF = int(ai.GetTunable("apex_an_supply_bad_s", TUNE_AN_SUPPLY_BAD_S)) * SECOND;
+	for (uint nsQ = 0; nsQ < gNspBadAt.length(); ) {
+		if (ai.frame - gNspBadAt[nsQ] > nsBadF) {
+			gNspBadId.removeAt(nsQ);
+			gNspBadAt.removeAt(nsQ);
+		} else {
+			++nsQ;
+		}
+	}
+	const int nsCapF = int(ai.GetTunable("apex_an_supply_cap_s", TUNE_AN_SUPPLY_CAP_S)) * SECOND;
+	for (uint nsR = 0; nsR < gNspRecvAt.length(); ) {
+		if (ai.frame - gNspRecvAt[nsR] > nsCapF)
+			gNspRecvAt.removeAt(nsR);
+		else
+			++nsR;
+	}
+	const bool nsEco = EcoOnly();
+	const int nsOwed = MobAnOwedLand();
+	const int nsHave = MobAnHave(false);
+	const int nsFin = NspFinished();
+	gNspMk = NspPlantDef();
+	array<Id>@ nsMates = ai.GetTeamIds();
+	// the spare
+	if (gNspSt == 3) {
+		// GiveUnits drops the unit from the AI at once, so a refusal cannot be seen from here: the receiver's published debt tells
+		if (ai.frame - gNspGiveAt >= int(ai.GetTunable("apex_an_supply_chk_s", TUNE_AN_SUPPLY_CHK_S)) * SECOND) {
+			if (NspFresh(gNspGiftTo) && (NspDebtOf(gNspGiftTo) >= gNspGiftDebt)) {
+				gNspBadId.insertLast(gNspGiftTo);
+				gNspBadAt.insertLast(ai.frame);
+				NspLog("drop", gNspDef, gNspGiftTo, "nofall");
+			}
+			gNspSt = 0;
+		}
+	} else if (gNspSt > 0) {
+		if (!gNspSeen && ((nsHave > gNspHave0) || (nsFin > gNspFin0)))
+			gNspSeen = true;
+		if ((gNspSt == 1) && (nsFin > gNspFin0)) {
+			gNspSt = 2;
+			gNspSeen = true;
+			gNspFinAt = ai.frame;
+		}
+		if (gNspSeen && !nsEco && (nsHave - 1 < nsOwed))
+			NspDrop("own");   // one of ours was lost: the spare fills our own debt first
+		else if (gNspMk <= 0)
+			NspDrop("plant");
+		else if ((gNspSt == 1) && !gNspSeen && (ai.frame - gNspOrdAt > int(ai.GetTunable("apex_an_supply_seen_s", TUNE_AN_SUPPLY_SEEN_S)) * SECOND))
+			NspDrop("unseen");   // the order was never queued (ConOrderFor may discard it)
+		else if ((gNspSt == 1) && (ai.frame - gNspOrdAt > int(ai.GetTunable("apex_an_supply_wait_s", TUNE_AN_SUPPLY_WAIT_S)) * SECOND))
+			NspDrop("late");
+	}
+	if (gNspSt == 2)
+		NspGive(nsMates);
+	// our debt, and who can supply it
+	int nsRaw = nsEco ? 0 : (nsOwed - MobAnHaveOwn());
+	if (nsRaw < 0)
+		nsRaw = 0;
+	const bool nsCalm = (ai.frame - gNspLostAt) < int(ai.GetTunable("apex_an_supply_calm_s", TUNE_AN_SUPPLY_CALM_S)) * SECOND;
+	const int nsDebt = nsCalm ? 0 : nsRaw;
+	if (nsRaw <= 0)
+		gNspDebtRef = -1;
+	else if ((gNspDebtRef < 0) || (nsRaw < gNspDebtPrev))
+		gNspDebtRef = ai.frame;
+	gNspDebtPrev = nsRaw;
+	gNspSupplier = -1;
+	if ((nsRaw > 0) && (gNspMk <= 0) && (nsMates !is null) && Builder::gHomeSet) {
+		float nsBestD = 0.f;
+		for (uint i = 0; i < nsMates.length(); ++i) {
+			const int nsM = int(nsMates[i]);
+			if ((nsM == ai.teamId) || !NspFresh(nsM))
+				continue;
+			const int nsMk = int(ai.ReadTeamValue(nsM, "nspmk", 0.f) + 0.5f);
+			AIFloat3 nsMh;
+			if ((nsMk <= 0) || !NspHome(nsM, nsMh) || !ai.CanDefReachAt(Catalog::Def(nsMk), nsMh, Builder::gHomePos, 200.f))
+				continue;
+			const float nsD = nsMh.distance2D(Builder::gHomePos);
+			if ((gNspSupplier < 0) || (nsD < nsBestD)) {
+				gNspSupplier = nsM;
+				nsBestD = nsD;
+			}
+		}
+	}
+	// the next spare: own debt filled, metal not short, a bot in debt with no plant that no other supplier stands behind
+	if (gNspSt == 0) {
+		const int nsPrev = gNspFor;
+		gNspFor = -1;
+		if ((ai.frame >= gNspHoldUntil) && (gNspMk > 0) && (nsEco || (nsOwed - MobAnHaveOwn() <= 0)) && (Factory::gFactoryCount > 0)
+			&& !MetalShort(0.f) && !HardEStall())
+			gNspFor = NspPick(nsMates, nsPrev, gNspMk, true);
+		if (gNspFor < 0) {
+			gNspClaimAt = -1;
+		} else {
+			if (gNspClaimAt < 0)
+				gNspClaimAt = ai.frame;
+			if (ai.frame - gNspClaimAt > int(ai.GetTunable("apex_an_supply_claim_s", TUNE_AN_SUPPLY_CLAIM_S)) * SECOND) {
+				// no order came of the claim: it is let go, so other suppliers are not blocked behind it
+				NspLog("drop", gNspMk, gNspFor, "noorder");
+				gNspFor = -1;
+				gNspClaimAt = -1;
+				gNspHoldUntil = ai.frame + int(ai.GetTunable("apex_an_supply_claim_s", TUNE_AN_SUPPLY_CLAIM_S)) * SECOND;
+			}
+		}
+		// a surplus we already own is offered before a new one is ordered
+		if ((gNspFor >= 0) && (nsFin - (nsEco ? 0 : nsOwed) > 0)) {
+			gNspSt = 2;
+			gNspSeen = true;
+			gNspDef = gNspMk;
+			gNspFinAt = ai.frame;
+			gNspClaimAt = -1;
+			NspLog("offer", gNspDef, gNspFor, "");
+		}
+	}
+	ai.PublishTeamValue("nspmk", float(gNspMk));
+	ai.PublishTeamValue("nspdebt", float(nsDebt));
+	ai.PublishTeamValue("nspfor", float(((gNspSt == 1) || (gNspSt == 2) || (gNspSt == 0)) ? (gNspFor + 1) : 0));
+	ai.PublishTeamValue("nspgto", float(gNspGiftTo + 1));
+	ai.PublishTeamValue("nspgat", float(gNspGiveAt));
+	ai.PublishTeamValue("nspfin", float((gNspSt == 2) ? 1 : 0));
+	ai.PublishTeamValue("nsprecv", float(gNspRecvAt.length()));
+}
+
+// A teammate can supply us, so the own plant is not asked for. Not when our debt has not fallen for apex_an_supply_late_s.
+bool MobAnSupplied()
+{
+	if (!MobAnSupplyOn() || (gNspSupplier < 0))
+		return false;
+	return (gNspDebtRef < 0) || (ai.frame - gNspDebtRef <= int(ai.GetTunable("apex_an_supply_late_s", TUNE_AN_SUPPLY_LATE_S)) * SECOND);
+}
+
+// The unit-destroyed hook (main.as): a finished land mobile anti-nuke of ours lost starts the calm period. One we gave away
+// may be reported the same way and does not count.
+void MobAnNoteLost(CCircuitUnit@ unit)
+{
+	if ((unit is null) || (unit.circuitDef is null) || !MobAnSupplyOn())
+		return;
+	const int nsD = int(unit.circuitDef.id);
+	if (!Catalog::gMobile[nsD] || !Catalog::gAntiNuke[nsD] || Catalog::gBuilder[nsD] || IsNavyDef(nsD) || !Main::WasFinished(int(unit.id)))
+		return;
+	const int nsGi = gNspGivenId.find(int(unit.id));
+	if ((nsGi >= 0) && (ai.frame - gNspGivenAt[uint(nsGi)] < 60 * SECOND))
+		return;
+	gNspLostAt = ai.frame;
+	if (ai.frame >= gNspLostLogAt) {
+		gNspLostLogAt = ai.frame + 10 * SECOND;
+		AiLog(Factory::T() + "apex: an-supply t=" + ai.teamId + " ev=lost def=" + unit.circuitDef.GetName() + " have=" + MobAnHave(false));
+	}
+}
+
+// The land mobile anti-nuke to build as a spare from these products (0 none): our own debt is filled, the bot it is for is
+// chosen, none is under way, and metal is not short.
+int MobAnSpareOrder(const array<int>@ prods)
+{
+	if (!MobAnSupplyOn() || (prods is null) || (gNspSt != 0) || (gNspFor < 0))
+		return 0;
+	if (!EcoOnly() && (MobAnHaveOwn() < MobAnOwedLand()))
+		return 0;
+	if (MetalShort(0.f) || HardEStall())
+		return 0;
+	int nsBest = 0;
+	for (uint i = 0; i < prods.length(); ++i) {
+		const int nsD = prods[i];
+		if (!Catalog::ValidId(nsD) || !Catalog::gAvailable[nsD] || !Catalog::gMobile[nsD] || !Catalog::gAntiNuke[nsD]
+			|| Catalog::gBuilder[nsD] || IsNavyDef(nsD))
+			continue;
+		if ((nsBest == 0) || (Catalog::gCostM[nsD] < Catalog::gCostM[nsBest]))
+			nsBest = nsD;
+	}
+	return nsBest;
+}
+
+// The forced order of this def was placed (production.as): when it is the spare, it is now in flight and not repeated.
+void MobAnSupplyNoteOrder(int nsD)
+{
+	if (!MobAnSupplyOn() || (gNspSt != 0) || (gNspFor < 0) || IsNavyDef(nsD))
+		return;
+	if (!EcoOnly() && (MobAnHaveOwn() < MobAnOwedLand()))
+		return;   // an order for our own debt
+	gNspSt = 1;
+	gNspSeen = false;
+	gNspDef = nsD;
+	gNspOrdAt = ai.frame;
+	gNspHave0 = MobAnHave(false);
+	gNspFin0 = NspFinished();
+	NspLog("build", nsD, gNspFor, "");
+}
+
 // The def this plant owes, cheapest first; 0 when none is owed.
 int MobAnLabOrder(const array<int>@ prods)
 {
@@ -1992,7 +2457,8 @@ int MobAnLabOrder(const array<int>@ prods)
 		gMaLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: mobile-an-owed t=" + ai.teamId + " land=" + MobAnOwedLand() + "/" + MobAnHave(false)
 			+ " navy=" + MobAnOwedNavy() + "/" + MobAnHave(true) + " silos=" + Brain::EnemyNukeSilos()
-			+ " eincome=" + int(Eco::EInc()) + " trig=" + MobAnTrigNames() + " silosMem=" + gMaSiloN);   // 106
+			+ " eincome=" + int(Eco::EInc()) + " trig=" + MobAnTrigNames() + " silosMem=" + gMaSiloN   // 106
+			+ (MobAnSupplyOn() ? (" supplier=" + gNspSupplier + " spare=" + gNspSt + ">" + gNspFor) : ""));   // apex-patch (local) 186
 	}
 	int maBest = 0;
 	for (uint i = 0; i < prods.length(); ++i) {
@@ -2001,11 +2467,13 @@ int MobAnLabOrder(const array<int>@ prods)
 			|| Catalog::gBuilder[d])
 			continue;
 		const bool maNavy = IsNavyDef(d);
-		if (MobAnHave(maNavy) >= (maNavy ? MobAnOwedNavy() : MobAnOwedLand()))
+		if ((maNavy ? MobAnHave(true) : MobAnHaveOwn()) >= (maNavy ? MobAnOwedNavy() : MobAnOwedLand()))   // apex-patch (local) 186: the spare is not ours
 			continue;
 		if ((maBest == 0) || (Catalog::gCostM[d] < Catalog::gCostM[maBest]))
 			maBest = d;
 	}
+	if (maBest == 0)
+		maBest = MobAnSpareOrder(prods);   // apex-patch (local) 186: our own debt is filled; one more for a teammate
 	return maBest;
 }
 
