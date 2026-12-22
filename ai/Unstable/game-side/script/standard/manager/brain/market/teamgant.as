@@ -27,10 +27,29 @@ bool TeamGantOn()
 	return gTgOn > 0;
 }
 
+// apex-patch (local) 133: the fewest seats, apex_team_gantry_min (5; was a literal 6)
+int gTgMinSeats = -1;
+uint TgMinSeats()
+{
+	if (gTgMinSeats < 0) {
+		const int tmsV = int(ai.GetTunable("apex_team_gantry_min", TUNE_TEAM_GANTRY_MIN));
+		gTgMinSeats = (tmsV > 2) ? tmsV : 2;
+	}
+	return uint(gTgMinSeats);
+}
+// Once a seat has committed the team's gantry the feature stays on down to 2 seats: at 5 of 5 one dead ally would
+// otherwise stop the payers mid-build and price the host on its own purse again (review 133).
+bool gTgLatched = false;
+uint TgNeedSeats()
+{
+	if (gTgLatched)
+		return 2;
+	return TgMinSeats();
+}
 // a big team only: in a small one every seat is the front
 bool TeamGantActive()
 {
-	return TeamGantOn() && (gTgSeat >= 0) && (gTgRoster.length() >= 6);
+	return TeamGantOn() && (gTgSeat >= 0) && (gTgRoster.length() >= TgNeedSeats());
 }
 
 bool TeamGantIsHost()
@@ -91,7 +110,7 @@ void TgElect()
 		hx.insertLast(x);
 		hz.insertLast(z);
 	}
-	if (gTgRoster.length() < 6)
+	if (gTgRoster.length() < TgNeedSeats())
 		return;
 	// THE FIRST GANTRY COMMITTED IS THE TEAM'S: a seat already building or holding one takes the role
 	int lead = -1;
@@ -105,6 +124,7 @@ void TgElect()
 	}
 	if (lead >= 0) {
 		gTgSeat = lead;
+		gTgLatched = true;   // 133
 		return;
 	}
 	if ((gTgSeat >= 0) && TtAlive(gTgSeat) && !TgEcoSeat(gTgSeat))
@@ -207,7 +227,7 @@ void TeamGantStat()
 		return;
 	gTgStatAt = ai.frame + 60 * SECOND;
 	AiLog(Factory::T() + "apex: teamgant-stat t=" + ai.teamId + " seat=t" + gTgSeat + " host=" + (TeamGantIsHost() ? 1 : 0)
-		+ " seats=" + gTgRoster.length() + " state=" + gTgState + " purse=" + int(Eco::MInc() + (TeamGantIsHost() ? TgPayersInc() : 0.f))
+		+ " seats=" + gTgRoster.length() + " min=" + TgNeedSeats() + " state=" + gTgState + " purse=" + int(Eco::MInc() + (TeamGantIsHost() ? TgPayersInc() : 0.f))
 		+ " short=" + formatFloat(gTgShort, "", 0, 1) + " inflow=" + formatFloat(gTgInflow, "", 0, 1)
 		+ " paid=" + int(gTgPaid));
 }
