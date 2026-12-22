@@ -548,6 +548,10 @@ bool ShellLook(CCircuitUnit@ unit)
 	const AIFloat3 from = unit.GetPos(ai.frame);
 	AIFloat3 best(-1.f, 0.f, -1.f);
 	float bestD = -1.f;
+	// apex-patch (local) 99zzz: the edge away from their army, not the nearest (the near edge is the front)
+	const AIFloat3 shFoe = aiEnemyMgr.GetEnemyPos();
+	const bool shFar = (ai.GetTunable("apex_scout_rotate", TUNE_SCOUT_ROTATE) > 0.f) && OnMap(shFoe)
+		&& (shFoe.SqLength2D() > 1.f);
 	for (int i = 0; i < n; ++i) {
 		const AIFloat3 p = aiMilitaryMgr.GetShellPointAt(i);
 		if (!OnMap(p) || aiMilitaryMgr.GetShellPointSeen(i) || (aiMilitaryMgr.GetShellPointStake(i) <= 0.f))
@@ -557,7 +561,7 @@ bool ShellLook(CCircuitUnit@ unit)
 			taken = gShAt[c].distance2D(p) < 300.f;
 		if (taken)
 			continue;
-		const float d = from.distance2D(p);
+		const float d = shFar ? (1.0e6f - p.distance2D(shFoe)) : from.distance2D(p);   // 99zzz
 		if ((bestD < 0.f) || (d < bestD)) {
 			bestD = d;
 			best = p;
@@ -810,6 +814,7 @@ void LookWatch()
 // on purpose: when it completes (or the scout dies) the unit goes idle and
 // stock scouting takes it back.
 int gNextOverflight = 0;
+int gScRot = 0;   // apex-patch (local) 99zzz: the slot the first free scout of a sortie takes
 int gSpotLogAt = 0, gSpotSeen = 0, gSpotPeak = 0;
 
 void SpotCensus()
@@ -889,6 +894,9 @@ void ScoutOverflight()
 	// The first scouts fly the wanted looks (Military::LookTake), best first.
 	array<int> exTaken;   // apex-patch (local) 99o: cells explored this pass
 	const bool exOn = ai.GetTunable("apex_scout_explore", TUNE_SCOUT_EXPLORE) > 0.f;
+	// apex-patch (local) 99zzz: slots rotate across sorties, so a lone scout is not always sent to their army (user
+	// 2026-12-11: "why are air scouts so interested in the front ... investigate what backline is doing")
+	const bool rotOn = ai.GetTunable("apex_scout_rotate", TUNE_SCOUT_ROTATE) > 0.f;
 	int looked = 0;
 	int sent = 0;
 	string firstName = "";
@@ -915,9 +923,10 @@ void ScoutOverflight()
 				++looked;
 			} else {
 				const int k = sent - looked;
+				const int kr = k + (rotOn ? gScRot : 0);   // 99zzz
 				// apex-patch (local) 99o: every other free scout explores the stalest cell (user 2026-12-10); the rest
 				// keep watching their army and base, the first still the army.
-				const int exCell = (exOn && ((k % 2) == 1)) ? SmPick(us[i].GetPos(ai.frame), exTaken) : -1;
+				const int exCell = (exOn && ((kr % 2) == 1)) ? SmPick(us[i].GetPos(ai.frame), exTaken) : -1;
 				if (exCell >= 0) {
 					exTaken.insertLast(exCell);
 					over = SmCentre(exCell);
@@ -925,7 +934,7 @@ void ScoutOverflight()
 						+ " age=" + ((gSmSeen[exCell] < 0) ? "never" : ("" + ((ai.frame - gSmSeen[exCell]) / SECOND)))
 						+ " edge=" + (SmEdge(exCell) ? 1 : 0) + " k=" + k);
 				} else {
-				const AIFloat3 at = (exOn ? ((k % 4) == 0) : ((k % 2) == 0)) ? foe : base;
+				const AIFloat3 at = (exOn ? ((kr % 4) == 0) : ((kr % 2) == 0)) ? foe : base;
 				const float ang = (float((ai.frame / SECOND) % 8) + float(k) * 2.4f) * 0.785398f;
 				over = at + AIFloat3(cos(ang), 0.f, sin(ang)) * (500.f * float(1 + (k / 2) % 3));
 				if (!OnMap(over))
@@ -957,7 +966,9 @@ void ScoutOverflight()
 		}
 	}
 	if (sentT1 + sentT2 > 0)   // apex-patch (local)
-		AiLog("apex: scout-sortie t=" + ai.teamId + " t1=" + sentT1 + " t2=" + sentT2);
+		AiLog("apex: scout-sortie t=" + ai.teamId + " t1=" + sentT1 + " t2=" + sentT2 + " rot=" + gScRot);
+	if (rotOn && (sent > looked))
+		gScRot = (gScRot + 1) % 4;   // 99zzz
 	if (sent > 0)
 		AiLog("apex: overflight " + firstName + " sent=" + sent + " look=" + looked
 			+ " army=" + int(foe.x) + "," + int(foe.z) + " base=" + int(base.x) + "," + int(base.z));
