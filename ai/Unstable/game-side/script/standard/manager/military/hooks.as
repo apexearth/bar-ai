@@ -803,6 +803,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	// what "the army came out unassigned and stood still" looks like from a log.
 	Brain::NoteMilRequest();
 
+	if (SrHolds(unit))   // apex-patch (local) 105 review: a held sub is never re-elected, whatever else runs first
+		return null;
 	if (MobAnMine(unit))   // apex-patch (local) 99q: posted, never elected into squads or support
 		return NoteElect("mobile-an", MobAnElect(unit));
 	if (SqClaim(unit))
@@ -829,6 +831,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			return NoteElect("air.gunraid", gw);
 	}
 	if (Air::HoldsUnit(unit))
+		return null;
+	if (SrTake(unit))   // apex-patch (local) 105: our subs' guard and raiding packs
 		return null;
 	if (LookHolds(unit))
 		return null;

@@ -1001,6 +1001,107 @@ bool WeOutEarnThem()
 // the army gap. Nothing while no raid target is known. Read every 2 s.
 int gRaidGapAt = -999999;
 float gRaidGapP = 0.f;
+// apex-patch (local) 105: THE FLEET'S MIX (user 2026-12-11: "i need coretex arm and legion to all build flagships as
+// well as other ships and submarines"; "does the fleet have some AA part of it?"). For any faction, by the yard's own
+// build list: its costliest armed ship at apex_navy_capital_m or more is its flagship, owed one from
+// apex_navy_capital_from of fleet and one more per apex_navy_capital_per; subs are held at apex_navy_sub_share of the
+// fleet's metal, naval AA at apex_navy_aa_share once enemy air has been seen. A short kind is not dropped as losing (nor
+// AA as aafull), and its role weight and power ratio are at least its shortfall.
+// ACCEPTED: a flagship or sub built against a poor record may trade badly; shallow water still refuses subs (h2o).
+int gNmAt = -1, gNmLogAt = 0;
+float gNmFleet = 0.f, gNmSubM = 0.f, gNmAAM = 0.f;
+bool NmOn()
+{
+	return ai.GetTunable("apex_navy_mix", TUNE_NAVY_MIX) > 0.f;
+}
+bool NmArmed(int nmD)
+{
+	return (Catalog::gSurfT[nmD] + Catalog::gWaterT[nmD] + Catalog::gAirT[nmD]) >= 0.01f;
+}
+void NmFleet()
+{
+	if (gNmAt == ai.frame)
+		return;
+	gNmAt = ai.frame;
+	gNmFleet = NavyValue();
+	gNmSubM = 0.f;
+	gNmAAM = 0.f;
+	const array<int>@ nmOwn = OwnedDefs();
+	for (uint nmI = 0; nmI < nmOwn.length(); ++nmI) {
+		const int nmD = nmOwn[nmI];
+		if ((nmD <= 0) || (uint(nmD) >= gOwnCount.length()) || (gOwnCount[uint(nmD)] <= 0))
+			continue;
+		if (!Catalog::gMobile[nmD] || Catalog::gBuilder[nmD] || !IsNavyDef(nmD) || !NmArmed(nmD))
+			continue;
+		const float nmM = float(gOwnCount[uint(nmD)]) * Catalog::gCostM[nmD];
+		if (Catalog::gSub[nmD])
+			gNmSubM += nmM;
+		else if (Catalog::gRole[nmD] == int(Unit::Role::AA.type))
+			gNmAAM += nmM;
+	}
+}
+// The yard's flagship: its costliest armed combat ship at apex_navy_capital_m or more; -1 when none.
+int NmCapital(const array<int>@ nmProds)
+{
+	if (!NmOn() || (nmProds is null))
+		return -1;
+	const float nmMin = ai.GetTunable("apex_navy_capital_m", TUNE_NAVY_CAPITAL_M);
+	int nmBest = -1;
+	for (uint nmI = 0; nmI < nmProds.length(); ++nmI) {
+		const int nmD = nmProds[nmI];
+		if (!Catalog::ValidId(nmD) || !Catalog::gMobile[nmD] || Catalog::gBuilder[nmD] || !IsNavyDef(nmD)
+			|| !NmArmed(nmD) || (Catalog::gCostM[nmD] < nmMin))
+			continue;
+		if ((nmBest < 0) || (Catalog::gCostM[nmD] > Catalog::gCostM[nmBest]))
+			nmBest = nmD;
+	}
+	return nmBest;
+}
+// 0..1: how short the fleet is of this kind.
+float NmShort(int nmD, int nmCapD)
+{
+	if (!NmOn() || !Catalog::ValidId(nmD) || !IsNavyDef(nmD) || Catalog::gBuilder[nmD] || !Catalog::gMobile[nmD]
+		|| !NmArmed(nmD))
+		return 0.f;
+	NmFleet();
+	float nmS = 0.f;
+	string nmKind = "";
+	int nmHave = 0, nmWant = 0;
+	if (nmD == nmCapD) {
+		nmKind = "flagship";
+		if (gNmFleet >= ai.GetTunable("apex_navy_capital_from", TUNE_NAVY_CAPITAL_FROM)) {
+			float nmPer = ai.GetTunable("apex_navy_capital_per", TUNE_NAVY_CAPITAL_PER);
+			if (nmPer < 1000.f)
+				nmPer = 1000.f;
+			nmWant = 1 + int(gNmFleet / nmPer);
+			nmHave = ((uint(nmD) < gOwnCount.length()) ? gOwnCount[uint(nmD)] : 0) + Brain::PendAnyOf(nmD);
+			if (nmHave < nmWant)
+				nmS = 1.f;
+		}
+	} else if (Catalog::gSub[nmD]) {
+		nmKind = "sub";
+		const float nmT = ai.GetTunable("apex_navy_sub_share", TUNE_NAVY_SUB_SHARE) * gNmFleet;
+		if (nmT > 1.f)
+			nmS = (nmT - gNmSubM) / nmT;
+	} else if ((Catalog::gRole[nmD] == int(Unit::Role::AA.type)) && (Military::AirSeenEver() > 0.f)) {
+		nmKind = "aa";
+		const float nmT = ai.GetTunable("apex_navy_aa_share", TUNE_NAVY_AA_SHARE) * gNmFleet;
+		if (nmT > 1.f)
+			nmS = (nmT - gNmAAM) / nmT;
+	}
+	if (nmS <= 0.f)
+		return 0.f;
+	if (nmS > 1.f)
+		nmS = 1.f;
+	if (ai.frame >= gNmLogAt) {
+		gNmLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: navy-mix t=" + ai.teamId + " def=" + Catalog::Def(nmD).GetName() + " kind=" + nmKind
+			+ " nm=" + formatFloat(nmS, "", 0, 2) + " fleet=" + int(gNmFleet) + " subM=" + int(gNmSubM)
+			+ " aaM=" + int(gNmAAM) + " have=" + nmHave + " want=" + nmWant);
+	}
+	return nmS;
+}
+
 float RaidGapM(int d)
 {
 	const CCircuitDef@ cd = Catalog::Def(d);
@@ -2430,6 +2531,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	float supAdvArmy = -1.f;
 	float floatVal = -1.f;
 	int amphBan = -1;
+	int nmCapD = -2;   // apex-patch (local) 105: this yard's flagship, taken when first needed
 	int consNeedA = -1;
 	float bpProt = -1.f;
 	// RoleTarget and RoleValue are per ROLE, and a line offers far more
@@ -2641,7 +2743,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// armed or not, the Herring is both -- or a jammer is fleet support,
 		// sized on our navy, one each per squad of ships.
 		const bool navySup = IsNavyDef(d) && Catalog::gMobile[d] && (NavyShare() > 0.f)
-				&& ((Catalog::gRadarR[d] > 0.f) || (Catalog::gJamR[d] > 100.f));
+				&& ((Catalog::gRadarR[d] > 0.f) || (Catalog::gJamR[d] > 100.f))
+				&& !(NmOn() && NmArmed(d));   // apex-patch (local) 105: an armed ship is army
 		if (Catalog::gMobile[d] && !Catalog::gBuilder[d]
 			&& (navySup || ((Catalog::gSurfT[d] + Catalog::gAirT[d] < 0.01f)
 				&& (Catalog::gRadar[d] || Catalog::gJammer[d]))))
@@ -2902,7 +3005,11 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// 10-13: Flash and Stout dropped while the exempt Rover was bought 165x).
 			// ...NOT WHILE METAL IS BEING THROWN AWAY, as the yield above: a losing trade beats none
 			// (his 10-18 2v2: a vehicle-only seat at 105 m/s and a full bank built no tanks, all :losing).
+			if (nmCapD == -2)
+				nmCapD = NmCapital(prods);   // apex-patch (local) 105
+			const float nmShort = NmShort(d, nmCapD);
 			if ((ai.GetTunable("apex_record_bite", TUNE_RECORD_BITE) > 0.f)
+				&& (nmShort <= 0.f)   // apex-patch (local) 105: a kind the fleet is short of is not dropped on its record
 				&& !(spill && (TopOwnLandPlantTier() - DefTier(d) <= 1))   // rich at T2 masses T1; at T3 it is only unit count (his 10-19: T1 Janus at T3)
 				&& (RecordRaw(d) < 1.f)
 				&& (ai.RecordCount(Catalog::Def(d), -1) > 0)
@@ -3252,7 +3359,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// not bought, whatever its anti-air damage prices it at as army
 			// (apexearth 2026-09-26: 105k of AA against 22k of enemy air, 44% of
 			// the army, the Archangel ranked a top army unit on air damage).
-			if ((rIdx == int(Unit::Role::AA.type)) && (rGap <= 0.f)) {
+			if ((rIdx == int(Unit::Role::AA.type)) && (rGap <= 0.f) && (nmShort <= 0.f)) {   // 105: fleet AA short is not full
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":aafull";
 				continue;
@@ -3301,6 +3408,12 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				roleW = sW + (1.f - sW) * roleW;
 			}
 			roleW = covR + (1.f - covR) * roleW;
+			if (nmShort > 0.f) {   // apex-patch (local) 105: the fleet's mix
+				if (roleW < nmShort)
+					roleW = nmShort;
+				if (ppc < linePPC * nmShort)
+					ppc = linePPC * nmShort;
+			}
 			float gainA = (effGap / armyFillS)
 					* (ppc / linePPC) * roleW * stakeMul
 					/ (1.f + have * 0.05f) * eFeedA;

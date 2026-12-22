@@ -549,6 +549,16 @@ const float TUNE_SHIELD_URGENCY = 1.f;
 const float TUNE_SHIELD_FRONT = 1.f;   // apex-patch (local) 103: while their long-range guns are known or firing, domes go on the rim toward them, stacked by guns in reach; 0 = stock
 const float TUNE_SHIELD_SHELL_M = 4600.f;   // apex-patch (local) 103: enemy super-weapon metal in reach per dome wanted (one LRPC)
 const float TUNE_SHIELD_STACK_MAX = 4.f;   // apex-patch (local) 103: most domes at one stretch of front
+const float TUNE_NAVY_MIX = 1.f;   // apex-patch (local) 105: armed ships with a radar are army; flagships, subs and fleet AA kept in the fleet's mix; 0 = as before
+const float TUNE_NAVY_CAPITAL_M = 8000.f;   // apex-patch (local) 105: a yard's costliest armed ship at or above this is its flagship
+const float TUNE_NAVY_CAPITAL_FROM = 10000.f;   // apex-patch (local) 105: fleet metal before the first flagship is owed
+const float TUNE_NAVY_CAPITAL_PER = 30000.f;   // apex-patch (local) 105: one more flagship per this much fleet metal
+const float TUNE_NAVY_SUB_SHARE = 0.2f;   // apex-patch (local) 105: subs' share of the fleet's metal
+const float TUNE_NAVY_AA_SHARE = 0.15f;   // apex-patch (local) 105: naval AA's share of the fleet's metal while enemy air has been seen
+const float TUNE_SUB_RAID = 1.f;   // apex-patch (local) 105: our armed subs held by the script: a home guard and raiding packs; 0 = as before
+const float TUNE_SUB_RAID_N = 4.f;   // apex-patch (local) 105: subs at the rally (guards apart) that launch a pack
+const float TUNE_SUB_RAID_KEEP = 0.5f;   // apex-patch (local) 105: a pack below this share of its launch count goes home
+const float TUNE_SUB_HOME_SHARE = 0.25f;   // apex-patch (local) 105: share of held subs kept home as guards (at least one from two)
 const float TUNE_SHIELD_LAYOUT = 1.f;   // apex-patch (local) 104: ground guns at a shelled dome go on its enemy-facing edge; AA, anti-nukes, plants and our long-range cannons sited in their guns' reach go behind or beside one; 0 = as before
 const float TUNE_SHIELD_LAY_R = 2000.f;   // apex-patch (local) 104: how far a plant or our long-range cannon is moved to a shelled dome (AA: half its range; anti-nuke: 500)
 
