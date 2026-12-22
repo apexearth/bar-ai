@@ -1731,8 +1731,10 @@ bool CnAssign(CCircuitUnit@ cnU, const AIFloat3& in cnPos)
 		}
 	}
 	IUnitTask@ cnT = cnU.task;
-	if ((cnT !is null) && (int(cnT.GetType()) != int(Task::Type::IDLE)))
+	if ((cnT !is null) && (int(cnT.GetType()) != int(Task::Type::IDLE))) {
+		DrsOffJob(int(cnU.id));   // apex-patch (local) 201: let go on purpose, never handed back
 		cnT.RemoveUnit(cnU);   // a wait task or a still build task: let it go
+	}
 	if (cnBest !is null) {
 		cnU.CmdGuard(cnBest);
 		gCnKind[cnId] = cnKind;

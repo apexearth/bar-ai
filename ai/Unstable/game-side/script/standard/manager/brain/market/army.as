@@ -3239,6 +3239,7 @@ void StallWatch()
 			gComGuardEnd = "stall";
 		// Abort() ends the job for the whole crew, not just this hand.
 		array<CCircuitUnit@>@ crew = p.task.GetUnits();
+		DrsOffJob(int(p.id));   // apex-patch (local) 201: off the job on purpose (the job may live on with the rest of the crew)
 		if ((crew !is null) && (crew.length() > 1))
 			p.task.RemoveUnit(p);
 		else

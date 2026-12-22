@@ -355,6 +355,7 @@ void UnitFinishedInner(CCircuitUnit@ unit, bool produced = true)
 		return;
 	if (produced)
 		Brain::NoteProduced(unit);
+	Market::DrsForget(int(unit.id));   // apex-patch (local) 201: a new unit on a reused id starts with no rest and no job in hand
 	Air::LifeNoteBorn(unit);
 	Market::NoteFinished(unit);
 	Market::LiftNoteFinished(unit);

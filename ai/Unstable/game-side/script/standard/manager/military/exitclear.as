@@ -230,6 +230,7 @@ void ExbTick()
 	IUnitTask@ exbNew = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, exbB));
 	if (exbNew is null)
 		return;
+	Market::DrsOffJob(int(exbU.id));   // apex-patch (local) 201: taken off whatever it was on, on purpose
 	aiBuilderMgr.AssignTask(exbU, exbNew);
 	if (!(exbU.task is exbNew))
 		return;   // the job is open in the pool; tried again after the rest

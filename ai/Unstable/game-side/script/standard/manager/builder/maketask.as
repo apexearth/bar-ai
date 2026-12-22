@@ -422,6 +422,7 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			}
 			if (letGo) {
 				held.RemoveUnit(unit);
+				Market::DrsOffJob(int(unit.id));   // apex-patch (local) 201: let go on purpose, never kept or floored back
 				++gLetGo;
 				if (ai.frame >= gNextLetGoLog) {
 					gNextLetGoLog = ai.frame + 30 * SECOND;
@@ -435,6 +436,7 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		// apex-patch (local) 163: a land-only hand holding a wet yard it cannot reach lets it go (Isthmus 12-19: corcv gap=756)
 		if ((held !is null) && (held.buildDef !is null) && Market::YardRefuse(unit, held.buildDef, held.GetBuildPos())) {
 			held.RemoveUnit(unit);
+			Market::DrsOffJob(int(unit.id));   // apex-patch (local) 201
 			@held = null;
 		}
 		if (held !is null)
@@ -456,8 +458,10 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	Perf::Add("bld.decide", _tD);
 	Market::ElecSpendRest(ai.ClockUs() - _tD);
 	// 163: the backstop for every route that hands a hand an existing task (crew, join, adopt, assist)
-	if ((dec !is null) && (dec.buildDef !is null) && Market::YardRefuse(unit, dec.buildDef, dec.GetBuildPos()))
+	if ((dec !is null) && (dec.buildDef !is null) && Market::YardRefuse(unit, dec.buildDef, dec.GetBuildPos())) {
+		Market::DrsOffJob(int(unit.id));   // apex-patch (local) 201: refused after the decision, so nothing is kept
 		@dec = null;
+	}
 	if (isCom)
 		NoteCommDecide(unit, dec, gComBounce != bounce0);
 	return dec;

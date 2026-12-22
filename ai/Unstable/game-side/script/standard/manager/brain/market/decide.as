@@ -100,6 +100,7 @@ void DecideIdGone(int id)
 	gGiftWalkTill[id] = -1;
 	gYoungN[id] = 0;
 	gWkExpoAt[id] = -30000;
+	DrsForget(id);   // apex-patch (local) 201
 }
 // The walk each incumbent job started with, for the sunk-walk hold below.
 
@@ -1791,6 +1792,7 @@ void ElecLog()
 		AiLog(se);
 	}
 	ConMinLog();   // apex-patch (local) 180: con-min once a minute, beside the elec-slice line
+	DrsLog();   // apex-patch (local) 201: decide-rest, before worstWaitS is reset below
 	gBkwN = 0;
 	gBkwNone = 0;
 	gBkwMul = 1.0;
@@ -2264,7 +2266,272 @@ bool EcoOnly()
 	return ai.GetTunable("apex_eco_only", TUNE_ECO_ONLY) > 0.f;
 }
 
+// apex-patch (local) 201 (spec docs/superpowers/specs/2026-12-20-apex-repeat-decisions-design.md): BUILDERS DO NOT REPEAT A
+// DECISION THAT JUST FOUND NOTHING NEW. While at least apex_decide_rest_q builders queue for a decision (gElecQ), a builder
+// (never the commander or a rez bot, never one with a set part-way) that
+//   - rests (its last full decision ended "no positive want", see DrsNote) gets IdleFloor at once instead of an election, or
+//   - is idle again with the job (gIncTask) it took or confirmed in a full decision within apex_decide_keep_s, still alive, is
+//     given it back with no election,
+// unless a hard energy stall, the anti-air or defence emergency, or an enemy near it or its job's site ends the skip.
+// WHERE A DECISION IS ASKED: MakeTaskInner returns a held BUILDER task before Decide, so a confirmation inside
+// IBuilderTask::Reevaluate never gets here; the decisions that do are the idle hand's. A hand is idle with its job alive when the
+// DLL's OnUnitIdle dropped it (RemoveAssignee after 2 retries; the task is aborted past TASK_RETRIES), or when a script took it
+// off (RemoveUnit / AssignTask). The latter call DrsOffJob, which clears the stamp: the keep is positive evidence (stamp fresh, job
+// alive, hand idle and healthy, site quiet), and "taken off on purpose" is an explicit mark. The Reevaluate case
+// (ReelectTask is the job) is kept in DrsSkip should it ever reach here.
+// ACCEPTED: a job that appears while every helper rests is taken up to 60 s late, or at once by a builder that is not resting.
+// ACCEPTED: the skips do not publish a crew list (CrewPublish) and do not renew the 20 s.
+const int DRS_REAL = 0;      // what Decide returned is an order of the full decision (or the exit gave nothing)
+const int DRS_NOWANT = 1;    // the full decision ended "no positive want" (IdleFloor)
+const int DRS_REFUSED = 2;   // ...ended "all wants refused" (IdleFloor)
+const int DRS_KEEP = 3;      // a skip: the job in hand kept
+const int DRS_FLOOR = 4;     // a skip: the idle floor
+int gDrsOn = -1;
+int gDrsQ = 4;
+int gDrsRestF = 900;
+int gDrsKeepF = 600;
+array<int> gDrsDef(32001, -1);              // the def the row below belongs to (a reused id with another def clears it)
+array<int> gDrsRestTill(32001, -30000);     // frame the rest lasts to
+array<int> gDrsNoWant(32001, 0);            // full decisions in a row (1 or 2) that ended "no positive want"
+array<int> gDrsConfAt(32001, -30000);       // frame of the last full decision that took or confirmed the job in gIncTask
+array<IUnitTask@> gDrsLast(32001);          // what Decide last returned to this builder (the floor job, or its order)
+array<int> gDrsSame(32001, 0);              // times in a row the floor handed a resting idle hand the very job it already had
+int gDrsKeepFull = 0;                       // full decisions that ended by keeping the job in hand
+int gDrsExit = 0;
+int gDrsNilId = -1;
+int gDrsNilAt = -1;
+int gDrsEmAt = 0;
+bool gDrsEm = false;
+int gDrsFull = 0;
+int gDrsFloorSkip = 0;
+int gDrsKeepSkip = 0;
+int gDrsWoke = 0;
+int gDrsRepeat = 0;
+
+bool DrsOn()
+{
+	if (gDrsOn < 0) {
+		gDrsOn = (ai.GetTunable("apex_decide_rest", TUNE_DECIDE_REST) > 0.f) ? 1 : 0;
+		gDrsQ = int(ai.GetTunable("apex_decide_rest_q", TUNE_DECIDE_REST_Q));
+		gDrsRestF = int(ai.GetTunable("apex_decide_rest_s", TUNE_DECIDE_REST_S) * float(SECOND));
+		gDrsKeepF = int(ai.GetTunable("apex_decide_keep_s", TUNE_DECIDE_KEEP_S) * float(SECOND));
+	}
+	return gDrsOn > 0;
+}
+
+// A dead unit's id comes back on a new unit, or a finished unit starts: its rows start clean.
+void DrsForget(int id)
+{
+	if ((id < 0) || (id >= int(gDrsDef.length())))
+		return;
+	gDrsDef[id] = -1;
+	gDrsRestTill[id] = -30000;
+	gDrsNoWant[id] = 0;
+	gDrsConfAt[id] = -30000;
+	gDrsSame[id] = 0;
+	@gDrsLast[id] = null;
+}
+
+// A builder taken off its job on purpose without the job dying (RemoveUnit, AssignTask to another task: peel, stall interrupt,
+// let go, yard refuse, exit clear, one-turret switch, con help, wreck sweep): nothing here may hand the job back, and its rest
+// is over. Called at every such site that can touch a construction unit.
+void DrsOffJob(int id)
+{
+	if ((id < 0) || (id >= int(gDrsDef.length())))
+		return;
+	gDrsRestTill[id] = -30000;
+	gDrsConfAt[id] = -30000;
+	gDrsSame[id] = 0;
+	@gDrsLast[id] = null;
+}
+
+// D4, read once a second for the bot: a hard energy stall, or losses with no defence standing or ordered. (The anti-air
+// emergency is read by Decide itself, per ask, before the skip.)
+bool DrsEmergency()
+{
+	if (ai.frame < gDrsEmAt)
+		return gDrsEm;
+	gDrsEmAt = ai.frame + SECOND;
+	gDrsEm = HardEStall()
+			|| ((BleedM() > 0.f) && (DefenceValue() <= 0.f) && (DefenceInFlightM() <= 0.f));
+	return gDrsEm;
+}
+
+void DrsDropElec(CCircuitUnit@ unit)
+{
+	// a set that lapsed (ElecPending false) still sits in the queue until the pump prunes it, and would count towards the 4
+	if (ElecIdOk(unit) && (gElecOf[int(unit.id)] !is null))
+		ElecDrop(int(unit.id));
+}
+
+// The skips (D1-D4). null = take the full decision. Called by the full decision just before the election opens, after
+// the safety, stall-debt, crew and plan rungs, which run as before.
+IUnitTask@ DrsSkip(CCircuitUnit@ unit, bool aaRaw)
+{
+	const int uid = int(unit.id);
+	if ((uid < 0) || (uid >= int(gDrsDef.length())) || unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
+			|| Catalog::gRezzer[int(unit.circuitDef.id)])
+		return null;
+	if (ElecPending(unit))
+		return null;   // D1: this hand's own set is part-way and finishes
+	// D1: only while builders wait for a decision (not counting this hand's own lapsed entry, which DrsDropElec removes)
+	if (int(gElecQ.length()) - ((ElecIdOk(unit) && (gElecOf[uid] !is null)) ? 1 : 0) < gDrsQ)
+		return null;
+	const bool resting = gDrsRestTill[uid] > ai.frame;
+	// The task Reevaluate is confirming. MakeTaskInner returns a held BUILDER task before Decide, so in practice this is null and
+	// the keep below runs for an IDLE hand (the DLL's OnUnitIdle drops the assignee after 2 retries while the task lives on);
+	// the Reevaluate case is kept in case a build ever reaches here with it.
+	IUnitTask@ curT = aiBuilderMgr.ReelectTask();
+	IUnitTask@ incD = gIncTask[uid];
+	bool keepable = (incD !is null) && !incD.IsDead() && (incD.GetType() == Task::Type::BUILDER)
+			&& (ai.frame - gDrsConfAt[uid] <= gDrsKeepF)
+			&& ((curT is null) || (curT is incD));
+	if (keepable && (curT is null)) {
+		// an idle hand only: not on some other task, and not hurt enough for the DLL's retreat
+		IUnitTask@ utD = unit.task;
+		keepable = ((utD is null) || (utD.GetType() == Task::Type::IDLE))
+				&& (unit.GetHealthPercent() > unit.circuitDef.GetRetreat());
+	}
+	if (!resting && !keepable)
+		return null;
+	const double tDrs = Perf::T0();
+	// D4: what ends both at once
+	if (aaRaw || DrsEmergency() || Builder::SiteLiveHot(unit.GetPos(ai.frame))) {
+		if (resting) {
+			gDrsRestTill[uid] = -30000;
+			++gDrsWoke;
+		}
+		Perf::Add("dec.drsskip", tDrs);
+		return null;
+	}
+	if (keepable) {
+		// the job in hand goes back to the hand (or stays): alive and fresh (above), site on the map, quiet, and not a wet yard
+		// the hand cannot reach (maketask.as would refuse it after the decision). A hand taken off on purpose has no stamp left
+		// (DrsOffJob). The refused-order loop is bounded by the 20 s stamp, which a skip does not renew, and by the DLL: each idle
+		// drop counts in buildFails and the task is aborted past TASK_RETRIES (20); the young-return gate paces the asks.
+		const AIFloat3 ipD = incD.GetBuildPos();
+		if (OnMap(ipD) && !Builder::SiteHot(ipD) && !Builder::SiteLiveHot(ipD)
+				&& ((incD.buildDef is null) || !YardRefuse(unit, incD.buildDef, ipD))) {
+			DrsDropElec(unit);
+			++gDrsKeepSkip;
+			gDrsExit = DRS_KEEP;
+			Perf::Add("dec.drsskip", tDrs);
+			return incD;
+		}
+	}
+	if (!resting) {
+		Perf::Add("dec.drsskip", tDrs);
+		return null;
+	}
+	IUnitTask@ lastD = gDrsLast[uid];
+	IUnitTask@ fj = null;
+	if (curT !is null) {
+		// still working the floor job it was given: confirmed, no second floor call
+		const AIFloat3 fpD = curT.GetBuildPos();
+		if ((curT is lastD) && !curT.IsDead() && (!OnMap(fpD) || !Builder::SiteLiveHot(fpD)))
+			@fj = curT;
+	} else {
+		// idle. A floor job that is done, or that the DLL dropped while it lives on, is answered by a fresh floor; a deliberate
+		// removal has already ended the rest (DrsOffJob). The same live job handed back more than 3 times running (an order the
+		// engine keeps refusing) ends the rest: the election decides.
+		if (gDrsSame[uid] <= 3) {
+			@fj = IdleFloor(unit, "rest");
+			if (fj is null) {
+				gDrsNilId = uid;   // the floor had nothing at this frame: a "no positive want" exit in the same call need not ask again
+				gDrsNilAt = ai.frame;
+			} else if ((fj is lastD) && !fj.IsDead()) {
+				++gDrsSame[uid];
+			} else {
+				gDrsSame[uid] = 0;
+			}
+		}
+	}
+	if (fj is null) {
+		gDrsRestTill[uid] = -30000;   // the floor has nothing for it, or keeps handing it back a refused job: the rest is over
+		gDrsSame[uid] = 0;
+		++gDrsWoke;
+		Perf::Add("dec.drsskip", tDrs);
+		return null;
+	}
+	DrsDropElec(unit);
+	++gDrsFloorSkip;
+	gDrsExit = DRS_FLOOR;
+	Perf::Add("dec.drsskip", tDrs);
+	return fj;
+}
+
+// What the decision gave, recorded with its frame (D2, D3).
+void DrsNote(int uid, IUnitTask@ t)
+{
+	const int ex = gDrsExit;
+	gDrsExit = DRS_REAL;
+	if (ex == DRS_KEEP)
+		return;   // a skip does not renew the 20 s
+	if (ex == DRS_NOWANT) {
+		const bool again = gDrsNoWant[uid] > 0;
+		gDrsNoWant[uid] = again ? 2 : 1;
+		gDrsRestTill[uid] = ai.frame + (again ? 2 * gDrsRestF : gDrsRestF);
+		if (again)
+			++gDrsRepeat;
+		gDrsConfAt[uid] = -30000;
+		@gDrsLast[uid] = t;
+		return;
+	}
+	if ((ex == DRS_REFUSED) || (ex == DRS_FLOOR)) {
+		if (ex == DRS_REFUSED) {
+			gDrsNoWant[uid] = 0;
+			gDrsRestTill[uid] = -30000;
+		}
+		gDrsConfAt[uid] = -30000;
+		@gDrsLast[uid] = t;
+		return;
+	}
+	if (t is null)
+		return;
+	// a real order: the rest is over; the job is kept only when it is the one the election (or a crew join) put in gIncTask
+	gDrsNoWant[uid] = 0;
+	gDrsRestTill[uid] = -30000;
+	gDrsSame[uid] = 0;
+	gDrsConfAt[uid] = ((gIncTask[uid] is t) && (t.GetType() == Task::Type::BUILDER)) ? ai.frame : -30000;
+	@gDrsLast[uid] = t;
+}
+
+// Once a minute, from ElecLog (before it resets worstWaitS).
+void DrsLog()
+{
+	if (!DrsOn())
+		return;
+	AiLog(Factory::T() + "apex: decide-rest t=" + ai.teamId + " queue=" + gElecQ.length() + " full=" + gDrsFull
+		+ " floorSkip=" + gDrsFloorSkip + " keepSkip=" + gDrsKeepSkip + " keepFull=" + gDrsKeepFull + " woke=" + gDrsWoke
+		+ " repeatFloor=" + gDrsRepeat
+		+ " worstWaitS=" + formatFloat(float(gElecWorstWait) / float(SECOND), "", 0, 2));
+	gDrsFull = 0;
+	gDrsFloorSkip = 0;
+	gDrsKeepSkip = 0;
+	gDrsKeepFull = 0;
+	gDrsWoke = 0;
+	gDrsRepeat = 0;
+}
+
 IUnitTask@ Decide(CCircuitUnit@ unit)
+{
+	if ((unit is null) || (unit.circuitDef is null) || !DrsOn())
+		return DrsDecideBody(unit);
+	const int uid = int(unit.id);
+	if ((uid < 0) || (uid >= int(gDrsDef.length())) || unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
+			|| Catalog::gRezzer[int(unit.circuitDef.id)])
+		return DrsDecideBody(unit);   // the commander and the rez bots keep every decision
+	if (gDrsDef[uid] != int(unit.circuitDef.id)) {
+		DrsForget(uid);   // a new unit on a reused id
+		gDrsDef[uid] = int(unit.circuitDef.id);
+	}
+	gDrsExit = DRS_REAL;
+	IUnitTask@ drsT = DrsDecideBody(unit);
+	DrsNote(uid, drsT);
+	return drsT;
+}
+
+IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 {
 	if ((unit is null) || !unit.circuitDef.IsBuilder() || !unit.circuitDef.IsMobile())
 		return null;
@@ -2345,6 +2612,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// and never has one. Ends the moment the first tower stands.
 	bool aaEmerg = AatOn() ? AatPanic()
 			: (!ProtAnyComing(PROT_AA) && (Military::AirSeenEver() > 0.f));
+	const bool drsAaRaw = aaEmerg;   // apex-patch (local) 201: the emergency itself, before the claim below hands it to one builder
 	if (aaEmerg) {
 		const bool stale = (ai.frame - gAaClaimAt) > 20 * SECOND;
 		if ((gAaClaim == int(unit.id)) || (gAaClaim < 0) || stale) {
@@ -2407,6 +2675,12 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// builder with no id we can key on (there is no such thing, but the array
 	// is bounded) assembles in one call, exactly as the stack used to.
 	ElecLog();
+	// apex-patch (local) 201: the skips (D1-D4) -- the idle floor for a resting hand, the job in hand kept -- before an election opens
+	if (DrsOn()) {
+		IUnitTask@ drsSk = DrsSkip(unit, drsAaRaw);
+		if (drsSk !is null)
+			return drsSk;
+	}
 	int elecAt = ai.frame;
 	bool bkwWhole = true;   // apex-patch (local) 180: false for a direct job (BkwDirect)
 	array<Want@>@ wants;
@@ -2443,6 +2717,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if (bkwWhole)
 			++gElecDone;
 	}
+	++gDrsFull;   // apex-patch (local) 201: a full decision reached its finish
 	gElecFinishing = bkwWhole;   // maketask.as charges the finish through ElecSpendRest; apex-patch (local) 180: not a direct job's short one, which would skew the finish estimate
 	CrewNoteRun();
 	// EXPOSURE IS A COST THE ASSET ITSELF PAYS. A want's return is reduced by
@@ -4102,6 +4377,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 							+ " kept=" + gKeepJob + " hoistWait=" + gHoistWaitN + " gunHeld=" + gGunHeldN
 							+ " sameType=" + gSameTypeKeep + " sameJob=" + gSameJobKeep);
 					}
+					++gDrsKeepFull;   // apex-patch (local) 201: a full decision that ended by keeping the job
 					return inc;
 				}
 			}
@@ -4146,6 +4422,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			AiLog("apex: decide " + unit.circuitDef.GetName() + " #" + unit.id
 				+ " -> floor (no positive want)");
 		}
+		gDrsExit = DRS_NOWANT;   // apex-patch (local) 201: starts the rest (DrsNote)
+		if ((gDrsNilId == int(unit.id)) && (gDrsNilAt == ai.frame))
+			return null;   // 201: DrsSkip asked the floor for this hand in this very frame and it had nothing
 		return IdleFloor(unit, "no positive want");
 	}
 
@@ -4465,6 +4744,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// exit that actually fires (measured: 472 all-refused elections in one
 	// game against zero of the no-want exit above).
 	DefRoleForget(int(unit.id));
+	gDrsExit = DRS_REFUSED;   // apex-patch (local) 201
 	return IdleFloor(unit, "all wants refused");
 }
 

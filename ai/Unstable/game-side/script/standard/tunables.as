@@ -1990,6 +1990,10 @@ const float TUNE_COM_CLOAK_WAIT_S = 5.f;   // apex-patch (local) 200: seconds he
 const float TUNE_COM_CLOAK_LATE_S = 8.f;   // apex-patch (local) 200: he sets off uncloaked after this many seconds if the quiet is not reached
 const float TUNE_COM_CLOAK_PREP_S = 30.f;   // apex-patch (local) 200: one guard prep (held quiet before a T3 unit) lasts at most this many seconds without a hunt starting
 const float TUNE_COM_CLOAK_REST_S = 60.f;   // apex-patch (local) 200: after a prep ran out, no new prep for this many seconds (the old guard, cloak only, applies)
+const float TUNE_DECIDE_REST = 1.f;   // [toggle 0/1] apex-patch (local) 201 decide.as Decide: while builders queue for a decision, a builder whose last full decision found nothing is given the idle floor without an election, and one asked again about a job it took or confirmed in a full decision a moment ago keeps it (0 = exactly as before 201)
+const float TUNE_DECIDE_REST_Q = 4.f;   // [builders] apex-patch (local) 201: the skips apply only while at least this many builders are queued for a decision
+const float TUNE_DECIDE_REST_S = 30.f;   // [s] apex-patch (local) 201: a builder whose full decision found nothing rests this long, twice as long when the full decision before it found nothing too
+const float TUNE_DECIDE_KEEP_S = 20.f;   // [s] apex-patch (local) 201: a job taken or confirmed in a full decision is kept without an election for this long (a skip does not renew it)
 const float TUNE_COM_BUSY = 1.f;   // [toggle 0/1] apex-patch (local) 160: an idle commander assists or guards inside the base (0 = off)
 const float TUNE_CON_HELP = 1.f;   // [toggle 0/1] apex-patch (local) 161: a constructor that waits assists a busy one, guards a factory with a queue, or patrols the base (0 = off)
 const float TUNE_CON_HELP_S = 10.f;   // apex-patch (local) 161: seconds a constructor waits before it helps

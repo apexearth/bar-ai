@@ -137,6 +137,7 @@ void PeelSurplus()
 			if (top is null)
 				break;
 			t.RemoveUnit(top);
+			Market::DrsOffJob(int(top.id));   // apex-patch (local) 201: peeled back to the auction, never handed this job back
 			++gPeeled;
 			++peeledNow;
 			@crew = t.GetUnits();
@@ -232,6 +233,7 @@ void ConsolidateEnergy()
 			if (top is null)
 				break;
 			t.RemoveUnit(top);
+			Market::DrsOffJob(int(top.id));   // apex-patch (local) 201
 			++gConsolidated;
 			++moved;
 			@crew = t.GetUnits();

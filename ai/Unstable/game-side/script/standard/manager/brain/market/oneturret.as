@@ -344,8 +344,10 @@ void OtSwitch()
 				continue;
 			bool otRise = false;
 			IUnitTask@ otTo = OtInstead(otCrew[otJ], otW, otAt, otRise, "switch");
-			if (otTo !is null)
+			if (otTo !is null) {
+				DrsOffJob(int(otCrew[otJ].id));   // apex-patch (local) 201: switched to another job on purpose, this one is not handed back
 				aiBuilderMgr.AssignTask(otCrew[otJ], otTo);
+			}
 			else if (!otRise)
 				otKeep = true;   // out of this hand's way: it goes on with its own
 		}
