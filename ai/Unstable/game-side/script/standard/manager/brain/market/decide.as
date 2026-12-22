@@ -3944,6 +3944,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			const bool fieldMexDone = (ranked[i].kind == WK_CONVERT) && (ranked[i].spotId < 0) && (ranked[i].def !is null)
 				&& (Catalog::gExtractsM[int(ranked[i].def.id)] > 0.f);
 			OpenNoteExec(isComm, fieldMexDone ? WK_MEX : ranked[i].kind);
+			if (isComm && ((ranked[i].kind == WK_MEX) || (ranked[i].kind == WK_ENERGY) || (ranked[i].kind == WK_GEO)
+					|| (ranked[i].kind == WK_CONVERT)))
+				++gCfEcoN;   // apex-patch (local) 122: the commander's eco buildings, for its LLT
 			ComFlipNote(unit, ranked[i], t, (depth == 0) ? why : "fall");
 			// What was EXECUTED, not what was drawn -- the decide line above
 			// prints ranked[0] even when the executor refuses it, so audits

@@ -1333,6 +1333,11 @@ void BombPauseNote(int bpD)
 // apex-patch (local) 113: THE COMMANDER'S FIRST TOWER FACES THEM (his 2026-12-11: "commanders build a LLT tower in
 // base to cover expected attack vector from enemy"). Once, after the first plant is ordered: the base rim on the line
 // from the base toward the enemy reference, snapped to a wall slot; pushed out 150 at a time past the interior rule.
+// apex-patch (local) 122: AFTER THE COMMANDER'S FIRST ECO (user 2026-12-18: "the LLT needs to come after the first 6
+// eco buildings by the commander"). gCfEcoN counts the extractors, energy, geo and converters the commander has
+// executed (decide.as); the tower waits for apex_com_llt_eco of them. ACCEPTED: an executed build that is later
+// aborted still counts; 113's 10-minute give-up still applies.
+int gCfEcoN = 0;
 bool gCfLltDone = false;
 int gCfLltAt = -1;
 int gCfLltTries = 0;
@@ -1392,6 +1397,8 @@ Want@ CfLltWant(CCircuitUnit@ clU)
 		return null;
 	if ((Factory::gFactoryCount == 0) && (Requests::LiveCountOf(int(Task::BuildType::FACTORY)) == 0))
 		return null;
+	if (gCfEcoN < int(ai.GetTunable("apex_com_llt_eco", TUNE_COM_LLT_ECO)))
+		return null;   // apex-patch (local) 122
 	CCircuitDef@ clL = SideDef3("armllt", "corllt", "leglht");
 	if ((clL is null) || (Catalog::BuildsOf(int(clU.circuitDef.id)).find(int(clL.id)) < 0)) {
 		gCfLltDone = true;
