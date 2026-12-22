@@ -4534,23 +4534,28 @@ void CCircuitAI::SendResources(float metal, float energy, int toTeamId)
 {
 	// Crashed at frame 1 when called before the economy interface was ready, or
 	// with a team id the engine had not resolved yet. Validate everything.
-	if ((toTeamId < 0) || (toTeamId == teamId)
-		|| (economy == nullptr) || (metalRes == nullptr) || (energyRes == nullptr))
-	{
+	// The handles come from the economy manager: CCircuitAI::metalRes and energyRes
+	// are only set by NotifyResign(), so every gift of a living bot was dropped here.
+	if ((toTeamId < 0) || (toTeamId == teamId) || (economy == nullptr) || (economyManager == nullptr)) {
+		return;
+	}
+	springai::Resource* resM = economyManager->GetMetalRes();
+	springai::Resource* resE = economyManager->GetEnergyRes();
+	if ((resM == nullptr) || (resE == nullptr)) {
 		return;
 	}
 	// Never send more than is actually held, or the command is a no-op that
 	// still costs a callback.
 	if (metal > 0.f) {
-		const float have = economy->GetCurrent(metalRes);
+		const float have = economy->GetCurrent(resM);
 		if (have > 0.f) {
-			economy->SendResource(metalRes, std::min(metal, have), toTeamId);
+			economy->SendResource(resM, std::min(metal, have), toTeamId);
 		}
 	}
 	if (energy > 0.f) {
-		const float have = economy->GetCurrent(energyRes);
+		const float have = economy->GetCurrent(resE);
 		if (have > 0.f) {
-			economy->SendResource(energyRes, std::min(energy, have), toTeamId);
+			economy->SendResource(resE, std::min(energy, have), toTeamId);
 		}
 	}
 }
