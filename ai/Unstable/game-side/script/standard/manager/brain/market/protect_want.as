@@ -57,6 +57,69 @@ bool T1Tower(int d)
 	return false;
 }
 
+// apex-patch (local) 207: NO GAUNTLETS OR AGITATORS FROM T1 BUILDERS ONCE THE BOT HAS A T2 BUILDER (his 2026-12-21: "gauntlets
+// should not be built once we have access to t2 defenses unless the bot doesn't have any other builders"). 123 orders in one game,
+// 95 after the first T2 builder, all from T1 builders, which never take the late-T1 discount below (their own list has no T2 tower)
+// and, as the note there says, no multiplier loses an auction of one: so this is a refusal.
+// ACCEPTED: a bot whose only T2 builder is a ship or a plane far away still refuses them on land; an ally's T2 builders do not count.
+int gT1hCheckAt = -999999;
+bool gT1hHas = false;
+int gT1hCount = 0;   // orders refused at the chokepoint or the final-site check
+int gT1hSkips = 0;   // auction and refill skips
+int gT1hLogAt = 0;
+
+// A finished mobile builder of ours whose build list holds a tower above T1, read once per 5 s.
+bool T1hBotHasT2Builder()
+{
+	if (ai.frame - gT1hCheckAt < 5 * SECOND)
+		return gT1hHas;
+	gT1hCheckAt = ai.frame;
+	bool t1hHas = false;
+	const array<int>@ t1hOwn = OwnedDefs();
+	for (uint t1hI = 0; (t1hI < t1hOwn.length()) && !t1hHas; ++t1hI) {
+		const int t1hD = t1hOwn[t1hI];
+		if (!Catalog::gMobile[t1hD] || !Catalog::gBuilder[t1hD])
+			continue;
+		// a commander stays home and does not stand for the bot's T2 hands: a levelled one lists T2 towers
+		if (Catalog::Def(t1hD).IsRoleAny(Unit::Role::COMM.mask))
+			continue;
+		t1hHas = HandHasT2Tower(Catalog::BuildsOf(t1hD));
+	}
+	gT1hHas = t1hHas;
+	return t1hHas;
+}
+
+// Is this tower one a hand with these builds may not start now: a T1 tower of apex_t1_heavy_m or more, the hand itself
+// cannot build a T2 tower, and the bot has a T2 builder.
+bool T1hRefuses(int d, const array<int>@ askerBuilds)
+{
+	if (ai.GetTunable("apex_t1_heavy_late", TUNE_T1_HEAVY_LATE) <= 0.f)
+		return false;
+	if (!Catalog::ValidId(d) || Catalog::gMobile[d]
+		|| (Catalog::gCostM[d] < ai.GetTunable("apex_t1_heavy_m", TUNE_T1_HEAVY_M))
+		|| (ProtClassOf(d) != PROT_DEF) || !T1Tower(d))
+		return false;
+	if (HandHasT2Tower(askerBuilds))
+		return false;
+	return T1hBotHasT2Builder();
+}
+
+// One refusal counted; one line a minute carries the count since the last.
+void T1hNote(int d, CCircuitUnit@ unit, bool order)
+{
+	if (order)
+		++gT1hCount;
+	else
+		++gT1hSkips;
+	if (ai.frame < gT1hLogAt)
+		return;
+	gT1hLogAt = ai.frame + 60 * SECOND;
+	AiLog(Factory::T() + "apex: t1heavy-refused t=" + ai.teamId + " def=" + Catalog::Def(d).GetName()
+		+ " by=" + unit.circuitDef.GetName() + " n=" + gT1hCount + " skips=" + gT1hSkips);
+	gT1hCount = 0;
+	gT1hSkips = 0;
+}
+
 // A DEFENCE SLOT HOLDS ONE BUILDING, SO THE QUESTION IS NOT VALUE PER METAL.
 //
 // apexearth 2026-09-01, watching 15 Gauntlets die to Juggernauts: "Even on
@@ -440,6 +503,11 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 			continue;
 		if (defOff && ((cls == PROT_DEF) || (cls == PROT_AA)))
 			continue;
+		// apex-patch (local) 207: not a candidate for a T1 hand once the bot has a T2 builder
+		if ((cls == PROT_DEF) && T1hRefuses(d, builds)) {
+			T1hNote(d, unit, false);
+			continue;
+		}
 		// Recorded HERE, before any gate: a candidate that never reaches the
 		// price is exactly the one worth seeing, and a list built at the end
 		// cannot show it. -1 means "classed as a turret and then dropped".

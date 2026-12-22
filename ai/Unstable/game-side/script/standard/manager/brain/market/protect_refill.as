@@ -276,6 +276,10 @@ Want@ RefillPropose(CCircuitUnit@ unit)
 		const int d = RefillDefFor(unit, uid, gRfDef[i]);
 		if (d < 0)
 			continue;
+		if (T1hRefuses(d, Catalog::BuildsOf(uid))) {   // apex-patch (local) 207: not re-proposed to a hand that may not start it
+			T1hNote(d, unit, false);
+			continue;
+		}
 		float gain = RefillGain(i, d, horizS);
 		if (gain <= 0.f)
 			continue;

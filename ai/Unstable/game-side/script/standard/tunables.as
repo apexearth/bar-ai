@@ -1716,6 +1716,8 @@ const float TUNE_EMP_GROUP_M = 3000.f;   // [metal] apex-patch (local) 205: a tu
 const float TUNE_EMP_GROUP2_M = 8000.f;   // [metal] apex-patch (local) 205: a group this costly needs two launchers
 const float TUNE_EMP_RISING = 2.f;   // [count] apex-patch (local) 205: launchers ordered or rising over the whole team at most (one per seat)
 const float TUNE_EMP_CREW = 3.f;   // [count] apex-patch (local) 205: hands of one seat on the team's rising launcher at most, its own builder included (the team's: the same)
+const float TUNE_T1_HEAVY_LATE = 1.f;   // [toggle 0/1] apex-patch (local) 207: a T1 builder starts no Gauntlet or Agitator while this bot has a finished T2 builder (0 = as before 207)
+const float TUNE_T1_HEAVY_M = 1000.f;   // [metal] apex-patch (local) 207: a T1 tower this costly or more is refused to T1 builders once the bot has a T2 builder
 // apex-patch (local) 99r: [share] a super gun's site is at most this far from home toward the enemy (0-1).
 const float TUNE_SUPER_GUN_FWD = 0.45f;
 // apex-patch (local) 99r: [share] starved share of the last minute at which the guns ask for energy and storage.

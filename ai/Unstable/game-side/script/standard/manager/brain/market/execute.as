@@ -929,6 +929,21 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// allowed, matching the audit's mDefAA split.
 		const bool groundDef = (w.def !is null)
 				&& (Catalog::gSurfT[int(w.def.id)] > 0.01f);
+		// apex-patch (local) 207: the last check for a T1 heavy tower from a T1 hand once the bot has a T2 builder (a
+		// posted heavy or leak tower keeps its type above). Helping a frame of its class already rising nearby stays allowed.
+		const bool t1hRef = groundDef && T1hRefuses(int(w.def.id), Catalog::BuildsOf(int(unit.circuitDef.id)));
+		if (t1hRef) {
+			const int t1hCls = OtClass(int(w.def.id));
+			bool t1hHelp = false;
+			if ((t1hCls != 0) && OneTurretOn()) {
+				OtScan();
+				t1hHelp = OtRises(t1hCls, w.pos);
+			}
+			if (!t1hHelp) {
+				T1hNote(int(w.def.id), unit, true);
+				return null;
+			}
+		}
 		const bool isT2 = groundDef && !T1Tower(int(w.def.id));
 		if (isT2)
 			++gGunT2Exec;
@@ -1060,6 +1075,16 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 					++gGunT2Ref;
 				DefRefuseLog(w, sAt, (hit == "") ? "ferry" : (hit + "+ferry"), "-", hit != "", false);
 			}
+			return null;
+		}
+		if (t1hRef) {   // apex-patch (local) 207: only helping a rising one, never a new frame (the site is final here)
+			bool t1hRise = false;
+			IUnitTask@ t1hH = null;
+			if (fRoute != 1)
+				@t1hH = OtInstead(unit, w.def, sAt, t1hRise, "help");
+			if (t1hRise)
+				return t1hH;
+			T1hNote(int(w.def.id), unit, true);
 			return null;
 		}
 		Requests::gLastWhat = "";
