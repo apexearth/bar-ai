@@ -19,7 +19,14 @@ namespace Market {
 // ACCEPTED: for up to one 30 s tick after a change two seats may each think they own a plateau; at worst two air constructors fly once.
 // ACCEPTED: an air constructor in an outpost crew has its wants refused outside the outpost's area (outpost_grow.as OgrRoute); the plateau's own
 // outpost, once founded, is where it works.
-// ACCEPTED: the anti-air opens only once both extractors of the plateau are OUR extractors standing; a spot held by someone else leaves it closed.
+// apex-patch (local) 230: FIX OF 228 (spec section "Fix: patch 230"), under the same switch apex_isth_plateau (no new tunable).
+//   D2' owner sticks with the holder: each tick every seat also publishes plhW / plhE, how many of its own extractors stand on each plateau (same
+//       stamp as plair). The owner is first the fresh-stamp seat of our team holding the most there (ties: lower id), air or not; only when nobody
+//       holds one does D2's nearest-with-air rule apply.
+//   D4' anti-air after the first extractor: items run nearer spot, anti-air (open once one of OUR extractors stands there), other spot.
+//   Ally-held spots are skipped with no tries spent and logged why=ally; enemy-held spots keep why=taken.
+// ACCEPTED: the anti-air opens once ONE extractor of the plateau is ours standing (230; 228 waited for both); a holder without an air constructor cannot
+// work its anti-air until its air plant makes one (D3).
 
 const int IPL_N = 2;                // plateaus
 const uint IPL_W = 8;               // table row: centre x, z, spot a x, z, spot b x, z, anti-air x, z
@@ -34,12 +41,15 @@ const int IPL_LOG_S = 60;           // skip line clock per plateau
 const float IPL_ITEM_R = 48.f;      // an item is done while one of ours of its kind stands, or is ordered, this near its point
 const string IPL_AIR = "plair";     // team value: 1 when this seat owns an air plant or an air constructor
 const string IPL_STAMP = "plairt";  // team value: the frame it was published
+const string IPL_HOLD_W = "plhW";   // apex-patch (local) 230: team value: how many of this seat's extractors stand on the west plateau
+const string IPL_HOLD_E = "plhE";   // apex-patch (local) 230: ...and on the east plateau
 
 array<float> gIplTab = {   // 228: centre x, z, spot a x, z, spot b x, z, anti-air point x, z (anti-air points: flat ground, supreme_green.smf)
 	356.f, 1601.f, 177.f, 1544.f, 536.f, 1658.f, 372.f, 1761.f,
 	11931.f, 10686.f, 11752.f, 10629.f, 12110.f, 10743.f, 11931.f, 10798.f };
 array<int> gIplOwner(IPL_N, -1);       // the owning team of each plateau, -1 none
 array<int> gIplOwnerSaid(IPL_N, -2);   // the owner last logged
+array<int> gIplHold(IPL_N, 0);         // apex-patch (local) 230: how many of OUR extractors stand on each plateau (0-2), set by the tick
 array<int> gIplSt(6, 0);               // item state, plateau * 3 + item: 0 open, 1 ordered, 2 stands, 3 held by someone else
 array<int> gIplTries(6, 0);
 array<int> gIplTryAt(6, -999999);
@@ -138,25 +148,45 @@ void IplTick()
 	gIplSelfAir = IplHaveAir();
 	ai.PublishTeamValue(IPL_AIR, gIplSelfAir ? 1.f : 0.f);
 	ai.PublishTeamValue(IPL_STAMP, float(ai.frame));
+	// apex-patch (local) 230: our own extractors standing on each plateau (the same "stands" as IplRefresh), published under the same stamp.
+	for (int iqH = 0; iqH < IPL_N; ++iqH) {
+		gIplHold[iqH] = (IplMexStands(IplItemPos(iqH, 0)) ? 1 : 0) + (IplMexStands(IplItemPos(iqH, 1)) ? 1 : 0);
+		string iqHKey = IPL_HOLD_W;   // an if/else, not a ternary of two const strings
+		if (iqH != 0)
+			iqHKey = IPL_HOLD_E;
+		ai.PublishTeamValue(iqHKey, float(gIplHold[iqH]));
+	}
 	array<Id>@ iqTeams = ai.GetTeamIds();
 	gIplOwnsAny = false;
 	for (int iqP = 0; iqP < IPL_N; ++iqP) {
 		const AIFloat3 iqC = IplPos(iqP, 0);
 		int iqBest = -1;
 		float iqBestD = 0.f;
+		int iqHoldBest = 0;   // apex-patch (local) 230: the most extractors one seat holds here (0 none) and its team id
+		int iqHoldT = -1;
 		for (uint iqI = 0; (iqTeams !is null) && (iqI < iqTeams.length()); ++iqI) {
 			const int iqT = int(iqTeams[iqI]);
 			bool iqAir = false;
 			AIFloat3 iqHome;
+			int iqHn = 0;
 			if (iqT == ai.teamId) {
 				iqAir = gIplSelfAir;
 				iqHome = Builder::gHomePos;
+				iqHn = gIplHold[iqP];
 			} else {
 				const float iqStamp = ai.ReadTeamValue(iqT, IPL_STAMP, -1.f);
 				if ((iqStamp < 0.f) || (ai.frame - int(iqStamp) > IPL_FRESH_S * SECOND))
 					continue;
 				iqAir = ai.ReadTeamValue(iqT, IPL_AIR, 0.f) > 0.5f;
 				iqHome = AIFloat3(ai.ReadTeamValue(iqT, "homex", -1.f), 0.f, ai.ReadTeamValue(iqT, "homez", -1.f));
+				string iqRKey = IPL_HOLD_W;
+				if (iqP != 0)
+					iqRKey = IPL_HOLD_E;
+				iqHn = int(ai.ReadTeamValue(iqT, iqRKey, 0.f) + 0.5f);
+			}
+			if ((iqHn > iqHoldBest) || ((iqHn == iqHoldBest) && (iqHn > 0) && (iqT < iqHoldT))) {
+				iqHoldBest = iqHn;
+				iqHoldT = iqT;
 			}
 			if (!iqAir || !OnMap(iqHome))
 				continue;
@@ -166,12 +196,15 @@ void IplTick()
 				iqBestD = iqD;
 			}
 		}
+		if (iqHoldBest > 0)
+			iqBest = iqHoldT;   // apex-patch (local) 230: a seat holding extractors here keeps the plateau, air or not
 		gIplOwner[iqP] = iqBest;
 		if (iqBest == ai.teamId)
 			gIplOwnsAny = true;
 		if (gIplOwnerSaid[iqP] != iqBest) {
 			gIplOwnerSaid[iqP] = iqBest;
-			AiLog(Factory::T() + "apex: isth-plat t=" + ai.teamId + " p=" + ((iqP == 0) ? "W" : "E") + " ev=owner seat=" + iqBest);
+			AiLog(Factory::T() + "apex: isth-plat t=" + ai.teamId + " p=" + ((iqP == 0) ? "W" : "E") + " ev=owner seat=" + iqBest
+				+ " hold=" + iqHoldBest);
 		}
 	}
 }
@@ -237,7 +270,7 @@ void IplRefresh()
 				gIplSt[iqP * 3 + iqK] = 0;
 			continue;
 		}
-		bool iqMexAll = true;
+		bool iqMexAny = false;   // apex-patch (local) 230: one of our extractors stands (was: both)
 		for (int iqK = 0; iqK < 2; ++iqK) {
 			const AIFloat3 iqAt = IplItemPos(iqP, iqK);
 			const int iqSid = IplSpotId(iqP, iqK);
@@ -249,8 +282,8 @@ void IplRefresh()
 			else if ((iqSid >= 0) && (uint(iqSid) < iqHeld.length()) && iqHeld[uint(iqSid)])
 				iqS = 3;
 			gIplSt[iqP * 3 + iqK] = iqS;
-			if (iqS != 2)
-				iqMexAll = false;
+			if (iqS == 2)
+				iqMexAny = true;
 			if (iqS == 0)
 				gIplAnyOpen = true;
 		}
@@ -266,7 +299,7 @@ void IplRefresh()
 				iqAs = 0;
 		}
 		gIplSt[iqP * 3 + 2] = iqAs;
-		if (iqMexAll && (iqAs == 0))
+		if (iqMexAny && (iqAs == 0))
 			gIplAnyOpen = true;
 	}
 }
@@ -364,7 +397,7 @@ Want@ IplWant(CCircuitUnit@ iqU)
 	for (int iqP = 0; iqP < IPL_N; ++iqP) {
 		if ((gIplOwner[iqP] != ai.teamId) || (IplNearCon(iqP) != int(iqU.id)))
 			continue;
-		// the extractor spot nearer the unit first, then the anti-air
+		// apex-patch (local) 230: the extractor spot nearer the unit first, then the anti-air, then the other spot
 		int iqOrder0 = 0;
 		int iqOrder1 = 1;
 		if (IplItemPos(iqP, 1).distance2D(iqHere) < IplItemPos(iqP, 0).distance2D(iqHere)) {
@@ -372,19 +405,19 @@ Want@ IplWant(CCircuitUnit@ iqU)
 			iqOrder1 = 0;
 		}
 		for (int iqN = 0; iqN < 3; ++iqN) {
-			const int iqK = (iqN == 0) ? iqOrder0 : ((iqN == 1) ? iqOrder1 : 2);
+			const int iqK = (iqN == 0) ? iqOrder0 : ((iqN == 1) ? 2 : iqOrder1);
 			const int iqIdx = iqP * 3 + iqK;
 			const int iqSt = gIplSt[iqIdx];
 			if (iqSt == 2)
 				gIplTries[iqIdx] = 0;
 			if (iqSt != 0) {
 				if ((iqSt == 3) && (iqK < 2))
-					IplSkipLog(iqP, "taken", IplItemPos(iqP, iqK));   // someone else's extractor or frame holds the spot
+					IplSkipLog(iqP, "ally", IplItemPos(iqP, iqK));   // apex-patch (local) 230: an ally holds the spot: skipped, no try spent (was logged taken)
 				continue;
 			}
 			if (iqK == 2) {
-				if ((gIplSt[iqP * 3] != 2) || (gIplSt[iqP * 3 + 1] != 2))
-					continue;   // the anti-air opens once both extractors stand
+				if ((gIplSt[iqP * 3] != 2) && (gIplSt[iqP * 3 + 1] != 2))
+					continue;   // apex-patch (local) 230: the anti-air opens once one of our extractors stands
 			}
 			if (ai.frame < gIplRestTo[iqIdx])
 				continue;
