@@ -1873,6 +1873,7 @@ const float TUNE_CON_HELP_HOLD_S = 20.f;   // apex-patch (local) 161: seconds a 
 const float TUNE_COM_BUSY_FROM_S = 180.f;   // apex-patch (local) 160: game seconds from which an idle commander is put to work
 const float TUNE_HANDS_RICH = 1.f;   // [toggle 0/1] apex-patch (local) 154: while the bank is rich, hands are bought by the metal pull, not held by the army share, and the converter floor pauses (0 = off)
 const float TUNE_HANDS_PULL_FRAC = 0.6f;   // apex-patch (local) 154: a rich bank buys hands while the metal pull is under this share of the income
+const float TUNE_HANDS_CONV_PAUSE = 1.f;   // [toggle 0/1] apex-patch (local) 165: 154's converter pause lifts while energy is wasted or hands are not being bought (0 = pause all the while the bank is rich)
 const float TUNE_ROTATE = 1.f;   // [toggle 0/1] apex-patch (local) 153: combat units' prices are scaled by a per-seat freshness that drops when ordered and recovers while not (0 = off)
 const float TUNE_ROTATE_DROP = 0.85f;   // apex-patch (local) 153: freshness multiplier per order of a unit
 const float TUNE_ROTATE_FLOOR = 0.5f;   // apex-patch (local) 153: the least a unit's freshness falls to

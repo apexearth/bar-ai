@@ -1446,9 +1446,11 @@ void HandsRichLog()
 	for (uint hrI = 0; hrI < hrOwn.length(); ++hrI)
 		if (IsNanoTurret(hrOwn[hrI]))
 			hrNanos += gOwnCount[uint(hrOwn[hrI])];
+	const bool hrPause = HandsRichConvPause();   // apex-patch (local) 165: evaluated first, it sets the why
 	AiLog(Factory::T() + "apex: hands-rich t=" + ai.teamId + " cur=" + int(Eco::MCur()) + " stor=" + int(Eco::MStor())
 		+ " inc=" + formatFloat(Eco::MInc(), "", 0, 1) + " pull=" + formatFloat(Eco::MPull(), "", 0, 1)
-		+ " cons=" + ConsOwnedAny() + " nanos=" + hrNanos + " on=1 buy=" + (HandsRichPull() ? 1 : 0));
+		+ " cons=" + ConsOwnedAny() + " nanos=" + hrNanos + " on=1 buy=" + (HandsRichPull() ? 1 : 0)
+		+ " convPause=" + (hrPause ? 1 : 0) + " why=" + gHcpWhy);   // apex-patch (local) 165
 }
 bool BankRich()
 {
@@ -1715,9 +1717,31 @@ int ConvSerialInFlight(int sfTier)
 	return sfN;
 }
 
+// apex-patch (local) 165 (spec docs/superpowers/specs/2026-12-19-apex-hands-conv-pause-design.md): 154's converter pause holds only while
+// hands are being bought and no energy is wasted. The builder-buying readers (budget, eta, production) keep HandsRichOn.
+// gCvsShort and ESurplusE do not read this, so there is no loop.
+string gHcpWhy = "pulled";
+bool HandsRichConvPause()
+{
+	gHcpWhy = "pulled";
+	if (!HandsRichOn())
+		return false;
+	if (ai.GetTunable("apex_hands_conv_pause", TUNE_HANDS_CONV_PAUSE) <= 0.f) {
+		gHcpWhy = "buying";
+		return true;   // off: the old pause
+	}
+	if (!HandsRichPull())
+		return false;
+	gHcpWhy = "wasting";
+	if (gCvsShort || (ESurplusE() >= ConverterUnitE()))
+		return false;
+	gHcpWhy = "buying";
+	return true;
+}
+
 bool ConvSerialNow()
 {
-	if (HandsRichOn())
+	if (HandsRichConvPause())   // apex-patch (local) 165
 		return false;   // 154 pauses converting
 	return (ai.GetTunable("apex_conv_serial", TUNE_CONV_SERIAL) > 0.f) && EMetalShortNow();
 }
@@ -1736,7 +1760,7 @@ bool EHeldUnconv()
 {
 	if (ai.GetTunable("apex_e_hold_unconv", TUNE_E_HOLD_UNCONV) <= 0.f)
 		return false;
-	if (HandsRichOn() || !EMetalShortNow() || HardEStall())
+	if (HandsRichConvPause() || !EMetalShortNow() || HardEStall())   // apex-patch (local) 165
 		return false;
 	if (gCvsShort)
 		return false;   // apex-patch (local) 164: the bank is above the slider, so energy is not held for converters; they are built
@@ -2055,7 +2079,7 @@ bool ConvFloorShortRaw()
 {
 	if (!ConvFloorOn())
 		return false;
-	if (HandsRichOn())
+	if (HandsRichConvPause())   // apex-patch (local) 165
 		return false;   // apex-patch (local) 164 review: 154's pause and the lapse detection read as before
 	if (gCvsShort)
 		return true;   // slider-short is short whatever the net gap reads
@@ -2065,7 +2089,7 @@ bool ConvFloorShortRaw()
 // apex-patch (local) 154: the floor pauses while a rich bank buys hands (ConvFloorWant proposes nothing)
 bool ConvFloorShort()
 {
-	if (HandsRichOn())
+	if (HandsRichConvPause())   // apex-patch (local) 165
 		return false;
 	return ConvFloorShortRaw();
 }
@@ -2463,7 +2487,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		if (esFw !is null)
 			return esFw;
 	}
-	if (HandsRichOn())
+	if (HandsRichConvPause())   // apex-patch (local) 165
 		return w;   // apex-patch (local) 154: a rich bank orders no new makers (and eats none: 147's no-reclaim rule holds)
 	{   // apex-patch (local) 99r: a starved super gun needs a bank that holds its shot
 		const float gsNeed = GunStoreNeedE();
