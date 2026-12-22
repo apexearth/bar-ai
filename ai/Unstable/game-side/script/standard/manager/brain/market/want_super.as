@@ -221,9 +221,14 @@ int SuperTarget(int sc)
 	if ((sc == SC_ANTINUKE) && (Brain::EnemyNukeSilos() <= 0)) {
 		AIFloat3 unused;
 		const int have = SuperHave(sc);
+		int blindWant = (have > 1) ? have : 1;
 		if (UncoveredClusterM(unused) > AntiNukeCostM())
-			return have + 1;
-		return (have > 1) ? have : 1;
+			blindWant = have + 1;
+		// apex-patch (local) 219: with no enemy nuke known, 1 per seat, or 2 when rich (AnBlindCap)
+		const int blindCap = AnBlindCap();
+		if ((blindCap > 0) && (blindWant > blindCap))
+			blindWant = blindCap;
+		return blindWant;
 	}
 	// MORE OF THEIR NUKES, MORE OF OUR ANTIS (apexearth 2026-10-03: "if we get
 	// really late into the game and the enemy seems to have a lot of nukes, we
@@ -1227,6 +1232,29 @@ bool AntiThreatKnown(int sc)
 	return (sc == SC_ANTINUKE) && ((Brain::NukeShotsRecent() > 0) || (Brain::EnemyNukeSilos() > 0));
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 219 (spec docs/superpowers/specs/2026-12-21-apex-an-threat-design.md): ANTI-NUKES FOLLOW THE ENEMY
+// NUKE THREAT (user 2026-12-21: "i am seeing matches where enemy has none, we have 5 nukes and 22 ANs"). In the 21:39
+// game one ally silo set off 106's "ours" trigger on all 8 seats, each owed 2 mobile anti-nukes, and the blind static
+// count grew one per uncovered cluster. With apex_an_threat_only on, "ours" owes no mobile anti-nuke, and with no
+// enemy nuke known the static count stops at 1 per seat, 2 once smoothed metal income reaches apex_an_blind_rich.
+// ACCEPTED: the cap is per seat (8 rich seats may stand 16); our own silos alone buy no anti-nuke.
+//------------------------------------------------------------------------------
+bool AnThreatOnly()
+{
+	return ai.GetTunable("apex_an_threat_only", TUNE_AN_THREAT_ONLY) > 0.f;
+}
+
+// The most static anti-nukes wanted while no enemy nuke threat is known; 0 = no cap (switch off, or a threat known).
+int AnBlindCap()
+{
+	if (!AnThreatOnly() || AntiThreatKnown(SC_ANTINUKE))
+		return 0;
+	TrackIncome();
+	const float abInc = (gIncEma > 0.f) ? gIncEma : Eco::MInc();
+	return (abInc >= ai.GetTunable("apex_an_blind_rich", TUNE_AN_BLIND_RICH)) ? 2 : 1;
+}
+
 void GantryWhy(int sc, const string &in why)
 {
 	if (sc == SC_GANTRY)
@@ -1987,7 +2015,7 @@ string MobAnTrigNames()
 	if ((maMem > 0) && MobAnHitRecent())
 		maS += "hit,";
 	if ((maMem > 0) && (ai.frame - gMaOursAt <= maMem))
-		maS += "ours,";
+		maS += AnThreatOnly() ? "ours(off)," : "ours,";   // apex-patch (local) 219: ours no longer owes one
 	return (maS.length() > 0) ? maS.substr(0, maS.length() - 1) : "none";
 }
 
@@ -2003,7 +2031,8 @@ int MobAnNukeShare()
 	}
 	MobAnTrig();
 	const bool maSeen = (gMaSiloN > 0) && (ai.frame - gMaSiloAt <= maMem);
-	if (!maSeen && !MobAnHitRecent() && (ai.frame - gMaOursAt > maMem))
+	const bool maOursOn = !AnThreatOnly() && (ai.frame - gMaOursAt <= maMem);   // apex-patch (local) 219: ours alone owes none
+	if (!maSeen && !MobAnHitRecent() && !maOursOn)
 		return 0;
 	const int maN = (maSeen ? gMaSiloN : 1) + 1;
 	return (maN < maMax) ? maN : maMax;
@@ -2528,7 +2557,8 @@ int MobAnLabOrder(const array<int>@ prods)
 		AiLog(Factory::T() + "apex: mobile-an-owed t=" + ai.teamId + " land=" + MobAnOwedLand() + "/" + MobAnHave(false)
 			+ " navy=" + MobAnOwedNavy() + "/" + MobAnHave(true) + " silos=" + Brain::EnemyNukeSilos()
 			+ " eincome=" + int(Eco::EInc()) + " trig=" + MobAnTrigNames() + " silosMem=" + gMaSiloN   // 106
-			+ (MobAnSupplyOn() ? (" supplier=" + gNspSupplier + " spare=" + gNspSt + ">" + gNspFor) : ""));   // apex-patch (local) 186
+			+ (MobAnSupplyOn() ? (" supplier=" + gNspSupplier + " spare=" + gNspSt + ">" + gNspFor) : "")   // apex-patch (local) 186
+			+ " thr=" + (AntiThreatKnown(SC_ANTINUKE) ? 1 : 0) + " blindCap=" + AnBlindCap());   // apex-patch (local) 219
 	}
 	int maBest = 0;
 	for (uint i = 0; i < prods.length(); ++i) {

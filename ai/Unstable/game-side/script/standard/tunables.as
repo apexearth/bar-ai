@@ -1561,6 +1561,12 @@ const float TUNE_MOBILE_AN_MAX = 6.f;
 // apex-patch (local) 106: [s] a mobile anti-nuke trigger (enemy silo seen, nuke landed or intercepted, a silo of ours
 // or an ally's) holds this long after it was last true. 0 = a silo in sight now only, as 99q.
 const float TUNE_MOBILE_AN_MEM = 600.f;
+// apex-patch (local) 219: [toggle 0/1] anti-nukes follow the enemy nuke threat: a silo of ours or an ally's owes no
+// mobile anti-nuke, and with no enemy silo seen and no enemy nuke the static count stops at 1 (2 when rich). 0 = as before.
+const float TUNE_AN_THREAT_ONLY = 1.f;
+// apex-patch (local) 219: [metal/s] smoothed metal income from which a seat with no enemy nuke threat may stand a
+// second static anti-nuke (the 400 step of AntiNukeSite's core depth).
+const float TUNE_AN_BLIND_RICH = 400.f;
 // apex-patch (local) 107: [toggle 0/1] late game, more T2 air constructors (a floor by energy income), every other one
 // an expander that takes a safe free metal spot first; a T2 air constructor judges spots as a flyer. 0 = as before.
 const float TUNE_AIRCON_EXPAND = 1.f;
