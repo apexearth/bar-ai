@@ -1269,6 +1269,34 @@ int HfWant()
 	const int hfMax = int(ai.GetTunable("apex_hfront_max", TUNE_HFRONT_MAX));
 	return (hfW < hfMax) ? hfW : hfMax;
 }
+// apex-patch (local) 108f: the hoists no later filter may drop (the home-crew economy split dropped every heavy:
+// 109 of 110 heavy-front hoists in the 2026-12-11 game ended on economy work, while supers went up).
+bool HfKeepWhy(const string& in hkWhy)
+{
+	return (hkWhy == "heavyfront") || (hkWhy == "heavyscreen") || (hkWhy == "leaktower");
+}
+// apex-patch (local) 108f: while a heavy is owed at a pressed front and this hand can build one, it starts no super.
+int gHfSuperLogAt = 0;
+// review 108f: the last frame the heavy was refused as unaffordable (cap, energy, estall), and the last hoist
+int gHfPoorAt = -999999;
+int gHfTryAt = -999999;
+bool HfSuperHold(CCircuitUnit@ hsU)
+{
+	if ((ai.GetTunable("apex_hfront_super_wait", TUNE_HFRONT_SUPER_WAIT) <= 0.f) || !HfPressedNow())
+		return false;
+	if (ai.frame - gHfPoorAt < 30 * SECOND)   // review 108f: a heavy we cannot afford holds nothing back
+		return false;
+	if (HfHave() >= HfWant())
+		return false;
+	if (HfPick(hsU, true) is null)
+		return false;
+	if (ai.frame >= gHfSuperLogAt) {
+		gHfSuperLogAt = ai.frame + 30 * SECOND;
+		AiLog("apex: hfront-super-hold t=" + ai.teamId + " have=" + HfHave() + " want=" + HfWant()
+			+ " by=" + hsU.circuitDef.GetName());
+	}
+	return true;
+}
 // The free wall slot in the zone nearest the foe: no heavy (standing or ordered) within 350.
 bool HfSlot(AIFloat3& out hfAt)
 {

@@ -2729,6 +2729,16 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	const bool convertPush = false;
 	bool superPush = false;
 	const bool upOwed = !aaPanic && UpgradeOwed(unit, ranked);
+	// apex-patch (local) 108f: the heavy first -- a hand that could build an owed heavy at a pressed front is offered no
+	// super (his 2026-12-11: "APEX bots are building LRPCs before building heavy T2 static defense").
+	if (!aaPanic && HfSuperHold(unit)) {
+		for (uint hsI = 0; hsI < ranked.length(); ) {
+			if ((ranked[hsI].kind == WK_SUPER) && (ranked[hsI].spotId != SC_ANTINUKE) && (ranked[hsI].spotId != SC_SPEND))
+				ranked.removeAt(hsI);
+			else
+				++hsI;
+		}
+	}
 	if (!aaPanic && !convertPush && (ai.GetTunable("apex_super_push", TUNE_SUPER_PUSH) > 0.f)) {
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
 			if (ranked[ri].kind != WK_SUPER)
@@ -2921,13 +2931,13 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				if (hfH !is null) {
 					const int hfHd = int(hfH.id);
 					if (Catalog::gCostM[hfHd] > hfCap)
-						hfWhy = "cap:" + int(Catalog::gCostM[hfHd]) + ">" + int(hfCap);
-					else if (HfOrdCount(true, 15 * SECOND) > 0)   // review 108: one new heavy per 15 s
+						{ hfWhy = "cap:" + int(Catalog::gCostM[hfHd]) + ">" + int(hfCap); gHfPoorAt = ai.frame; }
+					else if ((HfOrdCount(true, 15 * SECOND) > 0) || (ai.frame - gHfTryAt < 10 * SECOND))   // 108 + review 108f: a refused try waits 10 s
 						hfWhy = "gap";
 					else if (hfEFlow < Catalog::gCostE[hfHd])
-						hfWhy = "energy:" + int(hfEFlow) + "<" + int(Catalog::gCostE[hfHd]);
+						{ hfWhy = "energy:" + int(hfEFlow) + "<" + int(Catalog::gCostE[hfHd]); gHfPoorAt = ai.frame; }
 					else if (HardEStall())
-						hfWhy = "estall";
+						{ hfWhy = "estall"; gHfPoorAt = ai.frame; }
 					else if (!HfSlot(hfAt))
 						hfWhy = "noslot";
 					else {
@@ -2954,8 +2964,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				const float hfSpd = Catalog::gSpeed[int(unit.circuitDef.id)];
 				ValueOf(hfD, 1.f, (hfSpd > 1.f) ? (hfUAt.distance2D(hfAt) / hfSpd) : 30.f,
 						Catalog::gBuildPower[int(unit.circuitDef.id)], hfW, true);
-				ranked.insertAt(0, hfW);
-				HfNoteOrder(hfAt, hfHeavy);
+				ranked.insertAt(0, hfW);   // 108f: booked (HfNoteOrder) when it executes, not here
+				gHfTryAt = ai.frame;   // review 108f: the try itself throttles the next
 				why = hfHeavy ? "heavyfront" : "heavyscreen";
 				coverPush = true;
 				HfLog(hfHeavy ? "heavy-front" : "heavy-screen", hfGun.GetName(), hfAt, true);
@@ -3373,6 +3383,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// offered guns, AA, sensors or supers; the field crew and the basic hands
 	// keep building defence.
 	if (!floorPush && !aaPanic && !superPush && !edFieldDraw && CrewSplitOn()
+		&& !(coverPush && HfKeepWhy(why))   // apex-patch (local) 108f
 		&& ReachesCeiling(int(unit.circuitDef.id))
 		&& !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 	{
@@ -3550,7 +3561,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// rush"): while their army reaches and beats ours sooner than the lab fills the gap (danger.as breach), the same
 	// hands make army -- at +0 vs hard_aggressive our labs made 50-80% of theirs per lab, metal banked 700-1000.
 	const bool rushCom = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
-	if ((ranked.length() > 0) && !aaPanic && (why != "estall") && ((StrikePhase() == SK_BUILD) || DangerAssistNow())
+	if ((ranked.length() > 0) && !aaPanic && (why != "estall") && !(coverPush && HfKeepWhy(why))   // 108f
+		&& ((StrikePhase() == SK_BUILD) || DangerAssistNow())
 		&& (rushCom || (Builder::gHomeSet
 			&& (unit.GetPos(ai.frame).distance2D(Builder::gHomePos) <= COM_HOME_REACH)
 			&& (UnservedLineSpend() > 0.5f)
@@ -3872,6 +3884,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		}
 		if (t !is null) {
 			T2EcoNoteExec(unit, ranked[i], (depth == 0) ? why : "fall");
+			if ((depth == 0) && ((why == "heavyfront") || (why == "heavyscreen")))   // apex-patch (local) 108f
+				HfNoteOrder(ranked[i].pos, why == "heavyfront");
 			if (ranked[i].kind == WK_MEXUP)
 				++gMuStarted;
 			// The execution just changed the counts that priced this kind --

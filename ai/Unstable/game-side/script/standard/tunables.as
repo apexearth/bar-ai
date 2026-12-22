@@ -1559,6 +1559,8 @@ const float TUNE_HFRONT_AFFORD_S = 90.f;
 // The 108c banked-energy share is gone: storage of 4,000-12,000 could never hold a quarter of a Pulsar's or a
 // Bastion's energy (18,500 / 14,500; game of 2026-12-11); energy INCOME over the horizon must cover the cost instead.
 const float TUNE_HFRONT_AFFORD_PRESSED_S = 180.f;
+// apex-patch (local) 108f: no super (LRPC and the like) for a hand that could build an owed heavy at a pressed front
+const float TUNE_HFRONT_SUPER_WAIT = 1.f;
 // apex-patch (local) 109: [toggle 0/1] the commander cloaks, walks up to an enemy T3 unit near him and D-guns it; from
 // one in water he steps away. 0 = as before.
 const float TUNE_COM_HUNT = 1.f;

@@ -892,7 +892,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		const bool refillW = RefillLive(w.refill);
 		if (refillW)
 			RefillNoteWon();
-		@w = DefTypePick(w, unit);
+		if (!(w.posted && HfKeepWhy(gExecWhy)))   // apex-patch (local) 108f: a posted heavy or leak tower keeps its type
+			@w = DefTypePick(w, unit);
 		// THE chokepoint, not the proposers: three separate PROT_DEF gain
 		// branches each carried their own ValueOf-and-continue, and gating
 		// two of them still let claws through (measured three times).
