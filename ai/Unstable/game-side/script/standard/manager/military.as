@@ -27,6 +27,7 @@
 #include "military/guardposts.as"   // idle home units posted where building cover is missing
 #include "military/raid.as"        // ask for a raid and pull the units to make one
 #include "military/gantguard.as"  // apex-patch (local) 142: the host's army stands at its rising gantry
+#include "military/raidsquad.as"  // apex-patch (local) 171: new units answer a raid, counted across the team
 #include "military/nnraid.as"      // the raid priced and decided: GO at the best target or WAIT
 #include "military/flankguard.as"  // groups stand at the economy's untowered approaches
 #include "military/withdraw.as"   // pull a losing squad back under our guns

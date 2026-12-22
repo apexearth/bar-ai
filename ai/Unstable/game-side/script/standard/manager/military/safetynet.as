@@ -111,12 +111,17 @@ void SnAct(float topM, const AIFloat3& in topAt, const AIFloat3& in mid, const A
 	const int until = ai.frame + 6 * SECOND;
 	int sent = 0;
 	float sentM = 0.f;
-	if (topM > 0.f) {
+	// apex-patch (local) 171: single new units answer a raid (raidsquad.as); whole groups go only at a massive one, the
+	// team's sum counted. At any other the home pools keep their gap posts.
+	const bool rsqNew = RsqOn();
+	const bool rsqBig = rsqNew && (topM > 0.f) && RaidMassive(topAt, topM);
+	const float rsqMates = rsqBig ? (RsqMatesM(topAt) + RsqOwnM()) : 0.f;
+	if ((topM > 0.f) && (!rsqNew || rsqBig)) {
 		AIFloat3 to = topAt;
 		to.y = ai.GetElevationAt(to);
 		array<bool> used(gSnT.length(), false);
-		const bool snMassive = !LaneOwnOn() || RaidMassive(to, topM);   // apex-patch (local) 114
-		while (sentM < topM * ANSWER_PARITY) {
+		const bool snMassive = rsqBig || !LaneOwnOn() || RaidMassive(to, topM);   // apex-patch (local) 114
+		while (sentM + rsqMates < topM * ANSWER_PARITY) {
 			int bi = -1;
 			float bd = 0.f;
 			for (uint j = 0; j < gSnT.length(); ++j) {
@@ -185,17 +190,19 @@ void SnAct(float topM, const AIFloat3& in topAt, const AIFloat3& in mid, const A
 		}
 		gSnSentGap += sent;
 	}
+	RsqGroups(rsqBig ? sentM : 0.f, topAt);   // 171
 	if (ai.frame >= gSnActLogAt) {
 		gSnActLogAt = ai.frame + 15 * SECOND;
 		AiLog(Factory::T() + "apex: net-act t=" + ai.teamId + " " + ((topM > 0.f) ? "breach" : "gap") + " topM=" + int(topM)
 			+ " tasks=" + gSnT.length() + " sent=" + sent + " sentM=" + int(sentM) + " breachOrders=" + gSnSentBreach
-			+ " gapOrders=" + gSnSentGap);
+			+ " gapOrders=" + gSnSentGap + " massive=" + (rsqBig ? 1 : 0) + " frontM=" + int(RsqFrontM()));
 	}
 }
 
 void SafetyNetStat()
 {
 	Market::TeamHullPrep();
+	RsqKeep();   // apex-patch (local) 171: before any return
 	if (!Market::gThOk || (Market::gThR.length() != uint(Market::PF_RAYS)))
 		return;
 	const int N = Market::PF_RAYS;
@@ -244,6 +251,7 @@ void SafetyNetStat()
 		if (met < m) {
 			++nBare;
 			bareM += m;
+			RsqNote(gp, m);   // 171
 			if (m > topM) {
 				topM = m;
 				topAt = gp;
@@ -256,6 +264,7 @@ void SafetyNetStat()
 		gSnBareS += dt;
 		gSnBareMS += bareM * dt;
 	}
+	RsqAct();   // 171: before SnAct reads the groups
 	if (ai.GetTunable("apex_safety_net", TUNE_SAFETY_NET) > 0.f)
 		SnAct(topM, topAt, mid, foe, foeOk);
 	if (ai.frame < gSnLogAt)

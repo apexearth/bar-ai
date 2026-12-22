@@ -1083,6 +1083,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 
 	if (SrHolds(unit))   // apex-patch (local) 105 review: a held sub is never re-elected, whatever else runs first
 		return null;
+	if (RsqHolds(int(unit.id)))   // apex-patch (local) 171: on its way to a raid
+		return null;
 	if (HrTake(unit))   // apex-patch (local) 127 (review: first, as SrHolds): the Isthmus island hover raids hold
 		return null;   // a held hover is never re-elected, and stock control never takes one first
 	if (GgcTake(unit))   // apex-patch (local) 142: a guard of the host's rising gantry keeps its post, and one is taken while short

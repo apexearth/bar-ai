@@ -39,7 +39,7 @@ bool GgcOther(int ggcId)
 	// SetScriptFree holds (comdecide.as), and a unit on a task (escort, lrpc guns, wave) is not idle or pooled anyway
 	if ((ggcId >= 0) && (ggcId < int(gSpamSentAt.length())) && (gSpamSentAt[uint(ggcId)] > 0))
 		return true;
-	return (gHrUnit.find(ggcId) >= 0) || (gSrUnit.find(ggcId) >= 0);
+	return (gHrUnit.find(ggcId) >= 0) || (gSrUnit.find(ggcId) >= 0) || RsqHolds(ggcId);   // 171: or on its way to a raid
 }
 
 bool GgcHolds(CCircuitUnit@ ggcU)
@@ -104,10 +104,10 @@ AIFloat3 GgcPost(uint ggcK, const AIFloat3& in ggcAt)
 void GgcTakeUnit(CCircuitUnit@ ggcU, const AIFloat3& in ggcAt)
 {
 	gGgcU.insertLast(int(ggcU.id));
+	ggcU.SetScriptFree(true);   // 171: first -- the DLL drops RemoveUnit on a stock-controlled unit's fighter task
 	IUnitTask@ ggcT = ggcU.task;
-	if (ggcT !is null)
+	if ((ggcT !is null) && (ggcT.GetType() != Task::Type::IDLE))   // 171: off the idle task it would never be offered work again
 		ggcT.RemoveUnit(ggcU);
-	ggcU.SetScriptFree(true);
 	ggcU.CmdFightTo(GgcPost(gGgcU.length() - 1, ggcAt));
 }
 
@@ -134,8 +134,8 @@ void GgcReleaseAll(const string &in ggcWhy)
 	for (uint ggcI = 0; ggcI < gGgcU.length(); ++ggcI) {
 		CCircuitUnit@ ggcU = ai.GetTeamUnit(Id(gGgcU[ggcI]));
 		if (ggcU !is null) {
+			ggcU.CmdStop();   // 171: first, or the DLL drops it
 			ggcU.SetScriptFree(false);
-			ggcU.CmdStop();
 		}
 	}
 	gGgcU.resize(0);
