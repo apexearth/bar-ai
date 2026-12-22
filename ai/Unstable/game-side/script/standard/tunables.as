@@ -2831,3 +2831,5 @@ const float TUNE_SPILL_OUTGROWN = 0.f;   // script: manager/brain/market/product
 const float TUNE_TECHCAND_DIAG = 0.f;   // script: manager/brain/market/want_tech.as
 const float TUNE_UNIT_COVER = 1.f;   // script: manager/brain/market/coverage.as
 const float TUNE_WANTTEST = 0.f;   // script: manager/brain/market/wanttest.as
+// apex-patch (local) 215: the Starlight and the Sharpshooter (role anti_heavy_ass) join the massing pool; 0 = the stock support task
+const float TUNE_AHA_MASS = 1.f;

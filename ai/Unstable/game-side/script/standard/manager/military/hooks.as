@@ -34,6 +34,13 @@ bool WantsMassing(const CCircuitDef@ cdef)
 	// to one blast and waiting to form up spends the only asset it has.
 	if (IsRollingBomb(cdef))
 		return false;
+	// apex-patch (local) 215 (spec docs/superpowers/specs/2026-12-21-apex-aha-join-army-design.md): THE STARLIGHT AND THE
+	// SHARPSHOOTER ARE ARMY. Their role anti_heavy_ass is bound to SUPPORT, so they fell through to the stock support task,
+	// which waits by the base until an attack or defence squad is open: seven Starlights stood at home while the team held
+	// (user 2026-12-21: "why are there a bunch of starlights idle", "include both shapshooters and starlights").
+	// ACCEPTED: their deaths now count in the army's loss figures, and any unit later given this role joins the army too.
+	if (cdef.GetMainRole() == RT::AHA)   // not IsRoleAny: a def's role mask holds only the built-in roles
+		return ai.GetTunable("apex_aha_mass", TUNE_AHA_MASS) > 0.f;
 	if (cdef.IsRoleAny(Unit::Role::SCOUT.mask | Unit::Role::SUPPORT.mask))
 		return false;
 	const Type role = ai.GetBindedRole(cdef.GetMainRole());
@@ -1113,8 +1120,17 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			return NoteElect((sp == 1) ? "spam.sent" : "spam.held", null);
 	}
 	HeavyStandMark(unit.circuitDef);   // apex-patch (local) 99zzzzzzz: before stock takes it
-	if (StockCtl(unit))
+	if (StockCtl(unit)) {
+		// apex-patch (local) 215: under the stock army the role decides in C++ (DefaultMakeTask: IsRoleSupport -> the
+		// support task), before WantsMassing is asked. The first test match elected 264 units here and 5 through the
+		// massing pool, and eleven Starlights stood at home on the support task. They get the pool the stock code
+		// gives a line unit: a defence that joins or becomes the attack (the call of MassPoolTask's attack branch).
+		if ((unit.circuitDef !is null) && (unit.circuitDef.GetMainRole() == RT::AHA)
+			&& (ai.GetTunable("apex_aha_mass", TUNE_AHA_MASS) > 0.f))
+			return NoteElect("stock.aha", aiMilitaryMgr.Enqueue(TaskF::Defend(Task::FightType::ATTACK,
+					Task::FightType::ATTACK, aiMilitaryMgr.quota.attack)));
 		return NoteElect("stock.army", aiMilitaryMgr.DefaultMakeTask(unit));
+	}
 	const CCircuitDef@ cdef = unit.circuitDef;
 	MarkSpearhead(cdef);
 	// Returning null leaves the unit in the idle task -- ITaskModule::AssignTask
