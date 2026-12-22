@@ -549,6 +549,9 @@ const float TUNE_SHIELD_URGENCY = 1.f;
 const float TUNE_SHIELD_FRONT = 1.f;   // apex-patch (local) 103: while their long-range guns are known or firing, domes go on the rim toward them, stacked by guns in reach; 0 = stock
 const float TUNE_SHIELD_SHELL_M = 4600.f;   // apex-patch (local) 103: enemy super-weapon metal in reach per dome wanted (one LRPC)
 const float TUNE_SHIELD_STACK_MAX = 4.f;   // apex-patch (local) 103: most domes at one stretch of front
+// apex-patch (local) 115: with their long-range guns known but none in sight, the rim bearings facing the enemy and those
+// where shelled buildings died count the known gun metal, so domes go up before the losses outbid fusions
+const float TUNE_SHIELD_AHEAD = 1.f;
 const float TUNE_NAVY_MIX = 1.f;   // apex-patch (local) 105: armed ships with a radar are army; flagships, subs and fleet AA kept in the fleet's mix; 0 = as before
 const float TUNE_NAVY_CAPITAL_M = 8000.f;   // apex-patch (local) 105: a yard's costliest armed ship at or above this is its flagship
 const float TUNE_NAVY_CAPITAL_FROM = 10000.f;   // apex-patch (local) 105: fleet metal before the first flagship is owed

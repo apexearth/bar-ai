@@ -214,7 +214,37 @@ float TeamAirLossRate()
 // ANYTHING OF OURS KILLED BY A STATIC LONG-RANGE GUN, structures included.
 // Called before the army filters, so it sees the mexes and generators an LRPC
 // exists to remove.
-void NotePlasmaLoss(float costM, const CCircuitDef@ attackerDef)
+// apex-patch (local) 115: WHERE THE SHELLS LAND. No bot saw an enemy long-range gun in his 8v8 of 2026-12-11; the
+// kills were the only sign, so their places are the only bearing a dome can be put on. The last 32, faded over
+// BLEED_TAU like the ledger.
+array<float> gPsX, gPsZ, gPsM;
+array<int> gPsF;
+void NoteShelled(const AIFloat3& in psAt, float psM)
+{
+	if (gPsX.length() >= 32) {
+		gPsX.removeAt(0);
+		gPsZ.removeAt(0);
+		gPsM.removeAt(0);
+		gPsF.removeAt(0);
+	}
+	gPsX.insertLast(psAt.x);
+	gPsZ.insertLast(psAt.z);
+	gPsM.insertLast(psM);
+	gPsF.insertLast(ai.frame);
+}
+float ShelledNearM(const AIFloat3& in psP, float psR)
+{
+	float psS = 0.f;
+	for (uint psI = 0; psI < gPsX.length(); ++psI) {
+		const float psK = 1.f - float(ai.frame - gPsF[psI]) / float(SECOND) / BLEED_TAU;
+		if (psK <= 0.f)
+			continue;
+		if (AIFloat3(gPsX[psI], 0.f, gPsZ[psI]).distance2D(psP) <= psR)
+			psS += gPsM[psI] * psK;
+	}
+	return psS;
+}
+void NotePlasmaLoss(float costM, const CCircuitDef@ attackerDef, const AIFloat3& in psAt)
 {
 	if ((attackerDef is null) || (costM <= 0.f))
 		return;
@@ -227,6 +257,7 @@ void NotePlasmaLoss(float costM, const CCircuitDef@ attackerDef)
 	if (!Market::IsSuperWeapon(ad) || Catalog::gStock[ad])
 		return;
 	gDeadToPlasma += costM;
+	NoteShelled(psAt, costM);   // 115
 	if (Catalog::gCostM[ad] > gPlasmaGunM)
 		gPlasmaGunM = Catalog::gCostM[ad];
 }

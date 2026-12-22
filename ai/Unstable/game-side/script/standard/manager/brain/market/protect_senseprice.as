@@ -16,6 +16,7 @@ int gNextShieldLog = 0;
 array<int> gShFDefs;
 bool gShFDefsOk = false;
 int gShFAt = -999999, gShFLogAt = 0;
+int gShALogAt = 0;   // apex-patch (local) 115
 float gShFR = -1.f;   // review 103: the cache is the dome radius's, not the def's (land and sea domes alternate)
 bool gShFOk = false;
 AIFloat3 gShFQ;
@@ -58,6 +59,8 @@ bool ShFSite(int sfD, float sfR, AIFloat3& out sfAt, float& out sfGain)
 	float sfBestV = 0.f, sfBestP = 0.f, sfBestS = 0.f, sfBestL = 0.f;
 	int sfBestW = 0, sfBestH = 0;
 	bool sfBestDr = false;
+	bool sfBestAh = false, sfBestFoe = false;
+	float sfBestShel = 0.f;
 	AIFloat3 sfBestQ;
 	// review 103: THE FACING SIDE. A long-range gun reaches the whole base, so in-reach alone rings it with domes. A
 	// bearing faces their guns when one stands within its own range of the point a gun's range out along it (within
@@ -79,6 +82,13 @@ bool ShFSite(int sfD, float sfR, AIFloat3& out sfAt, float& out sfGain)
 			}
 		}
 	}
+	// apex-patch (local) 115: no gun in sight of a bearing -> the known gun metal on the side facing the enemy and
+	// where the shells have landed (shelled spots rank first)
+	const bool sfAhead = ai.GetTunable("apex_shield_ahead", TUNE_SHIELD_AHEAD) > 0.f;
+	const float sfStake = sfAhead ? LrpcStake() : 0.f;
+	AIFloat3 sfFoe;
+	const bool sfFoeOk = (sfStake > 0.f) && FoeRef(sfFoe);
+	const float sfFoeA = sfFoeOk ? atan2(sfFoe.z - gPfMid.z, sfFoe.x - gPfMid.x) : 0.f;
 	for (int sfB = 0; sfB < PF_RAYS; ++sfB) {
 		if (sfAnyFace && (sfFace[sfB] <= 0.f))
 			continue;
@@ -98,6 +108,21 @@ bool ShFSite(int sfD, float sfR, AIFloat3& out sfAt, float& out sfGain)
 			if (sfN > 0)
 				sfP += float(sfN) * Catalog::gCostM[gShFDefs[sfK]];
 		}
+		float sfShel = 0.f;
+		bool sfAh = false, sfFoeFace = false;
+		if ((sfStake > 0.f) && (sfP <= 0.f)) {
+			if (sfFoeOk) {
+				float sfDa = sfA - sfFoeA;
+				while (sfDa > 3.14159265f) sfDa -= 6.2831853f;
+				while (sfDa < -3.14159265f) sfDa += 6.2831853f;
+				sfFoeFace = abs(sfDa) <= 1.0472f;
+			}
+			sfShel = Military::ShelledNearM(sfQ, sfR);
+			if (sfFoeFace || (sfShel > 0.f)) {
+				sfP = sfStake;
+				sfAh = true;
+			}
+		}
 		int sfW = int(ceil(sfP / sfShellM));
 		const int sfH = ProtCoverCount(PROT_SHIELD, sfQ, sfR * 0.75f);   // review 103: a dome the site search shifted still counts
 		const float sfLoss = LossNearM(sfQ, sfR);
@@ -112,7 +137,7 @@ bool ShFSite(int sfD, float sfR, AIFloat3& out sfAt, float& out sfGain)
 		const float sfS = PfStakeAt(sfQ, sfR);
 		if (sfS <= 1.f)
 			continue;
-		const float sfV = sfS * float(sfW - sfH) / float(sfW);
+		const float sfV = sfS * float(sfW - sfH) / float(sfW) + (sfAh ? sfShel : 0.f);   // 115: shelled spots first
 		if (sfV > sfBestV) {
 			sfBestV = sfV;
 			sfBestQ = sfQ;
@@ -122,6 +147,9 @@ bool ShFSite(int sfD, float sfR, AIFloat3& out sfAt, float& out sfGain)
 			sfBestW = sfW;
 			sfBestH = sfH;
 			sfBestDr = sfDrain;
+			sfBestAh = sfAh;
+			sfBestFoe = sfFoeFace;
+			sfBestShel = sfShel;
 		}
 	}
 	if (sfBestV <= 0.f)
@@ -140,6 +168,13 @@ bool ShFSite(int sfD, float sfR, AIFloat3& out sfAt, float& out sfGain)
 		AiLog(Factory::T() + "apex: shield-front t=" + ai.teamId + " def=" + Catalog::Def(sfD).GetName() + " face=" + (sfAnyFace ? 1 : 0)
 			+ " at=" + int(sfBestQ.x) + "," + int(sfBestQ.z) + " P=" + int(sfBestP) + " W=" + sfBestW + " H=" + sfBestH
 			+ " drained=" + (sfBestDr ? 1 : 0) + " S=" + int(sfBestS) + " gain=" + formatFloat(gShFG, "", 0, 2));
+	}
+	if (sfBestAh && (ai.frame >= gShALogAt)) {   // apex-patch (local) 115
+		gShALogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: shield-ahead t=" + ai.teamId + " at=" + int(sfBestQ.x) + "," + int(sfBestQ.z)
+			+ " face=" + ((sfBestShel > 0.f) ? "shelled" : (sfBestFoe ? "foe" : "-")) + " P=" + int(sfBestP)
+			+ " W=" + sfBestW + " H=" + sfBestH + " shelledM=" + int(sfBestShel)
+			+ " gain=" + formatFloat(gShFG, "", 0, 2));
 	}
 	return gShFOk;
 }

@@ -586,7 +586,7 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 	// victims -- so the one signal that says "we are being shelled" was
 	// unreachable and shields could not be told to fade or to hold.
 	if (WasFinished(int(unit.id)))
-		Military::NotePlasmaLoss(cdef.costM, attackerDef);
+		Military::NotePlasmaLoss(cdef.costM, attackerDef, unit.GetPos(ai.frame));   // 115: where it died
 	if (!cdef.IsMobile() || !WasFinished(int(unit.id)))
 		return;
 	if (!Military::WantsMassing(cdef) && !Military::IsFodder(cdef))
