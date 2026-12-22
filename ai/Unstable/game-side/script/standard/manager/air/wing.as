@@ -164,6 +164,9 @@ CCircuitDef@ IntelPlantToBuild()
 	if ((gPlant1 !is null) && gPlant1.IsAvailable(ai.frame)
 		&& Market::AirPlantOwed(int(gPlant1.id)) && ((Have(gPlant1) > 0) || !Duel()))
 		return gPlant1;
+	// apex-patch (local) 167: the AIR plan's count goes to T2 labs once an air constructor and a T1 lab stand, ahead of the income curve
+	if ((gPlant2 !is null) && gPlant2.IsAvailable(ai.frame) && Market::AirPlantOwed(int(gPlant2.id)))
+		return gPlant2;
 	// apex_air_every: the first plant of each tier is priced in the plant market (ProposePlant), not here.
 	if (EveryOn() && (Have(gPlant1) == 0))
 		return null;

@@ -319,13 +319,39 @@ void AirPlantNetDecide()
 	f.insertLast(float(ai.frame) / 1800.f);
 	gAirPlantMax = NnValDecide("aplant", NNL_PLANT, NL_LO, NL_HI, 1.f, NNL_ON, NNL_STATE, NNL_S, NNL_O, NNL_H,
 		NNL_XM, NNL_XS, NNL_W1, NNL_B1, NNL_W2, NNL_B2, NNL_WO, NNL_BO, NNL_TRUST, NNL_LO, NNL_HI, st, f);
+	AirPlanLog();   // apex-patch (local) 167
 }
 
-// Another basic air plant is owed: the plan is AIR and we stand short of the net's count.
+// An air plant is owed: the plan is AIR and we stand short of the net's count. apex-patch (local) 167 (spec
+// docs/superpowers/specs/2026-12-19-apex-air-plan-t1-design.md): a T1 lab is owed only up to apex_air_plan_t1_max (1), and the net's
+// count goes to the T2 labs once an air constructor and one T1 lab stand.
 bool AirPlantOwed(int d)
 {
-	return (gPlan == NG_AIR) && AirPlant(d) && (PlantTier(d) == 1)
-		&& (ComCountOf(d, CS_FINISHED) + ComCountManned(d, CS_FRAMED | CS_ORDERED) < int(ceil(gAirPlantMax)));
+	if ((gPlan != NG_AIR) || !AirPlant(d))
+		return false;
+	const int apTier = PlantTier(d);
+	const int apHave = ComCountOf(d, CS_FINISHED) + ComCountManned(d, CS_FRAMED | CS_ORDERED);
+	const int apNet = int(ceil(gAirPlantMax));
+	if (apTier == 1) {
+		const int apT1Max = int(ai.GetTunable("apex_air_plan_t1_max", TUNE_AIR_PLAN_T1_MAX));
+		return apHave < ((apNet < apT1Max) ? apNet : apT1Max);
+	}
+	if (apTier == 2)
+		return Air::HaveAirCon() && (Air::Have(Air::gPlant1) > 0) && (apHave < apNet);
+	return false;
+}
+
+int gAirPlanLogAt = 0;
+// apex-patch (local) 167: what the AIR plan owes, every 60 s while it stands
+void AirPlanLog()
+{
+	if ((gPlan != NG_AIR) || (ai.frame < gAirPlanLogAt) || (Air::gPlant1 is null) || (Air::gPlant2 is null))
+		return;
+	gAirPlanLogAt = ai.frame + 60 * SECOND;
+	const int apD1 = int(Air::gPlant1.id);
+	const int apD2 = int(Air::gPlant2.id);
+	AiLog(Factory::T() + "apex: air-plan t=" + ai.teamId + " t1Have=" + Air::Have(Air::gPlant1) + " t1Owed=" + (AirPlantOwed(apD1) ? 1 : 0)
+		+ " t2Have=" + Air::Have(Air::gPlant2) + " t2Owed=" + (AirPlantOwed(apD2) ? 1 : 0) + " max=" + formatFloat(gAirPlantMax, "", 0, 2));
 }
 
 // WHICH AI IS PLAYING, said once a game in chat and by every bot in its log.

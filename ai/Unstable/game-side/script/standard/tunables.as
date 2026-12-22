@@ -1862,6 +1862,7 @@ const float TUNE_RAIDMEM_QUIET_S = 45.f;   // apex-patch (local) 166: seconds si
 const float TUNE_RAIDMEM_HELPERS = 4.f;   // apex-patch (local) 166: extra builders a raid-post tower takes (con-help and crew)
 const float TUNE_RAIDMEM_AIR_SEEN_R = 1500.f;   // apex-patch (local) 166: a loss books as air when enemy aircraft were seen within this of it
 const float TUNE_RAIDMEM_AIR_SEEN_S = 10.f;   // apex-patch (local) 166: ...in the last this many seconds
+const float TUNE_AIR_PLAN_T1_MAX = 1.f;   // apex-patch (local) 167: T1 air labs the AIR plan owes at most (3 = the net's whole count, as before); the rest of the net's count goes to T2 labs
 const float TUNE_RAID_POST_M = 800.f;   // apex-patch (local) 159: metal lost in a sector and domain that qualifies it for a post (two raids also do)
 const float TUNE_RAID_POST_COVER = 1.5f;   // apex-patch (local) 159: the post wants tower metal near it of this x the sector's biggest raid
 const float TUNE_RAID_POST_MAX = 4.f;   // apex-patch (local) 159: towers per domain per post at most
