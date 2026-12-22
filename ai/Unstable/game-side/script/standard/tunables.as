@@ -549,6 +549,8 @@ const float TUNE_SHIELD_URGENCY = 1.f;
 const float TUNE_SHIELD_FRONT = 1.f;   // apex-patch (local) 103: while their long-range guns are known or firing, domes go on the rim toward them, stacked by guns in reach; 0 = stock
 const float TUNE_SHIELD_SHELL_M = 4600.f;   // apex-patch (local) 103: enemy super-weapon metal in reach per dome wanted (one LRPC)
 const float TUNE_SHIELD_STACK_MAX = 4.f;   // apex-patch (local) 103: most domes at one stretch of front
+const float TUNE_SHIELD_LAYOUT = 1.f;   // apex-patch (local) 104: ground guns at a shelled dome go on its enemy-facing edge; AA, anti-nukes, plants and our long-range cannons sited in their guns' reach go behind or beside one; 0 = as before
+const float TUNE_SHIELD_LAY_R = 2000.f;   // apex-patch (local) 104: how far a plant or our long-range cannon is moved to a shelled dome (AA: half its range; anti-nuke: 500)
 
 // [toggle 0/1] -- Stuck units get an unblock nudge (reclaim/move of what pins
 //   them); 0 disables.

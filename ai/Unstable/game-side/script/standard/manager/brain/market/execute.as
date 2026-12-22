@@ -570,6 +570,163 @@ bool PlantCopyRefusable(int d)
 }
 
 int gRezSiteRefused = 0;
+// apex-patch (local) 104: THE BASE LAID OUT AROUND ITS SHELLED-FRONT SHIELDS (user 2026-12-11: "at the front facing
+// edge of the shield, strongest defenses should be placed. could also put some aa, an, factories and long range
+// cannons behind and side of the shield"). A shelled dome is a standing shield of ours in range of an enemy long-range
+// gun we know of (patch 103's defs). Each has three edge slots (0.7 of its radius toward their base) and three rear
+// and side slots. A ground gun ordered within 1.5 radii of one goes to its nearest free edge slot; AA, an anti-nuke,
+// one of our long-range cannons or a plant (not the first, not floating) ordered where their guns reach goes to the
+// nearest free rear or side slot within apex_shield_lay_r. Moves only what is already being built.
+// ACCEPTED: an anti-nuke moved forward can leave some of the base outside its cover; our cannon behind a dome reaches
+// a little less far; guns in the fog count once seen.
+int gSlyAt = -999999, gSlyLogAt = 0;
+array<AIFloat3> gSlyDome;
+array<float> gSlyR;
+array<AIFloat3> gSlyF;
+bool SlyOn()
+{
+	return ai.GetTunable("apex_shield_layout", TUNE_SHIELD_LAYOUT) > 0.f;
+}
+bool SlyInReach(const AIFloat3& in slyP)
+{
+	for (uint slyK = 0; slyK < gShFDefs.length(); ++slyK) {
+		CCircuitDef@ slyCd = Catalog::Def(gShFDefs[slyK]);
+		if (slyCd is null)
+			continue;
+		if (ai.CountEnemyDefNear(slyCd.id, slyP, Catalog::gMaxRange[gShFDefs[slyK]]) > 0)
+			return true;
+	}
+	return false;
+}
+void SlyDomes()
+{
+	if (ai.frame - gSlyAt < 5 * SECOND)
+		return;
+	gSlyAt = ai.frame;
+	gSlyDome.resize(0);
+	gSlyR.resize(0);
+	gSlyF.resize(0);
+	if (!gShFDefsOk) {
+		gShFDefsOk = true;
+		for (int slyK = 1; slyK <= Catalog::gDefCount; ++slyK)
+			if (IsSuperWeapon(slyK) && !Catalog::gStock[slyK])
+				gShFDefs.insertLast(slyK);
+	}
+	const AIFloat3 slyFoe = Front::FoeAnchor();
+	if (!OnMap(slyFoe))
+		return;
+	for (uint slyI = 0; (slyI < gProtPos[PROT_SHIELD].length()) && (slyI < gProtDefId[PROT_SHIELD].length()); ++slyI) {
+		const AIFloat3 slyP = gProtPos[PROT_SHIELD][slyI];
+		const int slyD = gProtDefId[PROT_SHIELD][slyI];
+		if (!OnMap(slyP) || (slyD <= 0) || (slyD > Catalog::gDefCount))
+			continue;
+		const float slyR = Catalog::gShieldR[slyD];
+		if ((slyR < 100.f) || !SlyInReach(slyP))
+			continue;
+		AIFloat3 slyF = slyFoe - slyP;
+		slyF.y = 0.f;
+		if (slyF.SqLength2D() < 1.f)
+			continue;
+		slyF.SafeNormalize2D();
+		gSlyDome.insertLast(slyP);
+		gSlyR.insertLast(slyR);
+		gSlyF.insertLast(slyF);
+	}
+}
+bool SlySlot(uint slyI, bool slyEdge, const AIFloat3& in slyNear, AIFloat3& out slyAt)
+{
+	slyAt = slyNear;
+	const AIFloat3 slyP = gSlyDome[slyI];
+	const float slyR = gSlyR[slyI];
+	const AIFloat3 slyF = gSlyF[slyI];
+	const AIFloat3 slyL(-slyF.z, 0.f, slyF.x);
+	float slyBest = 1e9f;
+	bool slyOk = false;
+	for (int slyK = 0; slyK < 3; ++slyK) {
+		const float slyS = (slyK == 0) ? 0.f : ((slyK == 1) ? 1.f : -1.f);
+		AIFloat3 slyQ;
+		if (slyEdge)
+			slyQ = slyP + slyF * (0.7f * slyR) + slyL * (0.4f * slyS * slyR);
+		else if (slyK == 0)
+			slyQ = slyP - slyF * (0.45f * slyR);
+		else
+			slyQ = slyP + slyL * (0.6f * slyS * slyR) - slyF * (0.1f * slyR);
+		if (!OnMap(slyQ))
+			continue;
+		array<CCircuitUnit@>@ slyNb = ai.GetOwnStructsNear(slyQ, 80.f);
+		if ((slyNb !is null) && (slyNb.length() > 0))
+			continue;
+		const float slyDd = slyQ.distance2D(slyNear);
+		if (slyDd < slyBest) {
+			slyBest = slyDd;
+			slyAt = slyQ;
+			slyOk = true;
+		}
+	}
+	return slyOk;
+}
+void SlyMove(Want@ w)
+{
+	if (!SlyOn() || (w.def is null) || w.def.IsMobile() || !OnMap(w.pos))
+		return;
+	const int slyD = int(w.def.id);
+	int slyMode = 0;   // 1 = a dome's edge, 2 = behind or beside it
+	if (w.kind == WK_PROTECT) {
+		if (w.posted || (w.refill >= 0))   // review 104: a hoist's own post or a refill keeps its ground
+			return;
+		if (Catalog::gShield[slyD] || Catalog::gRadar[slyD] || Catalog::gJammer[slyD] || (Catalog::gSurfT[slyD] <= 0.01f))
+			return;
+		slyMode = 1;
+	} else if (w.kind == WK_AIRDEF) {
+		slyMode = 2;
+	} else if (w.kind == WK_SUPER) {
+		if (Catalog::gAntiNuke[slyD] || (IsSuperWeapon(slyD) && !Catalog::gStock[slyD]))
+			slyMode = 2;
+	} else if (w.kind == WK_PLANT) {
+		if (!Catalog::gFloater[slyD] && (Factory::gFacUnits.length() > 0))
+			slyMode = 2;
+	}
+	if (slyMode == 0)
+		return;
+	SlyDomes();
+	if (gSlyDome.length() == 0)
+		return;
+	if ((slyMode == 2) && !SlyInReach(w.pos))
+		return;
+	// review 104: AA and an anti-nuke are sited for what they cover; they move only a short way, so the cover stays
+	float slyLim = ai.GetTunable("apex_shield_lay_r", TUNE_SHIELD_LAY_R);
+	if (w.kind == WK_AIRDEF)
+		slyLim = 0.5f * Catalog::gMaxRange[slyD];
+	else if (Catalog::gAntiNuke[slyD])
+		slyLim = 500.f;
+	int slyBest = -1;
+	float slyBestD = 1e9f;
+	AIFloat3 slyBestAt = w.pos;
+	for (uint slyI = 0; slyI < gSlyDome.length(); ++slyI) {
+		const float slyDd = w.pos.distance2D(gSlyDome[slyI]);
+		const float slyCap = (slyMode == 1) ? (1.5f * gSlyR[slyI]) : (slyLim + gSlyR[slyI]);
+		if ((slyDd > slyCap) || (slyDd >= slyBestD))
+			continue;
+		AIFloat3 slyAt;
+		if (!SlySlot(slyI, slyMode == 1, w.pos, slyAt))
+			continue;
+		if ((slyMode == 2) && (slyAt.distance2D(w.pos) > slyLim))   // review 104: the slot itself within the limit
+			continue;
+		slyBest = int(slyI);
+		slyBestD = slyDd;
+		slyBestAt = slyAt;
+	}
+	if (slyBest < 0)
+		return;
+	if (ai.frame >= gSlyLogAt) {
+		gSlyLogAt = ai.frame + 10 * SECOND;
+		AiLog(Factory::T() + "apex: shield-lay t=" + ai.teamId + " kind=" + w.kind + " def=" + w.def.GetName()
+			+ " from=" + int(w.pos.x) + "," + int(w.pos.z) + " to=" + int(slyBestAt.x) + "," + int(slyBestAt.z)
+			+ " dome=" + int(gSlyDome[uint(slyBest)].x) + "," + int(gSlyDome[uint(slyBest)].z));
+	}
+	w.pos = slyBestAt;
+}
+
 IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 {
 	if ((w.def !is null) && (w.kind != WK_RECLAIM) && (w.kind != WK_ASSIST) && PlotImportant(int(w.def.id)))
@@ -589,6 +746,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			return null;
 		}
 	}
+	SlyMove(w);   // apex-patch (local) 104: around the shelled-front shields, before adoption matches the position
 	// FINISH BEFORE FOUNDING, for EVERY static kind. The adoption block used
 	// to sit below the branches that return early, so mex, mexup, tech, nano,
 	// sense and protect never reached it -- their orphans rotted while fresh
