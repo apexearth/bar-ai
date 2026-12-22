@@ -965,6 +965,7 @@ void OpoUpdate()
 	OpoFound();
 	OnvTick();   // apex-patch (local) 222: each live outpost's wet yard site, at founding and every tick
 	OpoPublish();
+	IplTick();   // apex-patch (local) 228: plateau owner values (plateau.as)
 	if (CrewSplitOn()) {
 		CrewRefresh();
 		OpoRebalance();

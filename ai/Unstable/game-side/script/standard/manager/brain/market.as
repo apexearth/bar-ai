@@ -100,6 +100,7 @@
 #include "market/roles.as"          // constructor roles: the split of need, who holds which
 #include "market/crew.as"           // the field crew and the home crew
 #include "market/outpost.as"        // apex-patch (local) 216: outposts: founding, sharing, crews and defence
+#include "market/plateau.as"        // apex-patch (local) 228: Supreme Isthmus plateaus claimed by an owner seat's air constructor
 #include "market/outpost_grow.as"   // apex-patch (local) 218: outposts grow: economy wants placed at the outpost, per-base plant counts, a lost home to an outpost
 #include "market/outpost_supers.as" // apex-patch (local) 221: outposts build gantries, anti-nukes and silos: per-outpost counts, gates, home's skip of staffed outposts
 #include "market/outpost_naval.as"  // apex-patch (local) 222: naval outposts: a wet site per outpost, one yard, the seat-wide picks that leave outpost yards alone

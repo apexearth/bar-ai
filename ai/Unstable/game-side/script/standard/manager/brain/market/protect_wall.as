@@ -1284,6 +1284,7 @@ bool HfKeepWhy(const string& in hkWhy)
 		|| (hkWhy == "comllt")   // apex-patch (local) 113
 		|| (hkWhy == "gantguard")   // apex-patch (local) 142
 		|| (hkWhy == "isthbeach")   // apex-patch (local) 198: the beach turrets
+		|| (hkWhy == "isthplat")   // apex-patch (local) 228: the plateau claim
 		|| (hkWhy == "isthisle") || (hkWhy == "isthjoin");   // apex-patch (local) 126 (132: isthjoin): a priced-at-zero island item or complex still goes
 }
 // apex-patch (local) 108f: while a heavy is owed at a pressed front and this hand can build one, it starts no super.

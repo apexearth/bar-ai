@@ -2635,6 +2635,14 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			return ilCon;
 		}
 	}
+	{   // apex-patch (local) 228: the air constructor that claims an Isthmus plateau (plateau.as IplConOrder)
+		CCircuitDef@ iplCon = IplConOrder(int(fac.circuitDef.id), Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (iplCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + iplCon.GetName() + " (isth-plat)");
+			return iplCon;
+		}
+	}
 	{   // apex-patch (local) 145: each yard keeps its sea constructors (seabuild.as)
 		CCircuitDef@ sbCon = SeaConOrder(fac);
 		if (sbCon !is null) {

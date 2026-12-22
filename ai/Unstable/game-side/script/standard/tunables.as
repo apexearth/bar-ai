@@ -2866,3 +2866,5 @@ const float TUNE_LR_BEHIND_N = 5.f;
 const float TUNE_LR_BEHIND_D = 350.f;
 // apex-patch (local) 227: [toggle 0/1] Supreme Isthmus only: two cut-off plateaus and two underwater pairs of 2 extractors may found an outpost from 2, end at 0, crew only by path-data reach; 0 = 224 as installed
 const float TUNE_OUTPOST_ISLE = 1.f;
+// apex-patch (local) 228: [toggle 0/1] Supreme Isthmus only: one seat of our team per plateau (the nearest with an air plant or air constructor) orders an air constructor if it has none and claims the plateau's two extractor spots, then one anti-air tower, by force; 0 = 227 as installed (apex_outpost_isle 0 turns it off too)
+const float TUNE_ISTH_PLATEAU = 1.f;

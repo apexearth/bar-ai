@@ -3437,6 +3437,14 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			coverPush = true;
 		}
 	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 228: Isthmus plateaus claimed by the owner's air constructor
+		Want@ iplW = IplWant(unit);
+		if (iplW !is null) {
+			ranked.insertAt(0, iplW);
+			why = "isthplat";
+			coverPush = true;
+		}
+	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 132: Isthmus land seats enter the seas
 		Want@ sjW = SjWant(unit);
 		if (sjW !is null) {
@@ -4206,7 +4214,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	if ((bdhSnap.length() > 1) && (ranked.length() > 0) && (why != "draw") && (why != "ladder")
 		&& (why != "estall") && (why != "aa") && (why != "defpanic") && (why != "penned")
 		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen")   // 108: a floor, not a ticket
-		&& (why != "leaktower") && (why != "raidpost") && (why != "comllt") && (why != "isthbeach"))   // 111: likewise; review 113: his tower too; 159; 198
+		&& (why != "leaktower") && (why != "raidpost") && (why != "comllt") && (why != "isthbeach") && (why != "isthplat"))   // 111: likewise; review 113: his tower too; 159; 198; 228
 	{
 		const int hk = ranked[0].kind;
 		if (((hk == WK_NANO) && !Brain::BudgetHoldPasses(Brain::BDH_BPHOIST, Brain::BUILDPOWER, uint(unit.id)))
@@ -4673,7 +4681,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			refused = true;
 		}
 		// The hoists insert after the ranking filtered; the seat's limit holds for them too.
-		if (!refused && !isKeep && EcoSeatStrict() && !(ranked[i] is gIlLast) && !(ranked[i] is gSjLast) && !EcoSeatKeeps(ranked[i])) {   // 126: island wants kept
+		if (!refused && !isKeep && EcoSeatStrict() && !(ranked[i] is gIlLast) && !(ranked[i] is gSjLast) && !(ranked[i] is gIplLast) && !EcoSeatKeeps(ranked[i])) {   // 126: island wants kept; 228: and the plateau claim
 			EcoSeatRefuse(ranked[i]);
 			refused = true;
 		}
@@ -4739,6 +4747,9 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			if ((depth == 0) && (why == "isthbeach") && (ranked[i] is gIsbLast) && ((t.buildDef is null)
 					|| ((ranked[i].def !is null) && (t.buildDef.id == ranked[i].def.id))))   // apex-patch (local) 198: only what the unit keeps (not a same-type swap)
 				IsbNoteExec(unit, ranked[i], t);
+			if ((depth == 0) && (why == "isthplat") && (ranked[i] is gIplLast) && (ranked[i].kind == WK_AIRDEF))   // apex-patch (local) 228
+				AiLog(Factory::T() + "apex: isth-plat t=" + ai.teamId + " ev=aa at=" + int(ranked[i].pos.x) + "," + int(ranked[i].pos.z)
+					+ " by=" + unit.circuitDef.GetName());
 			if ((depth == 0) && (why == "isthisle"))   // apex-patch (local) 126
 				AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=build what="
 					+ ((ranked[i].def is null) ? "-" : ranked[i].def.GetName()) + " at=" + int(ranked[i].pos.x) + ","

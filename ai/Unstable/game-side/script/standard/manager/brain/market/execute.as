@@ -759,6 +759,8 @@ IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 		return Requests::Take(unit, w.def, (w.kind == WK_PLANT) ? Task::BuildType::FACTORY
 				: ((w.kind == WK_SENSE) ? Task::BuildType::RADAR : Task::BuildType::DEFENCE),
 				Task::Priority::NORMAL, w.pos, (w.kind == WK_PLANT) ? 300.f : 48.f, 0.f);
+	if ((w is gIplLast) && (w.kind == WK_AIRDEF) && (w.def !is null) && OnMap(w.pos))   // apex-patch (local) 228: the plateau's anti-air goes exactly where it was sited (a plateau extractor takes the extractor path below)
+		return Requests::Take(unit, w.def, Task::BuildType::DEFENCE, Task::Priority::NORMAL, w.pos, 48.f, 0.f);
 	if ((w is gIsbLast) && (w.def !is null) && OnMap(w.pos))   // apex-patch (local) 198: a beach turret goes exactly where it was sited (as the island items); decide.as books the order
 		return Requests::Take(unit, w.def, Task::BuildType::DEFENCE, Task::Priority::NORMAL, w.pos, 48.f, 0.f);
 	if ((w is gSjLast) && (w.def !is null) && OnMap(w.pos))   // apex-patch (local) 132: beside the partner's yard spot
