@@ -1285,7 +1285,9 @@ Want@ ProposeStep(int step, CCircuitUnit@ unit)
 	// Memoised: unmemoised this one is O(builders x mex spots) and grows all game.
 	else if (step == 6)  { @w = MemoPropose(6, unit);         Perf::Add("want.mexup", _t); }
 	else if (step == 7)  { @w = MemoPropose(1, unit);         Perf::Add("want.tech", _t); }
-	else if (step == 8)  { @w = MemoPropose(2, unit);         Perf::Add("want.nano", _t); }
+	// apex-patch (local) 183: slot 2 is memoised by def, and the yard ring picks the yard by where the asker stands; only the
+	// builders that can float a turret skip the memo (a few sea hands), so the land builders' hit rate and cost are untouched
+	else if (step == 8)  { @w = (YrOn() && YrCanFloat(int(unit.circuitDef.id))) ? ProposeNano(unit) : MemoPropose(2, unit);   Perf::Add("want.nano", _t); }
 	else if (step == 9)  { @w = MemoPropose(4, unit);         Perf::Add("want.reclobs", _t); }
 	else if (step == 10) { @w = ProposeBuilderUnit(unit);     Perf::Add("want.unit", _t); }
 	else if (step == 11) { @w = ProposeReclaimPenned(unit);   Perf::Add("want.reclpen", _t); }
@@ -3716,7 +3718,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				ranked.insertAt(0, cvfHw);
 			}
 			for (uint cvfNi = 1; cvfNi < ranked.length(); ++cvfNi) {   // the nano floor stays next, should the converter's Take fail
-				if ((ranked[cvfNi].kind != WK_NANO) || (ranked[cvfNi].spotId != NS_FLOOR))
+				if ((ranked[cvfNi].kind != WK_NANO) || ((ranked[cvfNi].spotId != NS_FLOOR) && (ranked[cvfNi].spotId != NS_YARDFLOOR)))   // apex-patch (local) 183
 					continue;
 				if (cvfNi > 1) {
 					Want@ cvfNw = ranked[cvfNi];
@@ -3733,7 +3735,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	}
 	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !cvfPush && !HardEStall()) {
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
-			if ((ranked[ri].kind != WK_NANO) || (ranked[ri].spotId != NS_FLOOR))
+			if ((ranked[ri].kind != WK_NANO) || ((ranked[ri].spotId != NS_FLOOR) && (ranked[ri].spotId != NS_YARDFLOOR)))   // apex-patch (local) 183: a yard's minimum is a floor too
 				continue;
 			if (ri > 0) {
 				Want@ fw = ranked[ri];

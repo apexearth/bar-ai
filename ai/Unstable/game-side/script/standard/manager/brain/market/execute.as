@@ -1285,11 +1285,18 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		return rt;
 	}
 	if (w.kind == WK_NANO) {
-		if (w.spotId == NS_YARD)
+		if ((w.spotId == NS_YARD) || (w.spotId == NS_YARDFLOOR)) {
+			// apex-patch (local) 183: a yard's minimum may open a site beside the yard while fewer than two rise there, outside
+			// patch 143's wave (the full gate); a request already on that ground is joined, not doubled. ACCEPTED: the
+			// concentration gate in Take (all live sites against the income's cap) still holds it.
+			bool yrMade = false;
+			const bool yrOpen = (w.spotId == NS_YARDFLOOR) && OnMap(w.pos) && (YrRising(w.pos) < 2)
+					&& (Requests::CoverFor(w.def, w.pos, 64.f) is null);
 			return OnMap(w.pos)
 					? Requests::Take(unit, w.def, Task::BuildType::NANO,
-						Task::Priority::NORMAL, w.pos, 64.f, SQUARE_SIZE * 4.f)
+						Task::Priority::NORMAL, w.pos, 64.f, SQUARE_SIZE * 4.f, yrMade, yrOpen)
 					: null;
+		}
 		// Nanos serve factories and big frames only (apexearth): the
 		// hungriest working line or the biggest uncovered build site takes
 		// the turret; failing either, it parks beside any factory.

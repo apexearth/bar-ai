@@ -11,6 +11,7 @@ const int NS_SINK = 4;
 const int NS_FARM = 5;
 const int NS_FLOOR = 6;
 const int NS_YARD = 7;   // beside a yard, at the exact spot priced: the land probe cannot place it
+const int NS_YARDFLOOR = 8;   // apex-patch (local) 183: a yard's own minimum: placed as NS_YARD, hoisted as NS_FLOOR
 
 // BARb's floor (apexearth 2026-09-11, twice: "we have to do at least that
 // good"; "factories with insufficient supporting nanos should have nanos as
@@ -105,7 +106,8 @@ int FloorGapAt(const AIFloat3& in fp, int d)
 	// 2026-09-22). The income arithmetic that stood here asked 26 m/s for
 	// the first turret and 44 for the second, which at 12-15 m/s per
 	// player held our first plant nano past minute 8.
-	if (!gantry && !aiFactoryMgr.isAssistRequired) {
+	// apex-patch (local) 183: while metal overflows a yard's minimum skips this second gate (the bank is not short)
+	if (!gantry && !aiFactoryMgr.isAssistRequired && !(yard && YrOn() && aiEconomyMgr.isMetalFull)) {
 		if (yard)
 			++gFloorYardAssist;
 		return 0;
@@ -113,6 +115,139 @@ int FloorGapAt(const AIFloat3& in fp, int d)
 	if (yard && (want > have))
 		++gFloorYardShort;
 	return want - have;
+}
+
+// apex-patch (local) 183 (spec docs/superpowers/specs/2026-12-20-apex-yard-ring-design.md): THE YARD'S OWN QUESTION. FactoryNanoShort names
+// the one plant with the largest gap, and beside a gantry's 40-250 a yard short by 9 never was; a yard's turret was marked NS_YARD, which
+// the nano floor hoist (NS_FLOOR only) did not take. A constructor that can build a floating turret now asks first for the nearest
+// own yard it can reach that is short; the want is that yard's turret at its whole drain, marked NS_YARDFLOOR (hoisted as a floor,
+// placed as NS_YARD). ACCEPTED: a yard that is still a frame is not asked (FactoryNanoShort sees frames, this does not); sea constructors
+// killed on the way are replaced by patches 145 and 180 and the ring stays short meanwhile.
+bool YrOn()
+{
+	return ai.GetTunable("apex_yard_ring", TUNE_YARD_RING) > 0.f;
+}
+
+// per def: 0 unknown, 1 builds no floating turret, 2 builds one (what the def can ever build, not what stands available now)
+array<int> gYrCan;
+bool YrCanFloat(int yrD)
+{
+	if ((yrD < 1) || (yrD > Catalog::gDefCount))
+		return false;
+	if (gYrCan.length() <= uint(Catalog::gDefCount))
+		gYrCan.resize(uint(Catalog::gDefCount + 1));
+	if (gYrCan[uint(yrD)] == 0) {
+		gYrCan[uint(yrD)] = 1;
+		const array<int>@ yrB = Catalog::BuildsOf(yrD);
+		for (uint yrI = 0; yrI < yrB.length(); ++yrI) {
+			if (Catalog::gFloater[yrB[yrI]] && IsNanoTurret(yrB[yrI])) {
+				gYrCan[uint(yrD)] = 2;
+				break;
+			}
+		}
+	}
+	return gYrCan[uint(yrD)] == 2;
+}
+
+// the turret requests live within reach of a yard: the ones rising (NanoHaveAt counts them with the standing ones)
+int YrRising(const AIFloat3& in yrP)
+{
+	int yrN = 0;
+	for (uint yrL = 0; yrL < Requests::gLive.length(); ++yrL) {
+		IUnitTask@ yrT = Requests::gLive[yrL];
+		if ((yrT is null) || yrT.IsDead() || (yrT.buildDef is null) || (yrT.GetBuildType() != Task::BuildType::NANO))
+			continue;
+		const AIFloat3 yrLp = yrT.GetBuildPos();
+		if (OnMap(yrLp) && (yrP.distance2D(yrLp) < 0.9f * Catalog::gBuildDist[int(yrT.buildDef.id)]))
+			++yrN;
+	}
+	return yrN;
+}
+
+// The nearest own yard (not a gantry, which has its own want) this constructor can reach and that is short: its gap, and where.
+// 0 when there is none, the switch is off, or the constructor builds no floating turret. FloorGapAt carries the gates (200 metal lost near
+// the yard, the engine's assist test) and counts its stats; those counters are put back so the nanowant line reads as before.
+int YardRingAsk(CCircuitUnit@ yrU, AIFloat3& out yrAt)
+{
+	if (!YrOn() || (yrU is null) || (yrU.circuitDef is null) || !YrCanFloat(int(yrU.circuitDef.id)))
+		return 0;
+	const int yrUd = int(yrU.circuitDef.id);
+	const AIFloat3 yrUp = yrU.GetPos(ai.frame);
+	const int yrS1 = gFloorYardLoss;
+	const int yrS2 = gFloorYardAssist;
+	const int yrS3 = gFloorYardShort;
+	int yrBest = 0;
+	float yrBestD = 0.f;
+	for (uint yrI = 0; yrI < Factory::gFacUnits.length(); ++yrI) {
+		CCircuitUnit@ yrF = Factory::gFacUnits[yrI];
+		if ((yrF is null) || (yrF.circuitDef is null))
+			continue;
+		const int yrFd = int(yrF.circuitDef.id);
+		if ((PlantClass(yrFd) != PC_WATER) || IsGantryDef(yrFd))
+			continue;
+		const AIFloat3 yrFp = yrF.GetPos(ai.frame);
+		if (!OnMap(yrFp))
+			continue;
+		const float yrDd = yrFp.distance2D(yrUp);
+		if ((yrBest > 0) && (yrDd >= yrBestD))
+			continue;
+		const int yrGap = FloorGapAt(yrFp, yrFd);
+		if ((yrGap <= 0) || !ai.CanDefReachAt(Catalog::Def(yrUd), yrUp, yrFp, Catalog::gBuildDist[yrUd]))
+			continue;
+		yrBest = yrGap;
+		yrBestD = yrDd;
+		yrAt = yrFp;
+	}
+	gFloorYardLoss = yrS1;
+	gFloorYardAssist = yrS2;
+	gFloorYardShort = yrS3;
+	return yrBest;
+}
+
+// Once a minute, each yard: its ring against its minimum, and the reason it is not growing.
+int gYrNextLog = 0;
+int gYrNoSiteAt = -999999;   // frame of the last yard want that found no water spot
+int gYrNoSite = 0;   // yard wants since the last line whose turret had no water spot in reach
+void YardRingLog()
+{
+	if (!YrOn() || (ai.frame < gYrNextLog))
+		return;
+	gYrNextLog = ai.frame + 60 * SECOND;
+	int yrHands = 0;
+	for (uint yrW = 0; yrW < gWorkers.length(); ++yrW) {
+		CCircuitUnit@ yrWu = gWorkers[yrW];
+		if ((yrWu !is null) && (yrWu.circuitDef !is null) && YrCanFloat(int(yrWu.circuitDef.id)))
+			++yrHands;
+	}
+	for (uint yrI = 0; yrI < Factory::gFacUnits.length(); ++yrI) {
+		CCircuitUnit@ yrF = Factory::gFacUnits[yrI];
+		if ((yrF is null) || (yrF.circuitDef is null))
+			continue;
+		const int yrFd = int(yrF.circuitDef.id);
+		if ((PlantClass(yrFd) != PC_WATER) || IsGantryDef(yrFd))
+			continue;
+		const AIFloat3 yrFp = yrF.GetPos(ai.frame);
+		if (!OnMap(yrFp))
+			continue;
+		const int yrTier = PlantTier(yrFd);
+		const int yrWant = SeaYardFloor(yrTier, (yrTier >= 3) ? 9 : ((yrTier == 2) ? 4 : 2));
+		const int yrHave = NanoHaveAt(yrFp);
+		string yrWhy = "ok";
+		if (LossNearM(yrFp, NanoMaxReach()) > 200.f)
+			yrWhy = "loss";
+		else if (!aiFactoryMgr.isAssistRequired && !aiEconomyMgr.isMetalFull)
+			yrWhy = "assist";
+		else if (yrHave >= yrWant)
+			yrWhy = "full";
+		else if (yrHands == 0)
+			yrWhy = "nohand";
+		else if (gYrNoSite > 0)
+			yrWhy = "nosite";
+		AiLog(Factory::T() + "apex: yard-ring t=" + ai.teamId + " yard=" + int(yrFp.x) + "," + int(yrFp.z)
+			+ " def=" + yrF.circuitDef.GetName() + " have=" + yrHave + " want=" + yrWant + " rising=" + YrRising(yrFp)
+			+ " hands=" + yrHands + " why=" + yrWhy);
+	}
+	gYrNoSite = 0;
 }
 
 // A yard stands in water, so its turrets float beside it: a floating turret
@@ -464,7 +599,17 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 	// The floor bids the turret's whole drain at the short factory; Decide
 	// hoists a floor-sourced want ahead of the draw.
 	AIFloat3 floorPos;
-	const int floorShort = FactoryNanoShort(floorPos);
+	int floorShort = FactoryNanoShort(floorPos);
+	// apex-patch (local) 183: a constructor that can build a floating turret asks for the nearest short yard first, apart from the other plants
+	YardRingLog();
+	{
+		AIFloat3 yrPos;
+		const int yrShort = YardRingAsk(unit, yrPos);
+		if ((yrShort > 0) && OnMap(yrPos)) {
+			floorPos = yrPos;
+			floorShort = yrShort;
+		}
+	}
 	const float floorNeed = ((floorShort > 0) && OnMap(floorPos)) ? 200.f * (7.f / 80.f) : 0.f;
 	if (floorNeed > over)
 		over = floorNeed;
@@ -562,6 +707,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 	const array<int>@ builds = Catalog::BuildsOf(uid);
 	const bool yardSite = WaterLineAt(site);
 	const bool sbSea = IsNavyDef(uid) || Catalog::gAmphib[uid];   // apex-patch (local) 145
+	const bool yrFloor = (src == NS_FLOOR) && yardSite && YrOn();   // apex-patch (local) 183: the floor stands at a yard
 	// A floating turret serves the yard, whichever line is neediest overall.
 	const AIFloat3 yardAt = yardSite ? site : NearestYard(unit.GetPos(ai.frame));
 	const float nanoFreeM = MetalFreeRate();
@@ -578,6 +724,11 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 				continue;
 			}
 			dSite = WetNanoSite(d, yardAt);
+			if (!OnMap(dSite) && yrFloor && Catalog::gFloater[d])
+			{
+				++gYrNoSite;   // apex-patch (local) 183: the log's nosite
+				gYrNoSiteAt = ai.frame;   // and SbRingMet's: a yard with no water spot left counts as met at 9
+			}
 			if (!OnMap(dSite) || !ai.CanDefReachAt(Catalog::Def(uid), unit.GetPos(ai.frame),
 					dSite, Catalog::gBuildDist[uid]))
 				continue;
@@ -629,6 +780,10 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 		// what the turrets we stand deliver: a seat whose nanos sit idle does not get the full absorb from the next one
 		if (ai.GetTunable("apex_nano_payback", TUNE_NANO_PAYBACK) > 0.f)
 			gainN *= 1.f - gNanoIdleShare;
+		// apex-patch (local) 183: a yard's minimum bids the turret's whole drain, as a plant's does: no cut of the
+		// energy or metal feed or of the idle turrets may price it out of the hoist
+		if (yrFloor)
+			gainN = Catalog::gBuildPower[d] * (7.f / 80.f);
 		Want c;
 		ValueOf(d, gainN, WalkSecTo(unit, dSite),
 				Catalog::gBuildPower[uid], c);
@@ -637,13 +792,14 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 			w.kind = WK_NANO;
 			@w.def = Catalog::Def(d);
 			w.pos = dSite;
-			w.spotId = (yardSite || Catalog::gFloater[d]) ? NS_YARD : src;
+			w.spotId = yrFloor ? NS_YARDFLOOR : ((yardSite || Catalog::gFloater[d]) ? NS_YARD : src);   // apex-patch (local) 183
 		}
 	}
 	// THE PLANT RULE ON THE NANO (his 10-20 ruling: a hand whose best buy cannot earn back its cost within the payback
 	// horizon helps a build instead). His 10-28 T1-only game: one seat stood 631 turrets at minute 35, 383 idle,
 	// bought at gain 0.06-0.26 m/s "over nothing" -- hours to repay -- and his game lagged.
-	if ((w.def !is null) && (ai.GetTunable("apex_nano_payback", TUNE_NANO_PAYBACK) > 0.f)) {
+	// apex-patch (local) 183: not a yard's minimum, which is owed whatever it pays back
+	if ((w.def !is null) && (w.spotId != NS_YARDFLOOR) && (ai.GetTunable("apex_nano_payback", TUNE_NANO_PAYBACK) > 0.f)) {
 		const float h = PayH();
 		if ((h > 1.f) && (w.gain * h < w.mCost + w.tCost)) {
 			++gNanoPaybackCut;

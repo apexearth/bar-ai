@@ -174,7 +174,8 @@ int SeaYardFloor(int sbTier, int sbBase)
 	int sbFl = sbF1;
 	if (sbTier >= 2) {
 		sbFl = int(ai.GetTunable("apex_yard_floor_t2", TUNE_YARD_FLOOR_T2));
-		for (uint sbI = 0; sbI < Factory::gFacUnits.length(); ++sbI) {
+		// apex-patch (local) 183: a T2 yard keeps its own 18; the gantry's 40-250 is a number no yard reaches, and SbRingMet never held
+		for (uint sbI = 0; (sbI < Factory::gFacUnits.length()) && !YrOn(); ++sbI) {
 			CCircuitUnit@ sbF = Factory::gFacUnits[sbI];
 			if ((sbF is null) || (sbF.circuitDef is null) || !IsGantryDef(int(sbF.circuitDef.id)))
 				continue;
@@ -210,8 +211,10 @@ bool SbRingMet(CCircuitUnit@ sbY)
 	if (ai.frame - gSbRingAt[uint(sbK)] >= 5 * SECOND) {
 		gSbRingAt[uint(sbK)] = ai.frame;
 		const int sbRt = PlantTier(int(sbY.circuitDef.id));
-		gSbRingOk[uint(sbK)] = (NanoHaveAt(sbY.GetPos(ai.frame))
-			>= SeaYardFloor(sbRt, (sbRt >= 3) ? 9 : ((sbRt == 2) ? 4 : 2)));
+		const int sbHave = NanoHaveAt(sbY.GetPos(ai.frame));
+		gSbRingOk[uint(sbK)] = (sbHave >= SeaYardFloor(sbRt, (sbRt >= 3) ? 9 : ((sbRt == 2) ? 4 : 2)))
+			// apex-patch (local) 183: a yard that found no water spot in the last minute counts as met at the T1 number
+			|| (YrOn() && (sbHave >= 9) && (ai.frame - gYrNoSiteAt < 60 * SECOND));
 	}
 	return gSbRingOk[uint(sbK)];
 }
