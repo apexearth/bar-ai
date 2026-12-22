@@ -1145,6 +1145,7 @@ void WorkerGone(Id id)
 	for (uint i = 0; i < gWorkerIds.length(); ++i) {
 		if (gWorkerIds[i] == id) {
 			CrewForget(int(id));
+			CnForget(int(id));   // apex-patch (local) 161
 			DefRoleForget(int(id));
 			gWorkerBorn.removeAt(i);
 			gWorkers.removeAt(i);

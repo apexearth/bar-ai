@@ -208,6 +208,7 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Market::ComSweep(); Perf::Add("up.comsweep", _t); }
 	} else if (c == 1) {
 		{ double _t = Perf::T0(); Market::CommWatch(); Perf::Add("up.commwatch", _t); }
+			{ double _t = Perf::T0(); Market::ConHelpTick(); Perf::Add("up.conhelp", _t); }   // apex-patch (local) 161
 		{ double _t = Perf::T0(); Market::UpdateStuckBuilds(); Perf::Add("up.stuck", _t); }
 		if (UpEvery(4, 1)) { double _t = Perf::T0(); Role::Resolve(); Perf::Add("up.role", _t); }
 		{ double _t = Perf::T0(); Brain::UpdateFacQueues(); Perf::Add("up.facqueue", _t); }

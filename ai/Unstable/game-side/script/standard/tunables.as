@@ -1858,6 +1858,12 @@ const float TUNE_COM_CLOAK_R = 3.f;   // apex-patch (local) 160: cloak guard rea
 const float TUNE_COM_CLOAK_E = 300.f;   // apex-patch (local) 160: the guard cloaks at his D-gun cost plus this much energy, and drops it below the D-gun cost
 const float TUNE_COM_CLOAK_M = 1500.f;   // apex-patch (local) 160: an armed mobile enemy of this metal cost also draws the cloak
 const float TUNE_COM_BUSY = 1.f;   // [toggle 0/1] apex-patch (local) 160: an idle commander assists or guards inside the base (0 = off)
+const float TUNE_CON_HELP = 1.f;   // [toggle 0/1] apex-patch (local) 161: a constructor that waits assists a busy one, guards a factory with a queue, or patrols the base (0 = off)
+const float TUNE_CON_HELP_S = 10.f;   // apex-patch (local) 161: seconds a constructor waits before it helps
+const float TUNE_CON_HELP_R = 1500.f;   // apex-patch (local) 161: reach to a job or factory to help (twice for air)
+const float TUNE_CON_HELP_MAX = 6.f;   // apex-patch (local) 161: helpers one constructor's job takes at most
+const float TUNE_CON_HELP_FAC_MAX = 4.f;   // apex-patch (local) 161: helpers one factory takes at most
+const float TUNE_CON_HELP_HOLD_S = 20.f;   // apex-patch (local) 161: seconds a help order holds before the unit is stopped and elected again
 const float TUNE_COM_BUSY_FROM_S = 180.f;   // apex-patch (local) 160: game seconds from which an idle commander is put to work
 const float TUNE_HANDS_RICH = 1.f;   // [toggle 0/1] apex-patch (local) 154: while the bank is rich, hands are bought by the metal pull, not held by the army share, and the converter floor pauses (0 = off)
 const float TUNE_HANDS_PULL_FRAC = 0.6f;   // apex-patch (local) 154: a rich bank buys hands while the metal pull is under this share of the income

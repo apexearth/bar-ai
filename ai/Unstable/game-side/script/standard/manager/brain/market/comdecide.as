@@ -1209,6 +1209,313 @@ void CbTick(CCircuitUnit@ cbU, const AIFloat3& in cbP, int cbTt, int cbQ, bool c
 	gCbIdleFrom = -1;
 	CbLog(cbWas, cbNow, cbBest.circuitDef.GetName());
 }
+//------------------------------------------------------------------------------
+// apex-patch (local) 161 (spec docs/superpowers/specs/2026-12-19-apex-con-help-design.md): A CONSTRUCTOR THAT WAITS HELPS. User
+// 2026-12-19: "if they are waiting for something for more than 10 seconds, they should assist nearby constructors rather than being
+// idle"; "constructors in bases waiting ... either assist building or factory production until needed to do something again".
+// Below the election: a hand (not the commander, not a rezzer) with no job, a wait task or a still build task, no orders and no
+// movement for apex_con_help_s guards a busy constructor, else a factory with a queue, else patrols the base. Each is a timed hold:
+// the raw order leaves his task IDLE, so the builder tick still elects him (a forced hoist or any real job takes him at once),
+// and at the end of the hold he is stopped (as 109's ChEnd and 160's release do) and elected again.
+//------------------------------------------------------------------------------
+const int CN_N = 32001;
+array<int> gCnIdleFrom(CN_N, -1);
+array<int> gCnHoldTo(CN_N, 0);
+array<int> gCnKind(CN_N, 0);   // 0 none, 1 guarding a constructor, 2 guarding a factory, 3 patrolling
+array<int> gCnTgt(CN_N, -1);
+array<int> gCnTryTo(CN_N, 0);   // no new assignment before this frame (a patrol point that failed)
+array<float> gCnPx(CN_N, 0.f);
+array<float> gCnPz(CN_N, 0.f);
+int gCnNextAt = 0;
+int gCnSumAt = 0;
+int gCnHelped = 0;
+float gCnIdleS = 0.f;
+
+// a dead hand's slot is reused by a later unit id: clear every field (WorkerGone, with CrewForget)
+void CnForget(int cnId)
+{
+	if ((cnId < 0) || (cnId >= CN_N))
+		return;
+	gCnIdleFrom[cnId] = -1;
+	gCnHoldTo[cnId] = 0;
+	gCnKind[cnId] = 0;
+	gCnTgt[cnId] = -1;
+	gCnTryTo[cnId] = 0;
+	gCnPx[cnId] = 0.f;
+	gCnPz[cnId] = 0.f;
+}
+
+bool CnOn()
+{
+	return ai.GetTunable("apex_con_help", TUNE_CON_HELP) > 0.f;
+}
+
+// how many hands hold this target for this reason (the asker included once it holds)
+int CnHelpers(int cnTgt, int cnKind)
+{
+	int cnN = 0;
+	for (uint cnI = 0; cnI < gWorkers.length(); ++cnI) {
+		CCircuitUnit@ cnW = gWorkers[cnI];
+		if (cnW is null)
+			continue;
+		const int cnId = int(cnW.id);
+		if ((cnId >= 0) && (cnId < CN_N) && (gCnKind[cnId] == cnKind) && (gCnTgt[cnId] == cnTgt))
+			++cnN;
+	}
+	return cnN;
+}
+
+// Seconds of work left on what this constructor is doing now at its build power plus cnHelp hands, or -1 when it is not at it.
+// Reclaims and plant frames count double in the choice (cnPlant).
+float CnLeft(CCircuitUnit@ cnW, int cnHelp, bool &out cnPlant)
+{
+	cnPlant = false;
+	if ((cnW is null) || (cnW.circuitDef is null))
+		return -1.f;
+	IUnitTask@ cnT = cnW.task;
+	if ((cnT is null) || (int(cnT.GetType()) != int(Task::Type::BUILDER)) || (cnW.CmdQueueSize() <= 0))
+		return -1.f;
+	const int cnBt = int(cnT.GetBuildType());
+	if ((cnBt == int(Task::BuildType::PATROL)) || (cnBt == int(Task::BuildType::GUARD)) || (cnBt == int(Task::BuildType::WAIT)))
+		return -1.f;
+	const int cnWd = int(cnW.circuitDef.id);
+	const float cnBp = Catalog::gBuildPower[cnWd] * float(1 + cnHelp);
+	if (cnBp <= 0.f)
+		return -1.f;
+	const AIFloat3 cnAt = cnT.GetBuildPos();
+	if (OnMap(cnAt) && (cnW.GetPos(ai.frame).distance2D(cnAt) > Catalog::gBuildDist[cnWd] + 96.f))
+		return -1.f;   // still walking to it
+	if (cnT.buildDef !is null) {
+		CCircuitUnit@ cnF = cnT.target;
+		if ((cnF is null) || (cnF.GetHealthPercent() >= 1.f))
+			return -1.f;   // no frame yet, or finished
+		const int cnD = int(cnT.buildDef.id);
+		cnPlant = IsPlant(cnD) || BigEcoDef(cnD);
+		return Catalog::gBuildTime[cnD] * (1.f - cnF.GetHealthPercent()) / cnBp;
+	}
+	if ((cnBt == int(Task::BuildType::RECLAIM)) || (cnBt == int(Task::BuildType::RESURRECT)) || (cnBt == int(Task::BuildType::REPAIR))) {
+		cnPlant = (cnBt == int(Task::BuildType::RECLAIM));
+		return 60.f / float(1 + cnHelp);   // the work is not measured here: more hands cut it
+	}
+	return -1.f;
+}
+
+// the post to patrol: 159's most-raided sector's post, else halfway from the base centre to the nearest factory
+bool CnPatrolAt(const AIFloat3& in cnFrom, AIFloat3& out cnP)
+{
+	if (!Base::gAnchorSet)
+		return false;
+	cnP = Base::gAnchor;
+	if (RdpBooking()) {
+		float cnBest = 0.f;
+		int cnSec = -1;
+		for (uint cnK = 0; cnK < 16; ++cnK) {
+			if (gRdmLast[cnK] < 0)
+				continue;
+			const float cnL = RdpLostNow(cnK);
+			if (cnL > cnBest) {
+				cnBest = cnL;
+				cnSec = int(cnK / 2);
+			}
+		}
+		if (cnSec >= 0) {
+			cnP = RdpPostAt(cnSec);
+			return OnMap(cnP);
+		}
+	}
+	float cnBd = 1.0e9f;
+	for (uint cnI = 0; cnI < Factory::gFacUnits.length(); ++cnI) {
+		CCircuitUnit@ cnF = Factory::gFacUnits[cnI];
+		if ((cnF is null) || (cnF.circuitDef is null))
+			continue;
+		const AIFloat3 cnFp = cnF.GetPos(ai.frame);
+		const float cnK = cnFp.distance2D(cnFrom);
+		if ((cnK < cnBd) && (cnFp.distance2D(Base::gAnchor) <= BaseR())) {
+			cnBd = cnK;
+			cnP = (Base::gAnchor + cnFp) * 0.5f;
+		}
+	}
+	return OnMap(cnP);
+}
+
+void CnLog(CCircuitUnit@ cnU, const string& in cnAct, const string& in cnTgt, float cnLeft, int cnHelp)
+{
+	AiLog(Factory::T() + "apex: con-help t=" + ai.teamId + " u=" + cnU.id + " act=" + cnAct + " target=" + cnTgt
+		+ " left=" + int(cnLeft) + " helpers=" + cnHelp);
+}
+
+// End a hold; stop = hand him back to the election (idle, as 160's release does)
+void CnRelease(CCircuitUnit@ cnU, bool cnStop)
+{
+	const int cnId = int(cnU.id);
+	gCnKind[cnId] = 0;
+	gCnTgt[cnId] = -1;
+	gCnIdleFrom[cnId] = -1;
+	if (cnStop)
+		cnU.CmdStop();
+}
+
+// The first fallback that fits; true when an order went out.
+bool CnAssign(CCircuitUnit@ cnU, const AIFloat3& in cnPos)
+{
+	const int cnId = int(cnU.id);
+	float cnR = ai.GetTunable("apex_con_help_r", TUNE_CON_HELP_R);
+	if (cnU.circuitDef.IsAbleToFly())
+		cnR *= 2.f;
+	const int cnMax = int(ai.GetTunable("apex_con_help_max", TUNE_CON_HELP_MAX));
+	const float cnWalk = ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S) * 2.f;
+	CCircuitUnit@ cnBest = null;
+	float cnBestS = -1.0e9f;
+	float cnBestLeft = 0.f;
+	int cnBestHelp = 0;
+	for (uint cnI = 0; cnI < gWorkers.length(); ++cnI) {
+		CCircuitUnit@ cnW = gWorkers[cnI];
+		if ((cnW is null) || (cnW is cnU) || (cnW.circuitDef is null))
+			continue;
+		const AIFloat3 cnWp = cnW.GetPos(ai.frame);
+		const float cnK = cnWp.distance2D(cnPos);
+		if (cnK > cnR)
+			continue;
+		const int cnH = CnHelpers(int(cnW.id), 1);
+		if (cnH >= cnMax)
+			continue;
+		bool cnPlant = false;
+		const float cnL = CnLeft(cnW, cnH, cnPlant);
+		if ((cnL <= 10.f) || Builder::SiteLiveHot(cnWp) || Builder::InEnemyReach(cnWp))
+			continue;
+		if (!FloorCanReach(cnU, cnWp) || (WalkSecTo(cnU, cnWp) > cnWalk))
+			continue;   // 161 review: the election's own reach and walk tests
+		const float cnS = cnL * (cnPlant ? 2.f : 1.f) - cnK * 0.001f;
+		if (cnS > cnBestS) {
+			cnBestS = cnS;
+			@cnBest = cnW;
+			cnBestLeft = cnL;
+			cnBestHelp = cnH;
+		}
+	}
+	string cnAct = "assist";
+	int cnKind = 1;
+	if (cnBest is null) {
+		cnAct = "factory";
+		cnKind = 2;
+		float cnBd = cnR;
+		const int cnFMax = int(ai.GetTunable("apex_con_help_fac_max", TUNE_CON_HELP_FAC_MAX));
+		for (uint cnI = 0; cnI < Factory::gFacUnits.length(); ++cnI) {
+			CCircuitUnit@ cnF = Factory::gFacUnits[cnI];
+			if ((cnF is null) || !CbTargetOk(cnF, true))
+				continue;
+			const AIFloat3 cnFp = cnF.GetPos(ai.frame);
+			const float cnK = cnFp.distance2D(cnPos);
+			if ((cnK >= cnBd) || !FloorCanReach(cnU, cnFp) || (WalkSecTo(cnU, cnFp) > cnWalk) || Builder::InEnemyReach(cnFp))
+				continue;
+			const int cnH = CnHelpers(int(cnF.id), 2);
+			if (cnH >= cnFMax)
+				continue;
+			cnBd = cnK;
+			@cnBest = cnF;
+			cnBestLeft = 0.f;
+			cnBestHelp = cnH;
+		}
+	}
+	AIFloat3 cnP;
+	if (cnBest is null) {   // 161 review: the patrol point is proven before anything is let go or ordered
+		if (!CnPatrolAt(cnPos, cnP) || Builder::SiteLiveHot(cnP) || Builder::InEnemyReach(cnP)) {
+			gCnTryTo[cnId] = ai.frame + 30 * SECOND;
+			return false;
+		}
+	}
+	IUnitTask@ cnT = cnU.task;
+	if ((cnT !is null) && (int(cnT.GetType()) != int(Task::Type::IDLE)))
+		cnT.RemoveUnit(cnU);   // a wait task or a still build task: let it go
+	if (cnBest !is null) {
+		cnU.CmdGuard(cnBest);
+		gCnKind[cnId] = cnKind;
+		gCnTgt[cnId] = int(cnBest.id);
+		CnLog(cnU, cnAct, (cnBest.circuitDef is null) ? "-" : cnBest.circuitDef.GetName(), cnBestLeft, cnBestHelp + 1);
+	} else {
+		cnU.CmdPatrolTo(cnP);
+		gCnKind[cnId] = 3;
+		gCnTgt[cnId] = -1;
+		CnLog(cnU, "patrol", "" + int(cnP.x) + "," + int(cnP.z), 0.f, 0);
+	}
+	gCnHoldTo[cnId] = ai.frame + int(ai.GetTunable("apex_con_help_hold_s", TUNE_CON_HELP_HOLD_S)) * SECOND;
+	gCnIdleFrom[cnId] = -1;
+	++gCnHelped;
+	return true;
+}
+
+// Once a second from the update tick (main.as), after CommWatch.
+void ConHelpTick()
+{
+	if (ai.frame < gCnNextAt)
+		return;
+	gCnNextAt = ai.frame + SECOND;
+	const bool cnOn = CnOn();
+	const int cnWaitF = int(ai.GetTunable("apex_con_help_s", TUNE_CON_HELP_S)) * SECOND;
+	const int cnHoldF = int(ai.GetTunable("apex_con_help_hold_s", TUNE_CON_HELP_HOLD_S)) * SECOND;
+	bool cnDone = false;
+	for (uint cnI = 0; cnI < gWorkers.length(); ++cnI) {
+		CCircuitUnit@ cnU = gWorkers[cnI];
+		if ((cnU is null) || (cnU.circuitDef is null) || !cnU.circuitDef.IsMobile())
+			continue;
+		const int cnId = int(cnU.id);
+		if ((cnId < 0) || (cnId >= CN_N))
+			continue;
+		const AIFloat3 cnPos = cnU.GetPos(ai.frame);
+		const float cnMoved = (gCnPx[cnId] == 0.f) ? 999.f : cnPos.distance2D(AIFloat3(gCnPx[cnId], 0.f, gCnPz[cnId]));
+		gCnPx[cnId] = cnPos.x;
+		gCnPz[cnId] = cnPos.z;
+		if (cnU.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || Builder::IsRezzer(cnU))
+			continue;
+		IUnitTask@ cnT = cnU.task;
+		const int cnTt = (cnT is null) ? -1 : int(cnT.GetType());
+		if (gCnKind[cnId] > 0) {
+			if ((cnTt >= 0) && (cnTt != int(Task::Type::IDLE))) {
+				CnRelease(cnU, false);   // a job came: a forced order or the election took him
+			} else if (ai.frame >= gCnHoldTo[cnId]) {
+				CnRelease(cnU, true);
+			} else if (Builder::SiteLiveHot(cnPos) || Builder::InEnemyReach(cnPos)) {
+				CnRelease(cnU, true);   // 161 review: the ground under him turned hot
+			} else if ((cnU.CmdQueueSize() <= 0) && (ai.frame - (gCnHoldTo[cnId] - cnHoldF) >= 2 * SECOND)) {
+				CnRelease(cnU, true);   // the order is gone: his guard target died
+			} else if ((gCnKind[cnId] <= 2) && ai.GetTeamUnit(Id(gCnTgt[cnId])) !is null
+				&& (Builder::SiteLiveHot(ai.GetTeamUnit(Id(gCnTgt[cnId])).GetPos(ai.frame))
+					|| Builder::InEnemyReach(ai.GetTeamUnit(Id(gCnTgt[cnId])).GetPos(ai.frame)))) {
+				CnRelease(cnU, true);   // the target's ground is hot
+			} else if (gCnKind[cnId] == 1) {
+				bool cnPl = false;
+				CCircuitUnit@ cnTg = ai.GetTeamUnit(Id(gCnTgt[cnId]));
+				const float cnL = CnLeft(cnTg, CnHelpers(gCnTgt[cnId], 1), cnPl);
+				if (cnL < 3.f)
+					CnRelease(cnU, true);   // the helped job ended or its builder left
+			} else if (gCnKind[cnId] == 2) {
+				if (!CbTargetOk(ai.GetTeamUnit(Id(gCnTgt[cnId])), true))
+					CnRelease(cnU, true);
+			}
+			continue;
+		}
+		const bool cnWaiting = ((cnTt < 0) || (cnTt == int(Task::Type::IDLE)) || (cnTt == int(Task::Type::WAIT))
+			|| (cnTt == int(Task::Type::BUILDER))) && (cnU.CmdQueueSize() <= 0) && (cnMoved < 8.f);
+		if (!cnWaiting) {
+			gCnIdleFrom[cnId] = -1;
+			continue;
+		}
+		if (gCnIdleFrom[cnId] < 0)
+			gCnIdleFrom[cnId] = ai.frame;
+		gCnIdleS += 1.f;
+		if (!cnOn || cnDone || (ai.frame < gCnTryTo[cnId]) || (ai.frame - gCnIdleFrom[cnId] < cnWaitF) || Builder::InEnemyReach(cnPos))
+			continue;
+		if (CnAssign(cnU, cnPos))
+			cnDone = true;   // one hand per tick
+	}
+	if (ai.frame >= gCnSumAt) {
+		gCnSumAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: con-help-sum t=" + ai.teamId + " helped=" + gCnHelped + " idleS=" + int(gCnIdleS));
+		gCnHelped = 0;
+		gCnIdleS = 0.f;
+	}
+}
+
 // True while a hunt or a step away holds him: CommWatch then leaves him alone.
 bool ChTick(CCircuitUnit@ u)
 {
