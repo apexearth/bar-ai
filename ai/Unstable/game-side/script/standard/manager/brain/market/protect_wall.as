@@ -1498,6 +1498,7 @@ bool HfKeepWhy(const string& in hkWhy)
 	return (hkWhy == "heavyfront") || (hkWhy == "heavyscreen") || (hkWhy == "leaktower")
 		|| (hkWhy == "raidpost")   // apex-patch (local) 159
 		|| (hkWhy == "spillfront")   // apex-patch (local) 249
+		|| (hkWhy == "spilloutpost")   // apex-patch (local) 250
 		|| (hkWhy == "comllt")   // apex-patch (local) 113
 		|| (hkWhy == "gantguard")   // apex-patch (local) 142
 		|| (hkWhy == "isthbeach")   // apex-patch (local) 198: the beach turrets

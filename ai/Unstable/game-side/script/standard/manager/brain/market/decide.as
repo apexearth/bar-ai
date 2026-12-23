@@ -3665,6 +3665,15 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			coverPush = true;
 		}
 	}
+	// apex-patch (local) 250: rung 4 of the spill ladder: an outpost hand's kit, a T2 plant first, then a fusion-class generator (SpoWant, outpost_grow.as)
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && (OgrAskSlot(unit) >= 0)) {
+		Want@ spoHoist = SpoWant(unit);
+		if (spoHoist !is null) {
+			ranked.insertAt(0, spoHoist);
+			why = "spilloutpost";
+			coverPush = true;
+		}
+	}
 	// apex-patch (local) 111: a stronger tower where enemy ground units have been killing our buildings
 	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && LwOn()) {
 		LwRefresh();
@@ -4808,6 +4817,8 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 				HfNoteOrder(ranked[i].pos, why == "heavyfront");
 			if ((depth == 0) && (why == "spillfront"))   // apex-patch (local) 249
 				SpfrNoteOrder(ranked[i].kind == WK_PROTECT);
+			if ((depth == 0) && (why == "spilloutpost"))   // apex-patch (local) 250: the 10 s gap runs from the order, not the offer
+				SpoNoteOrder(OgrAskSlot(unit));
 			if ((depth == 0) && (why == "comllt")) {   // apex-patch (local) 113
 				gCfLltDone = true;
 				gCfLltAt = ai.frame;
@@ -4917,6 +4928,9 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f))
 							// apex-patch (local) 249: the front's dome keeps its order on re-election like the heavy it shields
 							|| ((why == "spillfront") && (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_SHIELD)
+								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f))
+							// apex-patch (local) 250: the outpost kit's plant or generator keeps its order on re-election (a price of 1 would lose it)
+							|| ((why == "spilloutpost") && ((ranked[i].kind == WK_PLANT) || (ranked[i].kind == WK_ENERGY))
 								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f)));
 				// The walk this job started with, so a later election can ask
 				// how much of it has already been paid.
