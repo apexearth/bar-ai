@@ -1608,6 +1608,89 @@ void ConvFloorLog()
 }
 
 //------------------------------------------------------------------------------
+// apex-patch (local) 247 (spec docs/superpowers/specs/2026-12-22-apex-spill-sink-design.md) part 1: THE SPILL FLAG. A 30 s EMA of the seat's
+// metal bank fraction, stepped at most once a second by whoever asks (ConvFloorTick is lazy and returns early with the floor off, so the
+// flag steps itself). On at apex_spill_on, off under apex_spill_off, its last state between. MStor <= 1 reads 0. 0 = never on.
+//------------------------------------------------------------------------------
+// ACCEPTED: the flag reads this seat's own bank; its overflow may only be filling an ally's, so converters pause a little early (Alex chose the seat trigger)
+float gSpEma = 0.f;
+int gSpAt = -1;
+bool gSpOn = false;
+int gSpLogAt = 0;
+int gSpPaused = 0;      // converter elections refused while spilling, since the last spill-conv line (part 2)
+string gSpPick = "gap"; // the plant class FactoryNanoShort picked (part 4)
+
+bool SpillSwitch()
+{
+	return ai.GetTunable("apex_spill", TUNE_SPILL) > 0.f;
+}
+
+void SpillTick()
+{
+	if (!SpillSwitch()) {
+		gSpOn = false;
+		gSpEma = 0.f;
+		gSpAt = -1;
+		return;
+	}
+	if ((gSpAt >= 0) && (ai.frame < gSpAt + SECOND))
+		return;
+	// the EMA starts at 0 on purpose (the bank is full at frame 0), so the flag takes about 70 s to turn on from a full bank
+	const float spSt = Eco::MStor();
+	const float spFrac = (spSt > 1.f) ? (Eco::MCur() / spSt) : 0.f;
+	// the first step moves the EMA one second's worth; a reader back after a silence steps by the time gone, at most the whole 30 s
+	float spK = (gSpAt < 0) ? (1.f / 30.f) : (float(ai.frame - gSpAt) / float(SECOND) / 30.f);
+	if (spK > 1.f)
+		spK = 1.f;
+	gSpAt = ai.frame;
+	gSpEma += (spFrac - gSpEma) * spK;
+	const bool spWas = gSpOn;
+	if (gSpEma >= ai.GetTunable("apex_spill_on", TUNE_SPILL_ON))
+		gSpOn = true;
+	else if (gSpEma < ai.GetTunable("apex_spill_off", TUNE_SPILL_OFF))
+		gSpOn = false;
+	if ((gSpOn != spWas) || (gSpOn && (ai.frame >= gSpLogAt))) {
+		gSpLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: spill t=" + ai.teamId + " " + (gSpOn ? "on" : "off") + " ema=" + formatFloat(gSpEma, "", 0, 2)
+			+ " cur=" + int(Eco::MCur()) + " stor=" + int(spSt));
+		if (gSpOn)
+			AiLog(Factory::T() + "apex: spill-conv t=" + ai.teamId + " asks=" + gSpPaused);
+		gSpPaused = 0;
+	}
+}
+
+bool SpillOn()
+{
+	SpillTick();
+	return gSpOn;
+}
+
+bool SpillConvStop()
+{
+	return SpillOn() && (ai.GetTunable("apex_spill_conv_stop", TUNE_SPILL_CONV_STOP) > 0.f);
+}
+
+bool SpillENow()
+{
+	return SpillOn() && (ai.GetTunable("apex_spill_e_now", TUNE_SPILL_E_NOW) > 0.f);
+}
+
+bool SpillNano()
+{
+	return SpillOn() && (ai.GetTunable("apex_spill_nano", TUNE_SPILL_NANO) > 0.f);
+}
+
+// where ConvUseE reads the converters' draw from (the nanowant log, part 3)
+string SpillCvSrc()
+{
+	if (Eco::gOn && (Eco::gConvUse >= 0.f))
+		return "posed";
+	if ((ai.GetTeamRulesParam("mmUse", -1.f) >= 0.f) && (ai.GetTunable("apex_e_realize", TUNE_E_REALIZE) > 0.f))
+		return "mmUse";
+	return "fallback";
+}
+
+//------------------------------------------------------------------------------
 // apex-patch (local) 164 (spec docs/superpowers/specs/2026-12-19-apex-conv-slider-design.md): BUILD CONVERTERS UNTIL THE BANK SITS AT THE
 // SLIDER (user 2026-12-19: "converters should be built until energy conversion slider is hit, they will turn off themselves"). Isthmus
 // t8: bank 96% against a 0.75 slider, floor excess=2084, 158's conv-tier gap=-600, bankRefused=262, nothing in flight. The two figures
@@ -2161,6 +2244,8 @@ bool ConvFloorShortRaw()
 bool ConvFloorShort()
 {
 	if (HandsRichConvPause())   // apex-patch (local) 165
+		return false;
+	if (SpillConvStop())   // apex-patch (local) 247: matters only with 247b / 239, whose reactor floor reads this (ConvFloorWant is reached only after the spill pause here); its convshort stand-down lifts while spilling
 		return false;
 	return ConvFloorShortRaw();
 }
@@ -2826,6 +2911,17 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	}
 	if (HandsRichConvPause())   // apex-patch (local) 165
 		return w;   // apex-patch (local) 154: a rich bank orders no new makers (and eats none: 147's no-reclaim rule holds)
+	if (SpillConvStop()) {   // apex-patch (local) 247: the seat's metal bank is full, so a converter's metal would be thrown away; the standing ones stay
+		// ACCEPTED: a converter already ordered finishes (about one converter's metal); cancelling frames would waste what was spent
+		// ACCEPTED: energy overflowing while metal is also full has no converter this rung (a converter's output would spill too)
+		++gSpPaused;
+		if (!GunEarlyOn()) {   // the early case asked above; the late gun store is asked here (unlike 165's pause, which skips it)
+			Want@ spGs = GunStoreWant(unit);
+			if (spGs !is null)
+				return spGs;
+		}
+		return w;
+	}
 	if (!GunEarlyOn()) {   // apex-patch (local) 99r: a starved super gun needs a bank that holds its shot; 233: moved up (above) while apex_gun_store_early is on
 		Want@ gsW = GunStoreWant(unit);
 		if (gsW !is null)

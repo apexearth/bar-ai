@@ -32,9 +32,24 @@ bool NanoBareOn()
 // apex-patch (local) 235: scope is the asking hand's outpost slot (-1 home); -2 asks for no scope (today's rule). With the switch on and a scope
 // given, only the plants on that scope's ground are looked at, and a bare plant (short, no turret in reach) beats any plant that has one.
 // ACCEPTED: a plant with one turret but under its minimum still waits behind the gantry (the user chose "bare plants first", not a round-robin).
+// apex-patch (local) 247 part 4: the class a plant with a gap ranks as while its seat spills: 3 bare (235), 2 gantry, 1 T2 plant, 0 the rest
+int SpillRank(int spD, bool spBare)
+{
+	if (spBare)
+		return 3;
+	// ACCEPTED: a gantry with a large gap absorbs every spill nano until full; T2 labs wait (Alex chose gantry first)
+	if (IsGantryDef(spD))
+		return 2;
+	return (PlantTier(spD) == 2) ? 1 : 0;
+}
+
 int FactoryNanoShort(AIFloat3& out at, int scope = -2)
 {
 	int worst = 0;
+	const bool spOn = SpillNano();   // apex-patch (local) 247
+	int spBestRank = -1;
+	int spBestHave = 0;
+	gSpPick = "gap";
 	gFloorYardLoss = 0;
 	gFloorYardAssist = 0;
 	gFloorYardShort = 0;
@@ -52,7 +67,18 @@ int FactoryNanoShort(AIFloat3& out at, int scope = -2)
 			continue;   // apex-patch (local) 235: another base's plant is that base's hands' to serve
 		const int gap = FloorGapAt(fp, int(f.circuitDef.id));
 		const bool bfBare = bfOn && (gap > 0) && (NanoHaveAt(fp) == 0);   // apex-patch (local) 235
-		if (bfOn ? ((gap > 0) && ((bfBare != bfWorstBare) ? bfBare : (gap > worst))) : (gap > worst)) {   // apex-patch (local) 235
+		if (spOn) {   // apex-patch (local) 247: bare (235) > gantry with a gap > the T2 plant with the fewest nanos in reach (ties: larger gap) > largest gap
+			if (gap > 0) {
+				const int spRk = SpillRank(int(f.circuitDef.id), bfBare);
+				const int spHv = (spRk == 1) ? NanoHaveAt(fp) : 0;
+				if ((spRk > spBestRank) || ((spRk == spBestRank) && ((spRk == 1) ? ((spHv < spBestHave) || ((spHv == spBestHave) && (gap > worst))) : (gap > worst)))) {
+					worst = gap;
+					at = fp;
+					spBestRank = spRk;
+					spBestHave = spHv;
+				}
+			}
+		} else if (bfOn ? ((gap > 0) && ((bfBare != bfWorstBare) ? bfBare : (gap > worst))) : (gap > worst)) {   // apex-patch (local) 235
 			worst = gap;
 			at = fp;
 			bfWorstBare = bfBare;
@@ -64,13 +90,27 @@ int FactoryNanoShort(AIFloat3& out at, int scope = -2)
 			continue;   // apex-patch (local) 235
 		const int gap = FloorGapAt(gPlantFramePos[k], gPlantFrameDef[k]);
 		const bool bfBareF = bfOn && (gap > 0) && (NanoHaveAt(gPlantFramePos[k]) == 0);   // apex-patch (local) 235
-		if (bfOn ? ((gap > 0) && ((bfBareF != bfWorstBare) ? bfBareF : (gap > worst))) : (gap > worst)) {   // apex-patch (local) 235
+		if (spOn) {   // apex-patch (local) 247: as above, frames take part
+			if (gap > 0) {
+				const int spRkF = SpillRank(gPlantFrameDef[k], bfBareF);
+				const int spHvF = (spRkF == 1) ? NanoHaveAt(gPlantFramePos[k]) : 0;
+				if ((spRkF > spBestRank) || ((spRkF == spBestRank) && ((spRkF == 1) ? ((spHvF < spBestHave) || ((spHvF == spBestHave) && (gap > worst))) : (gap > worst)))) {
+					worst = gap;
+					at = gPlantFramePos[k];
+					gFloorFrame = 1;
+					spBestRank = spRkF;
+					spBestHave = spHvF;
+				}
+			}
+		} else if (bfOn ? ((gap > 0) && ((bfBareF != bfWorstBare) ? bfBareF : (gap > worst))) : (gap > worst)) {   // apex-patch (local) 235
 			worst = gap;
 			at = gPlantFramePos[k];
 			gFloorFrame = 1;
 			bfWorstBare = bfBareF;
 		}
 	}
+	if (spOn && (worst > 0))
+		gSpPick = (spBestRank == 3) ? "bare" : ((spBestRank == 2) ? "gantry" : ((spBestRank == 1) ? "t2" : "gap"));   // apex-patch (local) 247
 	return worst;
 }
 
@@ -115,6 +155,12 @@ int FloorGapAt(const AIFloat3& in fp, int d)
 	const bool yard = PlantClass(d) == PC_WATER;
 	if (yard && !gantry)
 		want = SeaYardFloor(tier, want);   // apex-patch (local) 145: the yard's own minimum
+	// apex-patch (local) 247: while the seat's metal spills a T2 plant (a T2 yard too, if its own floor is lower) wants more nanos; the gantry and T1 are unchanged
+	if (!gantry && (tier == 2) && SpillNano()) {
+		const int spT2 = int(ai.GetTunable("apex_spill_nano_t2", TUNE_SPILL_NANO_T2));
+		if (want < spT2)
+			want = spT2;
+	}
 	if (LossNearM(fp, NanoMaxReach()) > 200.f) {
 		if (yard)
 			++gFloorYardLoss;
@@ -643,10 +689,14 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 	// momentary pull -- a lull between jobs priced turrets that then ran stalled.
 	float nanoSpareE = Eco::EInc() + EMakeInFlight();
 	float eDem = 0.f, eFlight = 0.f, eBank = 0.f;
+	float spNowDem = 0.f;   // apex-patch (local) 247: the pull now, without the converters, before the held peak
 	{
 		TrackEPull();
 		float dem = Eco::EPull() - ConvUseE();
-		if (dem < gEDemandPk)
+		spNowDem = dem;
+		// apex-patch (local) 247: while the metal bank spills the demand is what is pulled now, not the peak held for minutes
+		// ACCEPTED: a build burst then a lull reads high spare, and a nano may be ordered that later runs stalled; with the metal bank full that costs only spilled metal
+		if ((dem < gEDemandPk) && !SpillENow())
 			dem = gEDemandPk;
 		eDem = dem;
 		eFlight = EDrainInFlight() + LineDrainE();
@@ -695,7 +745,9 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 			+ " mfree=" + formatFloat(MetalFreeRate(), "", 0, 1) + " metalCut=" + gNanoMetalCut
 			+ " eSpare=" + int(nanoSpareE) + "(inc " + int(Eco::EInc()) + " dem " + int(eDem)
 				+ " flight " + int(eFlight) + " bank " + int(eBank) + ")" + " eDens=" + formatFloat(LineEnergyDensity(), "", 0, 2)
-			+ " bank=" + int(Eco::MCur()) + "/" + int(Eco::MStor()));
+			+ " bank=" + int(Eco::MCur()) + "/" + int(Eco::MStor())
+			+ (SpillSwitch() ? (" pk=" + int(gEDemandPk) + " now=" + int(spNowDem) + " cvSrc=" + SpillCvSrc()
+				+ " spill=" + (SpillOn() ? 1 : 0) + " pick=" + gSpPick) : ""));   // apex-patch (local) 247
 	}
 	if (over <= 0.5f)
 		return w;

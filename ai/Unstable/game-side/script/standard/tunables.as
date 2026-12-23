@@ -2933,3 +2933,11 @@ const float TUNE_SEA_FIRST = 1.f;
 const float TUNE_SEA_DOM_MIN = 3000.f;
 // apex-patch (local) 260: own navy metal must also reach this multiple of (known enemy wet metal x answer share)
 const float TUNE_SEA_DOM_RATIO = 1.5f;
+// apex-patch (local) 247 (spec docs/superpowers/specs/2026-12-22-apex-spill-sink-design.md): THE SPILL SINK, rung 1. Every switch at 0 = today's code path.
+const float TUNE_SPILL = 1.f;   // [toggle 0/1] apex-patch (local) 247: a seat whose metal bank stays full (30 s EMA) is "spilling"; the four parts below read this one flag (0 = no flag, all parts as before)
+const float TUNE_SPILL_ON = 0.90f;   // apex-patch (local) 247: the metal bank EMA at or above this turns the flag on
+const float TUNE_SPILL_OFF = 0.80f;   // apex-patch (local) 247: the metal bank EMA under this turns the flag off (between the two it keeps its state)
+const float TUNE_SPILL_CONV_STOP = 1.f;   // [toggle 0/1] apex-patch (local) 247: while spilling no new converter is proposed and the converter floor reads not short (0 = as before)
+const float TUNE_SPILL_E_NOW = 1.f;   // [toggle 0/1] apex-patch (local) 247: while spilling the nano energy check reads the pull now, not the held peak (0 = peak held as before)
+const float TUNE_SPILL_NANO = 1.f;   // [toggle 0/1] apex-patch (local) 247: while spilling a T2 plant wants apex_spill_nano_t2 nanos and the floor picks bare > gantry > fewest-nano T2 > largest gap (0 = as before)
+const float TUNE_SPILL_NANO_T2 = 12.f;   // apex-patch (local) 247: the nanos a T2 plant (and a T2 yard, if lower) wants while its seat spills
