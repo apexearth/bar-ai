@@ -2565,6 +2565,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 
 // apex-patch (local) 224: base extractors are upgraded before T2 converters (counters, switch, log)
 int gMfMoved = 0;
+int gMfMovedT1 = 0;   // apex-patch (local) 242 review: swaps made over a T1 converter (moved counts both tiers)
 int gMfFloor = 0;
 int gMfWaste = 0;
 int gMfLogAt = 0;
@@ -2590,6 +2591,12 @@ bool MexFirstOn()
 	return ai.GetTunable("apex_mex_first", TUNE_MEX_FIRST) > 0.f;
 }
 
+// apex-patch (local) 242: [toggle 0/1] mex-first also covers T1 converters and a new mex as the candidate; 0 = 224 as before
+bool MexFirstT1On()
+{
+	return ai.GetTunable("apex_mex_first_t1", TUNE_MEX_FIRST_T1) > 0.f;
+}
+
 void MexFirstLog()
 {
 	if (ai.frame < gMfLogAt)
@@ -2597,7 +2604,7 @@ void MexFirstLog()
 	gMfLogAt = ai.frame + 60 * SECOND;
 	if ((gMfMoved + gMfFloor + gMfWaste + gMfKept) > 0)
 		AiLog(Factory::T() + "apex: mexfirst t=" + ai.teamId + " moved=" + gMfMoved
-			+ " floor=" + gMfFloor + " metalWaste=" + gMfWaste + " kept=" + gMfKept);
+			+ " t1=" + gMfMovedT1 + " floor=" + gMfFloor + " metalWaste=" + gMfWaste + " kept=" + gMfKept);
 }
 
 IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
@@ -4422,13 +4429,18 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	if (MexFirstOn() && !aaPanic && !superPush && !coverPush && !defRole && (ranked.length() > 1)
 		&& (ranked[0].kind == WK_CONVERT) && (ranked[0].def !is null)
 		&& (ranked[0].spotId != CV_GUNSTORE)   // apex-patch (local) 244: a tracked gun store stays first
-		&& (ConvFloorTier(int(ranked[0].def.id)) == 2)
+		&& ((ConvFloorTier(int(ranked[0].def.id)) == 2)
+			// apex-patch (local) 242: the T1 converter (floor included) also yields to a base mex or upgrade
+			|| (MexFirstT1On() && (ConvFloorTier(int(ranked[0].def.id)) == 1)))
 		&& !MexFirstMidBuild(unit, ranked[0]))   // apex-patch (local) 224 review: a converter already in hand is finished
 	{
 		CrewRefresh();   // homeR current (5 s clock)
 		int mfI = -1;
 		for (uint mfJ = 1; mfJ < ranked.length(); ++mfJ) {
-			if ((ranked[mfJ].kind == WK_MEXUP) && !FieldSite(ranked[mfJ].pos)) {
+			// apex-patch (local) 242: a new mex (WK_MEX) counts as well as an upgrade, with the switch on
+			if (((ranked[mfJ].kind == WK_MEXUP) || (MexFirstT1On() && (ranked[mfJ].kind == WK_MEX)))
+				&& ((ranked[mfJ].kind == WK_MEXUP) || (ranked[mfJ].value > 0.f))   // apex-patch (local) 242 review: a new-extractor candidate must be worth doing; 224's upgrade path unchanged
+				&& !FieldSite(ranked[mfJ].pos)) {
 				mfI = int(mfJ);
 				break;
 			}
@@ -4438,11 +4450,14 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 				++gMfWaste;
 			} else {
 				const bool mfFloor = (ranked[0].spotId == CV_FLOOR);
+				const CCircuitDef@ mfW0 = ranked[0].def;   // the converter being displaced (before the move)
 				Want@ mfW = ranked[uint(mfI)];
 				ranked.removeAt(uint(mfI));
 				ranked.insertAt(0, mfW);
 				why = "mexfirst";
 				++gMfMoved;
+				if (ConvFloorTier(int(mfW0.id)) == 1)   // apex-patch (local) 242 review: T1 swaps counted apart
+					++gMfMovedT1;
 				if (mfFloor)
 					++gMfFloor;
 			}

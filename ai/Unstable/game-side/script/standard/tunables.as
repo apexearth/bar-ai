@@ -2766,6 +2766,10 @@ const float TUNE_MEXUP_BOOST = 1.f;
 // apex-patch (local) 224: [toggle 0/1] a T2 builder upgrades a base extractor before it builds a T2 converter, unless metal floats.
 const float TUNE_MEX_FIRST = 1.f;
 
+// apex-patch (local) 242: [toggle 0/1] 224's mex-first also fires for a T1 converter (floor too), and the candidate may be a new mex.
+//   0 = 224 exactly (tier 2 only, upgrades only). Hold-out: spec 2026-12-22-apex-beat-barb-design.md.
+const float TUNE_MEX_FIRST_T1 = 1.f;
+
 // [toggle 0/1] -- Price a DUPLICATE line's throughput against the cheaper way
 //   to buy the same build power. See docs/tunables.md.
 const float TUNE_DUP_BP_SUBST = 1.f;
