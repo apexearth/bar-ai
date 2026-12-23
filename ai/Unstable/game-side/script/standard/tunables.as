@@ -2584,6 +2584,7 @@ const float TUNE_RAID_HOLD_S = 30.f;
 const float TUNE_LAG_SPEED = 0.3f;   // apex-patch (local) 169: was 0.98; lag is a measured sim speed under this x the bar
 const float TUNE_FTR_TEAM = 1.f;   // [toggle 0/1] every.as EveryFighterGainFor: fighters (and an air plant for them) priced on the team's whole shortfall against the team's fighters, not this seat's army share (his 11-01)
 const float TUNE_FOE_AIR_MEM = 1.f;   // [toggle 0/1] foemem.as: their armed planes counted once by id and kept until seen dying; the fighter answer sizes on that memory, not on what is in sight (11-01 mirror 4v4s)
+const float TUNE_FOEMEM_NO_ORIGIN = 1.f;   // [toggle 0/1] apex-patch (local) 278: a unit first met out of sight is remembered at the engine's last known place, or not at all while that is 0,0 (0 = the slot keeps 0,0 or the last unit's place, as before)
 const float TUNE_LAG_BEHIND = 1.f;   // [toggle 0/1] perf.as BehindS: the lag ladder holds and deepens while the measured order lag says we are behind the server, not only while the sim is under 1x (his 10-31)
 
 // [severity] -- How much lag severity rises per slow-speed sample; higher cuts
