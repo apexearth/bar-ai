@@ -536,6 +536,87 @@ bool SeatT2Owed()
 	return ai.frame - gSeatT1At >= int(ai.GetTunable("apex_sea_t2_after_s", TUNE_SEA_T2_AFTER_S)) * SECOND;
 }
 
+// apex-patch (local) 275: SEA DOMINANCE BY WATER BODY (spec docs/superpowers/specs/2026-12-22-apex-sea-seats-design.md section
+// 19; the user, 2026-12-23: "the bot needs to beat its own contiguous sea space, so if all sea is connected, enemy must have 0
+// sea. if isthmus then only its side needs to have 0 sea."). With apex_sea_dom_body > 0 the share test is replaced: dominant when
+// the sea is controlled, or our navy metal is at least apex_sea_dom_min and no known enemy ship, sea constructor or water plant
+// is in the water body our yard's ships can reach (CanDefReachAt from our yard, a combat ship it builds as the probe). 0 = 260's.
+// ACCEPTED: enemy units never seen are not counted, so a hidden fleet reads as none. Impact: an early release, bounded by the
+//   own-fleet minimum and undone the moment one is seen.
+// ACCEPTED: the hold can last the whole game against a navy that never dies. That is the user's rule.
+// True when a known enemy sea presence lies in the water body of our own standing yard (or we have no yard to judge from).
+// `fsbFoe` names the first one found.
+bool FoeSeaInBody(string &out fsbFoe)
+{
+	fsbFoe = "";
+	const double fsbT0 = Perf::T0();
+	// our own standing yard nearest home: its def and position
+	int fsbYard = -1;
+	AIFloat3 fsbPos(-1.f, 0.f, -1.f);
+	float fsbBest = 0.f;
+	const AIFloat3 fsbHome = Builder::gHomeSet ? Builder::gHomePos : AIFloat3(-1.f, 0.f, -1.f);
+	for (uint fsbI = 0; fsbI < Factory::gFacUnits.length(); ++fsbI) {
+		CCircuitUnit@ fsbF = Factory::gFacUnits[fsbI];
+		if ((fsbF is null) || (fsbF.circuitDef is null))
+			continue;
+		const int fsbD = int(fsbF.circuitDef.id);
+		if ((PlantClass(fsbD) != PC_WATER) || !PlantMakesShips(fsbD))
+			continue;
+		const AIFloat3 fsbP = fsbF.GetPos(ai.frame);
+		const float fsbDist = OnMap(fsbHome) ? fsbP.distance2D(fsbHome) : 0.f;
+		if ((fsbYard < 0) || (fsbDist < fsbBest)) {
+			fsbYard = fsbD;
+			fsbPos = fsbP;
+			fsbBest = fsbDist;
+		}
+	}
+	if ((fsbYard < 0) || !OnMap(fsbPos)) {
+		fsbFoe = "noyard";
+		Perf::Add("sea.dombody", fsbT0);
+		return true;   // no yard to judge from: not dominant
+	}
+	// the probe: a combat ship this yard builds, else any mobile navy def it builds
+	int fsbProbe = -1;
+	const array<int>@ fsbB = Catalog::BuildsOf(fsbYard);
+	for (uint fsbK = 0; fsbK < fsbB.length(); ++fsbK) {
+		const int fsbC = fsbB[fsbK];
+		if (!Catalog::ValidId(fsbC) || !Catalog::gMobile[fsbC] || !IsNavyDef(fsbC))
+			continue;
+		if (!Catalog::gBuilder[fsbC]) {
+			fsbProbe = fsbC;
+			break;
+		}
+		if (fsbProbe < 0)
+			fsbProbe = fsbC;
+	}
+	if (fsbProbe < 0) {
+		fsbFoe = "noprobe";
+		Perf::Add("sea.dombody", fsbT0);
+		return true;
+	}
+	const float fsbRange = (Catalog::gMaxRange[fsbProbe] > 1.f) ? Catalog::gMaxRange[fsbProbe] : 200.f;
+	const int fsbTot = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int fsbE = 0; fsbE < fsbTot; ++fsbE) {
+		const int fsbEd = aiEnemyMgr.GetEnemyUnitDefAt(fsbE);
+		if (!Catalog::ValidId(fsbEd))
+			continue;
+		const bool fsbSea = (Catalog::gMobile[fsbEd] && IsNavyDef(fsbEd))
+			|| (!Catalog::gMobile[fsbEd] && (Catalog::gBuildsList[fsbEd].length() > 0) && (PlantClass(fsbEd) == PC_WATER));
+		if (!fsbSea)
+			continue;
+		const AIFloat3 fsbEp = aiEnemyMgr.GetEnemyUnitPosAt(fsbE);
+		if (!OnMap(fsbEp))
+			continue;
+		if (ai.CanDefReachAt(Catalog::Def(fsbProbe), fsbPos, fsbEp, fsbRange)) {
+			fsbFoe = Catalog::Def(fsbEd).GetName();
+			Perf::Add("sea.dombody", fsbT0);
+			return true;
+		}
+	}
+	Perf::Add("sea.dombody", fsbT0);
+	return false;
+}
+
 // Has this seat won the sea? Water scouted and clear of enemy yards and ships, or our own navy metal at least the
 // minimum and at least ratio x the known enemy wet metal x our answer share. Re-read every 10 s, logged on change.
 bool SeaDominant()
@@ -549,12 +630,19 @@ bool SeaDominant()
 	const float sdFoe = EnemyWetM() * sdShare;
 	const bool sdWon = sdCtl || ((sdMine >= ai.GetTunable("apex_sea_dom_min", TUNE_SEA_DOM_MIN))
 		&& (sdMine >= ai.GetTunable("apex_sea_dom_ratio", TUNE_SEA_DOM_RATIO) * sdFoe));
-	if (!gSeatDomSeen || (sdWon != gSeatDom)) {
+	// apex-patch (local) 275: by water body, when switched on
+	const bool sdBody = ai.GetTunable("apex_sea_dom_body", TUNE_SEA_DOM_BODY) > 0.f;
+	string sdFoeIn = "-";
+	const bool sdFin = sdBody
+		? ((sdMine >= ai.GetTunable("apex_sea_dom_body_min", TUNE_SEA_DOM_BODY_MIN)) && (sdCtl || !FoeSeaInBody(sdFoeIn)))   // the 30000 floor holds for the scouted-empty sea too
+		: sdWon;
+	if (!gSeatDomSeen || (sdFin != gSeatDom)) {
 		gSeatDomSeen = true;
-		AiLog(Factory::T() + "apex: sea-dom t=" + ai.teamId + " on=" + (sdWon ? 1 : 0) + " mine=" + int(sdMine)
-			+ " foe=" + int(EnemyWetM()) + " share=" + int(sdShare * 100.f) + "% ctl=" + (sdCtl ? 1 : 0));
+		AiLog(Factory::T() + "apex: sea-dom t=" + ai.teamId + " on=" + (sdFin ? 1 : 0) + " mine=" + int(sdMine)
+			+ " foe=" + int(EnemyWetM()) + " share=" + int(sdShare * 100.f) + "% ctl=" + (sdCtl ? 1 : 0)
+			+ " body=" + (sdBody ? 1 : 0) + " foeIn=" + sdFoeIn);   // apex-patch (local) 275
 	}
-	gSeatDom = sdWon;
+	gSeatDom = sdFin;
 	return gSeatDom;
 }
 

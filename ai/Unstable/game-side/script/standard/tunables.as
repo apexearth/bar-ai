@@ -2970,3 +2970,9 @@ const float TUNE_SPILL_OUTPOST_OWN = 16.f;   // [constructors] apex-patch (local
 const float TUNE_SPILL_OUTPOST_CREW = 0.40f;   // [share of build power] apex-patch (local) 250: one outpost's crew holds at most this share while rung 4 is open (apex_outpost_crew_cap applies when closed; the larger wins)
 // apex-patch (local) 251 (spec docs/superpowers/specs/2026-12-22-apex-spill-rungs-design.md part 4): rung 5, overflow buys nanos, not constructors.
 const float TUNE_SPILL_HANDS = 1.f;   // [toggle 0/1] apex-patch (local) 251: while rung 2 is open (it needs apex_spill_plants on) the rich-bank pull (154/169) buys no constructors at or above 180's floor (3 + income / apex_con_min_per); the nanos 247 wants take the metal, so it relies on 247's apex_spill_nano to spend it (0 = as before)
+// apex-patch (local) 268: [count] a sea seat orders no plain-floor constructor from its yard (all game, 268 live fix) once it owns this many constructors (standing plus in flight); 0 = off
+const float TUNE_SEA_CON_CAP = 8.f;
+// apex-patch (local) 275: [toggle 0/1] a sea seat has won the sea when its navy reaches apex_sea_dom_min and no known enemy ship, sea constructor or water plant is in the water body its yard's ships reach; 0 = 260's share test
+const float TUNE_SEA_DOM_BODY = 1.f;
+// apex-patch (local) 275 (user: "should be at least 30,000 in case enemy drops an assisted shipyard into sea, 3000 will be overrun"): [metal] own combat ships a sea seat must field before the body rule can call the sea won
+const float TUNE_SEA_DOM_BODY_MIN = 30000.f;

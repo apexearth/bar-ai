@@ -1820,6 +1820,36 @@ bool ConPoolFull(int d)
 	return ConPoolHave(pool) >= ConPoolCap(pool);
 }
 // The floors obey the same cap: they skipped it, 74-235 cons against 40 at +50 and 143-232 in his 11-14 game.
+// apex-patch (local) 268: SEA-SEAT CONSTRUCTOR CAP (spec docs/superpowers/specs/2026-12-22-apex-sea-seats-design.md section 17,
+// user "Cap at BARb level"). A sea seat's shipyard is its only plant, so the whole plain constructor floor (about 26 hands)
+// came out of the yard ahead of warships: 15-37 sea constructors and 13-35% of metal, against BARb's 5-7 and 5-6%. For
+// the whole game (live fix: 260's hold released at 7 min and the yard went back to 26-30 cons) the floor orders a walking constructor from a yard only while ConsOwnedAny + in flight is
+// below apex_sea_con_cap (TUNE 8; 0 = off); the yard then falls through to the draw. The T2 floor, the first-hand rule,
+// 260's sea-con opening and the draw are untouched.
+// ACCEPTED: a sea seat whose constructors die below the cap rebuilds them through the floor as before.
+// ACCEPTED: priced (draw) constructors can still exceed the cap. Impact: a few more when the draw values them.
+int gSeaConCapN = 0;
+int gSeaConCapLogAt = -999999;
+bool SeaConCapped(CCircuitUnit@ sccFac, bool sccWalker)
+{
+	const int sccCap = int(ai.GetTunable("apex_sea_con_cap", TUNE_SEA_CON_CAP));
+	if ((sccCap <= 0) || !sccWalker || (sccFac is null) || !SeaSeat())   // 268 live fix: the whole game, not only under the hold (the hold released at 7 min)
+		return false;
+	const int sccFid = int(sccFac.circuitDef.id);
+	if ((PlantClass(sccFid) != PC_WATER) || !PlantMakesShips(sccFid))
+		return false;
+	const int sccHave = ConsOwnedAny() + ConsInFlightAny();
+	if (sccHave < sccCap)
+		return false;
+	++gSeaConCapN;
+	if (ai.frame >= gSeaConCapLogAt) {
+		gSeaConCapLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: sea-con-cap t=" + ai.teamId + " have=" + sccHave + " cap=" + sccCap
+			+ " skipped=" + gSeaConCapN);
+	}
+	return true;
+}
+
 bool FloorUnderCap(int d)
 {
 	return (ai.GetTunable("apex_con_floor_cap", 1.f) <= 0.f) || !ConPoolFull(d);
@@ -4320,6 +4350,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				++gCfUpk;
 			else if (!Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97))
 				++gCfHold;
+			else if (SeaConCapped(fac, walker))   // apex-patch (local) 268: a sea seat at the constructor cap leaves the yard to the draw
+				{ }
 			else
 				cfGo = true;
 		}
