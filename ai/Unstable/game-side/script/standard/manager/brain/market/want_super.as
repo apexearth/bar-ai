@@ -2247,9 +2247,12 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		// apex-patch (local) 248: while rung 2 is open the pick is: today's gap-filling picks (182's owed air plant, 190's missing lab class) > a copy of the busiest T2 plant > a second gantry once every gantry has its nanos > the rest of today's pick. Outpost hands keep today's pick.
 		const bool sprOn = RungOpen(2);
 		string sprPick = "";
+		// apex-patch (local) 248 fix: while rung 2 is open the mandate never offers a plant below tier 2 (the T1 plant flood seen in two headless games); an owed missing class counts only if its def is T2+, and the fallback pick below holds with why=t1 when it is T1. This guard is local to rung 2: 169's fallback and want_plant.as are unchanged.
+		bool sprT1 = false;
 		if (sprOn && (ospS < 0)) {
-			const bool sprAirOwed = smFwdOn && FwdAirOwed() && (FwdAirDefFor(uid) >= 0);
-			const bool sprOwed = sprAirOwed || (smMixD >= 0);
+			const bool sprAirOwed = smFwdOn && FwdAirOwed() && (FwdAirDefFor(uid) >= 0) && (PlantTier(FwdAirDefFor(uid)) >= 2);
+			const bool sprMixOwed = (smMixD >= 0) && (PlantTier(smMixD) >= 2);
+			const bool sprOwed = sprAirOwed || sprMixOwed;
 			const int sprCopyD = sprOwed ? -1 : SprBusiestT2Def(unit);
 			const int sprGantD = (!sprOwed && smFwdOn && FwdGantFinished() && !AdvPlantHold() && (SuperHave(SC_GANTRY) < SuperTarget(SC_GANTRY)) && SprGantryNanoed())
 					? FwdGantDefFor(uid) : -1;
@@ -2268,11 +2271,15 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				smD = sprGantD;
 				smAlt = true;
 				sprPick = "gantry";
+			} else if ((smD >= 0) && (PlantTier(smD) < 2)) {   // today's pick is a T1 plant: hold
+				smD = -1;
+				sprT1 = true;
+				sprPick = "t1";
 			} else
 				sprPick = "today";
 		}
 		// apex-patch (local) 221: an outpost hand takes only the mandate's extra gantry, and only where its outpost holds none
-		if ((ospS >= 0) && ((smD < 0) || !IsGantryDef(smD) || (OspGate(ospS, SC_GANTRY) != "")))
+		if ((ospS >= 0) && ((smD < 0) || !IsGantryDef(smD) || (sprOn && (PlantTier(smD) < 2)) || (OspGate(ospS, SC_GANTRY) != "")))
 			smD = -1;
 		CCircuitDef@ smDef = (smD >= 0) ? Catalog::Def(smD) : null;
 		string smWhy = "ok";
@@ -2280,7 +2287,9 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		float smFwdFrac = -1.f;   // apex-patch (local) 182: the share of the way to the front taken, -1 the base
 		int smFwdTur = 0;
 		bool smFrontOk = false;
-		if (smDef is null)
+		if (sprT1)
+			smWhy = "t1";   // apex-patch (local) 248 fix
+		else if (smDef is null)
 			smWhy = "nodef";
 		else if (!unit.circuitDef.CanBuild(smDef))
 			smWhy = "cantbuild";
