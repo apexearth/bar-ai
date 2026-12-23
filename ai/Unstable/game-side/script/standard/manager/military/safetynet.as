@@ -115,6 +115,7 @@ void SnAct(float topM, const AIFloat3& in topAt, const AIFloat3& in mid, const A
 		AIFloat3 to = topAt;
 		to.y = ai.GetElevationAt(to);
 		array<bool> used(gSnT.length(), false);
+		const bool snMassive = !LaneOwnOn() || RaidMassive(to, topM);   // apex-patch (local) 114
 		while (sentM < topM * ANSWER_PARITY) {
 			int bi = -1;
 			float bd = 0.f;
@@ -122,6 +123,8 @@ void SnAct(float topM, const AIFloat3& in topAt, const AIFloat3& in mid, const A
 				if (used[j])
 					continue;
 				const AIFloat3 c(gSnTX[j], 0.f, gSnTZ[j]);
+				if (!snMassive && FrontGroup(c))   // 114: the front holds unless the raid is massive
+					continue;
 				if ((gSnT[j].GetFightType() == Task::FightType::ATTACK) && !OnOurGround(c))
 					continue;
 				const float d = c.distance2D(to);
@@ -165,6 +168,9 @@ void SnAct(float topM, const AIFloat3& in topAt, const AIFloat3& in mid, const A
 		int pool = 0;
 		for (uint j = 0; (order.length() > 0) && (j < gSnT.length()); ++j) {
 			if (gSnT[j].GetFightType() != Task::FightType::DEFEND)
+				continue;
+			// review 114: a group on a front stays on it; the gap answer is for the rest
+			if (LaneOwnOn() && FrontGroup(AIFloat3(gSnTX[j], 0.f, gSnTZ[j])))
 				continue;
 			const int b = order[uint(pool) % order.length()];
 			++pool;

@@ -2182,3 +2182,12 @@ const float TUNE_HEAVY_PATROL_THR = 0.05f;   // the patrol point: furthest towar
 const float TUNE_GUN_GUARD = 1.f;
 const float TUNE_GUN_GUARD_R = 2500.f;   // [elmos] how near a base or our front a big enemy unit must be
 const float TUNE_GUN_GUARD_M = 1500.f;   // [metal] least cost of a big enemy unit (or tier 3)
+// apex-patch (local) 114: each seat holds the front nearest its own base (the team choke only where it lies ahead of
+// that seat, within apex_lane_choke_r); seats within apex_lane_merge_r of a lower seat's lane stand on it. A group at a
+// front is drawn to a raid only when the raid is massive: >= apex_raid_massive_m metal and > apex_raid_massive_x times
+// what fights there already (Market::CoverAt).
+const float TUNE_LANE_OWN = 1.f;
+const float TUNE_LANE_MERGE_R = 1500.f;
+const float TUNE_LANE_CHOKE_R = 3500.f;
+const float TUNE_RAID_MASSIVE_M = 3000.f;
+const float TUNE_RAID_MASSIVE_X = 2.f;
