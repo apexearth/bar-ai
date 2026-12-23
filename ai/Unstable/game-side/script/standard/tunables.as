@@ -1944,6 +1944,7 @@ const float TUNE_ELEC_AVG_MUL = 4.f;   // apex-patch (local) 180: the average el
 const float TUNE_WAIT_JOB_S = 10.f;   // [s, 0 off] apex-patch (local) 180: a builder queued this long takes the better of its nearest metal spot and extractor upgrade; idle constructors are counted without the queued ones
 const float TUNE_CON_MIN_PER = 100.f;   // [metal income, 0 off] apex-patch (local) 180: each seat keeps 3 + income / this land constructors, and as many air ones, at most 10 of each
 const float TUNE_YARD_RING = 1.f;   // [toggle 0/1] apex-patch (local) 183: a yard's missing construction turrets are asked by the sea builders who can fill them, and hoisted like a land plant's floor (0 = as before)
+const float TUNE_NANO_BARE_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 235: a plant with no construction turret in reach gets one before any other plant's, is not refused it for a forecast energy shortfall (no stall), and an outpost's turret stands at its bare plant (0 = as before)
 const float TUNE_T3_MIX_N = 12.f;   // apex-patch (local) 146: the last this many judged T3 orders are the mix ring
 const float TUNE_T3_MIX_LIGHT = 0.34f;   // apex-patch (local) 146: the share of a seat's T3 orders that may be lighter than 125's match (0 = 125 exactly)
 const float TUNE_T3_MIX_LIGHT_WASTE = 0.5f;   // apex-patch (local) 146: the same share while the bank is rich

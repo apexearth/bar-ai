@@ -447,6 +447,9 @@ Want@ MemoPropose(int slot, CCircuitUnit@ unit)
 	// they are neither read from nor written to the memo, which is keyed for the whole bot
 	if (((slot == 7) || (slot == 1) || (slot == 12)) && (OgrAskSlot(unit) >= 0))
 		return MemoSlotCall(slot, unit);
+	// apex-patch (local) 235 review: an outpost hand's nano answer is scoped to its own base's plants (FactoryNanoShort), so it is neither read from nor written to the memo; home hands keep sharing home-scoped answers
+	if ((slot == 2) && NanoBareOn() && (OgrAskSlot(unit) >= 0))
+		return MemoSlotCall(slot, unit);
 	if (gMemoAt.length() == 0) {
 		gMemoAt.resize(MEMO_N);
 		gMemoW.resize(MEMO_N);

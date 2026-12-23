@@ -21,13 +21,26 @@ const int NS_YARDFLOOR = 8;   // apex-patch (local) 183: a yard's own minimum: p
 int gFloorYardLoss = 0, gFloorYardAssist = 0, gFloorYardShort = 0;
 int gFloorFrame = 0;   // 1 when the worst-short plant is still a frame
 
-int FactoryNanoShort(AIFloat3& out at)
+// apex-patch (local) 235 (spec docs/superpowers/specs/2026-12-22-apex-bare-plants-nano-design.md): a plant with no construction turret in reach
+// gets one before any other plant's, the gantry's included; the turret's want is not priced out by a forecast energy shortfall while no stall
+// is on (ProposeNano); an outpost's turret stands at its bare plant (OgrNanoAnchor). 0 = as before.
+bool NanoBareOn()
+{
+	return ai.GetTunable("apex_nano_bare_first", TUNE_NANO_BARE_FIRST) > 0.f;
+}
+
+// apex-patch (local) 235: scope is the asking hand's outpost slot (-1 home); -2 asks for no scope (today's rule). With the switch on and a scope
+// given, only the plants on that scope's ground are looked at, and a bare plant (short, no turret in reach) beats any plant that has one.
+// ACCEPTED: a plant with one turret but under its minimum still waits behind the gantry (the user chose "bare plants first", not a round-robin).
+int FactoryNanoShort(AIFloat3& out at, int scope = -2)
 {
 	int worst = 0;
 	gFloorYardLoss = 0;
 	gFloorYardAssist = 0;
 	gFloorYardShort = 0;
 	gFloorFrame = 0;
+	const bool bfOn = (scope != -2) && NanoBareOn() && OgrOn();   // apex-patch (local) 235 review: outpost crews take nano wants only when outposts grow, else the choice is global
+	bool bfWorstBare = false;   // apex-patch (local) 235: the plant held in `at` is bare
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 		CCircuitUnit@ f = Factory::gFacUnits[fi];
 		if (f is null)
@@ -35,19 +48,27 @@ int FactoryNanoShort(AIFloat3& out at)
 		const AIFloat3 fp = f.GetPos(ai.frame);
 		if (!OnMap(fp))
 			continue;
+		if (bfOn && (OpoOwnerAt(fp, true) != scope))
+			continue;   // apex-patch (local) 235: another base's plant is that base's hands' to serve
 		const int gap = FloorGapAt(fp, int(f.circuitDef.id));
-		if (gap > worst) {
+		const bool bfBare = bfOn && (gap > 0) && (NanoHaveAt(fp) == 0);   // apex-patch (local) 235
+		if (bfOn ? ((gap > 0) && ((bfBare != bfWorstBare) ? bfBare : (gap > worst))) : (gap > worst)) {   // apex-patch (local) 235
 			worst = gap;
 			at = fp;
+			bfWorstBare = bfBare;
 		}
 	}
 	PlantFrames();
 	for (uint k = 0; k < gPlantFrameDef.length(); ++k) {
+		if (bfOn && (OpoOwnerAt(gPlantFramePos[k], true) != scope))
+			continue;   // apex-patch (local) 235
 		const int gap = FloorGapAt(gPlantFramePos[k], gPlantFrameDef[k]);
-		if (gap > worst) {
+		const bool bfBareF = bfOn && (gap > 0) && (NanoHaveAt(gPlantFramePos[k]) == 0);   // apex-patch (local) 235
+		if (bfOn ? ((gap > 0) && ((bfBareF != bfWorstBare) ? bfBareF : (gap > worst))) : (gap > worst)) {   // apex-patch (local) 235
 			worst = gap;
 			at = gPlantFramePos[k];
 			gFloorFrame = 1;
+			bfWorstBare = bfBareF;
 		}
 	}
 	return worst;
@@ -107,7 +128,9 @@ int FloorGapAt(const AIFloat3& in fp, int d)
 	// the first turret and 44 for the second, which at 12-15 m/s per
 	// player held our first plant nano past minute 8.
 	// apex-patch (local) 183: while metal overflows a yard's minimum skips this second gate (the bank is not short)
-	if (!gantry && !aiFactoryMgr.isAssistRequired && !(yard && YrOn() && aiEconomyMgr.isMetalFull)) {
+	// apex-patch (local) 235 D4: a bare plant's floor passes the soft gate (an energy-stall flag or a low metal bank closes it) while metal is not short and no hard stall is on (HardEStall is cached per frame)
+	if (!gantry && !aiFactoryMgr.isAssistRequired && !(yard && YrOn() && aiEconomyMgr.isMetalFull)
+		&& !((have == 0) && NanoBareOn() && !aiEconomyMgr.isMetalEmpty && !HardEStall())) {
 		if (yard)
 			++gFloorYardAssist;
 		return 0;
@@ -599,7 +622,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 	// The floor bids the turret's whole drain at the short factory; Decide
 	// hoists a floor-sourced want ahead of the draw.
 	AIFloat3 floorPos;
-	int floorShort = FactoryNanoShort(floorPos);
+	int floorShort = FactoryNanoShort(floorPos, OpoSlotOf(unit));   // apex-patch (local) 235: the asking hand's own base
 	// apex-patch (local) 183: a constructor that can build a floating turret asks for the nearest short yard first, apart from the other plants
 	YardRingLog();
 	{
@@ -610,6 +633,9 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 			floorShort = yrShort;
 		}
 	}
+	// apex-patch (local) 235: the floor's plant has no turret in reach (after the yard ring may have replaced it) and no hard stall is on
+	// ACCEPTED: this first turret is ordered on a forecast energy shortfall when no hard stall is on (one turret's drain per bare plant).
+	const bool bfFloorBare = NanoBareOn() && (floorShort > 0) && OnMap(floorPos) && (NanoHaveAt(floorPos) == 0) && !HardEStall();
 	const float floorNeed = ((floorShort > 0) && OnMap(floorPos)) ? 200.f * (7.f / 80.f) : 0.f;
 	if (floorNeed > over)
 		over = floorNeed;
@@ -662,7 +688,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 			+ " waste=" + formatFloat(OverflowM(), "", 0, 1)
 			+ " idle=" + formatFloat(IdleNanoLatheM(), "", 0, 1)
 			+ " fort=" + formatFloat(fortNeed, "", 0, 1)
-			+ " lab=" + formatFloat(labNeed, "", 0, 1)			+ " floor=" + floorShort
+			+ " lab=" + formatFloat(labNeed, "", 0, 1)			+ " floor=" + floorShort + " bare=" + (bfFloorBare ? 1 : 0)   // apex-patch (local) 235
 			+ " yard(short/loss/assist)=" + gFloorYardShort + "/" + gFloorYardLoss
 				+ "/" + gFloorYardAssist
 			+ " over=" + formatFloat(over, "", 0, 1)
@@ -711,6 +737,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 	// A floating turret serves the yard, whichever line is neediest overall.
 	const AIFloat3 yardAt = yardSite ? site : NearestYard(unit.GetPos(ai.frame));
 	const float nanoFreeM = MetalFreeRate();
+	bool bfWantBare = false;   // apex-patch (local) 235: the chosen want is a bare plant's first turret
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
 		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gSub[d])
@@ -784,11 +811,16 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 		// energy or metal feed or of the idle turrets may price it out of the hoist
 		if (yrFloor)
 			gainN = Catalog::gBuildPower[d] * (7.f / 80.f);
+		// apex-patch (local) 235: the first turret at a bare plant bids its whole drain too (no energy forecast, metal feed or idle cut), unless 183's yard rule already did
+		const bool bfBareNow = bfFloorBare && (src == NS_FLOOR) && !yrFloor;
+		if (bfBareNow)
+			gainN = Catalog::gBuildPower[d] * (7.f / 80.f);
 		Want c;
 		ValueOf(d, gainN, WalkSecTo(unit, dSite),
 				Catalog::gBuildPower[uid], c);
 		if (c.value > w.value) {
 			w = c;
+			bfWantBare = bfBareNow;   // apex-patch (local) 235
 			w.kind = WK_NANO;
 			@w.def = Catalog::Def(d);
 			w.pos = dSite;
@@ -799,7 +831,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 	// horizon helps a build instead). His 10-28 T1-only game: one seat stood 631 turrets at minute 35, 383 idle,
 	// bought at gain 0.06-0.26 m/s "over nothing" -- hours to repay -- and his game lagged.
 	// apex-patch (local) 183: not a yard's minimum, which is owed whatever it pays back
-	if ((w.def !is null) && (w.spotId != NS_YARDFLOOR) && (ai.GetTunable("apex_nano_payback", TUNE_NANO_PAYBACK) > 0.f)) {
+	if ((w.def !is null) && (w.spotId != NS_YARDFLOOR) && !bfWantBare && (ai.GetTunable("apex_nano_payback", TUNE_NANO_PAYBACK) > 0.f)) {
 		const float h = PayH();
 		if ((h > 1.f) && (w.gain * h < w.mCost + w.tCost)) {
 			++gNanoPaybackCut;

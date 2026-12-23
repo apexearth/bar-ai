@@ -253,6 +253,30 @@ bool OgrNearMex(const array<int>@ rows, const AIFloat3& in p)
 AIFloat3 OgrNanoAnchor(int s)
 {
 	const AIFloat3 ogC = OpoPos(s);
+	// apex-patch (local) 235: a finished plant of this outpost with no construction turret in reach is served first: the largest floor gap, a tie the nearest the centre
+	// apex-patch (local) 235 review: ACCEPTED: a bare plant with no placeable site holds the anchor until a turret is asked in reach; OgrSite's 10 s backoff bounds the retry. Only gap > 0 qualifies (raided or assist-gated plants fall through), which is intended.
+	if (NanoBareOn()) {
+		int obBestK = -1;
+		int obBestGap = 0;
+		float obBestD = 1e30f;
+		for (uint obK = 0; obK < gOgrDefs.length(); ++obK) {
+			if ((gOgrSlot[obK] != s) || !gOgrDone[obK])
+				continue;
+			if (OnvOn() && (PlantClass(gOgrDefs[obK]) == PC_WATER))
+				continue;   // as below: a land nano turret is not searched round the outpost's yard
+			if (NanoHaveAt(gOgrPos[obK]) != 0)
+				continue;
+			const int obGap = FloorGapAt(gOgrPos[obK], gOgrDefs[obK]);
+			const float obD = gOgrPos[obK].distance2D(ogC);
+			if ((obGap > obBestGap) || ((obGap == obBestGap) && (obBestK >= 0) && (obD < obBestD))) {
+				obBestK = int(obK);
+				obBestGap = obGap;
+				obBestD = obD;
+			}
+		}
+		if (obBestK >= 0)
+			return gOgrPos[uint(obBestK)];
+	}
 	// apex-patch (local) 221: the gantry furthest under its nano want, when it (or its frame) stands at this outpost: the nano goes within 400 of it
 	if (OspOn() && GantryShortSite() && (OpoOwnerAt(gGantryShortPos) == s))   // apex-patch (local) 229
 		return gGantryShortPos;
