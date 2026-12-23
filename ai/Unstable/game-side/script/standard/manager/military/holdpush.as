@@ -358,14 +358,14 @@ bool HopLanePick(AIFloat3& out hopP)
 {
 	const bool hopOwn = OnMap(gLaneAt) && (gLaneAt.SqLength2D() >= 1.f);
 	gHopLaneSrc = "own";
-	if (RsqRealLane(gLaneAt)) {
+	if (!gSfSea && RsqRealLane(gLaneAt)) {   // apex-patch (local) 265: a seat at sea has no land front of its own
 		hopP = gLaneAt;
 		return true;
 	}
 	const float hopMax = ai.GetTunable("apex_hold_lane_r", TUNE_HOLD_LANE_R);
 	const AIFloat3 hopFoe = Front::FoeAnchor();
 	const bool hopFoeOk = OnMap(hopFoe) && (hopMax > 0.f);
-	bool hopOk = false, hopFwdOk = hopOwn && hopFoeOk;
+	bool hopOk = false, hopFwdOk = hopOwn && hopFoeOk && !gSfSea;   // apex-patch (local) 265: ...nor races its lane for the forward-most
 	float hopBd = 0.f;
 	float hopFd = hopFwdOk ? gLaneAt.distance2D(hopFoe) : 0.f;
 	AIFloat3 hopFwd = gLaneAt;
@@ -1339,8 +1339,18 @@ void HopBuilders()
 }
 
 // every safety net tick, before the net's own orders
+// apex-patch (local) 265: the sea front for the log, "-" when the seat is on land or its fleet has no place
+string HopSeaText()
+{
+	AIFloat3 hstP;
+	if (!gSfSea || !FlFrontPlace(hstP))
+		return "-";
+	return int(hstP.x) + "," + int(hstP.z);
+}
+
 void HopTick()
 {
+	SfTick();   // apex-patch (local) 265: at sea or on land, before the lane is picked
 	HopBuilders();
 	if (!HopOn()) {
 		if (gHopPhase != HOP_HOLD)
@@ -1443,6 +1453,7 @@ void HopTick()
 			+ " hold=" + (gHopAtOk ? (int(gHopAt.x) + "," + int(gHopAt.z)) : "-")
 			+ " lane=" + gHopLaneSrc
 			+ " stand=" + (gHopStandOk ? (int(gHopStand.x) + "," + int(gHopStand.z)) : "-")   // 246
+			+ " sea=" + HopSeaText()   // apex-patch (local) 265
 			+ " to=" + (gHopToOk ? (int(gHopTo.x) + "," + int(gHopTo.z)) : "-")
 			+ " groups=" + gHopT.length() + " mainM=" + int(hopM) + " nearM=" + int(hopN)
 			+ " armyFirst=" + (HopArmyFirst() ? 1 : 0) + " rezShort=" + (HopRezShort() ? 1 : 0));

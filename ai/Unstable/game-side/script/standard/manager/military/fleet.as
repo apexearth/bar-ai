@@ -1692,6 +1692,25 @@ void FlPublishOff()
 	ai.PublishTeamValue(TV_FLB, -1.f);
 }
 
+// apex-patch (local) 265: where this seat's war at sea stands, for its sea front: the alarm place, the main body's middle while
+// it sails or bombards, else the defend place; false before the fleet has a place.
+bool FlFrontPlace(AIFloat3& out ffpP)
+{
+	if (gFlAlarm && OnMap(gFlAlarmAt)) {
+		ffpP = gFlAlarmAt;
+		return true;
+	}
+	if (((gFlPhase == FP_SAIL) || (gFlPhase == FP_BOMB)) && gFlMidOk) {
+		ffpP = gFlMid;
+		return true;
+	}
+	if (gFlPlaceOk) {
+		ffpP = gFlPlace;
+		return true;
+	}
+	return false;
+}
+
 void FlPublish()
 {
 	gFlPubOff = false;
