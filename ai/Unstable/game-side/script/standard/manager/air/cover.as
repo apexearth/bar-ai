@@ -87,7 +87,7 @@ int Cover(CCircuitUnit@ vip, const AIFloat3& in to, const string& in why)
 			if ((sent > 0) && (have >= need))
 				break;
 			CCircuitUnit@ w = ws[i];
-			if ((w is null) || (w.id == vip.id) || InWave(w.id) || Covering(w.id))
+			if ((w is null) || (w.id == vip.id) || InWave(w.id) || Covering(w.id) || FspTouring(w.id))   // apex-patch (local) 188: a fighter on a raid is not lent to a cover
 				continue;
 			IUnitTask@ t = w.task;
 			const bool idle = (t is null) || (t.GetType() == Task::Type::IDLE)

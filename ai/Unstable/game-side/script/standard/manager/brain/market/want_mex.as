@@ -303,7 +303,7 @@ bool OutForUpgrades(CCircuitUnit@ unit)
 	if (!ReachesCeiling(ud) || unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 		return false;
 	if (CrewSplitOn())
-		return CrewIsField(unit);
+		return CrewIsField(unit) || OpoMember(unit);   // apex-patch (local) 216: an outpost's hand is out as well
 	UpgradeHandsWant();
 	if (gUpHandsB <= 0)
 		return false;
@@ -987,6 +987,110 @@ void SpotTableFill()
 	}
 }
 
+// apex-patch (local) 107: T2 AIR CONSTRUCTORS EXPAND (user 2026-12-11: "as the late game progresses more Air T2 units
+// are utilised, especially within the base and safe areas of the map to expand" -- air constructors). From
+// apex_aircon_from_e of energy income we keep 2 + income / apex_aircon_per_e of them (at most apex_aircon_max);
+// every other one (by unit id) is an expander whose free metal spot, when it has one, goes first. A T2 air constructor
+// judges a spot as a flyer: no ground road or leash, but behind our front and with no threat to it at the spot.
+// ACCEPTED: the flight is not checked for AA, only the spot; a team without a T2 air plant gets nothing.
+int gXaLogAt = 0, gXaHaveAt = -1, gXaHaveN = 0, gXaPendN = 0;
+bool XaOn()
+{
+	return ai.GetTunable("apex_aircon_expand", TUNE_AIRCON_EXPAND) > 0.f;
+}
+bool XaDef(int xaD)
+{
+	return Catalog::ValidId(xaD) && Catalog::gFlyer[xaD] && Catalog::gAdvHand[xaD] && Catalog::gBuilder[xaD]
+		&& Catalog::gMobile[xaD] && !Catalog::gRezzer[xaD] && (Catalog::gCostM[xaD] > 1.f)
+		&& !Catalog::Def(xaD).IsRoleAny(Unit::Role::COMM.mask);
+}
+bool XaHand(CCircuitUnit@ xaU)
+{
+	return XaOn() && (xaU !is null) && (xaU.circuitDef !is null) && XaDef(int(xaU.circuitDef.id))
+		&& (XaWant() > 0);   // review 107: below the income nothing changes
+}
+int XaWant()
+{
+	if (!XaOn())
+		return 0;
+	const float xaE = Eco::EInc();
+	if (xaE < ai.GetTunable("apex_aircon_from_e", TUNE_AIRCON_FROM_E))
+		return 0;
+	float xaPer = ai.GetTunable("apex_aircon_per_e", TUNE_AIRCON_PER_E);
+	if (xaPer < 1000.f)
+		xaPer = 1000.f;
+	const int xaN = 2 + int(xaE / xaPer);
+	const int xaMax = int(ai.GetTunable("apex_aircon_max", TUNE_AIRCON_MAX));
+	return (xaN < xaMax) ? xaN : xaMax;
+}
+void XaCount()
+{
+	if (gXaHaveAt == ai.frame)
+		return;
+	gXaHaveAt = ai.frame;
+	gXaHaveN = 0;
+	gXaPendN = 0;
+	for (uint xaD = 1; xaD < gOwnCount.length(); ++xaD) {
+		if (!XaDef(int(xaD)))
+			continue;
+		const int xaP = Brain::PendAnyOf(int(xaD));
+		gXaHaveN += gOwnCount[xaD] + xaP;
+		gXaPendN += xaP;
+	}
+}
+// Our T2 air plant owes this T2 air constructor now: under the want, one at a time.
+bool XaFloorWants(int xaD)
+{
+	if (!XaOn() || !XaDef(xaD))
+		return false;
+	const int xaW = XaWant();
+	if (xaW <= 0)
+		return false;
+	XaCount();
+	return (gXaPendN == 0) && (gXaHaveN < xaW);
+}
+bool XaExpander(CCircuitUnit@ xaU)
+{
+	return XaHand(xaU) && (XaWant() > 0) && ((int(xaU.id) % 2) == 0);
+}
+bool XaSafe(CCircuitUnit@ xaU, const AIFloat3& in xaP)
+{
+	if (Builder::PastFront(xaP))
+		return false;
+	return ai.GetUnitThreatAt(xaU, xaP) <= ai.GetTunable("apex_aircon_safe_thr", TUNE_AIRCON_SAFE_THR);
+}
+// An expander's free metal spot goes first; true when one did.
+bool XaMexFirst(CCircuitUnit@ xaU, array<Want@>@ xaRanked)
+{
+	if (!XaExpander(xaU) || (xaRanked is null))
+		return false;
+	int xaAt = -1;
+	for (uint xaI = 0; (xaI < xaRanked.length()) && (xaAt < 0); ++xaI)
+		if (xaRanked[xaI].kind == WK_MEX)
+			xaAt = int(xaI);
+	const bool xaLog = ai.frame >= gXaLogAt;
+	if (xaLog)
+		gXaLogAt = ai.frame + 60 * SECOND;
+	if (xaAt < 0) {
+		if (xaLog)
+			AiLog(Factory::T() + "apex: aircon-expand t=" + ai.teamId + " unit=" + xaU.circuitDef.GetName() + " #"
+				+ xaU.id + " ev=none want=" + XaWant());
+		return false;
+	}
+	Want@ xaW = xaRanked[uint(xaAt)];
+	if (!OnMap(xaW.pos) || !XaSafe(xaU, xaW.pos))   // review 107: a field-mex site is not checked where it is made
+		return false;
+	if (xaAt > 0) {
+		xaRanked.removeAt(uint(xaAt));
+		xaRanked.insertAt(0, xaW);
+	}
+	if (xaLog)
+		AiLog(Factory::T() + "apex: aircon-expand t=" + ai.teamId + " unit=" + xaU.circuitDef.GetName() + " #"
+			+ xaU.id + " ev=pick at=" + int(xaW.pos.x) + "," + int(xaW.pos.z) + " threat="
+			+ formatFloat(ai.GetUnitThreatAt(xaU, xaW.pos), "", 0, 2) + " want=" + XaWant());
+	return true;
+}
+
 int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 {
 	CacheSpots();
@@ -1005,7 +1109,7 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 	const float share = gPtShare;
 	const bool ecoOn = EcoQuiet() && Builder::gHomeSet;
 	const bool comm = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
-	const float ecoLeash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+	const float ecoLeash = BaseR() /* apex-patch (local) 150 */;
 	const float incMul = IncomeMult();
 	// One sweep's composition, kept for mexdiag.
 	gSwTotal = 0; gSwLedger = 0; gSwPast = 0; gSwCand = 0; gSwHot = 0; gSwAlly = 0;
@@ -1017,6 +1121,7 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 	if (dsOn)
 		DeadSpotPrep();
 	const bool xf = ExpandFarOn();
+	const bool xaH = XaHand(unit);   // apex-patch (local) 107: a T2 air constructor judges spots as a flyer
 	float bestHotScore = 0.f;
 	int bestHot = -1;
 	for (uint si = 0; si < gAllSpots.length(); ++si) {
@@ -1079,11 +1184,13 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 		// The rear-specialist leash is geometry and applied here so a refused
 		// spot does not consume an engine probe; the trip risk is a PRICE, not
 		// a veto, and ranks the spot below a safer one of equal yield.
-		if (ecoOn && (sp.distance2D(Builder::gHomePos) > ecoLeash)) {
+		if (!xaH && ecoOn && (sp.distance2D(Builder::gHomePos) > ecoLeash)) {
 			++gMexEcoFar;
 			DeadSpotSay(dw, sp, "ecofar");
 			continue;
 		}
+		if (xaH && !XaSafe(unit, sp))   // 107: behind our front, nothing there that kills a flyer
+			continue;
 		// The commander's leash likewise: a spot the election would refuse
 		// (ComFar) must not be his one mex want, or the refusal's fallback
 		// buys energy while the next spot in stands unclaimed.
@@ -1102,7 +1209,7 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 			comPen = cp;
 		}
 		const float walk = (speed > 1.f) ? (here.distance2D(sp) / speed) : 60.f;
-		float risk = gPtRisk[si];
+		float risk = xaH ? 0.f : gPtRisk[si];   // 107: the ground road's risk is not a flyer's
 		float pOpen = 1.f;
 		if (xf) {
 			if (gPtHeat[si] > risk)
@@ -1158,7 +1265,7 @@ int PickSpot(CCircuitUnit@ unit, const AIFloat3& in here, float speed)
 			continue;
 		}
 		// A hot road moves this hand to the next spot, not to no want.
-		if (DeathWalk(unit, aiEconomyMgr.GetMexSpotPos(open))
+		if (!xaH && DeathWalk(unit, aiEconomyMgr.GetMexSpotPos(open))
 			&& !(comm && (ComRaidF(unit, aiEconomyMgr.GetMexSpotPos(open)) < 1.f))) {
 			++gMexDeathWalk;
 			++gXfDeath;
@@ -1254,21 +1361,24 @@ Want@ ProposeMex(CCircuitUnit@ unit)
 	}
 	const AIFloat3 pos = aiEconomyMgr.GetMexSpotPos(spot);
 	const bool xf = ExpandFarOn();
+	const bool xaH = XaHand(unit);   // apex-patch (local) 107
 	// Deadly for THIS walker; the spot itself stays open for a safer angle,
 	// so gMexOpen is not cleared.
-	if (!xf && DeathWalk(unit, pos) && !(unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
+	if (!xaH && !xf && DeathWalk(unit, pos) && !(unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
 			&& (ComRaidF(unit, pos) < 1.f))) {
 		++gMexDeathWalk;
 		return w;
 	}
 	// The quiet rear stays home: no claim meaningfully closer to the enemy
 	// than its own base depth (the mirror reference works pre-contact too).
-	if (EcoFar(pos)) {
+	if (!xaH && EcoFar(pos)) {
 		++gMexEcoFar;
 		gMexOpen = false;
 		return w;
 	}
-	if (EcoQuiet() && (gEcoRefX >= 0.f)) {
+	if (xaH && !XaSafe(unit, pos))   // 107
+		return w;
+	if (!xaH && EcoQuiet() && (gEcoRefX >= 0.f)) {
 		const float sdx = pos.x - gEcoRefX;
 		const float sdz = pos.z - gEcoRefZ;
 		const float hdx = Builder::gHomePos.x - gEcoRefX;
@@ -1285,8 +1395,8 @@ Want@ ProposeMex(CCircuitUnit@ unit)
 	// the trip costs the con's expected loss (TripRisk, coverage.as).
 	const bool isCom = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
 	// For him only what there can kill him counts (ComRaidF).
-	float risk = TripRiskFrom(here, pos);
-	if (xf) {
+	float risk = xaH ? 0.f : TripRiskFrom(here, pos);   // 107: checked at the spot instead
+	if (xf && !xaH) {
 		const float road = ExpandFarRoadRisk(here, pos);
 		if (road > risk)
 			risk = road;

@@ -295,6 +295,8 @@ bool RaidWorthPulling(CCircuitUnit@ u)
 {
 	if ((u is null) || (u.circuitDef is null))
 		return false;
+	if (SrOn() && Catalog::gSub[int(u.circuitDef.id)])   // apex-patch (local) 105: subs raid at sea
+		return false;
 	const CCircuitDef@ d = u.circuitDef;
 	if (d.IsAbleToFly() || !d.IsMobile())
 		return false;
@@ -361,8 +363,1052 @@ bool EscortSpare(Id uid)
 	return Market::EscortMetalOn(vip.id) - mineM >= owedM;
 }
 
+// apex-patch (local) 105: SUB RAIDING PARTIES AND A HOME GUARD (user 2026-12-11: "add specific raiding parties for
+// subs"; "keep some subs home to defend the fleet"). Our armed subs are held by the script from their first task. A
+// share (apex_sub_home_share, at least one from two) patrols the rally by our shipyard; the rest wait there and, four at
+// a time (apex_sub_raid_n), fight-move as one pack to the best enemy water target in sight or on radar: ships, subs,
+// floating or water buildings, shipyards and economy counting double, less where they are strong and far. A dead or
+// lost target takes the next within 3,000, else home; a pack below apex_sub_raid_keep of its launch count goes home; a
+// pack that gets no nearer in 60 s bans the target 5 minutes.
+// ACCEPTED: no path check (an unreachable target costs a minute); raiders away do not defend; targets are what we see.
+array<int> gSrUnit;
+array<int> gSrRole;   // 0 waiting at the rally, 1 guard, 2 raiding
+array<int> gSrBanId;
+array<int> gSrBanTo;
+int gSrTickAt = -999999, gSrLaunchN = 0, gSrTid = -1, gSrProgAt = 0, gSrOrdAt = 0, gSrGuardAt = 0;
+bool gSrOut = false, gSrRallyOk = false;
+AIFloat3 gSrAt, gSrRally;
+float gSrBestD = 0.f;
+bool SrOn()
+{
+	return ai.GetTunable("apex_sub_raid", TUNE_SUB_RAID) > 0.f;
+}
+bool SrHolds(CCircuitUnit@ srU)
+{
+	return (srU !is null) && (gSrUnit.find(int(srU.id)) >= 0);
+}
+bool SrTake(CCircuitUnit@ srU)
+{
+	if (!SrOn() || (srU is null) || (srU.circuitDef is null))
+		return false;
+	const int srD = int(srU.circuitDef.id);
+	if (!Catalog::ValidId(srD) || !Catalog::gSub[srD] || !Catalog::gMobile[srD] || Catalog::gBuilder[srD]
+		|| (Catalog::gSurfT[srD] + Catalog::gWaterT[srD] < 0.01f) || (Catalog::gPower[srD] <= 1.f))
+		return false;
+	gSrUnit.insertLast(int(srU.id));
+	gSrRole.insertLast(0);
+	IUnitTask@ srT = srU.task;
+	if (srT !is null)
+		srT.RemoveUnit(srU);
+	srU.SetScriptFree(true);
+	if (gSrRallyOk)
+		srU.CmdMoveTo(gSrRally);
+	else
+		srU.CmdMoveTo(srU.GetPos(ai.frame));
+	return true;
+}
+void SrRelease(uint srI)
+{
+	if (srI >= gSrUnit.length())
+		return;
+	CCircuitUnit@ srU = ai.GetTeamUnit(Id(gSrUnit[srI]));
+	gSrUnit.removeAt(srI);
+	gSrRole.removeAt(srI);
+	if (srU !is null) {
+		srU.SetScriptFree(false);
+		srU.CmdStop();
+	}
+}
+bool SrBanned(int srId)
+{
+	for (uint srI = 0; srI < gSrBanId.length(); ++srI)
+		if ((gSrBanId[srI] == srId) && (ai.frame < gSrBanTo[srI]))
+			return true;
+	return false;
+}
+// The best enemy water target within srMax of srFrom (srMax <= 0: anywhere); its id, or -1.
+int SrPick(const AIFloat3& in srFrom, float srMax, AIFloat3& out srAt)
+{
+	srAt = srFrom;
+	int srBest = -1;
+	float srBestW = 0.f;
+	const int srTotal = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int srE = 0; srE < srTotal; ++srE) {
+		const int srD = aiEnemyMgr.GetEnemyUnitDefAt(srE);
+		if (!Catalog::ValidId(srD) || Catalog::gFlyer[srD])
+			continue;
+		const int srLos = aiEnemyMgr.GetEnemyUnitLosAt(srE);
+		if ((srLos < 0) || ((srLos & (8 | 32 | 64)) != 0))
+			continue;
+		if (Catalog::gMobile[srD] && ((srLos & 3) == 0))
+			continue;
+		if (!Market::IsNavyDef(srD) && !Catalog::gNeedWater[srD])
+			continue;
+		const AIFloat3 srP = aiEnemyMgr.GetEnemyUnitPosAt(srE);
+		if (!OnMap(srP) || (ai.GetElevationAt(srP) > -20.f))
+			continue;
+		const float srDist = srP.distance2D(srFrom);
+		if ((srMax > 0.f) && (srDist > srMax))
+			continue;
+		const int srId = int(aiEnemyMgr.GetEnemyUnitIdAt(srE));
+		if (SrBanned(srId))
+			continue;
+		const bool srPrize = Air::BsEcoDef(srD) || (!Catalog::gMobile[srD] && (Catalog::gBuildsList[srD].length() > 0));
+		const float srW = Catalog::gCostM[srD] * (srPrize ? 2.f : 1.f)
+				/ (1.f + ai.GetEnemyInflAt(srP)) / (1.f + srDist / 4000.f);
+		if (srW > srBestW) {
+			srBestW = srW;
+			srBest = srId;
+			srAt = srP;
+		}
+	}
+	return srBest;
+}
+void SrOrder(int srRole, int srKind, const AIFloat3& in srTo)
+{
+	for (uint srI = 0; srI < gSrUnit.length(); ++srI) {
+		if (gSrRole[srI] != srRole)
+			continue;
+		CCircuitUnit@ srU = ai.GetTeamUnit(Id(gSrUnit[srI]));
+		if (srU is null)
+			continue;
+		if (srKind == 0)
+			srU.CmdMoveTo(srTo);
+		else if (srKind == 1)
+			srU.CmdFightTo(srTo);
+		else
+			srU.CmdPatrolTo(srTo);
+	}
+}
+void SrLog(const string& in srEv, int srN, const AIFloat3& in srP)
+{
+	AiLog(Factory::T() + "apex: sub-raid t=" + ai.teamId + " ev=" + srEv + " n=" + srN + " at=" + int(srP.x) + ","
+		+ int(srP.z) + " held=" + gSrUnit.length() + " tid=" + gSrTid);
+}
+void SrTick()
+{
+	if (ai.frame - gSrTickAt < 5 * SECOND)
+		return;
+	gSrTickAt = ai.frame;
+	if (!SrOn()) {
+		while (gSrUnit.length() > 0)
+			SrRelease(gSrUnit.length() - 1);
+		gSrOut = false;
+		return;
+	}
+	for (int srI = int(gSrUnit.length()) - 1; srI >= 0; --srI)
+		if (ai.GetTeamUnit(Id(gSrUnit[uint(srI)])) is null) {
+			gSrUnit.removeAt(uint(srI));
+			gSrRole.removeAt(uint(srI));
+		}
+	for (int srI = int(gSrBanId.length()) - 1; srI >= 0; --srI)
+		if (ai.frame >= gSrBanTo[uint(srI)]) {
+			gSrBanId.removeAt(uint(srI));
+			gSrBanTo.removeAt(uint(srI));
+		}
+	if (gSrUnit.length() == 0) {
+		gSrOut = false;
+		return;
+	}
+	// The rally: our shipyard nearest home.
+	float srYd = 1e9f;
+	for (uint srF = 0; srF < Factory::gFacUnits.length(); ++srF) {
+		CCircuitUnit@ srFu = Factory::gFacUnits[srF];
+		if ((srFu is null) || (srFu.circuitDef is null) || (Market::PlantClass(int(srFu.circuitDef.id)) != Market::PC_WATER))
+			continue;
+		const AIFloat3 srFp = srFu.GetPos(ai.frame);
+		const float srDd = srFp.distance2D(Builder::gHomePos);
+		if (srDd < srYd) {
+			srYd = srDd;
+			gSrRally = srFp;
+		}
+	}
+	// review 105: not the yard's own footprint (the waiting pack would block its exit): 600 out to sea from it, away
+	// from home or to either side, where the water is deep enough; else the yard.
+	if (srYd < 1e8f) {
+		AIFloat3 srOut = gSrRally - Builder::gHomePos;
+		srOut.y = 0.f;
+		if (srOut.SqLength2D() < 1.f)
+			srOut = AIFloat3(1.f, 0.f, 0.f);
+		srOut.SafeNormalize2D();
+		const AIFloat3 srSide(-srOut.z, 0.f, srOut.x);
+		for (int srK = 0; srK < 3; ++srK) {
+			const AIFloat3 srDir = (srK == 0) ? srOut : ((srK == 1) ? srSide : (srSide * -1.f));
+			const AIFloat3 srQ = gSrRally + srDir * 600.f;
+			if (OnMap(srQ) && (ai.GetElevationAt(srQ) < -20.f)) {
+				gSrRally = srQ;
+				break;
+			}
+		}
+	}
+	if (srYd >= 1e8f) {
+		CCircuitUnit@ srU0 = ai.GetTeamUnit(Id(gSrUnit[0]));
+		if (srU0 !is null)
+			gSrRally = srU0.GetPos(ai.frame);
+	}
+	gSrRallyOk = true;
+	// The guard: the first share of the held, kept before any pack.
+	int srHeld = int(gSrUnit.length());
+	int srWantG = 0;
+	if (srHeld >= 2) {
+		srWantG = int(float(srHeld) * ai.GetTunable("apex_sub_home_share", TUNE_SUB_HOME_SHARE));
+		if (srWantG < 1)
+			srWantG = 1;
+	}
+	int srG = 0, srRaid = 0, srReady = 0;
+	for (uint srI = 0; srI < gSrUnit.length(); ++srI) {
+		if (gSrRole[srI] == 1)
+			++srG;
+		else if (gSrRole[srI] == 2)
+			++srRaid;
+	}
+	for (uint srI = 0; (srI < gSrUnit.length()) && (srG < srWantG); ++srI) {
+		if (gSrRole[srI] == 0) {
+			gSrRole[srI] = 1;
+			++srG;
+			gSrGuardAt = 0;
+		}
+	}
+	if (ai.frame >= gSrGuardAt) {
+		gSrGuardAt = ai.frame + 30 * SECOND;
+		SrOrder(1, 2, gSrRally);
+	}
+	for (uint srI = 0; srI < gSrUnit.length(); ++srI) {
+		if (gSrRole[srI] != 0)
+			continue;
+		CCircuitUnit@ srU = ai.GetTeamUnit(Id(gSrUnit[srI]));
+		if (srU is null)
+			continue;
+		const AIFloat3 srP = srU.GetPos(ai.frame);
+		if (srP.distance2D(gSrRally) <= 600.f)
+			++srReady;
+		else if (srU.CmdQueueSize() == 0)
+			srU.CmdMoveTo(gSrRally);
+	}
+	if (!gSrOut) {
+		int srN = int(ai.GetTunable("apex_sub_raid_n", TUNE_SUB_RAID_N));
+		if (srN < 1)
+			srN = 1;
+		if (srReady < srN)
+			return;
+		AIFloat3 srTo;
+		const int srTid = SrPick(gSrRally, 0.f, srTo);
+		if (srTid < 0)
+			return;
+		srRaid = 0;
+		for (uint srI = 0; srI < gSrUnit.length(); ++srI) {
+			if (gSrRole[srI] != 0)
+				continue;
+			CCircuitUnit@ srU = ai.GetTeamUnit(Id(gSrUnit[srI]));
+			if ((srU !is null) && (srU.GetPos(ai.frame).distance2D(gSrRally) <= 600.f)) {
+				gSrRole[srI] = 2;
+				++srRaid;
+			}
+		}
+		gSrOut = true;
+		gSrLaunchN = srRaid;
+		gSrTid = srTid;
+		gSrAt = srTo;
+		gSrBestD = 1e9f;
+		gSrProgAt = ai.frame;
+		gSrOrdAt = ai.frame + 20 * SECOND;
+		SrOrder(2, 1, gSrAt);
+		SrLog("launch", srRaid, gSrAt);
+		return;
+	}
+	// Out: the pack's middle.
+	float srX = 0.f, srZ = 0.f;
+	for (uint srI = 0; srI < gSrUnit.length(); ++srI) {
+		if (gSrRole[srI] != 2)
+			continue;
+		CCircuitUnit@ srU = ai.GetTeamUnit(Id(gSrUnit[srI]));
+		if (srU is null)
+			continue;
+		const AIFloat3 srP = srU.GetPos(ai.frame);
+		srX += srP.x;
+		srZ += srP.z;
+	}
+	float srKeep = ai.GetTunable("apex_sub_raid_keep", TUNE_SUB_RAID_KEEP);
+	if ((srRaid <= 0) || (float(srRaid) < srKeep * float(gSrLaunchN))) {
+		for (uint srI = 0; srI < gSrUnit.length(); ++srI)
+			if (gSrRole[srI] == 2)
+				gSrRole[srI] = 0;
+		SrOrder(0, 0, gSrRally);
+		gSrOut = false;
+		SrLog("home", srRaid, gSrRally);
+		return;
+	}
+	const AIFloat3 srMid(srX / float(srRaid), 0.f, srZ / float(srRaid));
+	// The target still known where we look?
+	bool srAlive = false;
+	const int srTotal = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int srE = 0; (srE < srTotal) && !srAlive; ++srE) {
+		if (int(aiEnemyMgr.GetEnemyUnitIdAt(srE)) != gSrTid)
+			continue;
+		const int srLos = aiEnemyMgr.GetEnemyUnitLosAt(srE);
+		const int srTd = aiEnemyMgr.GetEnemyUnitDefAt(srE);
+		if ((srLos >= 0) && ((srLos & (8 | 32 | 64)) == 0)
+			&& !(Catalog::ValidId(srTd) && Catalog::gMobile[srTd] && ((srLos & 3) == 0))) {   // review 105: as SrPick
+			srAlive = true;
+			gSrAt = aiEnemyMgr.GetEnemyUnitPosAt(srE);
+		}
+	}
+	const float srD = srMid.distance2D(gSrAt);
+	if (srAlive && (srD < gSrBestD - 200.f)) {
+		gSrBestD = srD;
+		gSrProgAt = ai.frame;
+	}
+	string srWhy = "";
+	if (!srAlive) {
+		srWhy = "kill";
+	} else if (ai.frame - gSrProgAt > ((srD > 600.f) ? 60 : 90) * SECOND) {   // review 105: there and not killing it too
+		srWhy = "ban";
+		gSrBanId.insertLast(gSrTid);
+		gSrBanTo.insertLast(ai.frame + 300 * SECOND);
+	}
+	if (srWhy.length() > 0) {
+		AIFloat3 srTo;
+		const int srTid = SrPick(srMid, 3000.f, srTo);
+		SrLog(srWhy, srRaid, gSrAt);
+		if (srTid < 0) {
+			for (uint srI = 0; srI < gSrUnit.length(); ++srI)
+				if (gSrRole[srI] == 2)
+					gSrRole[srI] = 0;
+			SrOrder(0, 0, gSrRally);
+			gSrOut = false;
+			SrLog("home", srRaid, gSrRally);
+			return;
+		}
+		gSrTid = srTid;
+		gSrAt = srTo;
+		gSrBestD = 1e9f;
+		gSrProgAt = ai.frame;
+		gSrOrdAt = ai.frame + 20 * SECOND;
+		SrOrder(2, 1, gSrAt);
+		SrLog("target", srRaid, gSrAt);
+		return;
+	}
+	if (ai.frame >= gSrOrdAt) {
+		gSrOrdAt = ai.frame + 20 * SECOND;
+		SrOrder(2, 1, gSrAt);
+	}
+}
+
+// apex-patch (local) 127: ISTHMUS HOVER RAIDS (user 2026-12-18: "go for opposite players sea seat, after that hit
+// their Tech (8, 9) and Air (14,15)"; spec docs/superpowers/specs/2026-12-18-apex-isthmus-hover-raids-design.md). At
+// seats 5 and 4, every armed hover of ours that hits ground is held from its first task and waits at a rally by our
+// hover platform. A pack of at least apex_isth_hover_min whose cost is at least apex_isth_hover_margin x the enemy's
+// armed metal within 1000 of the target fight-moves there as one; targets go in table order and wrap. A target is done
+// when the pack stands within 400 of it and sees under 100 metal of buildings within 800; a pack below
+// apex_isth_hover_keep of its launch count goes back; one that gets no nearer in 60 s bans the target
+// apex_isth_hover_ban_s and moves on.
+// ACCEPTED: raiders away do not defend; hovers from our land plants at those seats are held too.
+const uint HR_W = 9;   // seat, then x, z of targets 0..3
+array<float> gHrTab = {
+	5.f, 5876.f, 740.f, 7400.f, 1200.f, 11400.f, 1900.f, 10150.f, 600.f,
+	4.f, 5787.f, 10600.f, 4800.f, 11100.f, 900.f, 10400.f, 2200.f, 11750.f };
+array<int> gHrUnit;
+array<int> gHrRole;          // 0 waiting at the rally, 2 out
+array<int> gHrBanTo = {-1, -1, -1, -1};
+int gHrK = 0;                // the current target
+int gHrTickAt = -999999, gHrLaunchN = 0, gHrProgAt = 0, gHrOrdAt = 0, gHrTakeLogN = 0;
+float gHrBestD = 0.f;
+bool gHrOut = false, gHrRallyOk = false;
+int gHrHoldLogAt = 0;   // apex-patch (local) 130: why a pack waits
+AIFloat3 gHrRally;
+bool HrOn()
+{
+	return Market::HvOn();
+}
+bool HrTake(CCircuitUnit@ hrU)
+{
+	if ((hrU is null) || (hrU.circuitDef is null))
+		return false;
+	const int hrD = int(hrU.circuitDef.id);
+	if (!Catalog::ValidId(hrD) || !Catalog::gMobile[hrD] || Catalog::gBuilder[hrD] || !Catalog::gHitsLand[hrD]
+		|| (Catalog::gSurfDps[hrD] <= 0.f) || !HrOn() || !Market::IsHoverDef(hrD))
+		return false;
+	if (gHrUnit.find(int(hrU.id)) >= 0)
+		return true;
+	gHrUnit.insertLast(int(hrU.id));
+	gHrRole.insertLast(0);
+	IUnitTask@ hrT = hrU.task;
+	if (hrT !is null)
+		hrT.RemoveUnit(hrU);
+	hrU.SetScriptFree(true);
+	if (gHrRallyOk || HrRallyCalc())   // review 127: never the unset (0,0) rally
+		hrU.CmdMoveTo(gHrRally);
+	else
+		hrU.CmdMoveTo(hrU.GetPos(ai.frame));
+	if (int(gHrUnit.length()) >= gHrTakeLogN + 4) {
+		gHrTakeLogN = int(gHrUnit.length());
+		AiLog(Factory::T() + "apex: isth-hover t=" + ai.teamId + " ev=take n=" + gHrUnit.length());
+	}
+	return true;
+}
+void HrRelease(uint hrI)
+{
+	if (hrI >= gHrUnit.length())
+		return;
+	CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+	gHrUnit.removeAt(hrI);
+	gHrRole.removeAt(hrI);
+	if (hrU !is null) {
+		hrU.SetScriptFree(false);
+		hrU.CmdStop();
+	}
+}
+AIFloat3 HrAt(int hrK)
+{
+	uint hrRow = 1;   // apex-patch (local) 128: no `0u` literals in this AngelScript
+	if (Market::gIsSeat == 5)
+		hrRow = 0;
+	AIFloat3 hrP(gHrTab[hrRow * HR_W + 1 + uint(hrK) * 2], 0.f, gHrTab[hrRow * HR_W + 2 + uint(hrK) * 2]);
+	hrP.y = ai.GetElevationAt(hrP);
+	return hrP;
+}
+// The next target from hrFrom on (itself included) that is not banned, or -1.
+int HrNext(int hrFrom)
+{
+	for (int hrS = 0; hrS < 4; ++hrS) {
+		const int hrK = (hrFrom + hrS) % 4;
+		if (ai.frame >= gHrBanTo[uint(hrK)])
+			return hrK;
+	}
+	return -1;
+}
+// Enemy buildings in sight or on radar within hrR of hrP, in metal.
+float HrFoeBuildM(const AIFloat3& in hrP, float hrR)
+{
+	float hrM = 0.f;
+	const int hrTotal = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int hrE = 0; hrE < hrTotal; ++hrE) {
+		const int hrD = aiEnemyMgr.GetEnemyUnitDefAt(hrE);
+		if (!Catalog::ValidId(hrD) || Catalog::gMobile[hrD] || Catalog::gFlyer[hrD])
+			continue;
+		const int hrLos = aiEnemyMgr.GetEnemyUnitLosAt(hrE);
+		if ((hrLos < 0) || ((hrLos & (8 | 32 | 64)) != 0))
+			continue;
+		if (aiEnemyMgr.GetEnemyUnitPosAt(hrE).distance2D(hrP) <= hrR)
+			hrM += Catalog::gCostM[hrD];
+	}
+	return hrM;
+}
+void HrOrder(int hrRole, bool hrFight, const AIFloat3& in hrTo, bool hrIdleOnly)
+{
+	for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {
+		if (gHrRole[hrI] != hrRole)
+			continue;
+		CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+		if ((hrU is null) || (hrIdleOnly && (hrU.CmdQueueSize() > 0)))
+			continue;
+		if (hrFight)
+			hrU.CmdFightTo(hrTo);
+		else
+			hrU.CmdMoveTo(hrTo);
+	}
+}
+void HrLog(const string& in hrEv, const string& in hrMore)
+{
+	AiLog(Factory::T() + "apex: isth-hover t=" + ai.teamId + " seat=" + Market::gIsSeat + " ev=" + hrEv + " tgt=" + gHrK
+		+ " held=" + gHrUnit.length() + hrMore);
+}
+void HrHome()
+{
+	for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI)
+		gHrRole[hrI] = 0;
+	HrOrder(0, false, gHrRally, false);
+	gHrOut = false;
+}
+// Aim the out pack at target hrK (fresh progress clock).
+void HrAim(int hrK)
+{
+	gHrK = hrK;
+	gHrBestD = 1e9f;
+	gHrProgAt = ai.frame;
+	gHrOrdAt = ai.frame + 30 * SECOND;
+	HrOrder(2, true, HrAt(hrK), false);
+}
+// The rally: our hover platform nearest the first island, 400 out over deep water (toward the target, else to either
+// side: review 127, as 105, so the pack does not block the platform's exit); else the platform, else the island.
+bool HrRallyCalc()
+{
+	AIFloat3 hrIsle;
+	if (!Market::IlFirstIsle(hrIsle))
+		return false;
+	gHrRally = hrIsle;
+	gHrRallyOk = true;
+	CCircuitDef@ hrPd = Market::IlHoverDef();
+	if (hrPd is null)
+		return true;
+	array<CCircuitUnit@>@ hrPs = ai.GetOwnUnitsOfDef(hrPd, hrIsle, 1500.f);
+	float hrBest = 1e9f;
+	if (hrPs !is null)
+		for (uint hrJ = 0; hrJ < hrPs.length(); ++hrJ) {
+			if (hrPs[hrJ] is null)
+				continue;
+			const AIFloat3 hrPp = hrPs[hrJ].GetPos(ai.frame);
+			if (hrPp.distance2D(hrIsle) < hrBest) {
+				hrBest = hrPp.distance2D(hrIsle);
+				gHrRally = hrPp;
+			}
+		}
+	if (hrBest >= 1e8f)
+		return true;
+	AIFloat3 hrDir = HrAt(gHrK) - gHrRally;
+	hrDir.y = 0.f;
+	if (hrDir.SqLength2D() < 1.f)
+		hrDir = AIFloat3(1.f, 0.f, 0.f);
+	hrDir.SafeNormalize2D();
+	const AIFloat3 hrSide(-hrDir.z, 0.f, hrDir.x);
+	for (int hrS = 0; hrS < 3; ++hrS) {
+		const AIFloat3 hrW = (hrS == 0) ? hrDir : ((hrS == 1) ? hrSide : (hrSide * -1.f));
+		const AIFloat3 hrQ = gHrRally + hrW * 400.f;
+		if (OnMap(hrQ) && (ai.GetElevationAt(hrQ) < -20.f)) {
+			gHrRally = hrQ;
+			break;
+		}
+	}
+	return true;
+}
+void HrTick()
+{
+	if (ai.frame - gHrTickAt < 5 * SECOND)
+		return;
+	gHrTickAt = ai.frame;
+	if (!HrOn()) {
+		while (gHrUnit.length() > 0)
+			HrRelease(gHrUnit.length() - 1);
+		gHrOut = false;
+		return;
+	}
+	for (int hrI = int(gHrUnit.length()) - 1; hrI >= 0; --hrI)
+		if (ai.GetTeamUnit(Id(gHrUnit[uint(hrI)])) is null) {
+			gHrUnit.removeAt(uint(hrI));
+			gHrRole.removeAt(uint(hrI));
+		}
+	if (gHrUnit.length() == 0) {
+		gHrOut = false;
+		return;
+	}
+	if (!HrRallyCalc())
+		return;
+	if (!gHrOut) {
+		int hrReady = 0;
+		float hrPackM = 0.f;
+		for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {
+			CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+			if (hrU is null)
+				continue;
+			if (hrU.GetPos(ai.frame).distance2D(gHrRally) <= 600.f) {
+				++hrReady;
+				hrPackM += Catalog::gCostM[int(hrU.circuitDef.id)];
+			} else if (hrU.CmdQueueSize() == 0)
+				hrU.CmdMoveTo(gHrRally);
+		}
+		const int hrK = HrNext(gHrK);
+		if (hrK < 0)
+			return;
+		gHrK = hrK;
+		const float hrFoeM = ai.GetEnemyArmedCostNear(HrAt(hrK), 1000.f);
+		if ((hrReady < int(ai.GetTunable("apex_isth_hover_min", TUNE_ISTH_HOVER_MIN)))
+			|| (hrPackM < ai.GetTunable("apex_isth_hover_margin", TUNE_ISTH_HOVER_MARGIN) * hrFoeM))
+		{
+			// apex-patch (local) 130: 127's pack of 8 waited silently all game (2026-12-18)
+			if (ai.frame >= gHrHoldLogAt) {
+				gHrHoldLogAt = ai.frame + 60 * SECOND;
+				HrLog("hold", " ready=" + hrReady + " packM=" + int(hrPackM) + " foeM=" + int(hrFoeM) + " rally="
+					+ int(gHrRally.x) + "," + int(gHrRally.z));
+			}
+			return;
+		}
+		int hrN = 0;
+		for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {
+			CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+			if ((hrU !is null) && (hrU.GetPos(ai.frame).distance2D(gHrRally) <= 600.f)) {
+				gHrRole[hrI] = 2;
+				++hrN;
+			}
+		}
+		gHrOut = true;
+		gHrLaunchN = hrN;
+		HrAim(hrK);
+		const AIFloat3 hrAt = HrAt(hrK);
+		HrLog("launch", " at=" + int(hrAt.x) + "," + int(hrAt.z) + " n=" + hrN + " packM=" + int(hrPackM) + " foeM="
+			+ int(hrFoeM));
+		return;
+	}
+	// Out: the pack's middle and its nearest member.
+	const AIFloat3 hrTo = HrAt(gHrK);
+	int hrOutN = 0;
+	float hrX = 0.f, hrZ = 0.f, hrNear = 1e9f;
+	for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {
+		if (gHrRole[hrI] != 2)
+			continue;
+		CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+		if (hrU is null)
+			continue;
+		const AIFloat3 hrP = hrU.GetPos(ai.frame);
+		hrX += hrP.x;
+		hrZ += hrP.z;
+		++hrOutN;
+		if (hrP.distance2D(hrTo) < hrNear)
+			hrNear = hrP.distance2D(hrTo);
+	}
+	if ((hrOutN <= 0) || (float(hrOutN) < ai.GetTunable("apex_isth_hover_keep", TUNE_ISTH_HOVER_KEEP) * float(gHrLaunchN))) {
+		HrLog("back", " why=losses n=" + hrOutN + " of=" + gHrLaunchN);
+		HrHome();
+		return;
+	}
+	for (uint hrI = 0; hrI < gHrUnit.length(); ++hrI) {   // review 127: hovers taken while the pack is out
+		if (gHrRole[hrI] != 0)
+			continue;
+		CCircuitUnit@ hrU = ai.GetTeamUnit(Id(gHrUnit[hrI]));
+		if ((hrU !is null) && (hrU.CmdQueueSize() == 0) && (hrU.GetPos(ai.frame).distance2D(gHrRally) > 600.f))
+			hrU.CmdMoveTo(gHrRally);
+	}
+	const AIFloat3 hrMid(hrX / float(hrOutN), 0.f, hrZ / float(hrOutN));
+	if (hrNear < gHrBestD - 200.f) {
+		gHrBestD = hrNear;
+		gHrProgAt = ai.frame;
+	}
+	int hrNextK = -2;   // -2 stay on target
+	if ((hrMid.distance2D(hrTo) <= 400.f) && (HrFoeBuildM(hrTo, 800.f) < 100.f)) {
+		HrLog("done", "");
+		hrNextK = HrNext((gHrK + 1) % 4);
+		if (hrNextK == gHrK) {   // review 127: the only open target is this one: home, and come again
+			HrHome();
+			return;
+		}
+	} else if (ai.frame - gHrProgAt > 60 * SECOND) {
+		gHrBanTo[uint(gHrK)] = ai.frame + int(ai.GetTunable("apex_isth_hover_ban_s", TUNE_ISTH_HOVER_BAN_S)) * SECOND;
+		HrLog("ban", "");
+		hrNextK = HrNext((gHrK + 1) % 4);
+	}
+	if (hrNextK == -1) {
+		HrLog("back", " why=stuck n=" + hrOutN);
+		HrHome();
+		return;
+	}
+	if (hrNextK >= 0) {
+		HrAim(hrNextK);
+		return;
+	}
+	if (ai.frame >= gHrOrdAt) {
+		gHrOrdAt = ai.frame + 30 * SECOND;
+		HrOrder(2, true, hrTo, true);
+	}
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 214 (spec docs/superpowers/specs/2026-12-21-apex-float-aggression-design.md D4): HOVER RAID PACKS ON EVERY MAP (user
+// 2026-12-21: "hovers build raid parties, and raid more often"). 127's rules for any seat that owns a hover plant: every armed hover
+// that hits ground is held at a rally by the plant; a pack of at least apex_hover_raid_min (half of it, at least 2, while the seat
+// floats) whose metal is at least apex_hover_raid_margin x the enemy's armed metal within 1000 of the target fight-moves there as one.
+// Targets are the seen enemy economy and tech buildings (energy, converters, extractors, plants, nanos) in 800 cells, ranked by their
+// metal over the armed metal near them, the nearest first among near ties. A pack under apex_hover_raid_keep of its launch count goes
+// back; one that gets no nearer in 60 s bans the target apex_hover_raid_ban_s. On Supreme Isthmus at 127's seats HrOn holds and 127's
+// own table stays in charge (FhrOn is false there).
+// ACCEPTED: raiders away do not defend (as 127); a hover with no path to the target stands until the ban moves the pack on.
+//------------------------------------------------------------------------------
+const int FHR_DONE_BAN_S = 120;   // a target the pack cleared is not picked again from the old list for this long
+array<int> gFhrUnit;
+array<int> gFhrRole;                  // 0 waiting at the rally, 2 out
+array<AIFloat3> gFhrBanAt;
+array<int> gFhrBanTo;
+array<AIFloat3> gFhrTgPos;            // seen targets
+array<float> gFhrTgScore;             // ...and their value over the armed metal near them
+int gFhrTgAt = -999999;
+int gFhrPlantAt = -999999;
+int gFhrPlantId = -1;                 // the lowest unit id of our hover plants, -1 none
+int gFhrTickAt = -999999;
+int gFhrLaunchN = 0;
+int gFhrProgAt = 0;
+int gFhrOrdAt = 0;
+int gFhrTakeLogN = 0;
+int gFhrHoldLogAt = 0;
+int gFhrGoAt = 0;                     // the last frame the hold began or a pack launched or came home: 180 s of none gives the hold up
+int gFhrRefuseTo = -1;                // no hover is taken before this frame
+const int FHR_GIVEUP_S = 180;
+const int FHR_REFUSE_S = 120;
+float gFhrBestD = 0.f;
+bool gFhrOut = false;
+bool gFhrRallyOk = false;
+AIFloat3 gFhrRally;
+AIFloat3 gFhrTo;
+
+void FhrPlantRefresh()
+{
+	if (ai.frame < gFhrPlantAt)
+		return;
+	gFhrPlantAt = ai.frame + 10 * SECOND;
+	gFhrPlantId = -1;
+	for (uint fhI = 0; fhI < Factory::gFacUnits.length(); ++fhI) {
+		CCircuitUnit@ fhF = Factory::gFacUnits[fhI];
+		if ((fhF is null) || (fhF.circuitDef is null) || (Market::FcyKind(int(fhF.circuitDef.id)) != 3))
+			continue;
+		if ((gFhrPlantId < 0) || (int(fhF.id) < gFhrPlantId))
+			gFhrPlantId = int(fhF.id);
+	}
+}
+
+// the seat owns a hover plant and 127's table is not in charge
+bool FhrOn()
+{
+	if ((ai.GetTunable("apex_hover_raid", TUNE_HOVER_RAID) <= 0.f) || HrOn())
+		return false;
+	FhrPlantRefresh();
+	return gFhrPlantId >= 0;
+}
+
+// the rally: 350 out from our first hover plant toward the enemy, so the pack does not block its exit
+bool FhrRallyCalc()
+{
+	if (gFhrPlantId < 0)
+		return false;
+	CCircuitUnit@ fhP = ai.GetTeamUnit(Id(gFhrPlantId));
+	if (fhP is null)
+		return false;
+	const AIFloat3 fhAt = fhP.GetPos(ai.frame);
+	AIFloat3 fhDir = Front::FoeAnchor() - fhAt;
+	fhDir.y = 0.f;
+	if (fhDir.SqLength2D() < 1.f)
+		fhDir = AIFloat3(1.f, 0.f, 0.f);
+	fhDir.SafeNormalize2D();
+	AIFloat3 fhQ = fhAt + fhDir * 350.f;
+	if (!OnMap(fhQ))
+		fhQ = fhAt;
+	fhQ.y = ai.GetElevationAt(fhQ);
+	gFhrRally = fhQ;
+	gFhrRallyOk = true;
+	return true;
+}
+
+bool FhrTake(CCircuitUnit@ fhU)
+{
+	if ((fhU is null) || (fhU.circuitDef is null))
+		return false;
+	const int fhD = int(fhU.circuitDef.id);
+	if (!Market::FcyArmedShape(fhD) || !Market::FcyIsHover(fhD) || (ai.frame < gFhrRefuseTo) || !FhrOn())
+		return false;
+	if (gFhrUnit.find(int(fhU.id)) >= 0)
+		return true;
+	if (gFhrUnit.length() == 0)
+		gFhrGoAt = ai.frame;
+	gFhrUnit.insertLast(int(fhU.id));
+	gFhrRole.insertLast(0);
+	IUnitTask@ fhT = fhU.task;
+	if (fhT !is null)
+		fhT.RemoveUnit(fhU);
+	fhU.SetScriptFree(true);
+	if (gFhrRallyOk || FhrRallyCalc())
+		fhU.CmdMoveTo(gFhrRally);
+	else
+		fhU.CmdMoveTo(fhU.GetPos(ai.frame));
+	if (int(gFhrUnit.length()) >= gFhrTakeLogN + 4) {
+		gFhrTakeLogN = int(gFhrUnit.length());
+		AiLog(Factory::T() + "apex: hover-raid t=" + ai.teamId + " ev=take n=" + gFhrUnit.length());
+	}
+	return true;
+}
+
+void FhrRelease(uint fhI)
+{
+	if (fhI >= gFhrUnit.length())
+		return;
+	CCircuitUnit@ fhU = ai.GetTeamUnit(Id(gFhrUnit[fhI]));
+	gFhrUnit.removeAt(fhI);
+	gFhrRole.removeAt(fhI);
+	if (fhU !is null) {
+		fhU.SetScriptFree(false);
+		fhU.CmdStop();
+	}
+}
+
+void FhrLog(const string& in fhEv, const string& in fhMore)
+{
+	AiLog(Factory::T() + "apex: hover-raid t=" + ai.teamId + " ev=" + fhEv + " held=" + gFhrUnit.length() + fhMore);
+}
+
+void FhrOrder(int fhRole, bool fhFight, const AIFloat3& in fhTo, bool fhIdleOnly)
+{
+	for (uint fhI = 0; fhI < gFhrUnit.length(); ++fhI) {
+		if (gFhrRole[fhI] != fhRole)
+			continue;
+		CCircuitUnit@ fhU = ai.GetTeamUnit(Id(gFhrUnit[fhI]));
+		if ((fhU is null) || (fhIdleOnly && (fhU.CmdQueueSize() > 0)))
+			continue;
+		if (fhFight)
+			fhU.CmdFightTo(fhTo);
+		else
+			fhU.CmdMoveTo(fhTo);
+	}
+}
+
+void FhrHome()
+{
+	for (uint fhI = 0; fhI < gFhrUnit.length(); ++fhI)
+		gFhrRole[fhI] = 0;
+	FhrOrder(0, false, gFhrRally, false);
+	gFhrOut = false;
+	gFhrGoAt = ai.frame;
+}
+
+bool FhrBanned(const AIFloat3& in fhP)
+{
+	for (uint fhI = 0; fhI < gFhrBanAt.length(); ++fhI) {
+		if ((ai.frame < gFhrBanTo[fhI]) && (fhP.distance2D(gFhrBanAt[fhI]) < 600.f))
+			return true;
+	}
+	return false;
+}
+
+void FhrBan(const AIFloat3& in fhP, int fhS)
+{
+	gFhrBanAt.insertLast(fhP);
+	gFhrBanTo.insertLast(ai.frame + fhS * SECOND);
+	gFhrTgAt = -999999;   // the list is rebuilt at the next pick
+	if (gFhrBanAt.length() > 24) {
+		gFhrBanAt.removeAt(0);
+		gFhrBanTo.removeAt(0);
+	}
+}
+
+// the seen enemy economy and tech buildings in 800-elmo cells, the eight richest, scored by their metal over the armed metal near
+// them; rebuilt every 10 s at most
+void FhrTargets()
+{
+	if (ai.frame < gFhrTgAt)
+		return;
+	gFhrTgAt = ai.frame + 10 * SECOND;
+	gFhrTgPos.resize(0);
+	gFhrTgScore.resize(0);
+	array<int> fhKey;
+	array<float> fhM;
+	array<float> fhX;
+	array<float> fhZ;
+	const int fhTotal = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int fhE = 0; fhE < fhTotal; ++fhE) {
+		const int fhD = aiEnemyMgr.GetEnemyUnitDefAt(fhE);
+		if (!Catalog::ValidId(fhD) || Catalog::gMobile[fhD] || Catalog::gFlyer[fhD])
+			continue;
+		if ((Catalog::gMakeE[fhD] <= 0.f) && (Catalog::gConvCapacity[fhD] <= 0.f) && (Catalog::gExtractsM[fhD] <= 0.f)
+			&& (Catalog::gBuildPower[fhD] <= 0.f) && (Catalog::gBuildsList[fhD].length() == 0))
+			continue;
+		const int fhLos = aiEnemyMgr.GetEnemyUnitLosAt(fhE);
+		if ((fhLos < 0) || ((fhLos & (8 | 32 | 64)) != 0))
+			continue;
+		const AIFloat3 fhP = aiEnemyMgr.GetEnemyUnitPosAt(fhE);
+		if (!OnMap(fhP))
+			continue;
+		const int fhK = int(fhP.x / 800.f) * 1000 + int(fhP.z / 800.f);
+		int fhJ = fhKey.find(fhK);
+		if (fhJ < 0) {
+			fhKey.insertLast(fhK);
+			fhM.insertLast(0.f);
+			fhX.insertLast(0.f);
+			fhZ.insertLast(0.f);
+			fhJ = int(fhKey.length()) - 1;
+		}
+		const float fhC = Catalog::gCostM[fhD];
+		fhM[uint(fhJ)] += fhC;
+		fhX[uint(fhJ)] += fhP.x * fhC;
+		fhZ[uint(fhJ)] += fhP.z * fhC;
+	}
+	for (uint fhN = 0; (fhN < 8) && (fhKey.length() > 0); ++fhN) {
+		uint fhB = 0;
+		for (uint fhJ2 = 1; fhJ2 < fhKey.length(); ++fhJ2) {
+			if (fhM[fhJ2] > fhM[fhB])
+				fhB = fhJ2;
+		}
+		if (fhM[fhB] <= 0.f)
+			break;
+		AIFloat3 fhC2(fhX[fhB] / fhM[fhB], 0.f, fhZ[fhB] / fhM[fhB]);
+		fhC2.y = ai.GetElevationAt(fhC2);
+		gFhrTgPos.insertLast(fhC2);
+		gFhrTgScore.insertLast(fhM[fhB] / (100.f + ai.GetEnemyArmedCostNear(fhC2, 800.f)));
+		fhM[fhB] = 0.f;
+	}
+}
+
+// the best target not banned: the highest score, the nearest to fhFrom among scores within 5%
+bool FhrPick(const AIFloat3& in fhFrom, AIFloat3& out fhTo)
+{
+	FhrTargets();
+	int fhBest = -1;
+	float fhBestS = 0.f;
+	float fhBestD = 0.f;
+	for (uint fhI = 0; fhI < gFhrTgPos.length(); ++fhI) {
+		if (FhrBanned(gFhrTgPos[fhI]))
+			continue;
+		const float fhS = gFhrTgScore[fhI];
+		const float fhD = gFhrTgPos[fhI].distance2D(fhFrom);
+		if ((fhBest < 0) || (fhS > fhBestS * 1.05f) || ((fhS >= fhBestS * 0.95f) && (fhD < fhBestD))) {
+			fhBest = int(fhI);
+			fhBestS = fhS;
+			fhBestD = fhD;
+		}
+	}
+	if (fhBest < 0)
+		return false;
+	fhTo = gFhrTgPos[uint(fhBest)];
+	return true;
+}
+
+// Aim the out pack at fhTo (fresh progress clock).
+void FhrAim(const AIFloat3& in fhTo)
+{
+	gFhrTo = fhTo;
+	gFhrBestD = 1e9f;
+	gFhrProgAt = ai.frame;
+	gFhrOrdAt = ai.frame + 30 * SECOND;
+	FhrOrder(2, true, gFhrTo, false);
+}
+
+void FhrTick()
+{
+	if (ai.frame - gFhrTickAt < 5 * SECOND)
+		return;
+	gFhrTickAt = ai.frame;
+	if (!FhrOn()) {
+		while (gFhrUnit.length() > 0)
+			FhrRelease(gFhrUnit.length() - 1);
+		gFhrOut = false;
+		return;
+	}
+	for (int fhI = int(gFhrUnit.length()) - 1; fhI >= 0; --fhI) {
+		if (ai.GetTeamUnit(Id(gFhrUnit[uint(fhI)])) is null) {
+			gFhrUnit.removeAt(uint(fhI));
+			gFhrRole.removeAt(uint(fhI));
+		}
+	}
+	if (gFhrUnit.length() == 0) {
+		gFhrOut = false;
+		return;
+	}
+	if (!FhrRallyCalc())
+		return;
+	if (!gFhrOut && (ai.frame - gFhrGoAt > FHR_GIVEUP_S * SECOND)) {   // no target, or the pack never ready: the hovers go back to the army
+		FhrLog("giveup", " refuse=" + FHR_REFUSE_S);
+		while (gFhrUnit.length() > 0)
+			FhrRelease(gFhrUnit.length() - 1);
+		gFhrRefuseTo = ai.frame + FHR_REFUSE_S * SECOND;
+		return;
+	}
+	if (!gFhrOut) {
+		int fhReady = 0;
+		float fhPackM = 0.f;
+		for (uint fhJ = 0; fhJ < gFhrUnit.length(); ++fhJ) {
+			CCircuitUnit@ fhU = ai.GetTeamUnit(Id(gFhrUnit[fhJ]));
+			if ((fhU is null) || (fhU.circuitDef is null))
+				continue;
+			if (fhU.GetPos(ai.frame).distance2D(gFhrRally) <= 600.f) {
+				++fhReady;
+				fhPackM += Catalog::gCostM[int(fhU.circuitDef.id)];
+			} else if (fhU.CmdQueueSize() == 0) {
+				fhU.CmdMoveTo(gFhrRally);
+			}
+		}
+		AIFloat3 fhTo;
+		if (!FhrPick(gFhrRally, fhTo))
+			return;
+		int fhMin = int(ai.GetTunable("apex_hover_raid_min", TUNE_HOVER_RAID_MIN));
+		if (Market::FloatOn()) {   // a seat that floats raids with half the pack, at least 2
+			fhMin = fhMin / 2;
+			if (fhMin < 2)
+				fhMin = 2;
+		}
+		const float fhFoeM = ai.GetEnemyArmedCostNear(fhTo, 1000.f);
+		if ((fhReady < fhMin) || (fhPackM < ai.GetTunable("apex_hover_raid_margin", TUNE_HOVER_RAID_MARGIN) * fhFoeM)) {
+			if (ai.frame >= gFhrHoldLogAt) {
+				gFhrHoldLogAt = ai.frame + 60 * SECOND;
+				FhrLog("hold", " ready=" + fhReady + "/" + fhMin + " packM=" + int(fhPackM) + " foeM=" + int(fhFoeM)
+					+ " tgt=" + int(fhTo.x) + "," + int(fhTo.z));
+			}
+			return;
+		}
+		int fhN = 0;
+		for (uint fhJ = 0; fhJ < gFhrUnit.length(); ++fhJ) {
+			CCircuitUnit@ fhU2 = ai.GetTeamUnit(Id(gFhrUnit[fhJ]));
+			if ((fhU2 !is null) && (fhU2.GetPos(ai.frame).distance2D(gFhrRally) <= 600.f)) {
+				gFhrRole[fhJ] = 2;
+				++fhN;
+			}
+		}
+		gFhrOut = true;
+		gFhrGoAt = ai.frame;
+		gFhrLaunchN = fhN;
+		FhrAim(fhTo);
+		FhrLog("launch", " at=" + int(fhTo.x) + "," + int(fhTo.z) + " n=" + fhN + " packM=" + int(fhPackM) + " foeM=" + int(fhFoeM)
+			+ " float=" + (Market::FloatOn() ? 1 : 0));
+		return;
+	}
+	// Out: the pack's middle and its nearest member.
+	int fhOutN = 0;
+	float fhX = 0.f, fhZ = 0.f, fhNear = 1e9f;
+	for (uint fhJ = 0; fhJ < gFhrUnit.length(); ++fhJ) {
+		if (gFhrRole[fhJ] != 2)
+			continue;
+		CCircuitUnit@ fhU3 = ai.GetTeamUnit(Id(gFhrUnit[fhJ]));
+		if (fhU3 is null)
+			continue;
+		const AIFloat3 fhPos = fhU3.GetPos(ai.frame);
+		fhX += fhPos.x;
+		fhZ += fhPos.z;
+		++fhOutN;
+		if (fhPos.distance2D(gFhrTo) < fhNear)
+			fhNear = fhPos.distance2D(gFhrTo);
+	}
+	if ((fhOutN <= 0) || (float(fhOutN) < ai.GetTunable("apex_hover_raid_keep", TUNE_HOVER_RAID_KEEP) * float(gFhrLaunchN))) {
+		FhrLog("back", " why=losses n=" + fhOutN + " of=" + gFhrLaunchN);
+		FhrHome();
+		return;
+	}
+	for (uint fhJ = 0; fhJ < gFhrUnit.length(); ++fhJ) {   // hovers taken while the pack is out wait at the rally
+		if (gFhrRole[fhJ] != 0)
+			continue;
+		CCircuitUnit@ fhU4 = ai.GetTeamUnit(Id(gFhrUnit[fhJ]));
+		if ((fhU4 !is null) && (fhU4.CmdQueueSize() == 0) && (fhU4.GetPos(ai.frame).distance2D(gFhrRally) > 600.f))
+			fhU4.CmdMoveTo(gFhrRally);
+	}
+	const AIFloat3 fhMid(fhX / float(fhOutN), 0.f, fhZ / float(fhOutN));
+	if (fhNear < gFhrBestD - 200.f) {
+		gFhrBestD = fhNear;
+		gFhrProgAt = ai.frame;
+	}
+	bool fhMove = false;
+	if ((fhMid.distance2D(gFhrTo) <= 400.f) && (HrFoeBuildM(gFhrTo, 800.f) < 100.f)) {
+		FhrLog("done", " at=" + int(gFhrTo.x) + "," + int(gFhrTo.z));
+		FhrBan(gFhrTo, FHR_DONE_BAN_S);
+		fhMove = true;
+	} else if (ai.frame - gFhrProgAt > 60 * SECOND) {
+		FhrBan(gFhrTo, int(ai.GetTunable("apex_hover_raid_ban_s", TUNE_HOVER_RAID_BAN_S)));
+		FhrLog("ban", " at=" + int(gFhrTo.x) + "," + int(gFhrTo.z));
+		fhMove = true;
+	}
+	if (fhMove) {
+		AIFloat3 fhNext;
+		if (!FhrPick(gFhrTo, fhNext)) {
+			FhrLog("back", " why=no-target n=" + fhOutN);
+			FhrHome();
+			return;
+		}
+		FhrAim(fhNext);
+		FhrLog("next", " at=" + int(fhNext.x) + "," + int(fhNext.z) + " n=" + fhOutN);
+		return;
+	}
+	if (ai.frame >= gFhrOrdAt) {
+		gFhrOrdAt = ai.frame + 30 * SECOND;
+		FhrOrder(2, true, gFhrTo, true);
+	}
+}
+
 void UpdateRaidAsk()
 {
+	SrTick();   // apex-patch (local) 105
+	HrTick();   // apex-patch (local) 127
+	FhrTick();   // apex-patch (local) 214
+	GgcTick();   // apex-patch (local) 142
 	if (StockQuiet("raid"))
 		return;
 	if (ai.GetTunable("apex_raid_ask", TUNE_RAID_ASK) <= 0.f)

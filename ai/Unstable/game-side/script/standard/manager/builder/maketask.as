@@ -96,6 +96,7 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 	Perf::Add("rz.rescue", _tR);
 	int why = 0;
 	if (t is null) { _tR = Perf::T0(); @t = RezzerMedic(unit); why = 1; Perf::Add("rz.medic", _tR); }
+	if (t is null) { _tR = Perf::T0(); @t = RezzerRezPick(unit); why = 4; Perf::Add("rz.rezpick", _tR); }   // apex-patch (local) 135
 	if (t is null) { _tR = Perf::T0(); @t = RezzerFrontSalvage(unit); why = 2; Perf::Add("rz.salvage", _tR); }
 	if (t is null) { _tR = Perf::T0(); @t = RezzerEatCorpse(unit); why = 3; Perf::Add("rz.eat", _tR); }
 	if (t is null) { _tR = Perf::T0(); @t = RezzerRezOrEat(unit); why = 4; Perf::Add("rz.rezeat", _tR); }
@@ -113,7 +114,8 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 	{
 		CCircuitUnit@ tg = t.target;
 		gRzSharedPos = (tg !is null) ? tg.GetPos(ai.frame) : t.GetBuildPos();
-		@gRzShared = OnMap(gRzSharedPos) ? t : null;
+		// apex-patch (local) 170: a commander rescue is not handed on; each bot claims its own place (RezzerComRescue)
+		@gRzShared = (OnMap(gRzSharedPos) && (why != 0)) ? t : null;
 		gRzSharedAt = ai.frame;
 	}
 	if (InEnemyReach(unit.GetPos(ai.frame)))
@@ -155,7 +157,7 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 				bots += Market::gOwnCount[d];
 		AiLog(Factory::T() + "apex: rez-time bots=" + bots
 			+ " rescue=" + gRzRule[0] + " medic=" + gRzRule[1] + " salvage=" + gRzRule[2]
-			+ " eat=" + gRzRule[3] + " rez=" + gRzRule[4] + " retire=" + gRzRule[8] + "+" + gRzBlindToRetire + " repair=" + gRzRule[5]
+			+ " eat=" + gRzRule[3] + " rez=" + gRzRule[4] + " rezpick=" + gRpPickN + " pool=" + gRpPoolN + " retire=" + gRzRule[8] + "+" + gRzBlindToRetire + " repair=" + gRzRule[5]
 			+ " idleRule=" + gRzRule[6] + " none=" + gRzRule[7]
 			+ " gate=" + gRzGate + " frontVeto=" + gRzFrontVeto + " blocked=" + gRzVetoBlocked + " handoff=" + gRzHandOff
 			+ " hurtOk=" + gRzOkHurt + "/" + (gRzOkHurt + gRzVetoHurt)
@@ -241,7 +243,7 @@ int gCiMinute = 0;
 
 bool ComIdleOn()
 {
-	return ai.frame <= COM_IDLE_MINUTES * 60 * SECOND;
+	return true;   // apex-patch (local) 160: the whole game
 }
 void ComIdleBegin()
 {
@@ -275,8 +277,6 @@ string ComIdleCauses(const array<int>& in n, const array<int>& in f)
 // the gap here, a second late at most.
 void ComIdleTick(bool onTask, bool walking)
 {
-	if (gCiMinute >= COM_IDLE_MINUTES)
-		return;
 	if (onTask)
 		ComIdleEnd();
 	if (walking)
@@ -359,6 +359,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	if (t !is null)
 		return t;
 	if (IsRezzer(unit)) {
+		if (Military::FlzMine(unit))   // apex-patch (local) 189: a rez boat of a bot with a fleet works for the fleet in its sea
+			return Military::FlzElect(unit);
 		// Once per wreck-field rebuild, and not at all while something can
 		// shoot it. The chain's questions are answered from that field, so a
 		// bot that found nothing is asked again when the field has new
@@ -420,6 +422,7 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			}
 			if (letGo) {
 				held.RemoveUnit(unit);
+				Market::DrsOffJob(int(unit.id));   // apex-patch (local) 201: let go on purpose, never kept or floored back
 				++gLetGo;
 				if (ai.frame >= gNextLetGoLog) {
 					gNextLetGoLog = ai.frame + 30 * SECOND;
@@ -429,6 +432,12 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 				}
 				@held = null;
 			}
+		}
+		// apex-patch (local) 163: a land-only hand holding a wet yard it cannot reach lets it go (Isthmus 12-19: corcv gap=756)
+		if ((held !is null) && (held.buildDef !is null) && Market::YardRefuse(unit, held.buildDef, held.GetBuildPos())) {
+			held.RemoveUnit(unit);
+			Market::DrsOffJob(int(unit.id));   // apex-patch (local) 201
+			@held = null;
 		}
 		if (held !is null)
 			return held;
@@ -448,6 +457,11 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	IUnitTask@ dec = Brain::Decide(unit);
 	Perf::Add("bld.decide", _tD);
 	Market::ElecSpendRest(ai.ClockUs() - _tD);
+	// 163: the backstop for every route that hands a hand an existing task (crew, join, adopt, assist)
+	if ((dec !is null) && (dec.buildDef !is null) && Market::YardRefuse(unit, dec.buildDef, dec.GetBuildPos())) {
+		Market::DrsOffJob(int(unit.id));   // apex-patch (local) 201: refused after the decision, so nothing is kept
+		@dec = null;
+	}
 	if (isCom)
 		NoteCommDecide(unit, dec, gComBounce != bounce0);
 	return dec;

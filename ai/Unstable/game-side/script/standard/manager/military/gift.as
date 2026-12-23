@@ -149,7 +149,8 @@ float GiftFightEndSec(float need)
 bool GiftableDef(int d)
 {
 	return Catalog::gMobile[d] && !Catalog::gBuilder[d] && !Catalog::gFlyer[d]
-		&& !Catalog::gRezzer[d] && (Catalog::gPower[d] > 1.f);
+		&& !Catalog::gRezzer[d] && (Catalog::gPower[d] > 1.f)
+		&& !(Catalog::gAntiNuke[d] && Market::MobAnSupplyOn());   // apex-patch (local) 186: a mobile anti-nuke handed over by the team's supply is never given on
 }
 
 void UpdateGifts()
@@ -268,6 +269,12 @@ void UpdateGifts()
 				continue;
 			const AIFloat3 p = u.GetPos(ai.frame);
 			if (!OnMap(p) || (ai.GetUnitThreatAt(u, p) > 0.f))
+				continue;
+			if (Military::FalHolds(int(u.id)))   // apex-patch (local) 191: nor one called to a threatened front
+				continue;
+			if (BtHolds(int(u.id)))   // apex-patch (local) 184: a heavy taken for the push is not ours to give
+				continue;
+			if (FlHolds(int(u.id)))   // apex-patch (local) 189 (review): nor a ship held by the bot's fleet
 				continue;
 			// A gift has to be able to GET there: our water player's boat
 			// went to the frontline land player (his watch 2026-09-28).
@@ -515,6 +522,8 @@ void UpdateSeatMerge()
 // safe, reachable and not mid-build, goes.
 //------------------------------------------------------------------------------
 const string TV_T2CON = "t2con";
+const string TV_KIT = "kitmask";   // apex-patch (local) 151: the factions of the T2 constructors a seat holds
+int gKitRestUntil = 0;
 int gConGiftAt = 0;
 int gConGiftTo = -1;
 int gConGiftLastAt = -1000000;
@@ -529,8 +538,24 @@ bool OwnUpgradesFirst()
 	return ai.GetTunable("apex_gift_own_first", 1.f) > 0.f;
 }
 
+// apex-patch (local) 264 D6 (spec docs/superpowers/specs/2026-12-22-apex-gantry-ground-design.md): a constructor whose task is an own gantry
+// order is not given away (3 of 71 gantry orders lost their builder to congift before the frame rose); apex_gift_keep_gant 0 = as before
+int gGcKeepLogAt = 0;
+bool GcKeepGantBuilder(CCircuitUnit@ gcU)
+{
+	if ((ai.GetTunable("apex_gift_keep_gant", TUNE_GIFT_KEEP_GANT) <= 0.f) || (gcU.task is null) || gcU.task.IsDead()
+			|| (gcU.task.buildDef is null) || !Market::IsGantryDef(int(gcU.task.buildDef.id)))
+		return false;
+	if (ai.frame >= gGcKeepLogAt) {
+		gGcKeepLogAt = ai.frame + 10 * SECOND;
+		AiLog("apex: congift-keep t=" + ai.teamId + " #" + gcU.id);
+	}
+	return true;
+}
+
 // The advanced hand nearest the ally's home that is safe, can get there and is not mid-build.
-CCircuitUnit@ ConToGive(const AIFloat3& in toHome, float &out bestD)
+// apex-patch (local) 151: cgFac, when set, limits it to constructors of that faction.
+CCircuitUnit@ ConToGiveFac(const AIFloat3& in toHome, float &out bestD, int cgFac)
 {
 	CCircuitUnit@ best = null;
 	bestD = 0.f;
@@ -541,8 +566,12 @@ CCircuitUnit@ ConToGive(const AIFloat3& in toHome, float &out bestD)
 		const int d = int(u.circuitDef.id);
 		if (!Market::ReachesCeiling(d) || u.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 			continue;
+		if ((cgFac != 0) && (Market::KitFacOf(d) != cgFac))
+			continue;   // apex-patch (local) 151
 		if ((u.task !is null) && (Requests::Progress(u.task) > 0.01f))
 			continue;
+		if (GcKeepGantBuilder(u))
+			continue;   // apex-patch (local) 264
 		const AIFloat3 p = u.GetPos(ai.frame);
 		if (!OnMap(p) || (ai.GetUnitThreatAt(u, p) > 0.f))
 			continue;
@@ -555,6 +584,88 @@ CCircuitUnit@ ConToGive(const AIFloat3& in toHome, float &out bestD)
 		}
 	}
 	return best;
+}
+
+CCircuitUnit@ ConToGive(const AIFloat3& in toHome, float &out bestD)
+{
+	return ConToGiveFac(toHome, bestD, (Market::KitOn() ? Market::KitOwnFac() : 0));   // apex-patch (local) 151
+}
+
+// apex-patch (local) 151: one own-faction T2 constructor to a teammate that holds none of our faction, a rest after each.
+// Only our own faction is given, so a gifted foreign constructor is never passed on.
+// another seat sent a kit constructor to this one within the publish lag
+bool KitTargetBusy(int kbId, const array<Id>@ kbMates)
+{
+	for (uint kbI = 0; kbI < kbMates.length(); ++kbI) {
+		const int kbM = int(kbMates[kbI]);
+		if (kbM == ai.teamId)
+			continue;
+		if ((int(ai.ReadTeamValue(kbM, "kitto", -1.f)) == kbId) && (float(ai.frame) - ai.ReadTeamValue(kbM, "kitat", -1000000.f) < 30.f * float(SECOND)))
+			return true;
+	}
+	return false;
+}
+
+bool KitGift(int kgOwn)
+{
+	if (!Market::KitOn() || (kgOwn == 0) || (ai.frame < gKitRestUntil))
+		return false;
+	if (Market::KitConsOf(kgOwn) < int(ai.GetTunable("apex_kit_spare", TUNE_KIT_SPARE)))
+		return false;
+	if (OwnUpgradesFirst() && (Market::KitConsOf(kgOwn) <= Market::UpgradeHandsWant()))
+		return false;
+	array<Id>@ kgMates = ai.GetTeamIds();
+	if (kgMates is null)
+		return false;
+	const float kgHx = ai.ReadTeamValue(ai.teamId, "homex", -1.f);
+	const float kgHz = ai.ReadTeamValue(ai.teamId, "homez", -1.f);
+	int kgTo = -1;
+	int kgToMask = 0;
+	float kgToD = 0.f;
+	for (uint kgI = 0; kgI < kgMates.length(); ++kgI) {
+		const int kgId = int(kgMates[kgI]);
+		if (kgId == ai.teamId)
+			continue;
+		if (float(ai.frame) - ai.ReadTeamValue(kgId, TV_GAT, -1000000.f) > 10 * SECOND)
+			continue;
+		if (ai.ReadTeamValue(kgId, "seatout", 0.f) > 0.f)
+			continue;
+		if (KitTargetBusy(kgId, kgMates))
+			continue;
+		const float kgM = ai.ReadTeamValue(kgId, TV_KIT, -1.f);
+		if (kgM < 0.f)
+			continue;
+		const int kgMask = int(kgM + 0.5f);
+		if ((kgMask & kgOwn) != 0)
+			continue;
+		const float kgX = ai.ReadTeamValue(kgId, "homex", -1.f);
+		const float kgZ = ai.ReadTeamValue(kgId, "homez", -1.f);
+		if ((kgX < 0.f) || (kgZ < 0.f))
+			continue;
+		const float kgD = AIFloat3(kgX, 0.f, kgZ).distance2D(AIFloat3(kgHx, 0.f, kgHz));
+		if ((kgTo < 0) || (kgD < kgToD)) {
+			kgTo = kgId;
+			kgToMask = kgMask;
+			kgToD = kgD;
+		}
+	}
+	if (kgTo < 0)
+		return false;
+	const AIFloat3 kgHome(ai.ReadTeamValue(kgTo, "homex", 0.f), 0.f, ai.ReadTeamValue(kgTo, "homez", 0.f));
+	float kgBestD = 0.f;
+	CCircuitUnit@ kgBest = ConToGiveFac(kgHome, kgBestD, kgOwn);
+	if (kgBest is null)
+		return false;
+	array<CCircuitUnit@> kgGive = {kgBest};
+	ai.PublishTeamValue("cgift", float(kgBest.id));   // join-arrive: a constructor handed over
+	ai.GiveUnits(kgGive, kgTo);
+	++gConGiftShipped;
+	ai.PublishTeamValue("kitto", float(kgTo));   // the other seats leave this one alone for 30 s
+	ai.PublishTeamValue("kitat", float(ai.frame));
+	gKitRestUntil = ai.frame + int(ai.GetTunable("apex_kit_rest_s", TUNE_KIT_REST_S)) * SECOND;
+	AiLog(Factory::T() + "apex: faction-kit t=" + ai.teamId + " have=" + Market::KitMask() + " missing=" + (kgOwn & ~kgToMask)
+		+ " gave=" + kgBest.circuitDef.GetName() + " to=" + kgTo + " dist=" + int(kgBestD));
+	return true;
 }
 
 // THE TECH SEAT HANDS OUT (TUNE_TEAM_TECH). It keeps its first hand, then gives one at a
@@ -630,12 +741,18 @@ void UpdateConGift()
 	// gift after another.
 	const int mineN = Market::CeilingConsAny();
 	ai.PublishTeamValue(TV_T2CON, float(mineN));
+	// apex-patch (local) 151: with the kit on only own-faction hands count toward giving, and only they are given, so a
+	// received kit constructor is never passed on
+	const int giveN = (Market::KitOn() && (Market::KitOwnFac() != 0)) ? Market::KitConsOf(Market::KitOwnFac()) : mineN;
+	ai.PublishTeamValue(TV_KIT, float(Market::KitMask()));   // apex-patch (local) 151
+	if (KitGift(Market::KitOwnFac()))
+		return;
 	if (Market::TeamTechIsSeat()) {
-		TeamTechGift(mineN);
+		TeamTechGift(giveN);
 		return;
 	}
 	array<Id>@ mates = ai.GetTeamIds();
-	if ((mates is null) || (mates.length() < 2) || (mineN < 2))
+	if ((mates is null) || (mates.length() < 2) || (giveN < 2))
 		return;
 	for (uint i = 0; i < mates.length(); ++i) {
 		const int to = int(mates[i]);
@@ -680,7 +797,7 @@ void UpdateConGift()
 		}
 		if (giver != ai.teamId)
 			continue;
-		if (OwnUpgradesFirst() && (mineN <= Market::UpgradeHandsWant()))
+		if (OwnUpgradesFirst() && (giveN <= Market::UpgradeHandsWant()))
 			continue;
 		float bestD = 0.f;
 		CCircuitUnit@ best = ConToGive(toHome, bestD);
@@ -694,7 +811,7 @@ void UpdateConGift()
 		gConGiftTo = to;
 		gConGiftLastAt = ai.frame;
 		AiLog(Factory::T() + "apex: congift -> t=" + to + " " + best.circuitDef.GetName()
-			+ " #" + best.id + " dist=" + int(bestD) + " mine=" + mineN
+			+ " #" + best.id + " dist=" + int(bestD) + " mine=" + giveN
 			+ " (total " + gConGiftShipped + ")");
 		return;
 	}

@@ -996,6 +996,9 @@ void PfRebuild()
 		gPfNKey.insertLast(-int(i) - 1);
 		gPfTotal += w;
 	}
+	// apex-patch (local) 216: allied extractors near our outposts, no tower over them, at apex_outpost_ally_w of their worth. Keys
+	// -(8192 + spot) - 1: apart from every unit id and every ledger row, so the stamp moves only when the set does.
+	OpoStakeAdd();
 	PfCommit();
 
 	// The rim, over the assets just gathered. One extra O(n) pass.

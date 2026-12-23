@@ -612,7 +612,13 @@ bool HealStation(AIFloat3 &out at)
 
 bool RezStationPos(CCircuitUnit@ unit, AIFloat3 &out at)
 {
-	if (HealStation(at))
+	const bool hopHs = HealStation(at);
+	AIFloat3 hopSt;
+	if (Military::HopRezStation(hopSt)) {   // apex-patch (local) 172: behind the pushing groups
+		at = hopSt;
+		return true;
+	}
+	if (hopHs)
 		return true;
 	AIFloat3 lane;
 	if (ArmyFront(lane) < 0.f)
@@ -1063,37 +1069,123 @@ int gNextComRezLog = 0;
 array<int> gComRezMates;
 bool gComRezMatesSet = false;
 
-// One rez bot per fallen commander, team-wide: the claimer publishes the frame
-// its corpse rots ("comrz<team>"), and a claim lapses with that frame or with
-// the bot leaving the job (Requests::JoinArriveTick).
-array<int> gComRzBot(256, -1);
-bool ComRezTaken(int t, CCircuitUnit@ unit)
+// apex-patch (local) 168: up to apex_com_rez_max rez bots per fallen commander, team-wide (was one). Each team keeps its bots
+// in COM_RZ_SLOTS slots per corpse and publishes "comrz<team>" (the frame the corpse rots, while any claim lives) and
+// "comrzn<team>" (how many claims it holds). A claim lapses with that frame or with the bot leaving the job
+// (Requests::JoinArriveTick -> ComRezRelease, on its death or when it finishes).
+const uint COM_RZ_SLOTS = 8;
+array<int> gComRzBot(256 * COM_RZ_SLOTS, -1);
+array<int> gComRzEnd(256, -1);
+
+int ComRezMax()
 {
+	int mx = int(ai.GetTunable("apex_com_rez_max", TUNE_COM_REZ_MAX));
+	if (mx < 1)
+		mx = 1;
+	if (mx > int(COM_RZ_SLOTS))
+		mx = int(COM_RZ_SLOTS);
+	return mx;
+}
+
+// Live claims on corpse t across the team, not counting this unit's own.
+int ComRezCount(int t, CCircuitUnit@ unit)
+{
+	int cnt = 0;
 	for (uint i = 0; i < gComRezMates.length(); ++i) {
 		const int m = gComRezMates[i];
 		if (ai.ReadTeamValue(m, "comrz" + t, -1.f) <= float(ai.frame))
 			continue;
-		if (m != ai.teamId)
-			return true;
-		if ((t < 0) || (t >= int(gComRzBot.length())) || (gComRzBot[t] < 0)
-			|| (gComRzBot[t] == int(unit.id)))
+		if (m != ai.teamId) {
+			cnt += int(ai.ReadTeamValue(m, "comrzn" + t, 1.f));
 			continue;
-		if (ai.GetTeamUnit(Id(gComRzBot[t])) !is null)
-			return true;
+		}
+		if ((t < 0) || (t >= 256))
+			continue;
+		for (uint k = 0; k < COM_RZ_SLOTS; ++k) {
+			const int b = gComRzBot[uint(t) * COM_RZ_SLOTS + k];
+			if ((b < 0) || ((unit !is null) && (b == int(unit.id))))
+				continue;
+			if (ai.GetTeamUnit(Id(b)) !is null)
+				++cnt;
+		}
 	}
-	return false;
+	return cnt;
+}
+
+bool ComRezTaken(int t, CCircuitUnit@ unit)
+{
+	return ComRezCount(t, unit) >= ComRezMax();
+}
+
+// Publishes our claims on corpse t: its rot frame and the count, or -1 when none is left.
+void ComRezPublish(int t)
+{
+	int cnt = 0;
+	for (uint k = 0; k < COM_RZ_SLOTS; ++k) {
+		if (gComRzBot[uint(t) * COM_RZ_SLOTS + k] >= 0)
+			++cnt;
+	}
+	ai.PublishTeamValue("comrz" + t, (cnt > 0) ? float(gComRzEnd[t]) : -1.f);
+	ai.PublishTeamValue("comrzn" + t, float(cnt));
 }
 
 void ComRezRelease(int unitId)
 {
-	for (uint t = 0; t < gComRzBot.length(); ++t) {
-		if (gComRzBot[t] != unitId)
-			continue;
-		gComRzBot[t] = -1;
-		ai.PublishTeamValue("comrz" + t, -1.f);
+	for (uint t = 0; t < 256; ++t) {
+		bool had = false;
+		for (uint k = 0; k < COM_RZ_SLOTS; ++k) {
+			if (gComRzBot[t * COM_RZ_SLOTS + k] != unitId)
+				continue;
+			gComRzBot[t * COM_RZ_SLOTS + k] = -1;
+			had = true;
+		}
+		if (had)
+			ComRezPublish(int(t));
 	}
 }
 
+void ComRezClaim(int t, CCircuitUnit@ unit, int endF)
+{
+	if ((t < 0) || (t >= 256))
+		return;
+	int slot = -1;
+	for (uint k = 0; k < COM_RZ_SLOTS; ++k) {
+		const int b = gComRzBot[uint(t) * COM_RZ_SLOTS + k];
+		if (b == int(unit.id))
+			return;
+		if ((slot < 0) && ((b < 0) || (ai.GetTeamUnit(Id(b)) is null)))
+			slot = int(k);
+	}
+	if (slot < 0)
+		return;
+	gComRzBot[uint(t) * COM_RZ_SLOTS + uint(slot)] = int(unit.id);
+	gComRzEnd[t] = endF;
+	ComRezPublish(t);
+}
+
+// apex-patch (local) 168: the nearest seen, armed, mobile enemy ground or sea unit to at; -1 when there is none.
+float ComRezNear(const AIFloat3& in at)
+{
+	float best = -1.f;
+	const int n = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int i = 0; i < n; ++i) {
+		const int d = aiEnemyMgr.GetEnemyUnitDefAt(i);
+		if (!Catalog::ValidId(d) || Catalog::gFlyer[d] || !Catalog::gMobile[d] || (Catalog::gMaxRange[d] <= 0.f))
+			continue;
+		const int los = aiEnemyMgr.GetEnemyUnitLosAt(i);   // LOS 1, RADAR 2, HIDDEN 4, IGNORE 8, DYING 32, DEAD 64
+		if ((los < 0) || ((los & (4 | 8 | 32 | 64)) != 0) || ((los & 3) == 0))
+			continue;
+		const AIFloat3 p = aiEnemyMgr.GetEnemyUnitPosAt(i);
+		if (!OnMap(p))
+			continue;
+		const float k = p.distance2D(at);
+		if ((best < 0.f) || (k < best))
+			best = k;
+	}
+	return best;
+}
+
+int gNextComWaitLog = 0;
 IUnitTask@ RezzerComRescue(CCircuitUnit@ unit)
 {
 	if (!IsRezzer(unit))
@@ -1115,7 +1207,17 @@ IUnitTask@ RezzerComRescue(CCircuitUnit@ unit)
 				ai.ReadTeamValue(t, "comwz", -1.f));
 		if (!OnMap(at))
 			continue;
-		if ((RezThreat(unit, at) > CON_THREAT_VETO) || !RezSiteOk(unit, at))
+		// apex-patch (local) 168: the threat map reads 0 while enemies stand on the spot; the enemy list does not
+		const float nearD = ComRezNear(at);
+		const bool blocked = (nearD >= 0.f) && (nearD < ai.GetTunable("apex_com_rez_clear_r", TUNE_COM_REZ_CLEAR_R));
+		if (ai.frame >= gNextComWaitLog) {
+			gNextComWaitLog = ai.frame + 30 * SECOND;
+			AiLog(Factory::T() + "apex: com-rez t=" + ai.teamId + " corpse=" + t + " at=" + int(at.x) + "," + int(at.z)
+				+ " bots=" + ComRezCount(t, null) + "/" + ComRezMax() + " blocked=" + (blocked ? 1 : 0) + " near=" + int(nearD));
+		}
+		if (blocked || !RezSiteOk(unit, at))   // apex-patch (local) 168: RezSiteOk (reach and site) stays; only RezThreat is replaced
+			continue;
+		if (ComRezTaken(t, unit))   // apex-patch (local) 170: the limit holds whatever apex_join_arrive says
 			continue;
 		const int endF = int(wf) + COM_WRECK_FRESH_S * SECOND;
 		if (Requests::JoinArriveOn()
@@ -1125,11 +1227,8 @@ IUnitTask@ RezzerComRescue(CCircuitUnit@ unit)
 		IUnitTask@ rez = aiBuilderMgr.Enqueue(TaskB::Resurrect(
 				Task::Priority::HIGH, at, 100.f, 120 * SECOND, WRECK_RADIUS));
 		if (rez !is null) {
-			if (Requests::JoinArriveOn() && (t >= 0) && (t < int(gComRzBot.length()))) {
-				gComRzBot[t] = int(unit.id);
-				ai.PublishTeamValue("comrz" + t, float(endF));
-			}
 			Requests::JoinTaken(Requests::JA_REZ, unit, null, rez, at, endF);
+			ComRezClaim(t, unit, endF);   // apex-patch (local) 168, 170: after JoinTaken, which releases the bot's older claim
 			if (ai.frame >= gNextComRezLog) {
 				gNextComRezLog = ai.frame + 30 * SECOND;
 				AiLog("apex: com rescue t=" + ai.teamId + " "
@@ -1150,6 +1249,170 @@ IUnitTask@ RezzerComRescue(CCircuitUnit@ unit)
 // afford the time: an interrupted resurrect returns nothing at all, where a
 // reclaim banks metal continuously as it goes.
 CCircuitDef@ gRzAfus = null;
+
+// apex-patch (local) 135 (user 2026-12-18: "if the res takes less than a minute or so and it's fairly safe it should
+// try to res, if it is very safe, just try to res and over time add more res bots"; "have res bots try to pool their
+// reses, rather than trying to raise a different corpse each"). Runs ahead of front salvage, which took 21 of 22 picks.
+// A free bot joins a resurrect of ours nearby that is short of bots; else it raises a corpse that is fairly safe and
+// quick, or very safe; else the chain goes on as before. Spec docs/superpowers/specs/2026-12-18-apex-rez-pool-design.md.
+// ACCEPTED: the time is estimated from the catalog's mean build time per metal, not the corpse's own unit.
+array<IUnitTask@> gRpT;      // our resurrects: task, site, single-bot seconds, start frame
+array<float> gRpX, gRpZ, gRpW;
+array<int> gRpAt;
+array<int> gRpNext;          // per bot slot: next scan frame
+int gRpOn = -1;
+float gRpQuickS = 60.f, gRpSlack = 500.f, gRpPoolR = 1000.f, gRpPoolMax = 4.f, gRpPoolS = 15.f, gRpShare = 0.6f;
+float gRpBtPerM = -1.f;
+int gRpPickN = 0, gRpPoolN = 0, gRpLogAt = 0;
+float gRzSafeWaitM = 0.f;    // the metal of the last very-safe corpse seen, for the rez bot want
+int gRzSafeWaitAt = -999999;
+bool RpOn()
+{
+	if (gRpOn < 0) {
+		gRpOn = (ai.GetTunable("apex_rez_pick", TUNE_REZ_PICK) > 0.f) ? 1 : 0;
+		gRpQuickS = ai.GetTunable("apex_rez_quick_s", TUNE_REZ_QUICK_S);
+		gRpSlack = ai.GetTunable("apex_rez_safe_slack", TUNE_REZ_SAFE_SLACK);
+		gRpPoolR = ai.GetTunable("apex_rez_pool_r", TUNE_REZ_POOL_R);
+		gRpPoolMax = ai.GetTunable("apex_rez_pool_max", TUNE_REZ_POOL_MAX);
+		gRpPoolS = ai.GetTunable("apex_rez_pool_s", TUNE_REZ_POOL_S);
+		gRpShare = ai.GetTunable("apex_rez_wreck_share", TUNE_REZ_WRECK_SHARE);
+		if (gRpPoolMax < 1.f)
+			gRpPoolMax = 1.f;
+		if (gRpPoolS < 1.f)
+			gRpPoolS = 1.f;
+		if (gRpShare < 0.05f)
+			gRpShare = 0.05f;
+	}
+	return gRpOn > 0;
+}
+// The safe corpse metal still waiting, for the rez bot want (zero once 3 min pass without one).
+float RzSafeWaitM()
+{
+	return (ai.frame - gRzSafeWaitAt <= 180 * SECOND) ? gRzSafeWaitM : 0.f;   // lasts while every bot is busy
+}
+// Mean build effort per metal of mobile fighting units: a corpse's metal to its resurrect effort.
+float RpBtPerM()
+{
+	if (gRpBtPerM < 0.f) {
+		float rbSum = 0.f;
+		int rbN = 0;
+		for (uint rbI = 0; rbI < Catalog::gCostM.length(); ++rbI) {
+			if (!Catalog::gMobile[rbI] || (Catalog::gCostM[rbI] < 20.f) || (Catalog::gBuildsList[rbI].length() > 0))
+				continue;
+			rbSum += Catalog::gBuildTime[rbI] / Catalog::gCostM[rbI];
+			++rbN;
+		}
+		gRpBtPerM = (rbN > 0) ? (rbSum / float(rbN)) : 20.f;
+	}
+	return gRpBtPerM;
+}
+// Seconds for one bot of def ud to raise a corpse holding m metal.
+float RpSoloS(int rsUd, float rsM)
+{
+	const float rsBp = Catalog::gBuildPower[rsUd];
+	return (rsM / gRpShare) * RpBtPerM() / ((rsBp > 1.f) ? rsBp : 1.f);
+}
+// Very safe: fairly safe ground well out of reach, in our half, while we are not losing ground.
+bool RpVerySafe(const AIFloat3 &in rvAt)
+{
+	return (ReachSlack(rvAt) >= gRpSlack) && (Military::ForwardFraction(rvAt) <= 0.5f) && !LosingNow();
+}
+// A resurrect of ours nearby this bot can help finish, or null.
+IUnitTask@ RpJoin(CCircuitUnit@ unit)
+{
+	const AIFloat3 rjHere = unit.GetPos(ai.frame);
+	for (uint rjI = 0; rjI < gRpT.length(); ) {
+		IUnitTask@ rjT = gRpT[rjI];
+		if ((rjT is null) || rjT.IsDead() || (ai.frame - gRpAt[rjI] > 10 * 60 * SECOND)) {
+			gRpT.removeAt(rjI);
+			gRpX.removeAt(rjI);
+			gRpZ.removeAt(rjI);
+			gRpW.removeAt(rjI);
+			gRpAt.removeAt(rjI);
+			continue;
+		}
+		const AIFloat3 rjAt(gRpX[rjI], 0.f, gRpZ[rjI]);
+		const uint rjBots = Requests::Workers(rjT);
+		int rjCap = int(ceil(gRpW[rjI] / gRpPoolS));
+		if (rjCap < 1)
+			rjCap = 1;
+		if (float(rjCap) > gRpPoolMax)
+			rjCap = int(gRpPoolMax);
+		const float rjEl = float(ai.frame - gRpAt[rjI]) / float(SECOND);
+		const float rjOn = (rjBots > 0) ? float(rjBots) : 1.f;
+		const float rjLeft = (gRpW[rjI] - rjEl * rjOn) / rjOn;
+		if ((rjHere.distance2D(rjAt) <= gRpPoolR) && (int(rjBots) < rjCap) && (rjLeft > 10.f)
+			&& RezRezSiteOk(unit, rjAt))
+		{
+			++gRpPoolN;
+			return rjT;
+		}
+		++rjI;
+	}
+	return null;
+}
+IUnitTask@ RezzerRezPick(CCircuitUnit@ unit)
+{
+	if (!IsRezzer(unit) || !RpOn() || unit.circuitDef.IsFloater() || unit.circuitDef.IsSubmarine())
+		return null;
+	const int rpSlot = ConSlot(unit);
+	while (int(gRpNext.length()) <= rpSlot)
+		gRpNext.insertLast(0);
+	if (ai.frame < gRpNext[rpSlot])
+		return null;
+	gRpNext[rpSlot] = ai.frame + RezScanPeriod();
+	IUnitTask@ rpJoined = RpJoin(unit);
+	if (rpJoined !is null)
+		return rpJoined;
+	const int rpUd = int(unit.circuitDef.id);
+	array<AIFloat3> rpFrom;
+	rpFrom.insertLast(unit.GetPos(ai.frame));
+	AIFloat3 rpFront;
+	if (Military::FrontLinePos(rpFront))
+		rpFrom.insertLast(rpFront);
+	int rpFleet = Market::RezFleetHave();
+	if (float(rpFleet) > gRpPoolMax)
+		rpFleet = int(gRpPoolMax);
+	if (rpFleet < 1)
+		rpFleet = 1;
+	for (uint rpI = 0; rpI < rpFrom.length(); ++rpI) {
+		const AIFloat3 rpAt = BestRezAt(rpFrom[rpI], WRECK_SEARCH, WRECK_MIN);
+		if ((rpAt.x < 0.f) || !RezRezSiteOk(unit, rpAt))
+			continue;
+		const float rpM = ai.GetWreckValueAt(rpAt, 48.f);
+		if (rpM <= 0.f)
+			continue;
+		const float rpSolo = RpSoloS(rpUd, rpM);
+		const float rpShared = rpSolo / float(rpFleet);
+		const bool rpVery = RpVerySafe(rpAt);
+		if (rpVery) {
+			if ((rpM > gRzSafeWaitM) || (ai.frame - gRzSafeWaitAt > 180 * SECOND))
+				gRzSafeWaitM = rpM;
+			gRzSafeWaitAt = ai.frame;
+		}
+		const bool rpGo = rpVery || (rpShared < gRpQuickS);
+		if (ai.frame >= gRpLogAt) {
+			gRpLogAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: rez-pick t=" + ai.teamId + " at=" + int(rpAt.x) + "," + int(rpAt.z) + " m=" + int(rpM)
+				+ " estS=" + int(rpSolo) + "/" + int(rpShared) + " safe=" + (rpVery ? "very" : "fair")
+				+ (rpGo ? " -> rez" : " -> eat") + " picks=" + gRpPickN + " pooled=" + gRpPoolN);
+		}
+		if (!rpGo)
+			continue;
+		IUnitTask@ rpT = aiBuilderMgr.Enqueue(TaskB::Resurrect(Task::Priority::HIGH, rpAt, 100.f,
+				int(rpSolo + 30.f) * SECOND, 64.f));
+		if (rpT is null)
+			continue;
+		gRpT.insertLast(rpT);
+		gRpX.insertLast(rpAt.x);
+		gRpZ.insertLast(rpAt.z);
+		gRpW.insertLast(rpSolo);
+		gRpAt.insertLast(ai.frame);
+		++gRpPickN;
+		return rpT;
+	}
+	return null;
+}
 
 IUnitTask@ RezzerRezOrEat(CCircuitUnit@ unit)
 {

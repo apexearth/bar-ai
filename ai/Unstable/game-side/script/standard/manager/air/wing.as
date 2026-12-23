@@ -77,7 +77,7 @@ bool WingShort(int d)
 	if (IsBomberDef(d))
 		return Bombers() < ScaledBombers();
 	if (IsFighterDef(d))
-		return Fighters() < ScaledFighters();
+		return (Fighters() < ScaledFighters()) && !FspFull();   // apex-patch (local) 188: a quiet sky waits for no fighter past the guard and the soak
 	return false;
 }
 
@@ -96,13 +96,13 @@ float WingFighterWantM()
 // Planes the wing still waits for: a second advanced air plant may be wanted (want_plant.as AirLateCopy).
 bool WingShortAny()
 {
-	return Armed() && ((Bombers() < ScaledBombers()) || (Fighters() < ScaledFighters()));
+	return Armed() && ((Bombers() < ScaledBombers()) || ((Fighters() < ScaledFighters()) && !FspFull()));   // apex-patch (local) 188
 }
 
 bool Massed()
 {
 	// Finished planes: a count with frames in it released waves of none.
-	return (StandingHeldMass() >= float(ScaledBombers())) && (ReadyFighters() >= ScaledFighters());
+	return (StandingHeldMass() >= float(ScaledBombers())) && (FspQuietNow() || (ReadyFighters() >= ScaledFighters()));   // apex-patch (local) 188: no wave waits for fighters in a quiet sky
 }
 
 bool HaveAirCon()
@@ -164,6 +164,9 @@ CCircuitDef@ IntelPlantToBuild()
 	if ((gPlant1 !is null) && gPlant1.IsAvailable(ai.frame)
 		&& Market::AirPlantOwed(int(gPlant1.id)) && ((Have(gPlant1) > 0) || !Duel()))
 		return gPlant1;
+	// apex-patch (local) 167: the AIR plan's count goes to T2 labs once an air constructor and a T1 lab stand, ahead of the income curve
+	if ((gPlant2 !is null) && gPlant2.IsAvailable(ai.frame) && Market::AirPlantOwed(int(gPlant2.id)))
+		return gPlant2;
 	// apex_air_every: the first plant of each tier is priced in the plant market (ProposePlant), not here.
 	if (EveryOn() && (Have(gPlant1) == 0))
 		return null;
@@ -182,6 +185,18 @@ CCircuitDef@ IntelPlantToBuild()
 			&& (inc >= ai.GetTunable("apex_intel_air_income", TUNE_INTEL_AIR_INCOME)))
 			return gPlant1;
 		return null;
+	}
+	// apex-patch (local): T2 AIR WHEN T1 BOMBERS STOP PAYING. Under apex_air_every the first advanced air plant was left
+	// to the plant market, which priced it on bombers that could not pay either and cut it (payback 2.7 against 14);
+	// Cortex fought whole late games on corshad into static AA with no Dragon. The mandate asks for it now.
+	if (T1StrikeBlocked() && (gPlant2 !is null) && gPlant2.IsAvailable(ai.frame) && (Have(gPlant1) > 0)
+		&& (Have(gPlant2) == 0) && HaveAirCon()) {
+		if (ai.frame >= gT2OwedLogAt) {
+			gT2OwedLogAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: t2air-owed t=" + ai.teamId + " " + gPlant2.GetName()
+				+ " blockedS=" + ((ai.frame - gT1BlockFrom) / SECOND) + " con=" + (Have(gCon1) + Have(gCon2)));
+		}
+		return gPlant2;
 	}
 	// The advanced plant, once an air con exists to place it (no ground
 	// constructor of any tier has it -- see FactoryToBuild's comment). This is

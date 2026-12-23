@@ -34,6 +34,13 @@ bool WantsMassing(const CCircuitDef@ cdef)
 	// to one blast and waiting to form up spends the only asset it has.
 	if (IsRollingBomb(cdef))
 		return false;
+	// apex-patch (local) 215 (spec docs/superpowers/specs/2026-12-21-apex-aha-join-army-design.md): THE STARLIGHT AND THE
+	// SHARPSHOOTER ARE ARMY. Their role anti_heavy_ass is bound to SUPPORT, so they fell through to the stock support task,
+	// which waits by the base until an attack or defence squad is open: seven Starlights stood at home while the team held
+	// (user 2026-12-21: "why are there a bunch of starlights idle", "include both shapshooters and starlights").
+	// ACCEPTED: their deaths now count in the army's loss figures, and any unit later given this role joins the army too.
+	if (cdef.GetMainRole() == RT::AHA)   // not IsRoleAny: a def's role mask holds only the built-in roles
+		return ai.GetTunable("apex_aha_mass", TUNE_AHA_MASS) > 0.f;
 	if (cdef.IsRoleAny(Unit::Role::SCOUT.mask | Unit::Role::SUPPORT.mask))
 		return false;
 	const Type role = ai.GetBindedRole(cdef.GetMainRole());
@@ -410,7 +417,8 @@ void SpamShellLog(CCircuitUnit@ unit, const AIFloat3& in to, bool redirect)
 int SpamSend(CCircuitUnit@ unit, const CCircuitDef@ cdef)
 {
 	// while the T1 lab is still the ground army (no T2 land plant), its Pawns and Grunts are the army, not spam
-	if (!SpamSendOn() || !SpamPhase() || (Market::TopOwnLandPlantTier() < 2) || !IsFodder(cdef))
+	// apex-patch (local) 214: a T1 land unit a floating seat finishes goes the same way (Market::FcySends), the fodder cost bar aside.
+	if (!SpamSendOn() || !SpamPhase() || (Market::TopOwnLandPlantTier() < 2) || !(IsFodder(cdef) || Market::FcySends(cdef)))
 		return 0;
 	const int id = int(unit.id);
 	if (id < 0)
@@ -427,7 +435,8 @@ int SpamSend(CCircuitUnit@ unit, const CCircuitDef@ cdef)
 		if (!SpamPick(unit, here, 0, to))
 			return 0;
 	}
-	NotePostureDef(cdef, true);
+	if (IsFodder(cdef))   // apex-patch (local) 214: a unit sent only because its seat floats does not turn its def into fodder
+		NotePostureDef(cdef, true);
 	// Under the stock army a combat def's script orders are dropped (StockDropUnit): both first tests sent nothing.
 	unit.SetScriptFree(true);
 	unit.CmdMoveTo(to);
@@ -484,6 +493,671 @@ IUnitTask@ EscortElect(CCircuitUnit@ unit, const CCircuitDef@ cdef, bool free)
 	return eg;
 }
 
+// apex-patch (local) 99q: MOBILE ANTI-NUKES ARE POSTED, NOT ELECTED. By rank (unit id) among ours of the kind:
+// land, every other one at the front point (99m's heavy patrol point), the rest round our base and ally bases;
+// naval, the nuke share guards our costliest armed ship (the fleet), the rest sit at our shipyards. Held units
+// stay idle and re-ask, so each re-ask re-checks the post.
+array<int> gMaPostId;
+array<string> gMaPostTag;
+array<int> gMaOrdId;
+array<int> gMaOrdAt;
+array<AIFloat3> gMaOrdPos;
+
+bool MobAnMine(CCircuitUnit@ unit)
+{
+	if ((unit is null) || (unit.circuitDef is null) || !Market::MobAnOn())
+		return false;
+	const int maU = int(unit.circuitDef.id);
+	return Catalog::gMobile[maU] && Catalog::gAntiNuke[maU] && !Catalog::gBuilder[maU];
+}
+
+void MobAnNote(CCircuitUnit@ unit, const string& in tag, const AIFloat3& in at)
+{
+	const int maI = gMaPostId.find(int(unit.id));
+	if ((maI >= 0) && (uint(maI) < gMaPostAt.length()))
+		gMaPostAt[uint(maI)] = at;   // 99t
+	if ((maI >= 0) && (gMaPostTag[uint(maI)] == tag))
+		return;
+	if (maI < 0) {
+		gMaPostId.insertLast(int(unit.id));
+		gMaPostTag.insertLast(tag);
+		gMaPostAt.insertLast(at);   // 99t
+	} else {
+		gMaPostTag[uint(maI)] = tag;
+	}
+	AiLog(Factory::T() + "apex: mobile-an t=" + ai.teamId + " id=" + unit.id + " def=" + unit.circuitDef.GetName()
+		+ " post=" + tag + " at=" + int(at.x) + "," + int(at.z));
+}
+
+CCircuitUnit@ MobAnFlagship()
+{
+	CCircuitUnit@ maFs = null;
+	float maFsM = 0.f;
+	const array<int>@ maOwn = Market::OwnedDefs();
+	for (uint oi = 0; oi < maOwn.length(); ++oi) {
+		const int od = maOwn[oi];
+		if (!Catalog::gMobile[od] || !Market::IsNavyDef(od) || Catalog::gBuilder[od] || Catalog::gAntiNuke[od]
+			|| (Catalog::gDps[od] <= 0.f) || (Catalog::gCostM[od] <= maFsM))
+			continue;
+		array<CCircuitUnit@>@ maUs = ai.GetOwnUnitsOfDef(Catalog::Def(od), Builder::gHomePos, 0.f);
+		if (maUs is null)
+			continue;
+		for (uint j = 0; j < maUs.length(); ++j) {
+			if (maUs[j] !is null) {
+				@maFs = maUs[j];
+				maFsM = Catalog::gCostM[od];
+				break;
+			}
+		}
+	}
+	return maFs;
+}
+
+// apex-patch (local) 99t: THE SPREAD SHARE GOES WHERE THERE IS NO COVER (user 2026-12-10: "used to try to cover AN
+// gaps where allied units are without coverage"). Anti-nukes near each point: our static ones, allies' static ones,
+// and our other mobile ones at their posts.
+array<AIFloat3> gMaPostAt;
+
+int MaCover(const AIFloat3& in at, int selfId)
+{
+	const float mcR = ai.GetTunable("apex_anti_cover", TUNE_ANTI_COVER);
+	int mcN = 0;
+	const array<int>@ mcOwn = Market::OwnedDefs();
+	for (uint oi = 0; oi < mcOwn.length(); ++oi) {
+		const int mcD = mcOwn[oi];
+		if (!Catalog::gAntiNuke[mcD] || Catalog::gMobile[mcD])
+			continue;
+		array<CCircuitUnit@>@ mcUs = ai.GetOwnUnitsOfDef(Catalog::Def(mcD), at, mcR);
+		if (mcUs !is null)
+			mcN += int(mcUs.length());
+	}
+	for (uint s = 0; s < Market::gAllyStPos.length(); ++s) {
+		const int mcSd = Market::gAllyStDef[s];
+		if (Catalog::ValidId(mcSd) && Catalog::gAntiNuke[mcSd] && !Catalog::gMobile[mcSd]
+			&& (Market::gAllyStPos[s].distance2D(at) <= mcR))
+			++mcN;
+	}
+	for (uint q = 0; q < gMaPostId.length(); ++q) {
+		if ((gMaPostId[q] == selfId) || (q >= gMaPostAt.length()) || (ai.GetTeamUnit(Id(gMaPostId[q])) is null))
+			continue;
+		if (gMaPostAt[q].distance2D(at) <= mcR)
+			++mcN;
+	}
+	return mcN;
+}
+
+// The least-covered point; the unit's own post wins ties (no flapping), then slot order by unit id.
+uint MaLeast(const array<AIFloat3>& in mlPts, CCircuitUnit@ unit, int& out mlCov)
+{
+	Market::AllyStaticsSync();
+	const int mlSelf = int(unit.id);
+	const int mlI = gMaPostId.find(mlSelf);
+	const bool mlHad = (mlI >= 0) && (uint(mlI) < gMaPostAt.length());
+	const uint mlN = mlPts.length();
+	uint mlBest = uint(mlSelf) % mlN;
+	int mlBestC = MaCover(mlPts[mlBest], mlSelf);
+	for (uint k = 1; k < mlN; ++k) {
+		const uint mlJ = (uint(mlSelf) + k) % mlN;
+		const int mlC = MaCover(mlPts[mlJ], mlSelf);
+		if (mlC < mlBestC) {
+			mlBest = mlJ;
+			mlBestC = mlC;
+		}
+	}
+	if (mlHad) {
+		for (uint k = 0; k < mlN; ++k) {
+			if ((mlPts[k].distance2D(gMaPostAt[uint(mlI)]) < 300.f) && (MaCover(mlPts[k], mlSelf) <= mlBestC)) {
+				mlBest = k;
+				break;
+			}
+		}
+	}
+	mlCov = MaCover(mlPts[mlBest], mlSelf);
+	return mlBest;
+}
+
+// apex-patch (local) 99zzzzzz: EVERY MOBILE ANTI-NUKE FOLLOWS THE FRONT (his 12-11: "i want them to follow the front
+// and creep up"; "All follow the front"). Land ones stand apex_an_front_back behind a ground squad near the front,
+// spread over those squads by rank; ships all guard the fleet. ACCEPTED: a base with no static anti-nuke is bare.
+bool MobAnFrontOn()
+{
+	return ai.GetTunable("apex_an_front", TUNE_AN_FRONT) > 0.f;
+}
+
+bool MobAnFrontPost(CCircuitUnit@ unit, AIFloat3& out post)
+{
+	post = Builder::gHomePos;
+	if (!Builder::gHomeSet)
+		return false;
+	AIFloat3 mfFront;
+	const float mfFf = Builder::ArmyFront(mfFront);
+	if ((mfFf < 0.f) || !OnMap(mfFront))
+		return false;
+	array<AIFloat3> mfAt;
+	array<float> mfFwd;
+	for (uint mfI = 0; mfI < gSquads.length(); ++mfI) {
+		IUnitTask@ mfT = gSquads[mfI];
+		if ((mfT is null) || mfT.IsDead())
+			continue;
+		const int mfFt = mfT.GetFightType();
+		if ((mfFt != Task::FightType::ATTACK) && (mfFt != Task::FightType::RAID) && (mfFt != Task::FightType::DEFEND)
+			&& (mfFt != Task::FightType::SIEGE) && (mfFt != Task::FightType::ARTY) && (mfFt != Task::FightType::MELEE))
+			continue;
+		array<CCircuitUnit@>@ mfUs = mfT.GetUnits();
+		if (mfUs is null)
+			continue;
+		float mfSx = 0.f, mfSz = 0.f;
+		int mfN = 0;
+		bool mfWet = false;   // review 99zzzzzz: a fleet's centre is water, unreachable for a land anti-nuke
+		for (uint mfK = 0; mfK < mfUs.length(); ++mfK) {
+			if ((mfUs[mfK] is null) || (mfUs[mfK].circuitDef is null) || Catalog::gFlyer[int(mfUs[mfK].circuitDef.id)])
+				continue;
+			if (Market::IsNavyDef(int(mfUs[mfK].circuitDef.id))) {
+				mfWet = true;
+				break;
+			}
+			const AIFloat3 mfP = mfUs[mfK].GetPos(ai.frame);
+			mfSx += mfP.x;
+			mfSz += mfP.z;
+			++mfN;
+		}
+		if (mfWet || (mfN < 2))
+			continue;
+		const AIFloat3 mfCen(mfSx / float(mfN), 0.f, mfSz / float(mfN));
+		if (!OnMap(mfCen))
+			continue;
+		const float mfF = ForwardFraction(mfCen);
+		if (mfF < 0.5f * mfFf)
+			continue;
+		uint mfJ = 0;   // most forward first
+		while ((mfJ < mfFwd.length()) && (mfFwd[mfJ] >= mfF))
+			++mfJ;
+		mfFwd.insertAt(mfJ, mfF);
+		mfAt.insertAt(mfJ, mfCen);
+	}
+	if (mfAt.length() == 0)
+		return false;   // review 99zzzzzz: no land squad near the front -- home (the army front may be a fleet)
+	AIFloat3 mfC = mfAt[0];
+	{
+		uint mfRank = 0;   // by id among our living front-posted ones, so a death shifts only those above it
+		for (uint mfQ = 0; mfQ < gMaPostId.length(); ++mfQ) {
+			if ((gMaPostId[mfQ] < int(unit.id)) && (gMaPostTag[mfQ] == "front")
+				&& (ai.GetTeamUnit(Id(gMaPostId[mfQ])) !is null))
+				++mfRank;
+		}
+		mfC = mfAt[mfRank % mfAt.length()];
+	}
+	const float mfBack = ai.GetTunable("apex_an_front_back", TUNE_AN_FRONT_BACK);
+	const float mfD = mfC.distance2D(Builder::gHomePos);
+	if (mfD <= mfBack)
+		return true;
+	const float mfS = mfBack / mfD;
+	post.x = mfC.x + mfS * (Builder::gHomePos.x - mfC.x);
+	post.z = mfC.z + mfS * (Builder::gHomePos.z - mfC.z);
+	return OnMap(post);
+}
+
+// apex-patch (local) 121: MOBILE ANTI-NUKES COVER THE DEFENDED FRONT LINE (user 2026-12-18: "post to the defended
+// front line, but only enough that their coverage covers the front, so they are not too close and susceptible to
+// raids"). 99zzzzzz followed a squad at least half as far out as the army's furthest tenth, which the raiders set:
+// most squads failed the bar and the anti-nuke walked home (t0 changed post 54 times). Each land one now takes a
+// share of our own sector of the front line (Front: the territory edge facing the enemy, stamped from buildings),
+// split by sideways position and rank, and stands as far back from it as its interception radius still covers the
+// share, never closer than apex_an_line_min_back; with no line it keeps its last post.
+// Spec: docs/superpowers/specs/2026-12-18-apex-an-line-design.md.
+// ACCEPTED: static and allied anti-nukes are not counted; more anti-nukes than front cells share a group.
+array<int> gAlId;
+array<string> gAlWhy;
+array<AIFloat3> gAlAt;
+array<int> gAlLogAt;
+
+bool MobAnLineOn()
+{
+	return ai.GetTunable("apex_an_line", TUNE_AN_LINE) > 0.f;
+}
+
+// The post for this unit's share of the line; false when there is no usable line, radius or post.
+bool MobAnLinePost(CCircuitUnit@ unit, AIFloat3& out post, string& out why, string& out info)
+{
+	post = Builder::gHomePos;
+	why = "home";
+	info = "";
+	if (!Builder::gHomeSet)
+		return false;
+	const float alR = Catalog::gAntiR[int(unit.circuitDef.id)];
+	if (alR <= 0.f)
+		return false;
+	array<AIFloat3> alCells;
+	AIFloat3 alFwd = Front::gFoeMid - Front::gOurMid;
+	alFwd.y = 0.f;
+	if (Front::gFoeKnown && (alFwd.SqLength2D() >= 1.f)) {
+		const uint alN = Front::gPerim.length();
+		for (uint alK = 0; (alK < alN) && (alK < Front::gEdge.length()) && (alK < Front::gMine.length()); ++alK)
+			if ((Front::gEdge[alK] == int(Front::Edge::FRONT)) && Front::gMine[alK])
+				alCells.insertLast(Front::gPerim[alK]);
+	}
+	bool alLane = false;
+	if (alCells.length() == 0) {
+		AIFloat3 alL;
+		if (!Front::LaneFront(alL))
+			return false;
+		alCells.insertLast(alL);
+		alLane = true;
+		alFwd = alL - Builder::gHomePos;
+		alFwd.y = 0.f;
+		if (alFwd.SqLength2D() < 1.f)
+			return false;
+	}
+	alFwd.SafeNormalize2D();
+	const AIFloat3 alSide(-alFwd.z, 0.f, alFwd.x);
+	// rank by id among our living land mobile anti-nukes (navy ones are posted fleet or yard)
+	uint alRank = 0, alCount = 1;
+	for (uint alQ = 0; alQ < gMaPostId.length(); ++alQ) {
+		if (gMaPostId[alQ] == int(unit.id))
+			continue;
+		CCircuitUnit@ alO = ai.GetTeamUnit(Id(gMaPostId[alQ]));
+		if ((alO is null) || (alO.circuitDef is null) || Market::IsNavyDef(int(alO.circuitDef.id)))
+			continue;   // review 121: by def, not tag (a ship with no yard is posted "base")
+		++alCount;
+		if (gMaPostId[alQ] < int(unit.id))
+			++alRank;
+	}
+	// the cells in sideways order, cut into contiguous groups, one per anti-nuke
+	array<float> alKey;
+	array<AIFloat3> alSorted;
+	for (uint alK = 0; alK < alCells.length(); ++alK) {
+		const float alS = alCells[alK].x * alSide.x + alCells[alK].z * alSide.z;
+		uint alJ = 0;
+		while ((alJ < alKey.length()) && (alKey[alJ] <= alS))
+			++alJ;
+		alKey.insertAt(alJ, alS);
+		alSorted.insertAt(alJ, alCells[alK]);
+	}
+	const uint alCellN = alSorted.length();
+	const uint alGroups = (alCount < alCellN) ? alCount : alCellN;
+	const uint alG = alRank % alGroups;
+	const uint alFrom = (alG * alCellN) / alGroups;
+	const uint alTo = ((alG + 1) * alCellN) / alGroups;
+	float alCx = 0.f, alCz = 0.f;
+	for (uint alK = alFrom; alK < alTo; ++alK) {
+		alCx += alSorted[alK].x;
+		alCz += alSorted[alK].z;
+	}
+	const float alGn = float(alTo - alFrom);
+	const AIFloat3 alC(alCx / alGn, 0.f, alCz / alGn);
+	float alW = 0.f;
+	for (uint alK = alFrom; alK < alTo; ++alK) {
+		const float alD = alSorted[alK].distance2D(alC);
+		if (alD > alW)
+			alW = alD;
+	}
+	const float alRc = alR * ai.GetTunable("apex_an_line_cover", TUNE_AN_LINE_COVER);
+	const float alMin = ai.GetTunable("apex_an_line_min_back", TUNE_AN_LINE_MIN_BACK);
+	// home already covers the share: stay home
+	bool alHomeCov = true;
+	for (uint alK = alFrom; (alK < alTo) && alHomeCov; ++alK)
+		alHomeCov = alSorted[alK].distance2D(Builder::gHomePos) <= alRc;
+	// review 121: how far the share's centre stands ahead of home along the forward axis; no post goes behind home
+	const AIFloat3 alAhead = alC - Builder::gHomePos;
+	const float alHomeBack = alAhead.x * alFwd.x + alAhead.z * alFwd.z;
+	float alBack = alMin;
+	if (alHomeCov) {
+		post = Builder::gHomePos;
+		why = "homecov";
+		alBack = (alHomeBack > 0.f) ? alHomeBack : 0.f;
+	} else {
+		why = alLane ? "lane" : "line";
+		if (alW < alRc)
+			alBack = sqrt(alRc * alRc - alW * alW);
+		else
+			why = "part";
+		if (alBack < alMin)
+			alBack = alMin;
+		if ((alHomeBack > alMin) && (alBack > alHomeBack))
+			alBack = alHomeBack;
+		post = alC - alFwd * alBack;
+		post.y = 0.f;
+		if (!OnMap(post))
+			return false;
+	}
+	int alCov = 0;
+	for (uint alK = alFrom; alK < alTo; ++alK)
+		if (alSorted[alK].distance2D(post) <= alR)
+			++alCov;
+	info = " rank=" + alRank + "/" + alCount + " cells=" + (alTo - alFrom) + "/" + alCellN + " w=" + int(alW)
+		+ " R=" + int(alR) + " back=" + int(alBack) + " cov=" + alCov + "/" + (alTo - alFrom);
+	return true;
+}
+
+// apex-patch (local) 137: LAND MOBILE ANTI-NUKES FOLLOW THE ARMY (user 2026-12-18, asked what they protect: "Follow
+// the army"). 121 posted them ~1000 behind our own territory edge, which sits by the base: t0 and t15 stood at home,
+// t3's stood ~2600 to the side of its army, and the ones inside the base were walled in by nanos and wind. Each now
+// stands on the line from home to the army's standing point (gLaneAt, 114), half its interception radius behind it;
+// stepped forward out of our base footprint, then back out of enemy reach (safety wins); a bot's anti-nukes spread
+// sideways. Spec docs/superpowers/specs/2026-12-18-apex-an-army-design.md.
+// ACCEPTED: where the army itself stands inside our base, so do they, and they may still be penned there.
+int gAaOn = -1;
+float gAaBack = 0.5f, gAaSpread = 250.f;
+int gAaNext = 0;
+AIFloat3 gAaP;
+AIFloat3 gAaSide(1.f, 0.f, 0.f);
+float gAaS = 0.f, gAaD = 0.f, gAaRad = -1.f;
+string gAaWhy = "army";
+bool MobAnArmyPost(CCircuitUnit@ unit, AIFloat3& out post, string& out why, string& out info)
+{
+	post = Builder::gHomePos;
+	why = "";
+	info = "";
+	if (gAaOn < 0) {
+		gAaOn = (ai.GetTunable("apex_an_army", TUNE_AN_ARMY) > 0.f) ? 1 : 0;
+		gAaBack = ai.GetTunable("apex_an_army_back", TUNE_AN_ARMY_BACK);
+		gAaSpread = ai.GetTunable("apex_an_army_spread", TUNE_AN_ARMY_SPREAD);
+	}
+	if ((gAaOn == 0) || !Builder::gHomeSet || !OnMap(gLaneAt))
+		return false;
+	const float aaRad = Catalog::gAntiR[int(unit.circuitDef.id)];
+	if (aaRad <= 0.f)
+		return false;
+	if ((ai.frame >= gAaNext) || (aaRad != gAaRad)) {   // once per 10 s per bot (the lane moves no faster), or per radius
+		gAaNext = ai.frame + 10 * SECOND;
+		gAaRad = aaRad;
+		const AIFloat3 aaHome = Builder::gHomePos;
+		gAaD = gLaneAt.distance2D(aaHome);
+		gAaS = aaRad * gAaBack;
+		AIFloat3 aaU(1.f, 0.f, 0.f);
+		if (gAaD >= 1.f) {
+			aaU = gLaneAt - aaHome;
+			aaU.y = 0.f;
+			aaU = aaU * (1.f / gAaD);
+		}
+		gAaSide = AIFloat3(-aaU.z, 0.f, aaU.x);
+		if (gAaD <= gAaS) {
+			gAaP = aaHome;   // home already covers the army
+			gAaWhy = "army-home";
+		} else {
+			float aaAlong = gAaD - gAaS;
+			gAaWhy = "army";
+			AIFloat3 aaP = aaHome + aaU * aaAlong;
+			for (int aaI = 0; (aaI < 40) && (aaAlong < gAaD) && Base::Inside(aaP); ++aaI) {
+				aaAlong += 100.f;
+				if (aaAlong > gAaD)
+					aaAlong = gAaD;
+				aaP = aaHome + aaU * aaAlong;
+				gAaWhy = "inbase";
+			}
+			for (int aaI = 0; (aaI < 40) && (aaAlong > 0.f) && (Builder::ReachSlack(aaP) < 0.f); ++aaI) {
+				aaAlong -= 200.f;
+				if (aaAlong < 0.f)
+					aaAlong = 0.f;
+				aaP = aaHome + aaU * aaAlong;
+				gAaWhy = "reach";
+			}
+			aaP.y = 0.f;
+			gAaP = aaP;
+		}
+	}
+	uint aaRank = 0, aaCount = 1;   // by id among our living land anti-nukes, as 121
+	for (uint aaQ = 0; aaQ < gMaPostId.length(); ++aaQ) {
+		if (gMaPostId[aaQ] == int(unit.id))
+			continue;
+		CCircuitUnit@ aaO = ai.GetTeamUnit(Id(gMaPostId[aaQ]));
+		if ((aaO is null) || (aaO.circuitDef is null) || Market::IsNavyDef(int(aaO.circuitDef.id)))
+			continue;
+		++aaCount;
+		if (gMaPostId[aaQ] < int(unit.id))
+			++aaRank;
+	}
+	// review 137: the spread is held to the same safety as the post; halved toward it until on the map and out of reach
+	float aaOff = (float(aaRank) - 0.5f * float(aaCount - 1)) * gAaSpread;
+	post = gAaP + gAaSide * aaOff;
+	for (int aaH = 0; (aaH < 4) && (!OnMap(post) || (Builder::ReachSlack(post) < 0.f)); ++aaH) {
+		aaOff *= 0.5f;
+		post = gAaP + gAaSide * aaOff;
+	}
+	post.y = 0.f;
+	if (!OnMap(post) || (Builder::ReachSlack(post) < 0.f))
+		post = gAaP;
+	why = gAaWhy;
+	info = " lane=" + int(gLaneAt.x) + "," + int(gLaneAt.z) + " d=" + int(gAaD) + " back=" + int(gAaS)
+		+ " rank=" + aaRank + "/" + aaCount;
+	return true;
+}
+
+// 121: one line per unit when its post moves over 300 or its reason changes, at most every 20 s
+void MobAnLineLog(CCircuitUnit@ unit, const string& in why, const AIFloat3& in at, const string& in info)
+{
+	int alI = gAlId.find(int(unit.id));
+	if (alI < 0) {
+		gAlId.insertLast(int(unit.id));
+		gAlWhy.insertLast("");
+		gAlAt.insertLast(AIFloat3(-1.f, 0.f, -1.f));
+		gAlLogAt.insertLast(0);
+		alI = int(gAlId.length()) - 1;
+	}
+	const uint alU = uint(alI);
+	if ((ai.frame < gAlLogAt[alU]) || ((gAlWhy[alU] == why) && (gAlAt[alU].distance2D(at) <= 300.f)))
+		return;
+	gAlWhy[alU] = why;
+	gAlAt[alU] = at;
+	gAlLogAt[alU] = ai.frame + 20 * SECOND;
+	AiLog(Factory::T() + "apex: an-line t=" + ai.teamId + " id=" + unit.id + info + " at=" + int(at.x) + ","
+		+ int(at.z) + " why=" + why);
+}
+
+// null holds the unit (idle, moved to its post); a task when it guards the fleet.
+IUnitTask@ MobAnElect(CCircuitUnit@ unit)
+{
+	const bool maNavy = Market::IsNavyDef(int(unit.circuitDef.id));
+	// THE POST STICKS (review 99q): a unit keeps its class (front or spread, fleet or yard); a new one takes the
+	// class that is short among the living. Slots within a class go by unit id, so a death moves no one else.
+	const int maMine = gMaPostId.find(int(unit.id));
+	const string maWas = (maMine >= 0) ? gMaPostTag[uint(maMine)] : "";
+	int maFront = 0;
+	int maSpread = 0;
+	int maFleet = 0;
+	for (uint q = 0; q < gMaPostId.length(); ++q) {
+		if ((gMaPostId[q] == int(unit.id)) || (ai.GetTeamUnit(Id(gMaPostId[q])) is null))
+			continue;
+		if (gMaPostTag[q] == "front")
+			++maFront;
+		else if ((gMaPostTag[q] == "base") || (gMaPostTag[q] == "ally") || (gMaPostTag[q] == "gap"))
+			++maSpread;
+		else if (gMaPostTag[q] == "fleet")
+			++maFleet;
+	}
+	const uint maSlotId = uint(unit.id);
+	AIFloat3 maAt = Builder::gHomePos;
+	string maTag = "base";
+	if (maNavy) {
+		// the navy_max lowest-id ones alive guard the fleet; the rest wait at our yards   // apex-patch (local) 138
+		const int maFleetN = (Market::NavyValue() > 0.f)
+			? int(ai.GetTunable("apex_mobile_an_navy_max", TUNE_MOBILE_AN_NAVY_MAX)) : 0;
+		int maNavRank = 0;
+		for (uint maQ = 0; maQ < gMaPostId.length(); ++maQ) {
+			if (gMaPostId[maQ] >= int(unit.id))
+				continue;
+			CCircuitUnit@ maNv = ai.GetTeamUnit(Id(gMaPostId[maQ]));
+			if ((maNv !is null) && (maNv.circuitDef !is null) && Market::IsNavyDef(int(maNv.circuitDef.id)))
+				++maNavRank;
+		}
+		if (maNavRank < maFleetN) {
+			CCircuitUnit@ maVip = MobAnFlagship();
+			if (maVip !is null) {
+				IUnitTask@ maG = JwJoinable(aiMilitaryMgr.Enqueue(TaskF::Guard(maVip)), unit);
+				if (maG !is null) {
+					MobAnNote(unit, "fleet", maVip.GetPos(ai.frame));
+					return maG;
+				}
+			}
+		}
+		array<AIFloat3> maYards;
+		for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+			CCircuitUnit@ maF = Factory::gFacUnits[fi];
+			if ((maF is null) || (maF.circuitDef is null))
+				continue;
+			const int maFd = int(maF.circuitDef.id);
+			if (Market::IsNavyDef(maFd) || Catalog::gNeedWater[maFd])
+				maYards.insertLast(maF.GetPos(ai.frame));
+		}
+		if (maYards.length() > 0) {
+			int maYc = 0;
+			maAt = maYards[MaLeast(maYards, unit, maYc)];   // 99t: the least-covered yard
+			maTag = "yard";
+		}
+	} else if (MobAnLineOn()) {   // apex-patch (local) 121: the line; else the last post; else 99zzzzzz's squad
+		AIFloat3 maPt;
+		string maWhy, maInfo;
+		if (MobAnArmyPost(unit, maPt, maWhy, maInfo)) {   // apex-patch (local) 137: behind the army first
+			maAt = maPt;
+			maTag = "front";
+		} else if (MobAnLinePost(unit, maPt, maWhy, maInfo)) {
+			maAt = maPt;
+			maTag = "front";
+		} else if ((maWas == "front") && (maMine >= 0) && (uint(maMine) < gMaPostAt.length())) {
+			maAt = gMaPostAt[uint(maMine)];
+			maTag = "front";
+			maWhy = "keep";
+		} else if (MobAnFrontPost(unit, maPt)) {
+			maAt = maPt;
+			maTag = "front";
+			maWhy = "squad";
+		} else {
+			maWhy = "home";
+		}
+		MobAnLineLog(unit, maWhy, maAt, maInfo);
+	} else if (MobAnFrontOn()) {   // apex-patch (local) 99zzzzzz
+		AIFloat3 maPt;
+		if (MobAnFrontPost(unit, maPt)) {
+			maAt = maPt;
+			maTag = "front";
+		}
+	} else if ((maWas == "front") || ((maWas == "") && (maFront <= maSpread))) {
+		AIFloat3 maPt;
+		if (Air::HeavyPatrolPoint(maPt)) {
+			maAt = maPt;
+			maTag = "front";
+		}
+	} else {
+		array<AIFloat3> maBases;
+		maBases.insertLast(Builder::gHomePos);
+		Market::AllyStaticsSync();
+		for (uint s = 0; s < Market::gAllyStPos.length(); ++s) {
+			const int maSd = Market::gAllyStDef[s];
+			if (Catalog::gMobile[maSd] || (Catalog::gBuildsList[maSd].length() == 0))
+				continue;
+			bool maNear = false;
+			for (uint b = 0; b < maBases.length(); ++b) {
+				if (maBases[b].distance2D(Market::gAllyStPos[s]) < 2000.f) {
+					maNear = true;
+					break;
+				}
+			}
+			if (!maNear)
+				maBases.insertLast(Market::gAllyStPos[s]);
+		}
+		int maCov = 0;
+		const uint maSlot = MaLeast(maBases, unit, maCov);   // 99t: the least-covered base
+		maAt = maBases[maSlot];
+		maTag = (maCov == 0) ? "gap" : ((maSlot == 0) ? "base" : "ally");
+	}
+	MobAnNote(unit, maTag, maAt);
+	// One order per post: re-sent only when the post moved (300) or 10 s passed (review 99q: an unreachable post
+	// re-ordered on every idle ask).
+	if (unit.GetPos(ai.frame).distance2D(maAt) > 400.f) {
+		const int maO = gMaOrdId.find(int(unit.id));
+		if ((maO < 0) || (gMaOrdPos[uint(maO)].distance2D(maAt) > 300.f)
+			|| (ai.frame - gMaOrdAt[uint(maO)] >= 10 * SECOND)) {
+			unit.CmdMoveTo(maAt);
+			if (maO < 0) {
+				gMaOrdId.insertLast(int(unit.id));
+				gMaOrdAt.insertLast(ai.frame);
+				gMaOrdPos.insertLast(maAt);
+			} else {
+				gMaOrdAt[uint(maO)] = ai.frame;
+				gMaOrdPos[uint(maO)] = maAt;
+			}
+		}
+	}
+	return null;
+}
+
+// apex-patch (local) 218: UNITS MADE AT AN OUTPOST GO FORWARD, NOT HOME. A ground combat unit whose first ask is inside an outpost's area
+// (Market::OpoR of its centre, 229) is sent to the army's gathering point (SqRally), or the nearest local front's hold point (204 fronts),
+// and elected as any other unit once it is within 500 of it, 90 s have passed, or it leaves the area. It is posted at null meanwhile, as the
+// mobile anti-nuke's post is. Units that an earlier rule claims (214 float cycle and spam, raids, fleet, sub packs) never get here.
+// ACCEPTED: the engine's pool tasks and rally point are the DLL's and stay home-based, so the unit is walked to the post first and handed to
+// them from there; a unit whose id was used by an earlier unit within 5 minutes inherits that unit's state.
+array<int> gOguAt(32001, 0);     // 0 not asked, -1 not sent or done, else the frame it was sent
+array<int> gOguLast(32001, 0);   // the frame it last asked
+array<int> gOguSent(32001, 0);   // the frame its move order was last sent
+array<int> gOguLogAt(Market::OPO_SLOTS, 0);
+array<int> gOguN(Market::OPO_SLOTS, 0);
+
+bool OguGo(CCircuitUnit@ unit)
+{
+	if (!Market::OgrOn() || (unit.circuitDef is null))
+		return false;
+	const int oguId = int(unit.id);
+	const int oguD = int(unit.circuitDef.id);
+	if ((oguId < 0) || (oguId >= int(gOguAt.length())) || !Catalog::ValidId(oguD))
+		return false;
+	if (!Catalog::gMobile[oguD] || Catalog::gBuilder[oguD] || unit.circuitDef.IsAbleToFly()
+		|| Market::IsNavyDef(oguD) || !StockDef(unit.circuitDef))
+		return false;
+	if ((gOguAt[oguId] != 0) && (ai.frame - gOguLast[oguId] > 5 * MINUTE))
+		gOguAt[oguId] = 0;   // a new unit on an old id
+	gOguLast[oguId] = ai.frame;
+	if (gOguAt[oguId] < 0)
+		return false;
+	if (Market::gOpoAny <= 0) {
+		gOguAt[oguId] = -1;   // 218 review: a unit asking before any outpost stands is never an outpost's unit (an idle army re-asking later is not sent back)
+		return false;
+	}
+	const AIFloat3 oguP = unit.GetPos(ai.frame);
+	const int oguS = Market::OpoOwnerAt(oguP);   // apex-patch (local) 229: the outpost whose area (its radius, nearer than home) the unit stands in
+	if (oguS < 0) {
+		gOguAt[oguId] = -1;   // not made in an outpost's area, or already out of it
+		return false;
+	}
+	float oguX = 0.f;
+	float oguZ = 0.f;
+	SqRally(oguX, oguZ);
+	if (FrOn() && (gFrRx.length() > 0) && (gFrRx.length() == gFrRz.length())) {
+		float oguBest = 1e30f;
+		for (uint oguF = 0; oguF < gFrRx.length(); ++oguF) {
+			const float oguDist = AIFloat3(gFrRx[oguF], 0.f, gFrRz[oguF]).distance2D(oguP);
+			if (oguDist < oguBest) {
+				oguBest = oguDist;
+				oguX = gFrRx[oguF];
+				oguZ = gFrRz[oguF];
+			}
+		}
+	}
+	const AIFloat3 oguTo(oguX, 0.f, oguZ);
+	if (!OnMap(oguTo) || (oguP.distance2D(oguTo) <= 500.f)) {
+		gOguAt[oguId] = -1;
+		return false;
+	}
+	if (gOguAt[oguId] == 0) {
+		gOguAt[oguId] = ai.frame;
+		++gOguN[oguS];
+		if (ai.frame >= gOguLogAt[oguS]) {
+			gOguLogAt[oguS] = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: outpost-unit t=" + ai.teamId + " id=" + Market::gOpoId[oguS] + " n=" + gOguN[oguS]
+				+ " to=" + int(oguX) + "," + int(oguZ));
+			gOguN[oguS] = 0;
+		}
+	} else if (ai.frame - gOguAt[oguId] > 90 * SECOND) {
+		gOguAt[oguId] = -1;
+		return false;
+	}
+	if ((gOguSent[oguId] == 0) || (ai.frame - gOguSent[oguId] >= 10 * SECOND)) {
+		gOguSent[oguId] = ai.frame;
+		unit.CmdMoveTo(oguTo);
+	}
+	return true;
+}
+
 IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 {
 
@@ -493,6 +1167,28 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	// what "the army came out unassigned and stood still" looks like from a log.
 	Brain::NoteMilRequest();
 
+	if (Air::HvyHolds(unit))   // apex-patch (local) 199: a Tyrannus or Dragon is the heavy wing's, flown by the script (air/heavywing.as)
+		return null;
+	if (SrHolds(unit))   // apex-patch (local) 105 review: a held sub is never re-elected, whatever else runs first
+		return null;
+	if (RsqHolds(int(unit.id)))   // apex-patch (local) 171: on its way to a raid
+		return null;
+	if (FalHolds(int(unit.id)))   // apex-patch (local) 191: called to a threatened front
+		return null;
+	if (BtHolds(int(unit.id)))   // apex-patch (local) 184: a heavy waiting for its group or walking into their base
+		return null;
+	if (FlHolds(int(unit.id)))   // apex-patch (local) 189: a ship of the bot's fleet is never re-elected; the fleet orders it
+		return null;
+	if (HrTake(unit))   // apex-patch (local) 127 (review: first, as SrHolds): the Isthmus island hover raids hold
+		return null;   // a held hover is never re-elected, and stock control never takes one first
+	if (FhrTake(unit))   // apex-patch (local) 214: a seat with a hover plant holds its armed hovers for raid packs on any map (raid.as)
+		return null;
+	if (GgcTake(unit))   // apex-patch (local) 142: a guard of the host's rising gantry keeps its post, and one is taken while short
+		return null;
+	if (MobAnMine(unit))   // apex-patch (local) 99q: posted, never elected into squads or support
+		return NoteElect("mobile-an", MobAnElect(unit));
+	if (FlTake(unit))   // apex-patch (local) 189: an armed ship or sub in the bot's sea joins its fleet, above stock control
+		return null;
 	if (SqClaim(unit))
 		return NoteElect("squad", null);
 	{
@@ -500,8 +1196,20 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		if (sp > 0)
 			return NoteElect((sp == 1) ? "spam.sent" : "spam.held", null);
 	}
-	if (StockCtl(unit))
+	if (OguGo(unit))   // apex-patch (local) 218: a unit made at an outpost goes to the army's post first
+		return NoteElect("outpost.rally", null);
+	HeavyStandMark(unit.circuitDef);   // apex-patch (local) 99zzzzzzz: before stock takes it
+	if (StockCtl(unit)) {
+		// apex-patch (local) 215: under the stock army the role decides in C++ (DefaultMakeTask: IsRoleSupport -> the
+		// support task), before WantsMassing is asked. The first test match elected 264 units here and 5 through the
+		// massing pool, and eleven Starlights stood at home on the support task. They get the pool the stock code
+		// gives a line unit: a defence that joins or becomes the attack (the call of MassPoolTask's attack branch).
+		if ((unit.circuitDef !is null) && (unit.circuitDef.GetMainRole() == RT::AHA)
+			&& (ai.GetTunable("apex_aha_mass", TUNE_AHA_MASS) > 0.f))
+			return NoteElect("stock.aha", aiMilitaryMgr.Enqueue(TaskF::Defend(Task::FightType::ATTACK,
+					Task::FightType::ATTACK, aiMilitaryMgr.quota.attack)));
 		return NoteElect("stock.army", aiMilitaryMgr.DefaultMakeTask(unit));
+	}
 	const CCircuitDef@ cdef = unit.circuitDef;
 	MarkSpearhead(cdef);
 	// Returning null leaves the unit in the idle task -- ITaskModule::AssignTask
@@ -516,6 +1224,8 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			return NoteElect("air.gunraid", gw);
 	}
 	if (Air::HoldsUnit(unit))
+		return null;
+	if (SrTake(unit))   // apex-patch (local) 105: our subs' guard and raiding packs
 		return null;
 	if (LookHolds(unit))
 		return null;

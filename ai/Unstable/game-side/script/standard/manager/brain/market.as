@@ -38,6 +38,7 @@
 #include "market/nanopack.as"       // where an ASSIST nano stands: the packed lattice
 #include "market/labnano.as"        // apex_lab_nano: a turret at a lab priced by the army it adds there
 #include "market/want_nano.as"      // the nano Want
+#include "market/seabuild.as"      // apex-patch (local) 145: the sea build-out around the shipyard
 #include "market/guards.as"         // stall sweep, guard/escort ledger, worker ledger
 #include "market/escnet.as"         // escort strength net, existing raiders recruited to escort
 #include "market/econet.as"         // constructor-floor and expansion nets
@@ -45,6 +46,7 @@
 #include "market/plannet.as"        // the team plan net; allies build one gantry together
 #include "market/planprice.as"      // every team plan priced and logged (step 1: acts on nothing)
 #include "market/strike.as"         // the RUSH plan as build-up, strike together, tech during the strike
+#include "market/oneturret.as"      // apex-patch (local) 173: a big turret rising near is finished before another is started
 #include "market/joinnet.as"        // join a same-def site already rising, or open a new one
 #include "market/army.as"           // the army model, eco role, targets, StallWatch
 #include "market/persona.as"        // per-seat personality dials inside the team style (apex_persona)
@@ -82,6 +84,8 @@
 #include "market/protect_team.as"   // the team hull and its gaps: where they can walk in
 #include "market/protect_wall.as"   // the wall: perimeter slots ground defence fills
 #include "market/want_super.as"     // the strategic Want: gantry, silo, anti-nuke, big guns
+#include "market/biggun.as"         // apex-patch (local) 178: the team's every fifth long-range cannon is a super one
+#include "market/turretgroups.as"   // apex-patch (local) 205: strong turret groups, the Paralyzers served against them, D7's shots
 #include "market/want_assist.as"    // the assist Want
 #include "market/vscale.as"         // the scales the market compares, logged per minute (read-only)
 #include "market/want_reclaim.as"   // the obsolete-reclaim Want
@@ -95,6 +99,12 @@
 #include "market/plan.as"           // the seat plan: top-down jobs, builders as hands (todo/seat-plan.md)
 #include "market/roles.as"          // constructor roles: the split of need, who holds which
 #include "market/crew.as"           // the field crew and the home crew
+#include "market/outpost.as"        // apex-patch (local) 216: outposts: founding, sharing, crews and defence
+#include "market/plateau.as"        // apex-patch (local) 228: Supreme Isthmus plateaus claimed by an owner seat's air constructor
+#include "market/outpost_grow.as"   // apex-patch (local) 218: outposts grow: economy wants placed at the outpost, per-base plant counts, a lost home to an outpost
+#include "market/outpost_supers.as" // apex-patch (local) 221: outposts build gantries, anti-nukes and silos: per-outpost counts, gates, home's skip of staffed outposts
+#include "market/outpost_naval.as"  // apex-patch (local) 222: naval outposts: a wet site per outpost, one yard, the seat-wide picks that leave outpost yards alone
+#include "market/outpost_mini.as"   // apex-patch (local) 229: outposts as mini bases: a growing radius per outpost, their own constructors
 #include "market/defrole.as"        // advanced hands held on advanced guns while that gap is open
 #include "market/nnweights.as"      // the value net, written by tools/nntrain.py into the deployed copy
 #include "market/nnlog.as"          // the decision record a value net trains on

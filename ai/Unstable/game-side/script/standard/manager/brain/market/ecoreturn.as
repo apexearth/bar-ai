@@ -66,7 +66,13 @@ float ErDemandE() { return (gErDemEma > 0.f) ? gErDemEma : 0.f; }
 
 float ErConvRoomE()
 {
-	return gErFreeEma + EMakeInFlight() - ConvCapE() - ConvCapInFlight();
+	const float ercRoom = gErFreeEma + EMakeInFlight() - ConvCapE() - ConvCapInFlight();
+	if (ESurpSentOn()) {   // apex-patch (local) 155: what is shipped to allies is surplus too
+		const float ercSent = ESurplusNowE() - ConvCapInFlight();
+		if (ercSent > ercRoom)
+			return ercSent;
+	}
+	return ercRoom;
 }
 
 // ---- the army's share of the threat ----

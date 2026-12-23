@@ -72,6 +72,10 @@ IUnitTask@ JoinSpot(CCircuitUnit@ unit, CCircuitDef@ want, const AIFloat3& in sp
 		const AIFloat3 where = cand.GetBuildPos();
 		if (!OnMap(where) || (spot.distance2D(where) > SAME_SITE))
 			continue;
+		if (Market::YardRefuse(unit, cand.buildDef, where))   // apex-patch (local) 163
+			continue;
+		if (!Market::BgAdoptOk(unit, want, where))   // apex-patch (local) 203: a cannon order only where this hand may stand
+			continue;
 		return cand;
 	}
 	return null;

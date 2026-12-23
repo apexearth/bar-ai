@@ -457,6 +457,7 @@ bool AskAllyReclaim(int unitId, int team, float flow)
 
 void AllyAskWatch()
 {
+	ExbTick();   // apex-patch (local) 194
 	if (ai.teamId < 100)
 		ai.SetTeamBoard(BOARD_APEX + ai.teamId, 1.f);
 	const int at = int(ai.GetTeamBoard(BOARD_ASK_AT + ai.teamId, -1.f));
@@ -466,6 +467,9 @@ void AllyAskWatch()
 	CCircuitUnit@ u = ai.GetTeamUnit(Id(int(ai.GetTeamBoard(BOARD_ASK + ai.teamId, 0.f))));
 	if ((u is null) || (u.circuitDef is null))
 		return;
+	// apex-patch (local) 194: our own turrets first, else a hand. A flow means a factory's exit; a penned unit's ask has none.
+	if (ExbOn() && (ai.GetTeamBoard(BOARD_ASK_FLOW + ai.teamId, 0.f) > 0.f) && ExbEligible(u))
+		ExbNote(u, Brain::NanosEat(u, 1));
 	// the trapped side and the wall are the same building: the market eats it,
 	// priced as its metal back plus the flow it frees
 	NotePenVerdict(u.id, u.id, u.GetPos(ai.frame), AIFloat3(0.f, 0.f, 0.f),

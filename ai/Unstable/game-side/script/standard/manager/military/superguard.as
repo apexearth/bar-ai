@@ -62,6 +62,50 @@ bool IsChargerDef(const CCircuitDef@ cdef)
 		&& cdef.IsAttrAny(Unit::Attr::MELEE.mask);
 }
 
+// apex-patch (local) 99zzzzzzz: HEAVY T3 NEVER TURN BACK (his 12-11: "when they turn around to retreat they just
+// die to being shot in the back while they could have inflicted more damage to the enemy base"). Under the stock army
+// the DLL sends them home at the config's default 0.5 health; the type's retreat and spearhead are set here, once,
+// before the unit goes to stock. ACCEPTED: a heavy that would have limped home to be repaired dies at the front.
+array<int8> gHsSeen;
+
+bool HeavyStandOn()
+{
+	return ai.GetTunable("apex_heavy_stand", TUNE_HEAVY_STAND) > 0.f;
+}
+
+bool HeavyStandDef(const CCircuitDef@ cdef)
+{
+	if ((cdef is null) || !cdef.IsMobile() || cdef.IsAbleToFly() || cdef.IsBuilder())
+		return false;
+	const int hsD = int(cdef.id);
+	if (!Catalog::ValidId(hsD) || (Catalog::gPower[hsD] <= 1.f) || Market::IsNavyDef(hsD))   // review: ships keep theirs
+		return false;
+	return IsChargerDef(cdef) || (ai.GetBindedRole(cdef.GetMainRole()) == RT::SUPER)
+		|| (cdef.costM >= ai.GetTunable("apex_super_cost", TUNE_SUPER_COST));
+}
+
+void HeavyStandMark(const CCircuitDef@ cdef)
+{
+	if ((cdef is null) || !HeavyStandOn())
+		return;
+	const int hsD = int(cdef.id);
+	if (int(gHsSeen.length()) <= hsD)
+		gHsSeen.resize(hsD + 1);
+	if (gHsSeen[hsD] != 0)
+		return;
+	gHsSeen[hsD] = HeavyStandDef(cdef) ? 1 : -1;
+	if (gHsSeen[hsD] < 0)
+		return;
+	CCircuitDef@ hsM = ai.GetCircuitDef(cdef.id);
+	if (hsM is null)
+		return;
+	const float hsWas = hsM.GetRetreat();
+	hsM.SetRetreat(0.f);
+	hsM.SetSpearhead(true);
+	AiLog(Factory::T() + "apex: heavy-stand t=" + ai.teamId + " def=" + cdef.GetName() + " cost=" + int(cdef.costM)
+		+ " was=" + formatFloat(hsWas, "", 0, 2));
+}
+
 bool WantsSuperGuard(const CCircuitDef@ cdef)
 {
 	if ((cdef is null) || !cdef.IsMobile() || cdef.IsAbleToFly())

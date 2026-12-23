@@ -1,4 +1,59 @@
 namespace Market {
+// apex-patch (local) 262: SEA ENERGY (spec docs/superpowers/specs/2026-12-22-apex-sea-seats-design.md section 14, user
+// "also add underwater fusion and more tidal for sea seats"). The generator ladder admits an underwater generator on a
+// water map, sited by the floater wet rule; a wet generator or converter want orders up to apex_sea_batch separate wet
+// sites, each its own task through Requests::Take (parallel), as land PackSlots does. Switch apex_sea_energy; 0 = as before.
+// ACCEPTED: a batch of 4 tidals is priced as one. Impact: up to 3 extra tidals (about 50 metal each) per election when
+//   energy is short, which is the point of the change.
+bool SeaBatchOn()
+{
+	return (ai.GetTunable("apex_sea_energy", TUNE_SEA_ENERGY) > 0.f) && MapHasWater();
+}
+
+// Orders up to `wbExtra` more wet sites of `wbDef` around `wbAt`, each at least `wbCell` from every taken one. Returns
+// the number of new tasks opened.
+int SeaBatchTake(CCircuitUnit@ wbUnit, CCircuitDef@ wbDef, Task::BuildType wbBt, const AIFloat3& in wbAt, float wbCell, int wbExtra)
+{
+	int wbOpen = 0;
+	if ((wbUnit is null) || (wbDef is null) || (wbExtra <= 0) || !OnMap(wbAt))   // apex-patch (local) 262: no asker, no reach test, no extra sites
+		return 0;
+	const double wbT0 = Perf::T0();
+	const AIFloat3 wbHere = wbUnit.GetPos(ai.frame);
+	const float wbGap = (wbCell > 48.f) ? wbCell : 48.f;
+	array<AIFloat3> wbTaken;
+	wbTaken.insertLast(wbAt);
+	for (int wbK = 0; (wbK < 4 * wbExtra + 4) && (wbOpen < wbExtra); ++wbK) {
+		const float wbAng = float(wbK) * 1.5708f + 0.4f * float(wbK / 4);
+		const float wbR = wbGap * (1.5f + float(wbK / 4));
+		const AIFloat3 wbAsk = wbAt + AIFloat3(cos(wbAng) * wbR, 0.f, sin(wbAng) * wbR);
+		if (!OnMap(wbAsk))
+			continue;
+		const AIFloat3 wbSite = ai.FindBuildSiteNear(wbDef, wbAsk, 600.f);
+		if (!OnMap(wbSite) || (wbSite.distance2D(wbAt) > 600.f)
+			|| !ai.CanDefReachAt(Catalog::Def(int(wbUnit.circuitDef.id)), wbHere, wbSite, Catalog::gBuildDist[int(wbUnit.circuitDef.id)]))   // apex-patch (local) 262: the first site's reach test
+			continue;
+		bool wbClear = true;
+		for (uint wbI = 0; wbI < wbTaken.length(); ++wbI) {
+			if (wbTaken[wbI].distance2D(wbSite) < wbGap) {
+				wbClear = false;
+				break;
+			}
+		}
+		if (!wbClear)
+			continue;
+		wbTaken.insertLast(wbSite);
+		bool wbMade = false;
+		IUnitTask@ wbT = Requests::Take(null, wbDef, wbBt, Task::Priority::NORMAL, wbSite, wbCell, 0.f, wbMade, true);
+		if (wbT is null)
+			break;   // refused (the in-flight cap or a gate): the rest would be too
+		if (wbMade)
+			++wbOpen;
+	}
+	Perf::Add("xw.seabatch", wbT0);
+	if (wbOpen > 0)
+		AiLog("apex: sea-batch t=" + ai.teamId + " " + wbDef.GetName() + " +" + wbOpen);
+	return wbOpen;
+}
 int gNanoHotRefused = 0;
 int gNextNanoHotLog = 0;
 int gInteriorRefused = 0;
@@ -477,11 +532,26 @@ AIFloat3 ClearOfLiveFactories(const AIFloat3& in pos)
 // WHEREVER it stands" -- which re-aimed a winner across the map on a want
 // priced for the site beside him (his report: the commander pulled all the
 // way home for work his election never priced).
+int gNextComAdoptLog = 0;   // apex-patch (local)
 bool AdoptWorthDetour(CCircuitUnit@ unit, Want@ w, const AIFloat3 &in at,
 		float done)
 {
 	if (!OnMap(at))
 		return false;
+	// apex-patch (local): a commander adopts an abandoned job only where his leash lets him build (ComLeashed was
+	// checked only on the site he chose; a solar frame 6,300 away walked him across the water into a fleet). Its
+	// exemptions carry over: near him (HERE_R), a cleared mex claim, a yard only he can reach.
+	// ACCEPTED: the refused orphan stays abandoned; the far-expansion mex path (ExpandFarAdoptOrphan) is not covered.
+	if ((ai.GetTunable("apex_com_adopt_leash", TUNE_COM_ADOPT_LEASH) > 0.f)
+		&& ComLeashed(unit, w, at)) {
+		if (ai.frame >= gNextComAdoptLog) {
+			gNextComAdoptLog = ai.frame + 10 * SECOND;
+			AiLog("apex: com-adopt-refused t=" + ai.teamId + " " + ((w.def is null) ? "-" : w.def.GetName())
+				+ " at=" + int(at.x) + "," + int(at.z)
+				+ " home=" + (Builder::gHomeSet ? int(at.distance2D(Builder::gHomePos)) : -1));
+		}
+		return false;
+	}
 	const AIFloat3 up = unit.GetPos(ai.frame);
 	const float dFrame = up.distance2D(at);
 	const float dSite = OnMap(w.pos) ? up.distance2D(w.pos) : dFrame;
@@ -555,8 +625,201 @@ bool PlantCopyRefusable(int d)
 }
 
 int gRezSiteRefused = 0;
+// apex-patch (local) 104: THE BASE LAID OUT AROUND ITS SHELLED-FRONT SHIELDS (user 2026-12-11: "at the front facing
+// edge of the shield, strongest defenses should be placed. could also put some aa, an, factories and long range
+// cannons behind and side of the shield"). A shelled dome is a standing shield of ours in range of an enemy long-range
+// gun we know of (patch 103's defs). Each has three edge slots (0.7 of its radius toward their base) and three rear
+// and side slots. A ground gun ordered within 1.5 radii of one goes to its nearest free edge slot; AA, an anti-nuke,
+// one of our long-range cannons or a plant (not the first, not floating) ordered where their guns reach goes to the
+// nearest free rear or side slot within apex_shield_lay_r. Moves only what is already being built.
+// ACCEPTED: an anti-nuke moved forward can leave some of the base outside its cover; our cannon behind a dome reaches
+// a little less far; guns in the fog count once seen.
+int gSlyAt = -999999, gSlyLogAt = 0;
+array<AIFloat3> gSlyDome;
+array<float> gSlyR;
+array<AIFloat3> gSlyF;
+bool SlyOn()
+{
+	return ai.GetTunable("apex_shield_layout", TUNE_SHIELD_LAYOUT) > 0.f;
+}
+bool SlyInReach(const AIFloat3& in slyP)
+{
+	for (uint slyK = 0; slyK < gShFDefs.length(); ++slyK) {
+		CCircuitDef@ slyCd = Catalog::Def(gShFDefs[slyK]);
+		if (slyCd is null)
+			continue;
+		if (ai.CountEnemyDefNear(slyCd.id, slyP, Catalog::gMaxRange[gShFDefs[slyK]]) > 0)
+			return true;
+	}
+	return false;
+}
+void SlyDomes()
+{
+	if (ai.frame - gSlyAt < 5 * SECOND)
+		return;
+	gSlyAt = ai.frame;
+	gSlyDome.resize(0);
+	gSlyR.resize(0);
+	gSlyF.resize(0);
+	if (!gShFDefsOk) {
+		gShFDefsOk = true;
+		for (int slyK = 1; slyK <= Catalog::gDefCount; ++slyK)
+			if (IsSuperWeapon(slyK) && !Catalog::gStock[slyK])
+				gShFDefs.insertLast(slyK);
+	}
+	const AIFloat3 slyFoe = Front::FoeAnchor();
+	if (!OnMap(slyFoe))
+		return;
+	for (uint slyI = 0; (slyI < gProtPos[PROT_SHIELD].length()) && (slyI < gProtDefId[PROT_SHIELD].length()); ++slyI) {
+		const AIFloat3 slyP = gProtPos[PROT_SHIELD][slyI];
+		const int slyD = gProtDefId[PROT_SHIELD][slyI];
+		if (!OnMap(slyP) || (slyD <= 0) || (slyD > Catalog::gDefCount))
+			continue;
+		const float slyR = Catalog::gShieldR[slyD];
+		if ((slyR < 100.f) || !SlyInReach(slyP))
+			continue;
+		AIFloat3 slyF = slyFoe - slyP;
+		slyF.y = 0.f;
+		if (slyF.SqLength2D() < 1.f)
+			continue;
+		slyF.SafeNormalize2D();
+		gSlyDome.insertLast(slyP);
+		gSlyR.insertLast(slyR);
+		gSlyF.insertLast(slyF);
+	}
+}
+bool SlySlot(uint slyI, bool slyEdge, const AIFloat3& in slyNear, AIFloat3& out slyAt)
+{
+	slyAt = slyNear;
+	const AIFloat3 slyP = gSlyDome[slyI];
+	const float slyR = gSlyR[slyI];
+	const AIFloat3 slyF = gSlyF[slyI];
+	const AIFloat3 slyL(-slyF.z, 0.f, slyF.x);
+	float slyBest = 1e9f;
+	bool slyOk = false;
+	for (int slyK = 0; slyK < 3; ++slyK) {
+		const float slyS = (slyK == 0) ? 0.f : ((slyK == 1) ? 1.f : -1.f);
+		AIFloat3 slyQ;
+		if (slyEdge)
+			slyQ = slyP + slyF * (0.7f * slyR) + slyL * (0.4f * slyS * slyR);
+		else if (slyK == 0)
+			slyQ = slyP - slyF * (0.45f * slyR);
+		else
+			slyQ = slyP + slyL * (0.6f * slyS * slyR) - slyF * (0.1f * slyR);
+		if (!OnMap(slyQ))
+			continue;
+		array<CCircuitUnit@>@ slyNb = ai.GetOwnStructsNear(slyQ, 80.f);
+		if ((slyNb !is null) && (slyNb.length() > 0))
+			continue;
+		const float slyDd = slyQ.distance2D(slyNear);
+		if (slyDd < slyBest) {
+			slyBest = slyDd;
+			slyAt = slyQ;
+			slyOk = true;
+		}
+	}
+	return slyOk;
+}
+void SlyMove(Want@ w)
+{
+	if (!SlyOn() || (w.def is null) || w.def.IsMobile() || !OnMap(w.pos))
+		return;
+	const int slyD = int(w.def.id);
+	int slyMode = 0;   // 1 = a dome's edge, 2 = behind or beside it
+	if (w.kind == WK_PROTECT) {
+		if (w.posted || (w.refill >= 0))   // review 104: a hoist's own post or a refill keeps its ground
+			return;
+		if (Catalog::gShield[slyD] || Catalog::gRadar[slyD] || Catalog::gJammer[slyD] || (Catalog::gSurfT[slyD] <= 0.01f))
+			return;
+		slyMode = 1;
+	} else if (w.kind == WK_AIRDEF) {
+		slyMode = 2;
+	} else if (w.kind == WK_SUPER) {
+		if (Catalog::gAntiNuke[slyD] || (IsSuperWeapon(slyD) && !Catalog::gStock[slyD]))
+			slyMode = 2;
+	} else if (w.kind == WK_PLANT) {
+		if (!Catalog::gFloater[slyD] && (Factory::gFacUnits.length() > 0))
+			slyMode = 2;
+	}
+	if (slyMode == 0)
+		return;
+	SlyDomes();
+	if (gSlyDome.length() == 0)
+		return;
+	if ((slyMode == 2) && !SlyInReach(w.pos))
+		return;
+	// review 104: AA and an anti-nuke are sited for what they cover; they move only a short way, so the cover stays
+	float slyLim = ai.GetTunable("apex_shield_lay_r", TUNE_SHIELD_LAY_R);
+	if (w.kind == WK_AIRDEF)
+		slyLim = 0.5f * Catalog::gMaxRange[slyD];
+	else if (Catalog::gAntiNuke[slyD])
+		slyLim = 500.f;
+	int slyBest = -1;
+	float slyBestD = 1e9f;
+	AIFloat3 slyBestAt = w.pos;
+	for (uint slyI = 0; slyI < gSlyDome.length(); ++slyI) {
+		const float slyDd = w.pos.distance2D(gSlyDome[slyI]);
+		const float slyCap = (slyMode == 1) ? (1.5f * gSlyR[slyI]) : (slyLim + gSlyR[slyI]);
+		if ((slyDd > slyCap) || (slyDd >= slyBestD))
+			continue;
+		AIFloat3 slyAt;
+		if (!SlySlot(slyI, slyMode == 1, w.pos, slyAt))
+			continue;
+		if ((slyMode == 2) && (slyAt.distance2D(w.pos) > slyLim))   // review 104: the slot itself within the limit
+			continue;
+		slyBest = int(slyI);
+		slyBestD = slyDd;
+		slyBestAt = slyAt;
+	}
+	if (slyBest < 0)
+		return;
+	if (ai.frame >= gSlyLogAt) {
+		gSlyLogAt = ai.frame + 10 * SECOND;
+		AiLog(Factory::T() + "apex: shield-lay t=" + ai.teamId + " kind=" + w.kind + " def=" + w.def.GetName()
+			+ " from=" + int(w.pos.x) + "," + int(w.pos.z) + " to=" + int(slyBestAt.x) + "," + int(slyBestAt.z)
+			+ " dome=" + int(gSlyDome[uint(slyBest)].x) + "," + int(gSlyDome[uint(slyBest)].z));
+	}
+	w.pos = slyBestAt;
+}
+
+// apex-patch (local) 143: the wave's counters, logged every 30 s while the cap binds
+int gNwLogAt = 0;
+int gNwJoined = 0;
+int gNwRefused = 0;
+
+// apex-patch (local) 218: the front door. An outpost's hand places its economy wants at the outpost (outpost_grow.as); a home hand takes
+// none inside a staffed outpost's area. Every other call is the executor below, untouched, and with apex_outpost_grow 0 every call is.
 IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 {
+	if ((unit !is null) && (w !is null) && OgrOn()) {
+		bool exHandled = false;
+		IUnitTask@ exTask = OgrRoute(unit, w, exHandled);
+		if (exHandled)
+			return exTask;
+	}
+	IUnitTask@ exOut = ExecuteWantBody(unit, w);
+	// 218 review: Take folds a plant or energy ask onto a live request of the same def anywhere; a home hand does not walk to an outpost's
+	if ((exOut !is null) && (unit !is null) && (w !is null) && OgrOn() && OgrWantKind(w) && OgrHomeStrays(unit, exOut))
+		return null;
+	return exOut;
+}
+
+IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
+{
+	SeaWorkNote(unit, w);   // apex-patch (local) 145
+	// apex-patch (local) 126: an Isthmus island outpost goes exactly where it was priced: the defence siting (def swap,
+	// DefSitePick, OffAllyBuildings, interior and grave rules, spread, ferry) would push it off a 150-220 island.
+	// The want object itself is tested: gExecWhy is set only by decide.as and stays stale for other callers.
+	if ((w is gIlLast) && (w.def !is null) && OnMap(w.pos))
+		return Requests::Take(unit, w.def, (w.kind == WK_PLANT) ? Task::BuildType::FACTORY
+				: ((w.kind == WK_SENSE) ? Task::BuildType::RADAR : Task::BuildType::DEFENCE),
+				Task::Priority::NORMAL, w.pos, (w.kind == WK_PLANT) ? 300.f : 48.f, 0.f);
+	if ((w is gIplLast) && (w.kind == WK_AIRDEF) && (w.def !is null) && OnMap(w.pos))   // apex-patch (local) 228: the plateau's anti-air goes exactly where it was sited (a plateau extractor takes the extractor path below)
+		return Requests::Take(unit, w.def, Task::BuildType::DEFENCE, Task::Priority::NORMAL, w.pos, 48.f, 0.f);
+	if ((w is gIsbLast) && (w.def !is null) && OnMap(w.pos))   // apex-patch (local) 198: a beach turret goes exactly where it was sited (as the island items); decide.as books the order
+		return Requests::Take(unit, w.def, Task::BuildType::DEFENCE, Task::Priority::NORMAL, w.pos, 48.f, 0.f);
+	if ((w is gSjLast) && (w.def !is null) && OnMap(w.pos))   // apex-patch (local) 132: beside the partner's yard spot
+		return Requests::Take(unit, w.def, Task::BuildType::FACTORY, Task::Priority::NORMAL, w.pos, 400.f, 0.f);
 	if ((w.def !is null) && (w.kind != WK_RECLAIM) && (w.kind != WK_ASSIST) && PlotImportant(int(w.def.id)))
 		NotePlantAsk(int(w.def.id), w.gain, w.value);
 	// Never on a wreck our rez bots are raising: the engine's builder reclaims
@@ -574,6 +837,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			return null;
 		}
 	}
+	SlyMove(w);   // apex-patch (local) 104: around the shelled-front shields, before adoption matches the position
 	// FINISH BEFORE FOUNDING, for EVERY static kind. The adoption block used
 	// to sit below the branches that return early, so mex, mexup, tech, nano,
 	// sense and protect never reached it -- their orphans rotted while fresh
@@ -585,6 +849,10 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		IUnitTask@ orph0 = Requests::OrphanOf(w.def);
 		Perf::Add("xw.orph", _tOr);
 		if ((orph0 !is null) && !Requests::StandsInFor(w.def, w.pos, orph0.GetBuildPos()))
+			@orph0 = null;
+		if ((orph0 !is null) && YardRefuse(unit, w.def, orph0.GetBuildPos()))   // apex-patch (local) 163 review: a refused hand adopts no wet yard
+			@orph0 = null;
+		if ((orph0 !is null) && !BgAdoptOk(unit, w.def, orph0.GetBuildPos()))   // apex-patch (local) 203: a cannon order only where this hand may stand
 			@orph0 = null;
 		const bool xfClaim = (orph0 !is null) && (w.kind == WK_MEX) && ExpandFarOn()
 				&& (orph0.target is null);
@@ -603,6 +871,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		CCircuitUnit@ pf0 = Requests::PendAnyOfDef(w.def, unit.GetPos(ai.frame));
 		Perf::Add("xw.pend", _tPe);
 		if ((pf0 !is null) && Requests::StandsInFor(w.def, w.pos, pf0.GetPos(ai.frame))
+			&& BgAdoptOk(unit, w.def, pf0.GetPos(ai.frame))   // apex-patch (local) 203
 			&& (Builder::ThreatFor(unit, pf0.GetPos(ai.frame))
 				<= Builder::CON_THREAT_VETO)
 			&& AdoptWorthDetour(unit, w, pf0.GetPos(ai.frame),
@@ -719,7 +988,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		const bool refillW = RefillLive(w.refill);
 		if (refillW)
 			RefillNoteWon();
-		@w = DefTypePick(w, unit);
+		if (!(w.posted && HfKeepWhy(gExecWhy)))   // apex-patch (local) 108f: a posted heavy or leak tower keeps its type
+			@w = DefTypePick(w, unit);
 		// THE chokepoint, not the proposers: three separate PROT_DEF gain
 		// branches each carried their own ValueOf-and-continue, and gating
 		// two of them still let claws through (measured three times).
@@ -733,6 +1003,21 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// allowed, matching the audit's mDefAA split.
 		const bool groundDef = (w.def !is null)
 				&& (Catalog::gSurfT[int(w.def.id)] > 0.01f);
+		// apex-patch (local) 207: the last check for a T1 heavy tower from a T1 hand once the bot has a T2 builder (a
+		// posted heavy or leak tower keeps its type above). Helping a frame of its class already rising nearby stays allowed.
+		const bool t1hRef = groundDef && T1hRefuses(int(w.def.id), Catalog::BuildsOf(int(unit.circuitDef.id)));
+		if (t1hRef) {
+			const int t1hCls = OtClass(int(w.def.id));
+			bool t1hHelp = false;
+			if ((t1hCls != 0) && OneTurretOn()) {
+				OtScan();
+				t1hHelp = OtRises(t1hCls, w.pos);
+			}
+			if (!t1hHelp) {
+				T1hNote(int(w.def.id), unit, true);
+				return null;
+			}
+		}
 		const bool isT2 = groundDef && !T1Tower(int(w.def.id));
 		if (isT2)
 			++gGunT2Exec;
@@ -866,14 +1151,27 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			}
 			return null;
 		}
+		if (t1hRef) {   // apex-patch (local) 207: only helping a rising one, never a new frame (the site is final here)
+			bool t1hRise = false;
+			IUnitTask@ t1hH = null;
+			if (fRoute != 1)
+				@t1hH = OtInstead(unit, w.def, sAt, t1hRise, "help");
+			if (t1hRise)
+				return t1hH;
+			T1hNote(int(w.def.id), unit, true);
+			return null;
+		}
 		Requests::gLastWhat = "";
 		const int can0 = Requests::gGateRef[Requests::G_CANBUILD];
 		const int back0 = Requests::gGateRef[Requests::G_BACKOFF];
 		IUnitTask@ sTask = null;
 		bool sMade = false;
 		if (fRoute == 1) {
+			gOtSkip = true;   // apex-patch (local) 173: a gun built at home and flown up is not one of a front's
 			@sTask = Requests::Take(unit, w.def, Task::BuildType(bt),
 					Task::Priority::NORMAL, fHome, 150.f, SQUARE_SIZE * 16.f);
+			gOtSkip = false;
+			OtFerryNote(sTask);
 			FerryCommit(sTask !is null);
 		} else {
 			// A hoist's post is distinct by construction (one per gap mex, one
@@ -933,20 +1231,47 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// join; everything else here is a static weapon. BIG_GUN is the
 		// engine's own build type for one, which the anti-nuke already used.
 		// The mandated air plant is a factory the same way.
+		// apex-patch (local): the spend mandate's land factory takes a plant's own lane nudges (a ground plant has a
+		// doorway to keep clear, which the air plant and gantry branch below does not check).
+		if (w.spotId == SC_SPEND) {
+			IUnitTask@ smJoin = JoinBig(unit, w);
+			if (smJoin !is null)
+				return smJoin;
+			const AIFloat3 smNudge = PlantNudge(w.def, Catalog::Def(int(unit.circuitDef.id)), w.pos);
+			IUnitTask@ smTake = Requests::Take(unit, w.def, Task::BuildType::FACTORY,
+					Task::Priority::NORMAL, smNudge, 256.f, 0.f);
+			if ((smTake is null) && FwdOn())   // fix 182: a refused order rests the forward plan 30 s, like a failed site
+				gFwdRestUntil = ai.frame + 30 * SECOND;
+			if ((smTake is null) && (int(w.def.id) == gSpendMixDef))   // apex-patch (local) 190: copies again for a while
+				gSpendMixRestUntil = ai.frame + SPEND_MIX_REST_S * SECOND;
+			return smTake;
+		}
 		if ((w.spotId == SC_GANTRY) || (w.spotId == SC_AIRPLANT)) {
 			if (w.spotId == SC_GANTRY)
 				NotePlantAsk(int(w.def.id), w.gain, w.value);
 			IUnitTask@ jg = JoinBig(unit, w);
 			if (jg !is null)
 				return jg;
+			AIFloat3 ggcAsk = ClearOfLiveFactories(ClearOfSpots(w.pos, 180.f));
+			if (w.spotId == SC_GANTRY)   // apex-patch (local) 142: the nudges move a gantry's ask 200 toward the enemy at most
+				ggcAsk = GgcMoveBound(w.pos, ggcAsk);
 			return Requests::Take(unit, w.def, Task::BuildType::FACTORY,
-					Task::Priority::NORMAL,
-					ClearOfLiveFactories(ClearOfSpots(w.pos, 180.f)), 256.f, 0.f);
+					Task::Priority::NORMAL, ggcAsk, 256.f, 0.f);
 		}
+		if (w.spotId == SC_LRPC)
+			LrSiteNote(int(w.def.id), w.pos);   // apex-patch (local) 99v
 		const int sbt = (w.spotId == SC_HEAVY) ? int(Task::BuildType::DEFENCE)
 				: int(Task::BuildType::BIG_GUN);
+		AIFloat3 bgSpot = ClearOfSpots(w.pos, 120.f);
+		// apex-patch (local) 203: the nudge off the neighbours' spots may carry a cannon past the forward limit or onto a banned place;
+		// then it stays where it was priced
+		if ((w.spotId == SC_LRPC) && BgOn() && (BgSiteWhy(null, int(w.def.id), bgSpot) != ""))
+			bgSpot = w.pos;
+		// apex-patch (local) 205: and a launcher's may not be carried into a turret group's reach or onto a banned place
+		if ((w.spotId == SC_TACTICAL) && TgpClass(int(w.def.id)) && (TgpNudgeWhy(bgSpot) != ""))
+			bgSpot = w.pos;
 		return Requests::Take(unit, w.def, Task::BuildType(sbt),
-				Task::Priority::NORMAL, ClearOfSpots(w.pos, 120.f), 300.f,
+				Task::Priority::NORMAL, bgSpot, 300.f,
 				SQUARE_SIZE * 16.f);
 	}
 	if (w.kind == WK_REPAIR) {
@@ -972,6 +1297,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 					gAssistAllyId, w.pos, gAssistGuardS * SECOND));
 			if (ga !is null) {
 				AllyGuardNote(unit, gAssistAllyId);
+				GgcCrewSent(unit, gAssistAllyId);   // apex-patch (local) 142
 				AiLog("apex: ally-gantry t=" + ai.teamId + " " + unit.circuitDef.GetName()
 					+ " #" + unit.id + " -> " + w.def.GetName() + " #" + gAssistAllyId
 					+ " at=" + int(w.pos.x) + "," + int(w.pos.z) + " plan=" + NgName(gPlan)
@@ -1015,6 +1341,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 				return jt;
 			}
 		}
+		if (!FloorStandOk(unit, gAssistTarget.GetPos(ai.frame)))   // apex-patch (local) 175: the engine would drop it a second later
+			return null;
 		// join-arrive: priced by its proposer (ProposeUnlockAssist, DefJoinOffer, ProposeAssist, AssistEcoPick)
 		IUnitTask@ gt = aiBuilderMgr.Enqueue(TaskB::Guard(Task::Priority::LOW,
 				gAssistTarget, false, gAssistGuardS * SECOND));
@@ -1071,11 +1399,18 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		return rt;
 	}
 	if (w.kind == WK_NANO) {
-		if (w.spotId == NS_YARD)
+		if ((w.spotId == NS_YARD) || (w.spotId == NS_YARDFLOOR)) {
+			// apex-patch (local) 183: a yard's minimum may open a site beside the yard while fewer than two rise there, outside
+			// patch 143's wave (the full gate); a request already on that ground is joined, not doubled. ACCEPTED: the
+			// concentration gate in Take (all live sites against the income's cap) still holds it.
+			bool yrMade = false;
+			const bool yrOpen = (w.spotId == NS_YARDFLOOR) && OnMap(w.pos) && (YrRising(w.pos) < 2)
+					&& (Requests::CoverFor(w.def, w.pos, 64.f) is null);
 			return OnMap(w.pos)
 					? Requests::Take(unit, w.def, Task::BuildType::NANO,
-						Task::Priority::NORMAL, w.pos, 64.f, SQUARE_SIZE * 4.f)
+						Task::Priority::NORMAL, w.pos, 64.f, SQUARE_SIZE * 4.f, yrMade, yrOpen)
 					: null;
+		}
 		// Nanos serve factories and big frames only (apexearth): the
 		// hungriest working line or the biggest uncovered build site takes
 		// the turret; failing either, it parks beside any factory.
@@ -1084,7 +1419,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// A TURRET STANDS WHERE IT WAS PRICED (his 10-21: "we have 100+ turrets around our labs, few around the eco
 		// we're building"). Re-sited at the neediest line first, a turret bought for a frame or for the spill went to a
 		// plant whenever any line read short: 64 of 114 turrets in a plant's reach at minute 20, 257 of 581 at 30.
-		const bool atWork = (w.spotId == NS_SINK) || (w.spotId == NS_FARM);
+		const bool atWork = (w.spotId == NS_SINK) || (w.spotId == NS_FARM) || (w.spotId == NS_SPFRONT);   // apex-patch (local) 249: the front dome's turret stands where it was priced
 		bool sited = (((w.spotId == NS_FLOOR) || (w.spotId == NS_LAB)) || atWork) && OnMap(w.pos);
 		// The line's pull is priced ONCE, in NeediestLine, so the turret is
 		// sited by the same arithmetic that bought it.
@@ -1130,7 +1465,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// lines -- free flow less the lathe already on it. Bank-gated -- at an empty bank the lathe already outruns
 		// income and pre-positioning BP at a sink serves nothing.
 		const float mSt = Eco::MStor();
-		if ((w.spotId != NS_FLOOR) && (w.spotId != NS_LAB) && (mSt > 1.f) && (Eco::MCur() > mSt
+		if ((w.spotId != NS_FLOOR) && (w.spotId != NS_LAB) && (w.spotId != NS_SPFRONT) && (mSt > 1.f) && (Eco::MCur() > mSt
 				* ai.GetTunable("apex_nano_sink_bank", TUNE_NANO_SINK_BANK))) {
 			// Same hoist as the want side: one free-flow read for the walk.
 			const float skFeed = FreeMetalFlow()
@@ -1315,9 +1650,25 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// pitch still folds two asks aimed at one cell, which is all it was
 		// ever for; PackSlots is what keeps distinct asks off each other.
 		const float nCover = (nPitch > 2.f) ? (nPitch * 0.5f) : 64.f;
+		// apex-patch (local) 143: the parallel open only while fewer than the wave are rising; at the cap the normal
+		// path joins a rising turret in reach, or claims an idle request, or returns null (the builder takes its next want)
+		const uint nwCap = Requests::NanoWaveCap();
+		const bool nwOpen = (nwCap == 0) || (Requests::InFlight(w.def) < nwCap);
 		IUnitTask@ nFirst = Requests::Take(unit, w.def, Task::BuildType::NANO,
 				Task::Priority::NORMAL, nSlot, nCover, 0.f,
-				made, true);
+				made, nwOpen);
+		if (!nwOpen) {
+			if (nFirst is null)
+				++gNwRefused;
+			else if (!made)
+				++gNwJoined;
+			if (ai.frame >= gNwLogAt) {
+				gNwLogAt = ai.frame + 30 * SECOND;
+				AiLog("apex: nano-wave t=" + ai.teamId + " live=" + Requests::InFlight(w.def) + " cap=" + nwCap
+					+ " waste=" + (BankRich() ? 1 : 0) + " joined=" + gNwJoined + " refused=" + gNwRefused);
+			}
+		}
+
 		// HOW MANY, NOT WHETHER (apexearth: "the single build request could
 		// expand out into 2, 5, 10, 20, whatever we can afford" -- and, on
 		// the first draft's flow arithmetic: "your logic of 'each nano
@@ -1328,12 +1679,15 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// gate. The extras stand as unmanned requests adopt-orphan hands to
 		// the next askers; the ring bearings keep them off each other's
 		// ground. No cap: the bank is the bound and surplus refills it.
-		if (nFirst !is null) {
+		if ((nFirst !is null) && (w.spotId != NS_SPFRONT)) {   // apex-patch (local) 249: exactly the dome's turrets, no bank-wide batch
 			const float bankN = Eco::MCur();
 			if (Eco::MInc() > Eco::MPull()) {
 				const float perM = Catalog::gCostM[int(w.def.id)];
 				int wantN = int((bankN / ((perM > 1.f) ? perM : 200.f)) + 0.5f);
 				wantN -= int(Requests::InFlight(w.def));
+				// apex-patch (local) 143: the extras are bounded by the wave as well as by the bank
+				if ((nwCap > 0) && (wantN > int(nwCap) - int(Requests::InFlight(w.def))))
+					wantN = int(nwCap) - int(Requests::InFlight(w.def));
 				// A WORK SLICE, NOT A NANO CAP: each Take below is a ledger
 				// collision scan, and a rich bank asked for 100+ in ONE
 				// execution -- exec.knano measured 11.7ms per call, the
@@ -1428,6 +1782,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 						int folded = 0;
 						int refused = 0;
 						for (uint si2 = 0; si2 < packK.length(); ++si2) {
+							if ((nwCap > 0) && (Requests::InFlight(w.def) >= nwCap))   // apex-patch (local) 143
+								break;
 							bool mk = false;
 							IUnitTask@ tk = Requests::Take(null, w.def,
 									Task::BuildType::NANO,
@@ -1526,7 +1882,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// (apexearth: "place those next to each other... fusions belong
 		// in the back of the map, furthest from the enemy"). The farm sits in
 		// the rear of the base axis, which is that ground.
-		const bool floats = Catalog::gFloater[int(w.def.id)];
+		const bool floats = Catalog::gFloater[int(w.def.id)] || (Catalog::gSub[int(w.def.id)] && SeaBatchOn());   // apex-patch (local) 262: an underwater generator keeps its wet site too (switch on)
 		AIFloat3 slot = floats ? w.pos
 				: (gFarmSet ? FarmSlot(int(w.def.id), unit) : BigEnergySite());
 		// A DETERMINISTIC SLOT RE-ELECTED INTO REFUSED GROUND IS A DEADLOCK.
@@ -1575,6 +1931,9 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		IUnitTask@ et = Requests::Take(unit, w.def, Task::BuildType::ENERGY,
 				Task::Priority::NORMAL, OnMap(slot) ? slot : w.pos, cell, 0.f,
 				crtd, par);
+		if (floats && crtd && !par && SeaBatchOn())   // apex-patch (local) 262: a wet generator orders a batch of separate wet sites (not on a rich seat's parallel ask)
+			SeaBatchTake(unit, w.def, Task::BuildType::ENERGY, OnMap(slot) ? slot : w.pos, cell,
+					int(ai.GetTunable("apex_sea_batch", TUNE_SEA_BATCH)) - 1);
 		if (et !is null)
 			return et;
 		// REFUSED IS NOT "NOTHING TO DO" WHILE WE ARE STALLED. The rung the
@@ -1599,6 +1958,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			const int ad = gEAlt[k];
 			if ((w.def !is null) && (ad == int(w.def.id)))
 				continue;
+			if (Catalog::gFloater[ad] || Catalog::gSub[ad])
+				continue;   // apex-patch (local) 262: this fallback sites every rung on land
 			if (Catalog::gCostE[ad] > Eco::EInc() * Catalog::BuildSecondsAt(ad, stallBP))
 				continue;
 			CCircuitDef@ adef = Catalog::Def(ad);
@@ -1627,20 +1988,29 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		return null;
 	}
 	if (w.kind == WK_CONVERT) {
-		AIFloat3 slot = gFarmSet ? FarmSlot(int(w.def.id), unit) : w.pos;
+		if (w.spotId == SEA_UP) {   // apex-patch (local) 149: a naval upgrade is built at the site it was priced at
+			if (Catalog::gMakeE[int(w.def.id)] > 0.f)
+				return Requests::Take(unit, w.def, Task::BuildType::ENERGY, Task::Priority::NORMAL, w.pos, 256.f, 0.f);
+			return Requests::Take(unit, w.def, Task::BuildType::CONVERT, Task::Priority::NORMAL, w.pos, 256.f, 0.f);
+		}
+		// apex-patch (local) 261: a floating or underwater converter keeps the wet site it was priced at, as WK_ENERGY does:
+		// no farm slot, probe, lathe pull, spot clearance or lattice batch (all land ground)
+		const bool cxWet = Catalog::gFloater[int(w.def.id)] || Catalog::gSub[int(w.def.id)];
+		AIFloat3 slot = (gFarmSet && !cxWet) ? FarmSlot(int(w.def.id), unit) : w.pos;
 		// The same deadlock the energy branch probes for: the farm slot is
 		// deterministic, and a seat whose farm sits past a cliff lost every
 		// advanced converter it ordered at one point (27 unreach deaths,
 		// zero built, 91% of its energy thrown away).
-		if ((unit !is null) && NearBlockedDef(slot, int(w.def.id)))
-			slot = ProbedSite(w.def, Catalog::Def(int(unit.circuitDef.id)), slot);
+		if ((unit !is null) && !cxWet && NearBlockedDef(slot, int(w.def.id)))   // apex-patch (local) 261
+			slot = ProbedSite(w.def,
+					Catalog::Def(int(unit.circuitDef.id)), slot);
 		// THE BLOCK GOES WHERE THE LATHE IS (apexearth 2026-10-02: converters
 		// "up on a hill" with no turret in reach took minutes while energy
 		// spilled). The slot is scored against every nano block, the idle
 		// ones first (LatheSite divides by what is already rising there).
-		if ((unit !is null) && OnMap(slot))
+		if ((unit !is null) && OnMap(slot) && !cxWet)   // apex-patch (local) 261
 			slot = LatheSite(w.def, Catalog::Def(int(unit.circuitDef.id)), slot);
-		const AIFloat3 cAt = OffFactoryExit(ClearOfSpots(OnMap(slot) ? slot : w.pos, 120.f));
+		const AIFloat3 cAt = cxWet ? w.pos : OffFactoryExit(ClearOfSpots(OnMap(slot) ? slot : w.pos, 120.f));   // apex-patch (local) 261
 		IUnitTask@ cFirst = Requests::Take(unit, w.def, Task::BuildType::CONVERT,
 				Task::Priority::NORMAL, cAt, cell, 0.f, crtd, par);
 		// HOW MANY, NOT WHETHER -- the same law the nano burst already uses,
@@ -1704,7 +2074,11 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 				// inside one sim frame.
 				if (wantC > 16)
 					wantC = 16;   // two rows of eight (his 2x8 block)
-				if (wantC > 1) {
+				if (cxWet && crtd && !par && (wantC > 1) && SeaBatchOn() && (w.spotId != CV_FLOOR) && (w.spotId != CV_GUNSTORE)) {   // apex-patch (local) 262: a wet converter orders up to the priced count, at most the batch, as separate wet sites
+					const int wbN = int(ai.GetTunable("apex_sea_batch", TUNE_SEA_BATCH));
+					SeaBatchTake(unit, w.def, Task::BuildType::CONVERT, cAt, cell, ((wantC < wbN) ? wantC : wbN) - 1);
+				}
+				if ((wantC > 1) && !cxWet && (w.spotId != CV_FLOOR) && (w.spotId != CV_GUNSTORE)) {   // apex-patch (local) 261: the batch packs land lattice slots   // apex-patch (local) 147: the floor is one at a time; 244: so is a tracked gun store
 					const double _tC = Perf::T0();
 					array<AIFloat3> packC;
 					PackSlots(cvd, cAt, -1, wantC - 1, packC);
@@ -1730,12 +2104,9 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		return cFirst;
 	}
 	if (w.kind == WK_STORE) {
-		// Law 2, a tripwire: his ruling is "Stop making storage" and
-		// ProposeStore proposes nothing -- anything reaching this branch is a
-		// regression re-arming storage from some other path.
-		AiLog("apex: INVARIANT no-storage refused t=" + ai.teamId + " "
-			+ w.def.GetName());
-		return null;
+		// apex-patch (local) 144: ProposeStore offers storage again (the 2026-08-27 tripwire retired with the ruling)
+		const AIFloat3 stAt = OffFactoryExit(ClearOfSpots(w.pos, 120.f));
+		return Requests::Take(unit, w.def, Task::BuildType::CONVERT, Task::Priority::NORMAL, stAt, 120.f, 0.f);
 	}
 	if (w.kind == WK_PLANT) {
 		IUnitTask@ jt = JoinBig(unit, w);

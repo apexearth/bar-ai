@@ -76,6 +76,7 @@ bool StockDef(const CCircuitDef@ d)
 		const bool combat = d.IsMobile() && !d.IsBuilder()
 			&& !d.IsRoleAny(Unit::Role::COMM.mask | Unit::Role::TRANS.mask)
 			&& !Market::IsLiftDef(id)
+			&& !(Catalog::gAntiNuke[id] && Market::MobAnOn())   // apex-patch (local) 99q: posted by MobAnElect
 			&& ((Catalog::gPower[id] > 0.f) || d.IsRoleAny(Unit::Role::SCOUT.mask) || !d.IsAbleToFly())
 			&& !(OurAir() && d.IsAbleToFly());
 		gSaDef[id] = combat ? 1 : -1;

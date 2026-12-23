@@ -177,6 +177,129 @@ float FacMetalRate(CCircuitUnit@ f)
 }
 
 //------------------------------------------------------------------------------
+// apex-patch (local) 181 (spec docs/superpowers/specs/2026-12-20-apex-t3-share-design.md): THREE QUARTERS OF THE LAND ARMY IS T3
+// once a gantry stands (user 2026-12-20: "once t3 is on the field it needs to make up the largest majority of land army"; "75% T3
+// until we start overflowing resources, then there is no limit"). Measured in army metal DELIVERED, Brain::LineOutMps: a unit
+// counts when it FINISHES (NoteProduced), never half-built, and fades with the fill window (e-fold apex_army_fill_s, 180 s).
+//------------------------------------------------------------------------------
+int gT3sxFrame = -1;        // the frame the state below was taken
+bool gT3sxOvf = false;      // metal overflow latch: starts at OverflowLegacyM() > 0, ends when the bank is under half
+bool gT3sxHold = false;     // the lower land labs take no army unit
+bool gT3sxHad = false;      // a finished gantry of ours was standing at the last read
+int gT3sxFinAt = -999999;   // the frame the first gantry finished
+int gT3sxOutAt = -999999;   // the last frame the gantries delivered a unit (or finished)
+float gT3sxPrevG = 0.f;     // the gantries' delivered metal at the last read
+int gT3sxPrevAt = 0;
+float gT3sxL0 = 0.f;        // fix 181: the lower labs' delivered metal when the first gantry finished (only spending after it counts)
+int gT3sxL0At = 0;
+float gT3sxIvl = 0.f;       // fix 181: seconds between the gantries' last two outputs
+int gT3sxLogAt = 0;
+
+void T3sxRefresh()
+{
+	if (gT3sxFrame == ai.frame)
+		return;
+	gT3sxFrame = ai.frame;
+	gT3sxHold = false;
+	const float t3sxShare = ai.GetTunable("apex_t3_share", TUNE_T3_SHARE);
+	if (t3sxShare <= 0.f) {
+		gT3sxOvf = false;
+		gT3sxHad = false;
+		return;
+	}
+	const float t3sxSt = Eco::MStor();
+	if (OverflowLegacyM() > 0.f)
+		gT3sxOvf = true;
+	else if ((t3sxSt > 1.f) && (Eco::MCur() < 0.5f * t3sxSt))
+		gT3sxOvf = false;
+	const float t3sxTau = Brain::LineOutTauS();
+	int t3sxGantN = 0;
+	float t3sxG = 0.f;
+	float t3sxL = 0.f;
+	for (uint t3sxI = 0; t3sxI < Factory::gFacUnits.length(); ++t3sxI) {
+		CCircuitUnit@ t3sxF = Factory::gFacUnits[t3sxI];
+		if ((t3sxF is null) || (t3sxF.circuitDef is null))
+			continue;
+		const int t3sxD = int(t3sxF.circuitDef.id);
+		if (!Catalog::ValidId(t3sxD) || Catalog::gMobile[t3sxD] || (Catalog::gBuildsList[t3sxD].length() == 0)
+			|| AirPlant(t3sxD) || (PlantClass(t3sxD) != PC_LAND))
+			continue;
+		const float t3sxM = Brain::LineOutMps(t3sxF.id) * t3sxTau;
+		if (IsGantryDef(t3sxD)) {
+			++t3sxGantN;
+			t3sxG += t3sxM;
+		} else if (PlantTier(t3sxD) < 3) {
+			t3sxL += t3sxM;
+		}
+	}
+	if (t3sxGantN <= 0) {
+		gT3sxHad = false;   // a lost gantry ends the share at once; the next first one has its grace again
+		return;
+	}
+	if (!gT3sxHad) {
+		gT3sxHad = true;
+		gT3sxFinAt = ai.frame;
+		gT3sxOutAt = ai.frame;
+		gT3sxPrevG = t3sxG;
+		gT3sxPrevAt = ai.frame;
+		gT3sxL0 = t3sxL;   // fix 181
+		gT3sxL0At = ai.frame;
+		gT3sxIvl = 0.f;
+	}
+	// a unit finished since the last read: more delivered than the last read left after its fade
+	const float t3sxDt = float(ai.frame - gT3sxPrevAt) / float(SECOND);
+	const float t3sxExp = gT3sxPrevG * ((t3sxDt > 0.f) ? pow(2.718282f, -t3sxDt / t3sxTau) : 1.f);
+	if (t3sxG > t3sxExp + 1.f) {
+		gT3sxIvl = float(ai.frame - gT3sxOutAt) / float(SECOND);   // fix 181: the gap between outputs sets how long a silence is a stall
+		gT3sxOutAt = ai.frame;
+	}
+	gT3sxPrevG = t3sxG;
+	gT3sxPrevAt = ai.frame;
+	const float t3sxStallS = (gT3sxIvl * 1.5f > 60.f) ? (gT3sxIvl * 1.5f) : 60.f;   // fix 181: max(60 s, 1.5 x the last interval)
+	const bool t3sxStalled = float(ai.frame - gT3sxOutAt) > t3sxStallS * float(SECOND);   // D4
+	// fix 181: the lower labs' earlier delivery fades out of the count, so only spending after the finish is held against the share
+	float t3sxLeff = t3sxL - gT3sxL0 * pow(2.718282f, -float(ai.frame - gT3sxL0At) / float(SECOND) / t3sxTau);
+	if (t3sxLeff < 0.f)
+		t3sxLeff = 0.f;
+	const float t3sxRatio = (t3sxShare >= 1.f) ? 0.f : ((1.f - t3sxShare) / t3sxShare);
+	const float t3sxGrace = 2000.f * pow(0.5f, float(ai.frame - gT3sxFinAt) / float(300 * SECOND));
+	const bool t3sxOverPlain = t3sxLeff >= t3sxRatio * t3sxG;
+	const bool t3sxOver = t3sxLeff >= t3sxRatio * t3sxG + t3sxGrace;
+	string t3sxWhy = "share";
+	if (gT3sxOvf) {
+		t3sxWhy = "overflow";
+	} else if (t3sxStalled) {
+		t3sxWhy = "stalled";
+	} else if (t3sxOver) {
+		gT3sxHold = true;
+	} else if (t3sxOverPlain) {
+		t3sxWhy = "grace";
+	}
+	if (ai.frame >= gT3sxLogAt) {
+		gT3sxLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: t3share t=" + ai.teamId + " gant=" + int(t3sxG) + " low=" + int(t3sxLeff)
+			+ " share=" + int(((t3sxLeff + t3sxG) > 1.f) ? (100.f * t3sxLeff / (t3sxLeff + t3sxG)) : 0.f)
+			+ " hold=" + (gT3sxHold ? 1 : 0) + " why=" + t3sxWhy);
+	}
+}
+
+// metal overflows (D3): no share, and every plant has army to build
+bool T3sxOverflow()
+{
+	T3sxRefresh();
+	return gT3sxOvf && gT3sxHad;   // fix 181: no finished gantry, as before
+}
+
+// this lower land lab takes no army unit now
+bool T3sxHolds(int t3sxFd)
+{
+	T3sxRefresh();
+	if (!gT3sxHold || !Catalog::ValidId(t3sxFd) || Catalog::gMobile[t3sxFd])
+		return false;
+	return !AirPlant(t3sxFd) && (PlantClass(t3sxFd) == PC_LAND) && (PlantTier(t3sxFd) < 3);
+}
+
+//------------------------------------------------------------------------------
 // The production market's first Want: one constructor at a time while open
 // expansion ground remains. Serialized by the sent-ledger, never by a count.
 //------------------------------------------------------------------------------
@@ -280,6 +403,73 @@ int CeilingConsAny()
 	return n;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 151 (spec docs/superpowers/specs/2026-12-19-apex-faction-kit-design.md): A FULL FACTION KIT ON EVERY SEAT
+// (user 2026-12-19: "make sure the bots share cons with each other so they each have all factions available for them to build.
+// this way when their second T2 or T3 buildings are popping up they can be of a different faction"). The faction of a def is
+// its name prefix; a seat's own faction is its commander's.
+//------------------------------------------------------------------------------
+bool KitOn()
+{
+	return ai.GetTunable("apex_kit", TUNE_KIT) > 0.f;
+}
+
+// 1 arm, 2 cortex, 4 legion, 0 anything else
+int KitFacOf(int kfD)
+{
+	if (!Catalog::ValidId(kfD))
+		return 0;
+	const string kfN = Catalog::Def(kfD).GetName();
+	if (kfN.length() < 3)
+		return 0;
+	const string kfP = kfN.substr(0, 3);
+	if (kfP == "arm")
+		return 1;
+	if (kfP == "cor")
+		return 2;
+	if (kfP == "leg")
+		return 4;
+	return 0;
+}
+
+int gKitOwn = -1;
+int KitOwnFac()
+{
+	if (gKitOwn < 0) {
+		if ((Builder::gComm is null) || (Builder::gComm.circuitDef is null))
+			return 0;
+		gKitOwn = KitFacOf(int(Builder::gComm.circuitDef.id));
+	}
+	return gKitOwn;
+}
+
+// the T2 constructors we hold of a faction
+int KitConsOf(int kcFac)
+{
+	int kcN = 0;
+	const array<int>@ kcOwn = OwnedDefs();
+	for (uint kcI = 0; kcI < kcOwn.length(); ++kcI) {
+		const int kcD = kcOwn[kcI];
+		if ((gOwnCount[uint(kcD)] > 0) && Catalog::gMobile[kcD] && Catalog::gBuilder[kcD] && ReachesCeiling(kcD)
+			&& !Catalog::Def(kcD).IsRoleAny(Unit::Role::COMM.mask) && (KitFacOf(kcD) == kcFac))
+			kcN += gOwnCount[uint(kcD)];
+	}
+	return kcN;
+}
+
+// the factions we hold a T2 constructor of
+int KitMask()
+{
+	int kmM = 0;
+	const array<int>@ kmOwn = OwnedDefs();
+	for (uint kmI = 0; kmI < kmOwn.length(); ++kmI) {
+		const int kmD = kmOwn[kmI];
+		if ((gOwnCount[uint(kmD)] > 0) && Catalog::gMobile[kmD] && Catalog::gBuilder[kmD] && ReachesCeiling(kmD)
+			&& !Catalog::Def(kmD).IsRoleAny(Unit::Role::COMM.mask))
+			kmM |= KitFacOf(kmD);
+	}
+	return kmM;
+}
 // Ceiling cons ordered and not yet standing, walking or flying.
 int CeilingPendAny()
 {
@@ -326,6 +516,19 @@ int CeilingConsInFlight()
 	return n;
 }
 
+// apex-patch (local) 229 review: the advanced constructors home owns / has ordered, an outpost's own ones left out (CeilingConsOwned itself still counts
+// them: it gates the crew split and the outposts' tech 2 switch).
+int CeilingConsHome()
+{
+	const int ombN = CeilingConsOwned() - OpoOwnCeilTotal();
+	return (ombN < 0) ? 0 : ombN;
+}
+int CeilingInFlightHome()
+{
+	const int ombN = CeilingConsInFlight() - OpoOwnOrderedCeil();
+	return (ombN < 0) ? 0 : ombN;
+}
+
 // EVERY CONSTRUCTOR WE OWN, ANY TIER, EXCLUDING THE COMMANDER.
 //
 // CeilingConsOwned above answers a narrower question -- cons that reach
@@ -353,7 +556,8 @@ int ConsOwnedAny()
 			continue;
 		n += gOwnCount[c];
 	}
-	return n;
+	n -= OpoOwnTotal();   // apex-patch (local) 229: an outpost's own constructors are extra to home's floor and every count that reads it (0 with apex_outpost_own_per_plant 0)
+	return (n < 0) ? 0 : n;
 }
 
 // Ordered but not standing. gOwnCount counts FINISHED units, and an order is
@@ -376,7 +580,8 @@ int ConsInFlightAny()
 		if (t.buildDef.IsMobile() && t.buildDef.IsBuilder() && !t.buildDef.IsRoleAny(Unit::Role::COMM.mask))
 			++n;
 	}
-	return n;
+	n -= OpoOwnOrderedTotal();   // apex-patch (local) 229: the outposts' own constructor orders in flight are not home's
+	return (n < 0) ? 0 : n;
 }
 
 // THE CONSTRUCTOR FLOOR, from apexearth's own two readings: "at like 12 income
@@ -907,7 +1112,8 @@ int ConsWalking(bool inFlight)
 				&& !pd.IsRoleAny(Unit::Role::COMM.mask))
 				++n;
 		}
-		return n;
+		n -= OpoOwnOrderedWalk();   // apex-patch (local) 229
+		return (n < 0) ? 0 : n;
 	}
 	const array<int>@ own = OwnedDefs();
 	for (uint q = 0; q < own.length(); ++q) {
@@ -916,7 +1122,8 @@ int ConsWalking(bool inFlight)
 			&& !Catalog::gFlyer[int(c)] && !Catalog::Def(int(c)).IsRoleAny(Unit::Role::COMM.mask))
 			n += gOwnCount[c];
 	}
-	return n;
+	n -= OpoOwnWalking();   // apex-patch (local) 229: an outpost's own walking constructors are extra to home's floor
+	return (n < 0) ? 0 : n;
 }
 
 // The lathe that is spending right now, at the nominal density: every static
@@ -963,6 +1170,12 @@ void WorkingLathe()
 int gEarnAt = -999999;
 bool gOutEarn = true;
 float gEarnOurs = 0.f, gEarnTheirs = 0.f;
+// apex-patch (local) 238: the per-seat army share applies in team games only; 1v1 keeps today's tests
+bool TeamArmyShareOn()
+{
+	return (ai.GetTunable("apex_team_army_share", TUNE_TEAM_ARMY_SHARE) > 0.5f) && (ai.GetTeamIds().length() > 1);
+}
+
 bool WeOutEarnThem()
 {
 	if (ai.frame < gEarnAt + 10 * SECOND)
@@ -991,7 +1204,10 @@ bool WeOutEarnThem()
 		if ((gOwnCount[d] > 0) && !Catalog::gMobile[d] && (Catalog::gExtractsM[d] > 0.f))
 			gEarnOurs += float(gOwnCount[d]) * Catalog::gExtractsM[d];
 	}
-	gOutEarn = gEarnOurs >= gEarnTheirs;
+	// apex-patch (local) 238: a team game compares this seat's extraction with its share of the enemy's
+	// ACCEPTED: allies unpublished in the first seconds -> AnswerShare 1/N (cached 5 s), a looser test for up to 5 s while the enemy army seen is still ~0
+	const float tasWo = TeamArmyShareOn() ? AnswerShare() : 1.f;
+	gOutEarn = gEarnOurs >= gEarnTheirs * tasWo;
 	return gOutEarn;
 }
 
@@ -1001,6 +1217,107 @@ bool WeOutEarnThem()
 // the army gap. Nothing while no raid target is known. Read every 2 s.
 int gRaidGapAt = -999999;
 float gRaidGapP = 0.f;
+// apex-patch (local) 105: THE FLEET'S MIX (user 2026-12-11: "i need coretex arm and legion to all build flagships as
+// well as other ships and submarines"; "does the fleet have some AA part of it?"). For any faction, by the yard's own
+// build list: its costliest armed ship at apex_navy_capital_m or more is its flagship, owed one from
+// apex_navy_capital_from of fleet and one more per apex_navy_capital_per; subs are held at apex_navy_sub_share of the
+// fleet's metal, naval AA at apex_navy_aa_share once enemy air has been seen. A short kind is not dropped as losing (nor
+// AA as aafull), and its role weight and power ratio are at least its shortfall.
+// ACCEPTED: a flagship or sub built against a poor record may trade badly; shallow water still refuses subs (h2o).
+int gNmAt = -1, gNmLogAt = 0;
+float gNmFleet = 0.f, gNmSubM = 0.f, gNmAAM = 0.f;
+bool NmOn()
+{
+	return ai.GetTunable("apex_navy_mix", TUNE_NAVY_MIX) > 0.f;
+}
+bool NmArmed(int nmD)
+{
+	return (Catalog::gSurfT[nmD] + Catalog::gWaterT[nmD] + Catalog::gAirT[nmD]) >= 0.01f;
+}
+void NmFleet()
+{
+	if (gNmAt == ai.frame)
+		return;
+	gNmAt = ai.frame;
+	gNmFleet = NavyValue();
+	gNmSubM = 0.f;
+	gNmAAM = 0.f;
+	const array<int>@ nmOwn = OwnedDefs();
+	for (uint nmI = 0; nmI < nmOwn.length(); ++nmI) {
+		const int nmD = nmOwn[nmI];
+		if ((nmD <= 0) || (uint(nmD) >= gOwnCount.length()) || (gOwnCount[uint(nmD)] <= 0))
+			continue;
+		if (!Catalog::gMobile[nmD] || Catalog::gBuilder[nmD] || !IsNavyDef(nmD) || !NmArmed(nmD))
+			continue;
+		const float nmM = float(gOwnCount[uint(nmD)]) * Catalog::gCostM[nmD];
+		if (Catalog::gSub[nmD])
+			gNmSubM += nmM;
+		else if (Catalog::gRole[nmD] == int(Unit::Role::AA.type))
+			gNmAAM += nmM;
+	}
+}
+// The yard's flagship: its costliest armed combat ship at apex_navy_capital_m or more; -1 when none.
+int NmCapital(const array<int>@ nmProds)
+{
+	if (!NmOn() || (nmProds is null))
+		return -1;
+	const float nmMin = ai.GetTunable("apex_navy_capital_m", TUNE_NAVY_CAPITAL_M);
+	int nmBest = -1;
+	for (uint nmI = 0; nmI < nmProds.length(); ++nmI) {
+		const int nmD = nmProds[nmI];
+		if (!Catalog::ValidId(nmD) || !Catalog::gMobile[nmD] || Catalog::gBuilder[nmD] || !IsNavyDef(nmD)
+			|| !NmArmed(nmD) || (Catalog::gCostM[nmD] < nmMin))
+			continue;
+		if ((nmBest < 0) || (Catalog::gCostM[nmD] > Catalog::gCostM[nmBest]))
+			nmBest = nmD;
+	}
+	return nmBest;
+}
+// 0..1: how short the fleet is of this kind.
+float NmShort(int nmD, int nmCapD)
+{
+	if (!NmOn() || !Catalog::ValidId(nmD) || !IsNavyDef(nmD) || Catalog::gBuilder[nmD] || !Catalog::gMobile[nmD]
+		|| !NmArmed(nmD))
+		return 0.f;
+	NmFleet();
+	float nmS = 0.f;
+	string nmKind = "";
+	int nmHave = 0, nmWant = 0;
+	if (nmD == nmCapD) {
+		nmKind = "flagship";
+		if (gNmFleet >= ai.GetTunable("apex_navy_capital_from", TUNE_NAVY_CAPITAL_FROM)) {
+			float nmPer = ai.GetTunable("apex_navy_capital_per", TUNE_NAVY_CAPITAL_PER);
+			if (nmPer < 1000.f)
+				nmPer = 1000.f;
+			nmWant = 1 + int(gNmFleet / nmPer);
+			nmHave = ((uint(nmD) < gOwnCount.length()) ? gOwnCount[uint(nmD)] : 0) + Brain::PendAnyOf(nmD);
+			if (nmHave < nmWant)
+				nmS = 1.f;
+		}
+	} else if (Catalog::gSub[nmD]) {
+		nmKind = "sub";
+		const float nmT = ai.GetTunable("apex_navy_sub_share", TUNE_NAVY_SUB_SHARE) * gNmFleet;
+		if (nmT > 1.f)
+			nmS = (nmT - gNmSubM) / nmT;
+	} else if ((Catalog::gRole[nmD] == int(Unit::Role::AA.type)) && (Military::AirSeenEver() > 0.f)) {
+		nmKind = "aa";
+		const float nmT = ai.GetTunable("apex_navy_aa_share", TUNE_NAVY_AA_SHARE) * gNmFleet;
+		if (nmT > 1.f)
+			nmS = (nmT - gNmAAM) / nmT;
+	}
+	if (nmS <= 0.f)
+		return 0.f;
+	if (nmS > 1.f)
+		nmS = 1.f;
+	if (ai.frame >= gNmLogAt) {
+		gNmLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: navy-mix t=" + ai.teamId + " def=" + Catalog::Def(nmD).GetName() + " kind=" + nmKind
+			+ " nm=" + formatFloat(nmS, "", 0, 2) + " fleet=" + int(gNmFleet) + " subM=" + int(gNmSubM)
+			+ " aaM=" + int(gNmAAM) + " have=" + nmHave + " want=" + nmWant);
+	}
+	return nmS;
+}
+
 float RaidGapM(int d)
 {
 	const CCircuitDef@ cd = Catalog::Def(d);
@@ -1031,7 +1348,10 @@ bool ArmyShortOfFoe()
 	if (gFoeOutgunsAt == ai.frame)
 		return gFoeOutguns;
 	gFoeOutgunsAt = ai.frame;
-	const float need = Military::EnemyArmyCost() * ai.GetTunable("apex_match_ratio", TUNE_MATCH_RATIO);
+	// apex-patch (local) 238: a team game owes this seat its share of the enemy army, not all of it
+	// ACCEPTED: allies unpublished in the first seconds -> AnswerShare 1/N (cached 5 s), a looser test for up to 5 s while the enemy army seen is still ~0
+	const float tasAf = TeamArmyShareOn() ? AnswerShare() : 1.f;
+	const float need = Military::EnemyArmyCost() * ai.GetTunable("apex_match_ratio", TUNE_MATCH_RATIO) * tasAf;
 	const float have = ArmyValue();
 	gFoeOutguns = need > have;
 	if (gFoeOutguns) {
@@ -1124,7 +1444,7 @@ int CeilingConsNeed()
 	const float up = float(UpgradeHandsWant()) + TeamTechOwed();
 	if (up > want)
 		want = up;
-	const int have = CeilingConsOwned() + CeilingConsInFlight();
+	const int have = CeilingConsHome() + CeilingInFlightHome();   // apex-patch (local) 229 review: an outpost's own advanced constructors do not fill home's floor
 	return (float(have) < want) ? (int(want) - have) : 0;
 }
 
@@ -1152,6 +1472,8 @@ void AASplit(bool flyer, float tIn, float vIn, float& out rTarget, float& out rV
 			const float wingF = (ai.GetTunable("apex_wing_build", TUNE_WING_BUILD) > 0.f) ? Air::WingFighterWantM() : 0.f;
 			rTarget = (wingF > fTgt) ? wingF : fTgt;
 			rValue = Air::FighterMetalHeld();
+			if (Air::FspFull())
+				rTarget = rValue;   // apex-patch (local) 188: a quiet sky with the guard and the soak held has no fighter gap (the ground share below is untouched: it does not take it over)
 		} else {
 			rTarget -= fTgt;
 			rValue -= Air::FighterMetalHeld();
@@ -1498,6 +1820,36 @@ bool ConPoolFull(int d)
 	return ConPoolHave(pool) >= ConPoolCap(pool);
 }
 // The floors obey the same cap: they skipped it, 74-235 cons against 40 at +50 and 143-232 in his 11-14 game.
+// apex-patch (local) 268: SEA-SEAT CONSTRUCTOR CAP (spec docs/superpowers/specs/2026-12-22-apex-sea-seats-design.md section 17,
+// user "Cap at BARb level"). A sea seat's shipyard is its only plant, so the whole plain constructor floor (about 26 hands)
+// came out of the yard ahead of warships: 15-37 sea constructors and 13-35% of metal, against BARb's 5-7 and 5-6%. For
+// the whole game (live fix: 260's hold released at 7 min and the yard went back to 26-30 cons) the floor orders a walking constructor from a yard only while ConsOwnedAny + in flight is
+// below apex_sea_con_cap (TUNE 8; 0 = off); the yard then falls through to the draw. The T2 floor, the first-hand rule,
+// 260's sea-con opening and the draw are untouched.
+// ACCEPTED: a sea seat whose constructors die below the cap rebuilds them through the floor as before.
+// ACCEPTED: priced (draw) constructors can still exceed the cap. Impact: a few more when the draw values them.
+int gSeaConCapN = 0;
+int gSeaConCapLogAt = -999999;
+bool SeaConCapped(CCircuitUnit@ sccFac, bool sccWalker)
+{
+	const int sccCap = int(ai.GetTunable("apex_sea_con_cap", TUNE_SEA_CON_CAP));
+	if ((sccCap <= 0) || !sccWalker || (sccFac is null) || !SeaSeat())   // 268 live fix: the whole game, not only under the hold (the hold released at 7 min)
+		return false;
+	const int sccFid = int(sccFac.circuitDef.id);
+	if ((PlantClass(sccFid) != PC_WATER) || !PlantMakesShips(sccFid))
+		return false;
+	const int sccHave = ConsOwnedAny() + ConsInFlightAny();
+	if (sccHave < sccCap)
+		return false;
+	++gSeaConCapN;
+	if (ai.frame >= gSeaConCapLogAt) {
+		gSeaConCapLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: sea-con-cap t=" + ai.teamId + " have=" + sccHave + " cap=" + sccCap
+			+ " skipped=" + gSeaConCapN);
+	}
+	return true;
+}
+
 bool FloorUnderCap(int d)
 {
 	return (ai.GetTunable("apex_con_floor_cap", 1.f) <= 0.f) || !ConPoolFull(d);
@@ -1596,6 +1948,12 @@ int ConFleetHave()
 // and blocked every advanced constructor while basic ones stood about.
 bool ConStandsIdle(bool flyer, int tier = 1)
 {
+	// apex-patch (local) 107: T2 air constructors are refused only once a quarter of them stand idle (at least one).
+	// apex-patch (local) 180: idle means idle for every kind: a builder in the election queue is waiting, not idle, and a
+	// kind is refused only once a quarter of it (at least one) is idle (apex_wait_job_s 0 = the old rule)
+	const bool bkwIdleQ = ai.GetTunable("apex_wait_job_s", TUNE_WAIT_JOB_S) > 0.f;
+	const bool xaN = (flyer && (tier >= 2) && (XaWant() > 0)) || bkwIdleQ;
+	int xaIdle = 0, xaAll = 0;
 	for (uint i = 0; i < gWorkers.length(); ++i) {
 		CCircuitUnit@ w = gWorkers[i];
 		if ((w is null) || (w.circuitDef is null))
@@ -1605,11 +1963,94 @@ bool ConStandsIdle(bool flyer, int tier = 1)
 			|| w.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
 			|| (Catalog::gFlyer[wd] != flyer) || ((tier >= 2) && !Catalog::gAdvHand[wd]))
 			continue;
+		if (xaN)
+			++xaAll;
 		IUnitTask@ t = w.task;
-		if ((t is null) || (t.GetType() == Task::Type::IDLE))
-			return true;
+		if (((t is null) || (t.GetType() == Task::Type::IDLE)) && !(bkwIdleQ && ElecPending(w))) {
+			if (!xaN)
+				return true;
+			++xaIdle;
+		}
+	}
+	if (xaN) {
+		int xaNeed = int(ceil(0.25f * float(xaAll)));
+		if (xaNeed < 1)
+			xaNeed = 1;
+		return xaIdle >= xaNeed;
 	}
 	return false;
+}
+
+// apex-patch (local) 180: A MINIMUM THAT GROWS (his 2026-12-20: "even land builders are sparse, they need to keep ecoing").
+// Each seat keeps 3 + income / apex_con_min_per land constructors and as many air ones, at most 10 of each; spare hands are
+// not subtracted. Below it a plant that can build one orders one, one at a time per kind (the pending order of the kind
+// holds the next), through the same gates as the other con floors. Amphibious and sea constructors count as land ones; an
+// economy seat (EcoSeatStrict) keeps the air minimum only; the metal bank under 5% waits.
+// ACCEPTED: a kind's constructors that cannot take mex jobs (assist-only) are not counted.
+int gBkwConAt = -1000, gBkwConLand = 0, gBkwConAir = 0, gBkwConLandPend = 0, gBkwConAirPend = 0;
+int gBkwConN = 0, gBkwConNextLog = 0;
+int BkwConWant()
+{
+	const float per = ai.GetTunable("apex_con_min_per", TUNE_CON_MIN_PER);
+	if (per <= 0.f)
+		return 0;
+	const int n = 3 + int(Eco::MInc() / per);
+	return (n > 10) ? 10 : n;
+}
+void BkwConCount()
+{
+	if (ai.frame - gBkwConAt < 2 * SECOND)
+		return;
+	gBkwConAt = ai.frame;
+	gBkwConLand = 0;
+	gBkwConAir = 0;
+	gBkwConLandPend = 0;
+	gBkwConAirPend = 0;
+	for (uint bd = 1; bd < gOwnCount.length(); ++bd) {
+		const int bdi = int(bd);
+		if (!Catalog::gMobile[bdi] || !Catalog::gBuilder[bdi] || Catalog::gRezzer[bdi] || (Catalog::gCostM[bdi] <= 1.f)
+			|| Catalog::Def(bdi).IsRoleAny(Unit::Role::COMM.mask) || IsAssistDef(bdi))
+			continue;
+		const int bp = Brain::PendAnyOf(bdi);
+		if (Catalog::gFlyer[bdi]) {
+			gBkwConAir += gOwnCount[bd];
+			gBkwConAirPend += bp;
+		} else {
+			gBkwConLand += gOwnCount[bd];
+			gBkwConLandPend += bp;
+		}
+	}
+}
+// This plant's constructor d is the one the minimum of its kind orders now.
+bool BkwConMinWants(int d)
+{
+	const int want = BkwConWant();
+	if ((want <= 0) || !Catalog::ValidId(d) || !Catalog::gMobile[d] || !Catalog::gBuilder[d] || Catalog::gRezzer[d]
+		|| (Catalog::gCostM[d] <= 1.f) || IsAssistDef(d) || Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask))
+		return false;
+	const bool air = Catalog::gFlyer[d];
+	if (!air && EcoSeatStrict())
+		return false;
+	if ((Eco::MStor() > 0.f) && (Eco::MCur() < 0.05f * Eco::MStor()))
+		return false;
+	BkwConCount();
+	const int have = air ? gBkwConAir : gBkwConLand;
+	const int pend = air ? gBkwConAirPend : gBkwConLandPend;
+	if ((pend > 0) || (have >= want))
+		return false;
+	// the best hand of the line takes it, unless the kind stands at under half its minimum
+	return HandIsBest(d, false) || (have * 2 < want);
+}
+void ConMinLog()
+{
+	if (ai.frame < gBkwConNextLog)
+		return;
+	gBkwConNextLog = ai.frame + 60 * SECOND;
+	BkwConCount();
+	const int want = BkwConWant();
+	AiLog(Factory::T() + "apex: con-min t=" + ai.teamId + " land=" + gBkwConLand + "/" + (EcoSeatStrict() ? 0 : want)
+		+ " air=" + gBkwConAir + "/" + want + " pend=" + gBkwConLandPend + "/" + gBkwConAirPend + " ordered=" + gBkwConN);
+	gBkwConN = 0;
 }
 
 // Constructors of this tier (2 = advanced and above), standing plus queued.
@@ -1864,16 +2305,188 @@ CCircuitDef@ SpamLineDef(CCircuitUnit@ fac)
 	return Catalog::Def(best);
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 214 (spec docs/superpowers/specs/2026-12-21-apex-float-aggression-design.md D3): THE FLOAT CYCLES. While the seat
+// floats (want_energy.as FloatOn), once a T2 plant stands, every T1 land plant builds each armed land unit it can make in turn (the
+// units are sent into an enemy base by hooks.as SpamSend), every T1 shipyard its armed subs, its AA ship and its two dearest armed
+// ships (the fleet and the sub packs take them), and every hover plant its armed hovers (hover raid packs, raid.as). A constructor, a
+// resurrection unit, a scout or an unarmed unit the normal rules want is built in between.
+// ACCEPTED: a plant of the cycle ignores the army gap and the unit rotation; the cycle is the order while it floats.
+//------------------------------------------------------------------------------
+array<int> gFcyKind;      // per plant def id: 1 + kind (0 not worked out yet); kind 0 none, 1 T1 land, 2 T1 shipyard, 3 hover plant
+array<int> gFcyHov;       // per def id: 1 + (hover ? 1 : 0), 0 not worked out yet
+array<int> gFcyCur;       // per plant (unit id): the next place in its cycle
+int gFcyLogAt = 0;
+
+bool FcyIsHover(int fcD)
+{
+	if (int(gFcyHov.length()) <= Catalog::gDefCount)
+		gFcyHov.resize(uint(Catalog::gDefCount + 1));
+	if (gFcyHov[uint(fcD)] == 0)
+		gFcyHov[uint(fcD)] = IsHoverDef(fcD) ? 2 : 1;
+	return gFcyHov[uint(fcD)] == 2;
+}
+
+// an armed fighting unit that does not fly, fixed by its def alone (no availability or reach)
+bool FcyArmedAny(int fcD)
+{
+	return Catalog::ValidId(fcD) && Catalog::gMobile[fcD] && !Catalog::gBuilder[fcD] && !Catalog::gRezzer[fcD]
+		&& !Catalog::gFlyer[fcD] && !Catalog::gKamikaze[fcD] && (Catalog::gDps[fcD] > 0.f) && (Catalog::gCostM[fcD] > 0.f);
+}
+
+// ...and it hits ground
+bool FcyArmedShape(int fcD)
+{
+	return FcyArmedAny(fcD) && Catalog::gHitsLand[fcD] && (Catalog::gSurfDps[fcD] > 0.f);
+}
+
+// the armed land unit a T1 land plant cycles and SpamSend sends in: not a hover (the packs take those) and not a boat
+bool FcyLandShape(int fcD)
+{
+	return FcyArmedShape(fcD) && !Catalog::gFloater[fcD] && !Catalog::gSub[fcD] && (DefTier(fcD) == 1) && !FcyIsHover(fcD);
+}
+
+// hooks.as SpamSend: this finished unit goes into an enemy base because its seat floats
+bool FcySends(const CCircuitDef@ fcCd)
+{
+	return (fcCd !is null) && FloatOn() && FcyLandShape(int(fcCd.id));
+}
+
+// 1 a T1 land plant, 2 a T1 shipyard, 3 a hover plant (most of its armed units hover), 0 none
+int FcyKind(int fcFd)
+{
+	if (!Catalog::ValidId(fcFd) || Catalog::gMobile[fcFd] || (Catalog::gBuildsList[fcFd].length() == 0))
+		return 0;
+	if (int(gFcyKind.length()) <= Catalog::gDefCount)
+		gFcyKind.resize(uint(Catalog::gDefCount + 1));
+	if (gFcyKind[uint(fcFd)] != 0)
+		return gFcyKind[uint(fcFd)] - 1;
+	int fcHov = 0;
+	int fcAll = 0;
+	const array<int>@ fcB = Catalog::gBuildsList[fcFd];
+	for (uint fcI = 0; fcI < fcB.length(); ++fcI) {
+		if (!FcyArmedShape(fcB[fcI]))
+			continue;
+		++fcAll;
+		if (FcyIsHover(fcB[fcI]))
+			++fcHov;
+	}
+	int fcK = 0;
+	if (AirPlant(fcFd))
+		fcK = 0;   // a seaplane platform or an air plant is not a cycle plant
+	else if ((fcHov > 0) && (2 * fcHov >= fcAll))
+		fcK = 3;
+	else if (PlantTier(fcFd) == 1) {
+		if (PlantClass(fcFd) == PC_WATER)
+			fcK = 2;
+		else if ((PlantClass(fcFd) == PC_LAND) && !AirPlant(fcFd))
+			fcK = 1;
+	}
+	gFcyKind[uint(fcFd)] = fcK + 1;
+	return fcK;
+}
+
+// the defs this plant cycles now, in build-list order (ships: subs, then the AA ship, then the two dearest armed ships)
+array<int> FcyList(int fcFd, int fcKind)
+{
+	array<int> fcOut;
+	const array<int>@ fcB = Catalog::gBuildsList[fcFd];
+	int fcAa = -1, fcTop1 = -1, fcTop2 = -1;
+	for (uint fcI = 0; fcI < fcB.length(); ++fcI) {
+		const int fcD = fcB[fcI];
+		if (!FcyArmedAny(fcD) || !Catalog::gAvailable[fcD] || ReachDead(fcD))
+			continue;
+		if (fcKind == 1) {
+			if (!FcyArmedShape(fcD))
+				continue;
+			if (FcyLandShape(fcD))
+				fcOut.insertLast(fcD);
+		} else if (fcKind == 3) {
+			if (FcyArmedShape(fcD) && FcyIsHover(fcD))
+				fcOut.insertLast(fcD);
+		} else if (Catalog::gSub[fcD]) {
+			fcOut.insertLast(fcD);
+		} else if (Catalog::gFloater[fcD]) {
+			if (Catalog::gRole[fcD] == int(Unit::Role::AA.type)) {
+				if ((fcAa < 0) || (Catalog::gCostM[fcD] > Catalog::gCostM[fcAa]))
+					fcAa = fcD;
+			} else if ((fcTop1 < 0) || (Catalog::gCostM[fcD] > Catalog::gCostM[fcTop1])) {
+				fcTop2 = fcTop1;
+				fcTop1 = fcD;
+			} else if ((fcTop2 < 0) || (Catalog::gCostM[fcD] > Catalog::gCostM[fcTop2])) {
+				fcTop2 = fcD;
+			}
+		}
+	}
+	if (fcAa >= 0)
+		fcOut.insertLast(fcAa);
+	if (fcTop1 >= 0)
+		fcOut.insertLast(fcTop1);
+	if (fcTop2 >= 0)
+		fcOut.insertLast(fcTop2);
+	return fcOut;
+}
+
+CCircuitDef@ FcyOrder(CCircuitUnit@ fcFac, int fcLine, int fcSlot)
+{
+	if ((fcFac is null) || (fcFac.circuitDef is null) || !FloatOn() || EcoOnly())
+		return null;
+	const int fcFd = int(fcFac.circuitDef.id);
+	const int fcKind = FcyKind(fcFd);
+	if (fcKind == 0)
+		return null;
+	// the cycles start once a T2 plant stands, as the spam line did (SpamPhase); the land cycle needs the send to run
+	if (fcKind == 1) {
+		if (!Military::SpamSendOn() || !Military::SpamPhase() || (TopOwnLandPlantTier() < 2))
+			return null;
+	} else if ((TopOwnLandPlantTier() < 2) && (TopOwnWaterPlantTier() < 2)) {
+		return null;
+	}
+	if (HardEStall() || (Brain::YardSlot(fcFac.id) >= 0) || (Perf::LagSeverity() > 0.f))
+		return null;
+	// the seat's own base is under a raid (197): the units defend, normal production
+	if (Military::RhfOn() && Military::gRsqLive && (Military::gRsqRank == 1))
+		return null;
+	const array<int> fcL = FcyList(fcFd, fcKind);
+	const int fcId = int(fcFac.id);
+	if ((fcL.length() == 0) || (fcId < 0))
+		return null;
+	// what the normal rules want and the cycle leaves alone: a constructor, a rez unit, a scout, an unarmed unit, and a forced
+	// order (anti-air, an owed anti-nuke or stockpile unit)
+	CCircuitDef@ fcOwn = ConOrderT3(fcFac, fcLine, fcSlot);
+	if (fcOwn !is null) {
+		const int fcOd = int(fcOwn.id);
+		if (Catalog::gBuilder[fcOd] || Catalog::gRezzer[fcOd] || (Catalog::gDps[fcOd] <= 0.f) || IsLateScout(fcOd)
+			|| (Catalog::gRole[fcOd] == int(Unit::Role::AA.type)) || Catalog::gAntiNuke[fcOd] || Catalog::gStock[fcOd])
+			return fcOwn;
+	}
+	if (fcId >= int(gFcyCur.length()))
+		gFcyCur.resize(uint(fcId + 1024));
+	const int fcPick = fcL[uint(gFcyCur[uint(fcId)] % int(fcL.length()))];
+	++gFcyCur[uint(fcId)];
+	if (ai.frame >= gFcyLogAt) {
+		gFcyLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: float-cycle t=" + ai.teamId + " " + fcFac.circuitDef.GetName() + " #" + fcId + " kind=" + fcKind
+			+ " pick=" + Catalog::Def(fcPick).GetName() + " of=" + fcL.length());
+	}
+	return Catalog::Def(fcPick);
+}
+
 // THE SPAM LAB KEEPS WHAT ONLY IT MAKES: its own pick first; a rez bot or a constructor keeps the order (the T1 bot
 // lab is often the only source of both), anything else is spam
 CCircuitDef@ ConOrderFor(CCircuitUnit@ fac, int line, int slot)
 {
 	if (fac is null)
 		return null;
+	{   // apex-patch (local) 214: a seat that floats cycles its T1 land / sea / hover plants (above)
+		CCircuitDef@ fcyDef = FcyOrder(fac, line, slot);
+		if (fcyDef !is null)
+			return fcyDef;
+	}
 	CCircuitDef@ sp = SpamLineDef(fac);
 	if (sp is null)
-		return ConOrderForInner(fac, line, slot);
-	CCircuitDef@ own = ConOrderForInner(fac, line, slot);
+		return ConOrderT3(fac, line, slot);
+	CCircuitDef@ own = ConOrderT3(fac, line, slot);
 	if ((own !is null) && (Catalog::gRezzer[int(own.id)] || Catalog::gBuilder[int(own.id)])
 		&& !OtherPlantMakes(fac, int(own.id)))
 		return own;
@@ -1900,6 +2513,126 @@ bool OtherPlantMakes(CCircuitUnit@ fac, int own)
 	}
 	return false;
 }
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 153 (spec docs/superpowers/specs/2026-12-19-apex-unit-rotation-design.md): UNIT ROTATION (user 2026-12-19:
+// "bots need to be able to rotate across the different units and use them ... have that system degrade the value of a unit
+// once it's built, and increase the value when not built"). Each combat unit's final price at a plant is multiplied by a
+// per-seat freshness: the cap while never ordered, times the drop on every order (floored), regained lazily per whole minute.
+//------------------------------------------------------------------------------
+array<float> gRotFresh;   // stored freshness per def id, valid where gRotSeen
+array<int> gRotAt;        // frame of the def's last order
+array<bool> gRotSeen;
+dictionary gRotLogAt;
+
+bool RotateOn()
+{
+	return ai.GetTunable("apex_rotate", TUNE_ROTATE) > 0.f;
+}
+
+void RotateInit()
+{
+	if (int(gRotFresh.length()) > Catalog::gDefCount)
+		return;
+	gRotFresh.resize(Catalog::gDefCount + 1);
+	gRotAt.resize(Catalog::gDefCount + 1);
+	gRotSeen.resize(Catalog::gDefCount + 1);
+}
+
+// a unit that fights for the army: not a constructor, rezzer, scout, anti-nuke, radar, jammer or kamikaze; a transport has
+// no weapon and so no dps
+bool RotateCombat(int rcD)
+{
+	if (!Catalog::ValidId(rcD) || !Catalog::gMobile[rcD] || (Catalog::gDps[rcD] <= 0.f))
+		return false;
+	if (Catalog::gBuilder[rcD] || Catalog::gRezzer[rcD] || Catalog::gAntiNuke[rcD] || Catalog::gStock[rcD]
+		|| Catalog::gRadar[rcD] || Catalog::gJammer[rcD] || Catalog::gKamikaze[rcD])
+		return false;
+	return !Catalog::Def(rcD).IsRoleAny(Unit::Role::SCOUT.mask | Unit::Role::COMM.mask);
+}
+
+// the freshness of a def now: the cap if never ordered, else the stored value plus the gain per whole minute
+float RotateFresh(int rfD)
+{
+	RotateInit();
+	const float rfCap = ai.GetTunable("apex_rotate_cap", TUNE_ROTATE_CAP);
+	if ((rfD < 0) || (rfD >= int(gRotSeen.length())) || !gRotSeen[uint(rfD)])
+		return rfCap;
+	const float rfV = gRotFresh[uint(rfD)]
+		+ ai.GetTunable("apex_rotate_gain", TUNE_ROTATE_GAIN) * float((ai.frame - gRotAt[uint(rfD)]) / MINUTE);
+	return (rfV < rfCap) ? rfV : rfCap;
+}
+
+// the price multiplier of a candidate: a counter (anti-air) is never delayed by rotation
+float RotateMul(int rmD)
+{
+	if (!RotateOn() || !RotateCombat(rmD) || (Catalog::gRole[rmD] == int(Unit::Role::AA.type)))
+		return 1.f;
+	return RotateFresh(rmD);
+}
+
+// one drop per order actually issued at a plant (facqueue.as), counters included
+void RotateNoteOrder(CCircuitUnit@ rnFac, const CCircuitDef@ rnDef)
+{
+	if (!RotateOn() || (rnFac is null) || (rnDef is null))
+		return;
+	const int rnD = int(rnDef.id);
+	if (!RotateCombat(rnD))
+		return;
+	const float rnWas = RotateFresh(rnD);
+	const float rnFloor = ai.GetTunable("apex_rotate_floor", TUNE_ROTATE_FLOOR);
+	const float rnNew = rnWas * ai.GetTunable("apex_rotate_drop", TUNE_ROTATE_DROP);
+	gRotFresh[uint(rnD)] = (rnNew > rnFloor) ? rnNew : rnFloor;
+	gRotAt[uint(rnD)] = ai.frame;
+	gRotSeen[uint(rnD)] = true;
+	const string rnKey = "" + rnFac.id;
+	int rnLast = -1000000;
+	gRotLogAt.get(rnKey, rnLast);
+	if (ai.frame - rnLast < 60 * SECOND)
+		return;
+	gRotLogAt.set(rnKey, ai.frame);
+	// the three freshest combat defs this plant can make
+	const array<int>@ rnOwn = Catalog::gBuildsList[int(rnFac.circuitDef.id)];
+	int rnT1 = -1;
+	int rnT2 = -1;
+	int rnT3 = -1;
+	float rnV1 = -1.f;
+	float rnV2 = -1.f;
+	float rnV3 = -1.f;
+	for (uint rnI = 0; rnI < rnOwn.length(); ++rnI) {
+		const int rnC = rnOwn[rnI];
+		if (!Catalog::gAvailable[rnC] || !RotateCombat(rnC))
+			continue;
+		const float rnF = RotateFresh(rnC);
+		if (rnF > rnV1) {
+			rnT3 = rnT2;
+			rnV3 = rnV2;
+			rnT2 = rnT1;
+			rnV2 = rnV1;
+			rnT1 = rnC;
+			rnV1 = rnF;
+		} else if (rnF > rnV2) {
+			rnT3 = rnT2;
+			rnV3 = rnV2;
+			rnT2 = rnC;
+			rnV2 = rnF;
+		} else if (rnF > rnV3) {
+			rnT3 = rnC;
+			rnV3 = rnF;
+		}
+	}
+	string rnTop = "";
+	if (rnT1 >= 0)
+		rnTop += Catalog::Def(rnT1).GetName() + "=" + formatFloat(rnV1, "", 0, 2);
+	if (rnT2 >= 0)
+		rnTop += "," + Catalog::Def(rnT2).GetName() + "=" + formatFloat(rnV2, "", 0, 2);
+	if (rnT3 >= 0)
+		rnTop += "," + Catalog::Def(rnT3).GetName() + "=" + formatFloat(rnV3, "", 0, 2);
+	AiLog(Factory::T() + "apex: rotate t=" + ai.teamId + " fac=" + rnFac.circuitDef.GetName() + " pick=" + rnDef.GetName()
+		+ " fresh=" + formatFloat(rnWas, "", 0, 2) + " top=" + rnTop);
+}
+// apex-patch (local) 99w: per lab (unit id), the forced order it gave last: 1 anti-air, 2 anti-nuke
+dictionary gAnAaLast;
 
 CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 {
@@ -1929,7 +2662,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	// stalls; muted, we read factory duty 38-45% with 28% of all metal
 	// made wasted through the decisive midgame (nanofix-s3). eFeedA below
 	// still prices the stall into every army gain.
-	const bool orcStall = HardEStall() && (OverflowM() <= 0.5f);
+	const bool orcStall = HardEStall() && (OverflowLegacyM() <= 0.5f);   // apex-patch (local) 144: the mute lifts on a full bank, as before
 	if (orcStall) {
 		if (!OpenRaceOn()) {
 			gNoOrder = "e-stall";
@@ -1942,6 +2675,66 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	if (Brain::YardSlot(fac.id) >= 0) {
 		gNoOrder = "yard-jammed";
 		return null;
+	}
+	{   // apex-patch (local) 229: an outpost's own plant orders the constructors its outpost is short of (outpost_mini.as), extra to home's floor
+		CCircuitDef@ ombCon = OpoConOrder(fac);
+		if (ombCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + ombCon.GetName() + " (outpost-own)");
+			return ombCon;
+		}
+	}
+	// apex-patch (local): THE SCOUT FLOOR -- a plant that makes scouts keeps one of each tier up, ahead of the ranking.
+	// ACCEPTED: a lost scout is rebuilt every time, its metal and the plant's time with it.
+	if (ai.GetTunable("apex_scout_floor", TUNE_SCOUT_FLOOR) > 0.f) {
+		CCircuitDef@ scoutFl = Air::ScoutFloorOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (scoutFl !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + scoutFl.GetName() + " (scout-floor)");
+			return scoutFl;
+		}
+	}
+	{   // apex-patch (local) 126: the Isthmus island constructor ship (want_plant.as IlConOrder)
+		CCircuitDef@ ilCon = IlConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (ilCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + ilCon.GetName() + " (isth-isle)");
+			return ilCon;
+		}
+	}
+	{   // apex-patch (local) 228: the air constructor that claims an Isthmus plateau (plateau.as IplConOrder)
+		CCircuitDef@ iplCon = IplConOrder(int(fac.circuitDef.id), Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (iplCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + iplCon.GetName() + " (isth-plat)");
+			return iplCon;
+		}
+	}
+	{   // apex-patch (local) 145: each yard keeps its sea constructors (seabuild.as)
+		CCircuitDef@ sbCon = SeaConOrder(fac);
+		if (sbCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + sbCon.GetName() + " (sea-con)");
+			return sbCon;
+		}
+	}
+	// apex-patch (local) 99y: the constructor the mobile anti-nuke chain needs (want_plant.as AnConOrder).
+	{
+		CCircuitDef@ anCon = AnConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (anCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + anCon.GetName() + " (an-con)");
+			return anCon;
+		}
+	}
+	// apex-patch (local): the air constructor a T2 air plant needs, while T2 air is owed (Air::T1StrikeBlocked).
+	{
+		CCircuitDef@ t2Con = Air::T2AirConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (t2Con !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + t2Con.GetName() + " (t2air-con)");
+			return t2Con;
+		}
 	}
 	// THE ESCORT FLOOR, ahead of everything: a constructor working without a
 	// guard is a write-off waiting to happen, and the cheapest answer costs a
@@ -1963,6 +2756,10 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	const float bpGap = BPGap();
 	float armyT0 = ArmyTarget();
 	float armyVal0 = ArmyValue();
+	// apex-patch (local) 196: under attack the eco seat's T3 and heavy-bomber plants get an army share
+	const bool ecwPlant = EcoWarPlant(Catalog::BuildsOf(int(fac.circuitDef.id)));
+	if (ecwPlant && (armyT0 < EcoWarTarget()))
+		armyT0 = EcoWarTarget();
 	{
 		const float navyShare = NavyShare();
 		if (navyShare > 0.f) {
@@ -1982,24 +2779,49 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	const bool ovfHands = OverflowBuysHands();
 	const float richGap = RichArmyGapM();
 	const float waterGap = WaterArmyGap(int(fac.circuitDef.id));
-	if ((ceilNeed <= 0) && !gMexOpen && (upD <= 0.5f) && (bpGap <= 0.5f)
+	const bool t3sxOvf = T3sxOverflow() && !EcoRoleGrowing();   // apex-patch (local) 181: overflowing metal builds army at every plant, also with the target met
+	const bool flgOn = FloatOn();   // apex-patch (local) 214: a seat that floats makes every plant work (the gate, the yield, the gap floor, the skips below)
+	if (!t3sxOvf && !flgOn && (ceilNeed <= 0) && !gMexOpen && (upD <= 0.5f) && (bpGap <= 0.5f)
 		&& (armyT0 - armyHave <= 0.5f)
 		&& (AARoleGap(false, armyT0) <= 0.5f) && (AARoleGap(true, armyT0) <= 0.5f)
 		&& (richGap <= 0.5f) && (waterGap <= 0.5f)
-		&& !Air::AnswerFighterOwed(Catalog::BuildsOf(int(fac.circuitDef.id))))
+		&& !Air::AnswerFighterOwed(Catalog::BuildsOf(int(fac.circuitDef.id)))
+		&& (MobAnLabOrder(Catalog::BuildsOf(int(fac.circuitDef.id))) <= 0))   // apex-patch (local) 99q
 	{
 		gNoOrder = "all-quiet";
 		return null;
 	}
 	const int fid = int(fac.circuitDef.id);
 	const array<int>@ prods = Catalog::BuildsOf(fid);
-	if (AatOn() && !EcoOnly()) {
-		const int aad = AatLabOrder(prods);
+	// apex-patch (local) 99w: with both forced orders owed at one lab they take turns (t3's T2 vehicle plant gave all
+	// its decisions to anti-air while 5 mobile anti-nukes were owed)
+	const int aad = (AatOn() && !EcoOnly()) ? AatLabOrder(prods) : 0;
+	const int mad = !EcoOnly() ? MobAnLabOrder(prods) : MobAnSpareOrder(prods);   // apex-patch (local) 186: an economy seat owes none but may build a spare
+	const string aaKey = "" + fac.id;
+	bool anTurn = false;
+	if ((aad > 0) && (mad > 0) && (ai.GetTunable("apex_an_aa_turns", TUNE_AN_AA_TURNS) > 0.f)) {
+		int aaLast = 0;
+		gAnAaLast.get(aaKey, aaLast);
+		anTurn = (aaLast == 1);
+	}
+	if (!anTurn) {
 		if (aad > 0) {
+			gAnAaLast.set(aaKey, 1);
 			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
 				+ " #" + fac.id + " -> produce:" + Catalog::Def(aad).GetName()
 				+ " (aa-threat short=" + int(AatGroundShortM()) + ")");
 			return Catalog::Def(aad);
+		}
+	}
+	{   // apex-patch (local) 99q: an owed mobile anti-nuke comes before the price ranking
+		if (mad > 0) {
+			gAnAaLast.set(aaKey, 2);
+			MobAnSupplyNoteOrder(mad);   // apex-patch (local) 186: a spare in flight is not ordered again
+			const bool madNavy = IsNavyDef(mad);
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(mad).GetName()
+				+ " (mobile-an owed=" + (madNavy ? MobAnOwedNavy() : MobAnOwedLand()) + " have=" + MobAnHave(madNavy) + ")");
+			return Catalog::Def(mad);
 		}
 	}
 	// Each product priced, best value ordered. A constructor's gain: the
@@ -2073,7 +2895,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	// power sat at 430-490 under a 500 target for 25 minutes with its bank full at 2,000, growing all game and making
 	// nothing: the economy it names was out of reach, and the metal it could not spend on economy was wasted, not army.
 	const bool ecoGrowing = EcoRoleGrowing();
-	if (ecoGrowing && (EcoRoleRamp() <= 0.f)) {
+	if (ecoGrowing && !ecwPlant && (EcoRoleRamp() <= 0.f)) {
 		armyGap = (MetalWasting() && !ovfHands) ? richGap : 0.f;   // ArmyTarget already carries the ramp past half the target
 		gapSrc = (armyGap > 0.f) ? "ecowaste" : gapSrc;
 		coverShare = 0.f;
@@ -2099,8 +2921,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	const bool airLine = AirPlant(fid);
 	// apex_air_yield: one rule for every plant, compared on what hits the ground.
 	const bool yieldAll = PlantYieldAll();
-	if (wasting) {
-		gYieldLog = " yield=off(wasting)";
+	if (wasting || t3sxOvf || flgOn) {   // apex-patch (local) 181: overflow ends the yield too; 214: so does floating
+		gYieldLog = wasting ? " yield=off(wasting)" : (flgOn ? " yield=off(float)" : " yield=off(overflow)");
 	} else if (airLine && !yieldAll) {
 		gYieldLog = " yield=off(air)";
 	} else {
@@ -2169,6 +2991,27 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	if (waterGap > armyGap) {
 		armyGap = waterGap;
 		gapSrc = "water";
+	}
+	// apex-patch (local) 181: a lower land lab over its share of the metal delivered takes no army unit, but the cover gap and the raid
+	// answer (RaidGapM below) stay open; while metal overflows every plant is owed army worth its own build rate over the fill window.
+	// ACCEPTED: the energy rules still decide what is built while metal overflows.
+	const bool t3sxHold = !t3sxOvf && !flgOn && !airLine && T3sxHolds(fid);   // apex-patch (local) 214: not while floating
+	if (t3sxHold) {
+		float t3sxKeep = Military::CoverNeedM() - armyFlight0;
+		if (t3sxKeep < 0.f)
+			t3sxKeep = 0.f;
+		if (armyGap > t3sxKeep) {
+			armyGap = t3sxKeep;
+			gapSrc = "t3share";
+		}
+		richBal = 0.f;
+		gYieldLog += " t3share=hold";
+	} else if (t3sxOvf || flgOn) {   // apex-patch (local) 214: floating is overflow for every plant, a gantry or not
+		const float t3sxFloor = FacMetalRate(fac) * armyFillS;
+		if (armyGap < t3sxFloor) {
+			armyGap = t3sxFloor;
+			gapSrc = "overflow";
+		}
 	}
 	// UNDER LAG, FEWER AND BIGGER UNITS (apexearth 2026-10-03: "if we see the FPS
 	// in the game below 30, can we just make less T2 units and focus only on the
@@ -2377,6 +3220,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	float supAdvArmy = -1.f;
 	float floatVal = -1.f;
 	int amphBan = -1;
+	int nmCapD = -2;   // apex-patch (local) 105: this yard's flagship, taken when first needed
 	int consNeedA = -1;
 	float bpProt = -1.f;
 	// RoleTarget and RoleValue are per ROLE, and a line offers far more
@@ -2408,6 +3252,12 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			&& (gOwnCount[d] + Brain::PendAnyOf(d) + screenDead >= Catalog::gLimit[d])) {
 			if (prankNow)
 				prank += " " + Catalog::Def(d).GetName() + ":limit";
+			continue;
+		}
+		// apex-patch (local) 188: a quiet sky with the guard and the soak held buys no fighter, by any route
+		if (Air::IsFighterDef(d) && Air::FspFull()) {
+			if (prankNow)
+				prank += " " + Catalog::Def(d).GetName() + ":fspfull";
 			continue;
 		}
 		if (Catalog::gRezzer[d]) {
@@ -2461,6 +3311,17 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				prank += " " + Catalog::Def(d).GetName() + ":ecoseat";
 			continue;
 		}
+		if (Air::IsBomberDef(d) && !BombPauseKeeps(d) && BombPauseNow()) {   // apex-patch (local) 113
+			BombPauseNote(d);
+			if (prankNow)
+				prank += " " + Catalog::Def(d).GetName() + ":bombpause";
+			continue;
+		}
+		if (Air::IsBomberDef(d) && Air::RefitOn()) {   // apex-patch (local) 99p: fighters first after a raid
+			if (prankNow)
+				prank += " " + Catalog::Def(d).GetName() + ":refit";
+			continue;
+		}
 		// Metal first: the unlock in flight takes the feed (guards.as).
 		// ...except the fleet where our land is cut off: every yard builds
 		// fighting ships from the start (his ruling 2026-09-28). A recon scout is
@@ -2471,7 +3332,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		if (metalPath && !Catalog::gBuilder[d] && !Air::IsLookDef(d)
 			&& !((Catalog::gFloater[d] || Catalog::gSub[d]) && LandLocked())
 			&& !(Air::IsFighterDef(d) && (Air::EveryFighterGainFor(d, 180.f) > 0.f))
-			&& !(Air::IsFighterDef(d) && Air::NaEscortOn() && (Air::EscortFighterGainFor(d, 180.f) > 0.f))) {
+			&& !(Air::IsFighterDef(d) && Air::NaEscortOn() && (Air::EscortFighterGainFor(d, 180.f) > 0.f))
+			&& !(Air::IsFighterDef(d) && Air::RefitOn())) {   // apex-patch (local) 99p
 			if (prankNow)
 				prank += " " + Catalog::Def(d).GetName() + ":metalpath";
 			continue;
@@ -2479,7 +3341,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// Not lifted by a full bank (the spill exception below is for ground lines a tier behind): a basic air plant beside
 		// an advanced one ordered 147 T1 fighters in ten minutes of his 10-19 Odderon game, 926 standing at minute 48.
 		if (t1AirMute && !Catalog::gBuilder[d] && (Catalog::gPower[d] > 1.f)
-			&& !((ai.GetTunable("apex_wing_build", TUNE_WING_BUILD) > 0.f) && Air::WingShort(d)))
+			&& !((ai.GetTunable("apex_wing_build", TUNE_WING_BUILD) > 0.f) && Air::WingShort(d))
+			&& !(Air::IsFighterDef(d) && Air::RefitOn()))   // apex-patch (local) 99p
 			continue;
 		// THE WING'S LOOK: an air scout bought for what seeing their economy
 		// adds to the first bomber's price (Air::LookGainFor). A second demand
@@ -2541,7 +3404,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		}
 		// THE WING'S ESCORT: fighters the lead's wave waits for.
 		if (Air::IsFighterDef(d)) {
-			const float gainE = (Air::EscortFighterGainFor(d, fillS)
+			const float gainE = (Air::EscortFighterGainFor(d, fillS) + Air::SoakFighterGainFor(d, fillS)   // apex-patch (local) 100
 					+ (Air::EveryOn() ? Air::EveryFighterGainFor(d, fillS) : Air::HuntFighterGainFor(d, fillS))) * roleMul;
 			if (gainE > 0.f) {
 				candDef.insertLast(d);
@@ -2581,7 +3444,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// armed or not, the Herring is both -- or a jammer is fleet support,
 		// sized on our navy, one each per squad of ships.
 		const bool navySup = IsNavyDef(d) && Catalog::gMobile[d] && (NavyShare() > 0.f)
-				&& ((Catalog::gRadarR[d] > 0.f) || (Catalog::gJamR[d] > 100.f));
+				&& ((Catalog::gRadarR[d] > 0.f) || (Catalog::gJamR[d] > 100.f))
+				&& !(NmOn() && NmArmed(d));   // apex-patch (local) 105: an armed ship is army
 		if (Catalog::gMobile[d] && !Catalog::gBuilder[d]
 			&& (navySup || ((Catalog::gSurfT[d] + Catalog::gAirT[d] < 0.01f)
 				&& (Catalog::gRadar[d] || Catalog::gJammer[d]))))
@@ -2811,6 +3675,11 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 					unmet = 0.f;
 				rezEat = (unmet > 0.f) ? unmet : 0.f;
 				rezRestore = rezEat * roleMul;
+				// apex-patch (local) 189: a fleet short of its resurrection boats asks for one, inside the rez limit
+				if (Military::FlzShort() && (Catalog::gFloater[d] || Catalog::gSub[d]) && (rezEat < rezCap)) {
+					rezEat = rezCap;
+					rezRestore = rezEat * roleMul;
+				}
 				continue;
 			}
 		// Until T3-grade units, the quiet rear builds NO army (apexearth);
@@ -2842,7 +3711,12 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// 10-13: Flash and Stout dropped while the exempt Rover was bought 165x).
 			// ...NOT WHILE METAL IS BEING THROWN AWAY, as the yield above: a losing trade beats none
 			// (his 10-18 2v2: a vehicle-only seat at 105 m/s and a full bank built no tanks, all :losing).
+			if (nmCapD == -2)
+				nmCapD = NmCapital(prods);   // apex-patch (local) 105
+			const float nmShort = NmShort(d, nmCapD);
 			if ((ai.GetTunable("apex_record_bite", TUNE_RECORD_BITE) > 0.f)
+				&& (nmShort <= 0.f)   // apex-patch (local) 105: a kind the fleet is short of is not dropped on its record
+				&& !flgOn   // apex-patch (local) 214: a losing trade beats throwing the metal away, at every plant
 				&& !(spill && (TopOwnLandPlantTier() - DefTier(d) <= 1))   // rich at T2 masses T1; at T3 it is only unit count (his 10-19: T1 Janus at T3)
 				&& (RecordRaw(d) < 1.f)
 				&& (ai.RecordCount(Catalog::Def(d), -1) > 0)
@@ -2855,9 +3729,14 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 			// A full bank does not bring the outgrown tier back (his 10-19: "fewer stronger units is what I've always
 			// advocated for"): lifted, his Odderon army at minute 38 was Thugs, Garpikes and Hammers beside a Krow.
-			if (!(spill && (ai.GetTunable("apex_spill_outgrown", TUNE_SPILL_OUTGROWN) > 0.f) && (TopOwnLandPlantTier() - DefTier(d) <= 1)) && Outgrown(d) && !BeatsHigherTiers(d)) {
+			if (!flgOn && !(spill && (ai.GetTunable("apex_spill_outgrown", TUNE_SPILL_OUTGROWN) > 0.f) && (TopOwnLandPlantTier() - DefTier(d) <= 1)) && Outgrown(d) && !BeatsHigherTiers(d)) {   // apex-patch (local) 214: floating lifts the tier limit
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":outgrown";
+				continue;
+			}
+			if (!flgOn && T3Weak(d, fid, prods)) {   // apex-patch (local) 125: match their heaviest T3; 214: not while floating
+				if (prankNow)
+					prank += " " + Catalog::Def(d).GetName() + ":t3weak";
 				continue;
 			}
 			if (IsLateScout(d) && (ScoutFleetHave() >= ScoutFleetCap())) {
@@ -2869,11 +3748,15 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// spills flows to the teammates at the front.
 			const float sinkGap = (ovfHands || ecoGrowing) ? 0.f : (richBal * roleMul);
 			float effGap = (armyGap > sinkGap) ? armyGap : sinkGap;
+		if (!t3sxHold && (RichLineM() * armyFillS > effGap))   // apex-patch (local) 181: not while held; 148: a rich bank keeps the lines producing, whatever overflow buys (metal: m/s over the fill window)
+			effGap = RichLineM() * armyFillS;
+		if (!t3sxHold && gRlWaive && (effGap < 1.f + BkSpareM() * armyFillS))   // apex-patch (local) 181: not while held; 148: the idle pass waives the gap test
+			effGap = 1.f + BkSpareM() * armyFillS;
 			// THE ESCORT GAP IS ARMY GAP (his 10-13: "the flash is a good escort for
 			// cons"; "rovers are not good escorts"): an escort-worthy unit bids for
 			// the cons short of a guard at its own cost, priced like the rest of
 			// the army -- the separate loss-rate bid sat 75x under it.
-			if (!Catalog::gBuilder[d] && EscortWorthy(d)) {
+			if (!t3sxHold && !Catalog::gBuilder[d] && EscortWorthy(d)) {   // apex-patch (local) 181: no army by the escort door while held
 				if (escShort < -1)
 					escShort = EscortShortfall() - gEscSpare;
 				const int owed = escShort - EscortInFlight(Catalog::Def(d));
@@ -3192,7 +4075,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// not bought, whatever its anti-air damage prices it at as army
 			// (apexearth 2026-09-26: 105k of AA against 22k of enemy air, 44% of
 			// the army, the Archangel ranked a top army unit on air damage).
-			if ((rIdx == int(Unit::Role::AA.type)) && (rGap <= 0.f)) {
+			if ((rIdx == int(Unit::Role::AA.type)) && (rGap <= 0.f) && (nmShort <= 0.f)) {   // 105: fleet AA short is not full
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":aafull";
 				continue;
@@ -3241,6 +4124,12 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				roleW = sW + (1.f - sW) * roleW;
 			}
 			roleW = covR + (1.f - covR) * roleW;
+			if (nmShort > 0.f) {   // apex-patch (local) 105: the fleet's mix
+				if (roleW < nmShort)
+					roleW = nmShort;
+				if (ppc < linePPC * nmShort)
+					ppc = linePPC * nmShort;
+			}
 			float gainA = (effGap / armyFillS)
 					* (ppc / linePPC) * roleW * stakeMul
 					/ (1.f + have * 0.05f) * eFeedA;
@@ -3414,9 +4303,18 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// floor asking 75-77 and firing 3 times, 75 extractors lost and not rebuilt).
 		const bool handsBare = (ai.GetTunable("apex_con_bare_floor", 1.f) > 0.f)
 				&& (float(ConsOwnedAny() + ConsInFlightAny()) < ai.GetTunable("apex_con_base", TUNE_CON_BASE));
-		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || ((Brain::gSpentTotal > 1.f)
+		// apex-patch (local) 154: a rich bank waives only the army-share yield; the foe and fighter yields stay
+		// apex-patch (local) 238: with apex_team_army_share on, the yield fires below apex_con_yield_k of the army target
+		// share, with no gConFloorMul; an economy seat (gEcoRole, or the economy-only benchmark) keeps today's test
+		// ACCEPTED: the yield fires at a higher army share -> fewer extractors in the opening; Comet (4-11 vs 59) is the known failure, kept in check by k 0.8, handsBare and the rich-bank waiver; measured on the panel
+		const bool tasOn = TeamArmyShareOn() && !gEcoRole && !EcoOnly();
+		const float tasK = ai.GetTunable("apex_con_yield_k", TUNE_CON_YIELD_K);
+		const bool tasBehind = tasOn
+			? (Brain::ShareOf(Brain::ARMY) < Brain::TargetShare(Brain::ARMY) * tasK)
+			: (Brain::ShareOf(Brain::ARMY) * yieldMul < Brain::TargetShare(Brain::ARMY));
+		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || (!HandsRichOn() && (Brain::gSpentTotal > 1.f)
 			&& (float(ConsOwnedAny() + ConsInFlightAny()) >= yieldCons)
-			&& (Brain::ShareOf(Brain::ARMY) * yieldMul < Brain::TargetShare(Brain::ARMY))));
+			&& tasBehind));
 		const bool floorOn = !armyBehind;
 		if (!floorOn && (consNeedA > 0)) {
 			++gConFloorYieldN;
@@ -3452,6 +4350,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				++gCfUpk;
 			else if (!Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97))
 				++gCfHold;
+			else if (SeaConCapped(fac, walker))   // apex-patch (local) 268: a sea seat at the constructor cap leaves the yard to the draw
+				{ }
 			else
 				cfGo = true;
 		}
@@ -3502,6 +4402,39 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				+ " have=" + CeilingConsOwned()
 				+ " inflight=" + CeilingConsInFlight()
 				+ " inc=" + formatFloat(Eco::MInc(), "", 0, 1) + " bare=" + (ceilBare ? 1 : 0) + ")");
+			return Catalog::Def(d);
+		}
+		// apex-patch (local) 107: late, our T2 air plant keeps the T2 air constructors owed, one at a time.
+		if (!ftrOwed && !foeOutguns && XaFloorWants(d) && FloorUnderCap(d) && UpkeepFloorPasses(d, fac, slot)
+			&& Brain::BudgetHoldPasses(Brain::BDH_T2CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97)) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
+				+ " (aircon floor want=" + XaWant() + " have=" + gXaHaveN + " einc=" + int(Eco::EInc()) + ")");
+			return Catalog::Def(d);
+		}
+		// apex-patch (local) 252: the minimum of constructors whose build list holds a construction turret, a floor of its own (NhdMinWants):
+		// 180's count takes T2 hands, which list none, so a seat of T2 hands alone orders no hand that can rebuild a nano. Not under
+		// foeOutguns or the army yield: a seat that cannot rebuild its nanos is not helped by more army.
+		if (!ftrOwed && NhdMinWants(d, fac) && FloorUnderCap(d) && UpkeepFloorPasses(d, fac, slot)
+			&& Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97)) {
+			NhdNoteOrder(d, fac);
+			AiLog(Factory::T() + "apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
+				+ " (nano hands have=" + gNhdHave + " want=" + NhdMin() + ")");
+			return Catalog::Def(d);
+		}
+		// apex-patch (local) 180: the minimum of land and of air constructors, one at a time per kind (BkwConMinWants).
+		if (!ftrOwed && (handsBare || !foeOutguns) && BkwConMinWants(d) && FloorUnderCap(d) && UpkeepFloorPasses(d, fac, slot)
+			&& Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97)) {
+			++gBkwConN;
+			// counted at once: the counts are cached 2 s and several plants asking in that window would each order one
+			if (Catalog::gFlyer[d])
+				++gBkwConAirPend;
+			else
+				++gBkwConLandPend;
+			AiLog(Factory::T() + "apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
+				+ " (con minimum land=" + gBkwConLand + " air=" + gBkwConAir + " want=" + BkwConWant() + ")");
 			return Catalog::Def(d);
 		}
 		// The quiet rear caps LAND con production at its keep-fleet (+2 for
@@ -3571,7 +4504,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				gain += unmetB;
 		}
 		if (unlockOn && (reach >= bestExt)) {
-			upOnly = mob * UpgradeUnlockM(CeilingConsOwned() + CeilingConsInFlight());
+			upOnly = mob * UpgradeUnlockM(CeilingConsHome() + CeilingInFlightHome());   // apex-patch (local) 229 review: home's hands
 			if (upOnly > 0.f) {
 				++gUnlockPriced;
 				gUnlockLastM = upOnly;
@@ -3583,7 +4516,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// watching: "we make a T2 lab but don't even make a T2 con to
 			// start off"). Dividing by ServingCons counted busy T1 hands
 			// against demand only a T2 con can touch.
-			const int ceilCons = CeilingConsOwned();
+			const int ceilCons = CeilingConsHome();   // apex-patch (local) 229 review
 			upOnly = mob * upD / float(1 + ceilCons);
 		}
 		const float drain = Catalog::gBuildPower[d] * (7.f / 80.f);
@@ -3789,7 +4722,33 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			else if (rezEat * eFeedA * ((hRez > 1.f) ? hRez : 900.f) > gainM)
 				gainM = rezEat * eFeedA * ((hRez > 1.f) ? hRez : 900.f);
 		}
-		const float vM = gainM / Catalog::gCostM[rezDef] * bdhKeep;
+		// apex-patch (local) 135: very-safe corpses waiting grow the fleet over time, one more bot per apex_rez_grow_s
+		// of game while they wait, valued at the unit the corpse raises
+		const float rgWait = Builder::RzSafeWaitM();
+		if (rgWait > 0.f) {
+			const float rgStep = ai.GetTunable("apex_rez_grow_s", TUNE_REZ_GROW_S);
+			const int rgCap = 1 + ai.frame / (((rgStep > 1.f) ? int(rgStep) : 300) * SECOND);
+			const int rgHave = RezFleetHave();
+			const float rgShare = ai.GetTunable("apex_rez_wreck_share", TUNE_REZ_WRECK_SHARE);
+			float rgGain = rgWait / ((rgShare > 0.05f) ? rgShare : 0.05f);
+			if (ArmyOneCurrencyOn())
+				rgGain /= 60.f;
+			if ((rgHave < rgCap) && (rgHave < RezFleetCap()) && (gainM < rgGain))
+				gainM = rgGain;
+		}
+		// apex-patch (local) 172: a push wants more rez bots than it began with: as good as the line's best unit until they stand
+		const float hopOldKeep = Brain::BUDGET_MIN / Brain::BUDGET_MAX;
+		const float hopKeep = (bdhKeep < hopOldKeep) ? hopOldKeep : bdhKeep;
+		if (Military::HopRezShort()) {
+			float hopTopV = 0.f;
+			for (uint hopVi = 0; hopVi < candV.length(); ++hopVi)
+				if (candV[hopVi] > hopTopV)
+					hopTopV = candV[hopVi];
+			const float hopGain = hopTopV * Catalog::gCostM[rezDef] / hopKeep;
+			if (gainM < hopGain)
+				gainM = hopGain;
+		}
+		const float vM = gainM / Catalog::gCostM[rezDef] * hopKeep;
 		if (gainM > 0.01f) {
 			candDef.insertLast(rezDef);
 			candV.insertLast(vM);
@@ -3820,6 +4779,32 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	}
 	if (OpenRaceOn() && (candDef.length() > 0))
 		sumV = OpenRaceFeedPrice(fac, candDef, candV, candGain, sumV, eFeedA, rezDef, orcStall);
+	// apex-patch (local) 181 D5: a plant that can build a Dragon (corcrwh) and has priced it (it is a candidate, so the seat can pay for it)
+	// buys no lighter bomber meanwhile. The Liche is patch 185's.
+	if (ai.GetTunable("apex_t3_share", TUNE_T3_SHARE) > 0.f) {
+		int t3sxDragon = -1;
+		for (uint t3sxDi = 0; t3sxDi < candDef.length(); ++t3sxDi) {
+			if ((candV[t3sxDi] > 0.f) && (Catalog::Def(candDef[t3sxDi]).GetName() == "corcrwh")) {
+				t3sxDragon = candDef[t3sxDi];
+				break;
+			}
+		}
+		// fix 181: only when the Dragon is affordable: half its cost in the bank, or this plant's rate over the fill window covers it
+		if ((t3sxDragon >= 0) && ((Eco::MCur() >= 0.5f * Catalog::gCostM[t3sxDragon]) || (FacMetalRate(fac) * armyFillS >= Catalog::gCostM[t3sxDragon]))) {
+			for (uint t3sxBi = 0; t3sxBi < candDef.length(); ++t3sxBi) {
+				const int t3sxBd = candDef[t3sxBi];
+				if ((candV[t3sxBi] <= 0.f) || !Air::IsBomberDef(t3sxBd) || Air::IsAtomicDef(t3sxBd))
+					continue;
+				sumV -= candV[t3sxBi];
+				candV[t3sxBi] = 0.f;
+				candGain[t3sxBi] = 0.f;
+				if (prankNow)
+					prank += " " + Catalog::Def(t3sxBd).GetName() + ":dragon-first";
+			}
+			if (sumV < 0.f)
+				sumV = 0.f;
+		}
+	}
 	Perf::Add("prod.cands", _tProds);
 	if (prankNow && (prank.length() > 0)) {
 		gNextProdRankOf[prankUid] = ai.frame + 60 * SECOND;
@@ -3967,6 +4952,16 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 		}
 	}
+	// apex-patch (local): an ally under a big air raid -- fighters first until it is stopped.
+	if (Air::RaidDefenseLive()) {
+		const float rftr = ai.GetTunable("apex_raid_ftr_mul", TUNE_RAID_FTR_MUL);
+		sumV = 0.f;
+		for (uint rci = 0; rci < candV.length(); ++rci) {
+			if (Air::IsFighterDef(candDef[rci]))
+				candV[rci] *= rftr;
+			sumV += candV[rci];
+		}
+	}
 	if (gPlan == NG_AIR) {
 		sumV = 0.f;
 		for (uint ci = 0; ci < candV.length(); ++ci) {
@@ -4002,6 +4997,28 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		}
 		++gLoOrders;
 		LineObsLog();
+	}
+	// apex-patch (local) 153: the final price of a combat unit, after every filter above, takes its freshness (counters 1.0)
+	// ...renormalised over the rotated entries, so the plant's total ticket keeps its scale (it changes the split among combat
+	// units, not whether the plant orders)
+	if (RotateOn()) {
+		float rotBefore = 0.f;
+		float rotAfter = 0.f;
+		for (uint rotI = 0; rotI < candDef.length(); ++rotI) {
+			const float rotM = RotateMul(candDef[rotI]);
+			if (rotM != 1.f) {
+				rotBefore += candV[rotI];
+				rotAfter += candV[rotI] * rotM;
+			}
+		}
+		if ((rotBefore > 0.f) && (rotAfter > 0.f)) {
+			const float rotK = rotBefore / rotAfter;
+			for (uint rotJ = 0; rotJ < candDef.length(); ++rotJ) {
+				const float rotN = RotateMul(candDef[rotJ]);
+				if (rotN != 1.f)
+					candV[rotJ] *= rotN * rotK;
+			}
+		}
 	}
 	// Like the obsolete share, the upkeep charge stays in sumV as a no-order ticket.
 	const float upM0 = UpkeepCharge(candDef, candV);
@@ -4100,4 +5117,201 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 }
 
 
+// apex-patch (local) 125: MATCH THEIR HEAVIEST T3 (spec docs/superpowers/specs/2026-12-18-apex-record-per-metal-
+// design.md). At a T3 plant, while an enemy T3 is remembered (Military::FoeT3Combat), a T3 mobile ground combat type
+// weaker (Catalog::gCombat) than apex_t3_match times it is skipped -- unless none of the plant's such types is strong
+// enough, when only the strongest is kept. Constructors, AA and other unscored types are never judged.
+int gT3LogAt = -999999;
+int gT3Skipped = 0;     // T3Weak skips during the current decision
+bool gT3Off = false;    // the rule suspended for a re-decision
+// review 125: a strong unit can still be refused by a later filter (reach, aff0, outclassed), so the weak ones it
+// skipped would leave the plant idle. A decision that ends with no order after the rule skipped something is made
+// once more without the rule.
+CCircuitDef@ ConOrderT3Pick(CCircuitUnit@ t3Fu, int t3Line, int t3Slot)
+{
+	gT3Skipped = 0;
+	gT3Off = false;
+	CCircuitDef@ t3R = ConOrderForInner(t3Fu, t3Line, t3Slot);
+	if ((t3R !is null) || (gT3Skipped == 0))
+		return t3R;
+	const int t3Was = gT3Skipped;
+	gT3Off = true;
+	@t3R = ConOrderForInner(t3Fu, t3Line, t3Slot);
+	gT3Off = false;
+	AiLog(Factory::T() + "apex: t3-match t=" + ai.teamId + " fac=" + t3Fu.circuitDef.GetName() + " ev=fallback skipped="
+		+ t3Was + " pick=" + ((t3R !is null) ? t3R.GetName() : "-"));
+	return t3R;
+}
+// apex-patch (local) 146 (spec docs/superpowers/specs/2026-12-19-apex-t3-mix-design.md): HEAVIES PLUS A MIX (user 2026-12-19: "how come our AI only building
+// the heaviest T3, it doesn't even built T3 Arm units"; "Heavies plus a mix"). 125's skip of every T3 weaker than
+// apex_t3_match times the enemy's heaviest becomes a share: while lighter types are under their cap of the seat's recent
+// judged T3 orders, T3Weak skips nothing and the market prices them; at the cap it is 125 exactly.
+// ACCEPTED: the cap is a ceiling, not a quota, and the first orders of the ring swing it widely.
+array<int> gT3MixRing;   // 1 = light, 0 = heavy, the last apex_t3_mix_n judged T3 orders of this seat
+int gT3MixLogAt = 0;
+
+float T3MixCap()
+{
+	return BankRich() ? ai.GetTunable("apex_t3_mix_light_waste", TUNE_T3_MIX_LIGHT_WASTE)
+		: ai.GetTunable("apex_t3_mix_light", TUNE_T3_MIX_LIGHT);
+}
+
+float T3MixShare()
+{
+	if (gT3MixRing.length() == 0)
+		return 0.f;
+	int t3mL = 0;
+	for (uint t3mI = 0; t3mI < gT3MixRing.length(); ++t3mI)
+		t3mL += gT3MixRing[t3mI];
+	return float(t3mL) / float(gT3MixRing.length());
+}
+
+// lighter T3 is still under its share: no skip
+bool T3MixLightOk()
+{
+	if (ai.GetTunable("apex_t3_mix_light", TUNE_T3_MIX_LIGHT) <= 0.f)
+		return false;
+	return T3MixShare() < T3MixCap();
+}
+
+void T3MixRecord(CCircuitUnit@ t3mFac, CCircuitDef@ t3mDef)
+{
+	if ((t3mFac is null) || (t3mFac.circuitDef is null) || (t3mDef is null) || (PlantTier(int(t3mFac.circuitDef.id)) < 3)
+		|| !T3Judged(int(t3mDef.id)))
+		return;
+	const float t3mFoe = Military::FoeT3Combat();
+	const float t3mK = ai.GetTunable("apex_t3_match", TUNE_T3_MATCH);
+	if ((t3mFoe <= 0.f) || (t3mK <= 0.f))
+		return;
+	gT3MixRing.insertLast((Catalog::gCombat[int(t3mDef.id)] >= t3mK * t3mFoe) ? 0 : 1);
+	int t3mN = int(ai.GetTunable("apex_t3_mix_n", TUNE_T3_MIX_N));
+	if (t3mN < 1)
+		t3mN = 1;
+	while (int(gT3MixRing.length()) > t3mN)
+		gT3MixRing.removeAt(0);
+	if (ai.frame >= gT3MixLogAt) {
+		gT3MixLogAt = ai.frame + 60 * SECOND;
+		int t3mLight = 0;
+		for (uint t3mI = 0; t3mI < gT3MixRing.length(); ++t3mI)
+			t3mLight += gT3MixRing[t3mI];
+		AiLog(Factory::T() + "apex: t3-mix t=" + ai.teamId + " heavy=" + (int(gT3MixRing.length()) - t3mLight) + " light=" + t3mLight
+			+ " share=" + formatFloat(T3MixShare(), "", 0, 2) + " cap=" + formatFloat(T3MixCap(), "", 0, 2)
+			+ " waste=" + (BankRich() ? 1 : 0));
+	}
+}
+
+// apex-patch (local) 148 (spec docs/superpowers/specs/2026-12-19-apex-rich-lines-design.md): A RICH BANK KEEPS THE LINES PRODUCING
+// (user 2026-12-19: "t5 has a lot of M and E, but gantry is not working"). 14 of t5's 16 gantry idles were no-candidate
+// beside a 18,007 / 19,050 metal bank: sinkGap is 0 whenever overflow buys hands, and gap0 refused the whole T3 list.
+bool gRlWaive = false;   // the idle pass is running: the gap test is waived
+int gRlHeavy = 0;        // 0 either class, 1 only T3 as strong as 125 asks, 2 only the lighter ones
+int gRlAt = -1;
+float gRlLine = 0.f;
+int gRlLogAt = -999999;
+
+bool RichLinesOn()
+{
+	return ai.GetTunable("apex_rich_lines", TUNE_RICH_LINES) > 0.f;
+}
+
+// each working plant's share of the spare bank, m/s, once a frame
+float RichLineM()
+{
+	if (gRlAt == ai.frame)
+		return gRlLine;
+	gRlAt = ai.frame;
+	gRlLine = 0.f;
+	if (!RichLinesOn() || !BankRich())
+		return 0.f;
+	int rlN = 0;
+	for (uint rlI = 0; rlI < Factory::gFacUnits.length(); ++rlI) {
+		if (LabNanoServes(Factory::gFacUnits[rlI]))
+			++rlN;
+	}
+	if (rlN > 0)
+		gRlLine = BkSpareM() / float(rlN);
+	return gRlLine;
+}
+
+// A T3 plant never idles on a rich bank: the decision, 125's fallback included, found nothing, so once more with the T3 rule
+// and the gap test waived. 146's preferred class first (the heavy once the light share is at its cap, else a light), then
+// the other. Reach, upkeep and unbuildable refusals stand.
+CCircuitDef@ ConOrderRichIdle(CCircuitUnit@ rlFu, int rlLine, int rlSlot)
+{
+	if (!RichLinesOn() || !BankRich() || (rlFu is null) || (rlFu.circuitDef is null)
+		|| (PlantTier(int(rlFu.circuitDef.id)) < 3))
+		return null;
+	const bool rlHeavyFirst = !T3MixLightOk();
+	gRlWaive = true;
+	gT3Off = true;
+	gRlHeavy = rlHeavyFirst ? 1 : 2;
+	CCircuitDef@ rlR = ConOrderForInner(rlFu, rlLine, rlSlot);
+	if (rlR is null) {
+		gRlHeavy = rlHeavyFirst ? 2 : 1;
+		@rlR = ConOrderForInner(rlFu, rlLine, rlSlot);
+	}
+	gRlWaive = false;
+	gT3Off = false;
+	gRlHeavy = 0;
+	if (ai.frame >= gRlLogAt) {
+		gRlLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: t3-rich t=" + ai.teamId + " fac=" + rlFu.circuitDef.GetName()
+			+ " pick=" + ((rlR !is null) ? rlR.GetName() : "-") + " why=idle");
+	}
+	return rlR;
+}
+CCircuitDef@ ConOrderT3(CCircuitUnit@ t3Fu, int t3Line, int t3Slot)
+{
+	CCircuitDef@ t3mR = ConOrderT3Pick(t3Fu, t3Line, t3Slot);
+	if (t3mR is null)
+		@t3mR = ConOrderRichIdle(t3Fu, t3Line, t3Slot);   // apex-patch (local) 148
+	T3MixRecord(t3Fu, t3mR);
+	return t3mR;
+}
+bool T3Judged(int t3D)
+{
+	return (DefTier(t3D) == 3) && Catalog::gMobile[t3D] && !Catalog::gFlyer[t3D] && !Catalog::gBuilder[t3D]
+		&& WorthScorable(t3D) && !AirOnlyAA(t3D);
+}
+bool T3Weak(int t3D, int t3Fac, const array<int>@ t3Prods)
+{
+	if (gRlWaive && (gRlHeavy != 0) && (PlantTier(t3Fac) >= 3) && T3Judged(t3D)) {   // apex-patch (local) 148: the idle pass takes one class
+		const float rlFoe = Military::FoeT3Combat();
+		const bool rlStrong = (rlFoe <= 0.f) || (Catalog::gCombat[t3D] >= ai.GetTunable("apex_t3_match", TUNE_T3_MATCH) * rlFoe);
+		return (gRlHeavy == 1) ? !rlStrong : rlStrong;
+	}
+	const float t3K = ai.GetTunable("apex_t3_match", TUNE_T3_MATCH);
+	if (gT3Off || (t3K <= 0.f) || (PlantTier(t3Fac) < 3) || !T3Judged(t3D))
+		return false;
+	const float t3Foe = Military::FoeT3Combat();
+	if (t3Foe <= 0.f)
+		return false;
+	if (T3MixLightOk())   // apex-patch (local) 146: lighter T3 under its share is priced, not skipped
+		return false;
+	const float t3Need = t3K * t3Foe;
+	if (Catalog::gCombat[t3D] >= t3Need)
+		return false;
+	bool t3Any = false;
+	int t3Best = -1;
+	for (uint t3I = 0; t3I < t3Prods.length(); ++t3I) {
+		const int t3P = t3Prods[t3I];
+		if (!Catalog::gAvailable[t3P] || !T3Judged(t3P))
+			continue;
+		if (Catalog::gCombat[t3P] >= t3Need)
+			t3Any = true;
+		if ((t3Best < 0) || (Catalog::gCombat[t3P] > Catalog::gCombat[t3Best]))
+			t3Best = t3P;
+	}
+	if (!t3Any && (t3Best == t3D))
+		return false;   // none is strong enough: the strongest stays
+	++gT3Skipped;
+	if (ai.frame >= gT3LogAt + 60 * SECOND) {   // ACCEPTED (review 125): one throttle for all plants, not per plant
+		gT3LogAt = ai.frame;
+		AiLog(Factory::T() + "apex: t3-match t=" + ai.teamId + " fac=" + Catalog::Def(t3Fac).GetName()
+			+ " foe=" + Military::gFoeT3Name + " foeCombat=" + formatFloat(t3Foe, "", 0, 0)
+			+ " skip=" + Catalog::Def(t3D).GetName() + " combat=" + formatFloat(Catalog::gCombat[t3D], "", 0, 0)
+			+ " any=" + (t3Any ? 1 : 0) + " best=" + ((t3Best >= 0) ? Catalog::Def(t3Best).GetName() : "-"));
+	}
+	return true;
+}
 }  // namespace Market

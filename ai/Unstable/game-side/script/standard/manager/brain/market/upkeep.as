@@ -1,4 +1,5 @@
 namespace Market {
+bool gUkFull = false;   // apex-patch (local) 169: the bank is full enough that the upkeep price is 0 (hysteresis)
 
 // TUNE_UNIT_UPKEEP: every mobile body a factory adds is charged a slot price in metal,
 //   price = lag * (team mobile metal / team mobile bodies) / (1 - team bodies / team cap)
@@ -97,6 +98,16 @@ void UpkeepTick()
 		gUkRho = 0.99f;
 	gUkBody = (nT > 0) ? mT / float(nT) : 0.f;
 	gUkPrice = gUkLag * gUkBody / (1.f - gUkRho);
+	// apex-patch (local) 169: a full bank is not short of metal; no upkeep price on it
+	// hysteresis: freed at the bank_free share, charged again only once the bank falls 0.1 below it
+	const float ukFree = ai.GetTunable("apex_upkeep_bank_free", TUNE_UPKEEP_BANK_FREE);
+	const float ukShare = (Eco::MStor() > 1.f) ? (Eco::MCur() / Eco::MStor()) : 0.f;
+	if (ukShare >= ukFree)
+		gUkFull = true;
+	else if (ukShare < ukFree - 0.1f)
+		gUkFull = false;
+	if (gUkFull)
+		gUkPrice = 0.f;
 	UpkeepLog();
 }
 
