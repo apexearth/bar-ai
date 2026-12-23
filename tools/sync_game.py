@@ -99,7 +99,8 @@ def main(argv):
     keep = data / "games-old" / ("BAR-%s.sdd" % time.strftime("%Y%m%d-%H%M"))
     keep.parent.mkdir(exist_ok=True)
     try:
-        old.rename(keep)
+        if old.exists():
+            old.rename(keep)
     except OSError:
         # a file held open blocks the rename: copy, then delete the old tree -- its .git packs are
         # read-only, which made the first run's rmtree stop half way (10-12)
