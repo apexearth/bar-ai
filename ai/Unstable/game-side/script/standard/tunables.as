@@ -1747,6 +1747,10 @@ const float TUNE_GUN_RATE_E_LEGSTARFALL = 25714.f;
 const float TUNE_GUN_RATE_E_OTHER = 25000.f;
 // apex-patch (local) 233: [toggle 0/1] a seat that has a super cannon ordered, framed or standing wants energy storage of its largest shot x 1.2, from the order on, not held while metal is short and without the starve test or the converter-level division; 0 = 99r as installed
 const float TUNE_GUN_STORE_EARLY = 1.f;
+// apex-patch (local) 244: [toggle 0/1] with apex_gun_store_early on, a seat's gun-store target follows its super cannon's frame: the largest shot x 1.2 / converter level x min(1, build progress + lead) (a finished gun: 1; an order with no frame: 0), bought as T2 energy stores hoisted ahead of other builds like the converter floor; 0 = 233 as installed
+const float TUNE_GUN_STORE_TRACK = 1.f;
+// apex-patch (local) 244: [share of the shot bank] added to the frame's build progress when the gun-store target is read (one T2 store is about 7% of a Starfall's bank)
+const float TUNE_GUN_STORE_LEAD = 0.1f;
 // apex-patch (local) 99t: [silos] past this many team silos (ours + allies'), bombers hunt enemy anti-nukes.
 const float TUNE_ANTI_HUNT_SILOS = 10.f;
 // apex-patch (local) 99t: [x cost] an enemy anti-nuke's bomber value while hunting.

@@ -4119,8 +4119,9 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	bool cvfPush = false;   // apex-patch (local) 147: the converter floor, ahead of the nano floor
 	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !HardEStall()) {
 		for (uint cvfRi = 0; cvfRi < ranked.length(); ++cvfRi) {
-			if ((ranked[cvfRi].kind != WK_CONVERT) || (ranked[cvfRi].spotId != CV_FLOOR))
+			if ((ranked[cvfRi].kind != WK_CONVERT) || ((ranked[cvfRi].spotId != CV_FLOOR) && (ranked[cvfRi].spotId != CV_GUNSTORE)))   // apex-patch (local) 244: a tracked gun store is hoisted like the floor
 				continue;
+			const bool cvfGun = (ranked[cvfRi].spotId == CV_GUNSTORE);   // apex-patch (local) 244
 			if (cvfRi > 0) {
 				Want@ cvfHw = ranked[cvfRi];
 				ranked.removeAt(cvfRi);
@@ -4138,7 +4139,12 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			}
 			floorPush = true;
 			cvfPush = true;
-			why = "convfloor";
+			why = cvfGun ? "gunstore" : "convfloor";   // apex-patch (local) 244
+			if (cvfGun && (ai.frame >= gGstLogAt) && (ranked[0].def !is null)) {   // apex-patch (local) 244: once per 30 s
+				gGstLogAt = ai.frame + 30 * SECOND;
+				AiLog(Factory::T() + "apex: gunstore t=" + ai.teamId + " def=" + ranked[0].def.GetName()
+					+ " gap=" + int(GunStoreNeedE() - Eco::EStor()) + " prog=" + NnF(gGunProg, 2) + " by=" + unit.circuitDef.GetName());
+			}
 			break;
 		}
 	}
@@ -4388,6 +4394,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	// unless metal is floating. After every hoist above, before the decide log reads top/next.
 	if (MexFirstOn() && !aaPanic && !superPush && !coverPush && !defRole && (ranked.length() > 1)
 		&& (ranked[0].kind == WK_CONVERT) && (ranked[0].def !is null)
+		&& (ranked[0].spotId != CV_GUNSTORE)   // apex-patch (local) 244: a tracked gun store stays first
 		&& (ConvFloorTier(int(ranked[0].def.id)) == 2)
 		&& !MexFirstMidBuild(unit, ranked[0]))   // apex-patch (local) 224 review: a converter already in hand is finished
 	{

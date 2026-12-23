@@ -1568,6 +1568,7 @@ bool EnergyPinned()
 // reclaimed a seat, because a T1 hand's only converter was obsolete beside the T2 one and the converter want waited on
 // a surplus the bank had already hidden. While the bank averages above mmLevel plus a band, converters are a floor.
 const int CV_FLOOR = 9100;   // spotId of the floor want: the hoist and the executor read it
+const int CV_GUNSTORE = 9101;   // apex-patch (local) 244: spotId of a tracked super-gun storage want: the hoist and the executor read it
 array<float> gCvfBankS(20, 0.f);
 array<float> gCvfExcS(20, 0.f);
 int gCvfAt = -999999;
@@ -2488,6 +2489,33 @@ Want@ EStoreFloorWant(CCircuitUnit@ unit)
 }
 int gNextStoreLog = 0;
 int gStoreProposed = 0;
+// apex-patch (local) 244: the gap [E] a tracked gun store is asked for (set by GunStoreWant around its ProposeStorage call, else 0)
+float gGstGap = 0.f;
+int gGstLogAt = 0;   // apex-patch (local) 244: frame of the next `apex: gunstore` log (decide.as)
+// apex-patch (local) 244: the largest T2 energy store's capacity among the defs we can build, read every 10 s; 0 = none known
+int gGstCapAt = -999999;
+float gGstCap = 0.f;
+// apex-patch (local) 244 (review): the T2 store the gun path may buy passes ProposeStorage's own filter, not 157's kind alone
+bool GstT2Ok(int gstK)
+{
+	return Catalog::gAvailable[gstK] && !Catalog::gMobile[gstK] && !Catalog::gFloater[gstK] && !Catalog::gSub[gstK]
+		&& (Catalog::gStoreE[gstK] >= 1000.f) && (Catalog::gStoreM[gstK] <= 1.f) && (Catalog::gConvCapacity[gstK] <= 0.f)
+		&& (Catalog::gMakeE[gstK] < 1.f) && (Catalog::gPower[gstK] <= 1.f) && !Catalog::gShield[gstK] && (EStoreKindOf(gstK) == 2);
+}
+float GstT2Cap()
+{
+	if (ai.frame - gGstCapAt < 10 * SECOND)
+		return gGstCap;
+	gGstCapAt = ai.frame;
+	gGstCap = 0.f;
+	for (int gstC = 1; gstC <= Catalog::gDefCount; ++gstC) {
+		if (!GstT2Ok(gstC))   // apex-patch (local) 244 (review)
+			continue;
+		if (Catalog::gStoreE[gstC] > gGstCap)
+			gGstCap = Catalog::gStoreE[gstC];
+	}
+	return gGstCap;
+}
 
 // Storage worth what the wider band lets us convert: the energy we throw away,
 // up to what one more store opens, at the best ratio we convert at.
@@ -2498,6 +2526,25 @@ Want@ ProposeStorage(CCircuitUnit@ unit, float eWasted)
 	const array<int>@ builds = Catalog::BuildsOf(uid);
 	const float level = ConvLevel();
 	const AIFloat3 site = EcoSiteFor(unit);
+	// apex-patch (local) 244: a tracked gun store whose gap is a T2 store or more is bought only as the largest T2 energy store (157's kind rule); this builder without one offers nothing
+	const bool gstOn = (gGstGap > 0.f);
+	int gstT2 = -1;
+	bool gstOnlyT2 = false;
+	if (gstOn) {
+		if (CrewIsField(unit) || (WalkSecTo(unit, site) > ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S)))
+			return w;   // apex-patch (local) 244 (review): the hoisted gun store has 157's walk cap: a far hand does not cross the map for it
+		for (uint gstI = 0; gstI < builds.length(); ++gstI) {
+			const int gstD = builds[gstI];
+			if (!GstT2Ok(gstD))   // apex-patch (local) 244 (review)
+				continue;
+			if ((gstT2 < 0) || (Catalog::gStoreE[gstD] > Catalog::gStoreE[gstT2]))
+				gstT2 = gstD;
+		}
+		if ((gstT2 >= 0) && (gGstGap >= Catalog::gStoreE[gstT2]))
+			gstOnlyT2 = true;
+		else if ((gstT2 < 0) && (GstT2Cap() > 0.f) && (gGstGap >= GstT2Cap()))
+			return w;   // a builder without a T2 store buys no small ones for a gap this wide
+	}
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
 		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d]
@@ -2506,6 +2553,8 @@ Want@ ProposeStorage(CCircuitUnit@ unit, float eWasted)
 			|| (Catalog::gConvCapacity[d] > 0.f) || (Catalog::gMakeE[d] >= 1.f)
 			|| (Catalog::gPower[d] > 1.f)   // a Pulsar holds energy too: storage is not a gun
 			|| Catalog::gShield[d])   // nor a shield: its 3,000-metal dome holds energy (bought as storage 10-20)
+			continue;
+		if (gstOnlyT2 && (d != gstT2))   // apex-patch (local) 244
 			continue;
 		if (Requests::LiveOfDef(Catalog::Def(d)))
 			return w;   // one store at a time: the band it opens is not read yet
@@ -2517,6 +2566,11 @@ Want@ ProposeStorage(CCircuitUnit@ unit, float eWasted)
 		Want c;
 		ValueOf(d, useful * BestConvRatio(), WalkSecTo(unit, site),
 				Catalog::gBuildPower[uid], c, true, 0.f, EcoHorizonOn() || EcoReturnOn());
+		if (gstOn && (c.value < 0.001f)) {   // apex-patch (local) 244: a tracked gun store is never dropped on its converter price (the hoist reads it)
+			c.value = 0.001f;
+			if (c.gain <= 0.f)
+				c.gain = useful * BestConvRatio();
+		}
 		if (c.value > w.value) {
 			w = c;
 			w.kind = WK_CONVERT;
@@ -2548,10 +2602,16 @@ Want@ GunStoreWant(CCircuitUnit@ unit)
 	if (GunEarlyOn() && (gsNeed - Eco::EStor() > gsAsk))
 		gsAsk = gsNeed - Eco::EStor();
 	gStoreWhy = "gun";
+	if (GunTrackOn())
+		gGstGap = gsNeed - Eco::EStor();   // apex-patch (local) 244: ProposeStorage reads the gap for its T2-only rule and its price floor
 	Want@ gsW = ProposeStorage(unit, gsAsk);
+	gGstGap = 0.f;
 	gStoreWhy = "conv";
-	if ((gsW !is null) && (gsW.value > 0.f))
+	if ((gsW !is null) && (gsW.value > 0.f)) {
+		if (GunTrackOn())
+			gsW.spotId = CV_GUNSTORE;   // apex-patch (local) 244: the gun-store hoist and the one-at-a-time executor read it
 		return gsW;
+	}
 	return null;
 }
 
@@ -3114,6 +3174,12 @@ bool GunEarlyOn()
 	return ai.GetTunable("apex_gun_store_early", TUNE_GUN_STORE_EARLY) > 0.f;
 }
 
+// apex-patch (local) 244 (spec 2026-12-22-apex-gun-store-track-design.md): the target follows the frame's progress
+bool GunTrackOn()
+{
+	return GunEarlyOn() && (ai.GetTunable("apex_gun_store_track", TUNE_GUN_STORE_TRACK) > 0.f);
+}
+
 float GunShotDefault(const string& in gn)
 {
 	if (gn == "armvulc")
@@ -3155,6 +3221,8 @@ float gGunRate = 0.f;
 float gGunShotMax = 0.f;
 float gGunStarve = 0.f;
 string gStoreWhy = "conv";
+float gGunTrackE = 0.f;   // apex-patch (local) 244: the tracked storage target [E], read with GunSample's 1 s cache
+float gGunProg = 0.f;     // apex-patch (local) 244: the largest share of its bank any super gun of ours has earned (1 = a gun stands)
 
 void GunSample()
 {
@@ -3164,6 +3232,11 @@ void GunSample()
 	gGunN = 0;
 	gGunRate = 0.f;
 	gGunShotMax = 0.f;
+	gGunTrackE = 0.f;
+	gGunProg = 0.f;
+	const bool gstTrack = GunTrackOn();
+	const float gstLv = ConvLevel();
+	const float gstDiv = (gstLv > 0.1f) ? gstLv : 0.1f;
 	float gStarvedN = 0.f;
 	const array<int>@ gOwn = OwnedDefs();
 	for (uint k = 0; k < gOwn.length(); ++k) {
@@ -3176,6 +3249,12 @@ void GunSample()
 		const float gs = GunShotE(gd);
 		if (gs > gGunShotMax)
 			gGunShotMax = gs;
+		if (gstTrack && (gs > 0.f)) {   // apex-patch (local) 244: a standing gun is owed its whole bank
+			const float gstNeed = gs * 1.2f / gstDiv;
+			if (gstNeed > gGunTrackE)
+				gGunTrackE = gstNeed;
+			gGunProg = 1.f;
+		}
 		bool gStarved = (gs > 0.f) ? (Eco::ECur() < gs) : (Eco::EInc() < Eco::EPull());
 		if (GunEarlyOn() && (gs > 0.f) && (Eco::EStor() * ConvLevel() < gs))   // apex-patch (local) 233 (review): a bank that cannot hold the shot is storage's to fix, not generation's
 			gStarved = (Eco::EInc() < Eco::EPull());
@@ -3197,6 +3276,29 @@ void GunSample()
 				gGunShotMax = gqS;
 		}
 	}
+	if (gstTrack) {   // apex-patch (local) 244: a super gun's frame (not finished, not abandoned) is owed its bank in proportion to its progress plus a lead; an order with no frame is owed none
+		const float gstLead = ai.GetTunable("apex_gun_store_lead", TUNE_GUN_STORE_LEAD);
+		for (uint gstR = 0; gstR < ComLen(); ++gstR) {
+			if (gComState[gstR] != CS_FRAMED)
+				continue;
+			const int gstD = gComDef[gstR];
+			if (!IsSuperGun(gstD) || ComAbandoned(gstR) || ComIsOrphan(gstR))
+				continue;   // apex-patch (local) 244 (review): a frame whose request died (nobody builds it) is owed no bank
+			const float gstS = GunShotE(gstD);
+			if (gstS <= 0.f)
+				continue;
+			float gstShare = ComProgress(gstR) + gstLead;
+			if (gstShare > 1.f)
+				gstShare = 1.f;
+			if (gstShare < 0.f)
+				gstShare = 0.f;
+			const float gstNeedF = gstS * 1.2f / gstDiv * gstShare;
+			if (gstNeedF > gGunTrackE)
+				gGunTrackE = gstNeedF;
+			if (gstShare > gGunProg)
+				gGunProg = gstShare;
+		}
+	}
 	const float gNow = (gGunN > 0) ? (gStarvedN / float(gGunN)) : 0.f;
 	gGunStarve += (gNow - gGunStarve) / 60.f;
 	if (((gGunN > 0) || (gGunShotMax > 0.f)) && (ai.frame >= gGunLogAt)) {   // apex-patch (local) 233: also while a gun is only ordered
@@ -3204,7 +3306,8 @@ void GunSample()
 		AiLog(Factory::T() + "apex: gun-energy t=" + ai.teamId + " guns=" + gGunN + " shot=" + int(gGunShotMax)
 			+ " rate=" + int(gGunRate) + " stor=" + int(Eco::EStor()) + " cur=" + int(Eco::ECur())
 			+ " inc=" + int(Eco::EInc()) + " pull=" + int(Eco::EPull()) + " starved=" + NnF(gGunStarve, 2)
-			+ " askE=" + int(GunAskE()) + " storNeed=" + int(GunStoreNeedE()));
+			+ " askE=" + int(GunAskE()) + " storNeed=" + int(GunStoreNeedE())
+			+ " track=" + (gstTrack ? 1 : 0) + " prog=" + NnF(gGunProg, 2));   // apex-patch (local) 244
 	}
 }
 
@@ -3223,6 +3326,8 @@ float GunStoreNeedE()
 {
 	if (GunEarlyOn()) {   // apex-patch (local) 233: the largest shot of the seat's super cannons x 1.2, from the order on; no starve test, no converter-level division
 		GunSample();
+		if (GunTrackOn())   // apex-patch (local) 244: the bank follows the frame; 0 until one is framed
+			return gGunTrackE;
 		return (gGunShotMax > 0.f) ? (gGunShotMax * 1.2f) : 0.f;
 	}
 	if (!GunStarved() || (gGunShotMax <= 0.f))
