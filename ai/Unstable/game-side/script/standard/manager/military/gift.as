@@ -538,6 +538,21 @@ bool OwnUpgradesFirst()
 	return ai.GetTunable("apex_gift_own_first", 1.f) > 0.f;
 }
 
+// apex-patch (local) 264 D6 (spec docs/superpowers/specs/2026-12-22-apex-gantry-ground-design.md): a constructor whose task is an own gantry
+// order is not given away (3 of 71 gantry orders lost their builder to congift before the frame rose); apex_gift_keep_gant 0 = as before
+int gGcKeepLogAt = 0;
+bool GcKeepGantBuilder(CCircuitUnit@ gcU)
+{
+	if ((ai.GetTunable("apex_gift_keep_gant", TUNE_GIFT_KEEP_GANT) <= 0.f) || (gcU.task is null) || gcU.task.IsDead()
+			|| (gcU.task.buildDef is null) || !Market::IsGantryDef(int(gcU.task.buildDef.id)))
+		return false;
+	if (ai.frame >= gGcKeepLogAt) {
+		gGcKeepLogAt = ai.frame + 10 * SECOND;
+		AiLog("apex: congift-keep t=" + ai.teamId + " #" + gcU.id);
+	}
+	return true;
+}
+
 // The advanced hand nearest the ally's home that is safe, can get there and is not mid-build.
 // apex-patch (local) 151: cgFac, when set, limits it to constructors of that faction.
 CCircuitUnit@ ConToGiveFac(const AIFloat3& in toHome, float &out bestD, int cgFac)
@@ -555,6 +570,8 @@ CCircuitUnit@ ConToGiveFac(const AIFloat3& in toHome, float &out bestD, int cgFa
 			continue;   // apex-patch (local) 151
 		if ((u.task !is null) && (Requests::Progress(u.task) > 0.01f))
 			continue;
+		if (GcKeepGantBuilder(u))
+			continue;   // apex-patch (local) 264
 		const AIFloat3 p = u.GetPos(ai.frame);
 		if (!OnMap(p) || (ai.GetUnitThreatAt(u, p) > 0.f))
 			continue;

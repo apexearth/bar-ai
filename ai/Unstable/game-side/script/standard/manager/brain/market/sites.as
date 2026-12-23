@@ -859,6 +859,17 @@ void SiteCachePut(int key, const AIFloat3& in p)
 	gScPos.insertLast(p);
 }
 
+// apex-patch (local) 264 (spec docs/superpowers/specs/2026-12-22-apex-gantry-ground-design.md): a held gantry plot answers first, so the
+// cached answers for its def (LatheSite keys def * 4096 + mover, SuperSite key -(def * 16 + SC_GANTRY + 1)) are dropped when it is set or dropped
+void SiteCacheDropDef(int ckDef)
+{
+	const int ckSup = -(ckDef * 16 + SC_GANTRY + 1);
+	for (uint ckI = 0; ckI < gScKey.length(); ++ckI) {
+		if ((gScKey[ckI] == ckSup) || ((gScKey[ckI] >= 0) && (gScKey[ckI] / 4096 == ckDef)))
+			gScAt[ckI] = -1000000;
+	}
+}
+
 AIFloat3 LatheSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in interior)
 {
 	if (!SiteCacheOn() || (def is null) || (mover is null))
@@ -874,10 +885,21 @@ AIFloat3 LatheSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in inte
 
 AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in interior)
 {
+	// apex-patch (local) 264 D4: a held plot (ground kept clear for the gantry) answers before the no-turret early return
+	bool ghHeld = false;
+	if (def !is null) {
+		Plot@ ghHp = PlotOf(int(def.id));
+		if ((ghHp !is null) && ghHp.held) {
+			ghHeld = true;
+			AIFloat3 ghPs;
+			if (PlotSite(int(def.id), ghPs))
+				return ghPs;
+		}
+	}
 	if ((def is null) || (gOwnNanoPos.length() == 0) || !Base::gAnchorSet)
 		return interior;
 	const int did = int(def.id);
-	{
+	if (!ghHeld) {
 		AIFloat3 ps;
 		if (PlotSite(did, ps))
 			return ps;
