@@ -754,11 +754,20 @@ AIFloat3 GgcGantSite(CCircuitUnit@ ggcU, CCircuitDef@ ggcDef, const AIFloat3& in
 		return ggcAsk;
 	AIFloat3 ggcChose = ggcAsk;
 	string ggcWhy = "lathe";
-	if (Military::ForwardFraction(ggcAsk) > Military::ForwardFraction(Base::gAnchor)) {
+	// apex-patch (local) 240: the forward limit is the anchor's, capped at the builder's home + apex_gant_home_fwd, so a
+	// base that has grown forward does not carry its gantry with it (104450: t4's sites went from 1760,1710 to 3296,2400,
+	// where frames were killed). Without a home position, or with the switch off, the limit is the anchor's alone.
+	float ghLim = Military::ForwardFraction(Base::gAnchor);
+	if (Builder::gHomeSet && (ai.GetTunable("apex_gant_home", TUNE_GANT_HOME) > 0.f)) {
+		const float ghCap = Military::ForwardFraction(Builder::gHomePos) + ai.GetTunable("apex_gant_home_fwd", TUNE_GANT_HOME_FWD);
+		if (ghCap < ghLim)
+			ghLim = ghCap;
+	}
+	if (Military::ForwardFraction(ggcAsk) > ghLim) {
 		CCircuitDef@ ggcMover = Catalog::Def(int(ggcU.circuitDef.id));
 		AIFloat3 ggcHome = ProbedSite(ggcDef, ggcMover, InteriorSite(ggcU.GetPos(ai.frame), ggcMover));
 		// 142 fixup: the builder may itself stand forward; recheck, and fall back to the base's own interior
-		if (!OnMap(ggcHome) || (Military::ForwardFraction(ggcHome) > Military::ForwardFraction(Base::gAnchor)))
+		if (!OnMap(ggcHome) || (Military::ForwardFraction(ggcHome) > ghLim))   // apex-patch (local) 240: ghLim
 			ggcHome = ProbedSite(ggcDef, ggcMover, InteriorSite(Builder::gHomePos, ggcMover));
 		if (OnMap(ggcHome)) {
 			ggcChose = ggcHome;
