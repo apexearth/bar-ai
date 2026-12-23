@@ -1028,6 +1028,86 @@ bool AnyPlantInFlight()
 	return false;
 }
 
+// apex-patch (local) 248 (spec 2026-12-22-apex-spill-rungs-design.md part 1): RUNG 2, MORE PLANTS WHILE THE BANK SPILLS.
+// Plants in flight, counted by AnyPlantInFlight's own rules (an order nobody walks to, and a crewless frame, are not in flight),
+// up to sprCap (the count stops there). Leaves gAdvInFlightRow alone.
+int SprPlantsInFlight(int sprCap)
+{
+	int sprN = 0;
+	for (uint sprI = 0; sprI < ComLen(); ++sprI) {
+		if (gComState[sprI] == CS_FINISHED)
+			continue;
+		const int sprD = gComDef[sprI];
+		if (!Catalog::ValidId(sprD) || Catalog::gMobile[sprD] || (Catalog::gBuildsList[sprD].length() == 0))
+			continue;
+		if ((gComState[sprI] == CS_ORDERED) && (gComTask[sprI] !is null) && (Requests::Workers(gComTask[sprI]) == 0))
+			continue;
+		if (ComIsOrphan(sprI))
+			continue;
+		if (++sprN >= sprCap)
+			break;
+	}
+	return sprN;
+}
+
+int SprInflightCap()
+{
+	const int sprC = int(ai.GetTunable("apex_spill_plants_inflight", TUNE_SPILL_PLANTS_INFLIGHT));
+	return (sprC > 1) ? sprC : 1;
+}
+
+// the T2 land or sea plant (a yard too) of ours with the most army metal delivered (Brain::LineOutMps, the figure gArmyLinesOut sums) that this builder
+// can build and has no live request; -1 when no T2 line has delivered anything
+// ACCEPTED: LineOutMps is an average decaying with apex_army_fill_s (180 s), not a strict 5 minute window; a def with a live request is skipped, so two copies in flight are of two different plants
+int SprBusiestT2Def(CCircuitUnit@ sprU)
+{
+	int sprBest = -1;
+	float sprMps = 0.f;
+	for (uint sprI = 0; sprI < Factory::gFacUnits.length(); ++sprI) {
+		CCircuitUnit@ sprF = Factory::gFacUnits[sprI];
+		if ((sprF is null) || (sprF.circuitDef is null))
+			continue;
+		const int sprD = int(sprF.circuitDef.id);
+		if (!Catalog::ValidId(sprD) || AirPlant(sprD) || IsGantryDef(sprD)
+			|| (Catalog::gBuildsList[sprD].length() == 0) || (PlantTier(sprD) != 2))
+			continue;
+		const float sprGot = Brain::LineOutMps(sprF.id);
+		if ((sprGot <= sprMps) || !sprU.circuitDef.CanBuild(Catalog::Def(sprD)) || Requests::LiveOfDef(Catalog::Def(sprD)))
+			continue;
+		sprMps = sprGot;
+		sprBest = sprD;
+	}
+	return sprBest;
+}
+
+// every finished land gantry of ours has its nanos: FloorGapAt (247's T2/gantry floor) reads 0 or less for each, and one stands
+int gSprNanoedAt = -999999;
+bool gSprNanoed = false;
+bool SprGantryNanoed()
+{
+	if (ai.frame - gSprNanoedAt < SECOND)
+		return gSprNanoed;
+	gSprNanoedAt = ai.frame;
+	bool sprAny = false;
+	bool sprFull = true;
+	for (uint sprI = 0; sprI < Factory::gFacUnits.length(); ++sprI) {
+		CCircuitUnit@ sprF = Factory::gFacUnits[sprI];
+		if ((sprF is null) || (sprF.circuitDef is null))
+			continue;
+		const int sprD = int(sprF.circuitDef.id);
+		if (!Catalog::ValidId(sprD) || !IsGantryDef(sprD) || AirPlant(sprD))
+			continue;
+		const AIFloat3 sprP = sprF.GetPos(ai.frame);
+		if (!OnMap(sprP))
+			continue;
+		sprAny = true;
+		if (FloorGapAt(sprP, sprD) > 0)
+			sprFull = false;
+	}
+	gSprNanoed = sprAny && sprFull;
+	return gSprNanoed;
+}
+
 int gNextAdvDeferLog = 0;
 void AdvDeferLog(const string& in what)
 {
@@ -2164,6 +2244,33 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				smAlt = true;
 			}
 		}
+		// apex-patch (local) 248: while rung 2 is open the pick is: today's gap-filling picks (182's owed air plant, 190's missing lab class) > a copy of the busiest T2 plant > a second gantry once every gantry has its nanos > the rest of today's pick. Outpost hands keep today's pick.
+		const bool sprOn = RungOpen(2);
+		string sprPick = "";
+		if (sprOn && (ospS < 0)) {
+			const bool sprAirOwed = smFwdOn && FwdAirOwed() && (FwdAirDefFor(uid) >= 0);
+			const bool sprOwed = sprAirOwed || (smMixD >= 0);
+			const int sprCopyD = sprOwed ? -1 : SprBusiestT2Def(unit);
+			const int sprGantD = (!sprOwed && smFwdOn && FwdGantFinished() && !AdvPlantHold() && (SuperHave(SC_GANTRY) < SuperTarget(SC_GANTRY)) && SprGantryNanoed())
+					? FwdGantDefFor(uid) : -1;
+			if (sprOwed) {
+				if (!sprAirOwed) {   // the missing lab class beats the copy and the gantry (182's gantry offer may have overwritten it)
+					smD = smMixD;
+					smAlt = false;   // the first of its class is no copy: it needs no waiver
+				}
+				sprPick = "owed";
+			}
+			else if (sprCopyD >= 0) {
+				smD = sprCopyD;
+				smAlt = true;   // the copy is waived for 30 s once chosen (169)
+				sprPick = "copy";
+			} else if (sprGantD >= 0) {
+				smD = sprGantD;
+				smAlt = true;
+				sprPick = "gantry";
+			} else
+				sprPick = "today";
+		}
 		// apex-patch (local) 221: an outpost hand takes only the mandate's extra gantry, and only where its outpost holds none
 		if ((ospS >= 0) && ((smD < 0) || !IsGantryDef(smD) || (OspGate(ospS, SC_GANTRY) != "")))
 			smD = -1;
@@ -2179,13 +2286,14 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			smWhy = "cantbuild";
 		else if (AdvPlantHold() && GfhAdvPlant(smD) && (GfhOwnAdv() >= 1))   // 140
 			smWhy = "gantfirst";
-		else if (AnyPlantInFlight())
+		// ACCEPTED: an order with no hand on it counts as in flight until 182's own stuck rule frees it (SprPlantsInFlight keeps AnyPlantInFlight's filters), so one stuck order halves rung 2 for its life: at most one extra plant delayed
+		else if (sprOn ? (SprPlantsInFlight(SprInflightCap()) >= SprInflightCap()) : AnyPlantInFlight())   // apex-patch (local) 248: rung 2 allows apex_spill_plants_inflight in flight
 			smWhy = "inflight";
 		else if (Requests::LiveOfDef(smDef))
 			smWhy = "live";
 		else if (smFwdOn && (ai.frame < gFwdRestUntil))
 			smWhy = "rest";   // apex-patch (local) 182: a failed site rests the plan 30 s
-		else if (smFwdOn && !MarginalLineFed())
+		else if (smFwdOn && !sprOn && !MarginalLineFed())   // apex-patch (local) 248: rung 2 skips the income test, the bank is full
 			smWhy = "income";   // never more plants than income supports
 		else if (!Builder::gHomeSet)
 			smWhy = "nosite";
@@ -2255,7 +2363,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				+ " floatS=" + ((ai.frame - gSfFrom) / SECOND)
 				+ " overflow=" + formatFloat(OverflowM(), "", 0, 1)
 				+ " at=" + int(smAt.x) + "," + int(smAt.z)
-				+ " front=" + (smFrontOk ? 1 : 0) + " mix=" + (((smMixD >= 0) && (smD == smMixD)) ? 1 : 0) + " why=" + smWhy);
+				+ " front=" + (smFrontOk ? 1 : 0) + " mix=" + (((smMixD >= 0) && (smD == smMixD)) ? 1 : 0) + " why=" + smWhy
+				+ (sprOn ? (" rung=2 pick=" + ((sprPick == "") ? "outpost" : sprPick) + " inflight=" + SprPlantsInFlight(SprInflightCap()) + "/" + SprInflightCap()) : ""));   // apex-patch (local) 248
 				if (smFwdOn)
 				AiLog(Factory::T() + "apex: fwd-plant t=" + ai.teamId + " def=" + ((smDef is null) ? "none" : smDef.GetName())
 					+ " at=" + int(smAt.x) + "," + int(smAt.z) + " frac=" + ((smFwdFrac > 0.f) ? formatFloat(smFwdFrac, "", 0, 1) : "base")

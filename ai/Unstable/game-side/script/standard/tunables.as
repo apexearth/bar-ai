@@ -2941,3 +2941,9 @@ const float TUNE_SPILL_CONV_STOP = 1.f;   // [toggle 0/1] apex-patch (local) 247
 const float TUNE_SPILL_E_NOW = 1.f;   // [toggle 0/1] apex-patch (local) 247: while spilling the nano energy check reads the pull now, not the held peak (0 = peak held as before)
 const float TUNE_SPILL_NANO = 1.f;   // [toggle 0/1] apex-patch (local) 247: while spilling a T2 plant wants apex_spill_nano_t2 nanos and the floor picks bare > gantry > fewest-nano T2 > largest gap (0 = as before)
 const float TUNE_SPILL_NANO_T2 = 12.f;   // apex-patch (local) 247: the nanos a T2 plant (and a T2 yard, if lower) wants while its seat spills
+// apex-patch (local) 248 (spec docs/superpowers/specs/2026-12-22-apex-spill-rungs-design.md): THE SPILL CLOCK and rung 2. Every switch at 0 = today's code path.
+const float TUNE_SPILL_RUNG2_MIN = 2.f;   // apex-patch (local) 248: minutes the spill flag must have stood on before rung 2 (more plants) opens
+const float TUNE_SPILL_RUNG3_MIN = 4.f;   // apex-patch (local) 248: the same for rung 3 (front fortification, patch 249; read by RungOpen(3))
+const float TUNE_SPILL_RUNG4_MIN = 6.f;   // apex-patch (local) 248: the same for rung 4 (outposts, patch 250; read by RungOpen(4))
+const float TUNE_SPILL_PLANTS = 1.f;   // [toggle 0/1] apex-patch (local) 248: rung 2: while open the spend mandate allows apex_spill_plants_inflight plants in flight, skips the income test, and picks a copy of the busiest T2 plant > a second gantry once the first has its nanos > today's pick (0 = as before)
+const float TUNE_SPILL_PLANTS_INFLIGHT = 2.f;   // apex-patch (local) 248: plants the spend mandate lets be in flight while rung 2 is open

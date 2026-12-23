@@ -1619,6 +1619,8 @@ bool gSpOn = false;
 int gSpLogAt = 0;
 int gSpPaused = 0;      // converter elections refused while spilling, since the last spill-conv line (part 2)
 string gSpPick = "gap"; // the plant class FactoryNanoShort picked (part 4)
+int gSpOnAt = -1;       // apex-patch (local) 248: the frame the flag last turned on, -1 while off (the spill clock)
+array<bool> gSprOpen(5, false);   // apex-patch (local) 248: the last logged open state of rung n (index 2..4)
 
 bool SpillSwitch()
 {
@@ -1631,6 +1633,8 @@ void SpillTick()
 		gSpOn = false;
 		gSpEma = 0.f;
 		gSpAt = -1;
+		gSpOnAt = -1;   // apex-patch (local) 248
+		SprLogTick();   // apex-patch (local) 248: a runtime switch-off logs the rungs closed
 		return;
 	}
 	if ((gSpAt >= 0) && (ai.frame < gSpAt + SECOND))
@@ -1649,14 +1653,21 @@ void SpillTick()
 		gSpOn = true;
 	else if (gSpEma < ai.GetTunable("apex_spill_off", TUNE_SPILL_OFF))
 		gSpOn = false;
+	// apex-patch (local) 248: the spill clock starts when the flag turns on and resets when it turns off
+	// ACCEPTED: a bank dipping under the off line resets the clock, so the rungs close and reopen only after their minutes again; reopening late costs at most that many minutes of spill
+	if (gSpOn && !spWas)
+		gSpOnAt = ai.frame;
+	else if (!gSpOn)
+		gSpOnAt = -1;
 	if ((gSpOn != spWas) || (gSpOn && (ai.frame >= gSpLogAt))) {
 		gSpLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: spill t=" + ai.teamId + " " + (gSpOn ? "on" : "off") + " ema=" + formatFloat(gSpEma, "", 0, 2)
-			+ " cur=" + int(Eco::MCur()) + " stor=" + int(spSt));
+			+ " cur=" + int(Eco::MCur()) + " stor=" + int(spSt) + " min=" + formatFloat(SpillMin(), "", 0, 1));
 		if (gSpOn)
 			AiLog(Factory::T() + "apex: spill-conv t=" + ai.teamId + " asks=" + gSpPaused);
 		gSpPaused = 0;
 	}
+	SprLogTick();   // apex-patch (local) 248
 }
 
 bool SpillOn()
@@ -1678,6 +1689,58 @@ bool SpillENow()
 bool SpillNano()
 {
 	return SpillOn() && (ai.GetTunable("apex_spill_nano", TUNE_SPILL_NANO) > 0.f);
+}
+
+// apex-patch (local) 248 (spec 2026-12-22-apex-spill-rungs-design.md part 0): THE SPILL CLOCK. Minutes since the flag last turned on, 0 while off.
+// Read without stepping the flag (callers that need it fresh ask SpillOn() first, as RungOpen does).
+float SpillMin()
+{
+	if (!gSpOn || (gSpOnAt < 0))
+		return 0.f;
+	return float(ai.frame - gSpOnAt) / float(MINUTE);
+}
+
+// the rung's own switch: 2 is apex_spill_plants; 3 and 4 get theirs in patches 249 and 250 (closed until then)
+bool SprSwitch(int sprN)
+{
+	if (sprN == 2)
+		return ai.GetTunable("apex_spill_plants", TUNE_SPILL_PLANTS) > 0.f;
+	return false;
+}
+
+float SprMinFor(int sprN)
+{
+	if (sprN == 2)
+		return ai.GetTunable("apex_spill_rung2_min", TUNE_SPILL_RUNG2_MIN);
+	if (sprN == 3)
+		return ai.GetTunable("apex_spill_rung3_min", TUNE_SPILL_RUNG3_MIN);
+	return ai.GetTunable("apex_spill_rung4_min", TUNE_SPILL_RUNG4_MIN);
+}
+
+// rung n (2..4) is open: the flag is on, has stood on for its minutes, and the rung's own switch is on. Closed whenever the flag is off.
+bool RungOpen(int sprN)
+{
+	if ((sprN < 2) || (sprN > 4) || !SprSwitch(sprN))
+		return false;
+	return SpillOn() && (SpillMin() >= SprMinFor(sprN));
+}
+
+// the open state read without stepping the flag again (SpillTick calls this after its own step)
+bool SprOpenNow(int sprN)
+{
+	return (sprN >= 2) && (sprN <= 4) && SprSwitch(sprN) && gSpOn && (SpillMin() >= SprMinFor(sprN));
+}
+
+// `rung=N open|closed` once on each change
+void SprLogTick()
+{
+	for (int sprN = 2; sprN <= 4; ++sprN) {
+		const bool sprNow = SprOpenNow(sprN);
+		if (sprNow == gSprOpen[sprN])
+			continue;
+		gSprOpen[sprN] = sprNow;
+		AiLog(Factory::T() + "apex: spill-rung t=" + ai.teamId + " rung=" + sprN + (sprNow ? " open" : " closed") + " min=" + formatFloat(SpillMin(), "", 0, 1));
+	}
 }
 
 // where ConvUseE reads the converters' draw from (the nanowant log, part 3)
