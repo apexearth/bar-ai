@@ -4116,8 +4116,35 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	}
 	// Not while energy is the bottleneck (his 11-02 watch game: the first constructor started a nano at 1:17 in an
 	// energy stall and every hand slowed with it); the priced draw buys the generator, and the floor returns after.
-	bool cvfPush = false;   // apex-patch (local) 147: the converter floor, ahead of the nano floor
+	bool rfPush = false;   // apex-patch (local) 239: the reactor floor, ahead of the converter floor
 	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !HardEStall()) {
+		for (uint rfRi = 0; rfRi < ranked.length(); ++rfRi) {
+			if ((ranked[rfRi].kind != WK_ENERGY) || (ranked[rfRi].spotId != EN_REACTOR))
+				continue;
+			// ACCEPTED: reactor wanted but Take fails -> repeated asks, counted in the reactor-floor log
+			if (rfRi > 0) {
+				Want@ rfHw = ranked[rfRi];
+				ranked.removeAt(rfRi);
+				ranked.insertAt(0, rfHw);
+			}
+			for (uint rfNi = 1; rfNi < ranked.length(); ++rfNi) {   // the nano floor stays next, should the reactor's Take fail
+				if ((ranked[rfNi].kind != WK_NANO) || ((ranked[rfNi].spotId != NS_FLOOR) && (ranked[rfNi].spotId != NS_YARDFLOOR)))
+					continue;
+				if (rfNi > 1) {
+					Want@ rfNw = ranked[rfNi];
+					ranked.removeAt(rfNi);
+					ranked.insertAt(1, rfNw);
+				}
+				break;
+			}
+			floorPush = true;
+			rfPush = true;
+			why = "reactorfloor";
+			break;
+		}
+	}
+	bool cvfPush = false;   // apex-patch (local) 147: the converter floor, ahead of the nano floor
+	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !rfPush && !HardEStall()) {   // apex-patch (local) 239: !rfPush
 		for (uint cvfRi = 0; cvfRi < ranked.length(); ++cvfRi) {
 			if ((ranked[cvfRi].kind != WK_CONVERT) || ((ranked[cvfRi].spotId != CV_FLOOR) && (ranked[cvfRi].spotId != CV_GUNSTORE)))   // apex-patch (local) 244: a tracked gun store is hoisted like the floor
 				continue;
@@ -4148,7 +4175,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			break;
 		}
 	}
-	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !cvfPush && !HardEStall()) {
+	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !cvfPush && !rfPush && !HardEStall()) {   // apex-patch (local) 239: the reactor hoist is not undone by the nano floor
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
 			if ((ranked[ri].kind != WK_NANO) || ((ranked[ri].spotId != NS_FLOOR) && (ranked[ri].spotId != NS_YARDFLOOR)))   // apex-patch (local) 183: a yard's minimum is a floor too
 				continue;

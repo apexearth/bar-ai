@@ -1960,6 +1960,9 @@ const float TUNE_T3_MIX_LIGHT_WASTE = 0.5f;   // apex-patch (local) 146: the sam
 const float TUNE_CONV_FLOOR = 1.f;   // [toggle 0/1] apex-patch (local) 147: converters are a floor want while the energy bank averages above the conversion slider (0 = today's pricing)
 const float TUNE_CONV_FLOOR_BAND = 0.03f;   // apex-patch (local) 147: the bank must average this share of storage above the slider to switch the floor on (it switches off at the slider)
 const float TUNE_CONV_FLOOR_INFLIGHT = 2.f;   // apex-patch (local) 147: converters of one tier in flight at most while the floor is on
+const float TUNE_REACTOR_FLOOR = 1.f;   // [toggle 0/1] apex-patch (local) 239: from apex_reactor_from_m metal income a seat that can build a land reactor gets one as a floor want, one at a time, and no advanced solar is started while it builds (0 = today's ladder)
+const float TUNE_REACTOR_FROM_M = 25.f;   // apex-patch (local) 239: metal income per second from which the reactor floor is offered
+const float TUNE_AFUS_FROM_M = 60.f;   // apex-patch (local) 239: metal income per second from which the reactor floor picks the largest reactor once one stands (before: the cheapest)
 const float TUNE_CONV_FLOOR_WALK_S = 40.f;   // apex-patch (local) 147: the floor want is not offered to a constructor farther than this many seconds' walk from its site
 const float TUNE_RICH_LINES = 1.f;   // [toggle 0/1] apex-patch (local) 148: while the bank is rich each working plant counts its share of the spare bank as army demand, and a T3 plant never idles (0 = off)
 const float TUNE_SEA_T2 = 1.f;   // [toggle 0/1] apex-patch (local) 149: every sea seat gets a T2 yard once it has a T2 plant, its T2 sea constructors upgrade naval eco, and no T1 naval converter or tidal is eaten before its T2 kind stands (0 = off)

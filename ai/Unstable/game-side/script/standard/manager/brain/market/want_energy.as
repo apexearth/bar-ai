@@ -77,6 +77,14 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 		AiLog("apex: gen-wasting t=" + ai.teamId + " unconverted="
 			+ int(EnergyUnconverted()) + " e/s");
 	}
+	{   // apex-patch (local) 239: the first reactor is a floor want, ahead of the ladder
+		Want@ rfFw = ReactorFloorWant(unit);
+		if (rfFw !is null)
+			return rfFw;
+	}
+	// apex-patch (local) 239: while a reactor of this seat is in flight, no advanced solar is started beside it
+	// ACCEPTED: slower energy ramp for 1-2 min while the reactor builds; off in a hard stall; wind/solar/tidal untouched
+	const bool rfSkipAdv = ReactorFloorOn() && !HardEStall() && (ReactorPending() > 0);
 	const double _tPre = Perf::T0();
 	const AIFloat3 eSite = EcoSiteFor(unit);
 	gEAlt.resize(0);
@@ -142,6 +150,8 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			continue;
 		if (Catalog::gMakeE[d] <= 1.f)
 			continue;
+		if (rfSkipAdv && !BigEcoDef(d) && (Catalog::gCostM[d] >= 250.f) && !Catalog::gNeedGeo[d])
+			continue;   // apex-patch (local) 239: the advanced solar waits for the reactor
 		// A floater is priced at water this hand can build from, and placed
 		// there (execute.as) -- never at the land farm (the armfmkr churn).
 		AIFloat3 site = eSite;
@@ -1569,6 +1579,7 @@ bool EnergyPinned()
 // a surplus the bank had already hidden. While the bank averages above mmLevel plus a band, converters are a floor.
 const int CV_FLOOR = 9100;   // spotId of the floor want: the hoist and the executor read it
 const int CV_GUNSTORE = 9101;   // apex-patch (local) 244: spotId of a tracked super-gun storage want: the hoist and the executor read it
+const int EN_REACTOR = 9102;   // apex-patch (local) 239: spotId of the reactor floor want: the hoist reads it (9101 is 244's)
 array<float> gCvfBankS(20, 0.f);
 array<float> gCvfExcS(20, 0.f);
 int gCvfAt = -999999;
@@ -2223,6 +2234,190 @@ Want@ ConvFloorWant(CCircuitUnit@ unit)
 	cvfW.pos = cvfSite;
 	cvfW.spotId = CV_FLOOR;
 	return cvfW;
+}
+// apex-patch (local) 239 (spec docs/superpowers/specs/2026-12-22-apex-beat-barb-design.md): the first reactor is a floor want.
+// A T2 hand's fusion lost to an advanced solar on the survival discount, the blast rent and the build length, so a seat sat
+// on advanced solars for minutes while a reactor was the answer.
+bool ReactorFloorOn()
+{
+	return ai.GetTunable("apex_reactor_floor", TUNE_REACTOR_FLOOR) > 0.f;
+}
+
+// Reactor orders and frames not yet finished, from the commit ledger (the pattern EMakeInFlight uses): PendAnyOf counts
+// factory-queue unit orders only, so it cannot see a building ordered to a constructor.
+int gRfPendFrame = -1;
+int gRfPendVal = 0;
+int ReactorPending()
+{
+	if (gRfPendFrame == ai.frame)
+		return gRfPendVal;
+	int rfN = 0;
+	for (uint rfI = 0; rfI < ComLen(); ++rfI) {
+		if (gComState[rfI] == CS_FINISHED)
+			continue;
+		const int rfD = gComDef[rfI];
+		if (!BigEcoDef(rfD) || (Catalog::gMakeE[rfD] <= 0.f) || Catalog::gNeedGeo[rfD])
+			continue;
+		// an orphan frame (no task) and an abandoned order (nobody walks to it) are adopted by the floor's own want, not waited for
+		if (ComIsOrphan(rfI) || ComAbandoned(rfI))
+			continue;
+		++rfN;
+	}
+	gRfPendFrame = ai.frame;
+	gRfPendVal = rfN;
+	return rfN;
+}
+
+bool ReactorStanding()
+{
+	const array<int>@ rfOwn = OwnedDefs();
+	for (uint rfI = 0; rfI < rfOwn.length(); ++rfI) {
+		const uint rfD = uint(rfOwn[rfI]);
+		const int rfDi = int(rfD);
+		if ((gOwnCount[rfD] > 0) && !Catalog::gMobile[rfDi] && !Catalog::gFloater[rfDi] && !Catalog::gSub[rfDi]
+			&& !Catalog::gNeedGeo[rfDi] && BigEcoDef(rfDi) && (Catalog::gMakeE[rfDi] > 0.f))
+			return true;
+	}
+	return false;
+}
+
+int gRfFloorLogAt = 0;
+int gRfCalls = 0;
+int gRfSkipStall = 0;
+int gRfSkipWasting = 0;
+int gRfSkipConvShort = 0;
+int gRfSkipInc = 0;
+int gRfSkipPending = 0;
+int gRfSkipField = 0;
+int gRfSkipWalk = 0;
+int gRfSkipNone = 0;
+int gRfSkipValue = 0;
+int gRfSkipCool = 0;
+int gRfCoolUntil = 0;   // apex-patch (local) 239: no reactor floor until this frame (a hoisted reactor nobody took)
+int gRfOfferSince = 0;
+int gRfOfferLast = -999999;
+int gRfFloorOffered = 0;
+
+void ReactorFloorLog(const string &in rfPick, const string &in rfWhy)
+{
+	if (ai.frame < gRfFloorLogAt)
+		return;
+	gRfFloorLogAt = ai.frame + 30 * SECOND;
+	AiLog("apex: reactor-floor t=" + ai.teamId + " pick=" + rfPick + " inc=" + int(Eco::MInc()) + " why=" + rfWhy
+		+ " calls=" + gRfCalls + " offered=" + gRfFloorOffered
+		+ " skip=stall:" + gRfSkipStall + ",wasting:" + gRfSkipWasting + ",convshort:" + gRfSkipConvShort
+		+ ",inc:" + gRfSkipInc + ",pending:" + gRfSkipPending + ",field:" + gRfSkipField
+		+ ",walk:" + gRfSkipWalk + ",none:" + gRfSkipNone + ",value:" + gRfSkipValue + ",cool:" + gRfSkipCool);
+}
+
+// The floor want of one builder: the reactor it can raise from its own build list, priced like the converter floor.
+Want@ ReactorFloorWant(CCircuitUnit@ unit)
+{
+	if (!ReactorFloorOn())
+		return null;
+	++gRfCalls;
+	string rfWhy = "";
+	string rfName = "-";
+	if (ai.frame < gRfCoolUntil) {
+		++gRfSkipCool;
+		ReactorFloorLog(rfName, "cool");
+		return null;
+	}
+	if (ReactorPending() > 0)
+		gRfOfferSince = 0;   // a ledger row exists: the reactor was taken
+	Want@ rfR = ReactorFloorPick(unit, rfWhy, rfName);
+	if (rfR !is null) {
+		// offered for 60 s with no ledger row: the hoist is not being taken, so stand down for 60 s
+		if ((gRfOfferSince <= 0) || (ai.frame - gRfOfferLast > 30 * SECOND))
+			gRfOfferSince = ai.frame;
+		gRfOfferLast = ai.frame;
+		if (ai.frame - gRfOfferSince >= 60 * SECOND) {
+			gRfCoolUntil = ai.frame + 60 * SECOND;
+			gRfOfferSince = 0;
+			rfWhy = "cool-start";
+		}
+	}
+	ReactorFloorLog(rfName, rfWhy);
+	return rfR;
+}
+
+Want@ ReactorFloorPick(CCircuitUnit@ unit, string &out rfWhy, string &out rfName)
+{
+	if (HardEStall()) {
+		++gRfSkipStall;
+		rfWhy = "stall";
+		return null;
+	}
+	if (EnergyWasting()) {
+		++gRfSkipWasting;
+		rfWhy = "wasting";
+		return null;
+	}
+	if (ConvFloorShort()) {
+		++gRfSkipConvShort;
+		rfWhy = "convshort";
+		return null;
+	}
+	const float rfInc = Eco::MInc();
+	if (rfInc < ai.GetTunable("apex_reactor_from_m", TUNE_REACTOR_FROM_M)) {
+		++gRfSkipInc;
+		rfWhy = "inc";
+		return null;
+	}
+	if (ReactorPending() > 0) {
+		++gRfSkipPending;
+		rfWhy = "pending";
+		return null;
+	}
+	if (CrewIsField(unit)) {
+		++gRfSkipField;
+		rfWhy = "field";
+		return null;   // a constructor on field or front duty is not pulled home
+	}
+	const AIFloat3 rfSite = EcoSiteFor(unit);
+	const float rfWalk = WalkSecTo(unit, rfSite);
+	if (rfWalk > ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S)) {
+		++gRfSkipWalk;
+		rfWhy = "walk";
+		return null;
+	}
+	const bool rfBig = ReactorStanding() && (rfInc >= ai.GetTunable("apex_afus_from_m", TUNE_AFUS_FROM_M));
+	const int rfU = int(unit.circuitDef.id);
+	const array<int>@ rfB = Catalog::BuildsOf(rfU);
+	int rfPick = -1;
+	for (uint rfI = 0; rfI < rfB.length(); ++rfI) {
+		const int rfD = rfB[rfI];
+		// ACCEPTED: water-only base -> no land reactor; the naval-fusion ladder is unchanged (yard path out of scope)
+		if (!Catalog::gAvailable[rfD] || Catalog::gMobile[rfD] || Catalog::gFloater[rfD] || Catalog::gSub[rfD]
+			|| Catalog::gNeedGeo[rfD] || (Catalog::gMakeE[rfD] <= 0.f) || !BigEcoDef(rfD))
+			continue;
+		if (rfPick < 0)
+			rfPick = rfD;
+		else if (rfBig ? (Catalog::gMakeE[rfD] > Catalog::gMakeE[rfPick])
+				: (Catalog::gCostM[rfD] < Catalog::gCostM[rfPick]))
+			rfPick = rfD;
+	}
+	if (rfPick < 0) {
+		++gRfSkipNone;
+		rfWhy = "none";
+		return null;
+	}
+	rfName = Catalog::Def(rfPick).GetName();
+	Want rfW;
+	ValueOf(rfPick, Catalog::gMakeE[rfPick] * BestConvRatio(), rfWalk,
+		Catalog::gBuildPower[rfU], rfW, true, 0.f, EcoHorizonOn() || EcoReturnOn());
+	if (rfW.value <= 0.f) {
+		++gRfSkipValue;
+		rfWhy = "value";
+		return null;
+	}
+	rfW.kind = WK_ENERGY;
+	@rfW.def = Catalog::Def(rfPick);
+	rfW.pos = rfSite;
+	rfW.spotId = EN_REACTOR;
+	++gRfFloorOffered;
+	rfWhy = rfBig ? "offer-big" : "offer";
+	return rfW;
 }
 int gCwCalls = 0;      // ProposeConvert entries
 int gCwBank = 0;       // ...refused: the energy bank is not near full
