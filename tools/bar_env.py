@@ -11,20 +11,31 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 # The Electron launcher's install dir. The `data` subfolder inside it is the
 # Spring "write dir" -- engines, maps, games, replays and config all live there.
-DEFAULT_ROOT = Path(
-    os.environ.get(
-        "BAR_ROOT",
-        r"C:\Users\apexe\AppData\Local\Programs\Beyond-All-Reason",
-    )
-)
+IS_WINDOWS = os.name == "nt"
+IS_MAC = sys.platform == "darwin"
 
 # Repo root == parent of this tools/ directory.
 REPO = Path(__file__).resolve().parent.parent
+
+# The Mac has no launcher install: vendor/bar-data is laid out like the launcher's data dir, with an engine built from
+# source in data/engine/<ver>/. A worktree's vendor/ is a link to the main checkout's.
+DEFAULT_ROOT = Path(
+    os.environ.get(
+        "BAR_ROOT",
+        str(REPO / "vendor" / "bar-root") if IS_MAC else r"C:\Users\apexe\AppData\Local\Programs\Beyond-All-Reason",
+    )
+)
+_DEFAULT_DATA = (REPO / "vendor" / "bar-data") if IS_MAC else None
+
+EXE = ".exe" if IS_WINDOWS else ""
+AI_LIB = "SkirmishAI.dll" if IS_WINDOWS else ("libSkirmishAI.dylib" if IS_MAC else "libSkirmishAI.so")
+UNITSYNC_LIB = "unitsync.dll" if IS_WINDOWS else ("libunitsync.dylib" if IS_MAC else "libunitsync.so")
 
 
 class BarEnvError(RuntimeError):
@@ -42,19 +53,19 @@ class BarEnv:
     # --- binaries -------------------------------------------------------
     @property
     def spring(self) -> Path:
-        return self.engine_dir / "spring.exe"
+        return self.engine_dir / f"spring{EXE}"
 
     @property
     def headless(self) -> Path:
-        return self.engine_dir / "spring-headless.exe"
+        return self.engine_dir / f"spring-headless{EXE}"
 
     @property
     def dedicated(self) -> Path:
-        return self.engine_dir / "spring-dedicated.exe"
+        return self.engine_dir / f"spring-dedicated{EXE}"
 
     @property
     def pr_downloader(self) -> Path:
-        return self.engine_dir / "pr-downloader.exe"
+        return self.engine_dir / f"pr-downloader{EXE}"
 
     # --- AI locations ---------------------------------------------------
     def skirmish_dir(self, short_name: str = "BARb", version: str = "stable") -> Path:
@@ -152,7 +163,7 @@ def newest_engine(data: Path) -> str:
 
 def load(engine_version: str | None = None) -> BarEnv:
     root = DEFAULT_ROOT
-    data = Path(os.environ.get("BAR_DATA", root / "data"))
+    data = Path(os.environ.get("BAR_DATA", _DEFAULT_DATA or (root / "data")))
     if not data.is_dir():
         raise BarEnvError(
             f"BAR data dir not found at {data}. Set BAR_ROOT or BAR_DATA."

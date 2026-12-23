@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>games</title>
+<style>
+body{margin:0;background:#111;color:#ddd;font:13px/1.4 -apple-system,Helvetica,sans-serif}
+header{padding:10px 14px;border-bottom:1px solid #333;display:flex;gap:10px;align-items:center;position:sticky;top:0;background:#111}
+input{background:#222;color:#ddd;border:1px solid #444;border-radius:3px;padding:4px 8px;font:inherit;width:320px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:4px 10px;border-bottom:1px solid #222;white-space:nowrap}
+th{color:#888;font-weight:500;position:sticky;top:45px;background:#111}
+tr.g{cursor:pointer}tr.g:hover{background:#1d1d1d}
+a.btn,button{background:#243;color:#dfd;border:1px solid #475;border-radius:3px;padding:3px 10px;font:inherit;cursor:pointer;text-decoration:none}button.stop{background:#422;color:#fdd;border-color:#744;padding:1px 8px;margin-left:8px}.err{color:#e55;margin-left:6px}
+.live{color:#4c4;font-weight:600}.A{color:#3b7bff}.B{color:#ff4a3d}.draw{color:#aaa}.softA{color:#3b7bff;opacity:.6;font-style:italic}.softB{color:#ff4a3d;opacity:.6;font-style:italic}.bad{color:#e33}
+td.batch{color:#999}
+</style></head><body>
+<header><b>Games</b><input id="q" placeholder="filter: batch, map, AI, name…"><span id="n" style="color:#888"></span><span style="flex:1"></span><a class="btn" href="/new">New match</a></header>
+<table><thead><tr><th></th><th>batch</th><th>game</th><th>map</th><th>A</th><th>B</th><th title="highest local Apex patch in the AI's scripts when the match started">patch</th><th>winner</th><th>min</th><th>end</th><th>when</th></tr></thead><tbody id="rows"></tbody></table>
+<script>
+let all=[];const errs={};
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
+function ago(t){const s=Math.max(0,Date.now()/1000-t);if(s<90)return Math.round(s)+'s ago';if(s<5400)return Math.round(s/60)+'m ago';if(s<172800)return Math.round(s/3600)+'h ago';return new Date(t*1000).toLocaleDateString()}
+const bon=(r,i)=>r.bonus&&r.bonus[i]!==''?` <span style="color:#9c9" title="resource bonus">+${esc(r.bonus[i])}%</span>`:'';
+function render(){
+  const q=document.getElementById('q').value.toLowerCase();
+  const rows=all.filter(r=>!q||[r.batch,r.name,r.map,r.a,r.b,r.where].join(' ').toLowerCase().includes(q)).slice(0,1500);
+  document.getElementById('n').textContent=rows.length+' of '+all.length;
+  document.getElementById('rows').innerHTML=rows.map(r=>`<tr class="g" data-id="${r.id}">
+    <td>${r.kind==='live'?'<span class="live">● LIVE</span>'+(r.stop?'<button class="stop">Stop</button>':'')+'<span class="err">'+esc(errs[r.id]||'')+'</span>':''}</td><td class="batch">${esc(r.batch)}</td><td>${esc(r.name)}</td><td>${esc(r.map)}</td>
+    <td>${esc(r.a||'')}${bon(r,0)}</td><td>${esc(r.b||'')}${bon(r,1)}</td><td>${esc(r.patch||'')}</td>
+    <td class="${r.winner==='draw'&&r.soft?'soft'+r.soft:(r.winner||'')}" title="${r.winner==='draw'&&r.soft?'time ran out; ahead on metal income at the end':''}">${r.kind==='live'?'':(r.winner==='draw'&&r.soft?esc(r.soft)+' soft x'+r.softx:esc(r.winner))}</td><td>${r.min?(+r.min).toFixed(1):''}</td>
+    <td class="${r.valid===false||r.crashed?'bad':''}">${esc(r.reason||'')}${r.crashed?' CRASH':''}${r.valid===false?' INVALID':''}</td><td>${ago(r.when)}</td></tr>`).join('');
+}
+document.getElementById('rows').onclick=async e=>{const tr=e.target.closest('tr.g');if(!tr)return;
+  if(e.target.closest('button.stop')){const id=tr.dataset.id,r=all.find(x=>x.id===id);
+    if(!confirm('Stop this match?\n'+(r?r.name:'')))return;
+    try{const res=await fetch('/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+      const j=await res.json();errs[id]=j.error||'';}catch(x){errs[id]='viewer not reachable'}
+    setTimeout(load1,1500);render();return}
+  location.href='/view?g='+tr.dataset.id};
+document.getElementById('q').oninput=render;
+async function load1(){try{all=await (await fetch('/games')).json();render()}catch(e){}}
+async function load(){await load1();setTimeout(load,10000)}
+load();
+</script></body></html>

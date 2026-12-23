@@ -679,6 +679,12 @@ def release_write_dir(d: Path) -> None:
 
 def _free_memory_gb() -> float:
     import ctypes
+    if sys.platform == "darwin":
+        # free + inactive + speculative pages: what macOS hands out without swapping
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
+        page = int(re.search(r"page size of (\d+)", out).group(1))
+        pages = sum(int(m) for m in re.findall(r"Pages (?:free|inactive|speculative):\s+(\d+)", out))
+        return pages * page / 2 ** 30
 
     class MEMSTAT(ctypes.Structure):
         _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
@@ -695,6 +701,11 @@ def _free_memory_gb() -> float:
 def _engines_growth_gb(game_gb: float) -> float:
     """What engines still loading will yet take: each headless engine under the worst-case game size is charged the
     rest of the way to it (a game reads ~2 GB a few seconds in and 4-7 GB once running)."""
+    if sys.platform == "darwin":
+        out = subprocess.run(["ps", "-axo", "rss=,comm="], capture_output=True, text=True).stdout
+        rss = [int(r.split()[0]) / 2 ** 20 for r in out.splitlines()
+               if r.strip() and r.split(None, 1)[1].endswith("spring-headless")]
+        return sum(game_gb - g for g in rss if g < game_gb)
     out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq spring-headless.exe", "/FO", "CSV", "/NH"],
                          capture_output=True, text=True).stdout
     owed = 0.0
@@ -860,6 +871,19 @@ def run(args) -> int:
     )
     script_path = outdir / "script.txt"
     script_path.write_text(script, encoding="utf-8")
+    # Which local patch each AI's scripts carry (highest "apex-patch (local) N" marker), for the viewer.
+    patches = {}
+    for spec in list(ais) + [e[0] for e in extras]:
+        top, root = 0, env.engine_dir / "AI" / "Skirmish" / spec.short_name / spec.version / "script"
+        for f in (root.rglob("*.as") if root.is_dir() else ()):
+            try:
+                for m in re.finditer(r"apex-patch \(local\) (\d+)", f.read_text(encoding="utf-8", errors="replace")):
+                    top = max(top, int(m.group(1)))
+            except OSError:
+                pass
+        if top:
+            patches[spec.short_name] = top
+    (outdir / "patch.json").write_text(json.dumps(patches), encoding="utf-8")
 
     print(f"map      {map_name}")
     print(f"game     {game_name}")
@@ -1240,7 +1264,8 @@ def main() -> int:
     ap.add_argument("--out", help="output directory (default: matches/<stamp>-<slug>)")
     ap.add_argument("--mem-game-gb", type=float, default=7.0,
                     help="worst-case memory one game takes, GB (his 10-27: 4-7)")
-    ap.add_argument("--mem-reserve-gb", type=float, default=12.0,
+    # his 11-20, the Mac: "depends on the free memory it has". Free memory already excludes his running work apps.
+    ap.add_argument("--mem-reserve-gb", type=float, default=4.0 if sys.platform == "darwin" else 12.0,
                     help="memory left free for the person at the machine, GB")
     ap.add_argument("--no-mem-gate", action="store_true",
                     help="launch without waiting for free memory")

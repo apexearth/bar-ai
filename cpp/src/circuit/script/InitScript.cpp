@@ -2822,6 +2822,42 @@ static bool CCircuitUnit_CmdAttackEnemy(CCircuitUnit* unit, int id)
 	return true;
 }
 
+// apex-patch (local) 202: keep a unit's guns on one enemy while it keeps walking (CMD_UNIT_SET_TARGET through CmdSetTarget).
+// False for a dead or foreign unit, an enemy we do not know, a unit under stock control, or an enemy beyond the unit's longest range.
+// A negative id cancels the unit's set target instead (CMD_UNIT_CANCEL_TARGET with no params: unit_target_on_the_move.lua
+// processCommand, nParams == 0 -> removeUnit -> setTargetPassive; it does not touch the move queue; the id is customcommands.lua
+// UNIT_CANCEL_TARGET = 34924; CircuitAI.cpp uses the same call for hands-off units). Guarded like CmdMoveTo above: a springai
+// exception for a unit that just died must not escape into the script.
+static bool CCircuitUnit_CmdAimAt(CCircuitUnit* unit, int id)
+{
+	if ((unit == nullptr) || unit->IsDead() || (unit->GetManager() == nullptr) || StockDropUnit(unit, "aimat")) {
+		return false;
+	}
+	CCircuitAI* circuit = unit->GetManager()->GetCircuit();
+	try {
+		if (id < 0) {
+			unit->GetUnit()->ExecuteCustomCommand(CMD_UNIT_CANCEL_TARGET, {});
+			unit->SetTgtHeldId(-1);
+			circuit->TgtHoldDel(unit);
+			return true;
+		}
+		CEnemyInfo* e = circuit->GetEnemyInfo(id);
+		if (e == nullptr) {
+			return false;
+		}
+		const CCircuitDef* cdef = unit->GetCircuitDef();
+		if ((cdef != nullptr) && (cdef->GetMaxRange() > 0.f)
+			&& (e->GetPos().SqDistance2D(unit->GetPos(circuit->GetLastFrame())) > SQUARE(cdef->GetMaxRange())))
+		{
+			return false;
+		}
+		unit->CmdSetTarget(e);
+		return true;
+	} catch (const std::exception&) {
+		return false;
+	}
+}
+
 // apex: a committed air raid found nothing it would take at its goal (CRaidTask::IsGoalRefused)
 static bool IUnitTask_IsRaidRefused(IUnitTask* task)
 {
@@ -3592,6 +3628,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitUnit", "bool HotRoadTo(const AIFloat3& in)", asFUNCTION(CCircuitUnit_HotRoadToTeam), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void SetScriptFree(bool)", asFUNCTION(CCircuitUnit_SetScriptFree), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "bool CmdAttackEnemy(int)", asFUNCTION(CCircuitUnit_CmdAttackEnemy), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitUnit", "bool CmdAimAt(int)", asFUNCTION(CCircuitUnit_CmdAimAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsRezAble() const", asMETHOD(CCircuitDef, IsRezAble), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetStoreM() const", asMETHOD(CCircuitDef, GetStoreM), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitDef", "float GetStoreE() const", asMETHOD(CCircuitDef, GetStoreE), asCALL_THISCALL); ASSERT(r >= 0);
