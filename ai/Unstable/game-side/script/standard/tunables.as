@@ -1927,7 +1927,7 @@ const float TUNE_ECO_LATCH = 1.f;
 const float TUNE_TEAM_TECH = 1.f;
 const float TUNE_TEAM_GANTRY_MIN = 5.f;   // apex-patch (local) 133: the fewest seats for the team gantry (was 6; a five-bot team never elected a host)
 const float TUNE_GANTRY_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 140: hold second advanced plants, LRPCs, silos and insurance anti-nukes while the team gantry is affordable and unordered; the host pushes it
-const float TUNE_GANTRY_FIRST_MAX_S = 240.f;   // apex-patch (local) 140: seconds before an unmet gantry-first hold lapses (until the host changes)
+const float TUNE_GANTRY_FIRST_MAX_S = 40.f;   // apex-patch (local) 140; 263: 40 (was 240): seconds before an unmet gantry-first hold lapses (until the host changes). ACCEPTED (263): non-host seats may open their own gantry 40 s after the host is ready (OwnT3Open reads this too)
 const float TUNE_TG_RICH_MARGIN = 0.25f;   // apex-patch (local) 140: how much richer an eligible seat must be to take the team gantry host role
 const float TUNE_GANT_SITE = 1.f;   // [toggle 0/1] apex-patch (local) 142: a gantry is sited no further toward the enemy than its builder's own base
 const float TUNE_GANT_ALLY_SG = 1.f;   // [toggle 0/1] apex-patch (local) 209: a teammate's finished gantry lets this seat elect a super gun (0 = its own only)
@@ -2121,7 +2121,8 @@ const float TUNE_KIT = 1.f;   // [toggle 0/1] apex-patch (local) 151: every seat
 const float TUNE_KIT_SPARE = 3.f;   // apex-patch (local) 151: own-faction T2 constructors a seat must hold before it gives one to a teammate missing the faction
 const float TUNE_KIT_REST_S = 60.f;   // apex-patch (local) 151: seconds of rest after each faction-kit gift
 const float TUNE_KIT_VARIETY = 1.25f;   // apex-patch (local) 151: value multiplier of a T2 lab or gantry of another faction beside one of the seat's own
-const float TUNE_OWN_GANT_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 177: while a seat's own first gantry is allowed and affordable it is offered before Berthas and silos, and no second T2 plant is started for up to apex_gantry_first_max_s (0 = off)
+const float TUNE_OWN_GANT_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 177: while a seat's own first gantry is allowed and affordable it is offered before Berthas and silos, and no second T2 plant is started for up to apex_gantry_first_max_s (40 s since 263) (0 = off)
+const float TUNE_PB_GANT_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 263: while a gantry push (140/150) would order our first gantry, the base's production pick counts every land plant just below the gantry's price (0 = off)
 const float TUNE_OWN_T3 = 1.f;   // [toggle 0/1] apex-patch (local) 150: once the team gantry stands (or no host / the host role lapsed) a seat with a T2 plant that can afford one hoists its own land gantry (0 = off)
 const float TUNE_BASE_GROW = 1.f;   // [toggle 0/1] apex-patch (local) 150: the base radius doubles, up to the map, while building-site searches keep failing (0 keeps it at apex_eco_leash)
 const float TUNE_BASE_GROW_FAILS = 3.f;   // apex-patch (local) 150: failed site searches in 2 minutes (and at least half of the searches) that double the base radius
