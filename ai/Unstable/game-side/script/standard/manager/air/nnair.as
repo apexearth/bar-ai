@@ -1357,7 +1357,7 @@ void NaBind(int kind, int chosen, NaPrice@ best, bool have, const string why, fl
 			IUnitTask@ t = gNaT[i];
 			if ((t is null) || t.IsDead())
 				continue;
-			if (gth && (t !is gNaTask) && t.IsJoinCommitted() && !Military::JwHome(t, homeR))
+			if (gth && (t !is gNaTask) && t.IsJoinCommitted() && !NaAtWait(t, homeR))   // 110: or where it waited
 				continue;
 			// ONE WING, ONE TASK: a gunship goaled in its own raid flew alone and arrived alone (his 10-12:
 			// "they do this with just 1 at a time"), while the GO was priced on all n arriving together.
@@ -1387,7 +1387,7 @@ void NaWingLaunch(float homeR)
 {
 	if (!Military::AirGthOn() || (gNaTask is null) || gNaTask.IsDead() || !gNaTask.IsJoinCommitted())
 		return;
-	if (Military::JwHome(gNaTask, homeR))
+	if (NaAtWait(gNaTask, homeR))   // apex-patch (local) 110: or where it waited
 		gNaTask.JoinReopen();
 	else
 		@gNaTask = null;
@@ -1406,16 +1406,255 @@ void NaJoinStrike(const AIFloat3& in at, float r)
 	NaBind(1, NA_GO, p, true, "strike", r);
 }
 
-// Gunship raids under WAIT hunt only around home.
+//------------------------------------------------------------------------------
+// apex-patch (local) 110: GUNSHIPS WAIT BEHIND THE FRONT (user 2026-12-11: "a bunch of wasps in one of the bots bases,
+// and they should be defending just behind the front, i.e. fighting the sol invictus and the titans encroaching on
+// our allies"). Under WAIT the gunship raids are goaled at a big enemy ground unit near our base, an Apex ally's base
+// or our army's front; with none, at the heavy-patrol point behind the front; with no front, home as before.
+// ACCEPTED: an Apex ally's front is not published, only its home.
+int gHpPtAt = -1;   // apex-patch (local) 102: the AA-checked patrol point, cached
+AIFloat3 gHpPtC;
+bool gHpPtOk = false;
+float gHpPtF = 0.f, gHpPtT = 0.f, gHpF = 0.f, gHpThr = -1.f;
+int gHpPtSince = 0;   // when the cached point last changed (it moves outward only after apex 20 s clean there)
+
+CCircuitUnit@ GunProbe()
+{
+	for (uint i = 0; i < Military::gSquads.length(); ++i) {
+		IUnitTask@ t = Military::gSquads[i];
+		if ((t is null) || t.IsDead())
+			continue;
+		array<CCircuitUnit@>@ on = t.GetUnits();
+		if (on is null)
+			continue;
+		for (uint j = 0; j < on.length(); ++j) {
+			if ((on[j] !is null) && (on[j].circuitDef !is null) && IsGunshipDef(int(on[j].circuitDef.id)))
+				return on[j];
+		}
+	}
+	return null;
+}
+
+bool HeavyPatrolPoint(AIFloat3 &out pt)
+{
+	pt = Builder::gHomePos;
+	if (!Builder::gHomeSet)
+		return false;
+	AIFloat3 hpFront;
+	if ((Builder::ArmyFront(hpFront) < 0.f) || !OnMap(hpFront))
+		return false;
+	const float hpF = ai.GetTunable("apex_heavy_patrol_frac", TUNE_HEAVY_PATROL_FRAC);
+	pt.x = Builder::gHomePos.x + hpF * (hpFront.x - Builder::gHomePos.x);
+	pt.z = Builder::gHomePos.z + hpF * (hpFront.z - Builder::gHomePos.z);
+	gHpF = hpF;
+	gHpThr = -1.f;
+	// apex-patch (local) 102: OUTSIDE THEIR AA (user 2026-12-11: "large dragon fleets circling just outside the enemy
+	// base"). From hpF toward home in 0.1 steps, the first point whose air threat to one of our heavies is at most
+	// apex_heavy_patrol_thr, else the least threatened. Cached 5 s; with no heavy alive, the fixed point.
+	// ACCEPTED: the threat map knows only the AA we have seen.
+	const float hsThr = ai.GetTunable("apex_heavy_patrol_thr", TUNE_HEAVY_PATROL_THR);
+	if (hsThr < 0.f)
+		return OnMap(pt);
+	if (gHpPtOk && (gHpPtAt >= 0) && (ai.frame < gHpPtAt + 5 * SECOND)) {
+		pt = gHpPtC;
+		gHpF = gHpPtF;
+		gHpThr = gHpPtT;
+		return OnMap(pt);
+	}
+	CCircuitUnit@ hsProbe = GunProbe();   // v0.5.28: heavies are gunships
+	if (hsProbe is null)
+		return OnMap(pt);
+	int hsBest = -1;
+	float hsBestT = 0.f, hsBestF = hpF, hsPickF = -1.f, hsPickT = 0.f;
+	AIFloat3 hsBestP = pt, hsPickP = pt;
+	for (int hsI = 0; hsI < 10; ++hsI) {
+		const float hsF = hpF - 0.1f * float(hsI);
+		if (hsF < 0.099f)
+			break;
+		AIFloat3 hsP = Builder::gHomePos;
+		hsP.x = Builder::gHomePos.x + hsF * (hpFront.x - Builder::gHomePos.x);
+		hsP.z = Builder::gHomePos.z + hsF * (hpFront.z - Builder::gHomePos.z);
+		if (!OnMap(hsP))
+			continue;
+		const float hsT = CellAA(hsProbe, hsP, 1400.f);   // review 102: the cell around it, not its centre
+		if ((hsBest < 0) || (hsT < hsBestT)) {
+			hsBest = hsI;
+			hsBestT = hsT;
+			hsBestF = hsF;
+			hsBestP = hsP;
+		}
+		if (hsT <= hsThr) {
+			hsPickF = hsF;
+			hsPickT = hsT;
+			hsPickP = hsP;
+			break;
+		}
+	}
+	if (hsBest < 0)
+		return OnMap(pt);
+	// review 102: OUT SLOWLY, IN AT ONCE. A point further out than the current one is taken only after the current one
+	// has stood clean for 20 s: AA that drops off the threat map unseen does not pull the patrol in and out.
+	const float hsNewF = (hsPickF >= 0.f) ? hsPickF : hsBestF;
+	if (gHpPtOk && (hsNewF > gHpPtF + 0.01f) && (ai.frame - gHpPtSince < 20 * SECOND)) {
+		const float hsOldT = CellAA(hsProbe, gHpPtC, 1400.f);
+		if (hsOldT <= hsThr) {
+			pt = gHpPtC;
+			gHpF = gHpPtF;
+			gHpThr = hsOldT;
+			gHpPtT = hsOldT;
+			gHpPtAt = ai.frame;
+			return OnMap(pt);
+		}
+	}
+	if (!gHpPtOk || (hsNewF < gHpPtF - 0.01f) || (hsNewF > gHpPtF + 0.01f))
+		gHpPtSince = ai.frame;
+	if (hsPickF >= 0.f) {
+		pt = hsPickP;
+		gHpF = hsPickF;
+		gHpThr = hsPickT;
+	} else {
+		pt = hsBestP;
+		gHpF = hsBestF;
+		gHpThr = hsBestT;
+	}
+	gHpPtAt = ai.frame;
+	gHpPtC = pt;
+	gHpPtF = gHpF;
+	gHpPtT = gHpThr;
+	gHpPtOk = true;
+	return OnMap(pt);
+}
+
+int gGgAt = -1;
+AIFloat3 gGgPos;
+float gGgR = 0.f;
+string gGgWhy = "";
+int gGgN = 0;
+int gGgTarget = -1;   // review 110: the unit aimed at, kept while it stays in a zone (no flapping between two)
+
+bool GgOn() { return ai.GetTunable("apex_gun_guard", TUNE_GUN_GUARD) > 0.f; }
+
+void GgGoal(AIFloat3 &out ggPos, float &out ggR)
+{
+	const float ggClR = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
+	ggPos = Builder::gHomePos;
+	ggR = ggClR * 2.f;
+	if (!GgOn() || !Builder::gHomeSet)
+		return;
+	if ((gGgAt >= 0) && (ai.frame < gGgAt + 2 * SECOND)) {
+		ggPos = gGgPos;
+		ggR = gGgR;
+		return;
+	}
+	gGgAt = ai.frame;
+	AIFloat3 ggFront;
+	const bool ggFrontOk = (Builder::ArmyFront(ggFront) >= 0.f) && OnMap(ggFront);
+	array<AIFloat3> ggZone;
+	ggZone.insertLast(Builder::gHomePos);
+	if (ggFrontOk)
+		ggZone.insertLast(ggFront);
+	array<Id>@ ggMates = ai.GetTeamIds();
+	for (uint ggM = 0; (ggMates !is null) && (ggM < ggMates.length()); ++ggM) {
+		const int ggMate = int(ggMates[ggM]);
+		if (ggMate == ai.teamId)
+			continue;
+		const float ggHx = ai.ReadTeamValue(ggMate, "homex", -1.f);
+		const float ggHz = ai.ReadTeamValue(ggMate, "homez", -1.f);
+		if ((ggHx >= 0.f) && (ggHz >= 0.f))
+			ggZone.insertLast(AIFloat3(ggHx, 0.f, ggHz));
+	}
+	const float ggZoneR = ai.GetTunable("apex_gun_guard_r", TUNE_GUN_GUARD_R);
+	const float ggBigM = ai.GetTunable("apex_gun_guard_m", TUNE_GUN_GUARD_M);
+	const AIFloat3 ggRef = ggFrontOk ? ggFront : Builder::gHomePos;
+	int ggDef = -1;
+	int ggId = -1;
+	bool ggKept = false;
+	float ggBestD = 1.0e9f;
+	AIFloat3 ggBestP = Builder::gHomePos;
+	// review 110: no further forward than our front -- the zone around it is ours to hold, not past it into their AA
+	const float ggFrontF = ggFrontOk ? Military::ForwardFraction(ggFront) : 1.f;
+	const int ggN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int ggE = 0; ggE < ggN; ++ggE) {
+		const int ggD = aiEnemyMgr.GetEnemyUnitDefAt(ggE);
+		if (!Catalog::ValidId(ggD) || Catalog::gFlyer[ggD] || !Catalog::gMobile[ggD] || Catalog::gSub[ggD])
+			continue;
+		if ((Catalog::gCostM[ggD] < ggBigM) && (Market::DefTier(ggD) < 3))
+			continue;
+		const int ggLos = aiEnemyMgr.GetEnemyUnitLosAt(ggE);
+		if ((ggLos < 0) || ((ggLos & (4 | 8 | 32 | 64)) != 0) || ((ggLos & 3) == 0))
+			continue;
+		const AIFloat3 ggP = aiEnemyMgr.GetEnemyUnitPosAt(ggE);
+		if (!OnMap(ggP))
+			continue;
+		bool ggIn = false;
+		for (uint ggZ = 0; (ggZ < ggZone.length()) && !ggIn; ++ggZ)
+			ggIn = (ggP.distance2D(ggZone[ggZ]) <= ggZoneR);
+		if (!ggIn || (Military::ForwardFraction(ggP) > ggFrontF + 0.05f))
+			continue;
+		const int ggU = int(aiEnemyMgr.GetEnemyUnitIdAt(ggE));
+		const float ggDist = ggP.distance2D(ggRef);
+		if (ggKept || ((ggU != gGgTarget) && (ggDist >= ggBestD)))
+			continue;
+		ggKept = (ggU == gGgTarget);
+		ggBestD = ggDist;
+		ggDef = ggD;
+		ggId = ggU;
+		ggBestP = ggP;
+	}
+	gGgTarget = ggId;
+	string ggWhy = "home";
+	if (ggDef >= 0) {
+		ggPos = ggBestP;
+		ggR = ggClR;
+		ggWhy = Catalog::Def(ggDef).GetName();
+	} else {
+		AIFloat3 ggPt;
+		if (ggFrontOk && HeavyPatrolPoint(ggPt)) {
+			ggPos = ggPt;
+			ggWhy = "front";
+		}
+	}
+	if ((ggWhy != gGgWhy) || (ggPos.distance2D(gGgPos) > 600.f)) {
+		++gGgN;
+		AiLog(Factory::T() + "apex: gun-guard t=" + ai.teamId + " at=" + int(ggPos.x) + "," + int(ggPos.z)
+			+ " target=" + ggWhy + " cost=" + ((ggDef >= 0) ? int(Catalog::gCostM[ggDef]) : 0)
+			+ " home=" + int(ggPos.distance2D(Builder::gHomePos)) + " n=" + gGgN);
+	}
+	gGgPos = ggPos;
+	gGgR = ggR;
+	gGgWhy = ggWhy;
+}
+
+// At home, or (110) every member within r of where it waited.
+bool NaAtWait(IUnitTask@ t, float r)
+{
+	if (Military::JwHome(t, r))
+		return true;
+	if (!GgOn() || (gGgAt < 0) || (ai.frame - gGgAt > 5 * SECOND) || (t is null) || t.IsDead())   // review 110: stale
+		return false;
+	array<CCircuitUnit@>@ on = t.GetUnits();
+	if ((on is null) || (on.length() == 0))
+		return false;
+	const float awR = (gGgR > r) ? gGgR : r;
+	for (uint i = 0; i < on.length(); ++i) {
+		if ((on[i] !is null) && (on[i].GetPos(ai.frame).distance2D(gGgPos) > awR))
+			return false;
+	}
+	return true;
+}
+
+// Gunship raids under WAIT hunt only around home -- (110) around where they wait.
 void NaHoldGunships()
 {
-	const float homeR = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R) * 2.f;
+	AIFloat3 ggAt;
+	float ggR;
+	GgGoal(ggAt, ggR);
 	for (uint i = 0; i < Military::gSquads.length(); ++i) {
 		IUnitTask@ t = Military::gSquads[i];
 		if ((t is null) || t.IsDead() || (t.GetFightType() != int(Task::FightType::RAID)))
 			continue;
 		if (NaAirTask(t))
-			t.SetRaidGoal(Builder::gHomePos, homeR);
+			t.SetRaidGoal(ggAt, ggR);
 	}
 }
 

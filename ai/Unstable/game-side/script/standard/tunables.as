@@ -2176,3 +2176,9 @@ const float TUNE_SPILL_OUTGROWN = 0.f;   // script: manager/brain/market/product
 const float TUNE_TECHCAND_DIAG = 0.f;   // script: manager/brain/market/want_tech.as
 const float TUNE_UNIT_COVER = 1.f;   // script: manager/brain/market/coverage.as
 const float TUNE_WANTTEST = 0.f;   // script: manager/brain/market/wanttest.as
+// PR #15 110 + 102 (ANikoliouk): waiting gunships guard behind the front
+const float TUNE_HEAVY_PATROL_FRAC = 0.8f;
+const float TUNE_HEAVY_PATROL_THR = 0.05f;   // the patrol point: furthest toward the front (from apex_heavy_patrol_frac, 0.1 steps) whose air threat (CellAA over 1,400) is at most this, else the least; moves out only after 20 s clean; < 0 = the fixed point
+const float TUNE_GUN_GUARD = 1.f;
+const float TUNE_GUN_GUARD_R = 2500.f;   // [elmos] how near a base or our front a big enemy unit must be
+const float TUNE_GUN_GUARD_M = 1500.f;   // [metal] least cost of a big enemy unit (or tier 3)
