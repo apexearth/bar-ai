@@ -92,6 +92,31 @@ CBuilderManager::~CBuilderManager()
 	}
 }
 
+#if CIRCUIT_TASK_REGISTRY
+namespace {
+// MilitaryManager's guard for the builder handlers: the 2026-12-22 segfault was a builder's UnitIdle through a task
+// pointer that was not a live task. Never dereference `task` here.
+bool IsWorkerTaskStale(CCircuitAI* circuit, CCircuitUnit* unit, const IUnitTask* task, const char* at)
+{
+	const IUnitTask::SLiveness live = IUnitTask::Probe(task);
+	if (live.live) {
+		return false;
+	}
+	static int staleHits = 0;
+	const int n = ++staleHits;
+	if ((n <= 20) || (n % 100 == 0)) {
+		const int frame = circuit->GetLastFrame();
+		circuit->LOG("apex STALETASK: at=worker-%s unit=%s id=%i taskFrame=%i frame=%i age=%i task=%p"
+				" lastType=%s sub=%i known=%i hits=%i",
+				at, unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(),
+				unit->GetTaskFrame(), frame, frame - unit->GetTaskFrame(), (const void*)task,
+				IUnitTask::TypeName(live.type), live.sub, int(live.known), n);
+	}
+	return true;
+}
+} // namespace
+#endif
+
 void CBuilderManager::InitHandlers()
 {
 	/*
@@ -142,14 +167,40 @@ void CBuilderManager::InitHandlers()
 		//        Can cause idle builder, but Watchdog should catch it eventually.
 		//        Unfortunately can't use EVENT_COMMAND_FINISHED because there is no unique commandId like unitId
 		if (this->circuit->GetLastFrame() > unit->GetTaskFrame()/* + FRAMES_PER_SEC*/) {
+#if CIRCUIT_TASK_REGISTRY
+			if (IsWorkerTaskStale(this->circuit, unit, unit->GetTask(), "idle")) {
+				return;
+			}
+#endif
 			unit->GetTask()->OnUnitIdle(unit);
 		}
 	};
-	auto workerDamagedHandler = [](CCircuitUnit* unit, CEnemyInfo* attacker) {
+	auto workerDamagedHandler = [this](CCircuitUnit* unit, CEnemyInfo* attacker) {
+#if CIRCUIT_TASK_REGISTRY
+		if (IsWorkerTaskStale(this->circuit, unit, unit->GetTask(), "damaged")) {
+			return;
+		}
+#endif
 		unit->GetTask()->OnUnitDamaged(unit, attacker);
 	};
 	auto workerDestroyedHandler = [this](CCircuitUnit* unit, CEnemyInfo* attacker) {
 		IUnitTask* task = unit->GetTask();
+#if CIRCUIT_TASK_REGISTRY
+		if (IsWorkerTaskStale(this->circuit, unit, task, "destroyed")) {
+			// the task calls and the NIL test read *task; the accounting still runs, as in MilitaryManager
+			--buildAreas[unit->GetArea()][unit->GetCircuitDef()];
+			DelBuildPower(unit);
+			this->circuit->GetMilitaryManager()->DelResponse(unit);
+			workers.erase(unit);
+			costQueries.erase(unit);
+			if (unit->GetCircuitDef()->IsAbleToAssist()) {
+				--assistCount;
+			}
+			RemoveBuildList(unit, 0);
+			UnitRemoved(unit, UseAs::BUILDER);
+			return;
+		}
+#endif
 		task->OnUnitDestroyed(unit, attacker);  // can change task
 		unit->GetTask()->RemoveAssignee(unit);  // Remove unit from IdleTask
 
