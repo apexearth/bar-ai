@@ -165,7 +165,7 @@ class Game:
             elif tag == "STATS":
                 self.team(kv["team"], ally=int(kv["ally"]))
                 out.append(["s", int(kv["frame"]), int(kv["team"]), {k: kv[k] for k in
-                            ("mArmy", "mEco", "mDefence", "mex", "mKillMobile", "mLostMobile", "mBuiltReal") if k in kv}])
+                            ("mArmy", "mEco", "mDefence", "mex", "mKillMobile", "mLostMobile", "mBuiltReal", "metalProduced", "energyProduced") if k in kv}])
             elif tag == "ECO":
                 # dev_eco_view.lua, every 5 game seconds: bank, storage, income, spending for metal then energy
                 try:
@@ -195,6 +195,10 @@ class Game:
                     out.append(["n", int(kv["frame"]), int(kv["team"]), counts])
                 except (KeyError, ValueError):
                     pass    # a malformed line costs one 10 s sample; the panel keeps the previous one
+            elif tag == "WASTE" and "mMade" in kv:
+                # income summed each second by dev_team_income, every minute, the same clock for every team; the
+                # STATS totals read the engine's 15 s team history, each team stale by a different amount
+                out.append(["w", int(kv["frame"]), int(kv["team"]), float(kv["mMade"]), float(kv.get("eMade", 0))])
             elif tag == "NAME":
                 self.team(kv["team"], name=body.split("name=", 1)[1].strip())
             elif tag == "START":
