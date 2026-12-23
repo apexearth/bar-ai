@@ -1170,6 +1170,12 @@ void WorkingLathe()
 int gEarnAt = -999999;
 bool gOutEarn = true;
 float gEarnOurs = 0.f, gEarnTheirs = 0.f;
+// apex-patch (local) 238: the per-seat army share applies in team games only; 1v1 keeps today's tests
+bool TeamArmyShareOn()
+{
+	return (ai.GetTunable("apex_team_army_share", TUNE_TEAM_ARMY_SHARE) > 0.5f) && (ai.GetTeamIds().length() > 1);
+}
+
 bool WeOutEarnThem()
 {
 	if (ai.frame < gEarnAt + 10 * SECOND)
@@ -1198,7 +1204,10 @@ bool WeOutEarnThem()
 		if ((gOwnCount[d] > 0) && !Catalog::gMobile[d] && (Catalog::gExtractsM[d] > 0.f))
 			gEarnOurs += float(gOwnCount[d]) * Catalog::gExtractsM[d];
 	}
-	gOutEarn = gEarnOurs >= gEarnTheirs;
+	// apex-patch (local) 238: a team game compares this seat's extraction with its share of the enemy's
+	// ACCEPTED: allies unpublished in the first seconds -> AnswerShare 1/N (cached 5 s), a looser test for up to 5 s while the enemy army seen is still ~0
+	const float tasWo = TeamArmyShareOn() ? AnswerShare() : 1.f;
+	gOutEarn = gEarnOurs >= gEarnTheirs * tasWo;
 	return gOutEarn;
 }
 
@@ -1339,7 +1348,10 @@ bool ArmyShortOfFoe()
 	if (gFoeOutgunsAt == ai.frame)
 		return gFoeOutguns;
 	gFoeOutgunsAt = ai.frame;
-	const float need = Military::EnemyArmyCost() * ai.GetTunable("apex_match_ratio", TUNE_MATCH_RATIO);
+	// apex-patch (local) 238: a team game owes this seat its share of the enemy army, not all of it
+	// ACCEPTED: allies unpublished in the first seconds -> AnswerShare 1/N (cached 5 s), a looser test for up to 5 s while the enemy army seen is still ~0
+	const float tasAf = TeamArmyShareOn() ? AnswerShare() : 1.f;
+	const float need = Military::EnemyArmyCost() * ai.GetTunable("apex_match_ratio", TUNE_MATCH_RATIO) * tasAf;
 	const float have = ArmyValue();
 	gFoeOutguns = need > have;
 	if (gFoeOutguns) {
@@ -4262,9 +4274,17 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		const bool handsBare = (ai.GetTunable("apex_con_bare_floor", 1.f) > 0.f)
 				&& (float(ConsOwnedAny() + ConsInFlightAny()) < ai.GetTunable("apex_con_base", TUNE_CON_BASE));
 		// apex-patch (local) 154: a rich bank waives only the army-share yield; the foe and fighter yields stay
+		// apex-patch (local) 238: with apex_team_army_share on, the yield fires below apex_con_yield_k of the army target
+		// share, with no gConFloorMul; an economy seat (gEcoRole, or the economy-only benchmark) keeps today's test
+		// ACCEPTED: the yield fires at a higher army share -> fewer extractors in the opening; Comet (4-11 vs 59) is the known failure, kept in check by k 0.8, handsBare and the rich-bank waiver; measured on the panel
+		const bool tasOn = TeamArmyShareOn() && !gEcoRole && !EcoOnly();
+		const float tasK = ai.GetTunable("apex_con_yield_k", TUNE_CON_YIELD_K);
+		const bool tasBehind = tasOn
+			? (Brain::ShareOf(Brain::ARMY) < Brain::TargetShare(Brain::ARMY) * tasK)
+			: (Brain::ShareOf(Brain::ARMY) * yieldMul < Brain::TargetShare(Brain::ARMY));
 		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || (!HandsRichOn() && (Brain::gSpentTotal > 1.f)
 			&& (float(ConsOwnedAny() + ConsInFlightAny()) >= yieldCons)
-			&& (Brain::ShareOf(Brain::ARMY) * yieldMul < Brain::TargetShare(Brain::ARMY))));
+			&& tasBehind));
 		const bool floorOn = !armyBehind;
 		if (!floorOn && (consNeedA > 0)) {
 			++gConFloorYieldN;

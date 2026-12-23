@@ -840,6 +840,8 @@ const float TUNE_PLAN_EXPLORE = 0.f;
 const float TUNE_NN_EXPLORE_TEAM = -1.f;   // [team] >= 0: that team is the explorer, the other plays normally (watched self-play)
 const float TUNE_GUNP_RULE = 1.f;   // [0..4] the forced-gun head's rule value (protect_nn.as); A/B 10-10
 const float TUNE_CON_RULE = 2.5f;   // [0.25..8] the constructor head's rule value (econet.as); docs/tunables.md
+const float TUNE_TEAM_ARMY_SHARE = 1.f;   // apex-patch (local) 238: on; [toggle 0/1] production.as, openrace.as: in a team game the con-floor yield, WeOutEarnThem, ArmyShortOfFoe and the open race compare this seat's army and income with its share of the answer (AnswerShare) instead of the whole enemy side
+const float TUNE_CON_YIELD_K = 0.8f;   // apex-patch (local) 238: [0.2..1.5] production.as: with apex_team_army_share on, the con floor yields to army while ShareOf(ARMY) < TargetShare(ARMY) x this
 const float TUNE_PLAN_FORCE = -1.f;   // [plan] >= 0: every team plays that plan (0 NORMAL 1 T3 2 MISSILE 3 ARTY 4 MASS); an A/B instrument
 const float TUNE_TEAM_ARMY = 1.f;    // [plan] 0: no team-army operation (A/B instrument for the 10-11 team army)
 
