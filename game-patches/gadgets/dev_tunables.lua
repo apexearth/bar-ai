@@ -93,6 +93,11 @@ local NAMES = {
 	"apex_def_sight_share",        -- protect_measured.as: sightings count at the recent loss share (1; 0 off)
 	"apex_def_sight_floor",        -- protect_measured.as: floor of that share (0.25)
 	"apex_t2_spread",              -- protect_fill.as: each nearby standing T2+ gun multiplies a T2 site's value (0.5; 1 off)
+	"apex_gun_guard",              -- nnair.as: waiting gunships guard behind the front (1; 0 home as before)
+	"apex_gun_guard_r",            -- nnair.as: how near a base or our front a big enemy unit must be (2500)
+	"apex_gun_guard_m",            -- nnair.as: least cost of that unit (1500)
+	"apex_heavy_patrol_frac",      -- nnair.as: patrol point as a fraction of home->front (0.8)
+	"apex_heavy_patrol_thr",       -- nnair.as: air threat allowed at the patrol point (0.05; <0 fixed point)
 	"apex_con_escort",
 	"apex_escort_max_cost",
 	"apex_mex_cover_floor",
