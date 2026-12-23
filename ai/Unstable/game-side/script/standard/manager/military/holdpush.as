@@ -88,6 +88,16 @@ int gHopRestTo = 0;                  // apex-patch (local) 211: no team push bef
 int gHopUnderPub = -1;                // ... the seen list's publication the team ratio was first under the end line on, -1 none
 bool gHopWinOn = false;               // apex-patch (local) 212: the hold point is apex_hold_ahead_win ahead of the towers
 int gHopWinAt = -1;                   // ... the state it should be in has differed since this frame, -1 none
+// apex-patch (local) 246: WHERE A WINNING PUSH STOOD (user 2026-12-22: the front lagged the army 5-10 min in won games; "hold
+// where the push stood"; spec docs/superpowers/specs/2026-12-22-apex-front-follows-army-design.md). During a push the seat's
+// middle, the most forward it got on ground still ours, ground-connected to its lane and within apex_hold_stand_side of
+// the line from the lane to them; after the push the hold point stays there while it is ours and the front is winning.
+AIFloat3 gHopStand;
+bool gHopStandOk = false;
+AIFloat3 gHopStandLane;               // the lane it was taken for
+int gHopStandLoseAt = -1;             // the front has not been winning since this frame, -1 = it is
+int gHopStandLogAt = 0;
+int gHopStandUseLogAt = 0;
 int gHopLogAt = 0;
 int gHopGiftAt = 0;
 int gHopGiftLogAt = 0;
@@ -430,6 +440,79 @@ bool HopLane(AIFloat3& out hopP)
 	return true;
 }
 
+// apex-patch (local) 246: a point's share of the way from this seat's home to the enemy anchor, for the log
+float HopStandFwd(const AIFloat3& in hsfP)
+{
+	if (!Builder::gHomeSet)
+		return 0.f;
+	const AIFloat3 hsfE = Front::FoeAnchor();
+	const float hsfDx = hsfE.x - Builder::gHomePos.x;
+	const float hsfDz = hsfE.z - Builder::gHomePos.z;
+	const float hsfSq = hsfDx * hsfDx + hsfDz * hsfDz;
+	if (!OnMap(hsfE) || (hsfSq < 1.f))
+		return 0.f;
+	return ((hsfP.x - Builder::gHomePos.x) * hsfDx + (hsfP.z - Builder::gHomePos.z) * hsfDz) / hsfSq;
+}
+
+// apex-patch (local) 246
+void HopStandDrop(const string &in hsdWhy)
+{
+	if (!gHopStandOk)
+		return;
+	gHopStandOk = false;
+	gHopStandLoseAt = -1;
+	AiLog(Factory::T() + "apex: hold-stand t=" + ai.teamId + " ev=drop why=" + hsdWhy
+		+ " at=" + int(gHopStand.x) + "," + int(gHopStand.z) + " fwd=" + formatFloat(HopStandFwd(gHopStand), "", 0, 2)
+		+ " lane=" + int(gHopStandLane.x) + "," + int(gHopStandLane.z));
+}
+
+// apex-patch (local) 246: during a push, this seat's middle becomes the stand when it is further toward them than the lane
+// and the stand, on ground not theirs, ground-connected to the lane and in its corridor. Never backward (a ratchet), except
+// that a stand taken for another lane is replaced.
+void HopStandNote(bool hsnOk, float hsnX, float hsnZ)
+{
+	if (!hsnOk || (gHopPhase != HOP_GO) || gFalToOk || !gHopAtOk || !gHopLaneOk
+		|| (ai.GetTunable("apex_hold_stand", TUNE_HOLD_STAND) <= 0.f))
+		return;
+	const AIFloat3 hsnM(hsnX, 0.f, hsnZ);
+	const AIFloat3 hsnL = gHopLaneCur;
+	const AIFloat3 hsnE = Front::FoeAnchor();
+	if (!OnMap(hsnM) || !OnMap(hsnL) || !OnMap(hsnE))
+		return;
+	const float hsnMe = hsnM.distance2D(hsnE);
+	if (hsnMe >= hsnL.distance2D(hsnE))
+		return;
+	const float hsnDx = hsnE.x - hsnL.x;
+	const float hsnDz = hsnE.z - hsnL.z;
+	const float hsnSq = hsnDx * hsnDx + hsnDz * hsnDz;
+	if (hsnSq < 1.f)
+		return;
+	float hsnT = ((hsnM.x - hsnL.x) * hsnDx + (hsnM.z - hsnL.z) * hsnDz) / hsnSq;
+	if (hsnT < 0.f)
+		hsnT = 0.f;
+	if (hsnT > 1.f)
+		hsnT = 1.f;
+	const AIFloat3 hsnQ(hsnL.x + hsnDx * hsnT, 0.f, hsnL.z + hsnDz * hsnT);
+	if (hsnM.distance2D(hsnQ) > ai.GetTunable("apex_hold_stand_side", TUNE_HOLD_STAND_SIDE))
+		return;
+	const bool hsnOther = gHopStandOk && (gHopStandLane.distance2D(hsnL) > HOP_LANE_JUMP);
+	if (gHopStandOk && !hsnOther && (hsnMe >= gHopStand.distance2D(hsnE)))
+		return;
+	if ((ai.GetNetInflAt(hsnM) < -0.01f) || !ai.GroundConnected(hsnM, hsnL))
+		return;
+	gHopStand = hsnM;
+	gHopStand.y = ai.GetElevationAt(hsnM);
+	gHopStandOk = true;
+	gHopStandLane = hsnL;
+	gHopStandLoseAt = -1;
+	if (ai.frame >= gHopStandLogAt) {
+		gHopStandLogAt = ai.frame + 15 * SECOND;
+		AiLog(Factory::T() + "apex: hold-stand t=" + ai.teamId + " ev=set at=" + int(hsnM.x) + "," + int(hsnM.z)
+			+ " fwd=" + formatFloat(HopStandFwd(hsnM), "", 0, 2) + " lane=" + int(hsnL.x) + "," + int(hsnL.z)
+			+ " other=" + (hsnOther ? 1 : 0));
+	}
+}
+
 // The hold point: a step toward them from the forward-most ground turret the team has near the lane point.
 void HopPoint()
 {
@@ -508,6 +591,39 @@ void HopPoint()
 				const AIFloat3 hopQ = hopG + hopStep * (HOP_AHEAD / hopLen);
 				if (OnMap(hopQ) && ai.GroundConnected(hopQ, hopL))
 					gHopAt = hopQ;
+			}
+		}
+	}
+	// apex-patch (local) 246: the stand, while ours, on this lane, reachable and its front winning (or not winning for
+	// under apex_hold_stand_drop_s), is the hold point when it is further toward them than the tower's point
+	if (gHopStandOk) {
+		if (ai.GetTunable("apex_hold_stand", TUNE_HOLD_STAND) <= 0.f)
+			HopStandDrop("off");
+		else if (ai.GetNetInflAt(gHopStand) < -0.01f)
+			HopStandDrop("lost");
+		else if (gHopStandLane.distance2D(hopL) > HOP_LANE_JUMP)
+			HopStandDrop("lane");
+		else if (!ai.GroundConnected(gHopStand, hopL))
+			HopStandDrop("path");
+	}
+	if (gHopStandOk) {
+		gHopStandLane = hopL;   // review 246: the lane creeps forward in steps under the jump; the test is against the last one, not the sum
+		if (gFrWin)
+			gHopStandLoseAt = -1;
+		else if (gHopStandLoseAt < 0)
+			gHopStandLoseAt = ai.frame;
+		else if (float(ai.frame - gHopStandLoseAt)
+				>= ai.GetTunable("apex_hold_stand_drop_s", TUNE_HOLD_STAND_DROP_S) * float(SECOND))
+			HopStandDrop("lose");
+	}
+	if (gHopStandOk) {
+		const AIFloat3 hsuE = Front::FoeAnchor();
+		if (OnMap(hsuE) && (gHopStand.distance2D(hsuE) < gHopAt.distance2D(hsuE))) {
+			gHopAt = gHopStand;
+			if (ai.frame >= gHopStandUseLogAt) {
+				gHopStandUseLogAt = ai.frame + 30 * SECOND;
+				AiLog(Factory::T() + "apex: hold-stand t=" + ai.teamId + " ev=use at=" + int(gHopStand.x) + "," + int(gHopStand.z)
+					+ " fwd=" + formatFloat(HopStandFwd(gHopStand), "", 0, 2) + " win=" + (gFrWin ? 1 : 0));
 			}
 		}
 	}
@@ -1197,6 +1313,7 @@ void HopTick()
 		gHopRezOk = false;
 		gHopRU.resize(0);
 		gHopGone.resize(0);
+		gHopStandOk = false;   // apex-patch (local) 246
 		FalStop();   // apex-patch (local) 191
 		FrStop();   // apex-patch (local) 204
 		BtTick();   // apex-patch (local) 184: gives the heavies back
@@ -1264,6 +1381,7 @@ void HopTick()
 	if (hopFal)
 		FalRead(hopL);   // 204: before HopRead, which needs to know whether this seat answers an alarm
 	HopRead(hopL);
+	HopStandNote(hopW > 1.f, hopPx, hopPz);   // apex-patch (local) 246: the phase of this tick, the middle of this seat
 	FrCall();   // 204: a front's attack takes the raid squads' units, after the alarm's say
 	FrSense();   // 204: this seat's army at each front, and whether it answers an alarm
 	HopSeat();
@@ -1283,6 +1401,7 @@ void HopTick()
 			+ " theirs=" + int(FoeArmyM()) + " foeSeen=" + int(FoeSeenM()) + " alarm=" + (FalAlarm() ? ("t" + gFalSeat) : "-")   // 210
 			+ " hold=" + (gHopAtOk ? (int(gHopAt.x) + "," + int(gHopAt.z)) : "-")
 			+ " lane=" + gHopLaneSrc
+			+ " stand=" + (gHopStandOk ? (int(gHopStand.x) + "," + int(gHopStand.z)) : "-")   // 246
 			+ " to=" + (gHopToOk ? (int(gHopTo.x) + "," + int(gHopTo.z)) : "-")
 			+ " groups=" + gHopT.length() + " mainM=" + int(hopM) + " nearM=" + int(hopN)
 			+ " armyFirst=" + (HopArmyFirst() ? 1 : 0) + " rezShort=" + (HopRezShort() ? 1 : 0));

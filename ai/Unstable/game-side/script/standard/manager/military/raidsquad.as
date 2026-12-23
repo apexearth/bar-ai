@@ -108,7 +108,20 @@ bool RsqDef(const CCircuitDef@ rsqDef)
 
 bool RsqRealLane(const AIFloat3& in rsqL)
 {
-	return OnMap(rsqL) && (ForwardFraction(rsqL) >= RSQ_FRONT_F);
+	// apex-patch (local) 246: measured from this seat's own home toward the enemy anchor. ForwardFraction's origin is the
+	// holdings' centroid, which outposts drag across the map, so a corner seat's base rim read 0.57 and passed (t0 at
+	// 1728,896, 1000 from home): its army held in its base instead of at a teammate's front.
+	if (!OnMap(rsqL))
+		return false;
+	if ((ai.GetTunable("apex_lane_real_home", TUNE_LANE_REAL_HOME) > 0.f) && Builder::gHomeSet) {
+		const AIFloat3 rrlE = Front::FoeAnchor();
+		const float rrlDx = rrlE.x - Builder::gHomePos.x;
+		const float rrlDz = rrlE.z - Builder::gHomePos.z;
+		const float rrlSq = rrlDx * rrlDx + rrlDz * rrlDz;
+		if (OnMap(rrlE) && (rrlSq >= 1.f))
+			return ((rsqL.x - Builder::gHomePos.x) * rrlDx + (rsqL.z - Builder::gHomePos.z) * rrlDz) / rrlSq >= RSQ_FRONT_F;
+	}
+	return ForwardFraction(rsqL) >= RSQ_FRONT_F;
 }
 
 // within 600 of any seat's real front
