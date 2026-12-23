@@ -98,6 +98,11 @@ local NAMES = {
 	"apex_gun_guard_m",            -- nnair.as: least cost of that unit (1500)
 	"apex_heavy_patrol_frac",      -- nnair.as: patrol point as a fraction of home->front (0.8)
 	"apex_heavy_patrol_thr",       -- nnair.as: air threat allowed at the patrol point (0.05; <0 fixed point)
+	"apex_lane_own",               -- posture.as: each seat holds the front nearest its own base (1; 0 one team lane)
+	"apex_lane_merge_r",           -- posture.as: seats this near a lower seat's lane stand on it (1500)
+	"apex_lane_choke_r",           -- posture.as: the team choke is held by a seat it lies ahead of within this (3500)
+	"apex_raid_massive_m",         -- posture.as: least metal of a raid that pulls a group off its front (3000)
+	"apex_raid_massive_x",         -- posture.as: and how many times what fights there already (2)
 	"apex_con_escort",
 	"apex_escort_max_cost",
 	"apex_mex_cover_floor",

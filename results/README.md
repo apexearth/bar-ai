@@ -232,6 +232,12 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 |---|---|---|---|---|---|---|
 | 2026-12-22 | [PR #15 110 gun-guard vs main, 8v8 Isthmus and 4v4 Comet](pr15-110/2026-12-22-pr-15-110-gun-guard-vs-main-8v8-isthmus-and-4v4-comet.md) | 12 | 3-0 | 6-3 | x1.35 | Does what it says. Isthmus: gun-guard moved the gunships ~15 times a game (9 to the front, 5 to a unit); metal killed by our gunships 7k -> 13k a game, gunship metal built 64k -> 100k, none lost in either arm (they rarely fight at all, a separate problem). Comet: few gunships built, 0.2 moves a game; gg 3W 0L 3 cap, main1 3W 2L 1 cap. No crash or script error in 12 gg games. Merged at apexearth's word 12-22. |
 
+## pr15-114
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-22 | [PR #15 114 own lanes vs main, 4v4 Comet and 8v8 Isthmus](pr15-114/2026-12-22-pr-15-114-own-lanes-vs-main-4v4-comet-and-8v8-isthmus.md) | 12 | 4-0 | 7-1 | x1.64 | RISKY, taken in at apexearth's word 12-22 ('seems to be working' from the gameview; not super validated). Lanes formed: ~60 distinct lane points a game, chokes and merges logged. Comet: lo 4W 0L 2 cap vs main1 3W 2L 1 cap; income at 20 min 508/234 vs 412/303; lost 331k vs 434k. Isthmus: all capped; lost 453k vs 514k, killed 275k vs 262k. One lo Isthmus game (s2) crashed at minute 27: SIGSEGV in CBuilderManager::UnitIdle's handler, not explained, the only crash in 33 PR #15 test games. |
+
 ## pr15-131
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
