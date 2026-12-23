@@ -53,6 +53,7 @@ const int RGK_NONE = 0;
 const int RGK_PLAIN = 1;
 const int RGK_SUPER = 2;
 int gRgnKind = RGK_NONE;
+int gRgnPbKeep = 0;   // apex-patch (local) 276: orders the 178 hoist took (decide.as) for a due cannon the production pick would have dropped, since game start
 
 // apex-patch (local) 266: a def of the kind that is due, for the elected seat. With the switch off it is IsSuperGun, as 178 asked.
 // Our own orphaned frame's def is due whatever its kind (the seat takes it up first).
@@ -263,7 +264,8 @@ void BigGunTick()
 			+ " due=" + (rgnDue ? 1 : 0) + " kind=" + ((pgdKind == RGK_PLAIN) ? "plain" : ((pgdKind == RGK_SUPER) ? "super" : "-")) + " rise=" + ((rgnRiseT >= 0) ? ("t" + rgnRiseT) : "-")
 			+ " orphan=" + ((gRgnOrphDef > 0) ? 1 : 0)
 			+ " bill=" + int(rgnB) + " planBill=" + int(pgdPlainBill) + " why=" + (rgnOk ? "ok" : rgnWhy)
-			+ " gant=" + GtrGantKind());   // apex-patch (local) 209
+			+ " gant=" + GtrGantKind()   // apex-patch (local) 209
+			+ " pbKeep=" + gRgnPbKeep);   // apex-patch (local) 276
 	}
 }
 

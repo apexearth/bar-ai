@@ -1726,6 +1726,7 @@ const float TUNE_SUPER_GUN_AUTO = 1.f;
 const float TUNE_SUPER_GUN_M = 20000.f;
 const float TUNE_SUPER_GUN_EVERY = 5.f;   // [count] apex-patch (local) 178: the team's every this many-th long-range cannon is a super one, built by one elected seat (0 = bought on price by any seat, as before)
 const float TUNE_PLAIN_GUN_DUE = 1.f;   // [toggle 0/1] apex-patch (local) 266: the team's next plain long-range cannon is due as soon as none is rising, built by the elected seat whatever its price, and every plain cannon frame gets 203's crew (0 = 178 and 203 as before)
+const float TUNE_DUE_GUN_PB_KEEP = 1.f;   // [toggle 0/1] apex-patch (local) 276: the due cannon of the elected seat is not dropped by the production pick (0 = 266 as before)
 const float TUNE_SUPER_GUN_PAY_S = 300.f;   // [s] apex-patch (local) 178: a seat may build a super cannon when this much of its income, its bank and teammates' surplus cover it
 const float TUNE_BIG_GUNS = 1.f;   // [toggle 0/1] apex-patch (local) 203: cannon sites inside the forward limit and tried for the builder, no zero-want skip for the super cannon's order, a banned site after a dead super order, a crew for the team's rising super cannon, dead orders released (0 = 178, 99r and 99v as before)
 const float TUNE_BIG_GUN_CREW = 3.f;   // [count] apex-patch (local) 203: hands of one seat on the team's rising super cannon at most, its own builder included

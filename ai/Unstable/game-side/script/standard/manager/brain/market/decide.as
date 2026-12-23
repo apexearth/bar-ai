@@ -2867,11 +2867,14 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	array<Want@> ranked;
 	array<Want@> bgKeepW;   // apex-patch (local) 203
 	const bool esStrict = EcoSeatStrict();
+	const bool pbKeepOn = ai.GetTunable("apex_due_gun_pb_keep", TUNE_DUE_GUN_PB_KEEP) > 0.f;   // apex-patch (local) 276
+	array<Want@> pbKeptW;   // apex-patch (local) 276: due cannon wants the production pick would have dropped; only the 178 hoist may use them
 	for (uint i = 0; i < wants.length(); ++i) {
 		Want@ c = wants[i];
 		if ((c is null) || (c.value <= 0.f)) {
 			// apex-patch (local) 203: the elected seat's super cannon is hoisted for where it stands, not for its price (178); one the
-			// exposure charge or a thin gain priced at 0 would never reach the hoist. It joins the list after the scoring, at a nothing of
+			// exposure charge or a thin gain priced at 0 would never reach the hoist (apex-patch (local) 276: a small positive one the
+			// production pick drops is kept in ranked instead, pbKeptW). It joins the list after the scoring, at a nothing of
 			// a value (the zero-want skip drops it unless it is the hoisted order), for a builder that may stand at its site.
 			if ((c !is null) && (c.kind == WK_SUPER) && (c.def !is null) && OnMap(c.pos) && BgOn() && RgnMine()
 					&& RgnDueDef(int(c.def.id)) && !RecentlyRefused(unit, c) && (BgBuilderWhy(unit, int(c.def.id), c.pos) == "")
@@ -2879,7 +2882,10 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 				bgKeepW.insertLast(c);
 			continue;
 		}
-		if (ProdBrainDrops(c))
+		// apex-patch (local) 276: the elected seat's due cannon is not crossed off by the production pick (the count rule owes it, not its price)
+		if (pbKeepOn && (c.kind == WK_SUPER) && (c.def !is null) && RgnMine() && RgnDueDef(int(c.def.id))) {
+			pbKeptW.insertLast(c);
+		} else if (ProdBrainDrops(c))
 			continue;
 		if (planHand && !BbFree(c.kind))
 			continue;
@@ -3380,12 +3386,36 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			}
 			superPush = true;
 			why = "biggun";
+			for (uint pbCi = 0; pbCi < pbKeptW.length(); ++pbCi) {   // apex-patch (local) 276: an order the hoist took that the production pick would have dropped
+				if (pbKeptW[pbCi] is ranked[0]) {
+					++gRgnPbKeep;
+					break;
+				}
+			}
 			if (!BgOn()) {   // apex-patch (local) 203: with apex_big_guns the hold and the line come when the order is taken (below)
 				RgnOrdered();
 				AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " order " + ranked[0].def.GetName() + " at="
 					+ int(ranked[0].pos.x) + "," + int(ranked[0].pos.z) + " by=" + unit.circuitDef.GetName() + " #" + unit.id);
 			}
 			break;
+		}
+	}
+	// apex-patch (local) 276: a due cannon the hoist did not take (not elected, no site, an earlier push) is not an ordinary want: pre-276 it
+	// was not on the list at all, so it leaves ranked and the budget-hold snapshot here
+	if ((why != "biggun") && (pbKeptW.length() > 0)) {
+		for (uint pbRi = 0; pbRi < pbKeptW.length(); ++pbRi) {
+			for (uint pbRj = 0; pbRj < ranked.length(); ++pbRj) {
+				if (ranked[pbRj] is pbKeptW[pbRi]) {
+					ranked.removeAt(pbRj);
+					break;
+				}
+			}
+			for (uint pbSj = 0; pbSj < bdhSnap.length(); ++pbSj) {
+				if (bdhSnap[pbSj] is pbKeptW[pbRi]) {
+					bdhSnap.removeAt(pbSj);
+					break;
+				}
+			}
 		}
 	}
 	// COVER WHAT YOU JUST BUILT. A constructor that has just finished a mex is
