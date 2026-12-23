@@ -4380,6 +4380,17 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				+ " (aircon floor want=" + XaWant() + " have=" + gXaHaveN + " einc=" + int(Eco::EInc()) + ")");
 			return Catalog::Def(d);
 		}
+		// apex-patch (local) 252: the minimum of constructors whose build list holds a construction turret, a floor of its own (NhdMinWants):
+		// 180's count takes T2 hands, which list none, so a seat of T2 hands alone orders no hand that can rebuild a nano. Not under
+		// foeOutguns or the army yield: a seat that cannot rebuild its nanos is not helped by more army.
+		if (!ftrOwed && NhdMinWants(d, fac) && FloorUnderCap(d) && UpkeepFloorPasses(d, fac, slot)
+			&& Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97)) {
+			NhdNoteOrder(d, fac);
+			AiLog(Factory::T() + "apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
+				+ " (nano hands have=" + gNhdHave + " want=" + NhdMin() + ")");
+			return Catalog::Def(d);
+		}
 		// apex-patch (local) 180: the minimum of land and of air constructors, one at a time per kind (BkwConMinWants).
 		if (!ftrOwed && (handsBare || !foeOutguns) && BkwConMinWants(d) && FloorUnderCap(d) && UpkeepFloorPasses(d, fac, slot)
 			&& Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97)) {

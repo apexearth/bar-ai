@@ -4466,6 +4466,21 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 		}
 		MexFirstLog();
 	}
+	// apex-patch (local) 252: a seat with no plant that makes a hand able to build a construction turret, and none in flight, puts that
+	// plant first, over every hoist above (aa, ownt3, the converter floor, the spill rungs). After the last of them, so none moves it.
+	// Not over a live stall, defence, pen or cover hoist (they are the emergencies below). The hand is taken off a job in hand
+	// as any non-emergency hoist is: it waits only while hoistWaits holds (a walk to a live job the want does not outbid).
+	if ((why == "estall") || (why == "defpanic") || (why == "penned") || (why == "cover")) {
+		if (NhdPlantFirstOn() && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && NhdNoPlant())
+			NhdPfLog("emergency", "-", unit);
+	} else {
+		Want@ pfW = NhdPlantFirstWant(unit);
+		if (pfW !is null) {
+			ranked.insertAt(0, pfW);
+			floorPush = true;
+			why = "plantfirst";
+		}
+	}
 	Want@ top = (ranked.length() > 0) ? ranked[0] : null;
 	Want@ next = (ranked.length() > 1) ? ranked[1] : null;
 	// Only an emergency takes a hand off a job it is on: the stall, the
@@ -4608,7 +4623,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	}
 	// THE SEAT PLAN DECIDES (apex_seat_plan 1; todo/seat-plan.md): its job for this hand, unless an emergency or a
 	// defence kind under its share holds it; an economy start the plan did not admit is not taken.
-	if (SeatPlanOn() && !emergency && !(BgOn() && (why == "biggun"))) {   // apex-patch (local) 203: the plan's job does not replace the big cannon's order
+	if (SeatPlanOn() && !emergency && (why != "plantfirst") && !(BgOn() && (why == "biggun"))) {   // apex-patch (local) 203: the plan's job does not replace the big cannon's order
 		SeatPlanUpdate();
 		IUnitTask@ planT = SeatPlanDispatch(unit, ranked, top);
 		if (planT !is null)

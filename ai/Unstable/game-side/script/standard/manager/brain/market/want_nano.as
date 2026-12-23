@@ -847,5 +847,293 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 }
 int gNanoPaybackCut = 0, gNanoPaybackLogAt = 0;
 
+// apex-patch (local) 252 (spec docs/superpowers/specs/2026-12-22-apex-nano-hands-design.md): A SEAT NEVER LOSES THE MEANS TO BUILD NANOS.
+// A T2 hand lists no construction turret with the extra-units option off, so a seat that loses its plants and its T1 hands cannot rebuild
+// one (live game 2026-12-22, seat t7: 50 nanos lost, 6,400 metal banked, the lone T2 hand building converters). Two switches:
+// apex_plant_first (1): a seat that had a plant and has none that makes a hand able to build a turret, and none in flight, hoists the
+// plant want that makes one above every other hoist (decide.as, after the last one). apex_nano_hands_min (2): each seat keeps that many
+// mobile non-commander units whose build list holds a turret def; below it a standing plant orders one (production.as, beside 180's floor).
+// Prefix Nhd. Both switches 0 = today's path exactly.
+// ACCEPTED: the commander is neither counted nor sent (kept out of risky jobs, may be the D-gun); a seat with no hand but the commander keeps today's path.
+// ACCEPTED: a seat with no hand at all (the commander aside) orders nothing; the gadget may share units.
+// ACCEPTED: a T2 lab alone standing makes no hand without a turret in its list, so a seat with only that lab gets its T1 lab rebuilt first (a T2 lab listing a consul counts as a plant).
+// ACCEPTED: a seat that never had a plant (the opening) is not "plant first": the opening net owns that order. Nor is a seat that has not gone T2 given the hands floor.
+bool NhdPlantFirstOn()
+{
+	return ai.GetTunable("apex_plant_first", TUNE_PLANT_FIRST) > 0.f;
+}
+int NhdMin()
+{
+	return int(ai.GetTunable("apex_nano_hands_min", TUNE_NANO_HANDS_MIN));
+}
+
+// the nano def test of the loop in ProposeNano, minus the per-hand LatheObsoleteFor
+bool NhdNanoDef(int d)
+{
+	return Catalog::ValidId(d) && Catalog::gAvailable[d] && !Catalog::gMobile[d] && !Catalog::gSub[d] && !Catalog::gFloater[d]   // the land floor: a floating turret is no way to rebuild the land nanos
+		&& (Catalog::gBuildPower[d] > 0.f) && (Catalog::gBuildsList[d].length() == 0);
+}
+
+array<int> gNhdHandMemo;    // per def: -1 unknown, 0 no, 1 a mobile non-commander builder whose build list holds a turret def
+array<int> gNhdMakesMemo;   // per def: -1 unknown, 0 no, 1 a plant whose build list holds such a hand
+array<int> gNhdPickMemo;    // per plant def: -2 unknown, -1 none, else its cheapest such hand
+array<int> gNhdCapDefs;     // every def that is such a hand, for the counts
+void NhdMemoReady()
+{
+	const uint n = uint(Catalog::gDefCount + 1);
+	if ((gNhdHandMemo.length() == n) || (Catalog::gDefCount <= 0))
+		return;
+	gNhdHandMemo.resize(n);
+	gNhdMakesMemo.resize(n);
+	gNhdPickMemo.resize(n);
+	for (uint i = 0; i < n; ++i) {
+		gNhdHandMemo[i] = -1;
+		gNhdMakesMemo[i] = -1;
+		gNhdPickMemo[i] = -2;
+	}
+	gNhdCapDefs.resize(0);
+}
+bool NhdHandDef(int h)
+{
+	NhdMemoReady();
+	if (!Catalog::ValidId(h) || (gNhdHandMemo.length() == 0))
+		return false;
+	if (gNhdHandMemo[h] < 0) {
+		bool yes = Catalog::gAvailable[h] && Catalog::gMobile[h] && Catalog::gBuilder[h] && (Catalog::gCostM[h] > 1.f)
+			&& !Catalog::Def(h).IsRoleAny(Unit::Role::COMM.mask);
+		if (yes) {
+			yes = false;
+			const array<int>@ nb = Catalog::gBuildsList[h];
+			for (uint q = 0; (q < nb.length()) && !yes; ++q)
+				yes = NhdNanoDef(nb[q]);
+		}
+		gNhdHandMemo[h] = yes ? 1 : 0;
+		if (yes)
+			gNhdCapDefs.insertLast(h);
+	}
+	return gNhdHandMemo[h] == 1;
+}
+// every def decided once, so the counts see them all
+void NhdCapAll()
+{
+	NhdMemoReady();
+	if ((gNhdHandMemo.length() == 0) || (gNhdHandMemo[0] == 7))
+		return;
+	for (int h = 1; h <= Catalog::gDefCount; ++h)
+		NhdHandDef(h);
+	gNhdHandMemo[0] = 7;   // slot 0 is no def: the "all decided" mark
+}
+// this plant lists a hand able to build a construction turret
+bool NhdPlantMakes(int p)
+{
+	NhdMemoReady();
+	if (!Catalog::ValidId(p) || (gNhdMakesMemo.length() == 0))
+		return false;
+	if (gNhdMakesMemo[p] < 0) {
+		bool yes = !Catalog::gMobile[p] && !Catalog::gSub[p] && (Catalog::gBuildsList[p].length() > 0);
+		if (yes) {
+			yes = false;
+			const array<int>@ pb = Catalog::gBuildsList[p];
+			for (uint q = 0; (q < pb.length()) && !yes; ++q)
+				yes = NhdHandDef(pb[q]);
+		}
+		gNhdMakesMemo[p] = yes ? 1 : 0;
+	}
+	return gNhdMakesMemo[p] == 1;
+}
+// the cheapest such hand this plant lists: a T2 lab's own consul or fast constructor where it has one, else a T1 lab's constructor
+int NhdPickOf(int p)
+{
+	NhdMemoReady();
+	if (!Catalog::ValidId(p) || (gNhdPickMemo.length() == 0))
+		return -1;
+	if (gNhdPickMemo[p] == -2) {
+		int best = -1;
+		const array<int>@ pb = Catalog::gBuildsList[p];
+		for (uint q = 0; q < pb.length(); ++q) {
+			// what production.as's candidate loop drops before the 252 block is no pick: a rezzer, an armed builder, an amphibious one with no water
+			const int ph = pb[q];
+			if (NhdHandDef(ph) && !Catalog::gRezzer[ph] && (Catalog::gSurfT[ph] + Catalog::gAirT[ph] <= 0.01f)
+				&& !(Catalog::gAmphib[ph] && !Catalog::gFlyer[ph] && !MapHasWater()) && ((best < 0) || (Catalog::gCostM[pb[q]] < Catalog::gCostM[best])))
+				best = pb[q];
+		}
+		gNhdPickMemo[p] = best;
+	}
+	return gNhdPickMemo[p];
+}
+
+// ---- Part 1: plant first ----
+bool gNhdHadPlant = false;   // this seat has had a plant that makes such a hand
+int gNhdNoAt = -1000;
+bool gNhdNo = false;
+int gNhdOrphanDef = -1;      // an orphaned frame or idle order of such a plant: its def is the one to take up again
+int gNhdHoistAt = -1000000;   // the frame a plant-first want was last handed out
+bool NhdNoPlant()
+{
+	if (ai.frame - gNhdHoistAt < 5 * SECOND)
+		return false;   // one just handed out: its order is not in the ledger yet, and a second hand must not found a second plant
+	if (ai.frame - gNhdNoAt < 2 * SECOND)
+		return gNhdNo;
+	gNhdNoAt = ai.frame;
+	gNhdNo = false;
+	gNhdOrphanDef = -1;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || !NhdPlantMakes(int(f.circuitDef.id)))
+			continue;
+		gNhdHadPlant = true;   // a gantry alone does not make one: NhdPlantMakes is false for it
+		return false;
+	}
+	if (!gNhdHadPlant)
+		return false;
+	// in flight as AnyPlantInFlight reads it: not finished, not an order nobody walks to, not a crewless orphan frame
+	for (uint ci = 0; ci < ComLen(); ++ci) {
+		if ((gComState[ci] == CS_FINISHED) || !NhdPlantMakes(gComDef[ci]))
+			continue;
+		if ((gComState[ci] == CS_ORDERED) && (gComTask[ci] !is null) && (Requests::Workers(gComTask[ci]) == 0)) {
+			gNhdOrphanDef = gComDef[ci];
+			continue;
+		}
+		if (ComIsOrphan(ci)) {
+			gNhdOrphanDef = gComDef[ci];
+			continue;
+		}
+		return false;
+	}
+	gNhdNo = true;
+	return true;
+}
+string gNhdPfKey = "";
+int gNhdPfAt = 0;
+void NhdPfLog(const string &in why, const string &in def, CCircuitUnit@ unit)
+{
+	const string key = why + ":" + def;
+	if ((key == gNhdPfKey) && (ai.frame < gNhdPfAt))
+		return;
+	gNhdPfKey = key;
+	gNhdPfAt = ai.frame + 60 * SECOND;
+	AiLog(Factory::T() + "apex: plant-first t=" + ai.teamId + " def=" + def + " why=" + why + " by=" + unit.circuitDef.GetName() + " #" + unit.id);
+}
+// The plant want to hoist for this hand, or null: why in the log says which gate held it.
+Want@ NhdPlantFirstWant(CCircuitUnit@ unit)
+{
+	if (!NhdPlantFirstOn() || unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || !NhdNoPlant())
+		return null;
+	const int uid = int(unit.circuitDef.id);
+	const array<int>@ builds = Catalog::BuildsOf(uid);
+	int best = -1;
+	float bestK = 0.f;
+	bool backoff = false;
+	for (uint i = 0; i < builds.length(); ++i) {
+		const int d = builds[i];
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gSub[d] || Catalog::gFloater[d] || !NhdPlantMakes(d))
+			continue;   // a yard needs a wet site: left to today's path
+		// AbortBackoff is false for a plant: the abort streak itself (events.as), three fast aborts within 120 s
+		if ((d < int(Builder::gAbortStreak.length())) && (Builder::gAbortStreak[d] >= 3) && (ai.frame < Builder::gAbortAt[d] + 120 * SECOND)) {
+			backoff = true;
+			continue;
+		}
+		// an orphan of such a plant first (the ask folds onto it), then a T1 land lab, cheapest, then any plant
+		float k = Catalog::gCostM[d];
+		if ((PlantClass(d) != PC_LAND) || (PlantTier(d) > 1))
+			k += 1000000.f;
+		if (d == gNhdOrphanDef)
+			k -= 2000000.f;
+		if ((best < 0) || (k < bestK)) {
+			best = d;
+			bestK = k;
+		}
+	}
+	if (best < 0) {
+		NhdPfLog(backoff ? "backoff" : "nodef", "-", unit);
+		return null;
+	}
+	CCircuitDef@ pd = Catalog::Def(best);
+	const AIFloat3 ask = InteriorSite(EcoSiteFor(unit), Catalog::Def(uid));
+	AIFloat3 at = LatheSite(pd, Catalog::Def(uid), ask);
+	if (!OnMap(at))
+		at = ask;
+	if (!OnMap(at)) {
+		NhdPfLog("nosite", pd.GetName(), unit);
+		return null;
+	}
+	if (Builder::InEnemyReach(at)) {
+		NhdPfLog("reach", pd.GetName(), unit);
+		return null;
+	}
+	Want@ w = Want();
+	w.kind = WK_PLANT;
+	@w.def = pd;
+	w.pos = at;
+	ValueOf(best, 1.f, WalkSecTo(unit, at), Catalog::gBuildPower[uid], w);
+	if (w.value < 0.0001f)
+		w.value = 0.0001f;   // priced at nothing it is skipped as a zero want (decide.as), and this one is owed
+	NhdPfLog("hoist", pd.GetName(), unit);
+	gNhdHoistAt = ai.frame;
+	return w;
+}
+
+// ---- Part 2: keep nano-capable hands ----
+int gNhdHaveAt = -1000, gNhdHave = 0, gNhdPend = 0;
+int gNhdOrderAt = -1000000;
+void NhdCount()
+{
+	if (ai.frame - gNhdHaveAt < 2 * SECOND)
+		return;
+	gNhdHaveAt = ai.frame;
+	NhdCapAll();
+	gNhdHave = 0;
+	gNhdPend = 0;
+	for (uint i = 0; i < gNhdCapDefs.length(); ++i) {
+		const int h = gNhdCapDefs[i];
+		if (uint(h) < gOwnCount.length())
+			gNhdHave += gOwnCount[uint(h)];
+		gNhdPend += Brain::PendAnyOf(h);
+	}
+}
+string gNhdNhKey = "";
+int gNhdNhAt = 0;
+void NhdHandsLog(const string &in why, const string &in plant, const string &in def)
+{
+	const string key = "" + gNhdHave + "/" + NhdMin() + ":" + why + ":" + plant + ":" + def;
+	if ((key == gNhdNhKey) || (ai.frame < gNhdNhAt))
+		return;
+	gNhdNhKey = key;
+	gNhdNhAt = ai.frame + 5 * SECOND;
+	AiLog(Factory::T() + "apex: nano-hands t=" + ai.teamId + " have=" + gNhdHave + " want=" + NhdMin() + " plant=" + plant + " def=" + def + " why=" + why);
+}
+// This plant's hand d is the one the nano-hands floor orders now (the gates of 180's floor follow at the call).
+bool NhdMinWants(int d, CCircuitUnit@ fac)
+{
+	const int want = NhdMin();
+	if ((want <= 0) || !NhdHandDef(d) || (d != NhdPickOf(int(fac.circuitDef.id))))
+		return false;
+	if (!Factory::gHaveT2)
+		return false;   // the opening and the T1 game are 180's: its count is T1 hands, which all list a turret
+	if (!Catalog::gFlyer[d] && EcoSeatStrict())
+		return false;   // as 180: the economy seat keeps its air constructors only
+	NhdCount();
+	if (gNhdHave >= want)
+		return false;
+	const string pn = fac.circuitDef.GetName();
+	const string dn = Catalog::Def(d).GetName();
+	if ((Eco::MStor() > 0.f) && (Eco::MCur() < 0.05f * Eco::MStor())) {
+		NhdHandsLog("bank", pn, dn);
+		return false;
+	}
+	// one order at a time: until it finishes, or 60 s
+	if ((ai.frame - gNhdOrderAt < 5 * SECOND) || ((gNhdPend > 0) && (ai.frame - gNhdOrderAt < 60 * SECOND))) {
+		NhdHandsLog("pending", pn, dn);
+		return false;
+	}
+	return true;
+}
+void NhdNoteOrder(int d, CCircuitUnit@ fac)
+{
+	gNhdOrderAt = ai.frame;
+	++gNhdPend;
+	NhdHandsLog("order", fac.circuitDef.GetName(), Catalog::Def(d).GetName());
+}
+
 
 }  // namespace Market
