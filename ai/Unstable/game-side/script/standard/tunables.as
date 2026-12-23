@@ -2063,6 +2063,7 @@ const float TUNE_HOLD_STAND_DROP_S = 30.f;   // [seconds] apex-patch (local) 246
 const float TUNE_HOLD_STAND_SIDE = 2000.f;   // [elmos] apex-patch (local) 246: a stand is at most this far off the line from the lane to the enemy anchor
 const float TUNE_SEA_FRONT = 1.f;   // [toggle 0/1] apex-patch (local) 265: a sea seat's front is at sea until 260 lets it build land plants; its lane is not published meanwhile (0 = off)
 const float TUNE_SEA_FRONT_DWELL_S = 60.f;   // [s] apex-patch (local) 265: the sea/land front changes only after the new reading held this long
+const float TUNE_SEA_FRONT_FOE = 1.f;   // [toggle 0/1] apex-patch (local) 277: a sea seat's sea front is the nearest enemy fleet to home when one is known (0 = our own fleet's place, as 265)
 const float TUNE_SEEN_COUNT = 1.f;   // [toggle 0/1] apex-patch (local) 210: the attack decisions (the team push, the fronts, the alarm, the pressed test) count the enemy army seen now (in sight or on radar), radar dots at apex_blip_w, and only the towers that reach the front's route; production, anti-air and strikes keep the full estimate (0 = every reading as in 207)
 const float TUNE_SEEN_MEM_S = 0.f;   // [seconds] apex-patch (local) 210: an enemy unit that left our sight and radar still counts as seen this long
 const float TUNE_BLIP_W = 0.1f;   // apex-patch (local) 210: an unidentified radar dot counts this share of the mean armed ground unit (most dots are buildings, builders and rez bots)

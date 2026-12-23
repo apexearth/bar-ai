@@ -1692,10 +1692,65 @@ void FlPublishOff()
 	ai.PublishTeamValue(TV_FLB, -1.f);
 }
 
+// apex-patch (local) 277 (spec docs/superpowers/specs/2026-12-22-apex-sea-front-design.md section 11; user 2026-12-23: "sea front
+// should be pointing at the closest, enemy sea fleet next to its base"). Among the enemy warships known in this seat's sea
+// (gFlEsPos: seen, or remembered up to FL_GHOST_S), each ship's group is the ships within FL_FRONT_R of it, ships at the map origin skipped; a group
+// of at least FL_ALARM_MIN metal counts as a fleet, and the fleet whose metal-weighted middle is nearest home is the front.
+// ACCEPTED: enemy ships under FL_ALARM_MIN in every group leave the front at our own fleet's place (265), as one stray boat should.
+const float FL_FRONT_R = 800.f;    // ships this near each other are one fleet for the sea front
+int gFlFrontBy = -1;               // the last front source logged: 1 an enemy fleet, 0 our own fleet's place, -1 not yet
+// some remembered enemy ships carry the map origin as their place (seen in t277b: the front and 189's alarm both at 0,0); 277 skips them
+bool FlOriginPos(const AIFloat3& in ffoP)
+{
+	return (ffoP.x < 1.f) && (ffoP.z < 1.f);
+}
+bool FlFoeFleetNear(AIFloat3& out ffnP)
+{
+	ffnP = Builder::gHomePos;
+	if (!Builder::gHomeSet)
+		return false;
+	float ffnBest = -1.f;
+	for (uint ffnI = 0; ffnI < gFlEsPos.length(); ++ffnI) {
+		if (FlOriginPos(gFlEsPos[ffnI]))
+			continue;
+		float ffnM = 0.f, ffnX = 0.f, ffnZ = 0.f;
+		for (uint ffnJ = 0; ffnJ < gFlEsPos.length(); ++ffnJ) {
+			if (FlOriginPos(gFlEsPos[ffnJ]) || (gFlEsPos[ffnJ].distance2D(gFlEsPos[ffnI]) > FL_FRONT_R))
+				continue;
+			const float ffnS = Catalog::gCostM[gFlEsDef[ffnJ]];
+			ffnM += ffnS;
+			ffnX += ffnS * gFlEsPos[ffnJ].x;
+			ffnZ += ffnS * gFlEsPos[ffnJ].z;
+		}
+		if (ffnM < FL_ALARM_MIN)
+			continue;
+		const AIFloat3 ffnC(ffnX / ffnM, 0.f, ffnZ / ffnM);
+		const float ffnD = ffnC.distance2D(Builder::gHomePos);
+		if ((ffnBest < 0.f) || (ffnD < ffnBest)) {
+			ffnBest = ffnD;
+			ffnP = ffnC;
+		}
+	}
+	return ffnBest >= 0.f;
+}
+void FlFrontNote(int ffnBy)
+{
+	if (ffnBy == gFlFrontBy)
+		return;
+	gFlFrontBy = ffnBy;
+	AiLog(Factory::T() + "apex: sea-front-by t=" + ai.teamId + (ffnBy == 1 ? " foe" : " own") + " enemy-ships=" + gFlEsPos.length());
+}
+
 // apex-patch (local) 265: where this seat's war at sea stands, for its sea front: the alarm place, the main body's middle while
 // it sails or bombards, else the defend place; false before the fleet has a place.
 bool FlFrontPlace(AIFloat3& out ffpP)
 {
+	// apex-patch (local) 277: the nearest enemy fleet to home comes first; the 265 places below stand while none is known
+	if ((ai.GetTunable("apex_sea_front_foe", TUNE_SEA_FRONT_FOE) > 0.f) && FlFoeFleetNear(ffpP)) {
+		FlFrontNote(1);
+		return true;
+	}
+	FlFrontNote(0);
 	if (gFlAlarm && OnMap(gFlAlarmAt)) {
 		ffpP = gFlAlarmAt;
 		return true;
