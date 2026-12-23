@@ -1441,12 +1441,45 @@ bool HandsRichOn()
 }
 
 // the metal pull (Eco::MPull, the economy manager's pull) is under apex_hands_pull_frac of the income
-bool HandsRichPull()
+// (apex-patch (local) 251: the body is HandsRichPullToday; HandsRichPull below drops it while the spill rung 5 holds)
+bool HandsRichPullToday()
 {
 	// apex-patch (local) 169: a nearly full bank buys whatever the pull is (the builder caps still apply)
 	if (HandsRichOn() && (Eco::MStor() > 1.f) && (Eco::MCur() >= ai.GetTunable("apex_hands_full", TUNE_HANDS_FULL) * Eco::MStor()))
 		return true;
 	return HandsRichOn() && (Eco::MPull() < ai.GetTunable("apex_hands_pull_frac", TUNE_HANDS_PULL_FRAC) * Eco::MInc());
+}
+
+// apex-patch (local) 251 (spec 2026-12-22-apex-spill-rungs-design.md part 4, rung 5): OVERFLOW BUYS NANOS, NOT CONSTRUCTORS.
+// While rung 2 is open (the spill flag has stood on for its minutes) and apex_spill_hands is on, the rich-bank pull stops
+// at 180's floor: the constructors we own (ConsOwnedAny) are at or above the floor's want (BkwConWant). Below the floor, or
+// with the floor off (want 0: nothing says what "above" is), the pull is today's. 180's own floor orders are another path
+// and are kept. Cached per frame: ConsOwnedAny walks the owned defs and the readers ask many times a frame.
+// ACCEPTED: ConsOwnedAny counts land, air and T2 hands together, the floor's want is per kind (spec text).
+// ACCEPTED: ConsOwnedAny also counts rezzers, assist-only hands, sea hands and gCostM<=1 units and subtracts 229's outpost
+// constructors, while the floor's own per-kind count (BkwConCount) does not: e.g. 3 air hands and 0 land can refuse the pull,
+// and land hands then come only from 180's floor orders, one at a time.
+int gSphFrame = -1;
+bool gSphRefuse = false;
+bool SphRefusesCons()
+{
+	if (gSphFrame == ai.frame)
+		return gSphRefuse;
+	gSphFrame = ai.frame;
+	gSphRefuse = false;
+	if (ai.GetTunable("apex_spill_hands", TUNE_SPILL_HANDS) <= 0.f)
+		return false;
+	if (!RungOpen(2))
+		return false;
+	const int sphWant = BkwConWant();
+	gSphRefuse = (sphWant > 0) && (ConsOwnedAny() >= sphWant);
+	return gSphRefuse;
+}
+
+bool HandsRichPull()
+{
+	const bool sphToday = HandsRichPullToday();
+	return sphToday && !SphRefusesCons();
 }
 
 void HandsRichLog()
@@ -1460,10 +1493,13 @@ void HandsRichLog()
 		if (IsNanoTurret(hrOwn[hrI]))
 			hrNanos += gOwnCount[uint(hrOwn[hrI])];
 	const bool hrPause = HandsRichConvPause();   // apex-patch (local) 165: evaluated first, it sets the why
+	string sphWhy = gHcpWhy;
+	if (!hrPause && HandsRichPullToday() && SphRefusesCons())
+		sphWhy = "spill-nanos";   // apex-patch (local) 251: the pull would buy, rung 5 says nanos
 	AiLog(Factory::T() + "apex: hands-rich t=" + ai.teamId + " cur=" + int(Eco::MCur()) + " stor=" + int(Eco::MStor())
 		+ " inc=" + formatFloat(Eco::MInc(), "", 0, 1) + " pull=" + formatFloat(Eco::MPull(), "", 0, 1)
 		+ " cons=" + ConsOwnedAny() + " nanos=" + hrNanos + " on=1 buy=" + (HandsRichPull() ? 1 : 0)
-		+ " convPause=" + (hrPause ? 1 : 0) + " why=" + gHcpWhy);   // apex-patch (local) 165
+		+ " convPause=" + (hrPause ? 1 : 0) + " why=" + sphWhy);   // apex-patch (local) 165; 251: sphWhy
 }
 bool BankRich()
 {
