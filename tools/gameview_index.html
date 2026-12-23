@@ -9,7 +9,7 @@ th,td{text-align:left;padding:4px 10px;border-bottom:1px solid #222;white-space:
 th{color:#888;font-weight:500;position:sticky;top:45px;background:#111}
 tr.g{cursor:pointer}tr.g:hover{background:#1d1d1d}
 a.btn,button{background:#243;color:#dfd;border:1px solid #475;border-radius:3px;padding:3px 10px;font:inherit;cursor:pointer;text-decoration:none}button.stop{background:#422;color:#fdd;border-color:#744;padding:1px 8px;margin-left:8px}.err{color:#e55;margin-left:6px}
-.live{color:#4c4;font-weight:600}.A{color:#3b7bff}.B{color:#ff4a3d}.draw{color:#aaa}.bad{color:#e33}
+.live{color:#4c4;font-weight:600}.A{color:#3b7bff}.B{color:#ff4a3d}.draw{color:#aaa}.softA{color:#3b7bff;opacity:.6;font-style:italic}.softB{color:#ff4a3d;opacity:.6;font-style:italic}.bad{color:#e33}
 td.batch{color:#999}
 </style></head><body>
 <header><b>Games</b><input id="q" placeholder="filter: batch, map, AI, name…"><span id="n" style="color:#888"></span><span style="flex:1"></span><a class="btn" href="/new">New match</a></header>
@@ -26,7 +26,7 @@ function render(){
   document.getElementById('rows').innerHTML=rows.map(r=>`<tr class="g" data-id="${r.id}">
     <td>${r.kind==='live'?'<span class="live">● LIVE</span>'+(r.stop?'<button class="stop">Stop</button>':'')+'<span class="err">'+esc(errs[r.id]||'')+'</span>':''}</td><td class="batch">${esc(r.batch)}</td><td>${esc(r.name)}</td><td>${esc(r.map)}</td>
     <td>${esc(r.a||'')}${bon(r,0)}</td><td>${esc(r.b||'')}${bon(r,1)}</td><td>${esc(r.patch||'')}</td>
-    <td class="${r.winner||''}">${r.kind==='live'?'':esc(r.winner)}</td><td>${r.min?(+r.min).toFixed(1):''}</td>
+    <td class="${r.winner==='draw'&&r.soft?'soft'+r.soft:(r.winner||'')}" title="${r.winner==='draw'&&r.soft?'time ran out; ahead on metal income at the end':''}">${r.kind==='live'?'':(r.winner==='draw'&&r.soft?esc(r.soft)+' soft x'+r.softx:esc(r.winner))}</td><td>${r.min?(+r.min).toFixed(1):''}</td>
     <td class="${r.valid===false||r.crashed?'bad':''}">${esc(r.reason||'')}${r.crashed?' CRASH':''}${r.valid===false?' INVALID':''}</td><td>${ago(r.when)}</td></tr>`).join('');
 }
 document.getElementById('rows').onclick=async e=>{const tr=e.target.closest('tr.g');if(!tr)return;
