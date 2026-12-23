@@ -2917,3 +2917,15 @@ const float TUNE_OUTPOST_ISLE = 1.f;
 const float TUNE_ISTH_PLATEAU = 1.f;
 // apex-patch (local) 234: [toggle 0/1] outposts are founded and held on the team's extractors: ours and our allies' within 1,200 of each other count together, a seat founds only a group with at least one extractor of its own, never within apex_outpost_gap of an ally's published outpost, and the higher team id ends a duplicate; 0 = 233 as installed
 const float TUNE_OUTPOST_TEAM = 1.f;
+// apex-patch (local) 260: [toggle 0/1] a seat whose commander spawned on water (home height below 0) is a sea seat: T1 yard first, naval mandate whatever the quota, own T2 yard, no land or air plant until it has won the sea; 0 = the stack as installed
+const float TUNE_SEA_SEAT = 1.f;
+// apex-patch (local) 260: [s] a sea seat's first plant is a yard for at most this long after the seat is known; then the rule releases
+const float TUNE_SEA_SEAT_FIRST_S = 60.f;
+// apex-patch (local) 260: [s] a sea seat owes its own T2 yard this long after its own T1 yard first stood
+const float TUNE_SEA_T2_AFTER_S = 360.f;
+// apex-patch (local) 260: [toggle 0/1] while a sea seat owns a yard it proposes no land or air plant until SeaDominant; 0 = no hold
+const float TUNE_SEA_FIRST = 1.f;
+// apex-patch (local) 260: [metal] a sea seat's own navy metal must reach this before it counts as having won the sea by fleet
+const float TUNE_SEA_DOM_MIN = 3000.f;
+// apex-patch (local) 260: own navy metal must also reach this multiple of (known enemy wet metal x answer share)
+const float TUNE_SEA_DOM_RATIO = 1.5f;

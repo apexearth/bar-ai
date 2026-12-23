@@ -410,6 +410,171 @@ int NavHullDef()
 	return gNavHullDef;
 }
 
+// apex-patch (local) 260: SEA SEATS (spec docs/superpowers/specs/2026-12-22-apex-sea-seats-design.md, user-approved
+// 2026-12-22; BARb's sea seats open a yard at minute 2). A seat whose commander SPAWNED on water (home height < 0, set by
+// the start-spread DLL 245b or by the lobby) opens with a T1 shipyard, holds the naval mandate whatever the quota, owes
+// its OWN T2 yard apex_sea_t2_after_s after its T1 yard stood, and proposes no land or air plant until it has won the sea
+// (SeaDominant), while it owns a yard. No seat cap (user ruling): water clusters and spacing bound the count.
+// Switches: apex_sea_seat (the whole patch), apex_sea_first (the hold only); 0 = the stack as installed.
+// ACCEPTED (spec 8.2): a sea seat leans on land seats for land defence; BARb plays the same way. Impact: game length.
+// ACCEPTED (spec 8.2): EnemyWetM() counts only enemy ships and yards we have seen, so a hidden fleet makes the ratio look
+//   better than it is: a seat may start one land plant while it exists; once seen it re-holds new plants within 10 s.
+// ACCEPTED (spec 12.5): NavalLead's `ahead` quota of the LAND seats does not know about sea seats, so a team may have more
+//   navy holders than the quota. Impact: more yards, which is the aim on a water map.
+// ACCEPTED (plan T3.2): the wet-unreach row is today's unchanged path; apex_first_lab must stay 0 (a set first lab keeps
+//   only labs in the first-plant filter and would drop the yard).
+bool gSeatLatched = false;     // 260: SeaSeat() read the home height once; rehome.as moves gHomePos later, so never again
+bool gSeatOn = false;
+int gSeatLatchFrame = -1;
+bool gSeatYardEver = false;    // 260: an own yard was ever standing or ordered with a builder
+bool gSeatRelLogged = false;
+int gSeatT1At = -1;            // 260: the frame an own T1 yard was first seen standing
+bool gSeatDom = false;
+bool gSeatDomSeen = false;
+int gSeatDomAt = -999999;
+bool gSeatNoYardLogged = false;
+
+// Our own yards (PlantMakesShips plants) of a tier (0 = any; 2 = T2 and up, else T1), counted from our standing units
+// and our orders with a builder on them. An order with no crew (ComIsOrphan) does not count; allies are never counted
+// (YardHave counts them).
+int gSeatScanFrame = -1;       // 260: SeatYardScan results are good for one frame
+array<int> gSeatScanMemo(6, 0);
+int SeatYardScan(int syTier, bool syStandOnly)
+{
+	const int syKey = ((syTier <= 0) ? 0 : ((syTier >= 2) ? 2 : 1)) * 2 + (syStandOnly ? 1 : 0);
+	if (gSeatScanFrame == ai.frame)
+		return gSeatScanMemo[syKey];
+	gSeatScanFrame = ai.frame;
+	// One pass fills every (tier, standing-only) key: none, T1 or T2+ by standing or standing-plus-orders.
+	array<int> syCnt(6, 0);
+	const array<int>@ syOwn = OwnedDefs();
+	for (uint syOi = 0; syOi < syOwn.length(); ++syOi) {
+		const int syD = syOwn[syOi];
+		if ((gOwnCount[syD] > 0) && !Catalog::gMobile[syD] && (Catalog::gBuildsList[syD].length() > 0)
+			&& (PlantClass(syD) == PC_WATER) && PlantMakesShips(syD)) {
+			const int syK = (PlantTier(syD) >= 2) ? 2 : 1;
+			syCnt[0] += gOwnCount[syD];
+			syCnt[1] += gOwnCount[syD];
+			syCnt[syK * 2] += gOwnCount[syD];
+			syCnt[syK * 2 + 1] += gOwnCount[syD];
+		}
+	}
+	// 260: the T2 clock runs from the first frame a finished own T1 yard is seen, and resets when none stands
+	if (syCnt[3] > 0) {
+		if (gSeatT1At < 0)
+			gSeatT1At = ai.frame;
+	} else {
+		gSeatT1At = -1;
+	}
+	for (uint syCi = 0; syCi < ComLen(); ++syCi) {
+		const int syC = gComDef[syCi];
+		if ((gComState[syCi] == CS_FINISHED) || ComIsOrphan(syCi) || !Catalog::ValidId(syC) || Catalog::gMobile[syC]
+			|| (Catalog::gBuildsList[syC].length() == 0) || (PlantClass(syC) != PC_WATER) || !PlantMakesShips(syC))
+			continue;
+		// an order nobody is walking to has no builder on it (as AnyPlantInFlight)
+		if ((gComState[syCi] == CS_ORDERED) && (gComTask[syCi] !is null) && (Requests::Workers(gComTask[syCi]) == 0))
+			continue;
+		const int syK2 = (PlantTier(syC) >= 2) ? 2 : 1;
+		++syCnt[0];
+		++syCnt[syK2 * 2];
+	}
+	for (uint syI = 0; syI < 6; ++syI)
+		gSeatScanMemo[syI] = syCnt[syI];
+	if (syCnt[0] > 0)
+		gSeatYardEver = true;
+	return gSeatScanMemo[syKey];
+}
+int SeatYardN() { return SeatYardScan(0, false); }
+int SeatYardTier(int syT) { return SeatYardScan(syT, false); }
+
+// True for a seat whose commander spawned below sea level on a water map. Decided once, when home is known.
+bool SeaSeat()
+{
+	if (ai.GetTunable("apex_sea_seat", TUNE_SEA_SEAT) <= 0.f)
+		return false;
+	if (gSeatLatched)
+		return gSeatOn;
+	if (!MapHasWater() || !Builder::gHomeSet)
+		return false;
+	gSeatLatched = true;
+	gSeatLatchFrame = ai.frame;
+	const float ssH = ai.GetElevationAt(Builder::gHomePos);
+	gSeatOn = ssH < 0.f;
+	if (gSeatOn)
+		AiLog(Factory::T() + "apex: sea-seat t=" + ai.teamId + " at=" + int(Builder::gHomePos.x) + ","
+			+ int(Builder::gHomePos.z) + " h=" + int(ssH));
+	return gSeatOn;
+}
+
+// The first plant of a sea seat is a yard (or a crosser line) until it has one ordered or standing, for at most
+// apex_sea_seat_first_s after the latch; then the rule releases so the seat is never left without a plant.
+bool SeaFirstPlant()
+{
+	if (!SeaSeat())
+		return false;
+	if (SeatYardN() > 0)
+		return false;
+	if (ai.frame < gSeatLatchFrame + int(ai.GetTunable("apex_sea_seat_first_s", TUNE_SEA_SEAT_FIRST_S)) * SECOND)
+		return true;
+	if (!gSeatYardEver && !gSeatRelLogged) {
+		gSeatRelLogged = true;
+		AiLog(Factory::T() + "apex: sea-seat-release t=" + ai.teamId);
+	}
+	return false;
+}
+
+// A sea seat owes its own T2 yard once its own T1 yard has stood apex_sea_t2_after_s (no wealth waiver, no land T2 lab:
+// a T1 sea constructor builds it) and it has no T2 yard of its own, standing or ordered with a builder.
+bool SeatT2Owed()
+{
+	if (!SeaSeat())
+		return false;
+	if (SeatYardTier(2) > 0)
+		return false;   // the scan also keeps gSeatT1At: -1 unless an own T1 yard stands
+	if (gSeatT1At < 0)
+		return false;
+	return ai.frame - gSeatT1At >= int(ai.GetTunable("apex_sea_t2_after_s", TUNE_SEA_T2_AFTER_S)) * SECOND;
+}
+
+// Has this seat won the sea? Water scouted and clear of enemy yards and ships, or our own navy metal at least the
+// minimum and at least ratio x the known enemy wet metal x our answer share. Re-read every 10 s, logged on change.
+bool SeaDominant()
+{
+	const bool sdCtl = WaterControlled();   // keeps its scouting slices running every frame it is asked
+	if (ai.frame < gSeatDomAt + 10 * SECOND)
+		return gSeatDom;
+	gSeatDomAt = ai.frame;
+	const float sdMine = NavyValue();
+	const float sdShare = AnswerShare();
+	const float sdFoe = EnemyWetM() * sdShare;
+	const bool sdWon = sdCtl || ((sdMine >= ai.GetTunable("apex_sea_dom_min", TUNE_SEA_DOM_MIN))
+		&& (sdMine >= ai.GetTunable("apex_sea_dom_ratio", TUNE_SEA_DOM_RATIO) * sdFoe));
+	if (!gSeatDomSeen || (sdWon != gSeatDom)) {
+		gSeatDomSeen = true;
+		AiLog(Factory::T() + "apex: sea-dom t=" + ai.teamId + " on=" + (sdWon ? 1 : 0) + " mine=" + int(sdMine)
+			+ " foe=" + int(EnemyWetM()) + " share=" + int(sdShare * 100.f) + "% ctl=" + (sdCtl ? 1 : 0));
+	}
+	gSeatDom = sdWon;
+	return gSeatDom;
+}
+
+// While a sea seat owns a yard it proposes no land or air plant until SeaDominant. With no yard the hold is off, so the
+// seat can never be left without production.
+bool SeaFirstHold()
+{
+	if ((ai.GetTunable("apex_sea_first", TUNE_SEA_FIRST) <= 0.f) || !SeaSeat())
+		return false;
+	if (SeatYardN() == 0) {
+		if (!gSeatNoYardLogged) {
+			gSeatNoYardLogged = true;
+			AiLog(Factory::T() + "apex: sea-dom-hold off why=noyard t=" + ai.teamId);
+		}
+		return false;
+	}
+	gSeatNoYardLogged = false;
+	return !SeaDominant();
+}
+
 bool gNavLead = false;
 int gNavLeadAt = -999999;
 
@@ -418,6 +583,10 @@ bool NavalLead()
 	if (ai.frame < gNavLeadAt + 10 * SECOND)
 		return gNavLead;
 	gNavLeadAt = ai.frame;
+	if (SeaSeat()) {   // apex-patch (local) 260: a sea seat holds the mandate whatever the quota
+		gNavLead = true;
+		return gNavLead;
+	}
 	if (LandLocked()) {
 		gNavLead = true;
 		return gNavLead;
@@ -3538,6 +3707,9 @@ int YardFirstOwed()
 	const bool yfSea = ScOwed();   // apex-patch (local) 112: the enemy's navy owes this seat its own T1 yard
 	if (yfSea)
 		yfNeed = 1;
+	const bool yfSeat = !yfSea && SeatT2Owed();   // apex-patch (local) 260: a sea seat's own T2 yard, no waiver
+	if (yfSeat)
+		yfNeed = 2;   // apex-patch (local) 260
 	if (yfSea && (gYfGaveTier == 1) && (gScGaveN < 2)
 		&& (ai.frame - gScGaveAt > int(ai.GetTunable("apex_sea_retry_s", TUNE_SEA_RETRY_S)) * SECOND)) {
 		gYfGaveTier = 0;   // 112: a sea give-up re-arms
@@ -3552,7 +3724,7 @@ int YardFirstOwed()
 	// review 99u: a seat with no plant standing rebuilds its line first; a tier given up stays given up until a yard
 	// of it stands (overflow flapping round the waiver bar must not re-arm the hold)
 	int yfT = yfNeed;
-	if ((Factory::gFactoryCount == 0) || (!WealthWaiver() && !yfSea) || (gYfGaveTier == yfNeed))   // 112: sea, no waiver
+	if ((Factory::gFactoryCount == 0) || (!WealthWaiver() && !yfSea && !yfSeat) || (gYfGaveTier == yfNeed))   // 112: sea, no waiver; 260: sea seat's T2 yard
 		yfT = 0;
 	if (yfT > 0) {
 		bool yfCan = false;
@@ -4041,6 +4213,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			+ unit.circuitDef.GetName() + " can=" + (anMine ? 1 : 0) + " land=" + MobAnOwedLand() + "/"
 			+ MobAnHave(false) + " step=" + gApStep + ((gApConDef > 0) ? (" con=" + Catalog::Def(gApConDef).GetName()) : ""));
 	}
+	const bool seatHold = SeaFirstHold();   // apex-patch (local) 260: once a call, not per candidate
 	const int uid = int(unit.circuitDef.id);
 	const int ogS = OgrAskSlot(unit);   // apex-patch (local) 218: an outpost hand counts only its own base's plants below (-1 = every plant, as before)
 	const bool onvAsk = (ogS >= 0) && OnvWants(ogS);   // apex-patch (local) 222: a naval outpost's hand may propose its one yard (false with the switch off)
@@ -4141,6 +4314,8 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			{ PlantSkipNote(unit, d, "yard-first"); continue; }   // apex-patch (local) 99u: the owed yard first
 		if ((anOwed > 0) && ((d != anOwed) || !anMine))
 			{ PlantSkipNote(unit, d, "an-first"); continue; }   // apex-patch (local) 99w: the owed anti-nuke plant first
+		if (seatHold && (dClass != PC_WATER) && !anMine && (ogS < 0) && !CrosserLine(d))
+			{ PlantSkipNote(unit, d, "seafirst"); continue; }   // apex-patch (local) 260: a sea seat wins the sea before land and air plants
 		// Past the line count a plant we do not run is not priced, and a copy of one we run keeps only its pad's
 		// production half: the spare-flow bound on it is the feed question the count stood in for.
 		float cBp = 0.f;
@@ -4162,7 +4337,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 			continue;
 		// Cut off from the enemy, the first plant is a way onto the water: a
 		// yard or a hover lab (his standing call, restated 2026-09-28).
-		if (LandLocked() && (Factory::gFacUnits.length() == 0) && !AnyPlantInFlight()
+		if ((Factory::gFacUnits.length() == 0) && (LandLocked() || SeaFirstPlant()) && !AnyPlantInFlight()   // apex-patch (local) 260
 			&& (dClass != PC_WATER) && !CrosserLine(d))
 			continue;
 		// An air line for a player who is neither the air lead nor the eco
