@@ -437,6 +437,7 @@ float OwnTierMul(int d)
 // shipyard is T2 too, and counting it would leave no ground army at all.
 int gTopLandTier = 1;
 int gTopLandTierAt = -1;
+int gLand2At = -1;   // apex-patch (local) 237: first frame the top land tier read >= 2; -1 while it reads below 2
 int TopOwnLandPlantTier()
 {
 	if (ai.frame < gTopLandTierAt)
@@ -456,6 +457,12 @@ int TopOwnLandPlantTier()
 		else if (((at & Factory::Attr::T2) != 0) && (gTopLandTier < 2))
 			gTopLandTier = 2;
 	}
+	// apex-patch (local) 237: when the T2 plant first stood, for Outgrown's timer.
+	// ACCEPTED: tier read up to 10 s stale after the T2 lab dies -> at most 10 s of no T1 combat orders; the cache already does this for the old rule
+	if (gTopLandTier < 2)
+		gLand2At = -1;
+	else if (gLand2At < 0)
+		gLand2At = ai.frame;
 	return gTopLandTier;
 }
 
@@ -520,7 +527,26 @@ bool Outgrown(int d)
 	// T2 is not stopped by T3 (his 2026-09-29): fewer of them, through the
 	// gantry's yield and OwnTierMul, never none.
 	if (tier == 1)
-		return (TopOwnLandPlantTier() >= 2) && !T2SwitchPending();
+	{
+		if (TopOwnLandPlantTier() < 2)   // apex-patch (local) 237
+			return false;
+		if (!T2SwitchPending())
+			return true;
+		// apex-patch (local) 237: the switch holds T1 back only until a T2 plant has stood for a while or the foe fields T2+.
+		// ACCEPTED: a T1 lab idles once its combat units are outgrown -> lab time unused; its metal goes to the T2 line
+		if (ai.GetTunable("apex_t1_cut", TUNE_T1_CUT) <= 0.f)
+			return false;
+		const float t1cAfter = ai.GetTunable("apex_t1_cut_after_s", TUNE_T1_CUT_AFTER_S);
+		const float t1cFoe = ai.GetTunable("apex_t1_cut_foe", TUNE_T1_CUT_FOE);
+		// apex-patch (local) 237 review: no cut while danger is near home (T1 is the quick answer there), and the foe term waits until the T2 plant has stood 30 s so one T2 scout or constructor seen early does not cut T1 at once
+		if (EcoDangerNear())
+			return false;
+		if (gLand2At < 0)
+			return false;
+		const float t1cAge = float(ai.frame - gLand2At);
+		return (t1cAge >= t1cAfter * float(SECOND))
+			|| ((t1cAge >= 30.f * float(SECOND)) && (Military::FoeTierAbove(1) >= t1cFoe));
+	}
 	return false;
 }
 
@@ -1274,6 +1300,43 @@ float RecordMean()
 	return gRecordMean;
 }
 
+// apex-patch (local) 125: THE RECORD PER METAL (user 2026-12-18: "Judge per metal"; spec docs/superpowers/specs/
+// 2026-12-18-apex-record-per-metal-design.md). The DLL's ratio is damage dealt over the unit's own health, which
+// prices a 3x sniper and a 0.68x Titan by armour, not by the metal's worth. Times health over metal cost it is
+// damage per metal. Only RecordMul reads it; RecordRaw keeps its scale for the :losing rule and the plant check.
+// -1 = no record (no deaths, or no cost).
+float RecordPM(int d)
+{
+	const CCircuitDef@ cdef = Catalog::Def(d);
+	if ((cdef is null) || (Catalog::gCostM[d] < 1.f) || (ai.RecordCount(cdef, -1) <= 0))
+		return -1.f;
+	return ai.RecordRatioMix(cdef) * Catalog::gHealth[d] / Catalog::gCostM[d];
+}
+float gRecordPMMean = 1.f;
+int gRecordPMMeanAt = -1;
+// The mean over the buildable army that has a record (30 s), so the army's average price is unchanged.
+float RecordPMMean()
+{
+	if ((gRecordPMMeanAt >= 0) && (ai.frame < gRecordPMMeanAt + 30 * SECOND))
+		return gRecordPMMean;
+	gRecordPMMeanAt = ai.frame;
+	float pmSum = 0.f;
+	int pmN = 0;
+	for (int i = 1; i <= Catalog::gDefCount; ++i) {
+		if (!Catalog::ValidId(i) || !Catalog::gAvailable[i] || !WorthScorable(i) || AirOnlyAA(i))
+			continue;
+		const float pmI = RecordPM(i);
+		if (pmI < 0.f)
+			continue;
+		pmSum += pmI;
+		++pmN;
+	}
+	gRecordPMMean = (pmN > 0) ? (pmSum / float(pmN)) : 1.f;
+	if (gRecordPMMean < 0.001f)
+		gRecordPMMean = 0.001f;
+	return gRecordPMMean;
+}
+
 bool gRecordTiersSet = false;
 array<float> gRecordMulLast;
 float RecordMul(int d)
@@ -1290,7 +1353,9 @@ float RecordMul(int d)
 				ai.RecordSetTier(Catalog::Def(i), DefTier(i));
 	}
 	const float bar = RecordBar(LineClassOf(d));
-	const float m = RecordRaw(d) / RecordMean();
+	const float rmPM = RecordPM(d);   // apex-patch (local) 125
+	const bool rmPMOn = ai.GetTunable("apex_record_per_metal", TUNE_RECORD_PER_METAL) > 0.f;
+	const float m = !rmPMOn ? (RecordRaw(d) / RecordMean()) : ((rmPM < 0.f) ? 1.f : (rmPM / RecordPMMean()));
 	// The proof that the record reaches a price: logged when it moves.
 	if (int(gRecordMulLast.length()) <= Catalog::gDefCount)
 		gRecordMulLast.resize(Catalog::gDefCount + 1);
@@ -1303,7 +1368,8 @@ float RecordMul(int d)
 			+ " n=" + ai.RecordCount(cdef, -1)
 			+ " t1=" + formatFloat(ai.RecordRatio(cdef, 1), "", 0, 2)
 			+ " t2=" + formatFloat(ai.RecordRatio(cdef, 2), "", 0, 2)
-			+ " t3=" + formatFloat(ai.RecordRatio(cdef, 3), "", 0, 2));
+			+ " t3=" + formatFloat(ai.RecordRatio(cdef, 3), "", 0, 2)
+			+ " pm=" + formatFloat(rmPM, "", 0, 3) + " pmMean=" + formatFloat(RecordPMMean(), "", 0, 3));
 	}
 	return m;
 }

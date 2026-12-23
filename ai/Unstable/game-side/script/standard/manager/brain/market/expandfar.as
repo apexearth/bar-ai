@@ -192,6 +192,8 @@ float XfClaimRate(CCircuitUnit@ unit, const AIFloat3& in at)
 int gXfOrphTake = 0, gXfOrphSkip = 0;
 bool ExpandFarAdoptOrphan(CCircuitUnit@ unit, Want@ w, IUnitTask@ orph)
 {
+	if (YardRefuse(unit, orph.buildDef, orph.GetBuildPos()))   // apex-patch (local) 163
+		return false;
 	if (XfClaimRate(unit, orph.GetBuildPos()) >= XfClaimRate(unit, w.pos)) {
 		++gXfOrphTake;
 		return true;

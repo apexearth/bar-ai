@@ -829,7 +829,7 @@ AIFloat3 WaterGunAnchor(int d, const AIFloat3& in yardFront, const AIFloat3& in 
 	if (cover < 200.f)
 		cover = 200.f;
 	cover *= 0.8f;
-	const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+	const float leash = BaseR() /* apex-patch (local) 150 */;
 	AIFloat3 best(-1.f, 0.f, -1.f);
 	float bestD = 0.f;
 	for (int k = -1; k < int(gAllSpots.length()); ++k) {
@@ -860,6 +860,18 @@ int WaterTorpHave()
 	for (uint i = 0; i < gProtDefId[PROT_DEF].length(); ++i) {
 		const int d = gProtDefId[PROT_DEF][i];
 		if ((Catalog::gFloater[d] || Catalog::gSub[d]) && (Catalog::gWaterT[d] > 0.01f))
+			++n;
+	}
+	return n;
+}
+
+// apex-patch (local) 198: our floating or sunk guns that hit the surface (a hover raid's answer; a torpedo launcher cannot)
+int WaterSurfHave()
+{
+	int n = 0;
+	for (uint i = 0; i < gProtDefId[PROT_DEF].length(); ++i) {
+		const int d = gProtDefId[PROT_DEF][i];
+		if ((Catalog::gFloater[d] || Catalog::gSub[d]) && (Catalog::gSurfT[d] > 0.01f))
 			++n;
 	}
 	return n;

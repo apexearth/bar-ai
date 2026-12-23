@@ -193,10 +193,15 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Brain::YardWatch(); Perf::Add("up.yard", _t); }
 		{ double _t = Perf::T0(); Brain::FacExitWatch(); Perf::Add("up.facexit", _t); }
 		{ double _t = Perf::T0(); Brain::ExitPathClear(); Perf::Add("up.exitclear", _t); }
+		if (!ApexActive())
+			Market::TgpLetGoAll();   // apex-patch (local) 205: a launcher the script holds is the DLL's again when the seat is out of the game's team play
 	}
 	if (!ApexActive())
 		return;
+	Market::TgpWalkStep();   // apex-patch (local) 205: one step of the turret groups' look, every chunk; an early return when the patch is off or none is due
+	Market::TgpHeldTick();   // ... and a launcher the script holds for its shot is checked every chunk (an early return when none is held)
 	{ double _t = Perf::T0(); Market::DefReclaimStep(UP_CHUNKS); Perf::Add("up.defrec", _t); }
+	Military::FrStepTick();   // apex-patch (local) 204: one step of the fronts' look, every chunk (3 frames); an early return when none is under way
 	if (c == 0) {
 		Market::WantTestTick();
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Builder::SampleWreckField(); Perf::Add("up.wreck", _t); }
@@ -208,6 +213,8 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Market::ComSweep(); Perf::Add("up.comsweep", _t); }
 	} else if (c == 1) {
 		{ double _t = Perf::T0(); Market::CommWatch(); Perf::Add("up.commwatch", _t); }
+			{ double _t = Perf::T0(); Market::ConHelpTick(); Perf::Add("up.conhelp", _t); }   // apex-patch (local) 161
+		{ double _t = Perf::T0(); Market::OneTurretTick(); Perf::Add("up.oneturret", _t); }   // apex-patch (local) 173
 		{ double _t = Perf::T0(); Market::UpdateStuckBuilds(); Perf::Add("up.stuck", _t); }
 		if (UpEvery(4, 1)) { double _t = Perf::T0(); Role::Resolve(); Perf::Add("up.role", _t); }
 		{ double _t = Perf::T0(); Brain::UpdateFacQueues(); Perf::Add("up.facqueue", _t); }
@@ -229,15 +236,16 @@ void UpdateChunk(int c)
 		if (Market::PersOn()) { double _t = Perf::T0(); Market::PersTick(); Perf::Add("up.persona", _t); }
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::UpkeepTick(); Perf::Add("up.upkeep", _t); }
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::RushUpdate(); Perf::Add("up.rush", _t); }
-		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::MapShareUpdate(); Market::ExpandFarUpdate(); Market::EcoReturnUpdate(); Market::LiveBanStat(); Perf::Add("up.mapshare", _t); }
+		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::MapShareUpdate(); Market::ExpandFarUpdate(); Market::EcoReturnUpdate(); Market::LiveBanStat(); Market::OpoUpdate(); Perf::Add("up.mapshare", _t); }   // apex-patch (local) 216: Market::OpoUpdate
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::SmallHardUpdate(); Perf::Add("up.smallhard", _t); }
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Market::EarlyBallUpdate(); Market::OpenRaceUpdate(); Perf::Add("up.earlyball", _t); }
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Market::CounterMixUpdate(); Perf::Add("up.countermix", _t); }
 		if (UpEvery(4, 2)) { double _t = Perf::T0(); Military::UpdateGifts(); Perf::Add("up.gifts", _t); }
 		{ double _t = Perf::T0(); Market::TeamTechTick(); Market::TeamTechStat(); Perf::Add("up.teamtech", _t); }
-		{ double _t = Perf::T0(); Market::TeamGantTick(); Market::TeamGantStat(); Perf::Add("up.teamgant", _t); }
+		{ double _t = Perf::T0(); Market::TeamGantTick(); Market::BigGunTick(); Market::TeamGantStat(); Perf::Add("up.teamgant", _t); }
 	} else if (c == 5) {
 		if (UpEvery(4, 2)) { double _t = Perf::T0(); Military::UpdateConGift(); Perf::Add("up.congift", _t); }
+		if (UpEvery(4, 2)) { double _t = Perf::T0(); Market::MobAnSupplyTick(); Perf::Add("up.ansupply", _t); }   // apex-patch (local) 186
 		if (UpEvery(4, 2)) { double _t = Perf::T0(); Military::UpdateSeatMerge(); Perf::Add("up.seatmerge", _t); }
 		if (UpEvery(2, 0)) { double _t = Perf::T0(); Air::UpdateFighterStations(); Perf::Add("up.airstations", _t); }
 		if (UpEvery(4, 3)) { double _t = Perf::T0(); Air::RecycleOldFighters(); Perf::Add("up.airrecycle", _t); }
@@ -268,6 +276,7 @@ void UpdateChunk(int c)
 		{ double _t = Perf::T0(); Market::KeepOutUpdate(); Perf::Add("up.keepout", _t); }
 		{ double _t = Perf::T0(); Market::ShelledUpdate(); Perf::Add("up.shelled", _t); }
 		if (UpEvery(4, 2)) { double _t = Perf::T0(); Air::Update(); Perf::Add("up.air", _t); }
+		else { double _t = Perf::T0(); Air::RaidStep(); Perf::Add("up.airraid", _t); }   // apex-patch (local) 187
 	} else if (c == 8) {
 		if (UpEvery(2, 1)) { double _t = Perf::T0(); Air::ScoutOverflight(); Perf::Add("up.overfly", _t); }
 		if (UpEvery(4, 2)) { double _t = Perf::T0(); Front::Update(); Perf::Add("up.front", _t); }
@@ -339,6 +348,7 @@ void AiUnitGiven(CCircuitUnit@ unit)
 		gFinishedClearPending = -1;   // ours before, given away and back
 	UnitFinishedInner(unit, false);
 	Market::GiftWalkNote(unit);
+	Market::MobAnNoteGiven(unit);   // apex-patch (local) 186: counted for the cap on gifts per bot
 	AiLog(Factory::T() + "apex: unit-given "
 		+ ((unit.circuitDef !is null) ? unit.circuitDef.GetName() : "?") + " #" + unit.id
 		+ " t2con=" + Market::CeilingConsAny());
@@ -350,10 +360,13 @@ void UnitFinishedInner(CCircuitUnit@ unit, bool produced = true)
 		return;
 	if (produced)
 		Brain::NoteProduced(unit);
+	Market::DrsForget(int(unit.id));   // apex-patch (local) 201: a new unit on a reused id starts with no rest and no job in hand
 	Air::LifeNoteBorn(unit);
 	Market::NoteFinished(unit);
+	Market::OpoNoteOwnBorn(unit);   // apex-patch (local) 229: a constructor born on an outpost's ground joins that outpost's own crew (outpost_mini.as)
 	Market::LiftNoteFinished(unit);
 	Market::ComUnitFinished(unit);
+	Market::LbhNoteFinished(unit);   // apex-patch (local) 223
 	Market::NoteFarm(unit);
 	Market::CalibNoteBorn(unit);
 	Brain::NoteSiloFinished(unit, produced);
@@ -399,6 +412,7 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
 	if (unit is null)
 		return;
 	Military::SpamNoteDeath(unit);
+	Market::MobAnNoteLost(unit);   // apex-patch (local) 186: the calm period after a mobile anti-nuke is lost
 	Market::CalibNoteGone(unit, false);
 	Market::ComUnitDead(unit);
 	Builder::ConSlotRelease(int(unit.id));
@@ -540,6 +554,8 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 		Military::CfNoteDeath(unit, attackerDef);
 		Military::GthNoteDeath(unit);
 	}
+	if ((attackerDef is null) && (unit.circuitDef !is null) && WasFinished(int(unit.id)))
+		Market::RdpNoteLoss(unit.GetPos(ai.frame), unit.circuitDef, null);   // apex-patch (local) 166: no killer, booked only when their air was near
 	if (attackerDef is null)
 		return;
 	Brain::NukeHitNote(unit, attackerDef);
@@ -552,6 +568,7 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 		return;
 	if (WasFinished(int(unit.id))) {
 		Market::AatNoteLoss(unit.GetPos(ai.frame), cdef, attackerDef);
+		Market::RdpNoteLoss(unit.GetPos(ai.frame), cdef, attackerDef);   // apex-patch (local) 159
 		Military::HuntNoteDeath(unit.GetPos(ai.frame), cdef.costM, true, true);
 		Military::WindowNoteDeath(int(cdef.id), unit.GetPos(ai.frame), cdef.costM, true, true);
 		Military::SiegeNoteDeath(unit.GetPos(ai.frame), cdef.costM, true, true);
@@ -586,7 +603,7 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 	// victims -- so the one signal that says "we are being shelled" was
 	// unreachable and shields could not be told to fade or to hold.
 	if (WasFinished(int(unit.id)))
-		Military::NotePlasmaLoss(cdef.costM, attackerDef);
+		Military::NotePlasmaLoss(cdef.costM, attackerDef, unit.GetPos(ai.frame));   // 115: where it died
 	if (!cdef.IsMobile() || !WasFinished(int(unit.id)))
 		return;
 	if (!Military::WantsMassing(cdef) && !Military::IsFodder(cdef))
@@ -613,6 +630,7 @@ void AiEnemyDestroyed(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 	if (edef.IsMobile())
 		Builder::NoteWreckField(pos, edef.costM);
 	Air::NoteEnemyDeath(edef, pos, byUs);
+	Brain::NukeNoteAntiDeath(edef, pos);   // apex-patch (local) 99t
 	Market::AatNoteEnemyDeath(edef, byUs);
 	Air::TairNoteKill(edef, pos);
 	Military::NrNoteEnemyDeath(edef, pos, byUs);

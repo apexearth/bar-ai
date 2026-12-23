@@ -108,6 +108,12 @@ void CommWatch()
 			+ " home=" + (Builder::gHomeSet ? int(p.distance2D(Builder::gHomePos)) : -1)
 			+ " far=" + (ComFar(p) ? 1 : 0));
 	}
+	// apex-patch (local) 109: while he hunts a T3 unit, or steps away from one in water, his rules wait
+	CgTick(u);   // apex-patch (local) 160: before the early returns, so a cloak we set is always dropped in time
+	if (ChTick(u))
+		return;
+	if (!CcfStill(u) && CfTick(u))   // apex-patch (local) 113: walking to the front, fighting there, or home healing (200: not while the guard holds him quiet)
+		return;
 	IUnitTask@ t = u.task;
 	const int tt = (t is null) ? -1 : int(t.GetType());
 	const int q = u.CmdQueueSize();
@@ -175,6 +181,7 @@ void CommWatch()
 	Builder::ComIdleTick((tt >= 0) && (tt != int(Task::Type::IDLE)),
 		(tt == int(Task::Type::BUILDER)) && (q > 0) && (moved >= 8.f) && !working);
 	ComTaskWatch(u, p);
+	CbTick(u, p, tt, q, working, moved);   // apex-patch (local) 160
 	ComDecideTick(u);
 }
 
@@ -754,7 +761,7 @@ IUnitTask@ CommanderSafety(CCircuitUnit@ unit)
 		// is on the field.
 		const bool lastCom = LastCommander();
 		const bool t1Ok = !lastCom || ((unit.GetHealthPercent() >= COM_RETREAT_HEALTH));
-		const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+		const float leash = BaseR() /* apex-patch (local) 150 */;
 		// The enemy groups themselves, not the PUSH sensor: that one wants a
 		// closing formation of real size and never fired once in a 1v1 (0
 		// engagements, measured), while the raids actually eating our mexes are

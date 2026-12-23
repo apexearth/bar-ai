@@ -272,7 +272,9 @@ void ComShipAssess(CCircuitUnit@ u)
 		gShip = false;
 	if (gShip) {
 		++gShipSec;
-		ai.PublishTeamValue("comship", float(ai.frame));
+		if (!CcfHeld()) {   // apex-patch (local) 200: not while he is held quiet before a T3 unit; the DLL would drop the cloak when energy income does not cover it
+			ai.PublishTeamValue("comship", float(ai.frame));
+		}
 		ShipRetreatLine(u, true);
 	} else {
 		ShipRetreatLine(u, false);

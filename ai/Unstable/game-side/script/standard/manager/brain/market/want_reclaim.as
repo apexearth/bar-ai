@@ -266,6 +266,7 @@ void NanoReclaimAssist()
 		// EVERY TURRET IN REACH, NOT ONLY THE IDLE ONES (rich13: "priced and still standing" on nearly every seat -- a rich
 		// base's turrets are all on an assist): the dwarfed converters this pass may take, then TurretsReclaim splits the
 		// turrets around each over all of them, working ones included.
+		const bool cvfObsHold = ConvFloorEatBlock();   // apex-patch (local) 147
 		array<CCircuitUnit@> obs;
 		for (uint i = 0; (i < gOwnConv.length()) && (obs.length() < OBS_PASS_MAX); ++i) {
 			CCircuitUnit@ cv = gOwnConv[i];
@@ -273,7 +274,7 @@ void NanoReclaimAssist()
 				continue;
 			const int d = int(cv.circuitDef.id);
 			const float capD = Catalog::gConvCapacity[d];
-			if ((capD <= 0.f) || !ConvObsoleteOnArrival(d) || BuiltYoung(cv))
+			if ((capD <= 0.f) || SeaEatHold(d) || !ConvObsoleteOnArrival(d) || BuiltYoung(cv) || (cvfObsHold && ConvReplaceHold(d)))   // apex-patch (local) 147
 				continue;
 			// still converting (rich14: every converter busy on a huge surplus, so 20-40 dwarfed basics waited on idle
 			// capacity until minute 25): its output is lost until a denser one stands, priced as the market prices it
@@ -464,7 +465,7 @@ float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.
 	// its refund held a solar at zero for the whole game once an advanced
 	// fusion stood; the same per-cell dwarf test that refuses to build it
 	// says its output is had cheaper on the same ground.
-	const bool dwarfed = (Catalog::gMakeE[d] > 0.f) ? GenDwarfedByStanding(d)
+	const bool dwarfed = (Catalog::gMakeE[d] > 0.f) ? (GenDwarfedByStanding(d) || RecycleFor(d))   // apex-patch (local) 232
 			: ((Catalog::gConvCapacity[d] > 0.f) ? ConvObsoleteOnArrival(d)
 				: LatheObsoleteOnArrival(d));
 	const float trickle = dwarfed ? 0.f
@@ -557,6 +558,7 @@ float RetireValue(CCircuitUnit@ unit, CCircuitUnit@ tgt, int d, float ePM,
 // that makes wind edible.
 float gBestEcell = 0.f;
 float gBuildEcell = 0.f;
+float gBuildEpm = 0.f;   // apex-patch (local) 232: best energy per metal of a reactor a hand we own can raise
 array<float> gBuildGenEc;   // every generator a hand we own can raise: E per cell, metal
 array<int> gBuildGenD;
 float gBestMcell = 0.f;
@@ -585,6 +587,7 @@ void RefreshBestCells()
 	gBuildEcell = gBestEcell;
 	gBuildGenEc.resize(0);
 	gBuildGenD.resize(0);
+	gBuildEpm = 0.f;   // apex-patch (local) 232
 	const array<int>@ _own41 = OwnedDefs();
 	for (uint _oi41 = 0; _oi41 < _own41.length(); ++_oi41) {
 		const uint b = uint(_own41[_oi41]);
@@ -600,6 +603,8 @@ void RefreshBestCells()
 					/ float((Catalog::gAreaCells[gd] > 0) ? Catalog::gAreaCells[gd] : 1);
 			if (ec > gBuildEcell)
 				gBuildEcell = ec;
+			if (BigEcoDef(gd) && (Catalog::gCostM[gd] > 1.f) && (Catalog::gMakeE[gd] / Catalog::gCostM[gd] > gBuildEpm))   // apex-patch (local) 232: reactors only, never windy-map wind
+				gBuildEpm = Catalog::gMakeE[gd] / Catalog::gCostM[gd];   // apex-patch (local) 232
 			gBuildGenEc.insertLast(ec);
 			gBuildGenD.insertLast(gd);
 		}
@@ -650,6 +655,24 @@ bool GenDwarfedByStanding(int d)
 			/ float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
 	return (ec > 0.f) && (gBestEcell
 			>= ai.GetTunable("apex_obsolete_ratio", TUNE_OBSOLETE_RATIO) * ec);
+}
+
+// apex-patch (local) 232: RECYCLE WHILE METAL IS SHORT (misaprop 2026-12-22: "metal tied up in solar is not
+// efficiently used, reclaiming it while building fusions while running low on metal would allow to scale faster").
+// A small generator is worth its refund once a generator our hands can raise makes apex_recycle_epm times its
+// energy per metal -- an advanced fusion over an advanced solar (1.35-1.46), never a fusion (0.98-1.10). Reactors
+// stay (BigEcoDef): the advanced fusion also beats every fusion per metal. The energy gates of the generator loop
+// and RetireValue still decide whether the energy can be spared.
+bool RecycleFor(int d)
+{
+	const float rcyK = ai.GetTunable("apex_recycle_epm", TUNE_RECYCLE_EPM);
+	if ((rcyK <= 0.f) || (Catalog::gMakeE[d] <= 0.f) || (Catalog::gCostM[d] <= 1.f) || BigEcoDef(d)
+			|| (Catalog::gExtractsM[d] > 0.f))   // apex-patch (local) 232: an energy-making extractor (Legion) is no generator to retire
+		return false;
+	RefreshBestCells();
+	if (gBuildEpm < rcyK * Catalog::gMakeE[d] / Catalog::gCostM[d])
+		return false;
+	return MetalShort(0.f);
 }
 
 // one generator's seconds to the plan's target, built as the ladder would batch it; cached 5 s per def
@@ -1288,10 +1311,85 @@ float PlantEnclosure(CCircuitUnit@ f)
 	return enc;
 }
 
+// apex-patch (local) 144 (spec docs/superpowers/specs/2026-12-19-apex-spend-bank-storage-design.md): a T1 storage is eaten only after its kind's T2 storage has
+// finished, and only while the total never falls below the T1 capacity the seat had (gSuPeak, the most T1 capacity
+// standing at any look). That is the spec's eaten <= completed-T2 capacity, kept as a peak so a missed election cannot
+// drift a counter.
+Want@ StorEatWant(CCircuitUnit@ unit)
+{
+	Want w;
+	if (ai.GetTunable("apex_stor_up_n", TUNE_STOR_UP_N) <= 0.f)
+		return w;
+	for (int suK = 0; suK < 2; ++suK) {
+		float suT1 = 0.f;
+		float suT2 = 0.f;
+		int suN1 = 0;
+		SuState(suK, suT1, suT2, suN1);
+		if ((suT2 <= 0.f) || (suN1 <= 0))
+			continue;
+		const float suMin = SuMinCap(suK);
+		if (suMin <= 0.f)
+			continue;
+		// the victim: the nearest standing T1 storage of this kind whose loss keeps the total at the peak
+		CCircuitUnit@ suV = null;
+		float suVD = 1e9f;
+		for (int suD = 1; (suD <= Catalog::gDefCount) && (suD < int(gOwnCount.length())); ++suD) {
+			if ((gOwnCount[uint(suD)] <= 0) || !SuKindDef(suD, suK) || (SuCap(suD, suK) > suMin * 1.5f))
+				continue;
+			if ((suT1 - SuCap(suD, suK)) + suT2 < gSuPeak[uint(suK)])
+				continue;
+			array<CCircuitUnit@>@ suUs = ai.GetOwnUnitsOfDef(Catalog::Def(suD), unit.GetPos(ai.frame), 100000.f);
+			if (suUs is null)
+				continue;
+			for (uint suI = 0; suI < suUs.length(); ++suI) {
+				if ((suUs[suI] is null) || ReclaimClaimed(suUs[suI].id, unit.id))
+					continue;
+				const float suDist = suUs[suI].GetPos(ai.frame).distance2D(unit.GetPos(ai.frame));
+				if ((suDist < suVD) && (ReachVictimMul(unit, suUs[suI].GetPos(ai.frame), suD) > 0.f)) {
+					suVD = suDist;
+					@suV = suUs[suI];
+				}
+			}
+		}
+		if (suV is null)
+			continue;
+		const int suVid = int(suV.circuitDef.id);
+		const float suHz = ai.GetTunable("apex_reclaim_amort", TUNE_RECLAIM_AMORT);
+		w.kind = WK_RECLAIM;
+		@w.def = Catalog::Def(suVid);
+		w.pos = suV.GetPos(ai.frame);
+		w.spotId = int(suV.id);
+		w.gain = Catalog::gCostM[suVid] / ((suHz > 1.f) ? suHz : 300.f);
+		w.mCost = 1.f;
+		w.tCost = (Catalog::gCostM[suVid] / 90.f) * WageOf(unit);
+		w.value = w.gain / (w.mCost + w.tCost);
+		const float suHm = ReclaimHandMul(unit);
+		w.gain *= suHm;
+		w.value *= suHm;
+		@w.target = suV;
+		w.retire = true;
+		if (ai.frame >= gSuLogAt[uint(suK)]) {
+			gSuLogAt[uint(suK)] = ai.frame + 30 * SECOND;
+			float suEaten = gSuPeak[uint(suK)] - suT1;
+			if (suEaten < 0.f)
+				suEaten = 0.f;
+			AiLog(Factory::T() + "apex: stor-up t=" + ai.teamId + " kind=" + ((suK == 0) ? "m" : "e") + " t2=" + int(suT2)
+				+ " eat=" + Catalog::Def(suVid).GetName() + " eaten=" + int(suEaten) + "/allowed=" + int(suT2));
+		}
+		return w;
+	}
+	return w;
+}
+
 Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 {
 	Want w;
 	RefreshPlot();
+	{   // apex-patch (local) 144: a T1 storage whose T2 replacement has finished
+		Want@ suW = StorEatWant(unit);
+		if ((suW !is null) && (suW.kind == WK_RECLAIM))
+			return suW;
+	}
 	{
 		float pv = 0.f, pg = 0.f;
 		CCircuitUnit@ pt = PlotVictim(unit, pv, pg);
@@ -1451,6 +1549,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			ownBestEcell = ec;
 	}
 	int nGen = 0, nGenDwarf = 0, nGenFree = 0, nGenPriced = 0;
+	int nGenRecyc = 0;   // apex-patch (local) 232
 	int nConv = 0, nConvDwarf = 0, nConvDenser = 0, nConvPriced = 0;
 	int nConvSwap = 0, nConvYoung = 0, nConvUnreach = 0;
 	float bestLostM = 0.f;
@@ -1465,11 +1564,16 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 		if (ReclaimClaimed(g.id, unit.id))
 			continue;
 		const int d = int(g.circuitDef.id);
+		if (SeaEatHold(d))
+			continue;   // apex-patch (local) 149: a tidal waits for its underwater fusion
 		++nGen;
 		const float ec = Catalog::gMakeE[d]
 				/ float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
-		if (ownBestEcell < ratio * ec)
-			continue;   // not dwarfed: still pulling its weight per cell
+		if (ownBestEcell < ratio * ec) {   // apex-patch (local) 232
+			if (!RecycleFor(d))   // apex-patch (local) 232
+				continue;   // not dwarfed: still pulling its weight per cell
+			++nGenRecyc;   // apex-patch (local) 232
+		}   // apex-patch (local) 232
 		++nGenDwarf;
 		// Removing it must LEAVE a surplus -- reclaim never causes a stall.
 		// The margin is a share of the CANDIDATE'S own output, not of income:
@@ -1503,6 +1607,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 	// converters all over the place not being reclaimed. That's a huge issue,
 	// we have no space"). Removing one must leave the metal it was making
 	// affordable to lose, which is what its own gain term already prices.
+	const bool cvfEatHold = ConvFloorEatBlock();   // apex-patch (local) 147: nothing converting is eaten above the slider
 	float ownBestMcell = 0.f;
 	for (uint i = 0; i < gOwnConv.length(); ++i) {
 		if (gOwnConv[i] is null)
@@ -1524,6 +1629,10 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 				/ float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
 		if (mc <= 0.f)
 			continue;
+		if (cvfEatHold && !ConvReplaceFits(d))   // apex-patch (local) 156: a T1 converter a standing T2 covers may go
+			continue;   // apex-patch (local) 147
+		if (SeaEatHold(d))
+			continue;   // apex-patch (local) 149: a T1 floating converter waits for its T2 kind
 		++nConv;
 		// Against what our hands can build, as the build side reads it: owned
 		// only, the first advanced waited on surplus the basics were chewing.
@@ -1553,6 +1662,8 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			lostM = uncovered * Catalog::gConvRatio[d] * swapS;
 			++nConvSwap;
 		}
+		if (cvfEatHold && ConvReplaceHold(d))
+			continue;   // apex-patch (local) 156: booked only once it is a candidate
 		++nConvDenser;
 		if (BuiltYoung(cv))
 			++nConvYoung;
@@ -1639,7 +1750,9 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			+ " best=" + ((bestLatheDef >= 0) ? Catalog::Def(bestLatheDef).GetName() : "-")
 			+ ":" + formatFloat(bestLatheV * 1000.f, "", 0, 2)
 			+ " bestLcell=" + formatFloat(gBestLcell, "", 0, 2)
-			+ " busyBP=" + int(BusyNanoBP()));
+			+ " busyBP=" + int(BusyNanoBP())
+			+ " recyc=" + nGenRecyc + " mShort=" + (MetalShort(0.f) ? 1 : 0)   // apex-patch (local) 232
+			+ " epmBest=" + formatFloat(gBuildEpm, "", 0, 3));   // apex-patch (local) 232
 	}
 	// Defences: dominated by a much stronger one covering the same ground.
 	// Neighbours from a grid, not every tower against every other: the

@@ -19,6 +19,7 @@ final class CrewShare {
 	int leader = -1;
 	int at = 0;
 	bool field = false;
+	int opoSide = 0;   // apex-patch (local) 216: 1 + the outpost slot of an outpost crew's hand, else 0
 	AIFloat3 pos;
 	array<Want@> list;
 	array<int> taken;
@@ -52,6 +53,7 @@ void CrewPublish(CCircuitUnit@ unit, array<Want@>@ ranked)
 	s.leader = int(unit.id);
 	s.at = ai.frame;
 	s.field = CrewIsField(unit);
+	s.opoSide = OpoSide(unit);   // apex-patch (local) 216
 	s.pos = unit.GetPos(ai.frame);
 	s.list.insertLast(ranked[0]);
 	for (uint i = 1; i < ranked.length(); ++i) {
@@ -77,7 +79,10 @@ int CrewCap(Want@ w)
 {
 	if ((w.def is null) || w.def.IsMobile() || (w.kind == WK_RECLAIM) || (w.kind == WK_ASSIST))
 		return 1;
-	return int(Requests::SiteWorkerCap(w.def));
+	int crTot = int(Requests::SiteWorkerCap(w.def));
+	if (RdpPostTarget(w.def, w.pos) && (crTot < 1 + RdpHelpers()))
+		crTot = 1 + RdpHelpers();   // apex-patch (local) 166: a raid-post tower takes apex_raidmem_helpers extra hands
+	return crTot;
 }
 
 void CrewExecNote(CCircuitUnit@ unit, Want@ w, IUnitTask@ t, int leader)
@@ -96,6 +101,7 @@ void CrewExecNote(CCircuitUnit@ unit, Want@ w, IUnitTask@ t, int leader)
 	if (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
 		ExpandFarNoteElect(w.kind);
 		ErNoteExec(w.kind);
+		OpoJobNote(unit, w);   // apex-patch (local) 216
 	}
 	if (DecideLogOn())
 		AiLog("apex: exec t=" + ai.teamId + " " + unit.circuitDef.GetName()
@@ -126,10 +132,11 @@ IUnitTask@ CrewTake(CCircuitUnit@ unit)
 	// Near enough that its walk differs from the leader's by no more than the list's prices are stale.
 	const float reach = Catalog::gSpeed[d] * float(win) / float(SECOND);
 	const bool field = CrewIsField(unit);
+	const int opoSide = OpoSide(unit);   // apex-patch (local) 216: an outpost's hands share only with their own outpost's
 	CrewShare@ s = null;
 	for (int k = int(gCs.length()) - 1; (k >= 0) && (s is null); --k) {
 		CrewShare@ c = gCs[uint(k)];
-		if ((c.defId == d) && (c.leader != uid) && (c.field == field)
+		if ((c.defId == d) && (c.leader != uid) && (c.field == field) && (c.opoSide == opoSide)
 			&& (up.distance2D(c.pos) <= reach))
 			@s = c;
 	}
@@ -141,6 +148,8 @@ IUnitTask@ CrewTake(CCircuitUnit@ unit)
 		if (s.taken[i] >= s.cap[i])
 			continue;
 		Want@ w = s.list[i];
+		if (YardRefuse(unit, w.def, w.pos))   // apex-patch (local) 163
+			continue;
 		if (!((w.kind == WK_MEX) && ExpandFarOn())
 			&& Builder::SiteLiveHot(w.pos) && !Builder::EscortCovers(unit, w.pos)) {
 			++gCsBrkDanger;

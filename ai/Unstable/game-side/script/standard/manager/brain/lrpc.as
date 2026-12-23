@@ -36,6 +36,8 @@ bool LrPresumedDead(int id, int d, int los)
 	}
 	return gLrDmg[uint(k)] >= Catalog::gHealth[d];
 }
+int gLrLookSerial = -1;   // apex-patch (local): the focus last noted as a wanted look
+int gLrLookNext = 0;      // apex-patch (local): when the same focus may be noted again
 
 // An army on our half is a target, at its metal like a building (his 11-15: "if our artillery can severely damage an
 // attacking army they should ... if the enemy is encroaching, sick the lrpc on them"). Seen or on radar now only.
@@ -45,7 +47,37 @@ bool LrWorth(int d, int los, const AIFloat3& in p)
 		return true;
 	if (Catalog::gFlyer[d] || (Catalog::gSurfT[d] <= 0.01f) || ((los & (1 | 2)) == 0))
 		return false;
+	// apex-patch (local) 99v: a T3 unit is a target anywhere in reach (user 2026-12-10: "destroy solo T3 units")
+	if ((ai.GetTunable("apex_lrpc_t3_any", TUNE_LRPC_T3_ANY) > 0.f) && (Market::DefTier(d) >= 3))
+		return true;
 	return Military::ForwardFraction(p) < 0.5f;
+}
+
+// apex-patch (local) 99r: a super gun is never held (user 2026-12-10: "keep the item on auto fire"): one held
+// before is stopped and handed back to its own aim, once.
+array<int> gLrFreed;
+void LrFreeSuper(int d)
+{
+	array<CCircuitUnit@>@ lfUs = ai.GetOwnUnitsOfDef(Catalog::Def(d), Builder::gHomePos, 0.f);
+	if (lfUs is null)
+		return;
+	for (uint k = 0; k < lfUs.length(); ++k) {
+		if (lfUs[k] is null)
+			continue;
+		const int lfId = int(lfUs[k].id);
+		if (gLrFreed.find(lfId) >= 0)
+			continue;
+		gLrFreed.insertLast(lfId);
+		const int lfAt = gLrOrdered.find(lfId);
+		if (lfAt >= 0) {
+			lfUs[k].CmdStop();
+			gLrOrdered.removeAt(uint(lfAt));
+			gLrTarget.removeAt(uint(lfAt));
+		}
+		lfUs[k].SetScriptFree(false);
+		AiLog(Factory::T() + "apex: super-gun t=" + ai.teamId + " id=" + lfId + " def=" + Catalog::Def(d).GetName()
+			+ " auto=1 held=" + ((lfAt >= 0) ? 1 : 0));
+	}
 }
 
 // hand every held gun back to its own aim (CSuperTask)
@@ -106,6 +138,10 @@ void UpdateLrpc()
 	for (int d = 1; d <= Catalog::gDefCount; ++d) {
 		if (!Catalog::ValidId(d) || Catalog::gMobile[d] || (Market::SuperClassOf(d) != Market::SC_LRPC))
 			continue;
+		if (Market::IsSuperGun(d)) {   // apex-patch (local) 99r: auto fire
+			LrFreeSuper(d);
+			continue;
+		}
 		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(Catalog::Def(d), Builder::gHomePos, 0.f);
 		if (us is null)
 			continue;
@@ -325,6 +361,16 @@ void UpdateLrpc()
 	}
 	if (!gLrHave)
 		return;
+	// apex-patch (local): a focus out of sight is a wanted look (NoteLook drops one in sight): what the scout sees
+	// clears a dead target from memory, so the battery moves on, or confirms it.
+	// A new focus is noted at once; the same focus again at most once a minute, so a confirmed target does not
+	// take a scout every pass. ACCEPTED: with no scout free the look is not flown and the battery fires as before.
+	if ((ai.GetTunable("apex_lrpc_look", TUNE_LRPC_LOOK) > 0.f)
+		&& ((gLrSerial != gLrLookSerial) || (ai.frame >= gLrLookNext))) {
+		gLrLookSerial = gLrSerial;
+		gLrLookNext = ai.frame + 60 * SECOND;
+		Military::NoteLook(Military::LOOK_LRPC, gLrFocus, (why != "") ? bestV : curV, 20);
+	}
 	// an army walks out of a gun's order between looks; while one is the focus, look every 3 s (review 11-16)
 	const int fc = int(gLrFocus.x / LR_CELL) + cols * int(gLrFocus.z / LR_CELL);
 	if ((fc >= 0) && (fc < cols * rows) && (cam[fc] > 0.f))

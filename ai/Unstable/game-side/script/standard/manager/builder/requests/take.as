@@ -65,6 +65,16 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 	if (Gate(G_BADREQ, (want is null) || !OnMap(spot)))
 		return null;
 	SweepDead();
+	// apex-patch (local) 173: a big turret rising near, ours or an ally's, is finished first. Ahead of the two gates
+	// below: a hand that cannot place the def, or is held off it, can still lathe a standing frame.
+	{
+		bool otRise = false;
+		IUnitTask@ otHelp = Market::OtInstead(unit, want, spot, otRise, "help");
+		if (otRise) {
+			Log(want, (otHelp is null) ? "one-turret-held" : "one-turret");
+			return otHelp;
+		}
+	}
 	// THE one chokepoint every request rule passes through: an asker that
 	// cannot build the def gets null BEFORE any task is enqueued, so the rule
 	// falls through to its next option instead of leaving an orphan task and a
@@ -147,7 +157,8 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 	{
 		IUnitTask@ empty = EmptyFrameOf(want, spot);
 		if ((empty !is null)
-			&& (Builder::ThreatFor(unit, empty.GetBuildPos()) <= Builder::CON_THREAT_VETO))
+			&& (Builder::ThreatFor(unit, empty.GetBuildPos()) <= Builder::CON_THREAT_VETO)
+			&& Market::BgAdoptOk(unit, want, empty.GetBuildPos()))   // apex-patch (local) 203: a cannon order only where this hand may stand
 		{
 			++gJoined;
 			Log(want, "adopt-empty");
@@ -158,7 +169,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 		&& (bt != Task::BuildType::MEX) && (bt != Task::BuildType::MEXUP) && !Positional(int(bt)))
 	{
 		IUnitTask@ left = ReleaseAbandonedOf(want, spot, radius);
-		if (left !is null) {
+		if ((left !is null) && Market::BgAdoptOk(unit, want, left.GetBuildPos())) {   // apex-patch (local) 203
 			++gJoined;
 			Log(want, "adopt-orphan");
 			return left;
@@ -241,7 +252,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 		// manned site; below it this branch refused everything, so a cheap
 		// tower whose builder was pulled away blocked its own ground forever
 		// -- re-asked and refused as "covered" every election, never built.
-		if (Workers(cover) == 0) {
+		if ((Workers(cover) == 0) && Market::BgAdoptOk(unit, want, cover.GetBuildPos())) {   // apex-patch (local) 203
 			++gJoined;
 			Log(want, "adopt-orphan");
 			return cover;
@@ -347,7 +358,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 		// grounds -- so a batch ask (no unit) opens its cell.
 		if (unit !is null) {
 			IUnitTask@ near = JoinFor(unit, want, at);
-			if (Gate(G_JOINNEAR, near !is null)) {
+			if (Gate(G_JOINNEAR, (near !is null) && Market::BgAdoptOk(unit, want, near.GetBuildPos()))) {   // apex-patch (local) 203
 				++gJoined;
 				Log(want, "join-near");
 				return near;
@@ -361,7 +372,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 			// one out here is also what stops a couple of unworkable proposals
 			// wedging a def shut until they time out.
 			IUnitTask@ idle = ClaimFor(want, spot);
-			if (idle !is null) {
+			if ((idle !is null) && Market::BgAdoptOk(unit, want, idle.GetBuildPos())) {   // apex-patch (local) 203
 				++gJoined;
 				Log(want, "claim");
 				return idle;
@@ -393,7 +404,13 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 	const bool refill = gRefillAsk && (bt == Task::BuildType::DEFENCE);
 	if (refill && !defShort && (TotalLive(defBehind) >= InFlightCap()))
 		++gRefillExempt;
-	if (!spotWork && !defShort && !refill && (bt != Task::BuildType::CONVERT) && (TotalLive(defBehind) >= InFlightCap())) {
+	// apex-patch (local) 141: the Isthmus sea seat's first yard (his 12-19: held at live=11 cap=8, the commander built
+	// a torpedo launcher instead and the yard waited 66 s for its next decision)
+	const bool seaYard = Market::IsSeaYardAsk(want) || Market::IsbTarget(want, spot);   // apex-patch (local) 198: and the sea seat's beach turret
+	if (seaYard && !spotWork && !defShort && !refill && (TotalLive(defBehind) >= InFlightCap()))
+		++gSeaYardExempt;
+	if (!spotWork && !defShort && !refill && !seaYard && (bt != Task::BuildType::CONVERT)
+		&& (TotalLive(defBehind) >= InFlightCap())) {
 		if (unit !is null) {
 			IUnitTask@ any = JoinAny(unit);
 			if (any !is null) {
@@ -452,7 +469,7 @@ IUnitTask@ JoinAny(CCircuitUnit@ unit)
 		if (!unit.circuitDef.CanBuild(cand.buildDef) && (cand.target is null))
 			continue;
 		const AIFloat3 where = cand.GetBuildPos();
-		if (!OnMap(where))
+		if (!OnMap(where) || Market::YardRefuse(unit, cand.buildDef, where))   // apex-patch (local) 163
 			continue;
 		const float dist = here.distance2D(where);
 		const bool orphan = (busy == 0);

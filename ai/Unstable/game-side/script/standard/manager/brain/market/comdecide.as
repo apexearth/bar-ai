@@ -177,6 +177,7 @@ bool gCsThreat = false;
 bool gCsWin = false;
 bool gCsDgReady = false;
 bool gCsT2 = false;
+bool gCsFarRet = false;   // 99z: this RETREAT is the leash rule's (far from home at T2)
 int gCsTier = 0;
 int gCsN = 0;
 int gCsJob = -1;
@@ -499,6 +500,7 @@ void ComAssess(CCircuitUnit@ u)
 	gCsTowersK = 0;
 	gCsBar = ComBar(u, gCsHp, gCsTier);
 	gCsWin = true;
+	gCsFarRet = false;
 	if (!gCsThreat) {
 		// Losing health with nothing seen is an attacker under the fog.
 		gCsRule = gCsHurtUnseen ? COM_RETREAT : COM_WORK;
@@ -555,8 +557,10 @@ void ComAssess(CCircuitUnit@ u)
 	}
 	// Home from T2 is where he works; T1 he beats that reaches him out there is
 	// fought, never fled (a lone Tick sent him home).
-	if (gCsT2 && ComFar(here) && !(gCsWin && (gCsTier <= 1)))
+	if (gCsT2 && ComFar(here) && !(gCsWin && (gCsTier <= 1))) {
 		gCsRule = COM_RETREAT;
+		gCsFarRet = true;   // 99z
+	}
 	else if (gCsWin)
 		// Engaged and winning, he stays in it while the threat lasts: the arrival
 		// against tower-time test only decides whether to start, and its wobble
@@ -820,6 +824,1513 @@ void ComDecide(CCircuitUnit@ u, const string& in why)
 // Once a second from CommWatch. Assessed every second while anything is in
 // his horizon, every five otherwise; decided when the rule's pick changes, every
 // three seconds under threat, every thirty in peace.
+//------------------------------------------------------------------------------
+// apex-patch (local) 109: THE COMMANDER HUNTS A T3 UNIT NEAR HIM (user 2026-12-11: "Dgun T3 units close to it, say
+// within double the Dgun range. it needs to cloak and then walk to unit to dgun (unless enemy unit is in water, then
+// move away from it"). He is taken off his task and walked straight at it, cloaked; the engine's D-gun action fires
+// as he comes into reach (the script has no manual-fire order). One in water: he walks to 2x range from it, homeward.
+// ACCEPTED: enemy detectors and the target's own sight still see him cloaked; the walk in is the user's call.
+// LIVE-CHECK: the D-gun fires while he is script-free on a move (com-hunt ev=fired against ev=timeout).
+const int CH_NONE = 0;
+const int CH_HUNT = 1;
+const int CH_AWAY = 2;
+int gChMode = CH_NONE;
+int gChUnit = -1;
+int gChTarget = -1;
+int gChTargetDef = -1;
+int gChStartAt = 0;
+int gChDgo = 0;
+int gChNextAt = 0;
+int gChStartN = 0, gChEndN = 0;
+int gChFiredAt = -1;      // review 109: the D-gun order rose; he keeps on it 2 s before release (a stop cancels the shot)
+int gChAwayUntil = 0;     // review 109: after a step away, no step away for 60 s (a T3 fleet off the coast)
+array<int> gChBanId;
+array<int> gChBanUntil;
+AIFloat3 gChLastAt;       // apex-patch (local) 168: where the target was last seen
+int gChMissN = 0;         // apex-patch (local) 168: whole seconds in a row with no T3 in sight
+
+bool ChOn() { return ai.GetTunable("apex_com_hunt", TUNE_COM_HUNT) > 0.f; }
+
+// apex-patch (local) 170 (spec docs/superpowers/specs/2026-12-20-apex-com-hunt-hold-design.md): THE HUNT RUNS TO THE SHOT. 22 of 29
+// hunts were ended by a builder job or the engine's hurt retreat, and the idle task he hunts on carries no D-gun action.
+// ACCEPTED: the action takes the best shot in range, so a lighter unit can take it on the way in.
+bool ChHoldOn() { return ai.GetTunable("apex_com_hunt_hold", TUNE_COM_HUNT_HOLD) > 0.f; }
+
+// While he hunts or steps away his elections wait (decide.as).
+bool ChHolds(CCircuitUnit@ chU)
+{
+	// apex-patch (local) 200: nor does one the cloak guard holds quiet before a T3 unit
+	if ((chU !is null) && gCcfPrep && (int(chU.id) == gCgUnit) && !CcfRetreat(chU))
+		return true;
+	return (gChMode != CH_NONE) && (chU !is null) && (int(chU.id) == gChUnit) && ChHoldOn();
+}
+
+bool ChBanned(int chId)
+{
+	for (uint chI = gChBanId.length(); chI > 0; --chI) {
+		if (ai.frame >= gChBanUntil[chI - 1]) {
+			gChBanId.removeAt(chI - 1);
+			gChBanUntil.removeAt(chI - 1);
+		}
+	}
+	return gChBanId.find(chId) >= 0;
+}
+
+void ChBan(int chId, int chSec)
+{
+	gChBanId.insertLast(chId);
+	gChBanUntil.insertLast(ai.frame + chSec * SECOND);
+}
+
+// An enemy in sight or on radar, not dead or a ghost (the filter of comrush.as).
+bool ChSeen(int chLos)
+{
+	return (chLos >= 0) && ((chLos & (4 | 8 | 32 | 64)) == 0) && ((chLos & 3) != 0);
+}
+
+// Where the unit is now; false when it is dead or out of sight and radar.
+bool ChWhere(int chId, AIFloat3 &out chAt)
+{
+	chAt = AIFloat3(0.f, 0.f, 0.f);
+	const int chN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int chI = 0; chI < chN; ++chI) {
+		if (int(aiEnemyMgr.GetEnemyUnitIdAt(chI)) != chId)
+			continue;
+		if (!ChSeen(aiEnemyMgr.GetEnemyUnitLosAt(chI)))
+			return false;
+		chAt = aiEnemyMgr.GetEnemyUnitPosAt(chI);
+		return OnMap(chAt);
+	}
+	return false;
+}
+
+// apex-patch (local) 168: why a sighting failed. Returns whether the unit is in the enemy list; chLos is its raw flags (-1 when absent).
+bool ChProbe(int chId, int &out chLos)
+{
+	chLos = -1;
+	const int chN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int chI = 0; chI < chN; ++chI) {
+		if (int(aiEnemyMgr.GetEnemyUnitIdAt(chI)) != chId)
+			continue;
+		chLos = aiEnemyMgr.GetEnemyUnitLosAt(chI);
+		return true;
+	}
+	return false;
+}
+
+// The nearest enemy T3 ground or sea unit within chR of him, not banned.
+bool ChFind(const AIFloat3& in chHere, float chR, int &out chId, int &out chDef, AIFloat3 &out chAt)
+{
+	chId = -1;
+	chDef = -1;
+	chAt = chHere;
+	float chBest = chR;
+	const int chN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int chI = 0; chI < chN; ++chI) {
+		const int chD = aiEnemyMgr.GetEnemyUnitDefAt(chI);
+		if (!Catalog::ValidId(chD) || Catalog::gFlyer[chD] || !Catalog::gMobile[chD] || (DefTier(chD) < 3)
+			|| (Catalog::gMaxRange[chD] <= 0.f))   // review 109: armed only
+			continue;
+		if (!ChSeen(aiEnemyMgr.GetEnemyUnitLosAt(chI)))
+			continue;
+		const AIFloat3 chP = aiEnemyMgr.GetEnemyUnitPosAt(chI);
+		const float chDist = chP.distance2D(chHere);
+		if ((chDist > chBest) || !OnMap(chP))
+			continue;
+		const int chU = int(aiEnemyMgr.GetEnemyUnitIdAt(chI));
+		if (ChBanned(chU))
+			continue;
+		chBest = chDist;
+		chId = chU;
+		chDef = chD;
+		chAt = chP;
+	}
+	return chId >= 0;
+}
+
+bool ChWet(const AIFloat3& in chAt)
+{
+	return ai.GetElevationAt(chAt) < 0.f;
+}
+
+// chR from the unit, toward home (from it toward him with no home); him where he stands if that is off the map.
+AIFloat3 ChAwayPos(const AIFloat3& in chHere, const AIFloat3& in chAt, float chR)
+{
+	AIFloat3 chTo = Builder::gHomeSet ? Builder::gHomePos : chHere;
+	float chDx = chTo.x - chAt.x, chDz = chTo.z - chAt.z;
+	float chL = sqrt(chDx * chDx + chDz * chDz);
+	if (chL < 1.f) {
+		chDx = chHere.x - chAt.x;
+		chDz = chHere.z - chAt.z;
+		chL = sqrt(chDx * chDx + chDz * chDz);
+	}
+	if (chL < 1.f)
+		return chHere;
+	const AIFloat3 chP(chAt.x + chDx / chL * chR, chHere.y, chAt.z + chDz / chL * chR);
+	return OnMap(chP) ? chP : chHere;
+}
+
+void ChLog(CCircuitUnit@ u, const string& in chEv, float chDist, float chDgr)
+{
+	AiLog(Factory::T() + "apex: com-hunt t=" + ai.teamId + " ev=" + chEv
+		+ " target=" + (Catalog::ValidId(gChTargetDef) ? Catalog::Def(gChTargetDef).GetName() : "-")
+		+ " d=" + int(chDist) + " dgr=" + int(chDgr)
+		+ " hp=" + ((u is null) ? -1 : int(u.GetHealthPercent() * 100.f)) + " e=" + int(Eco::ECur())
+		+ " dgo=" + ((u is null) ? -1 : u.DGunOrders()) + " starts=" + gChStartN + " ends=" + gChEndN);
+}
+
+// Off his task and under script orders (the hold of air/wave.as BsTake).
+void ChTake(CCircuitUnit@ u)
+{
+	IUnitTask@ chT = u.task;
+	// apex-patch (local) 170: not off the idle task; that takes him off the list of units offered work, for good
+	if ((chT !is null) && (!ChHoldOn() || (int(chT.GetType()) != int(Task::Type::IDLE))))
+		chT.RemoveUnit(u);
+	u.SetScriptFree(true);
+	gChUnit = int(u.id);
+	gChStartAt = ai.frame;
+	gCgSet = false;   // apex-patch (local) 160: the hunt owns the cloak from here
+}
+
+// Back to his rules: uncloaked, free, stopped, and decided again at once.
+void ChEnd(CCircuitUnit@ u, const string& in chEv, float chDist, float chDgr)
+{
+	CcfRelease(u);   // apex-patch (local) 200: his fire state back, the wait over, on every way out of the hunt
+	if (u !is null) {
+		u.CmdCloak(false);
+		u.SetScriptFree(false);
+		u.CmdStop();
+		if (ChHoldOn())
+			ComWorkLine(u, false);   // apex-patch (local) 170: ComEnforce sets it again at its next run
+	}
+	++gChEndN;
+	ChLog(u, chEv, chDist, chDgr);
+	gChMode = CH_NONE;
+	gChTarget = -1;
+	gChTargetDef = -1;
+	gChFiredAt = -1;
+	gComAssessAt = -1;
+	gComNextAt = ai.frame;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 160 (spec docs/superpowers/specs/2026-12-19-apex-com-cloak-busy-design.md): THE COMMANDER CLOAKS BEFORE A T3 UNIT
+// IS NEAR, AND IS NEVER IDLE IN THE BASE (user 2026-12-19: "t7 just dgunned a juggernaught ... it didn't cloak"; "i don't want
+// commanders standing idle in the base"). The DLL's own D-gun walks in; 109's hunt cloaks only when it starts one. The guard keeps
+// the cloak on while such a unit is near, and uncloaks only a cloak it set itself.
+//------------------------------------------------------------------------------
+bool CgOn()
+{
+	return ai.GetTunable("apex_com_cloak_guard", TUNE_COM_CLOAK_GUARD) > 0.f;
+}
+
+bool gCgSet = false;   // the guard's own cloak
+int gCgUnit = -1;
+int gCgNearAt = 0;
+int gCgNextAt = 0;
+
+// The nearest armed enemy ground or sea unit within cgR of him that is a T3 or worth apex_com_cloak_m of metal.
+bool CgThreat(const AIFloat3& in cgHere, float cgR, int &out cgDef, float &out cgDist, float &out cgT3Dist)
+{
+	cgDef = -1;
+	cgDist = cgR;
+	cgT3Dist = 1e9f;   // apex-patch (local) 200: the nearest T3 among them, whatever stands nearer
+	const float cgM = ai.GetTunable("apex_com_cloak_m", TUNE_COM_CLOAK_M);
+	const int cgN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int cgI = 0; cgI < cgN; ++cgI) {
+		const int cgD = aiEnemyMgr.GetEnemyUnitDefAt(cgI);
+		if (!Catalog::ValidId(cgD) || Catalog::gFlyer[cgD] || !Catalog::gMobile[cgD] || (Catalog::gMaxRange[cgD] <= 0.f))
+			continue;
+		if ((DefTier(cgD) < 3) && (Catalog::gCostM[cgD] < cgM))
+			continue;
+		if (!ChSeen(aiEnemyMgr.GetEnemyUnitLosAt(cgI)))
+			continue;
+		const AIFloat3 cgP = aiEnemyMgr.GetEnemyUnitPosAt(cgI);
+		const float cgK = cgP.distance2D(cgHere);
+		if ((cgK > cgR) || !OnMap(cgP))
+			continue;
+		if ((DefTier(cgD) >= 3) && (cgK < cgT3Dist))
+			cgT3Dist = cgK;   // apex-patch (local) 200
+		if (cgK > cgDist)
+			continue;
+		cgDist = cgK;
+		cgDef = cgD;
+	}
+	return cgDef >= 0;
+}
+
+void CgLog(bool cgOn, int cgDef, float cgDist)
+{
+	AiLog(Factory::T() + "apex: com-cloak t=" + ai.teamId + " on=" + (cgOn ? 1 : 0) + " tgt="
+		+ (Catalog::ValidId(cgDef) ? Catalog::Def(cgDef).GetName() : "-") + " d=" + int(cgDist) + " e=" + int(Eco::ECur()));
+}
+
+// Once a second from CommWatch, before the hunt and the front (a hunt in progress owns the cloak).
+void CgTick(CCircuitUnit@ cgU)
+{
+	if (int(cgU.id) != gCgUnit) {   // 160: a new commander; the old one, if alive, loses the cloak we set
+		if (gCgSet && (gCgUnit >= 0)) {
+			CCircuitUnit@ cgOld = ai.GetTeamUnit(Id(gCgUnit));
+			if (cgOld !is null)
+				cgOld.CmdCloak(false);
+		}
+		gCcfNoPrepUntil = 0;
+		if (gCcfFire || gCcfPrep || gCcfWait) {   // apex-patch (local) 200: the old commander, if alive, gets his fire state back
+			CCircuitUnit@ cgFire = null;
+			if (gCgUnit >= 0)
+				@cgFire = ai.GetTeamUnit(Id(gCgUnit));
+			CcfRelease(cgFire);
+		}
+		gCgUnit = int(cgU.id);
+		gCgSet = false;
+	}
+	if (gChMode != CH_NONE)
+		return;   // the hunt owns the cloak (ChTake cleared ours; ChEnd uncloaks)
+	if (ai.frame < gCgNextAt)
+		return;
+	gCgNextAt = ai.frame + SECOND;
+	const float cgRng = cgU.DGunRange();
+	if (!CgOn() || (cgRng <= 0.f)) {
+		if (gCgSet) {
+			cgU.CmdCloak(false);
+			gCgSet = false;
+		}
+		if (gCcfPrep)
+			CcfRelease(cgU);   // apex-patch (local) 200
+		return;
+	}
+	const float cgR = ai.GetTunable("apex_com_cloak_r", TUNE_COM_CLOAK_R);
+	int cgDef = -1;
+	float cgDist = 0.f;
+	float cgT3 = 0.f;
+	if (CgThreat(cgU.GetPos(ai.frame), (cgR + 1.f) * cgRng, cgDef, cgDist, cgT3))
+		gCgNearAt = ai.frame;
+	const float cgCost = cgU.DGunCostE();
+	if (!gCgSet) {
+		if ((cgDef >= 0) && (cgDist <= cgR * cgRng) && (Eco::ECur() >= cgCost + ai.GetTunable("apex_com_cloak_e", TUNE_COM_CLOAK_E))) {
+			cgU.CmdCloak(true);
+			gCgSet = true;
+			CgLog(true, cgDef, cgDist);
+		}
+	} else if ((ai.frame - gCgNearAt >= 5 * SECOND) || (Eco::ECur() < cgCost)) {
+		cgU.CmdCloak(false);
+		gCgSet = false;
+		CgLog(false, cgDef, cgDist);
+	}
+	CcfGuardStep(cgU, cgT3, cgR * cgRng);   // apex-patch (local) 200
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 200 (spec docs/superpowers/specs/2026-12-20-apex-com-cloak-first-design.md): THE COMMANDER CLOAKS BEFORE HE WALKS TO A
+// T3 UNIT (user 2026-12-20: "t1 didn't cloack before dgunning sol invictus"). The game refuses a cloak for 4.3 s after a decloak it
+// forced (a shot, building, an enemy close by; unit_cloak.lua). A cloak order of ON does nothing while the want-cloak flag already
+// stands and sets it again after the DLL switched it off, so it is sent every second while he is held; 109 ordered the cloak and the walk
+// in one breath, 160 ordered the cloak and left him working. D1: with a T3 within reach the guard holds fire, drops his job and
+// orders the cloak, and he takes no job while it stays. D2: the hunt starts the same way and he walks when he has been quiet
+// apex_com_cloak_wait_s seconds (a D-gun in range fires at once; after apex_com_cloak_late_s he walks as he is). D3: the DLL's
+// comship rule is not fed while he is held. D4: the fire state is given back on every way out.
+// ACCEPTED: the shot itself uncloaks him (the game). The DLL's own 60 s cloak watch, a retreat task and the 1 s hold-fire reset may
+// still change the cloak or the fire state; the fire state is sent again every second while he is held.
+//------------------------------------------------------------------------------
+const int CCF_HOLD = 0;     // fire state: hold fire
+const int CCF_RETURN = 1;   // fire state: return fire (what the DLL's retreat task sets)
+bool gCcfPrep = false;      // the guard holds him quiet (D1)
+bool gCcfWait = false;      // the hunt stands and waits (D2)
+bool gCcfFire = false;      // we set his fire state to hold and owe it back
+bool gCcfDgPushed = false;  // the guard put a D-gun action on his idle task
+bool gCcfNearLogged = false;
+int gCcfQuietFrom = -1;     // since when he has been quiet: no shot, no job, no order
+int gCcfT3At = -1000000;    // the last second a T3 unit stood within the guard's reach
+int gCcfDgSeen = 0;
+int gCcfDgAt = -1000000;
+int gCcfPrepAt = 0;         // when the standing prep began
+int gCcfNoPrepUntil = 0;    // no new prep before this frame (a prep ran out)
+
+bool CcfOn()
+{
+	return ai.GetTunable("apex_com_cloak_first", TUNE_COM_CLOAK_FIRST) > 0.f;
+}
+
+// True while he is held (quiet before the walk, or on the walk with his fire held) and must not be fed comship (D3).
+bool CcfHeld()
+{
+	return gCcfPrep || gCcfWait || gCcfFire;
+}
+
+// A retreat of either kind: the engine's own task, or the script's decision (a Move task given by ComEnforce). It wins over the guard's prep.
+bool CcfRetreat(CCircuitUnit@ rtU)
+{
+	if (gComDec == COM_RETREAT)
+		return true;
+	IUnitTask@ rtT = rtU.task;
+	return (rtT !is null) && (int(rtT.GetType()) == int(Task::Type::RETREAT));
+}
+
+// D3: the cloak order of ON, once a second while he is held; never OFF from here and not during the engine's retreat (that is the
+// DLL's own choice). Energy at least his D-gun cost.
+void CcfCloakOn(CCircuitUnit@ coU)
+{
+	IUnitTask@ coT = coU.task;
+	if ((coT !is null) && (int(coT.GetType()) == int(Task::Type::RETREAT)))
+		return;
+	if (Eco::ECur() >= coU.DGunCostE())
+		coU.CmdCloak(true);
+}
+
+// The guard holds him quiet and he is not retreating: no front walk, no work, no election.
+bool CcfStill(CCircuitUnit@ stU)
+{
+	if (!gCcfPrep || (stU is null) || (int(stU.id) != gCgUnit))
+		return false;
+	return !CcfRetreat(stU);
+}
+
+// Could a hunt start now but for the distance: his health and energy as the hunt asks, a T3 unit in reach that is not banned, and not in water.
+bool CcfHuntCould(CCircuitUnit@ hcU, float hcReach)
+{
+	if (!ChOn() || (hcU.GetHealthPercent() < ai.GetTunable("apex_com_hunt_hp", TUNE_COM_HUNT_HP))
+		|| (Eco::ECur() < hcU.DGunCostE() + ai.GetTunable("apex_com_hunt_e", TUNE_COM_HUNT_E)))
+		return false;
+	int hcId, hcDef;
+	AIFloat3 hcAt;
+	if (!ChFind(hcU.GetPos(ai.frame), hcReach, hcId, hcDef, hcAt))
+		return false;
+	return !ChWet(hcAt);
+}
+
+void CcfLog(const string& in lgEv, int lgWaitF, float lgDist)
+{
+	AiLog(Factory::T() + "apex: com-prep t=" + ai.teamId + " ev=" + lgEv + " waited=" + (lgWaitF / SECOND) + " d=" + int(lgDist));
+}
+
+// Hold fire, drop the job, stop, and no walking in for a D-gun (the hunt's walk is its own step). The quiet counts from now.
+void CcfQuiet(CCircuitUnit@ quU)
+{
+	quU.SetFireState(CCF_HOLD);
+	gCcfFire = true;
+	IUnitTask@ quT = quU.task;
+	if ((quT !is null) && (int(quT.GetType()) != int(Task::Type::IDLE)))
+		quT.RemoveUnit(quU);
+	quU.CmdStop();
+	quU.SetDGunClose(false);
+	gCcfQuietFrom = ai.frame;
+	gCcfDgSeen = quU.DGunOrders();
+	gCcfDgAt = -1000000;
+}
+
+// Each second while he is held: the fire state again (the DLL gives it back when the cloak goes), a job or an order that came
+// back is taken off him, and a shot starts the quiet over. A stop right after a D-gun order would cancel the shot, so none then.
+void CcfKeep(CCircuitUnit@ kU)
+{
+	kU.SetFireState(CCF_HOLD);
+	const int kDgo = kU.DGunOrders();
+	if (kDgo != gCcfDgSeen) {
+		gCcfDgSeen = kDgo;
+		gCcfDgAt = ai.frame;
+		gCcfQuietFrom = ai.frame;
+	}
+	CcfCloakOn(kU);
+	if (ai.frame - gCcfDgAt <= 4 * SECOND)
+		return;
+	IUnitTask@ kT = kU.task;
+	const bool kJob = (kT !is null) && (int(kT.GetType()) != int(Task::Type::IDLE));
+	if (kJob) {
+		kT.RemoveUnit(kU);
+		kU.PushDGun(kU.DGunRange());   // the removal cleared his actions
+	}
+	if (kJob || (kU.CmdQueueSize() > 0)) {
+		kU.CmdStop();
+		gCcfQuietFrom = ai.frame;
+	}
+}
+
+// D4: his fire state back (return fire in a retreat, his own otherwise), the hold and the wait over, decided again at once.
+// Safe with no unit (a new commander) and when nothing is held.
+void CcfRelease(CCircuitUnit@ rlU)
+{
+	if (gCcfFire && (rlU !is null) && (rlU.circuitDef !is null)) {
+		IUnitTask@ rlT = rlU.task;
+		const bool rlRet = (rlT !is null) && (int(rlT.GetType()) == int(Task::Type::RETREAT));
+		rlU.SetFireState(rlRet ? CCF_RETURN : rlU.circuitDef.GetFireState());
+	}
+	const bool rlHad = gCcfFire || gCcfPrep || gCcfWait;
+	gCcfFire = false;
+	gCcfPrep = false;
+	gCcfWait = false;
+	gCcfDgPushed = false;
+	gCcfQuietFrom = -1;
+	if (rlHad) {
+		gComAssessAt = -1;
+		gComNextAt = ai.frame;
+	}
+}
+
+// D1, once a second from CgTick after the guard's own step. gCgSet says the guard has the cloak ordered (it pays the energy bar).
+void CcfGuardStep(CCircuitUnit@ gsU, float gsT3Dist, float gsReach)
+{
+	if (gsT3Dist <= gsReach)
+		gCcfT3At = ai.frame;
+	if (!CcfOn() || !gCgSet || (ai.frame - gCcfT3At >= 5 * SECOND)) {
+		if (gCcfPrep) {
+			CcfRelease(gsU);
+			gCcfNoPrepUntil = ai.frame + 10 * SECOND;   // a T3 unit going in and out of reach does not hold him again at once
+		}
+		return;
+	}
+	if (gCcfPrep) {
+		if (CcfRetreat(gsU)) {   // a retreat of either kind wins: the prep is let go and ComEnforce runs again
+			CcfLog("retreat", ai.frame - gCcfPrepAt, gsT3Dist);
+			CcfRelease(gsU);
+			return;
+		}
+		if (ai.frame - gCcfPrepAt >= int(ai.GetTunable("apex_com_cloak_prep_s", TUNE_COM_CLOAK_PREP_S) * float(SECOND))) {
+			CcfLog("limit", ai.frame - gCcfPrepAt, gsT3Dist);   // no hunt came of it: he is let go, and the old guard applies for a while
+			CcfRelease(gsU);
+			gCcfNoPrepUntil = ai.frame + int(ai.GetTunable("apex_com_cloak_rest_s", TUNE_COM_CLOAK_REST_S) * float(SECOND));
+			return;
+		}
+		CcfKeep(gsU);
+		return;
+	}
+	// no prep while a hunt could not start anyway, while he walks home to heal, retreats, or after a prep ran out
+	if ((ai.frame < gCcfNoPrepUntil) || (gCfMode == CF_HEAL) || CcfRetreat(gsU) || !CcfHuntCould(gsU, gsReach))
+		return;
+	gCcfPrep = true;
+	gCcfPrepAt = ai.frame;
+	if (CfHolds(gsU))
+		CfFree(gsU, CF_NONE, "ccf");   // the front's walk or fight is over
+	ComWorkLine(gsU, false);   // his normal retreat line stands while he is held (ComEnforce does not run)
+	CcfQuiet(gsU);
+	gsU.PushDGun(gsU.DGunRange());   // the idle task has none; a D-gun in range still fires
+	gCcfDgPushed = true;
+	gsU.CmdCloak(true);
+	CcfLog("quiet", 0, gsT3Dist);
+}
+
+// D2, at the start of a hunt (after ChTake): hold fire, stop, cloak. Quiet from the guard's hold counts.
+void CcfHuntBegin(CCircuitUnit@ hbU, bool hbHadPrep, int hbQuietWas, float hbDist)
+{
+	gCcfPrep = false;
+	gCcfWait = true;
+	gCcfNearLogged = false;
+	CcfQuiet(hbU);
+	if (hbHadPrep && (hbQuietWas >= 0)) {
+		gCcfQuietFrom = hbQuietWas;
+	} else {
+		hbU.CmdCloak(true);
+		CcfLog("quiet", 0, hbDist);
+	}
+}
+
+// D2, once a second while the hunt waits (from ChTick, after the hurt/retask/fired reads). 0 = the chain below goes on (he walks);
+// 1 = he stands; 2 = the hunt ended.
+int CcfWaitStep(CCircuitUnit@ wsU, bool wsSeen, bool wsHold, float wsHp, float wsDist, float wsDgr, const AIFloat3& in wsAt)
+{
+	if (!CcfOn()) {   // the switch went off: his fire state back and the walk as before 200
+		CcfRelease(wsU);
+		gChStartAt = ai.frame;
+		return 0;
+	}
+	if (gChFiredAt >= 0) {   // the shot went: the hunt ends two seconds on, as it does
+		if (ai.frame - gChFiredAt >= 2 * SECOND) {
+			ChEnd(wsU, "fired", wsDist, wsDgr);
+			return 2;
+		}
+		return 1;
+	}
+	if (wsHp < 0.25f) {
+		ChEnd(wsU, "hurt", wsDist, wsDgr);
+		return 2;
+	}
+	if (!wsSeen) {
+		if (wsHold)
+			return 1;   // a miss inside the grace: he stands
+		ChEnd(wsU, "gone", wsDist, wsDgr);
+		return 2;
+	}
+	if (ChWet(wsAt)) {   // it went into the water: the step away of the chain below, with his fire state back
+		CcfRelease(wsU);
+		return 0;
+	}
+	const int wsWaited = (gCcfQuietFrom >= 0) ? (ai.frame - gCcfQuietFrom) : 0;
+	const bool wsQuiet = wsWaited >= int(ai.GetTunable("apex_com_cloak_wait_s", TUNE_COM_CLOAK_WAIT_S) * float(SECOND));
+	const bool wsLate = ai.frame - gChStartAt >= int(ai.GetTunable("apex_com_cloak_late_s", TUNE_COM_CLOAK_LATE_S) * float(SECOND));
+	if (wsQuiet || wsLate) {
+		CcfLog(wsQuiet ? "walk" : "late", wsWaited, wsDist);
+		gCcfWait = false;
+		gChStartAt = ai.frame;   // the 20 s of the hunt count from when he sets off
+		return 0;
+	}
+	if (wsDist <= wsDgr) {   // in D-gun range: the action fires at once, cloaked or not
+		if (!gCcfNearLogged) {
+			gCcfNearLogged = true;
+			CcfLog("near", wsWaited, wsDist);
+		}
+	}
+	CcfKeep(wsU);
+	return 1;
+}
+
+// A commander who is genuinely free (decision WORK, no threat near, no task, no orders, not lathing, not moving) for 5 s from
+// apex_com_busy_from_s guards what is being made inside the leash: a factory with work queued, or a plant, gantry or converter
+// frame being raised. Never a mobile hand; never over a move, patrol, hold or trap. The guard is re-checked every 30 s and
+// dropped when its target is done, gone or outside the leash, so his own rules elect again. A BUILDER task with a build def
+// stuck 120 s is dropped.
+int gCbUnit = -1;
+int gCbIdleFrom = -1;
+int gCbNextAt = 0;
+int gCbNoneLogAt = 0;
+int gCbGuardId = -1;      // the unit he guards for this reason, or -1
+bool gCbGuardFac = false; // that unit is a factory (else a frame)
+int gCbCheckAt = 0;
+void CbLog(float cbWas, const string& in cbNow, const string& in cbTarget)
+{
+	AiLog(Factory::T() + "apex: com-busy t=" + ai.teamId + " was=" + formatFloat(cbWas, "", 0, 1) + " now=" + cbNow
+		+ " target=" + cbTarget);
+}
+
+// the guarded unit still earns the guard: a factory with orders queued, or a frame not yet finished, inside the leash
+bool CbTargetOk(CCircuitUnit@ cbT, bool cbFac)
+{
+	if ((cbT is null) || (cbT.circuitDef is null) || !Base::gAnchorSet)
+		return false;
+	if (cbT.GetPos(ai.frame).distance2D(Base::gAnchor) > BaseR())
+		return false;
+	if (cbFac)
+		return (cbT.GetHealthPercent() >= 1.f) && (cbT.CmdQueueSize() > 0);
+	return cbT.GetHealthPercent() < 1.f;
+}
+
+void CbTick(CCircuitUnit@ cbU, const AIFloat3& in cbP, int cbTt, int cbQ, bool cbWorking, float cbMoved)
+{
+	if (int(cbU.id) != gCbUnit) {   // a new commander: nothing of the old one's state holds
+		gCbUnit = int(cbU.id);
+		gCbIdleFrom = -1;
+		gCbNextAt = 0;
+		gCbGuardId = -1;
+		gCbCheckAt = 0;
+	}
+	if (ai.GetTunable("apex_com_busy", TUNE_COM_BUSY) <= 0.f)
+		return;
+	if (float(ai.frame) < ai.GetTunable("apex_com_busy_from_s", TUNE_COM_BUSY_FROM_S) * float(SECOND))
+		return;
+	if ((gComDec != COM_WORK) || gCsThreat || (gChMode != CH_NONE) || gCcfPrep) {   // fighting, retreating, a turret post, a hunt (200: or held quiet by the guard): not free
+		gCbIdleFrom = -1;
+		gCbGuardId = -1;
+		return;
+	}
+	IUnitTask@ cbT = cbU.task;
+	if ((cbT !is null) && (cbT.buildDef !is null) && (cbTt == int(Task::Type::BUILDER)) && (gCwStillFrom >= 0)
+		&& (ai.frame - gCwStillFrom > 120 * SECOND) && !cbWorking && (ai.frame >= gCbNextAt)) {
+		gCbNextAt = ai.frame + 5 * SECOND;
+		cbT.RemoveUnit(cbU);   // a build task open 120 s with no progress is dropped
+		CbLog(float(ai.frame - gCwStillFrom) / float(SECOND), "drop", "-");
+		return;
+	}
+	if (gCbGuardId >= 0) {
+		const bool cbHeld = (cbTt < 0) || (cbTt == int(Task::Type::IDLE));
+		if (!cbHeld) {
+			gCbGuardId = -1;   // his own rules gave him a job: the guard is over
+		} else if (ai.frame >= gCbCheckAt) {
+			gCbCheckAt = ai.frame + 30 * SECOND;
+			if (!CbTargetOk(ai.GetTeamUnit(Id(gCbGuardId)), gCbGuardFac)) {
+				CbLog(0.f, "release", "-");
+				gCbGuardId = -1;
+				gCbIdleFrom = -1;
+				gCbNextAt = ai.frame + 5 * SECOND;
+				cbU.CmdStop();   // the election runs on his next idle second
+				return;
+			}
+		}
+		if (gCbGuardId >= 0)
+			return;
+	}
+	const bool cbIdle = ((cbTt < 0) || (cbTt == int(Task::Type::IDLE))) && (cbQ <= 0) && !cbWorking && (cbMoved < 8.f);
+	if (!cbIdle) {
+		gCbIdleFrom = -1;
+		return;
+	}
+	if (gCbIdleFrom < 0)
+		gCbIdleFrom = ai.frame;
+	if ((ai.frame - gCbIdleFrom < 5 * SECOND) || (ai.frame < gCbNextAt) || !Builder::gHomeSet || !Base::gAnchorSet)
+		return;
+	gCbNextAt = ai.frame + 5 * SECOND;
+	const float cbLeash = BaseR();
+	CCircuitUnit@ cbBest = null;
+	float cbBestD = cbLeash;
+	string cbNow = "assist";
+	bool cbFac = false;
+	// a plant, gantry or converter frame a hand of ours is raising inside the leash
+	for (uint cbI = 0; cbI < gWorkers.length(); ++cbI) {
+		CCircuitUnit@ cbW = gWorkers[cbI];
+		if ((cbW is null) || (cbW is cbU) || (cbW.circuitDef is null))
+			continue;
+		IUnitTask@ cbWt = cbW.task;
+		if ((cbWt is null) || (cbWt.buildDef is null) || (int(cbWt.GetType()) != int(Task::Type::BUILDER)))
+			continue;
+		const int cbD = int(cbWt.buildDef.id);
+		if (!IsPlant(cbD) && !BigEcoDef(cbD) && (Catalog::gConvCapacity[cbD] <= 0.f))
+			continue;
+		CCircuitUnit@ cbFr = cbWt.target;   // the frame itself, never the hand
+		if ((cbFr is null) || !CbTargetOk(cbFr, false))
+			continue;
+		const float cbK = cbFr.GetPos(ai.frame).distance2D(cbP);
+		if (cbK < cbBestD) {
+			cbBestD = cbK;
+			@cbBest = cbFr;
+		}
+	}
+	if (cbBest is null) {
+		cbNow = "guard";
+		cbBestD = cbLeash;
+		for (uint cbI = 0; cbI < Factory::gFacUnits.length(); ++cbI) {
+			CCircuitUnit@ cbF = Factory::gFacUnits[cbI];
+			if ((cbF is null) || !CbTargetOk(cbF, true))
+				continue;
+			const float cbK = cbF.GetPos(ai.frame).distance2D(cbP);
+			if (cbK < cbBestD) {
+				cbBestD = cbK;
+				@cbBest = cbF;
+				cbFac = true;
+			}
+		}
+	}
+	const float cbWas = float(ai.frame - gCbIdleFrom) / float(SECOND);
+	if (cbBest is null) {
+		if (ai.frame >= gCbNoneLogAt) {
+			gCbNoneLogAt = ai.frame + 30 * SECOND;
+			CbLog(cbWas, "none", "-");
+		}
+		return;
+	}
+	cbU.CmdGuard(cbBest);
+	gCbGuardId = int(cbBest.id);
+	gCbGuardFac = cbFac;
+	gCbCheckAt = ai.frame + 30 * SECOND;
+	gCbIdleFrom = -1;
+	CbLog(cbWas, cbNow, cbBest.circuitDef.GetName());
+}
+//------------------------------------------------------------------------------
+// apex-patch (local) 161 (spec docs/superpowers/specs/2026-12-19-apex-con-help-design.md): A CONSTRUCTOR THAT WAITS HELPS. User
+// 2026-12-19: "if they are waiting for something for more than 10 seconds, they should assist nearby constructors rather than being
+// idle"; "constructors in bases waiting ... either assist building or factory production until needed to do something again".
+// Below the election: a hand (not the commander, not a rezzer) with no job, a wait task or a still build task, no orders and no
+// movement for apex_con_help_s guards a busy constructor, else a factory with a queue, else patrols the base. Each is a timed hold:
+// the raw order leaves his task IDLE, so the builder tick still elects him (a forced hoist or any real job takes him at once),
+// and at the end of the hold he is stopped (as 109's ChEnd and 160's release do) and elected again.
+//------------------------------------------------------------------------------
+const int CN_N = 32001;
+array<int> gCnIdleFrom(CN_N, -1);
+array<int> gCnHoldTo(CN_N, 0);
+array<int> gCnKind(CN_N, 0);   // 0 none, 1 guarding a constructor, 2 guarding a factory, 3 patrolling
+array<int> gCnTgt(CN_N, -1);
+array<int> gCnTryTo(CN_N, 0);   // no new assignment before this frame (a patrol point that failed)
+array<float> gCnPx(CN_N, 0.f);
+array<float> gCnPz(CN_N, 0.f);
+int gCnNextAt = 0;
+int gCnSumAt = 0;
+int gCnHelped = 0;
+float gCnIdleS = 0.f;
+
+// a dead hand's slot is reused by a later unit id: clear every field (WorkerGone, with CrewForget)
+void CnForget(int cnId)
+{
+	if ((cnId < 0) || (cnId >= CN_N))
+		return;
+	gCnIdleFrom[cnId] = -1;
+	gCnHoldTo[cnId] = 0;
+	gCnKind[cnId] = 0;
+	gCnTgt[cnId] = -1;
+	gCnTryTo[cnId] = 0;
+	gCnPx[cnId] = 0.f;
+	gCnPz[cnId] = 0.f;
+}
+
+bool CnOn()
+{
+	return ai.GetTunable("apex_con_help", TUNE_CON_HELP) > 0.f;
+}
+
+// how many hands hold this target for this reason (the asker included once it holds)
+int CnHelpers(int cnTgt, int cnKind)
+{
+	int cnN = 0;
+	for (uint cnI = 0; cnI < gWorkers.length(); ++cnI) {
+		CCircuitUnit@ cnW = gWorkers[cnI];
+		if (cnW is null)
+			continue;
+		const int cnId = int(cnW.id);
+		if ((cnId >= 0) && (cnId < CN_N) && (gCnKind[cnId] == cnKind) && (gCnTgt[cnId] == cnTgt))
+			++cnN;
+	}
+	return cnN;
+}
+
+// Seconds of work left on what this constructor is doing now at its build power plus cnHelp hands, or -1 when it is not at it.
+// Reclaims and plant frames count double in the choice (cnPlant).
+float CnLeft(CCircuitUnit@ cnW, int cnHelp, bool &out cnPlant)
+{
+	cnPlant = false;
+	if ((cnW is null) || (cnW.circuitDef is null))
+		return -1.f;
+	IUnitTask@ cnT = cnW.task;
+	if ((cnT is null) || (int(cnT.GetType()) != int(Task::Type::BUILDER)) || (cnW.CmdQueueSize() <= 0))
+		return -1.f;
+	const int cnBt = int(cnT.GetBuildType());
+	if ((cnBt == int(Task::BuildType::PATROL)) || (cnBt == int(Task::BuildType::GUARD)) || (cnBt == int(Task::BuildType::WAIT)))
+		return -1.f;
+	const int cnWd = int(cnW.circuitDef.id);
+	const float cnBp = Catalog::gBuildPower[cnWd] * float(1 + cnHelp);
+	if (cnBp <= 0.f)
+		return -1.f;
+	const AIFloat3 cnAt = cnT.GetBuildPos();
+	if (OnMap(cnAt) && (cnW.GetPos(ai.frame).distance2D(cnAt) > Catalog::gBuildDist[cnWd] + 96.f))
+		return -1.f;   // still walking to it
+	if (cnT.buildDef !is null) {
+		CCircuitUnit@ cnF = cnT.target;
+		if ((cnF is null) || (cnF.GetHealthPercent() >= 1.f))
+			return -1.f;   // no frame yet, or finished
+		const int cnD = int(cnT.buildDef.id);
+		cnPlant = IsPlant(cnD) || BigEcoDef(cnD);
+		return Catalog::gBuildTime[cnD] * (1.f - cnF.GetHealthPercent()) / cnBp;
+	}
+	if ((cnBt == int(Task::BuildType::RECLAIM)) || (cnBt == int(Task::BuildType::RESURRECT)) || (cnBt == int(Task::BuildType::REPAIR))) {
+		cnPlant = (cnBt == int(Task::BuildType::RECLAIM));
+		return 60.f / float(1 + cnHelp);   // the work is not measured here: more hands cut it
+	}
+	return -1.f;
+}
+
+// the post to patrol: 159's most-raided sector's post, else halfway from the base centre to the nearest factory
+bool CnPatrolAt(const AIFloat3& in cnFrom, AIFloat3& out cnP)
+{
+	if (!Base::gAnchorSet)
+		return false;
+	cnP = Base::gAnchor;
+	if (RdpBooking()) {
+		float cnBest = 0.f;
+		int cnSec = -1;
+		for (uint cnK = 0; cnK < 16; ++cnK) {
+			if (gRdmLast[cnK] < 0)
+				continue;
+			const float cnL = RdpLostNow(cnK);
+			if (cnL > cnBest) {
+				cnBest = cnL;
+				cnSec = int(cnK / 2);
+			}
+		}
+		if (cnSec >= 0) {
+			cnP = RdpPostAt(cnSec);
+			return OnMap(cnP);
+		}
+	}
+	float cnBd = 1.0e9f;
+	for (uint cnI = 0; cnI < Factory::gFacUnits.length(); ++cnI) {
+		CCircuitUnit@ cnF = Factory::gFacUnits[cnI];
+		if ((cnF is null) || (cnF.circuitDef is null))
+			continue;
+		const AIFloat3 cnFp = cnF.GetPos(ai.frame);
+		const float cnK = cnFp.distance2D(cnFrom);
+		if ((cnK < cnBd) && (cnFp.distance2D(Base::gAnchor) <= BaseR())) {
+			cnBd = cnK;
+			cnP = (Base::gAnchor + cnFp) * 0.5f;
+		}
+	}
+	return OnMap(cnP);
+}
+
+void CnLog(CCircuitUnit@ cnU, const string& in cnAct, const string& in cnTgt, float cnLeft, int cnHelp)
+{
+	AiLog(Factory::T() + "apex: con-help t=" + ai.teamId + " u=" + cnU.id + " act=" + cnAct + " target=" + cnTgt
+		+ " left=" + int(cnLeft) + " helpers=" + cnHelp);
+}
+
+// End a hold; stop = hand him back to the election (idle, as 160's release does)
+void CnRelease(CCircuitUnit@ cnU, bool cnStop)
+{
+	const int cnId = int(cnU.id);
+	gCnKind[cnId] = 0;
+	gCnTgt[cnId] = -1;
+	gCnIdleFrom[cnId] = -1;
+	if (cnStop)
+		cnU.CmdStop();
+}
+
+// The first fallback that fits; true when an order went out.
+bool CnAssign(CCircuitUnit@ cnU, const AIFloat3& in cnPos)
+{
+	const int cnId = int(cnU.id);
+	float cnR = ai.GetTunable("apex_con_help_r", TUNE_CON_HELP_R);
+	if (cnU.circuitDef.IsAbleToFly())
+		cnR *= 2.f;
+	const int cnMax = int(ai.GetTunable("apex_con_help_max", TUNE_CON_HELP_MAX));
+	const float cnWalk = ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S) * 2.f;
+	CCircuitUnit@ cnBest = null;
+	float cnBestS = -1.0e9f;
+	float cnBestLeft = 0.f;
+	int cnBestHelp = 0;
+	for (uint cnI = 0; cnI < gWorkers.length(); ++cnI) {
+		CCircuitUnit@ cnW = gWorkers[cnI];
+		if ((cnW is null) || (cnW is cnU) || (cnW.circuitDef is null))
+			continue;
+		const AIFloat3 cnWp = cnW.GetPos(ai.frame);
+		const float cnK = cnWp.distance2D(cnPos);
+		if (cnK > cnR)
+			continue;
+		IUnitTask@ cnWt = cnW.task;
+		if ((cnWt !is null) && YardRefuse(cnU, cnWt.buildDef, cnWt.GetBuildPos()))   // 163: not a wet yard it cannot reach
+			continue;
+		const int cnH = CnHelpers(int(cnW.id), 1);
+		const bool cnRaid = (cnWt !is null) && !IsbTarget(cnWt.buildDef, cnWt.GetBuildPos())   // apex-patch (local) 198: a beach turret gets no raid-post bonus
+			&& RdpPostTarget(cnWt.buildDef, cnWt.GetBuildPos());   // apex-patch (local) 166
+		if (cnH >= ((cnRaid && (RdpHelpers() > cnMax)) ? RdpHelpers() : cnMax))
+			continue;
+		bool cnPlant = false;
+		const float cnL = CnLeft(cnW, cnH, cnPlant);
+		if ((cnL <= 10.f) || Builder::SiteLiveHot(cnWp) || Builder::InEnemyReach(cnWp))
+			continue;
+		if (!FloorCanReach(cnU, cnWp) || (WalkSecTo(cnU, cnWp) > cnWalk))
+			continue;   // 161 review: the election's own reach and walk tests
+		const float cnS = cnL * (cnPlant ? 2.f : 1.f) - cnK * 0.001f + (cnRaid ? 100000.f : 0.f);   // 166: raid-post towers first
+		if (cnS > cnBestS) {
+			cnBestS = cnS;
+			@cnBest = cnW;
+			cnBestLeft = cnL;
+			cnBestHelp = cnH;
+		}
+	}
+	string cnAct = "assist";
+	int cnKind = 1;
+	if (cnBest is null) {
+		cnAct = "factory";
+		cnKind = 2;
+		float cnBd = cnR;
+		const int cnFMax = int(ai.GetTunable("apex_con_help_fac_max", TUNE_CON_HELP_FAC_MAX));
+		for (uint cnI = 0; cnI < Factory::gFacUnits.length(); ++cnI) {
+			CCircuitUnit@ cnF = Factory::gFacUnits[cnI];
+			if ((cnF is null) || !CbTargetOk(cnF, true))
+				continue;
+			const AIFloat3 cnFp = cnF.GetPos(ai.frame);
+			const float cnK = cnFp.distance2D(cnPos);
+			if ((cnK >= cnBd) || !FloorCanReach(cnU, cnFp) || (WalkSecTo(cnU, cnFp) > cnWalk) || Builder::InEnemyReach(cnFp))
+				continue;
+			const int cnH = CnHelpers(int(cnF.id), 2);
+			if (cnH >= cnFMax)
+				continue;
+			cnBd = cnK;
+			@cnBest = cnF;
+			cnBestLeft = 0.f;
+			cnBestHelp = cnH;
+		}
+	}
+	AIFloat3 cnP;
+	if (cnBest is null) {   // 161 review: the patrol point is proven before anything is let go or ordered
+		if (!CnPatrolAt(cnPos, cnP) || Builder::SiteLiveHot(cnP) || Builder::InEnemyReach(cnP)) {
+			gCnTryTo[cnId] = ai.frame + 30 * SECOND;
+			return false;
+		}
+	}
+	IUnitTask@ cnT = cnU.task;
+	if ((cnT !is null) && (int(cnT.GetType()) != int(Task::Type::IDLE))) {
+		DrsOffJob(int(cnU.id));   // apex-patch (local) 201: let go on purpose, never handed back
+		cnT.RemoveUnit(cnU);   // a wait task or a still build task: let it go
+	}
+	if (cnBest !is null) {
+		cnU.CmdGuard(cnBest);
+		gCnKind[cnId] = cnKind;
+		gCnTgt[cnId] = int(cnBest.id);
+		CnLog(cnU, cnAct, (cnBest.circuitDef is null) ? "-" : cnBest.circuitDef.GetName(), cnBestLeft, cnBestHelp + 1);
+	} else {
+		cnU.CmdPatrolTo(cnP);
+		gCnKind[cnId] = 3;
+		gCnTgt[cnId] = -1;
+		CnLog(cnU, "patrol", "" + int(cnP.x) + "," + int(cnP.z), 0.f, 0);
+	}
+	gCnHoldTo[cnId] = ai.frame + int(ai.GetTunable("apex_con_help_hold_s", TUNE_CON_HELP_HOLD_S)) * SECOND;
+	gCnIdleFrom[cnId] = -1;
+	++gCnHelped;
+	return true;
+}
+
+// Once a second from the update tick (main.as), after CommWatch.
+void ConHelpTick()
+{
+	if (ai.frame < gCnNextAt)
+		return;
+	gCnNextAt = ai.frame + SECOND;
+	const bool cnOn = CnOn();
+	const int cnWaitF = int(ai.GetTunable("apex_con_help_s", TUNE_CON_HELP_S)) * SECOND;
+	const int cnHoldF = int(ai.GetTunable("apex_con_help_hold_s", TUNE_CON_HELP_HOLD_S)) * SECOND;
+	bool cnDone = false;
+	for (uint cnI = 0; cnI < gWorkers.length(); ++cnI) {
+		CCircuitUnit@ cnU = gWorkers[cnI];
+		if ((cnU is null) || (cnU.circuitDef is null) || !cnU.circuitDef.IsMobile())
+			continue;
+		const int cnId = int(cnU.id);
+		if ((cnId < 0) || (cnId >= CN_N))
+			continue;
+		const AIFloat3 cnPos = cnU.GetPos(ai.frame);
+		const float cnMoved = (gCnPx[cnId] == 0.f) ? 999.f : cnPos.distance2D(AIFloat3(gCnPx[cnId], 0.f, gCnPz[cnId]));
+		gCnPx[cnId] = cnPos.x;
+		gCnPz[cnId] = cnPos.z;
+		if (cnU.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || Builder::IsRezzer(cnU))
+			continue;
+		IUnitTask@ cnT = cnU.task;
+		const int cnTt = (cnT is null) ? -1 : int(cnT.GetType());
+		if (gCnKind[cnId] > 0) {
+			if ((cnTt >= 0) && (cnTt != int(Task::Type::IDLE))) {
+				CnRelease(cnU, false);   // a job came: a forced order or the election took him
+			} else if (ai.frame >= gCnHoldTo[cnId]) {
+				CnRelease(cnU, true);
+			} else if (Builder::SiteLiveHot(cnPos) || Builder::InEnemyReach(cnPos)) {
+				CnRelease(cnU, true);   // 161 review: the ground under him turned hot
+			} else if ((cnU.CmdQueueSize() <= 0) && (ai.frame - (gCnHoldTo[cnId] - cnHoldF) >= 2 * SECOND)) {
+				CnRelease(cnU, true);   // the order is gone: his guard target died
+			} else if ((gCnKind[cnId] <= 2) && ai.GetTeamUnit(Id(gCnTgt[cnId])) !is null
+				&& (Builder::SiteLiveHot(ai.GetTeamUnit(Id(gCnTgt[cnId])).GetPos(ai.frame))
+					|| Builder::InEnemyReach(ai.GetTeamUnit(Id(gCnTgt[cnId])).GetPos(ai.frame)))) {
+				CnRelease(cnU, true);   // the target's ground is hot
+			} else if (gCnKind[cnId] == 1) {
+				bool cnPl = false;
+				CCircuitUnit@ cnTg = ai.GetTeamUnit(Id(gCnTgt[cnId]));
+				const float cnL = CnLeft(cnTg, CnHelpers(gCnTgt[cnId], 1), cnPl);
+				if (cnL < 3.f)
+					CnRelease(cnU, true);   // the helped job ended or its builder left
+			} else if (gCnKind[cnId] == 2) {
+				if (!CbTargetOk(ai.GetTeamUnit(Id(gCnTgt[cnId])), true))
+					CnRelease(cnU, true);
+			}
+			continue;
+		}
+		const bool cnWaiting = ((cnTt < 0) || (cnTt == int(Task::Type::IDLE)) || (cnTt == int(Task::Type::WAIT))
+			|| (cnTt == int(Task::Type::BUILDER))) && (cnU.CmdQueueSize() <= 0) && (cnMoved < 8.f);
+		if (!cnWaiting) {
+			gCnIdleFrom[cnId] = -1;
+			continue;
+		}
+		if (gCnIdleFrom[cnId] < 0)
+			gCnIdleFrom[cnId] = ai.frame;
+		gCnIdleS += 1.f;
+		if (!cnOn || cnDone || (ai.frame < gCnTryTo[cnId]) || (ai.frame - gCnIdleFrom[cnId] < cnWaitF) || Builder::InEnemyReach(cnPos))
+			continue;
+		if (CnAssign(cnU, cnPos))
+			cnDone = true;   // one hand per tick
+	}
+	if (ai.frame >= gCnSumAt) {
+		gCnSumAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: con-help-sum t=" + ai.teamId + " helped=" + gCnHelped + " idleS=" + int(gCnIdleS));
+		gCnHelped = 0;
+		gCnIdleS = 0.f;
+	}
+}
+
+// True while a hunt or a step away holds him: CommWatch then leaves him alone.
+bool ChTick(CCircuitUnit@ u)
+{
+	if ((gChMode != CH_NONE) && (int(u.id) != gChUnit)) {   // a new commander: the old hold died with the old one
+		gChMode = CH_NONE;
+		gChTarget = -1;
+		CcfRelease(null);   // apex-patch (local) 200
+	}
+	if (ai.frame < gChNextAt)
+		return gChMode != CH_NONE;
+	gChNextAt = ai.frame + SECOND;
+	const AIFloat3 chHere = u.GetPos(ai.frame);
+	const float chDgr = u.DGunRange();
+	if (!ChOn() || (chDgr <= 0.f)) {
+		if (gChMode != CH_NONE)
+			ChEnd(u, "off", 0.f, chDgr);
+		return false;
+	}
+	const float chR = chDgr * ai.GetTunable("apex_com_hunt_r", TUNE_COM_HUNT_R);
+	const float chHp = u.GetHealthPercent();
+	if (gChMode == CH_NONE) {
+		int chNewId, chNewDef;
+		AIFloat3 chNewAt;
+		if (!ChFind(chHere, chR, chNewId, chNewDef, chNewAt))
+			return false;
+		gChTarget = chNewId;
+		gChTargetDef = chNewDef;
+		if (ChWet(chNewAt)) {
+			if (ai.frame < gChAwayUntil) {   // review 109
+				gChTarget = -1;
+				gChTargetDef = -1;
+				return false;
+			}
+			CcfRelease(u);   // apex-patch (local) 200: a prep that stands is let go; he does not keep fire held on the step away
+			ChTake(u);
+			gChMode = CH_AWAY;
+			u.CmdMoveTo(ChAwayPos(chHere, chNewAt, chR));
+			++gChStartN;
+			ChLog(u, "water", chNewAt.distance2D(chHere), chDgr);
+			return true;
+		}
+		if ((chHp < ai.GetTunable("apex_com_hunt_hp", TUNE_COM_HUNT_HP)) || !u.DGunReady(ai.frame, Eco::ECur())
+			|| (Eco::ECur() < u.DGunCostE() + ai.GetTunable("apex_com_hunt_e", TUNE_COM_HUNT_E))) {
+			gChTarget = -1;
+			gChTargetDef = -1;
+			return false;
+		}
+		// apex-patch (local) 200: the guard's hold passes to the hunt, with its quiet time and its D-gun action when it still stands
+		const bool ccfWait = CcfOn() && ChHoldOn();
+		const bool ccfHad = gCcfPrep;
+		const int ccfQuietWas = gCcfQuietFrom;
+		IUnitTask@ ccfT = u.task;
+		const bool ccfDg = gCcfPrep && gCcfDgPushed && ((ccfT is null) || (int(ccfT.GetType()) == int(Task::Type::IDLE)));
+		ChTake(u);
+		gChMode = CH_HUNT;
+		if (ChHoldOn()) {   // apex-patch (local) 170: no hurt retreat on the walk in, and a D-gun to fire at the end of it
+			ComWorkLine(u, true);
+			if (!ccfDg)
+				u.PushDGun(chDgr);
+		}
+		gChFiredAt = -1;
+		gChLastAt = chNewAt;   // apex-patch (local) 168
+		gChMissN = 0;
+		gChDgo = u.DGunOrders();
+		if (ccfWait) {
+			CcfHuntBegin(u, ccfHad, ccfQuietWas, chNewAt.distance2D(chHere));   // apex-patch (local) 200: hold fire, stop, cloak; he walks when quiet
+		} else {
+			u.CmdCloak(true);
+			u.SetDGunClose(true);
+			u.CmdMoveTo(chNewAt);
+		}
+		++gChStartN;
+		ChLog(u, "start", chNewAt.distance2D(chHere), chDgr);
+		return true;
+	}
+	AIFloat3 chAt;
+	bool chSeen = ChWhere(gChTarget, chAt);
+	bool chHold = false;   // apex-patch (local) 168: a miss inside the grace: he walks on to the last sighting after the retask/hurt/timeout checks
+	if (gChMode == CH_HUNT) {   // apex-patch (local) 168: a missed sighting does not end the hunt (spec 2026-12-19-apex-com-hunt-rez-design.md)
+		if (chSeen) {
+			gChLastAt = chAt;
+			gChMissN = 0;
+		} else {
+			int chMissLos;
+			const bool chMissIn = ChProbe(gChTarget, chMissLos);
+			int chReId, chReDef;
+			AIFloat3 chReAt;
+			int chGrace = int(ai.GetTunable("apex_com_hunt_grace", TUNE_COM_HUNT_GRACE));
+			if (chGrace > 5)
+				chGrace = 5;   // at most 5 s
+			const bool chReFound = (chGrace > 1) && ChFind(gChLastAt, 2.f * chDgr, chReId, chReDef, chReAt);   // grace 1 = the old behaviour: no reacquire
+			AiLog(Factory::T() + "apex: com-hunt t=" + ai.teamId + " ev=miss id=" + gChTarget
+				+ " inList=" + (chMissIn ? 1 : 0) + " los=" + chMissLos
+				+ " d=" + int(gChLastAt.distance2D(chHere)) + " reacq=" + (chReFound ? chReId : -1)
+				+ " miss=" + (gChMissN + 1));
+			if (chReFound) {
+				gChTarget = chReId;
+				gChTargetDef = chReDef;
+				gChLastAt = chReAt;
+				gChMissN = 0;
+				chAt = chReAt;
+				chSeen = true;
+			} else {
+				++gChMissN;
+				chHold = (gChMissN < chGrace) && OnMap(gChLastAt);
+			}
+		}
+	}
+	const float chDist = chSeen ? chAt.distance2D(chHere) : -1.f;
+	// review 109 (LIVE-CHECK): a builder task handed to him while script-free means the hold does not hold
+	IUnitTask@ chHas = u.task;
+	if ((chHas !is null) && (int(chHas.GetType()) != int(Task::Type::IDLE))) {
+		// apex-patch (local) 170: taken back off him and the hunt goes on; a step away gives up only a builder job
+		const int chTy = int(chHas.GetType());
+		const bool chKeep = ChHoldOn() && ((gChMode == CH_HUNT) ? (chTy != int(Task::Type::PLAYER))
+			: (chTy == int(Task::Type::BUILDER)));
+		if (!chKeep) {
+			if (gChTarget >= 0)
+				ChBan(gChTarget, 60);
+			ChEnd(u, "retask" + chTy, chDist, chDgr);
+			return false;
+		}
+		chHas.RemoveUnit(u);
+		if (gChMode == CH_HUNT) {
+			u.PushDGun(chDgr);   // the removal cleared his actions
+			if (gCcfWait) {   // apex-patch (local) 200: the job is off him, the quiet starts over (CcfKeep sends the cloak order each second)
+				u.SetFireState(CCF_HOLD);
+				u.CmdStop();
+				gCcfQuietFrom = ai.frame;
+			} else {
+				if (gCcfFire)
+					u.SetFireState(CCF_HOLD);   // a removed retreat task gave his fire state back
+				u.CmdCloak(true);    // and a retreat handles the cloak itself
+			}
+		}
+		ChLog(u, "untask" + chTy, chDist, chDgr);
+	}
+	if ((gChMode == CH_HUNT) && (gChFiredAt < 0) && (u.DGunOrders() > gChDgo))
+		gChFiredAt = ai.frame;
+	if ((gChMode == CH_HUNT) && gCcfWait) {   // apex-patch (local) 200: the wait before the walk
+		const int ccfStep = CcfWaitStep(u, chSeen, chHold, chHp, chDist, chDgr, chAt);
+		if (ccfStep == 1)
+			return true;
+		if (ccfStep == 2)
+			return false;
+	}
+	if ((gChMode == CH_HUNT) && gCcfFire && !gCcfWait) {   // apex-patch (local) 200: on the walk too
+		if (Eco::ECur() < u.DGunCostE())
+			u.CmdCloak(false);   // below the D-gun's cost the cloak is dropped, as the guard does (nothing else did on the walk)
+		else if (Eco::ECur() >= u.DGunCostE() + ai.GetTunable("apex_com_cloak_e", TUNE_COM_CLOAK_E))
+			CcfCloakOn(u);       // the order of ON each second, at the guard's own energy bar so it does not flip (a later ChEnd orders it off)
+	}
+	if (gChMode == CH_HUNT) {
+		if (!chSeen) {
+			if (chHold && (ai.frame - gChStartAt > 20 * SECOND)) {   // apex-patch (local) 168
+				ChBan(gChTarget, 60);
+				ChEnd(u, "timeout", chDist, chDgr);
+			} else if (chHold && (chHp < 0.25f)) {
+				ChEnd(u, "hurt", chDist, chDgr);
+			} else if (chHold) {
+				u.SetDGunClose(true);
+				u.CmdMoveTo(gChLastAt);
+				return true;
+			} else {
+				ChEnd(u, (gChFiredAt >= 0) ? "fired-gone" : "gone", chDist, chDgr);
+			}
+		} else if ((gChFiredAt >= 0) && (ai.frame - gChFiredAt >= 2 * SECOND)) {
+			ChEnd(u, "fired", chDist, chDgr);
+		} else if (ai.frame - gChStartAt > 20 * SECOND) {
+			ChBan(gChTarget, 60);
+			ChEnd(u, "timeout", chDist, chDgr);
+		} else if (chHp < 0.25f) {
+			ChEnd(u, "hurt", chDist, chDgr);
+		} else if (ChWet(chAt)) {
+			u.CmdCloak(false);
+			if (ChHoldOn())
+				ComWorkLine(u, false);   // apex-patch (local) 170: stepping away he may retreat
+			gChMode = CH_AWAY;
+			gChStartAt = ai.frame;
+			u.CmdMoveTo(ChAwayPos(chHere, chAt, chR));
+			ChLog(u, "water", chDist, chDgr);
+			return true;
+		} else {
+			u.SetDGunClose(true);
+			u.CmdMoveTo(chAt);
+			return true;
+		}
+		return false;
+	}
+	// CH_AWAY: done at 2x range, when it leaves the water or our sight, or after 20 s; it is let be for 30 s
+	if (!chSeen || !ChWet(chAt) || (chDist >= 0.95f * chR) || (ai.frame - gChStartAt > 20 * SECOND)) {
+		if (chSeen)
+			ChBan(gChTarget, 30);
+		gChAwayUntil = ai.frame + 60 * SECOND;   // review 109
+		ChEnd(u, "away", chDist, chDgr);
+		return false;
+	}
+	u.CmdMoveTo(ChAwayPos(chHere, chAt, chR));
+	return true;
+}
+
+// apex-patch (local) 113: THE COMMANDER'S EARLY FRONT (his 2026-12-11: "bring their commanders front to fight the
+// light T1 units for the first 10 or so minutes, they are to retreat back to base to heal up if they fall below half
+// health"; and: "he can build structures while at front like LLT, mexes and e as well as assist other builders if no
+// enemy near by, otherwise he can fight. if he is building an llt he doesn't need to stop it to fight one or two
+// enemy units, but may need to retreat if there are a lot").
+// GO walks him to the front post (script-free); WORK leaves him to his rules with the leash measured from the post
+// as well as home (ComFar); FIGHT attack-moves on light enemies near him (script-free); HEAL walks him home.
+// A hunt (109) outranks it; the window is the opening.
+const int CF_NONE = 0;
+const int CF_GO = 1;
+const int CF_WORK = 2;
+const int CF_FIGHT = 3;
+const int CF_HEAL = 4;
+int gCfMode = CF_NONE;
+int gCfUnit = -1;
+int gCfNextAt = 0;
+int gCfAt = 0;
+int gCfHomeAt = -1;
+int gCfChN = 0;
+int gCfTgtDef = -1;
+int gCfTakeN = 0;
+int gCfHealN = 0;
+AIFloat3 gCfPost;
+bool gCfPostOk = false;
+int gCfPostAt = -999999;
+int gCfGoAt = 0;          // review 113: after a danger or crowd retreat, no walk out for 60 s
+int gCfRegroupAt = 0;     // review 113: one regroup a minute
+bool gCfHealDanger = false;
+
+// Script-free states: his elections wait (decide.as).
+bool CfHolds(CCircuitUnit@ cfU)
+{
+	return ((gCfMode == CF_GO) || (gCfMode == CF_FIGHT) || (gCfMode == CF_HEAL)) && (cfU !is null)
+		&& (int(cfU.id) == gCfUnit);
+}
+
+// While he works at the front, a site near the post is not far (floor.as ComFar).
+bool CfWorkAllows(const AIFloat3& in cfP)
+{
+	return (gCfMode == CF_WORK) && gCfPostOk
+		&& (cfP.distance2D(gCfPost) <= 0.5f * BaseR() /* apex-patch (local) 150 */);
+}
+
+void CfLog(CCircuitUnit@ u, const string& in cfEv, const AIFloat3& in cfAt)
+{
+	AiLog(Factory::T() + "apex: com-front t=" + ai.teamId + " ev=" + cfEv
+		+ " tgt=" + (Catalog::ValidId(gCfTgtDef) ? Catalog::Def(gCfTgtDef).GetName() : "-")
+		+ " hp=" + int(u.GetHealthPercent() * 100.f) + " at=" + int(cfAt.x) + "," + int(cfAt.z)
+		+ " post=" + (gCfPostOk ? (int(gCfPost.x) + "," + int(gCfPost.z)) : "-")
+		+ " takes=" + gCfTakeN + " heals=" + gCfHealN);
+}
+
+// The front post, refreshed every 30 s: our army's front, else his tower's site, else the rim toward them.
+bool CfPostRefresh()
+{
+	if (ai.frame < gCfPostAt + 30 * SECOND)
+		return gCfPostOk;
+	gCfPostAt = ai.frame;
+	AIFloat3 cfF;
+	if ((Builder::ArmyFront(cfF) >= 0.f) && OnMap(cfF) && (Military::ForwardFraction(cfF) <= 0.6f)) {
+		gCfPost = cfF;
+		gCfPostOk = true;
+	} else if (gCfLltSiteOk) {
+		gCfPost = gCfLltSite;
+		gCfPostOk = true;
+	} else {
+		CCircuitDef@ cfL = SideDef3("armllt", "corllt", "leglht");
+		gCfPostOk = (cfL !is null) && CfTowerSite(int(cfL.id), cfF);
+		if (gCfPostOk)
+			gCfPost = cfF;
+	}
+	return gCfPostOk;
+}
+
+// Light enemies (armed, mobile, ground, tier 1, not a commander, not in water, not deep in their ground) near our
+// home or an ally's: the nearest to him (cfAt), how many within 600 of him (cfNear); and whether a T2+ unit or a
+// commander of theirs is within 700 of him.
+bool CfFind(const AIFloat3& in cfHere, int &out cfDef, AIFloat3 &out cfAt, int &out cfNear, bool &out cfDanger)
+{
+	cfDef = -1;
+	cfAt = cfHere;
+	cfNear = 0;
+	cfDanger = false;
+	array<AIFloat3> cfZone;
+	cfZone.insertLast(Builder::gHomePos);
+	if (gCfPostOk)
+		cfZone.insertLast(gCfPost);
+	array<Id>@ cfMates = ai.GetTeamIds();
+	for (uint cfM = 0; (cfMates !is null) && (cfM < cfMates.length()); ++cfM) {
+		const int cfMate = int(cfMates[cfM]);
+		if (cfMate == ai.teamId)
+			continue;
+		const float cfHx = ai.ReadTeamValue(cfMate, "homex", -1.f);
+		const float cfHz = ai.ReadTeamValue(cfMate, "homez", -1.f);
+		if ((cfHx >= 0.f) && (cfHz >= 0.f))
+			cfZone.insertLast(AIFloat3(cfHx, 0.f, cfHz));
+	}
+	const float cfR = ai.GetTunable("apex_com_front_r", TUNE_COM_FRONT_R);
+	float cfBest = 1e9f;
+	const int cfN = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int cfI = 0; cfI < cfN; ++cfI) {
+		const int cfD = aiEnemyMgr.GetEnemyUnitDefAt(cfI);
+		if (!Catalog::ValidId(cfD) || Catalog::gFlyer[cfD] || !Catalog::gMobile[cfD] || (Catalog::gMaxRange[cfD] <= 0.f))
+			continue;
+		if (!ChSeen(aiEnemyMgr.GetEnemyUnitLosAt(cfI)))
+			continue;
+		const AIFloat3 cfP = aiEnemyMgr.GetEnemyUnitPosAt(cfI);
+		if (!OnMap(cfP))
+			continue;
+		const float cfDist = cfP.distance2D(cfHere);
+		if (Catalog::Def(cfD).IsRoleAny(Unit::Role::COMM.mask) || (DefTier(cfD) >= 2)) {
+			if (cfDist < 700.f)
+				cfDanger = true;
+			continue;
+		}
+		if (ChWet(cfP) || (Military::ForwardFraction(cfP) > 0.6f))
+			continue;
+		if (cfDist <= 600.f)
+			++cfNear;
+		if (cfDist >= cfBest)
+			continue;
+		bool cfIn = false;
+		for (uint cfZ = 0; (cfZ < cfZone.length()) && !cfIn; ++cfZ)
+			cfIn = (cfZone[cfZ].distance2D(cfP) <= cfR);
+		if (!cfIn)
+			continue;
+		cfBest = cfDist;
+		cfDef = cfD;
+		cfAt = cfP;
+	}
+	return cfDef >= 0;
+}
+
+// Off his task and under script orders.
+void CfTake(CCircuitUnit@ u)
+{
+	IUnitTask@ cfT = u.task;
+	if ((cfT !is null) && (int(cfT.GetType()) != int(Task::Type::IDLE)))   // apex-patch (local) 170: off the idle task he is never offered work again
+		cfT.RemoveUnit(u);
+	u.SetScriptFree(true);
+	gCfUnit = int(u.id);
+	gCfChN = gChStartN;
+}
+
+// Script-free -> his rules (WORK keeps the mode; NONE ends it), decided again at once.
+void CfFree(CCircuitUnit@ u, int cfTo, const string& in cfEv)
+{
+	if (CfHolds(u)) {
+		u.SetScriptFree(false);
+		u.CmdStop();
+	}
+	gCfMode = cfTo;
+	gCfAt = ai.frame;
+	CfLog(u, cfEv, u.GetPos(ai.frame));
+	if (cfTo == CF_NONE) {
+		gCfTgtDef = -1;
+		gCfNextAt = ai.frame + 10 * SECOND;
+	}
+	gComAssessAt = -1;
+	gComNextAt = ai.frame;
+}
+
+void CfHeal(CCircuitUnit@ u, const string& in cfEv)
+{
+	if (!CfHolds(u))
+		CfTake(u);
+	gCfMode = CF_HEAL;
+	gCfAt = ai.frame;
+	gCfHomeAt = -1;
+	gCfHealDanger = (cfEv != "heal");
+	++gCfHealN;
+	u.CmdMoveTo(Builder::gHomePos);
+	CfLog(u, cfEv, u.GetPos(ai.frame));
+}
+
+// True while a script-free state holds him: CommWatch then leaves him alone.
+bool CfTick(CCircuitUnit@ u)
+{
+	if ((gCfMode != CF_NONE) && ((int(u.id) != gCfUnit) || (gChStartN != gCfChN))) {   // a new commander, or a hunt took him
+		gCfMode = CF_NONE;
+		gCfTgtDef = -1;
+	}
+	if (ai.frame < gCfNextAt)
+		return CfHolds(u);
+	gCfNextAt = ai.frame + 2 * SECOND;
+	const bool cfLate = ai.frame >= int(ai.GetTunable("apex_com_front_s", TUNE_COM_FRONT_S)) * SECOND;
+	if ((ai.GetTunable("apex_com_front", TUNE_COM_FRONT) <= 0.f) || !Builder::gHomeSet
+		|| (cfLate && (gCfMode != CF_HEAL))) {
+		if (gCfMode != CF_NONE)
+			CfFree(u, CF_NONE, cfLate ? "timeout" : "off");
+		return false;
+	}
+	const AIFloat3 cfHere = u.GetPos(ai.frame);
+	const float cfHp = u.GetHealthPercent();
+	const float cfOut = ai.GetTunable("apex_com_front_hp_out", TUNE_COM_FRONT_HP_OUT);
+	const float cfBack = ai.GetTunable("apex_com_front_hp_back", TUNE_COM_FRONT_HP_BACK);
+	if (CfHolds(u)) {   // a job handed to him while script-free is taken back off him
+		IUnitTask@ cfHas = u.task;
+		if ((cfHas !is null) && (int(cfHas.GetType()) != int(Task::Type::IDLE)))
+			cfHas.RemoveUnit(u);
+	}
+	if (gCfMode == CF_HEAL) {
+		const float cfHomeD = cfHere.distance2D(Builder::gHomePos);
+		if ((cfHomeD <= 300.f) && (gCfHomeAt < 0))
+			gCfHomeAt = ai.frame;
+		// review 113: a retreat from danger or a crowd lasts 30 s at least, and he waits 60 s before walking out again
+		const bool cfMinDone = !gCfHealDanger || (ai.frame - gCfAt >= 30 * SECOND);
+		if ((cfMinDone && (cfHp >= cfBack)) || cfLate || ((gCfHomeAt >= 0) && (ai.frame - gCfHomeAt > 120 * SECOND))
+			|| (ai.frame - gCfAt > 240 * SECOND)) {
+			if (gCfHealDanger)
+				gCfGoAt = ai.frame + 60 * SECOND;
+			CfFree(u, CF_NONE, "back");
+			return false;
+		}
+		if (cfHomeD > 300.f)
+			u.CmdMoveTo(Builder::gHomePos);
+		return true;
+	}
+	CfPostRefresh();
+	int cfTgt, cfNear;
+	AIFloat3 cfTo;
+	bool cfDanger;
+	const bool cfFound = CfFind(cfHere, cfTgt, cfTo, cfNear, cfDanger);
+	const int cfMany = int(ai.GetTunable("apex_com_front_many", TUNE_COM_FRONT_MANY));
+	if (gCfMode == CF_NONE) {
+		if ((cfHp < cfBack) || (gChMode != CH_NONE) || !gCfPostOk || cfDanger || (cfNear >= cfMany)
+			|| (ai.frame < gCfGoAt))
+			return false;
+		const bool cfTowerUp = (gCfLltAt >= 0) && (ai.frame - gCfLltAt > 45 * SECOND);
+		if (!cfTowerUp && (ai.frame < 240 * SECOND))
+			return false;
+		CfTake(u);
+		gCfMode = CF_GO;
+		gCfAt = ai.frame;
+		++gCfTakeN;
+		u.CmdMoveTo(gCfPost);
+		CfLog(u, "go", gCfPost);
+		return true;
+	}
+	// Half health, a heavy or their commander near him, or a lot of them: home to heal.
+	if ((cfHp < cfOut) || cfDanger || (cfNear >= cfMany)) {
+		CfHeal(u, (cfHp < cfOut) ? "heal" : (cfDanger ? "danger" : ("many" + cfNear)));
+		return true;
+	}
+	const float cfEngage = ai.GetTunable("apex_com_front_engage", TUNE_COM_FRONT_ENGAGE);
+	const bool cfFoeClose = cfFound && (cfTo.distance2D(cfHere) <= cfEngage);
+	if (gCfMode == CF_WORK) {
+		if (cfFoeClose) {
+			// A tower going up is not dropped for one or two of them: it will shoot them itself.
+			IUnitTask@ cfJob = u.task;
+			const bool cfGun = (cfJob !is null) && (cfJob.GetType() == Task::Type::BUILDER)
+				&& (cfJob.GetBuildType() == Task::BuildType::DEFENCE);
+			if (cfGun && (cfNear <= 2))
+				return false;
+			CfTake(u);
+			gCfMode = CF_FIGHT;
+			gCfAt = ai.frame;
+			gCfTgtDef = cfTgt;
+			u.CmdFightTo(cfTo);
+			CfLog(u, "fight", cfTo);
+			return true;
+		}
+		// drifted out of the post's leash with nothing to do (review 113: the same radius as ComFar's; once a minute)
+		if ((cfHere.distance2D(gCfPost) > 0.5f * BaseR() /* apex-patch (local) 150 */)
+			&& (ai.frame >= gCfRegroupAt)) {
+			IUnitTask@ cfJob2 = u.task;
+			if ((cfJob2 is null) || (int(cfJob2.GetType()) == int(Task::Type::IDLE))) {
+				gCfRegroupAt = ai.frame + 60 * SECOND;
+				CfTake(u);
+				gCfMode = CF_GO;
+				gCfAt = ai.frame;
+				u.CmdMoveTo(gCfPost);
+				CfLog(u, "regroup", gCfPost);
+				return true;
+			}
+		}
+		return false;
+	}
+	if (gCfMode == CF_FIGHT) {
+		// review 113: out of the fight only past engage + 200, and not within 6 s of joining it
+		const bool cfStillClose = cfFound && (cfTo.distance2D(cfHere) <= cfEngage + 200.f);
+		if (!cfStillClose && (ai.frame - gCfAt >= 6 * SECOND)) {
+			CfFree(u, CF_WORK, "work");
+			return false;
+		}
+		gCfTgtDef = cfTgt;
+		u.CmdFightTo(cfTo);
+		return true;
+	}
+	// CF_GO: fight what meets him on the way; at the post, to work.
+	if (cfFoeClose) {
+		gCfMode = CF_FIGHT;
+		gCfAt = ai.frame;
+		gCfTgtDef = cfTgt;
+		u.CmdFightTo(cfTo);
+		CfLog(u, "fight", cfTo);
+		return true;
+	}
+	if ((cfHere.distance2D(gCfPost) <= 300.f) || (ai.frame - gCfAt > 90 * SECOND)) {
+		CfFree(u, CF_WORK, "work");
+		return false;
+	}
+	u.CmdMoveTo(gCfPost);
+	return true;
+}
+
 void ComDecideTick(CCircuitUnit@ u)
 {
 	if ((u is null) || (u.circuitDef is null) || !CommRules() || (u.GetHealthPercent() <= 0.f))
@@ -886,8 +2397,10 @@ void ComDecideTick(CCircuitUnit@ u)
 		gComNextAt = ai.frame + (gCsThreat ? 3 : 30) * SECOND;
 	}
 	// In the trap he waits for them: the D-gun fires at what walks into reach, it does not walk out to them.
-	u.SetDGunClose(((gComDec == COM_FIGHT) && !gShip) || ((gComDec == COM_WORK) && !gCsThreat));
-	ComEnforce(u);
+	if (!CcfStill(u)) {   // apex-patch (local) 200: no job, no work line and no walk-in for a D-gun while the guard holds him quiet
+		u.SetDGunClose(((gComDec == COM_FIGHT) && !gShip) || ((gComDec == COM_WORK) && !gCsThreat));
+		ComEnforce(u);
+	}
 	if (ai.frame >= gComStatAt) {
 		gComStatAt = ai.frame + 60 * SECOND;
 		string cn = "", rn = "", en = "";
@@ -1013,11 +2526,21 @@ IUnitTask@ ComDecisionTask(CCircuitUnit@ u)
 	if (gComDec == COM_RETREAT) {
 		const AIFloat3 here = u.GetPos(ai.frame);
 		AIFloat3 to = (!gCsThreat && OnMap(gComRetTo)) ? gComRetTo : gCsSafe;   // a held retreat keeps its goal
+		// 99z: sent home by the leash, he goes home, not to the back corner that is itself past the leash
+		// (red's commanders sat 3,000 out at full health for 40 minutes), unless home is worse for him.
+		bool cfHome = false;
+		if (gCsThreat && gCsFarRet && (ai.GetTunable("apex_com_far_home", TUNE_COM_FAR_HOME) > 0.f)
+			&& Builder::gHomeSet && OnMap(Builder::gHomePos)
+			&& (ai.GetUnitThreatAt(u, Builder::gHomePos) <= ai.GetUnitThreatAt(u, here)))
+		{
+			to = Builder::gHomePos;
+			cfHome = true;
+		}
 		bool evade = false;
 		if (!OnMap(to) || (here.distance2D(to) <= u.circuitDef.GetBuildDistance())) {
 			// At the back of the base and still losing: step away from them
 			// once they are in reach.
-			if (!gCsThreat || !OnMap(gCsFoeAt) || (gCsArrive > gCsTowerS))
+			if (!gCsThreat || !OnMap(gCsFoeAt) || (gCsArrive > gCsTowerS) || cfHome)
 				return null;
 			to = ComEvadePos(u, here);
 			if (to.distance2D(here) < 1.f)
@@ -1048,7 +2571,7 @@ IUnitTask@ ComDecisionTask(CCircuitUnit@ u)
 			AiLog(Factory::T() + "apex: com-retreat t=" + ai.teamId + (evade ? " evade" : "")
 				+ " to=" + int(to.x) + "," + int(to.z)
 				+ " d=" + int(here.distance2D(to)) + " gunDps=" + int(gd) + " evades=" + gComEvadeN + " keptRetreat=" + gComRetKeptN
-				+ " voids=" + gComVoidN);
+				+ " voids=" + gComVoidN + " home=" + (cfHome ? 1 : 0));
 		}
 		return pt;
 	}

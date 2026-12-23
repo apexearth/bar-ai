@@ -859,6 +859,17 @@ void SiteCachePut(int key, const AIFloat3& in p)
 	gScPos.insertLast(p);
 }
 
+// apex-patch (local) 264 (spec docs/superpowers/specs/2026-12-22-apex-gantry-ground-design.md): a held gantry plot answers first, so the
+// cached answers for its def (LatheSite keys def * 4096 + mover, SuperSite key -(def * 16 + SC_GANTRY + 1)) are dropped when it is set or dropped
+void SiteCacheDropDef(int ckDef)
+{
+	const int ckSup = -(ckDef * 16 + SC_GANTRY + 1);
+	for (uint ckI = 0; ckI < gScKey.length(); ++ckI) {
+		if ((gScKey[ckI] == ckSup) || ((gScKey[ckI] >= 0) && (gScKey[ckI] / 4096 == ckDef)))
+			gScAt[ckI] = -1000000;
+	}
+}
+
 AIFloat3 LatheSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in interior)
 {
 	if (!SiteCacheOn() || (def is null) || (mover is null))
@@ -874,10 +885,21 @@ AIFloat3 LatheSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in inte
 
 AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in interior)
 {
+	// apex-patch (local) 264 D4: a held plot (ground kept clear for the gantry) answers before the no-turret early return
+	bool ghHeld = false;
+	if (def !is null) {
+		Plot@ ghHp = PlotOf(int(def.id));
+		if ((ghHp !is null) && ghHp.held) {
+			ghHeld = true;
+			AIFloat3 ghPs;
+			if (PlotSite(int(def.id), ghPs))
+				return ghPs;
+		}
+	}
 	if ((def is null) || (gOwnNanoPos.length() == 0) || !Base::gAnchorSet)
 		return interior;
 	const int did = int(def.id);
-	{
+	if (!ghHeld) {
 		AIFloat3 ps;
 		if (PlotSite(did, ps))
 			return ps;
@@ -942,7 +964,7 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 	}
 	// A line's nano block is not a lab site: the same eco leash the fallback
 	// rings keep, and the constructor's own past-the-front test.
-	const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+	const float leash = BaseR() /* apex-patch (local) 150 */;
 	// The interior is a candidate on the same terms: scored where a footprint
 	// FITS, not at the ask -- asked inside a block it reads the richest lathe
 	// of all and fits nowhere, and the widening walk leaves for bare ground.
@@ -1554,8 +1576,10 @@ void BlockPoll()
 	AIFloat3 b(-1.f, 0.f, -1.f);
 	int def = -1;
 	for (int n = 0; (n < 16) && ai.PopBlockedBuild(b, def); ++n) {
-		if (OnMap(b))
+		if (OnMap(b)) {
 			BlockAdd(b, def);
+			HfMarkLog(b, def);   // apex-patch (local) 118
+		}
 	}
 }
 
@@ -1713,6 +1737,175 @@ bool NearBlockedFor(const AIFloat3& in p, int def)
 	return false;
 }
 
+// apex-patch (local) 150 (spec docs/superpowers/specs/2026-12-19-apex-own-gantry-base-grow-design.md): THE BASE RADIUS
+// (user 2026-12-19: "once they start finding hard to consistently find a spot their base 'spot' doubles in size until it
+// covers the whole map ... to ensure the bots keep expanding if they can"; "commanders leash should double with the base
+// size"). BaseR starts at apex_eco_leash and doubles, up to the map diagonal, when building-site searches keep failing; it
+// never shrinks. Reads that bound a building site or a builder's work area use it; reads that size something else keep the
+// tunable (guardposts.as: which of our units count as at home).
+array<int> gBaseSeAt;
+array<bool> gBaseSeFail;
+float gBaseR = 0.f;
+int gBaseRest = 0;
+int gBaseLogAt = 0;
+array<int> gBaseFkAt;   // failures counted in the last 2 minutes, one per (def, ~site): a stuck want counts once
+array<int> gBaseFkDef;
+array<float> gBaseFkX;
+array<float> gBaseFkZ;
+
+bool BaseGrowOn()
+{
+	return ai.GetTunable("apex_base_grow", TUNE_BASE_GROW) > 0.f;
+}
+
+// the searches and failures of the last two minutes
+void BaseCount(int &out brF, int &out brN)
+{
+	while ((gBaseSeAt.length() > 0) && (ai.frame - gBaseSeAt[0] > 2 * MINUTE)) {
+		gBaseSeAt.removeAt(0);
+		gBaseSeFail.removeAt(0);
+	}
+	brF = 0;
+	brN = int(gBaseSeAt.length());
+	for (uint brI = 0; brI < gBaseSeFail.length(); ++brI)
+		if (gBaseSeFail[brI])
+			++brF;
+}
+
+float BaseR()
+{
+	const float brLeash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+	if (!BaseGrowOn())
+		return brLeash;
+	if (gBaseR < brLeash)
+		gBaseR = brLeash;
+	return gBaseR;
+}
+
+// the 60 s status line, from the team tick
+void BaseStatusTick()
+{
+	if (!BaseGrowOn() || (ai.frame < gBaseLogAt))
+		return;
+	gBaseLogAt = ai.frame + 60 * SECOND;
+	int brF = 0;
+	int brN = 0;
+	BaseCount(brF, brN);
+	const float brLeash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+	AiLog(Factory::T() + "apex: base-grow t=" + ai.teamId + " r=" + int((gBaseR > brLeash) ? gBaseR : brLeash)
+		+ " fails=" + brF + " searches=" + brN + " status=1"
+		+ " skip=hot:" + gBaseSkipHot + ",reach:" + gBaseSkipReach + ",new:" + gBaseSkipNew + ",gone:" + gBaseSkipGone);   // apex-patch (local) 231
+}
+
+// what a def's site is bound by besides the base: a gun's range, a jammer's or shield's dome, a radar's sweep. A bigger
+// base cannot fix those, so they are not counted.
+float BaseReachR(int brD)
+{
+	float brR = Catalog::gMaxRange[brD];
+	if (Catalog::gJamR[brD] > brR)
+		brR = Catalog::gJamR[brD];
+	if (Catalog::gShieldR[brD] > brR)
+		brR = Catalog::gShieldR[brD];
+	if (Catalog::gRadarR[brD] > brR)
+		brR = Catalog::gRadarR[brD];
+	return brR;
+}
+
+// one building-site search for a plant or an eco building, and whether it found a site. A failure counts once per def and
+// ~384 elmo of ground in two minutes (one attempt = one failure, whichever of the probe, the plot and the dead task sees it);
+// a def sited by reach (guns, jammers, shields, radars) is not counted either way.
+void BaseNoteSearch(int brDef, const AIFloat3& in brAt, bool brOk)
+{
+	if (!BaseGrowOn())
+		return;
+	if (Catalog::ValidId(brDef) && (BaseReachR(brDef) > 0.f))
+		return;
+	if (!brOk) {
+		while ((gBaseFkAt.length() > 0) && (ai.frame - gBaseFkAt[0] > 2 * MINUTE)) {
+			gBaseFkAt.removeAt(0);
+			gBaseFkDef.removeAt(0);
+			gBaseFkX.removeAt(0);
+			gBaseFkZ.removeAt(0);
+		}
+		for (uint brK = 0; brK < gBaseFkAt.length(); ++brK) {
+			if (gBaseFkDef[brK] != brDef)
+				continue;
+			const float brDx = brAt.x - gBaseFkX[brK];
+			const float brDz = brAt.z - gBaseFkZ[brK];
+			if (!OnMap(brAt) || (gBaseFkX[brK] < 0.f) || (brDx * brDx + brDz * brDz < 384.f * 384.f))
+				return;
+		}
+		gBaseFkAt.insertLast(ai.frame);
+		gBaseFkDef.insertLast(brDef);
+		gBaseFkX.insertLast(OnMap(brAt) ? brAt.x : -1.f);
+		gBaseFkZ.insertLast(OnMap(brAt) ? brAt.z : -1.f);
+	}
+	gBaseSeAt.insertLast(ai.frame);
+	gBaseSeFail.insertLast(!brOk);
+	if (gBaseSeAt.length() > 4000) {
+		gBaseSeAt.removeAt(0);
+		gBaseSeFail.removeAt(0);
+	}
+	if (brOk)
+		return;
+	int brF = 0;
+	int brN = 0;
+	BaseCount(brF, brN);
+	const float brDiag = sqrt(float(AiTerrainWidth()) * float(AiTerrainWidth())
+		+ float(AiTerrainHeight()) * float(AiTerrainHeight()));
+	const float brCur = BaseR();
+	if ((brF >= int(ai.GetTunable("apex_base_grow_fails", TUNE_BASE_GROW_FAILS))) && (2 * brF >= brN)
+		&& (ai.frame >= gBaseRest) && (brCur < brDiag)) {
+		gBaseR = (brCur * 2.f < brDiag) ? (brCur * 2.f) : brDiag;
+		gBaseRest = ai.frame + 2 * MINUTE;
+		gBaseSeAt.resize(0);
+		gBaseSeFail.resize(0);
+		gBaseFkAt.resize(0);
+		gBaseFkDef.resize(0);
+		gBaseFkX.resize(0);
+		gBaseFkZ.resize(0);
+		AiLog(Factory::T() + "apex: base-grow t=" + ai.teamId + " r=" + int(gBaseR) + " fails=" + brF + " searches=" + brN);
+	}
+}
+
+// apex-patch (local) 231 (spec: user 2026-12-22, game 3555b7d7a3c0 t2: three doublings in 7 minutes, 2,500 -> 18,460, on one-failure triggers that were
+// an unreachable site and orders replaced by a newer one): a plant order that dies before its frame stands counts as a failed search only when the SITE
+// failed. Not counted: a site under threat (as AbortSiteNote), a site its builder cannot reach (the decide.as test: a bigger base cannot fix reach), an order
+// whose builder already holds a newer task (a re-election replaced it), an order with no builder. apex_base_grow_strict 0 counts every dead order, as 150.
+int gBaseSkipHot = 0;
+int gBaseSkipReach = 0;
+int gBaseSkipNew = 0;
+int gBaseSkipGone = 0;
+
+void BaseNoteDead(IUnitTask@ bdT, int bdDef)
+{
+	const AIFloat3 bdAt = bdT.GetBuildPos();
+	if ((ai.GetTunable("apex_base_grow_strict", TUNE_BASE_GROW_STRICT) > 0.f) && OnMap(bdAt)) {
+		array<CCircuitUnit@>@ bdWs = bdT.GetUnits();
+		CCircuitUnit@ bdW = ((bdWs !is null) && (bdWs.length() > 0)) ? bdWs[0] : null;
+		if (Builder::SiteHot(bdAt) || SpotHot(bdAt)) {
+			++gBaseSkipHot;
+			return;
+		}
+		if ((bdW is null) || (int(bdW.id) < 0)) {
+			++gBaseSkipGone;
+			return;
+		}
+		if ((int(bdW.id) < int(gIncTask.length())) && (gIncTask[int(bdW.id)] !is null) && (gIncTask[int(bdW.id)] !is bdT)) {
+			++gBaseSkipNew;
+			return;
+		}
+		const int bdU = int(bdW.circuitDef.id);
+		const float bdReach = Catalog::gBuildDist[bdU];
+		const AIFloat3 bdUp = bdW.GetPos(ai.frame);
+		if (ai.CanDefReachAt(Catalog::Def(bdU), bdUp, bdUp, bdReach) && !ai.CanDefReachAt(Catalog::Def(bdU), bdUp, bdAt, bdReach)) {
+			++gBaseSkipReach;
+			return;
+		}
+	}
+	BaseNoteSearch(bdDef, bdAt, false);
+}
+
 AIFloat3 ProbedSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in primary)
 {
 	if ((def is null) || !OnMap(primary))
@@ -1750,7 +1943,8 @@ AIFloat3 ProbedSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in pri
 		// eco leash of the base, and a gun stays in reach of what it was
 		// placed to cover: a 5,600 ring put the commander's first LLT in the
 		// far corner, 5,000 elmo from the lab it covered, and he walked there.
-		const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+		const float gtrMul = ai.GetTunable("apex_gant_site_mul", TUNE_GANT_SITE_MUL);   // apex-patch (local) 209: a gantry's rings reach this many times the base
+		const float leash = BaseR() /* apex-patch (local) 150 */ * ((IsGantryDef(did) && (gtrMul > 1.f)) ? gtrMul : 1.f);
 		// ...and what it SERVES stays in reach of the primary: a gun's range,
 		// a jammer's or a shield's dome, a radar's sweep. Unbounded, a line
 		// jammer fell to the base ring 3,400 elmos from the line and the
@@ -1796,6 +1990,7 @@ AIFloat3 ProbedSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in pri
 			ring *= 2.f;
 		}
 	}
+	BaseNoteSearch(did, primary, ok);   // apex-patch (local) 150
 	// Cache even a failed probe: re-running the same arithmetic every
 	// election is the loop this exists to break.
 	bool cached = false;

@@ -142,7 +142,8 @@ void TickSpeed()
 	const float bar = (SetSpeed() > 0.f) ? 1.f : 0.f;
 	// ...and the cuts hold, and deepen, while we are behind the server, not only while the sim is under 1x
 	const float behind = BehindS();
-	if ((gSimSpeed < bar * ai.GetTunable("apex_lag_speed", TUNE_LAG_SPEED)) || (behind > 0.f)) {
+	// apex-patch (local) 169: lag is only a real slowdown (under apex_lag_speed x the bar, 0.3); being behind the server no longer climbs the ladder
+	if (gSimSpeed < bar * ai.GetTunable("apex_lag_speed", TUNE_LAG_SPEED)) {
 		// A CUT THAT BUYS NO SPEED IS LET GO (his 11-03: 16 seats at 1x sat at 3 for the rest of the game,
 		// elections at 417 us, builders waiting 131 s on full banks, while the sim stayed at 0.88-0.97 and our
 		// own time did not fall). Behind the server the cuts still hold: there they are catching up.
@@ -161,7 +162,7 @@ void TickSpeed()
 			if (gLagSev > 3.f)
 				gLagSev = 3.f;
 		}
-	} else if (gSimSpeed >= 0.995f * bar) {
+	} else {   // apex-patch (local) 169: steps down whenever the speed is at or above the threshold
 		gLagSev -= 0.2f;
 		if (gLagSev < 0.f)
 			gLagSev = 0.f;
@@ -244,7 +245,7 @@ bool HostShort()
 
 bool GameLagging()
 {
-	return gSimSpeed < ((SetSpeed() > 0.f) ? 1.f : 0.f) * ai.GetTunable("apex_lag_speed", TUNE_LAG_SPEED);
+	return gSimSpeed < ((SetSpeed() > 0.f) ? 1.f : 0.f) * ai.GetTunable("apex_host_short_speed", TUNE_HOST_SHORT_SPEED);   // apex-patch (local) 169: its own 0.98; it only caps our election CPU budget
 }
 
 void Flush()

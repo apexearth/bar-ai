@@ -25,7 +25,16 @@ void ShareWing()
 	const float bdef = (gBomber !is null) ? float(gBomber.id) : -1.f;
 	ai.PublishTeamValue(TV_AIRHELD, mine);
 	ai.PublishTeamValue(TV_AIRBDEF, bdef);
-	if ((mine <= 0.f) || (bdef < 0.f) || gDefendHome)
+	// apex-patch (local) 185: while Liches are bought (NukeOn) they are pooled like the other bombers; a seat holding only
+	// Liches weighs 0 (BomberUnits) but still gives them to the seat with the weight.
+	const int nGive = NukeOn() ? 3 : 2;
+	bool lichHome = false;
+	if (nGive > 2) {
+		array<CCircuitUnit@>@ lus = Commanded(gBomberN, Builder::gHomePos, 0.f);
+		for (uint k = 0; (lus !is null) && (k < lus.length()) && !lichHome; ++k)
+			lichHome = (lus[k] !is null) && !InWave(lus[k].id) && !Covering(lus[k].id);
+	}
+	if (((mine <= 0.f) && !lichHome) || (bdef < 0.f) || gDefendHome)
 		return;
 	array<Id>@ mates = ai.GetTeamIds();
 	if (mates is null)
@@ -46,7 +55,7 @@ void ShareWing()
 	if (to < 0)
 		return;
 	array<CCircuitUnit@> give;
-	for (int i = 0; i < 2; ++i) {   // advanced, basic -- not the atomic
+	for (int i = 0; i < nGive; ++i) {   // advanced, basic, and the atomic while Liches are bought (apex-patch (local) 185)
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -61,6 +70,8 @@ void ShareWing()
 	if (give.length() == 0)
 		return;
 	// join-arrive: row 18, the receiver's wave launches them (not routed here)
+	for (uint gvI = 0; gvI < give.length(); ++gvI)
+		RfyNoteGiven(int(give[gvI].id));   // apex-patch (local) 187: a bomber given away is not a loss of a flown raid
 	ai.GiveUnits(give, to);
 	gShareGiven += int(give.length());
 	AiLog(Factory::T() + "apex: air share " + give.length() + " bombers -> t=" + to

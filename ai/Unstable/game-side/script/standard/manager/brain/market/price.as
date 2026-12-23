@@ -178,7 +178,7 @@ float WalkSecTo(CCircuitUnit@ unit, const AIFloat3& in to)
 	const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];
 	if (speed <= 1.f)
 		return 60.f;
-	return unit.GetPos(ai.frame).distance2D(to) / speed;
+	return unit.GetPos(ai.frame).distance2D(to) / speed * SeaWalkMul(unit, to);   // apex-patch (local) 145
 }
 
 // The floor exchange rate for energy: what a standing E/s is worth in metal
@@ -578,7 +578,8 @@ float ERealizeShare(float addE, float buildSec)
 	// and t10 built 85 reactors from minute 15 against 44 advanced converters while it spilled 12,000 e/s). The lead
 	// is for growth not yet asked; energy already thrown away says it is not being asked.
 	const bool spilling = EnergyPinned() && (Eco::EInc() > Eco::EPull());
-	float target = demand * (spilling ? 1.f : gPrEHeadroom)
+	const bool heldUnconv = EHeldUnconv();   // apex-patch (local) 155
+	float target = demand * ((spilling || heldUnconv) ? 1.f : gPrEHeadroom)
 			+ ConvCapE() + fill;
 	// SPENDING IS DEMAND (eco-only): the metal now spilling is spent only by lathe that does not stand yet, and
 	// that lathe draws energy. Without it the share read the standing fleet's ask alone, so spending mode bought less
@@ -607,10 +608,10 @@ float ERealizeShare(float addE, float buildSec)
 	// standing (his seat, minute 28): the band's worth is the share of the
 	// waste a converter already ordered will eat, never more than the
 	// floor, never quite zero.
-	float floorShare = gPrEWasteWorth;
+	float floorShare = heldUnconv ? 0.02f : gPrEWasteWorth;
 	{
 		const float wasteE = Eco::EInc() - Eco::EPull();
-		if (wasteE > 1.f) {
+		if ((wasteE > 1.f) && !heldUnconv) {
 			float follow = ConvCapInFlight() / wasteE;
 			if (follow > 1.f)
 				follow = 1.f;

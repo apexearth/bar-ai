@@ -133,8 +133,12 @@ void LedgerClaim(int spotId, const AIFloat3& in pos, float income)
 // A claim that never finished releases its spot for re-proposal; without
 // this, an aborted mex task left its ledger entry blocking the spot (and
 // with it, the 21-decides-per-second churn cycling the same ground).
+int gLedgerSweepAt = -1;   // apex-patch (local) 192: one scan per second, not one per election
 void LedgerSweep()
 {
+	if (ai.frame < gLedgerSweepAt)
+		return;
+	gLedgerSweepAt = ai.frame + SECOND;
 	for (uint i = 0; i < gLSpot.length(); ) {
 		if ((gLExtract[i] <= 0.f) && (ai.frame - gLClaimAt[i] > 120 * SECOND)) {
 			gLSpot.removeAt(i);

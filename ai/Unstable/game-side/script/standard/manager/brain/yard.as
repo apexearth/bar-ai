@@ -303,6 +303,7 @@ void YardWatch()
 				IUnitTask@ t = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::HIGH, sc,
 						1000.f, 30 * SECOND, sr, true));
 				if (t !is null) {
+					Market::DrsOffJob(int(hand.id));   // apex-patch (local) 201: sent to sweep wrecks, off its job on purpose
 					aiBuilderMgr.AssignTask(hand, t);
 					++gYdWreck;
 					gYpWreckAt[s] = now + 15 * SECOND;
@@ -575,6 +576,7 @@ void ExitPathClear()
 			const int n = NanosEat(u, share);
 			if (n == 0)
 				Military::NotePenVerdict(plantId, u.id, u.GetPos(ai.frame), AIFloat3(0.f, 0.f, 1.f), flow);
+			Military::ExbNote(u, n);   // apex-patch (local) 194
 			++own;
 			if (ate.length() < 160)
 				ate += " " + u.circuitDef.GetName() + ((n > 0) ? ("x" + n) : "@mkt");

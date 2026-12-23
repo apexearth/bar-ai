@@ -408,6 +408,8 @@ void WaterSamplesBuild()
 // slow clock -- the water census runs only for the naval lead.
 int gWcFoeWet = 0;
 float gWcFoeWetM = 0.f;
+// apex-patch (local) 112: the water-control census, kept for the sea contest
+int gWcFoeYards = 0, gWcFoeShips = 0;
 int gWetCountAt = -999999;
 int EnemyWetCount()
 {
@@ -485,6 +487,8 @@ bool WaterControlled()
 			foeShips += c;
 	}
 	gWcHeld = (scouted >= 0.9f) && (foeYards == 0) && (foeShips == 0);
+	gWcFoeYards = foeYards;   // apex-patch (local) 112
+	gWcFoeShips = foeShips;
 
 	if (ai.frame >= gWcLogAt) {
 		gWcLogAt = ai.frame + 60 * SECOND;
@@ -493,6 +497,15 @@ bool WaterControlled()
 			+ " samples=" + n + " foeYards=" + foeYards + " foeShips=" + foeShips);
 	}
 	return gWcHeld;
+}
+
+// apex-patch (local) 112: the enemy has a navy -- a yard seen, or apex_sea_ships warships.
+bool SeaContested()
+{
+	if ((ai.GetTunable("apex_sea_contest", TUNE_SEA_CONTEST) <= 0.f) || !MapHasWater())
+		return false;
+	WaterControlled();   // refreshes the census (5 s cache)
+	return (gWcFoeYards >= 1) || (float(gWcFoeShips) >= ai.GetTunable("apex_sea_ships", TUNE_SEA_SHIPS));
 }
 
 // The water's share of the map where our land cannot reach the enemy, else 0:
@@ -2034,7 +2047,7 @@ bool EcoFar(const AIFloat3& in p)
 {
 	return EcoQuiet() && Builder::gHomeSet
 		&& (p.distance2D(Builder::gHomePos)
-			> ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH));
+			> BaseR() /* apex-patch (local) 150 */);
 }
 
 int gEcoStatusAt = 0;
@@ -2741,6 +2754,10 @@ void RetreatRefresh()
 		CCircuitDef@ rdef = ai.GetCircuitDef(rd);
 		if ((rdef is null) || (airOnly && !rdef.IsAbleToFly()))
 			continue;
+		if (Air::HvyWingDef(ri) && Air::HvyOn())
+			continue;   // apex-patch (local) 199: the heavy wing retreats by its own rule (air/heavywing.as holds the bar at 0)
+		if (Military::HeavyStandOn() && Military::HeavyStandDef(rdef))
+			continue;   // apex-patch (local) 99zzzzzzz: heavy T3 keep retreat 0
 		if (uint(ri) >= gRetreatNever.length()) {
 			const uint was = gRetreatNever.length();
 			gRetreatNever.resize(uint(Catalog::gDefCount + 1));
@@ -3222,10 +3239,17 @@ void StallWatch()
 			gComGuardEnd = "stall";
 		// Abort() ends the job for the whole crew, not just this hand.
 		array<CCircuitUnit@>@ crew = p.task.GetUnits();
+		DrsOffJob(int(p.id));   // apex-patch (local) 201: off the job on purpose (the job may live on with the rest of the crew)
 		if ((crew !is null) && (crew.length() > 1))
 			p.task.RemoveUnit(p);
-		else
+		else {
+			// apex-patch (local) 203: the stall interrupt ends the order, the site did not fail (no ban, no abort streak)
+			const bool bgPrevRel = Requests::gReleasing;
+			if (BgOn())
+				Requests::gReleasing = true;
 			p.task.Abort();
+			Requests::gReleasing = bgPrevRel;
+		}
 	}
 }
 

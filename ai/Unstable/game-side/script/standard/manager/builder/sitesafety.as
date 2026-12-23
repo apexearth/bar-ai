@@ -300,6 +300,9 @@ int gCovStood = 0;
 int gCovLone = 0;
 bool EscortCovers(CCircuitUnit@ unit, const AIFloat3& in where)
 {
+	// apex-patch (local) 172: our army stands between the turret it builds and theirs
+	if (Military::HopStandsAt(unit, where))
+		return true;
 	if ((unit is null) || !Market::HasEscort(unit.id)
 		|| unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || IsRezzer(unit)) {
 		++gCovLone;
@@ -315,7 +318,7 @@ bool EscortCovers(CCircuitUnit@ unit, const AIFloat3& in where)
 
 float ThreatFor(CCircuitUnit@ unit, const AIFloat3& in where)
 {
-	if (!OnMap(where))
+	if (!OnMap(where) || Military::HopStandsAt(unit, where))   // apex-patch (local) 172: else PastFront vetoes a front turret
 		return 0.f;
 	const float t = ai.GetUnitThreatAt(unit, where);
 	if (t > 0.f) {

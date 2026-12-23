@@ -6,6 +6,8 @@ bool Held(CCircuitUnit@ u)
 {
 	if (u is null)
 		return false;
+	if (HvyOwns(int(u.id)))   // apex-patch (local) 199: a plane of the heavy wing (heavywing.as) is on no other roster
+		return true;
 	IUnitTask@ t = u.task;
 	return (t !is null) && (t.GetType() == Task::Type::PLAYER);
 }
@@ -450,6 +452,8 @@ float DeadlineBombBar()
 	}
 	if (bar < float(AIR_BOMBERS))
 		bar = float(AIR_BOMBERS);
+	if (ai.GetTunable("apex_raid_grow", TUNE_RAID_GROW) > 0.f)   // apex-patch (local) 99p
+		bar *= gRaidMul;
 	return bar;
 }
 bool gStrike       = false;
@@ -495,6 +499,7 @@ bool  gWaveArrived = false;  // a bomber of the wave has reached the cell it was
 void NoteEnemyDeath(CCircuitDef@ edef, const AIFloat3& in pos, bool byUs)
 {
 	GunRunNoteDeath(edef, pos);
+	RfyNoteDeath(edef, pos);   // apex-patch (local) 187: the raid's own count, within the near radius, while it is out
 	if ((gRunDef < 0) || (edef is null) || edef.IsMobile())
 		return;
 	if (!OnMap(pos) || !OnMap(gRunAt))
@@ -671,6 +676,18 @@ bool WingGrowing()
 // player, the economy carries air, and the next plane still pays.
 float StrikeGainFor(int d, float fillSec, float armyGap)
 {
+	// apex-patch (local) 185: THE LICHE TAKES THE PLACE OF A PHOENIX ORDER while the team's Liches are under a fifth of its
+	// Liches and Phoenixes (NukeWant): it is priced as the Phoenix it replaces, so only a seat that would order a bomber
+	// orders it, and the Phoenix is not drawn beside it. With the share met a Liche is not bought (no solo runs).
+	if (NukeOn()) {
+		if (IsAtomicDef(d)) {
+			if (!NukeWant())
+				return 0.f;
+			d = int(gBomber.id);
+		} else if ((int(gBomber.id) == d) && NukeWant()) {
+			return 0.f;
+		}
+	}
 	const float old = StrikeGainWing(d, fillSec);
 	const float tgt = IsAtomicDef(d) ? 0.f : NaTargetGain(d, fillSec, armyGap);
 	const float g = (tgt > old) ? tgt : old;
@@ -717,6 +734,10 @@ string StrikeWhy(int d)
 {
 	if (!WingBuys())
 		return (ai.frame < AIR_FROM) ? "early" : "eco";
+	if (NukeOn() && IsAtomicDef(d))   // apex-patch (local) 185
+		return NukeWant() ? "nuke-seat" : "nuke-share";
+	if (NukeOn() && (int(gBomber.id) == d) && NukeWant())   // apex-patch (local) 185
+		return "nuke-liche";
 	if (IsAtomicDef(d))
 		return IsAirLead() ? "atomic" : "atomic-notlead";
 	int held = HeldBombers();
@@ -734,15 +755,44 @@ string StrikeWhy(int d)
 // Every wave waits for its escort (EscortWant), so a missing fighter holds
 // every bomber at home: it earns what the wing's last bomber does, over the
 // share of the escort still missing.
+// apex-patch (local) 100: THE SOAK IS BOUGHT (user 2026-12-11: "also buy fighters"). No wave waits for it, so it earns
+// only its share of the wing's last bomber, apex_air_soak_frac, over the share still missing. Scored with the escort in
+// production; it is not an answer to their air (no metalpath exemption, not AnswerFighterOwed).
+float SoakFighterGainFor(int d, float fillSec)
+{
+	if (!AirSoakOn() || TairOn() || !IsFighterDef(d) || !WingBuys() || (StandingHeldMass() <= 0.f))
+		return 0.f;
+	if (FspFull())   // apex-patch (local) 188: a quiet sky buys no fighter past the guard and the soak
+		return 0.f;
+	const int want = SoakWantN();
+	const int have = Fighters() + Brain::PendAnyOf(d);
+	const int b = BuyableBomberDef();
+	if ((want <= 0) || (have >= want) || (b < 0))
+		return 0.f;
+	int held = HeldBombers();
+	const int pool = int(TeamWingHeld());
+	if (pool > held)
+		held = pool;
+	const int last = ScaledBombers() - 1;
+	const float gain = MarginalGain(b, (held < last) ? held : last);
+	return gain * ai.GetTunable("apex_air_soak_frac", TUNE_AIR_SOAK_FRAC) * float(want - have) / float(want)
+		/ ((fillSec > 1.f) ? fillSec : 180.f);
+}
+
 float EscortFighterGainFor(int d, float fillSec)
 {
+	if (IsFighterDef(d) && FspFull())   // apex-patch (local) 188: a quiet sky buys no fighter past the guard and the soak
+		return 0.f;
 	if (TairOn())
 		return TairEscortGainFor(d, fillSec);
+	// apex-patch (local) 188: in a quiet sky EscortWant is 0 (no launch waits for an escort), so a home guard that is short
+	// is bought here at today's escort price: want = the guard, have = the fighters at home and ordered
+	const bool fspQ = FspQuietNow();
 	// Any player whose wing launches here: the lead, or one holding bombers.
-	if (!IsFighterDef(d) || !WingBuys() || (!IsAirLead() && (StandingHeldMass() <= 0.f)))
+	if (!IsFighterDef(d) || !WingBuys() || (!IsAirLead() && (StandingHeldMass() <= 0.f) && !fspQ))
 		return 0.f;
-	const int want = EscortWant();
-	const int have = Fighters() + Brain::PendAnyOf(d);
+	const int want = fspQ ? gFspGuardN : EscortWant();
+	const int have = (fspQ ? FspHomeN() : Fighters()) + Brain::PendAnyOf(d);
 	const int b = BuyableBomberDef();
 	if ((want <= 0) || (have >= want) || (b < 0))
 		return 0.f;
@@ -785,7 +835,10 @@ void HuntPrune()
 bool Hunts(CCircuitUnit@ unit)
 {
 	if (!IsFighterDef(int(unit.circuitDef.id)) || InWave(unit.id) || Covering(unit.id)
-		|| (FlightOutIdx(unit.id) >= 0))
+		|| (FlightOutIdx(unit.id) >= 0) || FspTouring(unit.id))
+		return false;
+	// apex-patch (local) 188: no plane is hunted in a quiet sky; a hunter is let go (spare fighters fly with the raids)
+	if (FspHuntStands(unit))
 		return false;
 	// A hunter is SURPLUS over the escort, every time it asks, not for life: with the count fallen a hunter kept
 	// hunting while the bombers flew bare (his 11-13 game: air.hunt=14, air.cover=1, 0 of 12 fighters home, a 9-bomber
@@ -793,7 +846,9 @@ bool Hunts(CCircuitUnit@ unit)
 	if (InList(gHunters, unit.id)) {
 		HuntPrune();
 		// kept against the same reserve it was admitted on (every-seat air admits over the held bombers' escort)
-		const int keep = EveryOn() ? EvEscortWant() : ScaledFighters();
+		int keep = EveryOn() ? EvEscortWant() : ScaledFighters();
+		if (SoakWantN() > keep)
+			keep = SoakWantN();   // apex-patch (local) 100: the soak is no hunter's surplus
 		if (Fighters() - gWaveFighters - int(gHunters.length()) >= keep)
 			return true;
 		gHunters.removeAt(uint(gHunters.find(unit.id)));
@@ -804,7 +859,8 @@ bool Hunts(CCircuitUnit@ unit)
 	if (aiEnemyMgr.GetEnemyCostFresh(RT::AIR) <= 0.f)
 		return false;
 	HuntPrune();
-	if (Fighters() - gWaveFighters - int(gHunters.length()) <= ScaledFighters())
+	const int hnKeep = (SoakWantN() > ScaledFighters()) ? SoakWantN() : ScaledFighters();   // apex-patch (local) 100
+	if (Fighters() - gWaveFighters - int(gHunters.length()) <= hnKeep)
 		return false;
 	gHunters.insertLast(unit.id);
 	if (ai.frame >= gHuntLogAt) {
@@ -822,7 +878,7 @@ int gHuntLogAt = 0;
 // kind cannot reach the air cover over their back lines.
 float HuntFighterGainFor(int d, float fillSec)
 {
-	if (!IsFighterDef(d))
+	if (!IsFighterDef(d) || FspFull())   // apex-patch (local) 188: a quiet sky buys no fighter past the guard and the soak
 		return 0.f;
 	const float team = Military::TeamArmyCost();
 	const float mine = aiMilitaryMgr.armyCost;
@@ -876,6 +932,13 @@ AIFloat3 gLookWay;        // the flank waypoint, when the straight line is worse
 int gLookLeg = 1;         // 0 flying to the waypoint, 1 to the target
 int gLookFlown = 0;
 int gLookDelivered = 0;
+// apex-patch (local): scout route rotation (update.as RoutePoint / LookRoute / ScoutLegWatch)
+int gRouteN = 0;                  // the next pattern in rotation
+int gLookPat = 0;                 // the pattern of the look in flight
+array<bool> gRouteBad(5, false);  // a pattern whose last look died blind: skipped once
+array<Id> gScWpId;                // watch scouts on their first leg
+array<AIFloat3> gScWpTo;          // ...their destination
+array<AIFloat3> gScWpVia;         // ...their waypoint
 
 bool LookOut() { return gLookScout >= 0; }
 
@@ -887,6 +950,50 @@ bool IsLookDef(int d)
 		&& !Catalog::gKamikaze[d]
 		&& (Catalog::gPower[d] <= 1.f) && (Catalog::gCostM[d] <= 100.f)
 		&& Catalog::Def(d).IsRoleAny(Unit::Role::SCOUT.mask);
+}
+
+// apex-patch (local): the T2 scout -- an unarmed radar flier past the look's 100-metal cap (the radar post's test).
+bool IsT2ScoutDef(int d)
+{
+	return (d > 0) && Catalog::gAvailable[d] && Catalog::gMobile[d]
+		&& Catalog::gFlyer[d] && !Catalog::gBuilder[d] && !Catalog::gKamikaze[d]
+		&& (Catalog::gPower[d] <= 1.f) && Catalog::gRadar[d] && (Catalog::gCostM[d] > 100.f)
+		&& !Market::IsLiftDef(d);
+}
+
+// apex-patch (local): THE SCOUT FLOOR. One scout of each tier this plant makes (T1 look, then T2 radar), held = alive,
+// building or queued; the first tier not held is ordered. Null when every tier it can make is held.
+CCircuitDef@ ScoutFloorOrder(const array<int>@ prods)
+{
+	if (prods is null)
+		return null;
+	const array<int>@ ownSf = Market::OwnedDefs();
+	for (int tier = 1; tier <= 2; ++tier) {
+		int pick = -1;
+		bool held = false;
+		for (uint q = 0; q < prods.length(); ++q) {
+			const int p = prods[q];
+			if (!((tier == 1) ? IsLookDef(p) : IsT2ScoutDef(p)))
+				continue;
+			if ((pick < 0) && Catalog::gAvailable[p])
+				pick = p;
+			if (Brain::PendAnyOf(p) > 0)
+				held = true;
+		}
+		if (pick < 0)
+			continue;
+		for (uint o = 0; !held && (ownSf !is null) && (o < ownSf.length()); ++o) {
+			const int od = ownSf[o];
+			if (!((tier == 1) ? IsLookDef(od) : IsT2ScoutDef(od)))
+				continue;
+			array<CCircuitUnit@>@ hv = ai.GetOwnUnitsOfDef(Catalog::Def(od), Builder::gHomePos, 0.f);
+			if ((hv !is null) && (hv.length() > 0))
+				held = true;
+		}
+		if (!held)
+			return Catalog::Def(pick);
+	}
+	return null;
 }
 
 // The share of looks that came back with something, measured on this game's
@@ -970,7 +1077,10 @@ bool ScoutsDie()
 // Planes past the look are the stock scout task's.
 float WatchGainFor(int d, float fillSec)
 {
-	if (!IsLookDef(d) || ScoutsDie())
+	// apex-patch (local): ScoutsDie() no longer zeroes the watch outright; it
+	// only stops a second plane of this def (see below). ACCEPTED: a lone
+	// scout may die quickly behind their fighters.
+	if (!IsLookDef(d))
 		return 0.f;
 	float foeEst = Military::FoeBelievedM();
 	foeEst = (Market::ArmyValue() > foeEst) ? Market::ArmyValue() : foeEst;
@@ -979,12 +1089,20 @@ float WatchGainFor(int d, float fillSec)
 		return 0.f;
 	array<CCircuitUnit@>@ up = Commanded(Catalog::Def(d), Builder::gHomePos, 0.f);
 	const float n = float((up is null) ? 0 : up.length()) + float(Brain::PendAnyOf(d));
+	float watchN = ai.GetTunable("apex_scout_watch_n", TUNE_SCOUT_WATCH_N);   // apex-patch (local)
+	if (watchN < 1.f)
+		watchN = 1.f;
+	if (ScoutsDie() && (n >= watchN))
+		return 0.f;   // apex-patch (local): apex_scout_watch_n watch planes per seat while their fighters are up
 	return unseen / ((fillSec > 1.f) ? fillSec : 180.f) * Military::ScoutMult() / (1.f + n) * LifeShare(d, (fillSec > 1.f) ? fillSec : 180.f);
 }
 
 float LookGainFor(int d, float fillSec)
 {
-	if (!IsLookDef(d) || ScoutsDie())
+	// apex-patch (local): the one look scout before a strike is bought even
+	// while their fighters are up (still one at most, and only when LookPays).
+	// ACCEPTED: it may die before it looks.
+	if (!IsLookDef(d))
 		return 0.f;
 	if ((gLookScout >= 0) || (Brain::PendAnyOf(d) > 0))
 		return 0.f;
@@ -1034,6 +1152,8 @@ void SettleStrike()
 {
 	if (Military::StockQuietAir("air"))
 		return;
+	if (RfyLive())   // apex-patch (local) 187: a raid the script flies is scored when it ends (RfyFinish), not 90 s after the launch
+		return;
 	if ((gRunDef < 0) || (ai.frame < gRunSettleAt))
 		return;
 	const int sent = gRunSent;
@@ -1047,10 +1167,16 @@ void SettleStrike()
 			+ " home=" + left + " taken=" + gRunTaken);
 		return;
 	}
+	ObsRecord(d, sent, left, gRunKilled);
+}
+
+// apex-patch (local) 187: one scored run into the measured record of its type (was the tail of SettleStrike; the raid the
+// script flies scores through it too).
+void ObsRecord(int d, int sent, int left, float dmg)
+{
 	float surv = float(left) / float(sent);
 	if (surv < 0.f) surv = 0.f;
 	if (surv > 1.f) surv = 1.f;
-	const float dmg = gRunKilled;
 	const float per = dmg / float(sent);
 	if ((d < 0) || (d >= int(gObsSurv.length())))
 		return;

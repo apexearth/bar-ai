@@ -63,7 +63,8 @@ int TairPhase()
 
 bool TairStrikeDef(int d)
 {
-	return (IsBomberDef(d) && !IsAtomicDef(d)) || IsGunshipDef(d);
+	// apex-patch (local) 185: while Liches are bought they fly in the wing, so they come to the rally and count as strike metal
+	return (IsBomberDef(d) && (!IsAtomicDef(d) || NukeOn())) || IsGunshipDef(d);
 }
 
 // The plan rule's choice for the team, from the leader's last comparison.

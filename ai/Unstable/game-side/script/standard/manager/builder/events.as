@@ -212,6 +212,8 @@ void TaskRemovedInner(IUnitTask@ task, bool done)
 	const int d = (task.buildDef !is null) ? int(task.buildDef.id) : 0;
 	if ((d > 0) && Market::LiveNotBan() && !Requests::gReleasing)
 		AbortSiteNote(task, d, done);
+	if ((d > 0) && !done && !Requests::gReleasing)
+		Market::BgTaskGone(task, d);   // apex-patch (local) 203 (D3): a super cannon's order died with no frame standing: its site is banned
 	if ((d >= 0) && (d < int(gGoneOk.length()))) {
 		if (done) {
 			++gGoneOk[d];
@@ -244,6 +246,8 @@ void TaskRemovedInner(IUnitTask@ task, bool done)
 				gPlantNoSite[d] = (ai.frame < gPlantNoSiteAt[d] + 30 * SECOND * (1 + gPlantNoSite[d]))
 						? (gPlantNoSite[d] + 1) : 1;
 				gPlantNoSiteAt[d] = ai.frame;
+				Market::BaseNoteDead(task, d);   // apex-patch (local) 150: the order died before its frame stood (231: counted only when the site failed)
+				Market::GtrNoteDead(d, task.GetBuildPos());   // apex-patch (local) 209: a dead gantry order is tried again
 				if ((gPlantNoSite[d] <= 5) || (gPlantNoSite[d] % 50 == 0))
 					AiLog("apex: plant-nosite t=" + ai.teamId + " " + Catalog::Def(d).GetName()
 						+ " n=" + gPlantNoSite[d] + " odds=" + formatFloat(PlantSiteOdds(d), "", 0, 3));

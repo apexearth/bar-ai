@@ -77,6 +77,14 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 		AiLog("apex: gen-wasting t=" + ai.teamId + " unconverted="
 			+ int(EnergyUnconverted()) + " e/s");
 	}
+	{   // apex-patch (local) 239: the first reactor is a floor want, ahead of the ladder
+		Want@ rfFw = ReactorFloorWant(unit);
+		if (rfFw !is null)
+			return rfFw;
+	}
+	// apex-patch (local) 239: while a reactor of this seat is in flight, no advanced solar is started beside it
+	// ACCEPTED: slower energy ramp for 1-2 min while the reactor builds; off in a hard stall; wind/solar/tidal untouched
+	const bool rfSkipAdv = ReactorFloorOn() && !HardEStall() && (ReactorPending() > 0);
 	const double _tPre = Perf::T0();
 	const AIFloat3 eSite = EcoSiteFor(unit);
 	gEAlt.resize(0);
@@ -136,16 +144,19 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 	Want etaW;
 	AIFloat3 etaSite = eSite;
 	Perf::Add("en.pre", _tPre);
+	const bool eSeaOn = SeaBatchOn();   // apex-patch (local) 262: underwater generators are admitted on a water map
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
-		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gSub[d])
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || (Catalog::gSub[d] && !eSeaOn))   // apex-patch (local) 262
 			continue;
 		if (Catalog::gMakeE[d] <= 1.f)
 			continue;
+		if (rfSkipAdv && !BigEcoDef(d) && (Catalog::gCostM[d] >= 250.f) && !Catalog::gNeedGeo[d])
+			continue;   // apex-patch (local) 239: the advanced solar waits for the reactor
 		// A floater is priced at water this hand can build from, and placed
 		// there (execute.as) -- never at the land farm (the armfmkr churn).
 		AIFloat3 site = eSite;
-		if (Catalog::gFloater[d]) {
+		if (Catalog::gFloater[d] || Catalog::gSub[d]) {   // apex-patch (local) 262: a sub generator is sited by the same wet rule
 			if (!MapHasWater())
 				continue;
 			const AIFloat3 hereE = unit.GetPos(ai.frame);
@@ -695,7 +706,7 @@ float EnergyDeficitE()
 			* ai.GetTunable("apex_e_headroom", TUNE_E_HEADROOM);
 	// ...and never below the standing fleet's full-speed ask.
 	{
-		const float ask = FleetAskE();
+		const float ask = FleetAskE() + GunAskE();   // apex-patch (local) 99r: a starved super gun
 		if (need < ask)
 			need = ask;
 	}
@@ -709,7 +720,7 @@ float EnergyDeficitNowE()
 {
 	float need = Eco::EPull()
 			* ai.GetTunable("apex_e_headroom", TUNE_E_HEADROOM);
-	const float ask = FleetAskE();
+	const float ask = FleetAskE() + GunAskE();   // apex-patch (local) 99r
 	if (need < ask)
 		need = ask;
 	return need - Eco::EInc();
@@ -1370,16 +1381,200 @@ float BPGap()
 // Metal income nothing is spending: the arithmetic case for more build
 // capacity. A new builder's return includes the overflow it would capture --
 // this is the closed-loop build-power term, not a model.
-float OverflowM()
+// apex-patch (local) 144 (spec docs/superpowers/specs/2026-12-19-apex-spend-bank-storage-design.md): the spare metal also counts the bank above apex_bank_floor of
+// storage (user 2026-12-19: "expand eco, bp and units production more aggressively while metal is above 10% of total
+// bots storage capacity"), spread over apex_bank_spend_s. With the floor at 0 this is today's rule exactly.
+int gBkLogAt = 0;
+int gBkFrame = -1;
+bool gBkRich = false;
+float gBkVal = 0.f;
+float gBkSpare = 0.f;   // apex-patch (local) 148: the spare-bank term alone, m/s
+// the income term as it was before 144: income over pull, real only once the bank is filling (80% of storage)
+float OverflowLegacyM()
 {
-	const float over = Eco::MInc() - Eco::MPull();
-	if (over <= 0.f)
+	const float bkOver = Eco::MInc() - Eco::MPull();
+	if (bkOver <= 0.f)
 		return 0.f;
 	// Only real once the bank is filling; a draining bank absorbs the gap.
-	const float st = Eco::MStor();
-	if ((st > 1.f) && (Eco::MCur() < 0.8f * st))
+	const float bkSt = Eco::MStor();
+	if ((bkSt > 1.f) && (Eco::MCur() < 0.8f * bkSt))
 		return 0.f;
-	return over;
+	return bkOver;
+}
+
+// one read of the tunables and the economy per frame: OverflowM is asked dozens of times a frame
+void BkRefresh()
+{
+	if (gBkFrame == ai.frame)
+		return;
+	gBkFrame = ai.frame;
+	const float bkF = ai.GetTunable("apex_bank_floor", TUNE_BANK_FLOOR);
+	const float bkSt = Eco::MStor();
+	const float bkLegacy = OverflowLegacyM();
+	float bkSpare = 0.f;
+	gBkRich = (bkF > 0.f) && (bkSt > 1.f) && (Eco::MCur() > bkF * bkSt);
+	if (gBkRich) {
+		const float bkS = ai.GetTunable("apex_bank_spend_s", TUNE_BANK_SPEND_S);
+		bkSpare = (Eco::MCur() - bkF * bkSt) / ((bkS > 1.f) ? bkS : 60.f);
+	}
+	gBkVal = bkLegacy + bkSpare;
+	gBkSpare = bkSpare;   // apex-patch (local) 148
+	if ((bkF > 0.f) && (ai.frame >= gBkLogAt)) {
+		gBkLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: bank-spend t=" + ai.teamId + " cur=" + int(Eco::MCur()) + " stor=" + int(bkSt)
+			+ " floor=" + int(bkF * bkSt) + " spare=" + formatFloat(bkSpare, "", 0, 1) + " over=" + formatFloat(bkLegacy, "", 0, 1));
+	}
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 154 (spec docs/superpowers/specs/2026-12-19-apex-hands-rich-design.md): SPEND AN EARLY FLOAT ON HANDS
+// (user 2026-12-19: "there seems to be too much metal being floated at the start"). At 3-5 min the seats pulled 8-18 m/s
+// of 21-30 m/s income while the bank sat at its cap: the nameplate build power never read short, the army-share hold held
+// the nanos and the constructor floor, and 147's converter floor took the builders.
+//------------------------------------------------------------------------------
+int gHrLogAt = 0;
+
+// the bank is rich and the feature is on. BankRich is true from frame 0 (the full start bank), so this can be on at the
+// start: intended
+bool HandsRichOn()
+{
+	return (ai.GetTunable("apex_hands_rich", TUNE_HANDS_RICH) > 0.f) && BankRich();
+}
+
+// the metal pull (Eco::MPull, the economy manager's pull) is under apex_hands_pull_frac of the income
+// (apex-patch (local) 251: the body is HandsRichPullToday; HandsRichPull below drops it while the spill rung 5 holds)
+bool HandsRichPullToday()
+{
+	// apex-patch (local) 169: a nearly full bank buys whatever the pull is (the builder caps still apply)
+	if (HandsRichOn() && (Eco::MStor() > 1.f) && (Eco::MCur() >= ai.GetTunable("apex_hands_full", TUNE_HANDS_FULL) * Eco::MStor()))
+		return true;
+	return HandsRichOn() && (Eco::MPull() < ai.GetTunable("apex_hands_pull_frac", TUNE_HANDS_PULL_FRAC) * Eco::MInc());
+}
+
+// apex-patch (local) 251 (spec 2026-12-22-apex-spill-rungs-design.md part 4, rung 5): OVERFLOW BUYS NANOS, NOT CONSTRUCTORS.
+// While rung 2 is open (the spill flag has stood on for its minutes) and apex_spill_hands is on, the rich-bank pull stops
+// at 180's floor: the constructors we own (ConsOwnedAny) are at or above the floor's want (BkwConWant). Below the floor, or
+// with the floor off (want 0: nothing says what "above" is), the pull is today's. 180's own floor orders are another path
+// and are kept. Cached per frame: ConsOwnedAny walks the owned defs and the readers ask many times a frame.
+// ACCEPTED: ConsOwnedAny counts land, air and T2 hands together, the floor's want is per kind (spec text).
+// ACCEPTED: ConsOwnedAny also counts rezzers, assist-only hands, sea hands and gCostM<=1 units and subtracts 229's outpost
+// constructors, while the floor's own per-kind count (BkwConCount) does not: e.g. 3 air hands and 0 land can refuse the pull,
+// and land hands then come only from 180's floor orders, one at a time.
+int gSphFrame = -1;
+bool gSphRefuse = false;
+bool SphRefusesCons()
+{
+	if (gSphFrame == ai.frame)
+		return gSphRefuse;
+	gSphFrame = ai.frame;
+	gSphRefuse = false;
+	if (ai.GetTunable("apex_spill_hands", TUNE_SPILL_HANDS) <= 0.f)
+		return false;
+	if (!RungOpen(2))
+		return false;
+	const int sphWant = BkwConWant();
+	gSphRefuse = (sphWant > 0) && (ConsOwnedAny() >= sphWant);
+	return gSphRefuse;
+}
+
+bool HandsRichPull()
+{
+	const bool sphToday = HandsRichPullToday();
+	return sphToday && !SphRefusesCons();
+}
+
+void HandsRichLog()
+{
+	if (!HandsRichOn() || (ai.frame < gHrLogAt))
+		return;
+	gHrLogAt = ai.frame + 30 * SECOND;
+	int hrNanos = 0;
+	const array<int>@ hrOwn = OwnedDefs();
+	for (uint hrI = 0; hrI < hrOwn.length(); ++hrI)
+		if (IsNanoTurret(hrOwn[hrI]))
+			hrNanos += gOwnCount[uint(hrOwn[hrI])];
+	const bool hrPause = HandsRichConvPause();   // apex-patch (local) 165: evaluated first, it sets the why
+	string sphWhy = gHcpWhy;
+	if (!hrPause && HandsRichPullToday() && SphRefusesCons())
+		sphWhy = "spill-nanos";   // apex-patch (local) 251: the pull would buy, rung 5 says nanos
+	AiLog(Factory::T() + "apex: hands-rich t=" + ai.teamId + " cur=" + int(Eco::MCur()) + " stor=" + int(Eco::MStor())
+		+ " inc=" + formatFloat(Eco::MInc(), "", 0, 1) + " pull=" + formatFloat(Eco::MPull(), "", 0, 1)
+		+ " cons=" + ConsOwnedAny() + " nanos=" + hrNanos + " on=1 buy=" + (HandsRichPull() ? 1 : 0)
+		+ " convPause=" + (hrPause ? 1 : 0) + " why=" + sphWhy);   // apex-patch (local) 165; 251: sphWhy
+}
+bool BankRich()
+{
+	BkRefresh();
+	return gBkRich;
+}
+
+float OverflowM()
+{
+	BkRefresh();
+	return gBkVal;
+}
+
+// apex-patch (local) 148: 144's spare-bank term alone: (MCur - floor x MStor) / apex_bank_spend_s, m/s; 0 unless BankRich
+float BkSpareM()
+{
+	BkRefresh();
+	return gBkSpare;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 214 (spec docs/superpowers/specs/2026-12-21-apex-float-aggression-design.md): A SEAT THAT FLOATS (user 2026-12-21:
+// "we are wasting metal in that game, our aggression should increase ... all factories producing and sending units to the front").
+// Floating starts when the metal bank has been at apex_float_on of storage for apex_float_on_s and ends under apex_float_off. Read by
+// production (every plant works, the cycles), the spam send, the plant retire law and the team push; published to the team.
+//------------------------------------------------------------------------------
+const string TV_FLGON = "flgon";   // 1 while this seat floats, else 0
+const string TV_FLGK = "flgk";     // its metal bank, share of storage
+int gFlgFrame = -1;
+bool gFlgOn = false;
+int gFlgOverAt = -1;
+int gFlgPubAt = 0;
+
+void FlgRefresh()
+{
+	if (gFlgFrame == ai.frame)
+		return;
+	gFlgFrame = ai.frame;
+	if (ai.GetTunable("apex_float_aggr", TUNE_FLOAT_AGGR) <= 0.f) {
+		gFlgOn = false;
+		gFlgOverAt = -1;
+		return;
+	}
+	const float flgSt = Eco::MStor();
+	const float flgShare = (flgSt > 1.f) ? (Eco::MCur() / flgSt) : 0.f;
+	if (!gFlgOn) {
+		if ((ai.frame >= int(ai.GetTunable("apex_float_from_s", TUNE_FLOAT_FROM_S)) * SECOND)   // ACCEPTED: the start bank is full and is not thrown away
+			&& (flgShare >= ai.GetTunable("apex_float_on", TUNE_FLOAT_ON))) {
+			if (gFlgOverAt < 0) {
+				gFlgOverAt = ai.frame;
+			} else if (ai.frame - gFlgOverAt >= int(ai.GetTunable("apex_float_on_s", TUNE_FLOAT_ON_S)) * SECOND) {
+				gFlgOn = true;
+				AiLog(Factory::T() + "apex: float-aggr t=" + ai.teamId + " ev=on bank=" + int(Eco::MCur()) + " stor=" + int(flgSt));
+			}
+		} else {
+			gFlgOverAt = -1;
+		}
+	} else if (flgShare < ai.GetTunable("apex_float_off", TUNE_FLOAT_OFF)) {
+		gFlgOn = false;
+		gFlgOverAt = -1;
+		AiLog(Factory::T() + "apex: float-aggr t=" + ai.teamId + " ev=off bank=" + int(Eco::MCur()) + " stor=" + int(flgSt));
+	}
+	if (ai.frame >= gFlgPubAt) {
+		gFlgPubAt = ai.frame + 5 * SECOND;
+		ai.PublishTeamValue(TV_FLGON, gFlgOn ? 1.f : 0.f);
+		ai.PublishTeamValue(TV_FLGK, flgShare);
+	}
+}
+
+// this seat floats now
+bool FloatOn()
+{
+	FlgRefresh();
+	return gFlgOn;
 }
 
 // THE BANK IS PINNED: we are producing more energy than we consume, right now,
@@ -1415,6 +1610,1004 @@ bool EnergyPinned()
 			&& (Eco::EInc() >= aiEconomyMgr.energy.usage);
 }
 
+// apex-patch (local) 147 (spec docs/superpowers/specs/2026-12-19-apex-energy-to-slider-design.md): hold energy at the
+// conversion slider. His 12-19 game: banks at 10,800-21,000 (95-99%) with 700-4,474 E/s of excess and 5-8 T1 converters
+// reclaimed a seat, because a T1 hand's only converter was obsolete beside the T2 one and the converter want waited on
+// a surplus the bank had already hidden. While the bank averages above mmLevel plus a band, converters are a floor.
+const int CV_FLOOR = 9100;   // spotId of the floor want: the hoist and the executor read it
+const int CV_GUNSTORE = 9101;   // apex-patch (local) 244: spotId of a tracked super-gun storage want: the hoist and the executor read it
+const int EN_REACTOR = 9102;   // apex-patch (local) 239: spotId of the reactor floor want: the hoist reads it (9101 is 244's)
+array<float> gCvfBankS(20, 0.f);
+array<float> gCvfExcS(20, 0.f);
+int gCvfAt = -999999;
+int gCvfIdx = 0;
+int gCvfN = 0;
+float gCvfBank = 0.f;   // 20 s average of ECur / EStor
+float gCvfExc = 0.f;    // 20 s average of the excess, E/s
+bool gCvfOn = false;
+int gCvfLogAt = 0;
+
+bool ConvFloorEnabled()
+{
+	return ai.GetTunable("apex_conv_floor", TUNE_CONV_FLOOR) > 0.f;
+}
+
+void ConvFloorLog()
+{
+	AiLog("apex: conv-floor t=" + ai.teamId
+		+ " bank%=" + int(100.f * gCvfBank)
+		+ " level=" + formatFloat(ConvLevel(), "", 0, 2)
+		+ " excess=" + int(gCvfExc)
+		+ " cap=" + int(ConvCapE())
+		+ " want=" + int(ConvCapE() + gCvfExc)
+		+ " inflight=" + int(ConvCapInFlight())
+		+ (gCvfOn ? " on" : " off"));
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 247 (spec docs/superpowers/specs/2026-12-22-apex-spill-sink-design.md) part 1: THE SPILL FLAG. A 30 s EMA of the seat's
+// metal bank fraction, stepped at most once a second by whoever asks (ConvFloorTick is lazy and returns early with the floor off, so the
+// flag steps itself). On at apex_spill_on, off under apex_spill_off, its last state between. MStor <= 1 reads 0. 0 = never on.
+//------------------------------------------------------------------------------
+// ACCEPTED: the flag reads this seat's own bank; its overflow may only be filling an ally's, so converters pause a little early (Alex chose the seat trigger)
+float gSpEma = 0.f;
+int gSpAt = -1;
+bool gSpOn = false;
+int gSpLogAt = 0;
+int gSpPaused = 0;      // converter elections refused while spilling, since the last spill-conv line (part 2)
+string gSpPick = "gap"; // the plant class FactoryNanoShort picked (part 4)
+int gSpOnAt = -1;       // apex-patch (local) 248: the frame the flag last turned on, -1 while off (the spill clock)
+array<bool> gSprOpen(5, false);   // apex-patch (local) 248: the last logged open state of rung n (index 2..4)
+
+bool SpillSwitch()
+{
+	return ai.GetTunable("apex_spill", TUNE_SPILL) > 0.f;
+}
+
+void SpillTick()
+{
+	if (!SpillSwitch()) {
+		gSpOn = false;
+		gSpEma = 0.f;
+		gSpAt = -1;
+		gSpOnAt = -1;   // apex-patch (local) 248
+		SprLogTick();   // apex-patch (local) 248: a runtime switch-off logs the rungs closed
+		return;
+	}
+	if ((gSpAt >= 0) && (ai.frame < gSpAt + SECOND))
+		return;
+	// the EMA starts at 0 on purpose (the bank is full at frame 0), so the flag takes about 70 s to turn on from a full bank
+	const float spSt = Eco::MStor();
+	const float spFrac = (spSt > 1.f) ? (Eco::MCur() / spSt) : 0.f;
+	// the first step moves the EMA one second's worth; a reader back after a silence steps by the time gone, at most the whole 30 s
+	float spK = (gSpAt < 0) ? (1.f / 30.f) : (float(ai.frame - gSpAt) / float(SECOND) / 30.f);
+	if (spK > 1.f)
+		spK = 1.f;
+	gSpAt = ai.frame;
+	gSpEma += (spFrac - gSpEma) * spK;
+	const bool spWas = gSpOn;
+	if (gSpEma >= ai.GetTunable("apex_spill_on", TUNE_SPILL_ON))
+		gSpOn = true;
+	else if (gSpEma < ai.GetTunable("apex_spill_off", TUNE_SPILL_OFF))
+		gSpOn = false;
+	// apex-patch (local) 248: the spill clock starts when the flag turns on and resets when it turns off
+	// ACCEPTED: a bank dipping under the off line resets the clock, so the rungs close and reopen only after their minutes again; reopening late costs at most that many minutes of spill
+	if (gSpOn && !spWas)
+		gSpOnAt = ai.frame;
+	else if (!gSpOn)
+		gSpOnAt = -1;
+	if ((gSpOn != spWas) || (gSpOn && (ai.frame >= gSpLogAt))) {
+		gSpLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: spill t=" + ai.teamId + " " + (gSpOn ? "on" : "off") + " ema=" + formatFloat(gSpEma, "", 0, 2)
+			+ " cur=" + int(Eco::MCur()) + " stor=" + int(spSt) + " min=" + formatFloat(SpillMin(), "", 0, 1));
+		if (gSpOn)
+			AiLog(Factory::T() + "apex: spill-conv t=" + ai.teamId + " asks=" + gSpPaused);
+		gSpPaused = 0;
+	}
+	SprLogTick();   // apex-patch (local) 248
+}
+
+bool SpillOn()
+{
+	SpillTick();
+	return gSpOn;
+}
+
+bool SpillConvStop()
+{
+	return SpillOn() && (ai.GetTunable("apex_spill_conv_stop", TUNE_SPILL_CONV_STOP) > 0.f);
+}
+
+bool SpillENow()
+{
+	return SpillOn() && (ai.GetTunable("apex_spill_e_now", TUNE_SPILL_E_NOW) > 0.f);
+}
+
+bool SpillNano()
+{
+	return SpillOn() && (ai.GetTunable("apex_spill_nano", TUNE_SPILL_NANO) > 0.f);
+}
+
+// apex-patch (local) 248 (spec 2026-12-22-apex-spill-rungs-design.md part 0): THE SPILL CLOCK. Minutes since the flag last turned on, 0 while off.
+// Read without stepping the flag (callers that need it fresh ask SpillOn() first, as RungOpen does).
+float SpillMin()
+{
+	if (!gSpOn || (gSpOnAt < 0))
+		return 0.f;
+	return float(ai.frame - gSpOnAt) / float(MINUTE);
+}
+
+// the rung's own switch: 2 is apex_spill_plants, 3 is apex_spill_front (249), 4 is apex_spill_outposts (250)
+bool SprSwitch(int sprN)
+{
+	if (sprN == 2)
+		return ai.GetTunable("apex_spill_plants", TUNE_SPILL_PLANTS) > 0.f;
+	if (sprN == 3)   // apex-patch (local) 249
+		return ai.GetTunable("apex_spill_front", TUNE_SPILL_FRONT) > 0.f;
+	if (sprN == 4)   // apex-patch (local) 250
+		return ai.GetTunable("apex_spill_outposts", TUNE_SPILL_OUTPOSTS) > 0.f;
+	return false;
+}
+
+float SprMinFor(int sprN)
+{
+	if (sprN == 2)
+		return ai.GetTunable("apex_spill_rung2_min", TUNE_SPILL_RUNG2_MIN);
+	if (sprN == 3)
+		return ai.GetTunable("apex_spill_rung3_min", TUNE_SPILL_RUNG3_MIN);
+	return ai.GetTunable("apex_spill_rung4_min", TUNE_SPILL_RUNG4_MIN);
+}
+
+// rung n (2..4) is open: the flag is on, has stood on for its minutes, and the rung's own switch is on. Closed whenever the flag is off.
+bool RungOpen(int sprN)
+{
+	if ((sprN < 2) || (sprN > 4) || !SprSwitch(sprN))
+		return false;
+	return SpillOn() && (SpillMin() >= SprMinFor(sprN));
+}
+
+// the open state read without stepping the flag again (SpillTick calls this after its own step)
+bool SprOpenNow(int sprN)
+{
+	return (sprN >= 2) && (sprN <= 4) && SprSwitch(sprN) && gSpOn && (SpillMin() >= SprMinFor(sprN));
+}
+
+// `rung=N open|closed` once on each change
+void SprLogTick()
+{
+	for (int sprN = 2; sprN <= 4; ++sprN) {
+		const bool sprNow = SprOpenNow(sprN);
+		if (sprNow == gSprOpen[sprN])
+			continue;
+		gSprOpen[sprN] = sprNow;
+		AiLog(Factory::T() + "apex: spill-rung t=" + ai.teamId + " rung=" + sprN + (sprNow ? " open" : " closed") + " min=" + formatFloat(SpillMin(), "", 0, 1));
+	}
+}
+
+// where ConvUseE reads the converters' draw from (the nanowant log, part 3)
+string SpillCvSrc()
+{
+	if (Eco::gOn && (Eco::gConvUse >= 0.f))
+		return "posed";
+	if ((ai.GetTeamRulesParam("mmUse", -1.f) >= 0.f) && (ai.GetTunable("apex_e_realize", TUNE_E_REALIZE) > 0.f))
+		return "mmUse";
+	return "fallback";
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 164 (spec docs/superpowers/specs/2026-12-19-apex-conv-slider-design.md): BUILD CONVERTERS UNTIL THE BANK SITS AT THE
+// SLIDER (user 2026-12-19: "converters should be built until energy conversion slider is hit, they will turn off themselves"). Isthmus
+// t8: bank 96% against a 0.75 slider, floor excess=2084, 158's conv-tier gap=-600, bankRefused=262, nothing in flight. The two figures
+// were different measures: the floor log's excess is the raw 20 s average, the tier log's gap had ConvCapInFlight() taken off it, and
+// that sum counts a converter with a hand on it at its FULL capacity from the first second (a frame at 2% reads as 100%). Every sizing
+// question now reads ConvSizeGap(): one gap, and in-flight capacity is taken off it the same way everywhere.
+//------------------------------------------------------------------------------
+bool ConvSliderOn()
+{
+	return ConvFloorEnabled() && (ai.GetTunable("apex_conv_slider", TUNE_CONV_SLIDER) > 0.f);
+}
+float gCvsBank = -1.f;   // 30 s EMA of ECur / EStor
+float gCvsSent = 0.f;    // 10 s EMA of energy.sent, E/s
+int gCvsHiS = 0;         // seconds the bank EMA has stood at 0.90 or more
+int gCvsLowS = 0;        // seconds the bank EMA has stood at or under slider + margin
+bool gCvsShort = false;
+int gCvsLogAt = 0;
+void ConvSliderTick(float cvsFrac)
+{
+	if (!ConvSliderOn()) {
+		gCvsShort = false;
+		gCvsBank = -1.f;
+		gCvsSent = 0.f;   // apex-patch (local) 164 review: everything resets with the tunable off
+		gCvsHiS = 0;
+		gCvsLowS = 0;
+		return;
+	}
+	const float cvsLevel = ConvLevel();
+	if (gCvsBank < 0.f)
+		gCvsBank = cvsLevel;   // 164 review: seeded at the slider, so frame zero's full bank is not a first sample
+	gCvsBank += (cvsFrac - gCvsBank) / 30.f;
+	gCvsSent += (aiEconomyMgr.energy.sent - gCvsSent) / 10.f;
+	const bool cvsLate = ai.frame >= int(ai.GetTunable("apex_conv_slider_from_s", TUNE_CONV_SLIDER_FROM_S)) * SECOND;
+	gCvsHiS = (cvsLate && (gCvsBank >= 0.9f)) ? (gCvsHiS + 1) : 0;
+	const bool cvsBank = cvsLate && (gCvsBank > cvsLevel + ai.GetTunable("apex_conv_slider_margin", TUNE_CONV_SLIDER_MARGIN));
+	gCvsLowS = cvsBank ? 0 : (gCvsLowS + 1);
+	const bool cvsWas = gCvsShort;
+	string cvsWhy = "bank";
+	if (cvsBank)
+		gCvsShort = true;   // sent is logged, not a trigger
+	else if (gCvsShort && (!cvsLate || (gCvsLowS >= 60))) {
+		gCvsShort = false;
+		cvsWhy = "clear";
+	}
+	if ((gCvsShort != cvsWas) || (gCvsShort && (ai.frame >= gCvsLogAt))) {
+		gCvsLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: conv-slider t=" + ai.teamId + " bank=" + formatFloat(gCvsBank, "", 0, 2) + " level="
+			+ formatFloat(cvsLevel, "", 0, 2) + " sent=" + int(gCvsSent) + " short=" + (gCvsShort ? 1 : 0) + " minN=" + ConvMinN()
+			+ " why=" + cvsWhy);
+	}
+}
+// converters of a tier in flight at least: two once the bank has stood at 0.90 for 60 s while short
+int ConvMinN()
+{
+	return (gCvsShort && (gCvsHiS >= 60)) ? 2 : 1;
+}
+// THE gap every sizing rule reads (before anything in flight is taken off): the floor's excess, and while short the larger of what
+// is shipped and one unit of capacity
+float ConvSizeGap()
+{
+	if (!gCvsShort)
+		return gCvfExc;
+	float cvgG = gCvfExc;
+	if (gCvsSent > cvgG)
+		cvgG = gCvsSent;
+	float cvgU = ConvUnitCap(2);
+	if (cvgU <= 0.f)
+		cvgU = ConvUnitCap(1);
+	return (cvgU > cvgG) ? cvgU : cvgG;
+}
+
+// The one 1 s sampler. A reader that comes back after 20 s of silence starts the window over.
+void ConvFloorTick()
+{
+	if (!ConvFloorEnabled()) {
+		gCvfOn = false;
+		gCvfN = 0;
+		gCvsShort = false;   // 164
+		return;
+	}
+	ConvTierLog();   // apex-patch (local) 156
+	if (ai.frame < gCvfAt + SECOND)
+		return;
+	if (ai.frame > gCvfAt + 20 * SECOND) {
+		gCvfN = 0;
+		gCvfIdx = 0;
+	}
+	gCvfAt = ai.frame;
+	const float cvfSt = Eco::EStor();
+	const float cvfFrac = (cvfSt > 1.f) ? (Eco::ECur() / cvfSt) : 0.f;
+	float cvfX = aiEconomyMgr.energy.excess;
+	if (cvfX < 0.f)
+		cvfX = 0.f;
+	if (ESurpSentOn()) {
+		const float cvfEs = ESurplusNowE();   // apex-patch (local) 155: excess + sent, no 98% gate
+		if (cvfEs > cvfX)
+			cvfX = cvfEs;
+	} else if (cvfFrac >= 0.98f) {
+		const float cvfSp = Eco::EInc() - Eco::EPull();
+		if (cvfSp > 0.f)
+			cvfX += cvfSp;
+	}
+	gCvfBankS[gCvfIdx] = cvfFrac;
+	gCvfExcS[gCvfIdx] = cvfX;
+	gCvfIdx = (gCvfIdx + 1) % 20;
+	if (gCvfN < 20)
+		++gCvfN;
+	float cvfSumB = 0.f, cvfSumX = 0.f;
+	for (int cvfK = 0; cvfK < gCvfN; ++cvfK) {
+		cvfSumB += gCvfBankS[cvfK];
+		cvfSumX += gCvfExcS[cvfK];
+	}
+	gCvfBank = cvfSumB / float(gCvfN);
+	gCvfExc = cvfSumX / float(gCvfN);
+	ConvSliderTick(cvfFrac);   // apex-patch (local) 164
+	const float cvfLevel = ConvLevel();
+	const bool cvfWas = gCvfOn;
+	if (!gCvfOn && (gCvfN >= 10)
+		&& (gCvfBank > cvfLevel + ai.GetTunable("apex_conv_floor_band", TUNE_CONV_FLOOR_BAND)))
+		gCvfOn = true;
+	else if (gCvfOn && (gCvfBank <= cvfLevel))
+		gCvfOn = false;
+	if ((gCvfOn != cvfWas) || (ai.frame >= gCvfLogAt)) {
+		gCvfLogAt = ai.frame + 30 * SECOND;
+		ConvFloorLog();
+	}
+	ConvLapseTick();   // apex-patch (local) 156
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 155 (spec docs/superpowers/specs/2026-12-19-apex-energy-sent-design.md): CONVERT THE ENERGY WE SHIP AWAY
+// (user 2026-12-19: "energy is still being wasted"). A near-full bank leaves for allies as `sent`, not `excess`, so 147's
+// floor and the converter rule read zero surplus while metal sat at 0 and energy at 80-96%; energy kept winning the election.
+// ESurplusE is gen-wasting's own measure (price.as TrackEPull: excess + sent, smoothed), not a second one.
+//------------------------------------------------------------------------------
+int gEsLogAt = 0;
+
+bool ESurpSentOn()
+{
+	return ai.GetTunable("apex_e_surplus_sent", TUNE_E_SURPLUS_SENT) > 0.f;
+}
+
+float ESurplusE()
+{
+	TrackEPull();
+	return (gEExcessEma > gESurplusEma) ? gEExcessEma : gESurplusEma;
+}
+
+// what the engine throws away or ships right now: the smoothed surplus lags a converter that has just started running
+float ESurplusNowE()
+{
+	const float esnX = aiEconomyMgr.energy.excess + aiEconomyMgr.energy.sent;
+	const float esnS = ESurplusE();
+	return (esnX < esnS) ? ((esnX > 0.f) ? esnX : 0.f) : esnS;
+}
+
+// metal is the shortage: out of feed, or under 144's 10% bank floor
+bool EMetalShortNow()
+{
+	return MetalShort(0.f) || !BankRich();
+}
+
+// while metal is short, one converter per tier at a time (ordered or framed)
+// converters of a tier ordered or framed, not counting an order with no worker for over a minute (a stuck one)
+int ConvSerialInFlight(int sfTier)
+{
+	int sfN = 0;
+	for (uint sfI = 0; sfI < Requests::gLive.length(); ++sfI) {
+		IUnitTask@ sfT = Requests::gLive[sfI];
+		if ((sfT is null) || sfT.IsDead() || (sfT.buildDef is null))
+			continue;
+		if (ConvFloorTier(int(sfT.buildDef.id)) != sfTier)
+			continue;
+		if ((Requests::Workers(sfT) == 0) && (ai.frame - Requests::gLiveAt[sfI] > 60 * SECOND))
+			continue;
+		++sfN;
+	}
+	return sfN;
+}
+
+// apex-patch (local) 165 (spec docs/superpowers/specs/2026-12-19-apex-hands-conv-pause-design.md): 154's converter pause holds only while
+// hands are being bought and no energy is wasted. The builder-buying readers (budget, eta, production) keep HandsRichOn.
+// gCvsShort and ESurplusE do not read this, so there is no loop.
+string gHcpWhy = "pulled";
+bool HandsRichConvPause()
+{
+	gHcpWhy = "pulled";
+	if (!HandsRichOn())
+		return false;
+	if (ai.GetTunable("apex_hands_conv_pause", TUNE_HANDS_CONV_PAUSE) <= 0.f) {
+		gHcpWhy = "buying";
+		return true;   // off: the old pause
+	}
+	if (!HandsRichPull())
+		return false;
+	gHcpWhy = "wasting";
+	if (gCvsShort || (ESurplusE() >= ConverterUnitE()))
+		return false;
+	gHcpWhy = "buying";
+	return true;
+}
+
+bool ConvSerialNow()
+{
+	if (HandsRichConvPause())   // apex-patch (local) 165
+		return false;   // 154 pauses converting
+	return (ai.GetTunable("apex_conv_serial", TUNE_CONV_SERIAL) > 0.f) && EMetalShortNow();
+}
+
+bool ConvSerialBlocked(int csTier)
+{
+	if ((csTier <= 0) || !ConvSerialNow())
+		return false;
+	// a gap under the floor's 30 E/s keeps the old one per tier
+	const bool csGap = ConvGapCapOn() && (gCvsShort || ((ConvSizeGap() - ConvCapInFlight()) >= 30.f));   // 164: one gap
+	return ConvSerialInFlight(csTier) >= (csGap ? ConvGapCap(csTier) : 1);   // apex-patch (local) 158
+}
+
+// unconverted energy is the shortage: no new energy while it stands above one converter, a stall aside
+bool EHeldUnconv()
+{
+	if (ai.GetTunable("apex_e_hold_unconv", TUNE_E_HOLD_UNCONV) <= 0.f)
+		return false;
+	if (HandsRichConvPause() || !EMetalShortNow() || HardEStall())   // apex-patch (local) 165
+		return false;
+	if (gCvsShort)
+		return false;   // apex-patch (local) 164: the bank is above the slider, so energy is not held for converters; they are built
+	return (ESurplusE() - ConvCapInFlight()) >= ConverterUnitE();
+}
+
+void ESurplusLog()
+{
+	if (ai.frame < gEsLogAt)
+		return;
+	gEsLogAt = ai.frame + 30 * SECOND;
+	AiLog(Factory::T() + "apex: e-surplus t=" + ai.teamId + " excess=" + int(aiEconomyMgr.energy.excess) + " sent="
+		+ int(aiEconomyMgr.energy.sent) + " unconv=" + int(ESurplusE() - ConvCapInFlight()) + " conv-cap=" + int(ConvCapE())
+		+ " inflight=" + int(ConvCapInFlight()) + " metal-short=" + (EMetalShortNow() ? 1 : 0) + " energy-held="
+		+ (EHeldUnconv() ? 1 : 0));
+}
+bool ConvFloorOn()
+{
+	ConvFloorTick();
+	return gCvfOn;
+}
+
+// No converter is eaten while the bank averages above the slider.
+bool ConvFloorEatBlock()
+{
+	ConvFloorTick();
+	return ConvFloorEnabled() && (gCvfN > 0) && (gCvfBank > ConvLevel());
+}
+
+// 2 = an advanced converter (T2 hands), 1 = a basic one, 0 = neither (the T3 converter keeps its own pricing)
+int ConvFloorTier(int cvfD)
+{
+	const float cvfC = Catalog::gConvCapacity[cvfD];
+	if (cvfC >= 1500.f)
+		return 0;
+	if (cvfC >= 300.f)
+		return 2;
+	return (cvfC > 0.f) ? 1 : 0;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 156 (spec docs/superpowers/specs/2026-12-19-apex-conv-tier-safe-clear-design.md): T2 CONVERTERS FIRST, AND
+// A T1 CONVERTER REPLACED ONCE THEY COVER IT (user 2026-12-19: "a lot of T1 converters that are not being replaced by T2").
+// The floor handed every T1 hand a T1 converter (t5: 342 armmakr orders against 59 advanced), T2 lost on rent, and 147's
+// no-eat rule held every T1 converter all game.
+//------------------------------------------------------------------------------
+bool ConvT2FirstOn()
+{
+	return ai.GetTunable("apex_conv_t2_first", TUNE_CONV_T2_FIRST) > 0.f;
+}
+
+// a completed mobile builder of ours that can place an advanced land converter
+bool ConvBuildsT2(int ctD)
+{
+	const array<int>@ ctL = Catalog::BuildsOf(ctD);
+	for (uint ctI = 0; ctI < ctL.length(); ++ctI) {
+		const int ctB = ctL[ctI];
+		if (Catalog::gAvailable[ctB] && !Catalog::gMobile[ctB] && !Catalog::gFloater[ctB] && !Catalog::gSub[ctB]
+			&& (ConvFloorTier(ctB) == 2))
+			return true;
+	}
+	return false;
+}
+
+// completed land converters by tier (finished units only), the most T1 capacity the seat has stood, and whether a T2 hand
+// stands; once a frame
+int gCtAt = -1;
+bool gCtSeat = false;
+float gCvT1 = 0.f;
+float gCvT2 = 0.f;
+float gCvPeak1 = 0.f;
+float gCvPend = 0.f;
+int gCvN1 = 0;
+int gCvN2 = 0;
+void ConvTierRefresh()
+{
+	if (gCtAt == ai.frame)
+		return;
+	gCtAt = ai.frame;
+	gCvT1 = 0.f;
+	gCvT2 = 0.f;
+	gCvPend = 0.f;
+	gCvN1 = 0;
+	gCvN2 = 0;
+	for (int ctD = 1; (ctD <= Catalog::gDefCount) && (ctD < int(gOwnCount.length())); ++ctD) {
+		const int ctN = gOwnCount[uint(ctD)];
+		if (ctN <= 0)
+			continue;
+		if (Catalog::gMobile[ctD])
+			continue;
+		if (Catalog::gFloater[ctD] || Catalog::gSub[ctD])
+			continue;
+		const int ctT = ConvFloorTier(ctD);
+		if (ctT == 1) {
+			gCvT1 += Catalog::gConvCapacity[ctD] * float(ctN);
+			gCvN1 += ctN;
+		} else if (ctT == 2) {
+			gCvT2 += Catalog::gConvCapacity[ctD] * float(ctN);
+			gCvN2 += ctN;
+		}
+	}
+	if (gCvT1 > gCvPeak1)
+		gCvPeak1 = gCvT1;
+	// a T1 already claimed for reclaim stays standing until it dies: its capacity is booked at once
+	for (uint ctJ = 0; ctJ < gOwnConv.length(); ++ctJ) {
+		CCircuitUnit@ ctU = gOwnConv[ctJ];
+		if ((ctU is null) || (ctU.circuitDef is null))
+			continue;
+		const int ctC = int(ctU.circuitDef.id);
+		if (Catalog::gFloater[ctC] || Catalog::gSub[ctC] || (ConvFloorTier(ctC) != 1))
+			continue;
+		if (ReclaimClaimed(ctU.id, ctU.id))
+			gCvPend += Catalog::gConvCapacity[ctC];
+	}
+}
+
+// a T2 hand of ours that is not on field duty and reaches the converter site within the floor's walk limit
+int gCtSeatAt = 0;
+bool ConvSeatCon()
+{
+	if (ai.frame < gCtSeatAt)
+		return gCtSeat;
+	gCtSeatAt = ai.frame + 30;
+	gCtSeat = false;
+	const float scWalk = ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S);
+	for (uint scI = 0; !gCtSeat && (scI < gWorkers.length()); ++scI) {
+		CCircuitUnit@ scU = gWorkers[scI];
+		if ((scU is null) || (scU.circuitDef is null))
+			continue;
+		if (!ConvBuildsT2(int(scU.circuitDef.id)) || CrewIsField(scU))
+			continue;
+		if (WalkSecTo(scU, EcoSiteFor(scU)) <= scWalk)
+			gCtSeat = true;
+	}
+	return gCtSeat;
+}
+
+// T2-first lapses for the seat after 90 s of a short floor with no advanced converter ordered and none more standing, and
+// is armed again once one is ordered (the floor then gives every hand a converter as before)
+bool gCtLapse = false;
+int gCtStuckAt = 0;
+int gCtLastN2 = 0;
+void ConvLapseTick()
+{
+	if (!ConvT2FirstOn()) {
+		gCtLapse = false;
+		gCtStuckAt = 0;
+		return;
+	}
+	ConvTierRefresh();
+	const bool ltOrd = ConvFloorInFlight(2) > 0;
+	if (gCvN2 > gCtLastN2)
+		gCtStuckAt = 0;
+	gCtLastN2 = gCvN2;
+	if (gCtLapse) {
+		if (ltOrd) {
+			gCtLapse = false;
+			gCtStuckAt = 0;
+			AiLog(Factory::T() + "apex: conv-tier t=" + ai.teamId + " rearm t2=" + gCvN2 + " lapse=0");
+		}
+		return;
+	}
+	if (ltOrd || !ConvSeatCon() || !ConvFloorShortRaw()) {
+		gCtStuckAt = 0;
+		return;
+	}
+	if (gCtStuckAt == 0) {
+		gCtStuckAt = ai.frame + 1;
+		return;
+	}
+	if (ai.frame - gCtStuckAt >= 90 * SECOND) {
+		gCtLapse = true;
+		AiLog(Factory::T() + "apex: conv-tier t=" + ai.teamId + " t1=" + gCvN1 + " t2=" + gCvN2 + " t2cap=" + int(gCvT2)
+			+ " floorT1=1 lapse=1");
+	}
+}
+// T2 comes first on this seat: on, and a T2 hand of ours can raise an advanced converter
+bool ConvT2Only()
+{
+	if (!ConvT2FirstOn() || gCtLapse)
+		return false;
+	return ConvSeatCon();
+}
+
+// 147's no-eat rule still holds a T1 converter unless a completed T2 capacity covers what has been eaten of the T1s, what
+// is approved this frame, and this one (144's peak rule)
+bool ConvReplaceFits(int crD)
+{
+	if (ai.GetTunable("apex_conv_replace", TUNE_CONV_REPLACE) <= 0.f)
+		return false;
+	if ((ConvFloorTier(crD) != 1) || Catalog::gFloater[crD] || Catalog::gSub[crD])
+		return false;
+	ConvTierRefresh();
+	return (gCvPeak1 - gCvT1 + gCvPend + Catalog::gConvCapacity[crD]) <= gCvT2;
+}
+
+// the booking form: true = held; false = go, and its capacity counts against the cover for the rest of the frame
+bool ConvReplaceHold(int crD)
+{
+	if (!ConvReplaceFits(crD))
+		return true;
+	gCvPend += Catalog::gConvCapacity[crD];
+	return false;
+}
+
+// energy per build cell of the densest basic converter there is: what a T2 hand's rent is measured against
+float gCvRefCell = 0.f;
+float ConvT1RefCell()
+{
+	if (gCvRefCell > 0.f)
+		return gCvRefCell;
+	float crBest = 0.f;
+	for (int crD = 1; crD <= Catalog::gDefCount; ++crD) {
+		if (!Catalog::gAvailable[crD] || Catalog::gMobile[crD] || Catalog::gFloater[crD] || Catalog::gSub[crD]
+			|| (ConvFloorTier(crD) != 1))
+			continue;
+		const float crPer = Catalog::gConvCapacity[crD] / float((Catalog::gAreaCells[crD] > 0) ? Catalog::gAreaCells[crD] : 1);
+		if (crPer > crBest)
+			crBest = crPer;
+	}
+	gCvRefCell = crBest;
+	return crBest;
+}
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 158 (spec docs/superpowers/specs/2026-12-19-apex-conv-gap-cap-design.md): CONVERTER THROUGHPUT SIZED TO THE GAP
+// (Isthmus 12-19, 25 min: 18,772 / 6,554 / 2,462 E/s unconverted at inflight=600, one T2 converter, while 155's one-per-tier rule and
+// 156's T2-first lock-out left every T1 hand idle: convwhy cand=2070 nodef=2065).
+//------------------------------------------------------------------------------
+bool ConvGapCapOn()
+{
+	return ai.GetTunable("apex_conv_gap_cap", TUNE_CONV_GAP_CAP) > 0.f;
+}
+
+// the best converter capacity of the tier a hand of ours can build (read every 10 s)
+int gCgUnitAt = -999999;
+float gCgUnit1 = 0.f;
+float gCgUnit2 = 0.f;
+float ConvUnitCap(int ucTier)
+{
+	if (ai.frame - gCgUnitAt >= 300) {
+		gCgUnitAt = ai.frame;
+		gCgUnit1 = 0.f;
+		gCgUnit2 = 0.f;
+		for (int ucD = 1; ucD <= Catalog::gDefCount; ++ucD) {
+			if (!Catalog::gAvailable[ucD] || Catalog::gMobile[ucD] || Catalog::gFloater[ucD] || Catalog::gSub[ucD])
+				continue;
+			const int ucT = ConvFloorTier(ucD);
+			if ((ucT == 1) && (Catalog::gConvCapacity[ucD] > gCgUnit1))
+				gCgUnit1 = Catalog::gConvCapacity[ucD];
+			else if ((ucT == 2) && (Catalog::gConvCapacity[ucD] > gCgUnit2))
+				gCgUnit2 = Catalog::gConvCapacity[ucD];
+		}
+	}
+	return (ucTier == 2) ? gCgUnit2 : gCgUnit1;
+}
+
+// converters of the tier the whole gap (gCvfExc, before anything in flight) would take, held to the tier's tunable (at
+// least one); callers compare it with ConvSerialInFlight(tier), the count that skips stuck orders
+int ConvGapCap(int gcTier)
+{
+	const float gcUnit = ConvUnitCap(gcTier);
+	const int gcMax = (gcTier == 2) ? int(ai.GetTunable("apex_conv_floor_t2_inflight", TUNE_CONV_FLOOR_T2_INFLIGHT))
+			: int(ai.GetTunable("apex_conv_floor_inflight", TUNE_CONV_FLOOR_INFLIGHT));
+	int gcN = 1;
+	const float gcGap = ConvSizeGap();   // apex-patch (local) 164
+	if ((gcUnit > 0.f) && (gcGap > 0.f))
+		gcN = int(ceil(gcGap / gcUnit));
+	if (gcN < ConvMinN())
+		gcN = ConvMinN();
+	if (gcN > gcMax)
+		gcN = gcMax;
+	return (gcN < 1) ? 1 : gcN;
+}
+
+// the gap is the T2 in flight plus a few advanced converters: T1 hands may help
+bool ConvT1Relief()
+{
+	if (!ConvGapCapOn())
+		return false;
+	const float rlUnit = ConvUnitCap(2);
+	if (rlUnit <= 0.f)
+		return false;
+	// apex-patch (local) 158: T1 hands already on the way count against the gap too
+	const float rlGap = ConvSizeGap() - float(ConvSerialInFlight(2)) * rlUnit - float(ConvSerialInFlight(1)) * ConvUnitCap(1);
+	return rlGap >= ai.GetTunable("apex_conv_t1_relief_n", TUNE_CONV_T1_RELIEF_N) * rlUnit;
+}
+int gCtLogAt = 0;
+void ConvTierLog()
+{
+	if (ai.frame < gCtLogAt)
+		return;
+	gCtLogAt = ai.frame + 60 * SECOND;
+	ConvTierRefresh();
+	AiLog(Factory::T() + "apex: conv-tier t=" + ai.teamId + " t1=" + gCvN1 + " t2=" + gCvN2 + " t2cap=" + int(gCvT2)
+		+ " floorT1=" + (ConvT2Only() ? 0 : 1) + " lapse=" + (gCtLapse ? 1 : 0) + " gap=" + int(ConvSizeGap() - ConvCapInFlight())
+		+ " excess=" + int(gCvfExc) + " inflightE=" + int(ConvCapInFlight()) + " short=" + (gCvsShort ? 1 : 0)
+		+ " cap1=" + ConvGapCap(1) + " cap2=" + ConvGapCap(2) + " t1relief=" + (ConvT1Relief() ? 1 : 0));
+}
+
+int ConvFloorInFlight(int cvfTier)
+{
+	int cvfCount = 0;
+	for (uint cvfI = 0; cvfI < Requests::gLive.length(); ++cvfI) {
+		IUnitTask@ cvfT = Requests::gLive[cvfI];
+		if ((cvfT is null) || cvfT.IsDead() || (cvfT.buildDef is null))
+			continue;
+		if (ConvFloorTier(int(cvfT.buildDef.id)) == cvfTier)
+			++cvfCount;
+	}
+	return cvfCount;
+}
+
+// Short while standing plus coming capacity is under what the fleet converts plus what it throws away.
+bool ConvFloorShortRaw()
+{
+	if (!ConvFloorOn())
+		return false;
+	if (HandsRichConvPause())   // apex-patch (local) 165
+		return false;   // apex-patch (local) 164 review: 154's pause and the lapse detection read as before
+	if (gCvsShort)
+		return true;   // slider-short is short whatever the net gap reads
+	return (gCvfExc - ConvCapInFlight()) >= 30.f;
+}
+
+// apex-patch (local) 154: the floor pauses while a rich bank buys hands (ConvFloorWant proposes nothing)
+bool ConvFloorShort()
+{
+	if (HandsRichConvPause())   // apex-patch (local) 165
+		return false;
+	if (SpillConvStop())   // apex-patch (local) 247: matters only with 247b / 239, whose reactor floor reads this (ConvFloorWant is reached only after the spill pause here); its convshort stand-down lifts while spilling
+		return false;
+	return ConvFloorShortRaw();
+}
+
+int ConvSerialAwareInFlight(int saTier)
+{
+	return ConvSerialNow() ? ConvSerialInFlight(saTier) : ConvFloorInFlight(saTier);
+}
+
+// The floor want of one builder: the best advanced converter it can raise while fewer than apex_conv_floor_inflight
+// stand ordered, else the best basic one on the same cap. Priced at the metal the excess it absorbs would make.
+Want@ ConvFloorWant(CCircuitUnit@ unit)
+{
+	if (!ConvFloorShort())
+		return null;
+	if (gCvsShort && (ConvCapE() + ConvCapInFlight() >= ConvBandE()))
+		return null;   // apex-patch (local) 164 review: the band is full, as ProposeConvert tests it
+	const int cvfU = int(unit.circuitDef.id);
+	const array<int>@ cvfB = Catalog::BuildsOf(cvfU);
+	int cvfAdv = -1;
+	int cvfBas = -1;
+	for (uint cvfI = 0; cvfI < cvfB.length(); ++cvfI) {
+		const int cvfD = cvfB[cvfI];
+		if (!Catalog::gAvailable[cvfD] || Catalog::gMobile[cvfD] || Catalog::gFloater[cvfD]
+			|| Catalog::gSub[cvfD])
+			continue;   // as ProposeConvert: no floaters on land
+		const int cvfTr = ConvFloorTier(cvfD);
+		if ((cvfTr == 2) && ((cvfAdv < 0) || (Catalog::gConvCapacity[cvfD] > Catalog::gConvCapacity[cvfAdv])))
+			cvfAdv = cvfD;
+		else if ((cvfTr == 1) && ((cvfBas < 0) || (Catalog::gConvCapacity[cvfD] > Catalog::gConvCapacity[cvfBas])))
+			cvfBas = cvfD;
+	}
+	int cvfMax = int(ai.GetTunable("apex_conv_floor_inflight", TUNE_CONV_FLOOR_INFLIGHT));
+	if ((cvfMax > 1) && ConvSerialNow())
+		cvfMax = 1;   // apex-patch (local) 155
+	// apex-patch (local) 156: with a T2 hand standing the floor gives a basic hand nothing and the advanced one a cap of its own
+	const bool cvfT2o = ConvT2Only();
+	int cvfMax2 = cvfMax;
+	if (cvfT2o) {
+		cvfMax2 = int(ai.GetTunable("apex_conv_floor_t2_inflight", TUNE_CONV_FLOOR_T2_INFLIGHT));
+		if ((cvfMax2 > 1) && ConvSerialNow())
+			cvfMax2 = 1;
+	}
+	if (ConvGapCapOn() && ConvSerialNow()) {   // apex-patch (local) 158: sized to the gap, not one per tier
+		cvfMax = ConvGapCap(1);
+		cvfMax2 = ConvGapCap(2);
+	}
+	int cvfPick = -1;
+	if ((cvfAdv >= 0) && (ConvSerialAwareInFlight(2) < cvfMax2))
+		cvfPick = cvfAdv;
+	else if ((!cvfT2o || ConvT1Relief()) && (cvfBas >= 0) && (ConvSerialAwareInFlight(1) < cvfMax))
+		cvfPick = cvfBas;
+	if (cvfPick < 0)
+		return null;
+	if (CrewIsField(unit))
+		return null;   // a constructor on field or front duty is not pulled home
+	const AIFloat3 cvfSite = EcoSiteFor(unit);
+	const float cvfWalk = WalkSecTo(unit, cvfSite);
+	if (cvfWalk > ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S))
+		return null;
+	float cvfChew = Catalog::gConvCapacity[cvfPick];
+	if (cvfChew > ConvSizeGap())
+		cvfChew = ConvSizeGap();   // apex-patch (local) 164
+	Want cvfW;
+	ValueOf(cvfPick, cvfChew * Catalog::gConvRatio[cvfPick], cvfWalk,
+		Catalog::gBuildPower[cvfU], cvfW, true, 0.f, EcoHorizonOn() || EcoReturnOn());
+	if (cvfW.value <= 0.f)
+		return null;
+	cvfW.kind = WK_CONVERT;
+	@cvfW.def = Catalog::Def(cvfPick);
+	cvfW.pos = cvfSite;
+	cvfW.spotId = CV_FLOOR;
+	return cvfW;
+}
+// apex-patch (local) 239 (spec docs/superpowers/specs/2026-12-22-apex-beat-barb-design.md): the first reactor is a floor want.
+// A T2 hand's fusion lost to an advanced solar on the survival discount, the blast rent and the build length, so a seat sat
+// on advanced solars for minutes while a reactor was the answer.
+bool ReactorFloorOn()
+{
+	return ai.GetTunable("apex_reactor_floor", TUNE_REACTOR_FLOOR) > 0.f;
+}
+
+// Reactor orders and frames not yet finished, from the commit ledger (the pattern EMakeInFlight uses): PendAnyOf counts
+// factory-queue unit orders only, so it cannot see a building ordered to a constructor.
+int gRfPendFrame = -1;
+int gRfPendVal = 0;
+int ReactorPending()
+{
+	if (gRfPendFrame == ai.frame)
+		return gRfPendVal;
+	int rfN = 0;
+	for (uint rfI = 0; rfI < ComLen(); ++rfI) {
+		if (gComState[rfI] == CS_FINISHED)
+			continue;
+		const int rfD = gComDef[rfI];
+		if (!BigEcoDef(rfD) || (Catalog::gMakeE[rfD] <= 0.f) || Catalog::gNeedGeo[rfD])
+			continue;
+		// an orphan frame (no task) and an abandoned order (nobody walks to it) are adopted by the floor's own want, not waited for
+		if (ComIsOrphan(rfI) || ComAbandoned(rfI))
+			continue;
+		++rfN;
+	}
+	gRfPendFrame = ai.frame;
+	gRfPendVal = rfN;
+	return rfN;
+}
+
+bool ReactorStanding()
+{
+	const array<int>@ rfOwn = OwnedDefs();
+	for (uint rfI = 0; rfI < rfOwn.length(); ++rfI) {
+		const uint rfD = uint(rfOwn[rfI]);
+		const int rfDi = int(rfD);
+		if ((gOwnCount[rfD] > 0) && !Catalog::gMobile[rfDi] && !Catalog::gFloater[rfDi] && !Catalog::gSub[rfDi]
+			&& !Catalog::gNeedGeo[rfDi] && BigEcoDef(rfDi) && (Catalog::gMakeE[rfDi] > 0.f))
+			return true;
+	}
+	return false;
+}
+
+int gRfFloorLogAt = 0;
+int gRfCalls = 0;
+int gRfSkipStall = 0;
+int gRfSkipWasting = 0;
+int gRfSkipConvShort = 0;
+int gRfSkipInc = 0;
+int gRfSkipPending = 0;
+int gRfSkipField = 0;
+int gRfSkipWalk = 0;
+int gRfSkipNone = 0;
+int gRfSkipValue = 0;
+int gRfSkipCool = 0;
+int gRfCoolUntil = 0;   // apex-patch (local) 239: no reactor floor until this frame (a hoisted reactor nobody took)
+int gRfOfferSince = 0;
+int gRfOfferLast = -999999;
+int gRfFloorOffered = 0;
+
+void ReactorFloorLog(const string &in rfPick, const string &in rfWhy)
+{
+	if (ai.frame < gRfFloorLogAt)
+		return;
+	gRfFloorLogAt = ai.frame + 30 * SECOND;
+	AiLog("apex: reactor-floor t=" + ai.teamId + " pick=" + rfPick + " inc=" + int(Eco::MInc()) + " why=" + rfWhy
+		+ " calls=" + gRfCalls + " offered=" + gRfFloorOffered
+		+ " skip=stall:" + gRfSkipStall + ",wasting:" + gRfSkipWasting + ",convshort:" + gRfSkipConvShort
+		+ ",inc:" + gRfSkipInc + ",pending:" + gRfSkipPending + ",field:" + gRfSkipField
+		+ ",walk:" + gRfSkipWalk + ",none:" + gRfSkipNone + ",value:" + gRfSkipValue + ",cool:" + gRfSkipCool);
+}
+
+// The floor want of one builder: the reactor it can raise from its own build list, priced like the converter floor.
+Want@ ReactorFloorWant(CCircuitUnit@ unit)
+{
+	if (!ReactorFloorOn())
+		return null;
+	++gRfCalls;
+	string rfWhy = "";
+	string rfName = "-";
+	if (ai.frame < gRfCoolUntil) {
+		++gRfSkipCool;
+		ReactorFloorLog(rfName, "cool");
+		return null;
+	}
+	if (ReactorPending() > 0)
+		gRfOfferSince = 0;   // a ledger row exists: the reactor was taken
+	Want@ rfR = ReactorFloorPick(unit, rfWhy, rfName);
+	if (rfR !is null) {
+		// offered for 60 s with no ledger row: the hoist is not being taken, so stand down for 60 s
+		if ((gRfOfferSince <= 0) || (ai.frame - gRfOfferLast > 30 * SECOND))
+			gRfOfferSince = ai.frame;
+		gRfOfferLast = ai.frame;
+		if (ai.frame - gRfOfferSince >= 60 * SECOND) {
+			gRfCoolUntil = ai.frame + 60 * SECOND;
+			gRfOfferSince = 0;
+			rfWhy = "cool-start";
+		}
+	}
+	ReactorFloorLog(rfName, rfWhy);
+	return rfR;
+}
+
+Want@ ReactorFloorPick(CCircuitUnit@ unit, string &out rfWhy, string &out rfName)
+{
+	if (HardEStall()) {
+		++gRfSkipStall;
+		rfWhy = "stall";
+		return null;
+	}
+	if (EnergyWasting()) {
+		++gRfSkipWasting;
+		rfWhy = "wasting";
+		return null;
+	}
+	if (ConvFloorShort()) {
+		++gRfSkipConvShort;
+		rfWhy = "convshort";
+		return null;
+	}
+	const float rfInc = Eco::MInc();
+	if (rfInc < ai.GetTunable("apex_reactor_from_m", TUNE_REACTOR_FROM_M)) {
+		++gRfSkipInc;
+		rfWhy = "inc";
+		return null;
+	}
+	if (ReactorPending() > 0) {
+		++gRfSkipPending;
+		rfWhy = "pending";
+		return null;
+	}
+	if (CrewIsField(unit)) {
+		++gRfSkipField;
+		rfWhy = "field";
+		return null;   // a constructor on field or front duty is not pulled home
+	}
+	const AIFloat3 rfSite = EcoSiteFor(unit);
+	const float rfWalk = WalkSecTo(unit, rfSite);
+	if (rfWalk > ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S)) {
+		++gRfSkipWalk;
+		rfWhy = "walk";
+		return null;
+	}
+	const bool rfBig = ReactorStanding() && (rfInc >= ai.GetTunable("apex_afus_from_m", TUNE_AFUS_FROM_M));
+	const int rfU = int(unit.circuitDef.id);
+	const array<int>@ rfB = Catalog::BuildsOf(rfU);
+	int rfPick = -1;
+	for (uint rfI = 0; rfI < rfB.length(); ++rfI) {
+		const int rfD = rfB[rfI];
+		// ACCEPTED: water-only base -> no land reactor; the naval-fusion ladder is unchanged (yard path out of scope)
+		if (!Catalog::gAvailable[rfD] || Catalog::gMobile[rfD] || Catalog::gFloater[rfD] || Catalog::gSub[rfD]
+			|| Catalog::gNeedGeo[rfD] || (Catalog::gMakeE[rfD] <= 0.f) || !BigEcoDef(rfD))
+			continue;
+		if (rfPick < 0)
+			rfPick = rfD;
+		else if (rfBig ? (Catalog::gMakeE[rfD] > Catalog::gMakeE[rfPick])
+				: (Catalog::gCostM[rfD] < Catalog::gCostM[rfPick]))
+			rfPick = rfD;
+	}
+	if (rfPick < 0) {
+		++gRfSkipNone;
+		rfWhy = "none";
+		return null;
+	}
+	rfName = Catalog::Def(rfPick).GetName();
+	Want rfW;
+	ValueOf(rfPick, Catalog::gMakeE[rfPick] * BestConvRatio(), rfWalk,
+		Catalog::gBuildPower[rfU], rfW, true, 0.f, EcoHorizonOn() || EcoReturnOn());
+	if (rfW.value <= 0.f) {
+		++gRfSkipValue;
+		rfWhy = "value";
+		return null;
+	}
+	rfW.kind = WK_ENERGY;
+	@rfW.def = Catalog::Def(rfPick);
+	rfW.pos = rfSite;
+	rfW.spotId = EN_REACTOR;
+	++gRfFloorOffered;
+	rfWhy = rfBig ? "offer-big" : "offer";
+	return rfW;
+}
 int gCwCalls = 0;      // ProposeConvert entries
 int gCwBank = 0;       // ...refused: the energy bank is not near full
 int gCwNoSurplus = 0;  // ...refused: nothing left after what is ordered
@@ -1480,8 +2673,233 @@ float ConvBandLeftE()
 	return ConvBandE() - ConvCapE() - ConvCapInFlight();
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 157 (spec docs/superpowers/specs/2026-12-19-apex-estore-floor-design.md): ONE ENERGY STORAGE BY MINUTE 5, AHEAD OF
+// METAL STORAGE (user 2026-12-19: "each bot needs to have at least one e storage by 5 minute mark"; "energy storage is much more
+// important, and we are all on almost empty metal"). The only energy-storage path was ProposeStorage, reached when the converter
+// band was full, while 144's metal storage was active on seats with metal near 0.
+//------------------------------------------------------------------------------
+bool EStoreFloorOn()
+{
+	return ai.GetTunable("apex_estore_floor", TUNE_ESTORE_FLOOR) > 0.f;
+}
+
+// per def: 0 unknown, 1 not energy storage, 2 energy storage (144's table), 3 a T1 energy storage the floor may order
+array<int> gEsK;
+int EStoreKindOf(int esD)
+{
+	if ((esD < 1) || (esD > Catalog::gDefCount))
+		return 1;
+	if (gEsK.length() == 0)
+		gEsK.resize(uint(Catalog::gDefCount + 1));
+	if (gEsK[uint(esD)] == 0) {
+		const string esNm = Catalog::Def(esD).GetName();
+		int esR = 1;
+		if ((esNm == "armestor") || (esNm == "corestor") || (esNm == "legestor") || (esNm == "armuwes") || (esNm == "coruwes"))
+			esR = 3;
+		else if (SuKindOf(esD) == 2)
+			esR = 2;
+		gEsK[uint(esD)] = esR;
+	}
+	return gEsK[uint(esD)];
+}
+
+// completed energy storage of ours (any tier); read once a frame (a cache over seconds let a second first store through)
+int gEsReadAt = 0;
+int gEsStand = 0;
+float gEsStandCap = 0.f;
+float gEsLiveCap = 0.f;
+int EStoreStanding()
+{
+	if (ai.frame != gEsReadAt) {
+		gEsReadAt = ai.frame;
+		gEsStand = 0;
+		gEsStandCap = 0.f;
+		for (int esD = 1; (esD <= Catalog::gDefCount) && (esD < int(gOwnCount.length())); ++esD) {
+			if ((gOwnCount[uint(esD)] > 0) && (EStoreKindOf(esD) >= 2)) {
+				gEsStand += gOwnCount[uint(esD)];
+				gEsStandCap += Catalog::gStoreE[esD] * float(gOwnCount[uint(esD)]);
+			}
+		}
+	}
+	return gEsStand;
+}
+
+// what the seat's energy storage buildings hold (the commander's and the base's allowance not counted)
+float EStoreStandCap()
+{
+	EStoreStanding();
+	return gEsStandCap;
+}
+
+// energy storage ordered or framed
+int EStoreLive()
+{
+	int esN = 0;
+	gEsLiveCap = 0.f;
+	for (uint esI = 0; esI < Requests::gLive.length(); ++esI) {
+		IUnitTask@ esT = Requests::gLive[esI];
+		if ((esT is null) || esT.IsDead() || (esT.buildDef is null))
+			continue;
+		if ((Requests::Workers(esT) == 0) && (ai.frame - Requests::gLiveAt[esI] > 60 * SECOND))
+			continue;   // an order with no worker for a minute is stuck (as 155's ConvSerialInFlight)
+		if (EStoreKindOf(int(esT.buildDef.id)) >= 2) {
+			++esN;
+			gEsLiveCap += Catalog::gStoreE[int(esT.buildDef.id)];
+		}
+	}
+	return esN;
+}
+
+// T1 metal storage waits for the first energy storage, and while metal is short there is nothing to store
+bool gMsHoldLogged = false;
+bool MStoreHeld()
+{
+	if (ai.GetTunable("apex_mstore_hold", TUNE_MSTORE_HOLD) <= 0.f)
+		return false;
+	if (EStoreFloorOn() && (EStoreStanding() == 0)) {
+		if (ai.frame < 600 * SECOND)
+			return true;
+		if (!gMsHoldLogged) {
+			gMsHoldLogged = true;
+			AiLog(Factory::T() + "apex: mstore-hold t=" + ai.teamId + " released: no energy storage at 10 min");
+		}
+	}
+	return EMetalShortNow();
+}
+
+// apex-patch (local) 162 (spec docs/superpowers/specs/2026-12-19-apex-estore-tone-design.md): a finished T2 lab or gantry stands
+bool EStoreT2Done()
+{
+	for (uint esI = 0; esI < Factory::gFacUnits.length(); ++esI) {
+		CCircuitUnit@ esF = Factory::gFacUnits[esI];
+		if ((esF is null) || (esF.circuitDef is null) || (esF.GetHealthPercent() < 1.f))
+			continue;
+		if (PlantTier(int(esF.circuitDef.id)) >= 2)
+			return true;
+	}
+	return false;
+}
+
+int gEsWaitAt = 0;
+int gEsOrderAt = 0;
+Want@ EStoreFloorWant(CCircuitUnit@ unit)
+{
+	if (!EStoreFloorOn())
+		return null;
+	if (float(ai.frame) < ai.GetTunable("apex_estore_floor_s", TUNE_ESTORE_FLOOR_S) * float(SECOND))
+		return null;
+	const int esLive = EStoreLive();
+	if (esLive > 0)
+		return null;   // one in flight per seat
+	// past the first store: energy storage buildings keep apex_estore_secs of income, held while metal is short and the
+	// bank is under half full (the first store is never held)
+	const bool esScale = (EStoreStanding() > 0);
+	float esNeed = 0.f;
+	if (esScale) {
+		// 162: past the first store, scaling waits for a finished T2 lab or gantry and the scale clock
+		const float esScaleS = ai.GetTunable("apex_estore_scale_s", TUNE_ESTORE_SCALE_S);
+		if ((esScaleS > 0.f) && ((float(ai.frame) < esScaleS * float(SECOND)) || !EStoreT2Done())) {
+			if (ai.frame >= gEsWaitAt) {
+				gEsWaitAt = ai.frame + 60 * SECOND;
+				AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=" + EStoreStanding() + " ordered=" + esLive + " stage=wait-t2");
+			}
+			return null;
+		}
+		esNeed = ai.GetTunable("apex_estore_secs", TUNE_ESTORE_SECS) * Eco::EInc();
+		if (esNeed <= EStoreStandCap())
+			return null;
+		const float esBank = (Eco::EStor() > 1.f) ? (Eco::ECur() / Eco::EStor()) : 1.f;
+		if (EMetalShortNow() && (esBank < 0.5f))
+			return null;
+	}
+	if (!esScale && (ai.frame >= gEsWaitAt)) {
+		gEsWaitAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=" + EStoreStanding() + " ordered=" + esLive + " stage=first waiting");
+	}
+	const int esU = int(unit.circuitDef.id);
+	const array<int>@ esB = Catalog::BuildsOf(esU);
+	int esT1 = -1;
+	int esT2 = -1;
+	for (uint esI = 0; esI < esB.length(); ++esI) {
+		const int esD = esB[esI];
+		if (!Catalog::gAvailable[esD] || Catalog::gMobile[esD])
+			continue;
+		const int esK = EStoreKindOf(esD);
+		if (esK == 3) {
+			if ((esT1 < 0) || (Catalog::gSub[esT1] && !Catalog::gSub[esD]))
+				esT1 = esD;   // a land one before an underwater one
+		} else if ((esK == 2) && ((esT2 < 0) || (Catalog::gStoreE[esD] > Catalog::gStoreE[esT2])))
+			esT2 = esD;
+	}
+	// the first store is T1; later ones T1 while the gap is under one T2 store, else T2 (or T2 when the asker has no T1)
+	const bool esUseT2 = (esT2 >= 0) && ((esT1 < 0) || (esScale && ((esNeed - EStoreStandCap()) >= Catalog::gStoreE[esT2])));
+	const int esPick = esUseT2 ? esT2 : esT1;
+	if (esPick < 0)
+		return null;
+	if (CrewIsField(unit))
+		return null;
+	const AIFloat3 esSite = EcoSiteFor(unit);
+	const float esWalk = WalkSecTo(unit, esSite);
+	if (esWalk > ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S))
+		return null;
+	float esGain = Catalog::gStoreE[esPick];
+	const float esCap = Eco::EInc() * 30.f;
+	if (esGain > esCap)
+		esGain = esCap;
+	esGain *= BestConvRatio();
+	if (esGain <= 0.f)
+		esGain = 1.f;
+	Want esW;
+	ValueOf(esPick, esGain, esWalk, Catalog::gBuildPower[esU], esW, true, 0.f, EcoHorizonOn() || EcoReturnOn());
+	if (esW.value <= 0.f) {
+		if (esScale)
+			return null;
+		esW.value = 0.001f;   // the first store is never dropped on its price
+		if (esW.gain <= 0.f)
+			esW.gain = esGain;
+	}
+	esW.kind = WK_CONVERT;
+	@esW.def = Catalog::Def(esPick);
+	esW.pos = esSite;
+	esW.spotId = CV_FLOOR;   // the floor hoist and the one-at-a-time executor read it
+	if (ai.frame >= gEsOrderAt) {
+		gEsOrderAt = ai.frame + 15 * SECOND;
+		AiLog(Factory::T() + "apex: estore-floor t=" + ai.teamId + " have=" + EStoreStanding() + " ordered=" + esLive + " stage=" + (esScale ? "scale" : "first") + " def=" + esW.def.GetName()
+			+ " at=" + int(esSite.x) + "," + int(esSite.z) + " by=" + unit.circuitDef.GetName() + " want=" + int(esNeed) + " stor="
+			+ int(EStoreStandCap()) + " inc=" + int(Eco::EInc()));
+	}
+	return esW;
+}
 int gNextStoreLog = 0;
 int gStoreProposed = 0;
+// apex-patch (local) 244: the gap [E] a tracked gun store is asked for (set by GunStoreWant around its ProposeStorage call, else 0)
+float gGstGap = 0.f;
+int gGstLogAt = 0;   // apex-patch (local) 244: frame of the next `apex: gunstore` log (decide.as)
+// apex-patch (local) 244: the largest T2 energy store's capacity among the defs we can build, read every 10 s; 0 = none known
+int gGstCapAt = -999999;
+float gGstCap = 0.f;
+// apex-patch (local) 244 (review): the T2 store the gun path may buy passes ProposeStorage's own filter, not 157's kind alone
+bool GstT2Ok(int gstK)
+{
+	return Catalog::gAvailable[gstK] && !Catalog::gMobile[gstK] && !Catalog::gFloater[gstK] && !Catalog::gSub[gstK]
+		&& (Catalog::gStoreE[gstK] >= 1000.f) && (Catalog::gStoreM[gstK] <= 1.f) && (Catalog::gConvCapacity[gstK] <= 0.f)
+		&& (Catalog::gMakeE[gstK] < 1.f) && (Catalog::gPower[gstK] <= 1.f) && !Catalog::gShield[gstK] && (EStoreKindOf(gstK) == 2);
+}
+float GstT2Cap()
+{
+	if (ai.frame - gGstCapAt < 10 * SECOND)
+		return gGstCap;
+	gGstCapAt = ai.frame;
+	gGstCap = 0.f;
+	for (int gstC = 1; gstC <= Catalog::gDefCount; ++gstC) {
+		if (!GstT2Ok(gstC))   // apex-patch (local) 244 (review)
+			continue;
+		if (Catalog::gStoreE[gstC] > gGstCap)
+			gGstCap = Catalog::gStoreE[gstC];
+	}
+	return gGstCap;
+}
 
 // Storage worth what the wider band lets us convert: the energy we throw away,
 // up to what one more store opens, at the best ratio we convert at.
@@ -1492,6 +2910,25 @@ Want@ ProposeStorage(CCircuitUnit@ unit, float eWasted)
 	const array<int>@ builds = Catalog::BuildsOf(uid);
 	const float level = ConvLevel();
 	const AIFloat3 site = EcoSiteFor(unit);
+	// apex-patch (local) 244: a tracked gun store whose gap is a T2 store or more is bought only as the largest T2 energy store (157's kind rule); this builder without one offers nothing
+	const bool gstOn = (gGstGap > 0.f);
+	int gstT2 = -1;
+	bool gstOnlyT2 = false;
+	if (gstOn) {
+		if (CrewIsField(unit) || (WalkSecTo(unit, site) > ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S)))
+			return w;   // apex-patch (local) 244 (review): the hoisted gun store has 157's walk cap: a far hand does not cross the map for it
+		for (uint gstI = 0; gstI < builds.length(); ++gstI) {
+			const int gstD = builds[gstI];
+			if (!GstT2Ok(gstD))   // apex-patch (local) 244 (review)
+				continue;
+			if ((gstT2 < 0) || (Catalog::gStoreE[gstD] > Catalog::gStoreE[gstT2]))
+				gstT2 = gstD;
+		}
+		if ((gstT2 >= 0) && (gGstGap >= Catalog::gStoreE[gstT2]))
+			gstOnlyT2 = true;
+		else if ((gstT2 < 0) && (GstT2Cap() > 0.f) && (gGstGap >= GstT2Cap()))
+			return w;   // a builder without a T2 store buys no small ones for a gap this wide
+	}
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
 		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d]
@@ -1500,6 +2937,8 @@ Want@ ProposeStorage(CCircuitUnit@ unit, float eWasted)
 			|| (Catalog::gConvCapacity[d] > 0.f) || (Catalog::gMakeE[d] >= 1.f)
 			|| (Catalog::gPower[d] > 1.f)   // a Pulsar holds energy too: storage is not a gun
 			|| Catalog::gShield[d])   // nor a shield: its 3,000-metal dome holds energy (bought as storage 10-20)
+			continue;
+		if (gstOnlyT2 && (d != gstT2))   // apex-patch (local) 244
 			continue;
 		if (Requests::LiveOfDef(Catalog::Def(d)))
 			return w;   // one store at a time: the band it opens is not read yet
@@ -1511,6 +2950,11 @@ Want@ ProposeStorage(CCircuitUnit@ unit, float eWasted)
 		Want c;
 		ValueOf(d, useful * BestConvRatio(), WalkSecTo(unit, site),
 				Catalog::gBuildPower[uid], c, true, 0.f, EcoHorizonOn() || EcoReturnOn());
+		if (gstOn && (c.value < 0.001f)) {   // apex-patch (local) 244: a tracked gun store is never dropped on its converter price (the hoist reads it)
+			c.value = 0.001f;
+			if (c.gain <= 0.f)
+				c.gain = useful * BestConvRatio();
+		}
 		if (c.value > w.value) {
 			w = c;
 			w.kind = WK_CONVERT;
@@ -1526,15 +2970,80 @@ Want@ ProposeStorage(CCircuitUnit@ unit, float eWasted)
 			+ " wasted=" + int(eWasted) + " stor=" + int(Eco::EStor())
 			+ " level=" + formatFloat(level, "", 0, 2)
 			+ " gain=" + formatFloat(w.gain, "", 0, 2)
-			+ " v=" + formatFloat(w.value * 1000.f, "", 0, 2));
+			+ " v=" + formatFloat(w.value * 1000.f, "", 0, 2) + " why=" + gStoreWhy);   // why: 99r
 	}
 	return w;
 }
 
+// apex-patch (local) 99r (233: the block of ProposeConvert, as a function): storage for a super gun's shot, or null.
+// 233: with apex_gun_store_early the energy the bank is short of is what the store is worth (GunAskE is 0 until a gun starves).
+Want@ GunStoreWant(CCircuitUnit@ unit)
+{
+	const float gsNeed = GunStoreNeedE();
+	if ((gsNeed <= 0.f) || (Eco::EStor() >= gsNeed))
+		return null;
+	float gsAsk = GunAskE();
+	if (GunEarlyOn() && (gsNeed - Eco::EStor() > gsAsk))
+		gsAsk = gsNeed - Eco::EStor();
+	gStoreWhy = "gun";
+	if (GunTrackOn())
+		gGstGap = gsNeed - Eco::EStor();   // apex-patch (local) 244: ProposeStorage reads the gap for its T2-only rule and its price floor
+	Want@ gsW = ProposeStorage(unit, gsAsk);
+	gGstGap = 0.f;
+	gStoreWhy = "conv";
+	if ((gsW !is null) && (gsW.value > 0.f)) {
+		if (GunTrackOn())
+			gsW.spotId = CV_GUNSTORE;   // apex-patch (local) 244: the gun-store hoist and the one-at-a-time executor read it
+		return gsW;
+	}
+	return null;
+}
+
+// apex-patch (local) 261: SEA CONVERTERS (spec docs/superpowers/specs/2026-12-22-apex-sea-seats-design.md section 13, user
+// "Build 261" 2026-12-22). ProposeConvert skipped every floating and underwater converter ("floaters need water; land-base
+// v1"), so Apex sea seats stood at 11-42 metal income with 0 floating converters against BARb's 20-32 each (xn8_2362). With
+// apex_sea_conv > 0, a water map and a reachable wet site (the generator ladder's rule: NearestYard else home, WetNanoSite
+// 600, CanDefReachAt) a floater or sub converter is priced like any converter and placed AT that site (execute.as). It never
+// enters the land per-cell ceilings (cvBestPerCell, ConvObsoleteFor, the denser-converter ground charge).
+// ACCEPTED: a land seat with a sea constructor (hover cons count) may also buy floating converters near a yard. Impact:
+//   conversion on water instead of land, the same metal.
 Want@ ProposeConvert(CCircuitUnit@ unit)
 {
 	Want w;
 	TrackEPull();
+	{   // apex-patch (local) 157: the first energy storage, ahead of everything below
+		Want@ esFw = EStoreFloorWant(unit);
+		if (esFw !is null)
+			return esFw;
+	}
+	if (GunEarlyOn()) {   // apex-patch (local) 233: a super cannon's bank is asked for ahead of the rich-bank pause
+		Want@ gsEw = GunStoreWant(unit);
+		if (gsEw !is null)
+			return gsEw;
+	}
+	if (HandsRichConvPause())   // apex-patch (local) 165
+		return w;   // apex-patch (local) 154: a rich bank orders no new makers (and eats none: 147's no-reclaim rule holds)
+	if (SpillConvStop()) {   // apex-patch (local) 247: the seat's metal bank is full, so a converter's metal would be thrown away; the standing ones stay
+		// ACCEPTED: a converter already ordered finishes (about one converter's metal); cancelling frames would waste what was spent
+		// ACCEPTED: energy overflowing while metal is also full has no converter this rung (a converter's output would spill too)
+		++gSpPaused;
+		if (!GunEarlyOn()) {   // the early case asked above; the late gun store is asked here (unlike 165's pause, which skips it)
+			Want@ spGs = GunStoreWant(unit);
+			if (spGs !is null)
+				return spGs;
+		}
+		return w;
+	}
+	if (!GunEarlyOn()) {   // apex-patch (local) 99r: a starved super gun needs a bank that holds its shot; 233: moved up (above) while apex_gun_store_early is on
+		Want@ gsW = GunStoreWant(unit);
+		if (gsW !is null)
+			return gsW;
+	}
+	{   // apex-patch (local) 147: the converter floor
+		Want@ cvfFw = ConvFloorWant(unit);
+		if (cvfFw !is null)
+			return cvfFw;
+	}
 	// Converters recycle OVERFLOW only: the conversion ratio IS the energy
 	// floor price, so converting non-overflowing E is value-neutral by our
 	// own definitions -- a converter never outbids a slightly-longer mex
@@ -1559,7 +3068,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	// carrying no traffic. Each early exit below is now countable rather than
 	// silent; the last line says which one is eating the want.
 	++gCwCalls;
-	if ((eStore2 > 1.f) && (eAhead <= 1.f)
+	if ((eStore2 > 1.f) && (eAhead <= 1.f) && !gCvsShort   // apex-patch (local) 164: slider-short lifts the bank exit
 		&& (Eco::ECur() < 0.85f * eStore2)) {
 		++gCwBank;
 		ConvWhyLog();
@@ -1580,6 +3089,11 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		eSurplus = ErConvRoomE();
 	if (eAhead > eSurplus)
 		eSurplus = eAhead;
+	if (gCvsShort) {   // apex-patch (local) 164: the noSurplus exit reads the one sizing gap
+		const float cvsRoom = ConvSizeGap() - ConvCapInFlight();
+		if (cvsRoom > eSurplus)
+			eSurplus = cvsRoom;
+	}
 	gCwSurplus = eSurplus;
 	// A pinned bank is its own evidence -- see EnergyPinned. The EMA is the
 	// wrong instrument there, so it does not get to veto.
@@ -1617,6 +3131,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	// alone the 1-metal T1 converter always won -- 207 of them and 2 advanced
 	// by minute 20 of the canon game against his 94 advanced.
 	float cvBestPerCell = 0.f;
+	float cv6T1Cell = 0.f;   // apex-patch (local) 156: energy per cell of the densest basic converter
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
 		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d]
@@ -1626,7 +3141,11 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		const float pc = Catalog::gConvCapacity[d] * Catalog::gConvRatio[d] / cells;
 		if (pc > cvBestPerCell)
 			cvBestPerCell = pc;
+		if ((ConvFloorTier(d) == 1) && (Catalog::gConvCapacity[d] / cells > cv6T1Cell))
+			cv6T1Cell = Catalog::gConvCapacity[d] / cells;   // apex-patch (local) 156
 	}
+	if (cv6T1Cell <= 0.f)
+		cv6T1Cell = ConvT1RefCell();   // apex-patch (local) 156: a T2 hand builds no basic converter
 	// ...against what ANY of our hands could put on that ground, not only this
 	// one. See OwnConvCellCeil.
 	{
@@ -1635,13 +3154,30 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 			cvBestPerCell = teamCell;
 	}
 	float cvDisp = 0.f, cvRisk = 0.f, cvFlow = 0.f, cvChew = 0.f;
+	const bool cvSea = (ai.GetTunable("apex_sea_conv", TUNE_SEA_CONV) > 0.f) && MapHasWater();   // apex-patch (local) 261
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
-		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d] || Catalog::gSub[d])
-			continue;   // floaters need water; land-base v1 (see armfmkr churn)
+		const bool cvWet = Catalog::gFloater[d] || Catalog::gSub[d];   // apex-patch (local) 261
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || (cvWet && !cvSea))
+			continue;   // floaters need water (see armfmkr churn); 261: with apex_sea_conv they are sited at wet ground below
 		if (Catalog::gConvCapacity[d] <= 0.f)
 			continue;
 		++gCwCand;
+		if (ConvSerialBlocked(ConvFloorTier(d)))
+			continue;   // apex-patch (local) 155: metal is short and one of this tier is already on its way
+		if ((ConvFloorTier(d) == 1) && ConvT2Only() && !ConvT1Relief() && ConvFloorShortRaw())
+			continue;   // apex-patch (local) 156: a T2 hand stands, so no basic converter while the floor is short
+		// apex-patch (local) 261: a wet converter is priced at water this hand can build from, as the generator ladder does
+		AIFloat3 cvSite = cSite;
+		if (cvWet) {
+			const AIFloat3 cvHere = unit.GetPos(ai.frame);
+			AIFloat3 cvAnchor = NearestYard(cvHere);
+			if (!OnMap(cvAnchor))
+				cvAnchor = Builder::gHomeSet ? Builder::gHomePos : cSite;
+			cvSite = WetNanoSite(d, cvAnchor, 600.f);
+			if (!OnMap(cvSite) || !ai.CanDefReachAt(Catalog::Def(uid), cvHere, cvSite, Catalog::gBuildDist[uid]))
+				continue;
+		}
 		// Same law as the generator ladder: never build a converter the
 		// per-cell dwarf test already marks edible.
 		// Per HAND, not globally -- see ConvObsoleteFor. Most constructors
@@ -1653,7 +3189,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		// only question is how many). Watched: standing=0, 4-5k E/s excess,
 		// T1 hands refusing the basic as obsolete-on-arrival while the T2
 		// hands priced the advanced one out.
-		if (ConvObsoleteFor(unit, d)) {
+		if (!cvWet && ConvObsoleteFor(unit, d) && !ConvFloorShortRaw()) {   // apex-patch (local) 147: no hand is refused its converter while the floor is on; 261: water is not the land farm
 			const bool starved = EnergyPinned()
 					&& (DenserConvStandingE(d) + ConvCapInFlight() < eSurplus);
 			if (!starved) {
@@ -1744,6 +3280,8 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 			const float allE = ConvCapE();
 			groundW = (allE > denserE) ? (denserE / allE) : ((denserE > 0.f) ? 1.f : 0.f);
 		}
+		if (cvWet)
+			groundW = 0.f;   // apex-patch (local) 261: the land farm's ground charge does not apply on water
 		if (groundW > 0.f) {
 			RefreshBestCells();
 			const float cellsR = float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
@@ -1757,7 +3295,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		}
 		float cGain = cYield;
 		float cAccel = 0.f;
-		if (cvBestPerCell > 0.f) {
+		if ((cvBestPerCell > 0.f) && !cvWet) {   // apex-patch (local) 261: no land per-cell ceiling for a floater
 			const float cellsI = float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
 			const float mine = Catalog::gConvCapacity[d] * Catalog::gConvRatio[d] / cellsI;
 			if (mine < cvBestPerCell)
@@ -1788,7 +3326,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 			cAccel = IncomeAccelM(cYield) * cvReal;
 			cGain += cAccel;
 		}
-		ValueOf(d, cGain, WalkSecTo(unit, cSite),
+		ValueOf(d, cGain, WalkSecTo(unit, cvSite),   // apex-patch (local) 261
 				Catalog::gBuildPower[uid], c, true, 0.f, EcoHorizonOn() || EcoReturnOn());
 		c.accelM = cAccel;
 		// SPACE IS WHAT THE ADVANCED CONVERTER BUYS. Ratio alone says T1 is
@@ -1799,10 +3337,17 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		{
 			const float cellsC = float((Catalog::gAreaCells[d] > 0)
 					? Catalog::gAreaCells[d] : 1);
-			const float rent = ((Catalog::gAreaCells[d] > 0)
+			float rent = cvWet ? BlastCollateralM(cvSite, d)   // apex-patch (local) 261: water has no land rent or crowding; the blast is taken at the wet site
+				: (((Catalog::gAreaCells[d] > 0)
 						? (cvRentCell * float(Catalog::gAreaCells[d])) : 0.f)
 					+ cvCrowdCell * cellsC
-					+ BlastCollateralM(cSite, d);   // its fuse, and its neighbours'
+					+ BlastCollateralM(cSite, d));   // its fuse, and its neighbours'
+			// apex-patch (local) 156: the ground is charged per E/s converted, against the basic converter's energy per cell
+			if (ConvT2FirstOn() && (cv6T1Cell > 0.f)) {
+				const float cv6Mine = Catalog::gConvCapacity[d] / cellsC;
+				if (cv6Mine > cv6T1Cell)
+					rent *= cv6T1Cell / cv6Mine;
+			}
 			if (rent > 0.f) {
 				c.mCost += rent;
 				c.value = (c.gain > 0.f) ? (c.gain / (c.mCost + c.tCost)) : 0.f;
@@ -1812,7 +3357,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 			w = c;
 			w.kind = WK_CONVERT;
 			@w.def = Catalog::Def(d);
-			w.pos = cSite;
+			w.pos = cvSite;   // apex-patch (local) 261: the wet site for a floater
 			cvDisp = gPrLastDisp;
 			cvRisk = gPrLastRisk;
 			cvFlow = gPrLastFlow;
@@ -1857,16 +3402,357 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	return w;
 }
 
+// apex-patch (local) 144 (spec docs/superpowers/specs/2026-12-19-apex-spend-bank-storage-design.md): storage is built again, to the measure the user asked for
+// ("Build storage earlier"; "we need to add T1 energy and metal storage builds, that convert to T2 storage like
+// other eco"). T1 metal storage while storage holds under apex_mstore_s seconds of income; a kind's T2 storage once
+// apex_stor_up_n completed T1 stand (T1 energy storage itself stays with ProposeStorage's converter band). The
+// reclaim niche this slot once served is not brought back: the old reason ("31 storages stood in one 1v1") is
+// answered by the 30 s test and the one-live-request-per-kind rule.
+array<int> gStoreLogAt = {0};
+array<float> gSuMin = {-1.f, -1.f};
+array<float> gSuPeak = {0.f, 0.f};
+array<int> gSuLogAt = {0, 0};
+
+float SuCap(int suD, int suK)
+{
+	return (suK == 0) ? Catalog::gStoreM[suD] : Catalog::gStoreE[suD];
+}
+
+// a plain storage of the kind: not a gun, shield, converter or generator (decided once per def)
+array<int> gSuIs;   // 0 unknown, 1 metal, 2 energy, 3 neither
+array<bool> gSuBuildable;   // some builder of ours can build it
+int SuKindOf(int suD)
+{
+	if ((suD < 1) || (suD > Catalog::gDefCount))
+		return 3;
+	if (gSuIs.length() == 0)
+		gSuIs.resize(uint(Catalog::gDefCount + 1));
+	if (gSuIs[uint(suD)] == 0) {
+		int suR = 3;
+		// live 144: judged by stats, a mex (50 metal) read as T1 metal storage and t1 ate three working armmex. The
+		// user's rule: the four storage buildings of each faction, by name, and nothing else.
+		const string suNm = Catalog::Def(suD).GetName();
+		if ((suNm == "armmstor") || (suNm == "cormstor") || (suNm == "legmstor")
+			|| (suNm == "armuwadvms") || (suNm == "coruwadvms") || (suNm == "legamstor"))
+			suR = 1;
+		else if ((suNm == "armestor") || (suNm == "corestor") || (suNm == "legestor")
+			|| (suNm == "armuwadves") || (suNm == "coruwadves") || (suNm == "legadvestore"))
+			suR = 2;
+		gSuIs[uint(suD)] = suR;
+	}
+	return gSuIs[uint(suD)];
+}
+
+bool SuKindDef(int suD, int suK)
+{
+	return SuKindOf(suD) == suK + 1;
+}
+
+// the defs some builder of ours (available, in a build list) can place
+bool SuBuildable(int suD)
+{
+	if ((gSuBuildable.length() == 0) && (Catalog::gDefCount > 0)) {
+		gSuBuildable.resize(uint(Catalog::gDefCount + 1));
+		for (int suB = 1; suB <= Catalog::gDefCount; ++suB) {
+			if (!Catalog::gBuilder[suB] || !Catalog::gAvailable[suB])
+				continue;
+			const array<int>@ suL = Catalog::BuildsOf(suB);
+			for (uint suJ = 0; suJ < suL.length(); ++suJ)
+				if ((suL[suJ] >= 1) && (suL[suJ] <= Catalog::gDefCount) && Catalog::gAvailable[suL[suJ]])
+					gSuBuildable[uint(suL[suJ])] = true;
+		}
+	}
+	return (suD >= 0) && (suD < int(gSuBuildable.length())) && gSuBuildable[uint(suD)];
+}
+
+// the smallest storage of the kind we can build: the T1 size (a T2 is over half as big again)
+float SuMinCap(int suK)
+{
+	if (gSuMin[uint(suK)] >= 0.f)
+		return gSuMin[uint(suK)];
+	if (Catalog::gDefCount <= 0)
+		return 0.f;
+	float suM = 1e9f;
+	for (int suD = 1; suD <= Catalog::gDefCount; ++suD)
+		if (SuKindDef(suD, suK) && SuBuildable(suD) && (SuCap(suD, suK) < suM))
+			suM = SuCap(suD, suK);
+	if (suM > 1e8f)
+		return 0.f;
+	gSuMin[uint(suK)] = suM;
+	return suM;
+}
+
+// completed storage of the kind: T1 capacity and count, T2 capacity (finished units only, gOwnCount); once a frame
+array<int> gSuMemoAt = {-1, -1};
+array<float> gSuMemo1 = {0.f, 0.f};
+array<float> gSuMemo2 = {0.f, 0.f};
+array<int> gSuMemoN = {0, 0};
+void SuState(int suK, float &out suT1, float &out suT2, int &out suN1)
+{
+	const uint suU = uint(suK);
+	if (gSuMemoAt[suU] != ai.frame) {
+		gSuMemoAt[suU] = ai.frame;
+		gSuMemo1[suU] = 0.f;
+		gSuMemo2[suU] = 0.f;
+		gSuMemoN[suU] = 0;
+		const float suMin = SuMinCap(suK);
+		for (int suD = 1; (suD <= Catalog::gDefCount) && (suD < int(gOwnCount.length())); ++suD) {
+			if ((gOwnCount[uint(suD)] <= 0) || !SuKindDef(suD, suK))
+				continue;
+			const float suC = SuCap(suD, suK) * float(gOwnCount[uint(suD)]);
+			if (SuCap(suD, suK) <= suMin * 1.5f) {
+				gSuMemo1[suU] += suC;
+				gSuMemoN[suU] += gOwnCount[uint(suD)];
+			} else
+				gSuMemo2[suU] += suC;
+		}
+		if (gSuMemo1[suU] > gSuPeak[suU])
+			gSuPeak[suU] = gSuMemo1[suU];
+	}
+	suT1 = gSuMemo1[suU];
+	suT2 = gSuMemo2[suU];
+	suN1 = gSuMemoN[suU];
+}
+
 Want@ ProposeStore(CCircuitUnit@ unit)
 {
-	// Storage is never proposed (apexearth 2026-08-27: "We make tons of metal
-	// storage - we don't need it. Stop making storage."). The reclaim-headroom
-	// niche it served read gReclaimTarget, a global every reclaim PROPOSAL
-	// set, so the lab-reclaim churn kept it armed and 31 storages stood in
-	// one 44-minute 1v1. A refund past headroom just overflows.
 	Want w;
+	const float msS = ai.GetTunable("apex_mstore_s", TUNE_MSTORE_S);
+	const float msUp = ai.GetTunable("apex_stor_up_n", TUNE_STOR_UP_N);
+	if ((msS <= 0.f) && (msUp <= 0.f))
+		return w;
+	const int msUid = int(unit.circuitDef.id);
+	const array<int>@ msBuilds = Catalog::BuildsOf(msUid);
+	const AIFloat3 msSite = EcoSiteFor(unit);
+	for (int msK = 0; msK < 2; ++msK) {
+		int msLo = -1;
+		int msHi = -1;
+		bool msLive = false;
+		for (uint msI = 0; msI < msBuilds.length(); ++msI) {
+			const int msD = msBuilds[msI];
+			if (!Catalog::gAvailable[msD] || Catalog::gFloater[msD] || Catalog::gSub[msD] || !SuKindDef(msD, msK))
+				continue;
+			if (Requests::LiveOfDef(Catalog::Def(msD)))
+				msLive = true;
+			if ((msLo < 0) || (SuCap(msD, msK) < SuCap(msLo, msK)))
+				msLo = msD;
+			if ((msHi < 0) || (SuCap(msD, msK) > SuCap(msHi, msK)))
+				msHi = msD;
+		}
+		if ((msLo < 0) || msLive)
+			continue;
+		float msT1 = 0.f;
+		float msT2 = 0.f;
+		int msN1 = 0;
+		SuState(msK, msT1, msT2, msN1);
+		int msPick = -1;
+		if ((msUp > 0.f) && (SuCap(msHi, msK) > SuCap(msLo, msK) * 1.5f) && (float(msN1) >= msUp)
+			&& (msT2 < gSuPeak[uint(msK)]))   // no more T2 once it covers the T1s
+			msPick = msHi;
+		else if ((msK == 0) && (msS > 0.f) && (Eco::MStor() < msS * Eco::MInc()) && !MStoreHeld())   // apex-patch (local) 157
+			msPick = msLo;
+		if (msPick < 0)
+			continue;
+		const float msInc = (msK == 0) ? Eco::MInc() : Eco::EInc();
+		float msGain = SuCap(msPick, msK);
+		if (msGain > msInc * 30.f)
+			msGain = msInc * 30.f;
+		if (msK == 1)
+			msGain *= BestConvRatio();
+		if (msGain <= 0.f)
+			continue;
+		Want c;
+		ValueOf(msPick, msGain, WalkSecTo(unit, msSite), Catalog::gBuildPower[msUid], c, true, 0.f,
+			EcoHorizonOn() || EcoReturnOn());
+		if (c.value > w.value) {
+			w = c;
+			w.kind = WK_STORE;
+			@w.def = Catalog::Def(msPick);
+			w.pos = msSite;
+		}
+	}
+	if ((w.value > 0.f) && (w.def !is null) && (ai.frame >= gStoreLogAt[0])) {
+		gStoreLogAt[0] = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: mstore t=" + ai.teamId + " def=" + w.def.GetName() + " stor=" + int(Eco::MStor())
+			+ " inc=" + int(Eco::MInc()) + " v=" + formatFloat(w.value * 1000.f, "", 0, 2));
+	}
 	return w;
 }
 
+
+//------------------------------------------------------------------------------
+// apex-patch (local) 99r: A SUPER GUN NEEDS ITS SHOT IN THE BANK (user 2026-12-10: "if it is draining too fast, build
+// energy silos and generators with the goal to try to manage constant fire rate"). A Ragnarok shot is 15,000 E taken
+// at once, 25,000 E/s at full rate; the scripts cannot read weapon defs, so the values are tunables named after the
+// def. Starved = the bank under one shot (a charged gun, shot 0: income under pull), as a 60 s running share; at
+// apex_gun_starve the deficit floor adds the guns' rate and storage is wanted up to a shot over the converter level.
+//------------------------------------------------------------------------------
+// apex-patch (local) 233: the storage target follows the shot from the order on (spec 2026-12-22-apex-cannon-reach-gun-storage-design.md)
+bool GunEarlyOn()
+{
+	return ai.GetTunable("apex_gun_store_early", TUNE_GUN_STORE_EARLY) > 0.f;
+}
+
+// apex-patch (local) 244 (spec 2026-12-22-apex-gun-store-track-design.md): the target follows the frame's progress
+bool GunTrackOn()
+{
+	return GunEarlyOn() && (ai.GetTunable("apex_gun_store_track", TUNE_GUN_STORE_TRACK) > 0.f);
+}
+
+float GunShotDefault(const string& in gn)
+{
+	if (gn == "armvulc")
+		return TUNE_GUN_SHOT_E_ARMVULC;
+	if (gn == "corbuzz")
+		return TUNE_GUN_SHOT_E_CORBUZZ;
+	if (gn == "legstarfall")
+		return GunEarlyOn() ? TUNE_GUN_SHOT_E_LEGSTARFALL : 0.f;   // apex-patch (local) 233: switch 0 = Starfall's shot 0, as 99r
+	return TUNE_GUN_SHOT_E_OTHER;
+}
+
+float GunRateDefault(const string& in gn)
+{
+	if (gn == "armvulc")
+		return TUNE_GUN_RATE_E_ARMVULC;
+	if (gn == "corbuzz")
+		return TUNE_GUN_RATE_E_CORBUZZ;
+	if (gn == "legstarfall")
+		return TUNE_GUN_RATE_E_LEGSTARFALL;
+	return TUNE_GUN_RATE_E_OTHER;
+}
+
+float GunShotE(int d)
+{
+	const string gn = Catalog::Def(d).GetName();
+	return ai.GetTunable("apex_gun_shot_e_" + gn, GunShotDefault(gn));
+}
+
+float GunRateE(int d)
+{
+	const string gn = Catalog::Def(d).GetName();
+	return ai.GetTunable("apex_gun_rate_e_" + gn, GunRateDefault(gn));
+}
+
+int gGunSampAt = -999999;
+int gGunLogAt = 0;
+int gGunN = 0;
+float gGunRate = 0.f;
+float gGunShotMax = 0.f;
+float gGunStarve = 0.f;
+string gStoreWhy = "conv";
+float gGunTrackE = 0.f;   // apex-patch (local) 244: the tracked storage target [E], read with GunSample's 1 s cache
+float gGunProg = 0.f;     // apex-patch (local) 244: the largest share of its bank any super gun of ours has earned (1 = a gun stands)
+
+void GunSample()
+{
+	if (ai.frame - gGunSampAt < SECOND)
+		return;
+	gGunSampAt = ai.frame;
+	gGunN = 0;
+	gGunRate = 0.f;
+	gGunShotMax = 0.f;
+	gGunTrackE = 0.f;
+	gGunProg = 0.f;
+	const bool gstTrack = GunTrackOn();
+	const float gstLv = ConvLevel();
+	const float gstDiv = (gstLv > 0.1f) ? gstLv : 0.1f;
+	float gStarvedN = 0.f;
+	const array<int>@ gOwn = OwnedDefs();
+	for (uint k = 0; k < gOwn.length(); ++k) {
+		const int gd = gOwn[k];
+		if ((gOwnCount[uint(gd)] <= 0) || !IsSuperGun(gd))
+			continue;
+		const int gc = gOwnCount[uint(gd)];
+		gGunN += gc;
+		gGunRate += GunRateE(gd) * float(gc);
+		const float gs = GunShotE(gd);
+		if (gs > gGunShotMax)
+			gGunShotMax = gs;
+		if (gstTrack && (gs > 0.f)) {   // apex-patch (local) 244: a standing gun is owed its whole bank
+			const float gstNeed = gs * 1.2f / gstDiv;
+			if (gstNeed > gGunTrackE)
+				gGunTrackE = gstNeed;
+			gGunProg = 1.f;
+		}
+		bool gStarved = (gs > 0.f) ? (Eco::ECur() < gs) : (Eco::EInc() < Eco::EPull());
+		if (GunEarlyOn() && (gs > 0.f) && (Eco::EStor() * ConvLevel() < gs))   // apex-patch (local) 233 (review): a bank that cannot hold the shot is storage's to fix, not generation's
+			gStarved = (Eco::EInc() < Eco::EPull());
+		if (gStarved)
+			gStarvedN += float(gc);
+	}
+	if (GunEarlyOn()) {   // apex-patch (local) 233: super cannons ordered or framed count for the shot (not for rate or starve), read as EStoreLive reads the live orders
+		for (uint gqI = 0; gqI < Requests::gLive.length(); ++gqI) {
+			IUnitTask@ gqT = Requests::gLive[gqI];
+			if ((gqT is null) || gqT.IsDead() || (gqT.buildDef is null))
+				continue;
+			if ((Requests::Workers(gqT) == 0) && (ai.frame - Requests::gLiveAt[gqI] > 60 * SECOND))
+				continue;   // an order with no worker for a minute is stuck
+			const int gqD = int(gqT.buildDef.id);
+			if (!IsSuperGun(gqD))
+				continue;
+			const float gqS = GunShotE(gqD);
+			if (gqS > gGunShotMax)
+				gGunShotMax = gqS;
+		}
+	}
+	if (gstTrack) {   // apex-patch (local) 244: a super gun's frame (not finished, not abandoned) is owed its bank in proportion to its progress plus a lead; an order with no frame is owed none
+		const float gstLead = ai.GetTunable("apex_gun_store_lead", TUNE_GUN_STORE_LEAD);
+		for (uint gstR = 0; gstR < ComLen(); ++gstR) {
+			if (gComState[gstR] != CS_FRAMED)
+				continue;
+			const int gstD = gComDef[gstR];
+			if (!IsSuperGun(gstD) || ComAbandoned(gstR) || ComIsOrphan(gstR))
+				continue;   // apex-patch (local) 244 (review): a frame whose request died (nobody builds it) is owed no bank
+			const float gstS = GunShotE(gstD);
+			if (gstS <= 0.f)
+				continue;
+			float gstShare = ComProgress(gstR) + gstLead;
+			if (gstShare > 1.f)
+				gstShare = 1.f;
+			if (gstShare < 0.f)
+				gstShare = 0.f;
+			const float gstNeedF = gstS * 1.2f / gstDiv * gstShare;
+			if (gstNeedF > gGunTrackE)
+				gGunTrackE = gstNeedF;
+			if (gstShare > gGunProg)
+				gGunProg = gstShare;
+		}
+	}
+	const float gNow = (gGunN > 0) ? (gStarvedN / float(gGunN)) : 0.f;
+	gGunStarve += (gNow - gGunStarve) / 60.f;
+	if (((gGunN > 0) || (gGunShotMax > 0.f)) && (ai.frame >= gGunLogAt)) {   // apex-patch (local) 233: also while a gun is only ordered
+		gGunLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: gun-energy t=" + ai.teamId + " guns=" + gGunN + " shot=" + int(gGunShotMax)
+			+ " rate=" + int(gGunRate) + " stor=" + int(Eco::EStor()) + " cur=" + int(Eco::ECur())
+			+ " inc=" + int(Eco::EInc()) + " pull=" + int(Eco::EPull()) + " starved=" + NnF(gGunStarve, 2)
+			+ " askE=" + int(GunAskE()) + " storNeed=" + int(GunStoreNeedE())
+			+ " track=" + (gstTrack ? 1 : 0) + " prog=" + NnF(gGunProg, 2));   // apex-patch (local) 244
+	}
+}
+
+bool GunStarved()
+{
+	GunSample();
+	return (gGunN > 0) && (gGunStarve >= ai.GetTunable("apex_gun_starve", TUNE_GUN_STARVE));
+}
+
+float GunAskE()
+{
+	return GunStarved() ? (gGunRate * ai.GetTunable("apex_gun_fire_share", TUNE_GUN_FIRE_SHARE)) : 0.f;
+}
+
+float GunStoreNeedE()
+{
+	if (GunEarlyOn()) {   // apex-patch (local) 233: the largest shot of the seat's super cannons x 1.2, from the order on; no starve test, no converter-level division
+		GunSample();
+		if (GunTrackOn())   // apex-patch (local) 244: the bank follows the frame; 0 until one is framed
+			return gGunTrackE;
+		return (gGunShotMax > 0.f) ? (gGunShotMax * 1.2f) : 0.f;
+	}
+	if (!GunStarved() || (gGunShotMax <= 0.f))
+		return 0.f;
+	const float gLevel = ConvLevel();
+	return gGunShotMax / ((gLevel > 0.1f) ? gLevel : 0.1f) * 1.2f;
+}
 
 }  // namespace Market

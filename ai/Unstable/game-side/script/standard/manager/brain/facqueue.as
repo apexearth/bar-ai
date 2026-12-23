@@ -413,6 +413,7 @@ IUnitTask@ FactoryQueueTask(CCircuitUnit@ fac)
 		if (Market::TestTurtleSkips(o))
 			continue;
 		batch.insertLast(o);
+		Market::RotateNoteOrder(fac, o);   // apex-patch (local) 153: one drop per order issued
 		if (slot == 0)
 			Market::LabOrderNote(fac, o);
 		PendAdd(line, o);
@@ -422,6 +423,7 @@ IUnitTask@ FactoryQueueTask(CCircuitUnit@ fac)
 		Market::OpenRaceNoteOrder(o);
 		Market::CounterMixNoteOrder(o);
 		Air::AnsNoteOrder(o);
+		Air::NukeNoteOrder(o);   // apex-patch (local) 185: the team's Liche share counts this order at once
 		if (lineHave > 0)
 			lineSec += Catalog::BuildSecondsAt(int(o.id), lineBp);
 		++lineHave;

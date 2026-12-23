@@ -6,6 +6,179 @@ namespace Market {
 // them is still counted by the same gate, so the census reads as before.
 int gNextShieldLog = 0;
 
+// apex-patch (local) 103: SHIELDS ON THE SHELLED FRONT, STACKED AS THEIR LONG-RANGE GUNS GROW (user 2026-12-11:
+// "shields need to start appear on the front and start doubling up once more enemy long range artillery is placed").
+// Each of the protection field's 24 rim bearings offers a site half a dome radius inside the rim. Domes wanted there:
+// one per apex_shield_shell_m of enemy super-weapons within their range of it, and one more than stand there while
+// buildings under them keep dying to shelling (the live charge is not readable from the script: losses stand in for
+// "drained"). The site is the bearing short of its domes with the most of ours under it.
+// ACCEPTED: guns in the fog count once seen; a dome near empty but holding looks fine until something under it dies.
+array<int> gShFDefs;
+bool gShFDefsOk = false;
+int gShFAt = -999999, gShFLogAt = 0;
+int gShALogAt = 0;   // apex-patch (local) 115
+float gShFR = -1.f;   // review 103: the cache is the dome radius's, not the def's (land and sea domes alternate)
+bool gShFOk = false;
+AIFloat3 gShFQ;
+float gShFG = 0.f;
+bool ShFOn()
+{
+	return ai.GetTunable("apex_shield_front", TUNE_SHIELD_FRONT) > 0.f;
+}
+bool ShFSite(int sfD, float sfR, AIFloat3& out sfAt, float& out sfGain)
+{
+	sfAt = gShFQ;
+	sfGain = 0.f;
+	if ((abs(sfR - gShFR) < 1.f) && (ai.frame - gShFAt < 2 * SECOND)) {
+		sfGain = gShFG;
+		return gShFOk;
+	}
+	gShFR = sfR;
+	gShFAt = ai.frame;
+	gShFOk = false;
+	gShFG = 0.f;
+	if (!gShFDefsOk) {
+		gShFDefsOk = true;
+		for (int sfK = 1; sfK <= Catalog::gDefCount; ++sfK)
+			if (IsSuperWeapon(sfK) && !Catalog::gStock[sfK])
+				gShFDefs.insertLast(sfK);
+	}
+	PfRebuild();
+	if (!gPfRimOk || (gPfRimR.length() < uint(PF_RAYS)))
+		return false;
+	float sfShellM = ai.GetTunable("apex_shield_shell_m", TUNE_SHIELD_SHELL_M);
+	if (sfShellM < 100.f)
+		sfShellM = 100.f;
+	int sfMax = int(ai.GetTunable("apex_shield_stack_max", TUNE_SHIELD_STACK_MAX));
+	if (sfMax < 1)
+		sfMax = 1;
+	const float sfPlasma = Military::PlasmaLossRate();
+	float sfTotL = 0.f;
+	for (uint sfL = 0; sfL < gLossM.length(); ++sfL)
+		sfTotL += gLossM[sfL];
+	float sfBestV = 0.f, sfBestP = 0.f, sfBestS = 0.f, sfBestL = 0.f;
+	int sfBestW = 0, sfBestH = 0;
+	bool sfBestDr = false;
+	bool sfBestAh = false, sfBestFoe = false;
+	float sfBestShel = 0.f;
+	AIFloat3 sfBestQ;
+	// review 103: THE FACING SIDE. A long-range gun reaches the whole base, so in-reach alone rings it with domes. A
+	// bearing faces their guns when one stands within its own range of the point a gun's range out along it (within
+	// about 60-70 degrees of the bearing); while any bearing faces one, only those do.
+	array<float> sfFace(PF_RAYS, 0.f);
+	bool sfAnyFace = false;
+	for (int sfB = 0; sfB < PF_RAYS; ++sfB) {
+		const float sfFa = (6.2831853f / float(PF_RAYS)) * (float(sfB) + 0.5f);
+		for (uint sfK = 0; sfK < gShFDefs.length(); ++sfK) {
+			CCircuitDef@ sfFd = Catalog::Def(gShFDefs[sfK]);
+			if (sfFd is null)
+				continue;
+			const float sfFr = Catalog::gMaxRange[gShFDefs[sfK]];
+			const AIFloat3 sfOut(gPfMid.x + cos(sfFa) * sfFr, 0.f, gPfMid.z + sin(sfFa) * sfFr);
+			if (ai.CountEnemyDefNear(sfFd.id, sfOut, sfFr) > 0) {
+				sfFace[sfB] = 1.f;
+				sfAnyFace = true;
+				break;
+			}
+		}
+	}
+	// apex-patch (local) 115: no gun in sight of a bearing -> the known gun metal on the side facing the enemy and
+	// where the shells have landed (shelled spots rank first)
+	const bool sfAhead = ai.GetTunable("apex_shield_ahead", TUNE_SHIELD_AHEAD) > 0.f;
+	const float sfStake = sfAhead ? LrpcStake() : 0.f;
+	AIFloat3 sfFoe;
+	const bool sfFoeOk = (sfStake > 0.f) && FoeRef(sfFoe);
+	const float sfFoeA = sfFoeOk ? atan2(sfFoe.z - gPfMid.z, sfFoe.x - gPfMid.x) : 0.f;
+	for (int sfB = 0; sfB < PF_RAYS; ++sfB) {
+		if (sfAnyFace && (sfFace[sfB] <= 0.f))
+			continue;
+		const float sfA = (6.2831853f / float(PF_RAYS)) * (float(sfB) + 0.5f);
+		float sfIn = gPfRimR[sfB] - sfR * 0.5f;
+		if (sfIn < 0.f)
+			sfIn = 0.f;
+		const AIFloat3 sfQ(gPfMid.x + cos(sfA) * sfIn, 0.f, gPfMid.z + sin(sfA) * sfIn);
+		if (!OnMap(sfQ))
+			continue;
+		float sfP = 0.f;
+		for (uint sfK = 0; sfK < gShFDefs.length(); ++sfK) {
+			CCircuitDef@ sfCd = Catalog::Def(gShFDefs[sfK]);
+			if (sfCd is null)
+				continue;
+			const int sfN = ai.CountEnemyDefNear(sfCd.id, sfQ, Catalog::gMaxRange[gShFDefs[sfK]] + sfR);
+			if (sfN > 0)
+				sfP += float(sfN) * Catalog::gCostM[gShFDefs[sfK]];
+		}
+		float sfShel = 0.f;
+		bool sfAh = false, sfFoeFace = false;
+		if ((sfStake > 0.f) && (sfP <= 0.f)) {
+			if (sfFoeOk) {
+				float sfDa = sfA - sfFoeA;
+				while (sfDa > 3.14159265f) sfDa -= 6.2831853f;
+				while (sfDa < -3.14159265f) sfDa += 6.2831853f;
+				sfFoeFace = abs(sfDa) <= 1.0472f;
+			}
+			sfShel = Military::ShelledNearM(sfQ, sfR);
+			if (sfFoeFace || (sfShel > 0.f)) {
+				sfP = sfStake;
+				sfAh = true;
+			}
+		}
+		int sfW = int(ceil(sfP / sfShellM));
+		const int sfH = ProtCoverCount(PROT_SHIELD, sfQ, sfR * 0.75f);   // review 103: a dome the site search shifted still counts
+		const float sfLoss = LossNearM(sfQ, sfR);
+		// review 103: drained = a real share of what we are losing dies under it, not one raid's kill
+		const bool sfDrain = (sfH > 0) && (sfPlasma > 0.f) && (sfTotL > 1.f) && (sfLoss >= 0.25f * sfTotL);
+		if (sfDrain && (sfW < sfH + 1))
+			sfW = sfH + 1;
+		if (sfW > sfMax)
+			sfW = sfMax;
+		if (sfH >= sfW)
+			continue;
+		const float sfS = PfStakeAt(sfQ, sfR);
+		if (sfS <= 1.f)
+			continue;
+		const float sfV = sfS * float(sfW - sfH) / float(sfW) + (sfAh ? sfShel : 0.f);   // 115: shelled spots first
+		if (sfV > sfBestV) {
+			sfBestV = sfV;
+			sfBestQ = sfQ;
+			sfBestP = sfP;
+			sfBestS = sfS;
+			sfBestL = sfLoss;
+			sfBestW = sfW;
+			sfBestH = sfH;
+			sfBestDr = sfDrain;
+			sfBestAh = sfAh;
+			sfBestFoe = sfFoeFace;
+			sfBestShel = sfShel;
+		}
+	}
+	if (sfBestV <= 0.f)
+		return false;
+	const float sfHor = ai.GetTunable("apex_exposed_loss_s", TUNE_EXPOSED_LOSS_S);
+	const float sfGs = sfBestV / ((sfHor > 1.f) ? sfHor : 120.f)
+			* ai.GetTunable("apex_shield_urgency", TUNE_SHIELD_URGENCY);
+	const float sfGm = (sfTotL > 1.f) ? (sfPlasma * sfBestL / sfTotL * float(sfBestW - sfBestH) / float(sfBestW)) : 0.f;
+	gShFQ = sfBestQ;
+	gShFG = (sfGm > sfGs) ? sfGm : sfGs;
+	gShFOk = gShFG > 0.f;
+	sfAt = gShFQ;
+	sfGain = gShFG;
+	if (ai.frame >= gShFLogAt) {
+		gShFLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: shield-front t=" + ai.teamId + " def=" + Catalog::Def(sfD).GetName() + " face=" + (sfAnyFace ? 1 : 0)
+			+ " at=" + int(sfBestQ.x) + "," + int(sfBestQ.z) + " P=" + int(sfBestP) + " W=" + sfBestW + " H=" + sfBestH
+			+ " drained=" + (sfBestDr ? 1 : 0) + " S=" + int(sfBestS) + " gain=" + formatFloat(gShFG, "", 0, 2));
+	}
+	if (sfBestAh && (ai.frame >= gShALogAt)) {   // apex-patch (local) 115
+		gShALogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: shield-ahead t=" + ai.teamId + " at=" + int(sfBestQ.x) + "," + int(sfBestQ.z)
+			+ " face=" + ((sfBestShel > 0.f) ? "shelled" : (sfBestFoe ? "foe" : "-")) + " P=" + int(sfBestP)
+			+ " W=" + sfBestW + " H=" + sfBestH + " shelledM=" + int(sfBestShel)
+			+ " gain=" + formatFloat(gShFG, "", 0, 2));
+	}
+	return gShFOk;
+}
+
 // Our guns with at least three within 300 elmos (themselves included), in gProtPos order. Rebuilt
 // when a gun joins or leaves: asked per jammer price it was guns squared on every sense election.
 array<AIFloat3> gJamCl;
@@ -393,6 +566,18 @@ bool SenseGainOf(CCircuitUnit@ unit, int d, int cls, const AIFloat3& in core,
 			artyS += Military::EnemyCostOf(Unit::Role::ASSAULT.type);
 			at = lineAtS;
 		}
+		// apex-patch (local) 103: the shelled front first, past the core's gates. v0.5.28's arty census no longer counts
+		// an LRPC, so this comes before the arty gate; its own dome pricing (ShieldStopsCannons) needs their guns seen.
+		const bool sfFront = (LrpcStake() > 0.f) && ShFOn() && !onLine;   // review 103: the held line's dome keeps its slot
+		if (sfFront) {
+			AIFloat3 sfSite;
+			float sfG = 0.f;
+			if (ShFSite(d, shR, sfSite, sfG)) {
+				at = sfSite;
+				gain = sfG;
+				return true;
+			}
+		}
 		if (Gate(GATE_SHLD_ARTY, artyS < 200.f))
 			return ShieldCannonOnly(cannonG, cAt, at, gain);
 		// ...and only when a threat is actually NEAR: a global arty
@@ -403,7 +588,9 @@ bool SenseGainOf(CCircuitUnit@ unit, int d, int cls, const AIFloat3& in core,
 		// reach covers everything.
 		if (!onLine && Gate(GATE_SHLD_FAR, ai.GetEnemyCostAt(core, 1800.f) < 200.f))
 			return ShieldCannonOnly(cannonG, cAt, at, gain);
-		if (!onLine && Gate(GATE_SHLD_COVER, ProtCovered(PROT_SHIELD, core, 400.f)))
+		// apex-patch (local) 103: under their guns a dome at the core no longer bars the worst-hit siting below
+		const bool sfCoreCov = !onLine && ProtCovered(PROT_SHIELD, core, 400.f);
+		if (!onLine && Gate(GATE_SHLD_COVER, sfCoreCov && !sfFront))
 			return ShieldCannonOnly(cannonG, cAt, at, gain);
 		// THE SAME THREE TERMS AS AA BELOW: what is at risk, how often it is
 		// being hit, and the share THIS dome newly blanks. What stood here
@@ -479,6 +666,9 @@ bool SenseGainOf(CCircuitUnit@ unit, int d, int cls, const AIFloat3& in core,
 					+ " at=" + int(at.x) + "," + int(at.z));
 			}
 		}
+		// apex-patch (local) 103: past a covered core only to a worst-hit spot, never another dome on the core
+		if (Gate(GATE_SHLD_COVER, sfCoreCov && (at.distance2D(core) < 1.f)))
+			return false;
 	} else if (cls == PROT_AA) {
 		if (AatOn()) {
 			AIFloat3 pAt;

@@ -187,7 +187,7 @@ float EvFighterShare()
 // The production price of one more fighter of def d: the shortfall against their air, over the fill window.
 float EveryFighterGainFor(int d, float fillSec)
 {
-	if (!IsFighterDef(d))
+	if (!IsFighterDef(d) || FspFull())   // apex-patch (local) 188: a quiet sky buys no fighter past the guard and the soak
 		return 0.f;
 	const float have = EvFighterHaveM();
 	const float mem = EvFighterMemM(d);
@@ -224,7 +224,10 @@ int EvEscortThreatN(int f)
 // The escort the held wing waits for: its own bombers at the wing's ratio, not the wing it might grow into.
 int EvEscortWant()
 {
-	return EvEscortCap((HeldBombers() * AIR_FIGHTERS + AIR_BOMBERS - 1) / AIR_BOMBERS);
+	const int ew = int(ceil(float(EvEscortCap((HeldBombers() * AIR_FIGHTERS + AIR_BOMBERS - 1) / AIR_BOMBERS))
+			* ai.GetTunable("apex_escort_mul", TUNE_ESCORT_MUL)));   // apex-patch (local)
+	const int es = SoakWantN();   // apex-patch (local) 100: the soak is no hunter's surplus
+	return (es > ew) ? es : ew;
 }
 
 // The wing's escort at most what their known fighters call for, read for the fighter we would build.
@@ -269,7 +272,7 @@ bool EvHuntLaunch(CCircuitUnit@ unit)
 		for (uint k = 0; k < us.length(); ++k) {
 			CCircuitUnit@ u = us[k];
 			if ((u is null) || (u.id == unit.id) || InWave(u.id) || Covering(u.id)
-				|| (FlightOutIdx(u.id) >= 0) || InList(gHunters, u.id))
+				|| (FlightOutIdx(u.id) >= 0) || InList(gHunters, u.id) || FspTouring(u.id))   // apex-patch (local) 188: not a fighter on a raid
 				continue;
 			cand.insertLast(u);
 		}

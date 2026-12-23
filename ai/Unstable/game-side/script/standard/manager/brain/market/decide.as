@@ -100,6 +100,7 @@ void DecideIdGone(int id)
 	gGiftWalkTill[id] = -1;
 	gYoungN[id] = 0;
 	gWkExpoAt[id] = -30000;
+	DrsForget(id);   // apex-patch (local) 201
 }
 // The walk each incumbent job started with, for the sunk-walk hold below.
 
@@ -254,6 +255,14 @@ int MemoKey(int slot, CCircuitUnit@ unit, bool flags = true)
 	// spot evicts the answers naming it (MemoEvictKind).
 	if (slot == 8)
 		k = k * 31 + gLFreeStamp;
+	if (slot == 12)   // apex-patch (local) 140: the gantry-first hold changes what ProposeSuper offers
+		k = k * 8 + (GantFirstHold() ? 1 : 0) + (OwnGantWanted() ? 2 : 0) + (AdvPlantHold() ? 4 : 0);   // 177: so does our own due gantry
+	if (slot == 12)   // 178: and the role to build a super cannon
+		k = k * 2 + (RgnMine() ? 1 : 0);
+	if ((slot == 12) && PlainDueOn())   // apex-patch (local) 266: and the due kind and an orphan frame to take up
+		k = k * 8 + gRgnKind * 2 + ((gRgnOrphDef > 0) ? 1 : 0);
+	if ((slot == 12) && TgpOn())   // apex-patch (local) 205: and the turret groups that still need a launcher (their served signature)
+		k = k * 16 + (gTgpSerial % 16);
 	if (MemoPosSlot(slot)) {
 		if (gMemoCell <= 1.f)
 			gMemoCell = Brain::LightTowerRange();
@@ -436,6 +445,13 @@ int gMemoStarvN = 0;
 
 Want@ MemoPropose(int slot, CCircuitUnit@ unit)
 {
+	// apex-patch (local) 218: an outpost hand's plant, tech and air-plant answers count its own base's plants (ProposePlant, ProposeTech), so
+	// they are neither read from nor written to the memo, which is keyed for the whole bot
+	if (((slot == 7) || (slot == 1) || (slot == 12)) && (OgrAskSlot(unit) >= 0))
+		return MemoSlotCall(slot, unit);
+	// apex-patch (local) 235 review: an outpost hand's nano answer is scoped to its own base's plants (FactoryNanoShort), so it is neither read from nor written to the memo; home hands keep sharing home-scoped answers
+	if ((slot == 2) && NanoBareOn() && (OgrAskSlot(unit) >= 0))
+		return MemoSlotCall(slot, unit);
 	if (gMemoAt.length() == 0) {
 		gMemoAt.resize(MEMO_N);
 		gMemoW.resize(MEMO_N);
@@ -635,6 +651,24 @@ double ElecSliceUs()
 	return (need < cap) ? need : cap;
 }
 
+// apex-patch (local) 180: BUILDERS KEEP WORKING. While the average budget binds (the host is short of time) the queue of
+// waiting builders raises it: 1 + waiting / 8, at most apex_elec_avg_mul. Not while catching up behind the server, nor
+// while the game runs under apex_lag_speed x the bar (the real slowdown patch 169 keeps). 1 = as before.
+double gBkwMul = 1.0;
+double ElecAvgMul()
+{
+	const float bkwCap = ai.GetTunable("apex_elec_avg_mul", TUNE_ELEC_AVG_MUL);
+	if ((bkwCap <= 1.f) || (gElecQ.length() == 0) || Perf::CatchingUp())
+		return 1.0;
+	if (Perf::SimSpeed() < ((Perf::SetSpeed() > 0.f) ? 1.f : 0.f) * ai.GetTunable("apex_lag_speed", TUNE_LAG_SPEED))
+		return 1.0;
+	double bkwM = 1.0 + double(gElecQ.length()) / 8.0;
+	if (bkwM > double(bkwCap))
+		bkwM = double(bkwCap);
+	gBkwMul = bkwM;
+	return bkwM;
+}
+
 void ElecFrameRoll()
 {
 	if (gElecFrame != ai.frame) {
@@ -656,8 +690,11 @@ void ElecFrameRoll()
 		double rate = slice;
 		const double avgUs = double(ai.GetTunable("apex_elec_avg_us", TUNE_ELEC_AVG_US));
 		const bool adapt = ai.GetTunable("apex_elec_avg_adapt", TUNE_ELEC_AVG_ADAPT) > 0.f;
-		if ((avgUs > 0.0) && (avgUs < rate) && (!adapt || Perf::HostShort()))
-			rate = avgUs;
+		if ((avgUs > 0.0) && (avgUs < rate) && (!adapt || Perf::HostShort())) {
+			rate = avgUs * ElecAvgMul();   // apex-patch (local) 180: the queue of waiting builders raises the average
+			if (rate > slice)
+				rate = slice;
+		}
 		gElecCredit += rate * frames;
 		if (gElecCredit > slice)
 			gElecCredit = slice;
@@ -1186,6 +1223,10 @@ bool StepSkip(int step, CCircuitUnit@ unit)
 	// being asked for at all.
 	if ((step == 1) || (step == 13) || (step == 3) || (step == 6) || (step == 8))
 		return false;
+	if ((step == 0) && XaExpander(unit))   // apex-patch (local) 107: an expander keeps asking for spots
+		return false;
+	if ((step == 4) && ConvFloorOn())   // apex-patch (local) 147: a floor whose want was skipped cannot fire
+		return false;
 	const int d = int(unit.circuitDef.id);
 	if ((d < 0) || (d > Catalog::gDefCount) || (gStepElec.length() == 0))
 		return false;
@@ -1256,7 +1297,9 @@ Want@ ProposeStep(int step, CCircuitUnit@ unit)
 	// Memoised: unmemoised this one is O(builders x mex spots) and grows all game.
 	else if (step == 6)  { @w = MemoPropose(6, unit);         Perf::Add("want.mexup", _t); }
 	else if (step == 7)  { @w = MemoPropose(1, unit);         Perf::Add("want.tech", _t); }
-	else if (step == 8)  { @w = MemoPropose(2, unit);         Perf::Add("want.nano", _t); }
+	// apex-patch (local) 183: slot 2 is memoised by def, and the yard ring picks the yard by where the asker stands; only the
+	// builders that can float a turret skip the memo (a few sea hands), so the land builders' hit rate and cost are untouched
+	else if (step == 8)  { @w = (YrOn() && YrCanFloat(int(unit.circuitDef.id))) ? ProposeNano(unit) : MemoPropose(2, unit);   Perf::Add("want.nano", _t); }
 	else if (step == 9)  { @w = MemoPropose(4, unit);         Perf::Add("want.reclobs", _t); }
 	else if (step == 10) { @w = ProposeBuilderUnit(unit);     Perf::Add("want.unit", _t); }
 	else if (step == 11) { @w = ProposeReclaimPenned(unit);   Perf::Add("want.reclpen", _t); }
@@ -1297,7 +1340,7 @@ Want@ ProposeStep(int step, CCircuitUnit@ unit)
 	// the 16-AI benchmark (his 10-19: back off what a unit cannot get to). And the executor's own safety test, the
 	// refusal those aborts actually were (threat 2.8 against a constructor's power 0).
 	if ((w !is null) && (w.kind == WK_RECLAIM) && OnMap(w.pos)
-		&& (NearPathBlocked(w.pos) || ((w.target is null) && !Catalog::gRezzer[int(unit.circuitDef.id)] && !ai.BuildSiteSafe(unit, w.pos))))
+		&& ((NearPathBlocked(w.pos) && !((w.target !is null) && Military::ExbNamed(w.spotId))) || ((w.target is null) && !Catalog::gRezzer[int(unit.circuitDef.id)] && !ai.BuildSiteSafe(unit, w.pos))))
 	{
 		++gReclBlkDropN;
 		if (ai.frame >= gReclBlkLogAt) {
@@ -1306,6 +1349,12 @@ Want@ ProposeStep(int step, CCircuitUnit@ unit)
 				+ " at=" + int(w.pos.x) + "," + int(w.pos.z));
 		}
 		return null;
+	}
+	// apex-patch (local) 218: an outpost hand's economy wants are shaped for the outpost (stripped, limited per base, priced at its centre)
+	if (w !is null) {
+		const int ogS = OgrAskSlot(unit);
+		if ((ogS >= 0) && !OgrShape(unit, w, ogS))
+			return null;
 	}
 	ChargeTrip(w, unit);
 	if (w !is null)
@@ -1379,7 +1428,7 @@ bool YardOnlyCom(Want@ w, const AIFloat3& in at)
 	// another constructor asked for a yard site and found none it can reach, and none has found one since
 	if ((gWetOtherFailAt <= 0) || (ai.frame - gWetOtherFailAt > 2 * MINUTE) || (ai.frame - gWetOtherAt <= 2 * MINUTE))
 		return false;
-	if (at.distance2D(Builder::gHomePos) > ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH))
+	if (at.distance2D(Builder::gHomePos) > BaseR() /* apex-patch (local) 150 */)
 		return false;
 	// the leash's own rule stands: nothing forward of the base rim once their army has been seen
 	if (Military::FoeArmySeen() && gPfRimOk && (PfCoreRimDist(at) > 0.f) && (Military::ForwardFraction(at) > 0.1f))
@@ -1420,6 +1469,28 @@ void ChargeTrip(Want@ w, CCircuitUnit@ unit)
 		return;
 	if (w.kind == WK_MEX)
 		return;
+	// apex-patch (local) 163 review: a wet yard this hand cannot reach is refused in the election, so the hand falls through to its next want
+	if (YardRefuse(unit, w.def, w.pos)) {
+		w.value = 0.f;
+		return;
+	}
+	// apex-patch (local) 203: a cannon site this builder may not stand at (unsafe, or out of its reach) is no job for it; the want is
+	// shared by every builder of the def, so the test is per builder, here
+	if ((w.kind == WK_SUPER) && (BgOn() || TgpOn()) && (w.def !is null) && BgOrderClass(int(w.def.id))) {   // apex-patch (local) 205: and a launcher
+		const string cgWhy = BgBuilderWhy(unit, int(w.def.id), w.pos);
+		if (cgWhy != "") {
+			if (TgpClass(int(w.def.id)))
+				TgpSiteLog(int(w.def.id), w.pos, cgWhy);
+			else
+				BgSiteLog(int(w.def.id), w.pos, cgWhy);
+			w.value = 0.f;
+			return;
+		}
+		if (TgpClass(int(w.def.id)) && !TgpStillWanted(int(w.def.id), w.pos)) {   // the group it was for is served by now
+			w.value = 0.f;
+			return;
+		}
+	}
 	const float c = w.mCost + w.tCost;
 	if ((c <= 0.f) || (w.value <= 0.f))
 		return;
@@ -1682,6 +1753,53 @@ void ElecPump()
 	}
 }
 
+// apex-patch (local) 180: A DIRECT JOB FOR THE BUILDER WHO HAS WAITED. Under host lag the slice rations the elections and a
+// queued builder waited minutes (worstWaitS 520-874) beside open metal. One that has waited apex_wait_job_s takes the
+// better of its metal spot and extractor upgrade: the two proposers' own answers (every gate in them holds), handed to
+// the finish of Decide as the whole set, so the exposure charge, the ranking filters and ExecuteWant with its claim are
+// the elected want's own path. Safest here: the engine's make-task hook is the only place a task is handed to a waiting
+// builder, and this runs inside it, with the builder's queue entry dropped by the same lines that drop a finished set.
+// One builder a second a seat; each waiting builder takes its turn as the engine asks it. One with neither on offer keeps its
+// place and is not asked again for 10 s (the early return on gBkwTryAt costs no proposer time). The commander, rez bots and a set about to finish by itself are left to the election.
+// ACCEPTED: when the finish then refuses both wants the entry has been dropped and the builder queues anew.
+// ACCEPTED: step 0 counts one more election for the def's step-learning (ProposeStep).
+int gBkwNextAt = 0;
+int gBkwN = 0;
+int gBkwNone = 0;
+array<int> gBkwTryAt(32001, 0);
+bool BkwDirect(CCircuitUnit@ unit, Elec@ st, array<Want@>@ bkwOut)
+{
+	const float bkwWaitS = ai.GetTunable("apex_wait_job_s", TUNE_WAIT_JOB_S);
+	if (bkwWaitS <= 0.f)
+		return false;
+	const int bkwWait = int(bkwWaitS * float(SECOND));
+	if ((ai.frame < gBkwNextAt) || (ai.frame - st.startFrame < bkwWait))
+		return false;
+	const int bkwUid = int(unit.id);
+	if ((bkwUid < 0) || (bkwUid >= int(gBkwTryAt.length())) || (ai.frame < gBkwTryAt[bkwUid]))
+		return false;
+	const int bkwDef = int(unit.circuitDef.id);
+	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || Catalog::gRezzer[bkwDef])
+		return false;
+	// a whole set the slice can finish is the election's own business
+	if ((st.step >= ELEC_STEPS - 1) && ElecAfford(ELEC_STEPS - 1))
+		return false;
+	Want@ bkwM = ProposeStep(0, unit);
+	Want@ bkwU = ProposeStep(6, unit);
+	if ((bkwM !is null) && (bkwM.value > 0.f))
+		bkwOut.insertLast(bkwM);
+	if ((bkwU !is null) && (bkwU.value > 0.f))
+		bkwOut.insertLast(bkwU);
+	if (bkwOut.length() == 0) {
+		gBkwTryAt[bkwUid] = ai.frame + 10 * SECOND;
+		++gBkwNone;
+		return false;
+	}
+	gBkwNextAt = ai.frame + SECOND;
+	++gBkwN;
+	return true;
+}
+
 void ElecLog()
 {
 	if (ai.frame < gNextElecLog)
@@ -1695,6 +1813,7 @@ void ElecLog()
 		+ " revisitS=" + formatFloat(gRevisitEma / float(SECOND), "", 0, 2)
 		+ " sliceUs=" + int(ElecFrameUs()) + " needUs=" + int(ElecSliceUs())
 		+ " credit=" + int(gElecCredit)
+		+ " mul=" + formatFloat(float(gBkwMul), "", 0, 2) + " direct=" + gBkwN + " directNone=" + gBkwNone   // apex-patch (local) 180
 		+ " lagSev=" + formatFloat(Perf::LagSeverity(), "", 0, 1)
 		+ " keep=" + gKeepMin + " offCrew=" + gOffCrewMin
 		+ " mexLoss=" + formatFloat(MexLossShare(), "", 0, 2) + " covPicked=" + gCovPicked
@@ -1706,6 +1825,11 @@ void ElecLog()
 			se += ((s == 0) ? "" : ",") + int(gStepEma[s]);
 		AiLog(se);
 	}
+	ConMinLog();   // apex-patch (local) 180: con-min once a minute, beside the elec-slice line
+	DrsLog();   // apex-patch (local) 201: decide-rest, before worstWaitS is reset below
+	gBkwN = 0;
+	gBkwNone = 0;
+	gBkwMul = 1.0;
 	gKeepMin = 0;
 	gOffCrewMin = 0;
 	gElecDone = 0;
@@ -1828,8 +1952,13 @@ array<int> gOffer1Kind(16, 0);
 // of their own and stay at 1 rather than borrow someone else's shortfall.
 float BudgetCatMult(int c)
 {
-	if ((c == CAT_METAL) || (c == CAT_ENERGY))
-		return Brain::BudgetMult(Brain::ECONOMY);
+	if ((c == CAT_METAL) || (c == CAT_ENERGY)) {
+		const float ecoM = Brain::BudgetMult(Brain::ECONOMY);
+		// apex-patch (local) 172: extractors, and energy while it is short, keep the old floor
+		if ((ecoM < Brain::BUDGET_MIN) && ((c == CAT_METAL) || (Eco::ECur() < 0.3f * Eco::EStor())))
+			return Brain::BUDGET_MIN;
+		return ecoM;
+	}
 	if (c == CAT_BP)
 		return Brain::BudgetMult(Brain::BUILDPOWER);
 	if (c == CAT_DEFENCE)
@@ -2171,9 +2300,322 @@ bool EcoOnly()
 	return ai.GetTunable("apex_eco_only", TUNE_ECO_ONLY) > 0.f;
 }
 
+// apex-patch (local) 201 (spec docs/superpowers/specs/2026-12-20-apex-repeat-decisions-design.md): BUILDERS DO NOT REPEAT A
+// DECISION THAT JUST FOUND NOTHING NEW. While at least apex_decide_rest_q builders queue for a decision (gElecQ), a builder
+// (never the commander or a rez bot, never one with a set part-way) that
+//   - rests (its last full decision ended "no positive want", see DrsNote) gets IdleFloor at once instead of an election, or
+//   - is idle again with the job (gIncTask) it took or confirmed in a full decision within apex_decide_keep_s, still alive, is
+//     given it back with no election,
+// unless a hard energy stall, the anti-air or defence emergency, or an enemy near it or its job's site ends the skip.
+// WHERE A DECISION IS ASKED: MakeTaskInner returns a held BUILDER task before Decide, so a confirmation inside
+// IBuilderTask::Reevaluate never gets here; the decisions that do are the idle hand's. A hand is idle with its job alive when the
+// DLL's OnUnitIdle dropped it (RemoveAssignee after 2 retries; the task is aborted past TASK_RETRIES), or when a script took it
+// off (RemoveUnit / AssignTask). The latter call DrsOffJob, which clears the stamp: the keep is positive evidence (stamp fresh, job
+// alive, hand idle and healthy, site quiet), and "taken off on purpose" is an explicit mark. The Reevaluate case
+// (ReelectTask is the job) is kept in DrsSkip should it ever reach here.
+// ACCEPTED: a job that appears while every helper rests is taken up to 60 s late, or at once by a builder that is not resting.
+// ACCEPTED: the skips do not publish a crew list (CrewPublish) and do not renew the 20 s.
+const int DRS_REAL = 0;      // what Decide returned is an order of the full decision (or the exit gave nothing)
+const int DRS_NOWANT = 1;    // the full decision ended "no positive want" (IdleFloor)
+const int DRS_REFUSED = 2;   // ...ended "all wants refused" (IdleFloor)
+const int DRS_KEEP = 3;      // a skip: the job in hand kept
+const int DRS_FLOOR = 4;     // a skip: the idle floor
+int gDrsOn = -1;
+int gDrsQ = 4;
+int gDrsRestF = 900;
+int gDrsKeepF = 600;
+array<int> gDrsDef(32001, -1);              // the def the row below belongs to (a reused id with another def clears it)
+array<int> gDrsRestTill(32001, -30000);     // frame the rest lasts to
+array<int> gDrsNoWant(32001, 0);            // full decisions in a row (1 or 2) that ended "no positive want"
+array<int> gDrsConfAt(32001, -30000);       // frame of the last full decision that took or confirmed the job in gIncTask
+array<IUnitTask@> gDrsLast(32001);          // what Decide last returned to this builder (the floor job, or its order)
+array<int> gDrsSame(32001, 0);              // times in a row the floor handed a resting idle hand the very job it already had
+int gDrsKeepFull = 0;                       // full decisions that ended by keeping the job in hand
+int gDrsExit = 0;
+int gDrsNilId = -1;
+int gDrsNilAt = -1;
+int gDrsEmAt = 0;
+bool gDrsEm = false;
+int gDrsFull = 0;
+int gDrsFloorSkip = 0;
+int gDrsKeepSkip = 0;
+int gDrsWoke = 0;
+int gDrsRepeat = 0;
+
+bool DrsOn()
+{
+	if (gDrsOn < 0) {
+		gDrsOn = (ai.GetTunable("apex_decide_rest", TUNE_DECIDE_REST) > 0.f) ? 1 : 0;
+		gDrsQ = int(ai.GetTunable("apex_decide_rest_q", TUNE_DECIDE_REST_Q));
+		gDrsRestF = int(ai.GetTunable("apex_decide_rest_s", TUNE_DECIDE_REST_S) * float(SECOND));
+		gDrsKeepF = int(ai.GetTunable("apex_decide_keep_s", TUNE_DECIDE_KEEP_S) * float(SECOND));
+	}
+	return gDrsOn > 0;
+}
+
+// A dead unit's id comes back on a new unit, or a finished unit starts: its rows start clean.
+void DrsForget(int id)
+{
+	if ((id < 0) || (id >= int(gDrsDef.length())))
+		return;
+	gDrsDef[id] = -1;
+	gDrsRestTill[id] = -30000;
+	gDrsNoWant[id] = 0;
+	gDrsConfAt[id] = -30000;
+	gDrsSame[id] = 0;
+	@gDrsLast[id] = null;
+}
+
+// A builder taken off its job on purpose without the job dying (RemoveUnit, AssignTask to another task: peel, stall interrupt,
+// let go, yard refuse, exit clear, one-turret switch, con help, wreck sweep): nothing here may hand the job back, and its rest
+// is over. Called at every such site that can touch a construction unit.
+void DrsOffJob(int id)
+{
+	if ((id < 0) || (id >= int(gDrsDef.length())))
+		return;
+	gDrsRestTill[id] = -30000;
+	gDrsConfAt[id] = -30000;
+	gDrsSame[id] = 0;
+	@gDrsLast[id] = null;
+}
+
+// D4, read once a second for the bot: a hard energy stall, or losses with no defence standing or ordered. (The anti-air
+// emergency is read by Decide itself, per ask, before the skip.)
+bool DrsEmergency()
+{
+	if (ai.frame < gDrsEmAt)
+		return gDrsEm;
+	gDrsEmAt = ai.frame + SECOND;
+	gDrsEm = HardEStall()
+			|| ((BleedM() > 0.f) && (DefenceValue() <= 0.f) && (DefenceInFlightM() <= 0.f));
+	return gDrsEm;
+}
+
+void DrsDropElec(CCircuitUnit@ unit)
+{
+	// a set that lapsed (ElecPending false) still sits in the queue until the pump prunes it, and would count towards the 4
+	if (ElecIdOk(unit) && (gElecOf[int(unit.id)] !is null))
+		ElecDrop(int(unit.id));
+}
+
+// The skips (D1-D4). null = take the full decision. Called by the full decision just before the election opens, after
+// the safety, stall-debt, crew and plan rungs, which run as before.
+IUnitTask@ DrsSkip(CCircuitUnit@ unit, bool aaRaw)
+{
+	const int uid = int(unit.id);
+	if ((uid < 0) || (uid >= int(gDrsDef.length())) || unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
+			|| Catalog::gRezzer[int(unit.circuitDef.id)])
+		return null;
+	if (ElecPending(unit))
+		return null;   // D1: this hand's own set is part-way and finishes
+	// D1: only while builders wait for a decision (not counting this hand's own lapsed entry, which DrsDropElec removes)
+	if (int(gElecQ.length()) - ((ElecIdOk(unit) && (gElecOf[uid] !is null)) ? 1 : 0) < gDrsQ)
+		return null;
+	const bool resting = gDrsRestTill[uid] > ai.frame;
+	// The task Reevaluate is confirming. MakeTaskInner returns a held BUILDER task before Decide, so in practice this is null and
+	// the keep below runs for an IDLE hand (the DLL's OnUnitIdle drops the assignee after 2 retries while the task lives on);
+	// the Reevaluate case is kept in case a build ever reaches here with it.
+	IUnitTask@ curT = aiBuilderMgr.ReelectTask();
+	IUnitTask@ incD = gIncTask[uid];
+	bool keepable = (incD !is null) && !incD.IsDead() && (incD.GetType() == Task::Type::BUILDER)
+			&& (ai.frame - gDrsConfAt[uid] <= gDrsKeepF)
+			&& ((curT is null) || (curT is incD));
+	if (keepable && (curT is null)) {
+		// an idle hand only: not on some other task, and not hurt enough for the DLL's retreat
+		IUnitTask@ utD = unit.task;
+		keepable = ((utD is null) || (utD.GetType() == Task::Type::IDLE))
+				&& (unit.GetHealthPercent() > unit.circuitDef.GetRetreat());
+	}
+	if (!resting && !keepable)
+		return null;
+	const double tDrs = Perf::T0();
+	// D4: what ends both at once
+	if (aaRaw || DrsEmergency() || Builder::SiteLiveHot(unit.GetPos(ai.frame))) {
+		if (resting) {
+			gDrsRestTill[uid] = -30000;
+			++gDrsWoke;
+		}
+		Perf::Add("dec.drsskip", tDrs);
+		return null;
+	}
+	if (keepable) {
+		// the job in hand goes back to the hand (or stays): alive and fresh (above), site on the map, quiet, and not a wet yard
+		// the hand cannot reach (maketask.as would refuse it after the decision). A hand taken off on purpose has no stamp left
+		// (DrsOffJob). The refused-order loop is bounded by the 20 s stamp, which a skip does not renew, and by the DLL: each idle
+		// drop counts in buildFails and the task is aborted past TASK_RETRIES (20); the young-return gate paces the asks.
+		const AIFloat3 ipD = incD.GetBuildPos();
+		if (OnMap(ipD) && !Builder::SiteHot(ipD) && !Builder::SiteLiveHot(ipD)
+				&& ((incD.buildDef is null) || !YardRefuse(unit, incD.buildDef, ipD))) {
+			DrsDropElec(unit);
+			++gDrsKeepSkip;
+			gDrsExit = DRS_KEEP;
+			Perf::Add("dec.drsskip", tDrs);
+			return incD;
+		}
+	}
+	if (!resting) {
+		Perf::Add("dec.drsskip", tDrs);
+		return null;
+	}
+	IUnitTask@ lastD = gDrsLast[uid];
+	IUnitTask@ fj = null;
+	if (curT !is null) {
+		// still working the floor job it was given: confirmed, no second floor call
+		const AIFloat3 fpD = curT.GetBuildPos();
+		if ((curT is lastD) && !curT.IsDead() && (!OnMap(fpD) || !Builder::SiteLiveHot(fpD)))
+			@fj = curT;
+	} else {
+		// idle. A floor job that is done, or that the DLL dropped while it lives on, is answered by a fresh floor; a deliberate
+		// removal has already ended the rest (DrsOffJob). The same live job handed back more than 3 times running (an order the
+		// engine keeps refusing) ends the rest: the election decides.
+		if (gDrsSame[uid] <= 3) {
+			@fj = IdleFloor(unit, "rest");
+			if (fj is null) {
+				gDrsNilId = uid;   // the floor had nothing at this frame: a "no positive want" exit in the same call need not ask again
+				gDrsNilAt = ai.frame;
+			} else if ((fj is lastD) && !fj.IsDead()) {
+				++gDrsSame[uid];
+			} else {
+				gDrsSame[uid] = 0;
+			}
+		}
+	}
+	if (fj is null) {
+		gDrsRestTill[uid] = -30000;   // the floor has nothing for it, or keeps handing it back a refused job: the rest is over
+		gDrsSame[uid] = 0;
+		++gDrsWoke;
+		Perf::Add("dec.drsskip", tDrs);
+		return null;
+	}
+	DrsDropElec(unit);
+	++gDrsFloorSkip;
+	gDrsExit = DRS_FLOOR;
+	Perf::Add("dec.drsskip", tDrs);
+	return fj;
+}
+
+// What the decision gave, recorded with its frame (D2, D3).
+void DrsNote(int uid, IUnitTask@ t)
+{
+	const int ex = gDrsExit;
+	gDrsExit = DRS_REAL;
+	if (ex == DRS_KEEP)
+		return;   // a skip does not renew the 20 s
+	if (ex == DRS_NOWANT) {
+		const bool again = gDrsNoWant[uid] > 0;
+		gDrsNoWant[uid] = again ? 2 : 1;
+		gDrsRestTill[uid] = ai.frame + (again ? 2 * gDrsRestF : gDrsRestF);
+		if (again)
+			++gDrsRepeat;
+		gDrsConfAt[uid] = -30000;
+		@gDrsLast[uid] = t;
+		return;
+	}
+	if ((ex == DRS_REFUSED) || (ex == DRS_FLOOR)) {
+		if (ex == DRS_REFUSED) {
+			gDrsNoWant[uid] = 0;
+			gDrsRestTill[uid] = -30000;
+		}
+		gDrsConfAt[uid] = -30000;
+		@gDrsLast[uid] = t;
+		return;
+	}
+	if (t is null)
+		return;
+	// a real order: the rest is over; the job is kept only when it is the one the election (or a crew join) put in gIncTask
+	gDrsNoWant[uid] = 0;
+	gDrsRestTill[uid] = -30000;
+	gDrsSame[uid] = 0;
+	gDrsConfAt[uid] = ((gIncTask[uid] is t) && (t.GetType() == Task::Type::BUILDER)) ? ai.frame : -30000;
+	@gDrsLast[uid] = t;
+}
+
+// Once a minute, from ElecLog (before it resets worstWaitS).
+void DrsLog()
+{
+	if (!DrsOn())
+		return;
+	AiLog(Factory::T() + "apex: decide-rest t=" + ai.teamId + " queue=" + gElecQ.length() + " full=" + gDrsFull
+		+ " floorSkip=" + gDrsFloorSkip + " keepSkip=" + gDrsKeepSkip + " keepFull=" + gDrsKeepFull + " woke=" + gDrsWoke
+		+ " repeatFloor=" + gDrsRepeat
+		+ " worstWaitS=" + formatFloat(float(gElecWorstWait) / float(SECOND), "", 0, 2));
+	gDrsFull = 0;
+	gDrsFloorSkip = 0;
+	gDrsKeepSkip = 0;
+	gDrsKeepFull = 0;
+	gDrsWoke = 0;
+	gDrsRepeat = 0;
+}
+
 IUnitTask@ Decide(CCircuitUnit@ unit)
 {
+	if ((unit is null) || (unit.circuitDef is null) || !DrsOn())
+		return DrsDecideBody(unit);
+	const int uid = int(unit.id);
+	if ((uid < 0) || (uid >= int(gDrsDef.length())) || unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
+			|| Catalog::gRezzer[int(unit.circuitDef.id)])
+		return DrsDecideBody(unit);   // the commander and the rez bots keep every decision
+	if (gDrsDef[uid] != int(unit.circuitDef.id)) {
+		DrsForget(uid);   // a new unit on a reused id
+		gDrsDef[uid] = int(unit.circuitDef.id);
+	}
+	gDrsExit = DRS_REAL;
+	IUnitTask@ drsT = DrsDecideBody(unit);
+	DrsNote(uid, drsT);
+	return drsT;
+}
+
+// apex-patch (local) 224: base extractors are upgraded before T2 converters (counters, switch, log)
+int gMfMoved = 0;
+int gMfMovedT1 = 0;   // apex-patch (local) 242 review: swaps made over a T1 converter (moved counts both tiers)
+int gMfFloor = 0;
+int gMfWaste = 0;
+int gMfLogAt = 0;
+
+// apex-patch (local) 224 review: the hand's live job is this converter (walking to it or building it); swapping it
+// for an upgrade would drop the job half done, the flip the sameJob keep below guards against
+int gMfKept = 0;
+bool MexFirstMidBuild(CCircuitUnit@ mfU, Want@ mfTop)
+{
+	const int mfId = int(mfU.id);
+	if ((mfId < 0) || (mfId >= int(gIncTask.length())) || (gIncTask[mfId] is null) || gIncTask[mfId].IsDead())
+		return false;
+	const CCircuitDef@ mfBd = gIncTask[mfId].buildDef;
+	if ((mfBd is null) || (mfTop.def is null) || (mfBd.id != mfTop.def.id))
+		return false;
+	++gMfKept;
+	MexFirstLog();
+	return true;
+}
+
+bool MexFirstOn()
+{
+	return ai.GetTunable("apex_mex_first", TUNE_MEX_FIRST) > 0.f;
+}
+
+// apex-patch (local) 242: [toggle 0/1] mex-first also covers T1 converters and a new mex as the candidate; 0 = 224 as before
+bool MexFirstT1On()
+{
+	return ai.GetTunable("apex_mex_first_t1", TUNE_MEX_FIRST_T1) > 0.f;
+}
+
+void MexFirstLog()
+{
+	if (ai.frame < gMfLogAt)
+		return;
+	gMfLogAt = ai.frame + 60 * SECOND;
+	if ((gMfMoved + gMfFloor + gMfWaste + gMfKept) > 0)
+		AiLog(Factory::T() + "apex: mexfirst t=" + ai.teamId + " moved=" + gMfMoved
+			+ " t1=" + gMfMovedT1 + " floor=" + gMfFloor + " metalWaste=" + gMfWaste + " kept=" + gMfKept);
+}
+
+IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
+{
 	if ((unit is null) || !unit.circuitDef.IsBuilder() || !unit.circuitDef.IsMobile())
+		return null;
+	if (CfHolds(unit))   // apex-patch (local) 113: the commander at the front takes no job
+		return null;
+	if (ChHolds(unit))   // apex-patch (local) 170: nor does one on a hunt
 		return null;
 	WantTestOffer(unit);
 	EcoSeatStat();
@@ -2236,6 +2678,11 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if (gw !is null)
 			return gw;
 	}
+	{
+		IUnitTask@ exbHold = Military::ExbKeep(unit);   // apex-patch (local) 194: he is clearing a factory's exit
+		if (exbHold !is null)
+			return exbHold;
+	}
 	// SEEN THEIR AIR WITH NOTHING THAT SHOOTS UP INTERRUPTS THE JOB
 	// (apexearth: "it should interrupt what we are currently doing as a
 	// builder. AA coverage is cheap and easy"). The panic below only reorders
@@ -2243,6 +2690,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// and never has one. Ends the moment the first tower stands.
 	bool aaEmerg = AatOn() ? AatPanic()
 			: (!ProtAnyComing(PROT_AA) && (Military::AirSeenEver() > 0.f));
+	const bool drsAaRaw = aaEmerg;   // apex-patch (local) 201: the emergency itself, before the claim below hands it to one builder
 	if (aaEmerg) {
 		const bool stale = (ai.frame - gAaClaimAt) > 20 * SECOND;
 		if ((gAaClaim == int(unit.id)) || (gAaClaim < 0) || stale) {
@@ -2283,7 +2731,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if (crewJob !is null)
 			return crewJob;
 	}
-	const bool planHand = BasePlanOn() && !aaEmerg && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
+	// apex-patch (local) 218: an outpost's hand never takes the home plan table's wants
+	const bool planHand = BasePlanOn() && !aaEmerg && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && (OgrAskSlot(unit) < 0);
 	if (planHand && !ElecPending(unit)) {
 		const double _tBp = Perf::T0();
 		BasePlanStep();
@@ -2305,7 +2754,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// builder with no id we can key on (there is no such thing, but the array
 	// is bounded) assembles in one call, exactly as the stack used to.
 	ElecLog();
+	// apex-patch (local) 201: the skips (D1-D4) -- the idle floor for a resting hand, the job in hand kept -- before an election opens
+	if (DrsOn()) {
+		IUnitTask@ drsSk = DrsSkip(unit, drsAaRaw);
+		if (drsSk !is null)
+			return drsSk;
+	}
 	int elecAt = ai.frame;
+	bool bkwWhole = true;   // apex-patch (local) 180: false for a direct job (BkwDirect)
 	array<Want@>@ wants;
 	if (!ElecIdOk(unit)) {
 		array<Want@> whole;
@@ -2315,7 +2771,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	} else {
 		Elec@ st = ElecOpen(unit);
 		ElecPump();   // costliest wait first, and this set is in the queue
-		if ((st.step < ELEC_STEPS - 1) || !ElecAfford(ELEC_STEPS - 1)) {
+		array<Want@> bkwW;   // apex-patch (local) 180: the direct job's wants, or empty
+		const bool bkwDirect = !aaEmerg && BkwDirect(unit, st, bkwW);   // the holder of the air-panic claim takes no direct job
+		if (!bkwDirect && ((st.step < ELEC_STEPS - 1) || !ElecAfford(ELEC_STEPS - 1))) {
 			if (st.step < ELEC_STEPS - 1)
 				++gElecPartial;
 			else
@@ -2323,16 +2781,23 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			Perf::Note("dec.partial");
 			return null;
 		}
-		gMexOpen = st.sMexOpen;    // the finish prices against SpotM() too
-		gLastSpotM = st.sSpotM;
-		@wants = st.wants;
+		if (bkwDirect) {
+			@wants = bkwW;   // apex-patch (local) 180: the proposers just set gMexOpen / gLastSpotM themselves
+			bkwWhole = false;
+		} else {
+			gMexOpen = st.sMexOpen;    // the finish prices against SpotM() too
+			gLastSpotM = st.sSpotM;
+			@wants = st.wants;
+		}
 		elecAt = st.startFrame;
 		if (ai.frame - elecAt > gElecWorstWait)
 			gElecWorstWait = ai.frame - elecAt;   // the number to read: assembly latency
 		ElecDrop(int(unit.id));
-		++gElecDone;
+		if (bkwWhole)
+			++gElecDone;
 	}
-	gElecFinishing = true;   // maketask.as charges the finish through ElecSpendRest
+	++gDrsFull;   // apex-patch (local) 201: a full decision reached its finish
+	gElecFinishing = bkwWhole;   // maketask.as charges the finish through ElecSpendRest; apex-patch (local) 180: not a direct job's short one, which would skew the finish estimate
 	CrewNoteRun();
 	// EXPOSURE IS A COST THE ASSET ITSELF PAYS. A want's return is reduced by
 	// the rate at which the thing is expected to be destroyed where it would
@@ -2400,12 +2865,27 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// a builder never idles while a positive want remains executable.
 	const double _tRank = Perf::T0();
 	array<Want@> ranked;
+	array<Want@> bgKeepW;   // apex-patch (local) 203
 	const bool esStrict = EcoSeatStrict();
+	const bool pbKeepOn = ai.GetTunable("apex_due_gun_pb_keep", TUNE_DUE_GUN_PB_KEEP) > 0.f;   // apex-patch (local) 276
+	array<Want@> pbKeptW;   // apex-patch (local) 276: due cannon wants the production pick would have dropped; only the 178 hoist may use them
 	for (uint i = 0; i < wants.length(); ++i) {
 		Want@ c = wants[i];
-		if ((c is null) || (c.value <= 0.f))
+		if ((c is null) || (c.value <= 0.f)) {
+			// apex-patch (local) 203: the elected seat's super cannon is hoisted for where it stands, not for its price (178); one the
+			// exposure charge or a thin gain priced at 0 would never reach the hoist (apex-patch (local) 276: a small positive one the
+			// production pick drops is kept in ranked instead, pbKeptW). It joins the list after the scoring, at a nothing of
+			// a value (the zero-want skip drops it unless it is the hoisted order), for a builder that may stand at its site.
+			if ((c !is null) && (c.kind == WK_SUPER) && (c.def !is null) && OnMap(c.pos) && BgOn() && RgnMine()
+					&& RgnDueDef(int(c.def.id)) && !RecentlyRefused(unit, c) && (BgBuilderWhy(unit, int(c.def.id), c.pos) == "")
+					&& !unit.HotRoadTo(c.pos))
+				bgKeepW.insertLast(c);
 			continue;
-		if (ProdBrainDrops(c))
+		}
+		// apex-patch (local) 276: the elected seat's due cannon is not crossed off by the production pick (the count rule owes it, not its price)
+		if (pbKeepOn && (c.kind == WK_SUPER) && (c.def !is null) && RgnMine() && RgnDueDef(int(c.def.id))) {
+			pbKeptW.insertLast(c);
+		} else if (ProdBrainDrops(c))
 			continue;
 		if (planHand && !BbFree(c.kind))
 			continue;
@@ -2445,6 +2925,10 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	NnTechNote(ranked);
 	T2EcoNoteOffer(unit, ranked);
 	LabNanoNoteRanked(ranked);
+	for (uint bgKi = 0; bgKi < bgKeepW.length(); ++bgKi) {   // apex-patch (local) 203: past NnScore, which would give it the list's mean
+		bgKeepW[bgKi].value = 0.000001f;
+		ranked.insertLast(bgKeepW[bgKi]);
+	}
 	const double _tNeed = Perf::T0();
 	// HOW MUCH CHOICE A HAND ACTUALLY HAS. 22% of decided metal is spent on a
 	// want with no rival, and a price cannot steer a decision with nothing to
@@ -2727,6 +3211,55 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	const bool convertPush = false;
 	bool superPush = false;
 	const bool upOwed = !aaPanic && UpgradeOwed(unit, ranked);
+	// apex-patch (local) 108f: the heavy first -- a hand that could build an owed heavy at a pressed front is offered no
+	// super (his 2026-12-11: "APEX bots are building LRPCs before building heavy T2 static defense").
+	if (!aaPanic && HfSuperHold(unit)) {
+		for (uint hsI = 0; hsI < ranked.length(); ) {
+			if ((ranked[hsI].kind == WK_SUPER) && (ranked[hsI].spotId != SC_ANTINUKE) && (ranked[hsI].spotId != SC_SPEND)
+				&& !((ranked[hsI].spotId == SC_GANTRY) && TeamGantIsHost() && GantFirstHold()))   // 140
+				ranked.removeAt(hsI);
+			else
+				++hsI;
+		}
+	}
+	// apex-patch (local) 140: while the team holds for its first gantry, no second advanced plant (teamgant.as)
+	// ...and no LRPC, silo or insurance anti-nuke, whatever path offered them (review 140)
+	// 177: the plants wait for our own gantry too; the other classes only for the team's
+	if (!aaPanic && AdvPlantHold()) {
+		const bool gfhTeam = GantFirstHold();
+		for (uint gfhI = 0; gfhI < ranked.length(); ) {
+			const int gfhK = ranked[gfhI].kind;
+			const int gfhSc = ranked[gfhI].spotId;
+			const bool gfhCls = gfhTeam && (gfhK == WK_SUPER) && ((gfhSc == SC_LRPC) || (gfhSc == SC_SILO)
+				|| ((gfhSc == SC_ANTINUKE) && !AntiThreatKnown(gfhSc)));
+			const bool gfhAdv = ((gfhK == WK_PLANT) || (gfhK == WK_TECH) || (gfhK == WK_SUPER)) && (ranked[gfhI].def !is null)
+				&& GfhAdvPlant(int(ranked[gfhI].def.id)) && (GfhOwnAdv() >= 1);
+			if ((gfhCls || gfhAdv) && (ranked[gfhI].def !is null)) {
+				GfhNoteHeld((gfhAdv ? "adv:" : (SuperName(gfhSc) + ":")) + ranked[gfhI].def.GetName());
+				ranked.removeAt(gfhI);
+			} else
+				++gfhI;
+		}
+	}
+	// apex-patch (local) 141: an Isthmus sea seat starts no T2 or T3 plant (gantry included) before its first yard is
+	// ordered (his 12-19: t5 put 3,865 metal into a T2 lab at 6.0 min with no yard). Assists are not touched.
+	if (!aaPanic && IsthYardHold()) {
+		int iyhN = 0;
+		for (uint iyhI = 0; iyhI < ranked.length(); ) {
+			const int iyhK = ranked[iyhI].kind;
+			if (((iyhK == WK_PLANT) || (iyhK == WK_TECH) || (iyhK == WK_SUPER)) && (ranked[iyhI].def !is null)
+				&& (GfhAdvPlant(int(ranked[iyhI].def.id)) || IsGantryDef(int(ranked[iyhI].def.id)))
+				// review 141: a sea seat that hosts the team gantry still builds it (140 caps the team's wait at 240 s)
+				&& !(IsGantryDef(int(ranked[iyhI].def.id)) && TeamGantIsHost()))
+			{
+				ranked.removeAt(iyhI);
+				++iyhN;
+			} else
+				++iyhI;
+		}
+		if (iyhN > 0)
+			IsthYardHoldNote(iyhN);
+	}
 	if (!aaPanic && !convertPush && (ai.GetTunable("apex_super_push", TUNE_SUPER_PUSH) > 0.f)) {
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
 			if (ranked[ri].kind != WK_SUPER)
@@ -2749,6 +3282,140 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				+ ((ranked[0].def is null) ? "?" : ranked[0].def.GetName())
 				+ " by " + unit.circuitDef.GetName() + " #" + unit.id);
 			break;
+		}
+	}
+	// apex-patch (local) 140: the host commits to the team's gantry while the team holds for it. Unlike the super-push
+	// it does not yield to an owed T2 eco upgrade: the hold is capped, and the gantry is what the team is waiting on.
+	if (!aaPanic && !superPush && TeamGantIsHost() && GantFirstHold()) {
+		for (uint gfpI = 0; gfpI < ranked.length(); ++gfpI) {
+			if ((ranked[gfpI].kind != WK_SUPER) || (ranked[gfpI].spotId != SC_GANTRY))
+				continue;
+			if (gfpI > 0) {
+				Want@ gfpW = ranked[gfpI];
+				ranked.removeAt(gfpI);
+				ranked.insertAt(0, gfpW);
+			}
+			superPush = true;
+			why = "gantfirst";
+			if (ai.frame >= gGfhPushAt) {
+				gGfhPushAt = ai.frame + 30 * SECOND;
+				AiLog(Factory::T() + "apex: gant-first t=" + ai.teamId + " push gantry:"
+					+ ((ranked[0].def is null) ? "?" : ranked[0].def.GetName())
+					+ " by=" + unit.circuitDef.GetName() + " #" + unit.id);
+			}
+			break;
+		}
+	}
+	// apex-patch (local) 150: a seat's own first gantry, once the team gantry stands (teamgant.as OwnT3Eligible)
+	if (!aaPanic && !superPush && OwnT3Eligible() && OwnT3Hoistable()) {
+		bool ot3Found = false;
+		for (uint ot3I = 0; ot3I < ranked.length(); ++ot3I) {
+			if ((ranked[ot3I].kind != WK_SUPER) || (ranked[ot3I].spotId != SC_GANTRY) || (ranked[ot3I].def is null))
+				continue;
+			if (ot3I > 0) {
+				Want@ ot3W = ranked[ot3I];
+				ranked.removeAt(ot3I);
+				ranked.insertAt(0, ot3W);
+			}
+			superPush = true;
+			why = "ownt3";
+			gOt3At = ai.frame + 2 * MINUTE;
+			ot3Found = true;
+			AiLog(Factory::T() + "apex: own-t3 t=" + ai.teamId + " def=" + ranked[0].def.GetName() + " why=ownt3 by="
+				+ unit.circuitDef.GetName() + " #" + unit.id);
+			break;
+		}
+		if (!ot3Found && (ai.frame >= gOt3LogAt)) {
+			gOt3LogAt = ai.frame + 60 * SECOND;
+			AiLog(Factory::T() + "apex: own-t3 t=" + ai.teamId + " def=- why=wait gantry=" + gGantryWhy);
+		}
+	}
+	// apex-patch (local) 186: a builder able to build the owed anti-nuke plant takes it ahead of its other jobs, as 177 does the gantry
+	// (want_plant.as AnPlantOwed returns it only while no teammate can supply and it has not given up)
+	if (!aaPanic && !superPush && MobAnSupplyOn() && (gApTarget > 0) && (gApStep != "con") && (ai.frame - gApOwedAt <= 15 * SECOND)) {
+		for (uint anhI = 0; anhI < ranked.length(); ++anhI) {
+			if ((ranked[anhI].kind != WK_PLANT) || (ranked[anhI].def is null) || (int(ranked[anhI].def.id) != gApTarget))
+				continue;
+			if (anhI > 0) {
+				Want@ anhW = ranked[anhI];
+				ranked.removeAt(anhI);
+				ranked.insertAt(0, anhW);
+			}
+			superPush = true;
+			why = "anplant";
+			if (ai.frame >= gNspHoistLogAt) {
+				gNspHoistLogAt = ai.frame + 30 * SECOND;
+				AiLog(Factory::T() + "apex: plant-an-first t=" + ai.teamId + " hoist def=" + ranked[0].def.GetName() + " by=" + unit.circuitDef.GetName() + " #" + unit.id);
+			}
+			break;
+		}
+	}
+	// apex-patch (local) 182: the spend mandate's plant is taken, not priced against the rest (want_super.as, FwdOn)
+	if (!aaPanic && !superPush && FwdOn()) {
+		for (uint fwdRi = 0; fwdRi < ranked.length(); ++fwdRi) {
+			if ((ranked[fwdRi].kind != WK_SUPER) || (ranked[fwdRi].spotId != SC_SPEND) || (ranked[fwdRi].def is null))
+				continue;
+			if (fwdRi > 0) {
+				Want@ fwdHoistW = ranked[fwdRi];
+				ranked.removeAt(fwdRi);
+				ranked.insertAt(0, fwdHoistW);
+			}
+			superPush = true;
+			why = "fwdplant";
+			break;
+		}
+	}
+	// apex-patch (local) 178: the elected seat orders the team's super cannon (biggun.as). Not pushable on its own: its bill
+	// is far past the super budget
+	if (!aaPanic && !superPush && RgnMine()) {
+		for (uint rgnI = 0; rgnI < ranked.length(); ++rgnI) {
+			if ((ranked[rgnI].kind != WK_SUPER) || (ranked[rgnI].def is null) || !RgnDueDef(int(ranked[rgnI].def.id)))   // apex-patch (local) 266: the due kind
+				continue;
+			// apex-patch (local) 203: a builder that may not stand at the site leaves the order to the next one
+			if (BgOn()) {
+				const string rgnNo = BgBuilderWhy(unit, int(ranked[rgnI].def.id), ranked[rgnI].pos);
+				if (rgnNo != "") {
+					BgSiteLog(int(ranked[rgnI].def.id), ranked[rgnI].pos, rgnNo);
+					continue;
+				}
+			}
+			if (rgnI > 0) {
+				Want@ rgnW = ranked[rgnI];
+				ranked.removeAt(rgnI);
+				ranked.insertAt(0, rgnW);
+			}
+			superPush = true;
+			why = "biggun";
+			for (uint pbCi = 0; pbCi < pbKeptW.length(); ++pbCi) {   // apex-patch (local) 276: an order the hoist took that the production pick would have dropped
+				if (pbKeptW[pbCi] is ranked[0]) {
+					++gRgnPbKeep;
+					break;
+				}
+			}
+			if (!BgOn()) {   // apex-patch (local) 203: with apex_big_guns the hold and the line come when the order is taken (below)
+				RgnOrdered();
+				AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " order " + ranked[0].def.GetName() + " at="
+					+ int(ranked[0].pos.x) + "," + int(ranked[0].pos.z) + " by=" + unit.circuitDef.GetName() + " #" + unit.id);
+			}
+			break;
+		}
+	}
+	// apex-patch (local) 276: a due cannon the hoist did not take (not elected, no site, an earlier push) is not an ordinary want: pre-276 it
+	// was not on the list at all, so it leaves ranked and the budget-hold snapshot here
+	if ((why != "biggun") && (pbKeptW.length() > 0)) {
+		for (uint pbRi = 0; pbRi < pbKeptW.length(); ++pbRi) {
+			for (uint pbRj = 0; pbRj < ranked.length(); ++pbRj) {
+				if (ranked[pbRj] is pbKeptW[pbRi]) {
+					ranked.removeAt(pbRj);
+					break;
+				}
+			}
+			for (uint pbSj = 0; pbSj < bdhSnap.length(); ++pbSj) {
+				if (bdhSnap[pbSj] is pbKeptW[pbRi]) {
+					bdhSnap.removeAt(pbSj);
+					break;
+				}
+			}
 		}
 	}
 	// COVER WHAT YOU JUST BUILT. A constructor that has just finished a mex is
@@ -2786,6 +3453,54 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				gComStayUntil = 0;
 				break;
 			}
+		}
+	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 123: Isthmus sea seat
+		Want@ isW = IsSeaWant(unit);
+		if (isW !is null) {
+			ranked.insertAt(0, isW);
+			why = (isW.kind == WK_PLANT) ? "isthsea" : "isthnano";
+			coverPush = true;
+		}
+	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 198: Isthmus sea seat beach defences
+		Want@ isbW = IsbWant(unit);
+		if (isbW !is null) {
+			ranked.insertAt(0, isbW);
+			why = "isthbeach";
+			coverPush = true;
+		}
+	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 126: Isthmus island outposts
+		Want@ ilW = IlWant(unit);
+		if (ilW !is null) {
+			ranked.insertAt(0, ilW);
+			why = "isthisle";
+			coverPush = true;
+		}
+	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 228: Isthmus plateaus claimed by the owner's air constructor
+		Want@ iplW = IplWant(unit);
+		if (iplW !is null) {
+			ranked.insertAt(0, iplW);
+			why = "isthplat";
+			coverPush = true;
+		}
+	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 132: Isthmus land seats enter the seas
+		Want@ sjW = SjWant(unit);
+		if (sjW !is null) {
+			ranked.insertAt(0, sjW);
+			why = "isthjoin";
+			coverPush = true;
+		}
+	}
+	if (!aaPanic && !superPush && !convertPush && !coverPush) {   // apex-patch (local) 113: his tower facing them
+		Want@ clW = CfLltWant(unit);
+		if (clW !is null) {
+			ranked.insertAt(0, clW);
+			why = "comllt";
+			coverPush = true;
 		}
 	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush) {
@@ -2899,6 +3614,169 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// THE BASE'S OWN FRONT (his 2026-10-04): while they are coming, medium and
 	// heavy lasers on the open base-edge slots facing them -- as many as the enemy
 	// army we have seen takes to stop (apex_def_trade) -- built by hands at home.
+	// apex-patch (local) 108: the front's heavy gun, then its screen of light T2 towers -- a floor for the team's front.
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && HfOn()) {   // review 108
+		HfRefresh();
+		if (gHfFrontOk) {
+			CCircuitDef@ hfGun = null;
+			AIFloat3 hfAt;
+			bool hfHeavy = false;
+			string hfWhy = "";   // 108c: which test refused, for the log
+			// 108c/d: up to the horizon of economic power (longer while pressed); energy income over it covers the
+			// gun's energy; no hard stall
+			const float hfHorizon = gHfPressed
+					? ai.GetTunable("apex_hfront_afford_pressed_s", TUNE_HFRONT_AFFORD_PRESSED_S)
+					: ai.GetTunable("apex_hfront_afford_s", TUNE_HFRONT_AFFORD_S);
+			const float hfCap = EcoPowerM() * hfHorizon;
+			const float hfEFlow = Eco::EInc() * hfHorizon;
+			if (HfHave() < HfWant()) {
+				CCircuitDef@ hfH = HfPick(unit, true);
+				if (hfH !is null) {
+					const int hfHd = int(hfH.id);
+					if (Catalog::gCostM[hfHd] > hfCap)
+						{ hfWhy = "cap:" + int(Catalog::gCostM[hfHd]) + ">" + int(hfCap); gHfPoorAt = ai.frame; }
+					else if ((HfOrdCount(true, 15 * SECOND) > 0) || (ai.frame - gHfTryAt < 10 * SECOND))   // 108 + review 108f: a refused try waits 10 s
+						hfWhy = "gap";
+					else if (hfEFlow < Catalog::gCostE[hfHd])
+						{ hfWhy = "energy:" + int(hfEFlow) + "<" + int(Catalog::gCostE[hfHd]); gHfPoorAt = ai.frame; }
+					else if (HardEStall())
+						{ hfWhy = "estall"; gHfPoorAt = ai.frame; }
+					else {
+						// apex-patch (local) 119: the slot is pinned and screened first; the heavy once its screens stand
+						CCircuitDef@ hpsS = HfPick(unit, false);
+						const int hpsStep = HfPreScreen(hfHd, hpsS, hfAt);   // 118: the def, for the marks
+						if (hpsStep < 0)
+							hfWhy = "noslot";
+						else if (hpsStep == 0) {
+							@hfGun = hfH;
+							hfHeavy = true;
+						} else if ((hpsStep == 1) && (hpsS !is null) && (Catalog::gCostM[int(hpsS.id)] <= hfCap)
+								&& (hfEFlow >= Catalog::gCostE[int(hpsS.id)]))
+							@hfGun = hpsS;   // a heavyscreen want: booked by HfNoteOrder as a screen
+						else
+							hfWhy = "prescreen-wait";
+					}
+				}
+			}
+			if ((hfGun is null) && (HfHave() >= HfWant())) {
+				CCircuitDef@ hfS = HfPick(unit, false);
+				if ((hfS !is null) && !HardEStall() && (Catalog::gCostM[int(hfS.id)] <= hfCap)
+					&& (hfEFlow >= Catalog::gCostE[int(hfS.id)]) && HfScreenSpot(hfAt, int(hfS.id)))   // 108d: as the heavy; 118: def
+					@hfGun = hfS;
+			}
+			if (hfGun !is null) {
+				const int hfD = int(hfGun.id);
+				Want@ hfW = Want();
+				hfW.kind = WK_PROTECT;
+				hfW.spotId = PROT_DEF;
+				@hfW.def = hfGun;
+				hfW.pos = hfAt;
+				hfW.posted = true;
+				const AIFloat3 hfUAt = unit.GetPos(ai.frame);
+				const float hfSpd = Catalog::gSpeed[int(unit.circuitDef.id)];
+				ValueOf(hfD, 1.f, (hfSpd > 1.f) ? (hfUAt.distance2D(hfAt) / hfSpd) : 30.f,
+						Catalog::gBuildPower[int(unit.circuitDef.id)], hfW, true);
+				ranked.insertAt(0, hfW);   // 108f: booked (HfNoteOrder) when it executes, not here
+				gHfTryAt = ai.frame;   // review 108f: the try itself throttles the next
+				why = hfHeavy ? "heavyfront" : "heavyscreen";
+				coverPush = true;
+				HfLog(hfHeavy ? "heavy-front" : "heavy-screen", hfGun.GetName(), hfAt, true);
+			} else if (hfWhy.length() > 0) {   // 108c: a hand that could build one, and why it did not
+				HfLog("heavy-front", "none:" + hfWhy, gHfFront, false);
+			}
+		}
+	}
+	// apex-patch (local) 249: rung 3 of the spill ladder: the front's dome, then its turrets (SpfrWant, protect_wall.as)
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && HfOn()) {
+		Want@ spfrHoist = SpfrWant(unit);
+		if (spfrHoist !is null) {
+			ranked.insertAt(0, spfrHoist);
+			why = "spillfront";
+			coverPush = true;
+		}
+	}
+	// apex-patch (local) 250: rung 4 of the spill ladder: an outpost hand's kit, a T2 plant first, then a fusion-class generator (SpoWant, outpost_grow.as)
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && (OgrAskSlot(unit) >= 0)) {
+		Want@ spoHoist = SpoWant(unit);
+		if (spoHoist !is null) {
+			ranked.insertAt(0, spoHoist);
+			why = "spilloutpost";
+			coverPush = true;
+		}
+	}
+	// apex-patch (local) 111: a stronger tower where enemy ground units have been killing our buildings
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && LwOn()) {
+		LwRefresh();
+		CCircuitDef@ lwGun = gLwOk ? LwPick(unit) : null;
+		if (lwGun !is null) {
+			const int lwD = int(lwGun.id);
+			const float lwHor = ai.GetTunable("apex_hfront_afford_s", TUNE_HFRONT_AFFORD_S);   // 108d's tests
+			string lwWhy = "";
+			if (Catalog::gCostM[lwD] > EcoPowerM() * lwHor)
+				lwWhy = "cap";
+			else if (Eco::EInc() * lwHor < Catalog::gCostE[lwD])
+				lwWhy = "energy";
+			else if (HardEStall())
+				lwWhy = "estall";
+			else if (LwOrdRecent(20 * SECOND) > 0)
+				lwWhy = "gap";
+			if (lwWhy.length() == 0) {
+				Want@ lwW = Want();
+				lwW.kind = WK_PROTECT;
+				lwW.spotId = PROT_DEF;
+				@lwW.def = lwGun;
+				lwW.pos = gLwSpot;
+				lwW.posted = true;
+				const AIFloat3 lwUAt = unit.GetPos(ai.frame);
+				const float lwSpd = Catalog::gSpeed[int(unit.circuitDef.id)];
+				ValueOf(lwD, 1.f, (lwSpd > 1.f) ? (lwUAt.distance2D(gLwSpot) / lwSpd) : 30.f,
+						Catalog::gBuildPower[int(unit.circuitDef.id)], lwW, true);
+				ranked.insertAt(0, lwW);
+				LwNoteOrder(gLwSpot);
+				why = "leaktower";
+				coverPush = true;
+				LwLog(lwGun.GetName(), true);
+			} else {
+				LwLog("none:" + lwWhy, false);
+			}
+		}
+	}
+	// apex-patch (local) 159: a tower on the rim where raids came from, by the leak tower's forced path
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && RdpOn()) {
+		RdpRefresh();
+		CCircuitDef@ rpxGun = null;
+		if (gRdpOk)
+			@rpxGun = RdpPick(unit);
+		if ((rpxGun !is null) && !CrewIsField(unit)
+			&& (WalkSecTo(unit, gRdpPos) <= ai.GetTunable("apex_conv_floor_walk_s", TUNE_CONV_FLOOR_WALK_S))) {
+			const int rpxD = int(rpxGun.id);
+			const float rpxHor = ai.GetTunable("apex_hfront_afford_s", TUNE_HFRONT_AFFORD_S);
+			string rpxWhy = "";
+			if (Catalog::gCostM[rpxD] > EcoPowerM() * rpxHor)
+				rpxWhy = "cap";
+			else if (Eco::EInc() * rpxHor < Catalog::gCostE[rpxD])
+				rpxWhy = "energy";
+			else if (HardEStall())
+				rpxWhy = "estall";
+			if (rpxWhy.length() == 0) {
+				Want@ rpxW = Want();
+				rpxW.kind = WK_PROTECT;
+				rpxW.spotId = PROT_DEF;
+				@rpxW.def = rpxGun;
+				rpxW.pos = gRdpPos;
+				rpxW.posted = true;
+				const AIFloat3 rpxUAt = unit.GetPos(ai.frame);
+				const float rpxSpd = Catalog::gSpeed[int(unit.circuitDef.id)];
+				ValueOf(rpxD, 1.f, (rpxSpd > 1.f) ? (rpxUAt.distance2D(gRdpPos) / rpxSpd) : 30.f,
+						Catalog::gBuildPower[int(unit.circuitDef.id)], rpxW, true);
+				ranked.insertAt(0, rpxW);
+				RdpNoteOrder();
+				why = "raidpost";
+				coverPush = true;
+				RdpLog(uint(gRdpSec * 2 + gRdpDom), gRdpPos, gRdpHave, gRdpMax, rpxGun.GetName(), "order");
+			}
+		}
+	}
 	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && BaseFrontOn() && PlantFramed()) {
 		BaseFrontRefresh();
 		const AIFloat3 uAt = unit.GetPos(ai.frame);
@@ -3271,6 +4149,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// offered guns, AA, sensors or supers; the field crew and the basic hands
 	// keep building defence.
 	if (!floorPush && !aaPanic && !superPush && !edFieldDraw && CrewSplitOn()
+		&& !(coverPush && HfKeepWhy(why))   // apex-patch (local) 108f
 		&& ReachesCeiling(int(unit.circuitDef.id))
 		&& !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 	{
@@ -3284,7 +4163,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			for (uint i = 0; i < ranked.length(); ) {
 				const int k = ranked[i].kind;
 				if ((k == WK_PROTECT) || (k == WK_SENSE) || (k == WK_AIRDEF)
-					|| (k == WK_SUPER) || (k == WK_TEETH))
+					|| ((k == WK_SUPER) && (ranked[i].spotId != SC_SPEND) && !((OspAskSlot(unit) >= 0) && (OspWantClass(ranked[i]) >= 0)))   // apex-patch (local): spend mandate stays; 221: so does a tech 2 outpost hand's gantry, anti-nuke or silo
+					|| (k == WK_TEETH))
 					ranked.removeAt(i);
 				else
 					++i;
@@ -3293,9 +4173,68 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	}
 	// Not while energy is the bottleneck (his 11-02 watch game: the first constructor started a nano at 1:17 in an
 	// energy stall and every hand slowed with it); the priced draw buys the generator, and the floor returns after.
+	bool rfPush = false;   // apex-patch (local) 239: the reactor floor, ahead of the converter floor
 	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !HardEStall()) {
+		for (uint rfRi = 0; rfRi < ranked.length(); ++rfRi) {
+			if ((ranked[rfRi].kind != WK_ENERGY) || (ranked[rfRi].spotId != EN_REACTOR))
+				continue;
+			// ACCEPTED: reactor wanted but Take fails -> repeated asks, counted in the reactor-floor log
+			if (rfRi > 0) {
+				Want@ rfHw = ranked[rfRi];
+				ranked.removeAt(rfRi);
+				ranked.insertAt(0, rfHw);
+			}
+			for (uint rfNi = 1; rfNi < ranked.length(); ++rfNi) {   // the nano floor stays next, should the reactor's Take fail
+				if ((ranked[rfNi].kind != WK_NANO) || ((ranked[rfNi].spotId != NS_FLOOR) && (ranked[rfNi].spotId != NS_YARDFLOOR)))
+					continue;
+				if (rfNi > 1) {
+					Want@ rfNw = ranked[rfNi];
+					ranked.removeAt(rfNi);
+					ranked.insertAt(1, rfNw);
+				}
+				break;
+			}
+			floorPush = true;
+			rfPush = true;
+			why = "reactorfloor";
+			break;
+		}
+	}
+	bool cvfPush = false;   // apex-patch (local) 147: the converter floor, ahead of the nano floor
+	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !rfPush && !HardEStall()) {   // apex-patch (local) 239: !rfPush
+		for (uint cvfRi = 0; cvfRi < ranked.length(); ++cvfRi) {
+			if ((ranked[cvfRi].kind != WK_CONVERT) || ((ranked[cvfRi].spotId != CV_FLOOR) && (ranked[cvfRi].spotId != CV_GUNSTORE)))   // apex-patch (local) 244: a tracked gun store is hoisted like the floor
+				continue;
+			const bool cvfGun = (ranked[cvfRi].spotId == CV_GUNSTORE);   // apex-patch (local) 244
+			if (cvfRi > 0) {
+				Want@ cvfHw = ranked[cvfRi];
+				ranked.removeAt(cvfRi);
+				ranked.insertAt(0, cvfHw);
+			}
+			for (uint cvfNi = 1; cvfNi < ranked.length(); ++cvfNi) {   // the nano floor stays next, should the converter's Take fail
+				if ((ranked[cvfNi].kind != WK_NANO) || ((ranked[cvfNi].spotId != NS_FLOOR) && (ranked[cvfNi].spotId != NS_YARDFLOOR)))   // apex-patch (local) 183
+					continue;
+				if (cvfNi > 1) {
+					Want@ cvfNw = ranked[cvfNi];
+					ranked.removeAt(cvfNi);
+					ranked.insertAt(1, cvfNw);
+				}
+				break;
+			}
+			floorPush = true;
+			cvfPush = true;
+			why = cvfGun ? "gunstore" : "convfloor";   // apex-patch (local) 244
+			if (cvfGun && (ai.frame >= gGstLogAt) && (ranked[0].def !is null)) {   // apex-patch (local) 244: once per 30 s
+				gGstLogAt = ai.frame + 30 * SECOND;
+				AiLog(Factory::T() + "apex: gunstore t=" + ai.teamId + " def=" + ranked[0].def.GetName()
+					+ " gap=" + int(GunStoreNeedE() - Eco::EStor()) + " prog=" + NnF(gGunProg, 2) + " by=" + unit.circuitDef.GetName());
+			}
+			break;
+		}
+	}
+	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !cvfPush && !rfPush && !HardEStall()) {   // apex-patch (local) 239: the reactor hoist is not undone by the nano floor
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
-			if ((ranked[ri].kind != WK_NANO) || (ranked[ri].spotId != NS_FLOOR))
+			if ((ranked[ri].kind != WK_NANO) || ((ranked[ri].spotId != NS_FLOOR) && (ranked[ri].spotId != NS_YARDFLOOR)))   // apex-patch (local) 183: a yard's minimum is a floor too
 				continue;
 			if (ri > 0) {
 				Want@ fw = ranked[ri];
@@ -3350,10 +4289,16 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		openPush = true;
 		why = "open";
 	}
+	bool xaFirst = false;   // apex-patch (local) 107: an expander's safe free spot goes first
+	if (!defRole && !aaPanic && !superPush && !coverPush && !openPush && !floorPush && !convertPush
+		&& XaMexFirst(unit, ranked)) {   // review 107: never over another hoist's obligation
+		xaFirst = true;
+		why = "aircon-expand";
+	}
 	Perf::Add("dec.roles", _tRoles);
 	const double _tDraw = Perf::T0();
 	@gDrawDefJoin = edDj;
-	if ((ranked.length() > 1) && !aaPanic && !superPush && !coverPush && !floorPush && !convertPush && !openPush)
+	if ((ranked.length() > 1) && !aaPanic && !superPush && !coverPush && !floorPush && !convertPush && !openPush && !xaFirst)   // apex-patch (local) 107
 		if (CategoryDraw(unit, ranked, 0, elecAt))
 			why = gDrawLadderTaken ? "ladder" : "draw";
 	// A hoisted nano or defence want pays the budget hold; held, the election is the draw.
@@ -3361,7 +4306,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// defjoin names. The emergencies stand.
 	if ((bdhSnap.length() > 1) && (ranked.length() > 0) && (why != "draw") && (why != "ladder")
 		&& (why != "estall") && (why != "aa") && (why != "defpanic") && (why != "penned")
-		&& (why != "cover"))
+		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen") && (why != "spillfront")   // 108: a floor, not a ticket
+		&& (why != "leaktower") && (why != "raidpost") && (why != "comllt") && (why != "isthbeach") && (why != "isthplat"))   // 111: likewise; review 113: his tower too; 159; 198; 228
 	{
 		const int hk = ranked[0].kind;
 		if (((hk == WK_NANO) && !Brain::BudgetHoldPasses(Brain::BDH_BPHOIST, Brain::BUILDPOWER, uint(unit.id)))
@@ -3440,7 +4386,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// rush"): while their army reaches and beats ours sooner than the lab fills the gap (danger.as breach), the same
 	// hands make army -- at +0 vs hard_aggressive our labs made 50-80% of theirs per lab, metal banked 700-1000.
 	const bool rushCom = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
-	if ((ranked.length() > 0) && !aaPanic && (why != "estall") && ((StrikePhase() == SK_BUILD) || DangerAssistNow())
+	if ((ranked.length() > 0) && !aaPanic && (why != "estall") && !(coverPush && (HfKeepWhy(why) || IsSeaWhy(why)))   // 108f; 193
+		&& ((StrikePhase() == SK_BUILD) || DangerAssistNow())
 		&& (rushCom || (Builder::gHomeSet
 			&& (unit.GetPos(ai.frame).distance2D(Builder::gHomePos) <= COM_HOME_REACH)
 			&& (UnservedLineSpend() > 0.5f)
@@ -3475,6 +4422,111 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			ranked.insertAt(0, aw);
 			if (rushCom) ++gComRushAssist; else ++gConRushAssist;
 			why = "rushlab";
+		}
+	}
+	// apex-patch (local) 142 (spec docs/superpowers/specs/2026-12-19-apex-gantry-guard-crew-design.md): while the team's gantry rises, the host's commander helps
+	// build it, a neighbour seat's constructor sends a hand to it, and the host's own hands put up its towers (why
+	// gantcom, gantcrew, gantguard). Not over an air panic, the energy-stall answer or a hard stall.
+	if (!aaPanic && (why != "estall") && !HardEStall() && !(BgOn() && (why == "biggun"))) {   // apex-patch (local) 203: not over the elected seat's super cannon order
+		const bool ggcCom = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
+		Want@ ggcW = null;
+		if (ggcCom)
+			@ggcW = GgcComAssist(unit);
+		else {
+			@ggcW = ProposeGantCrew(unit);
+			if (ggcW.kind != WK_ASSIST)
+				@ggcW = GgcTowerWant(unit);
+		}
+		if ((ggcW !is null) && ((ggcW.kind == WK_ASSIST) || (ggcW.kind == WK_PROTECT))) {
+			ranked.insertAt(0, ggcW);
+			if (ggcW.kind == WK_PROTECT) {
+				why = "gantguard";
+				coverPush = true;
+			} else
+				why = ggcCom ? "gantcom" : "gantcrew";
+		}
+	}
+	// apex-patch (local) 203 (D4): the team's rising super cannon takes the hands the ordinary draw would have used, after
+	// the front turret work, the gantry crew and the panic rules above
+	if ((BgOn() || TgpOn()) && (why == "draw") && !aaPanic && !superPush && !coverPush && !floorPush && !cvfPush && !HardEStall()) {
+		Want@ bgcW = ProposeBigGunCrew(unit);
+		if ((bgcW !is null) && (bgcW.kind == WK_ASSIST)) {
+			ranked.insertAt(0, bgcW);
+			why = "bgcrew";
+		}
+	}
+	if (!aaPanic && !superPush && !coverPush && (why != "estall") && !HardEStall()) {   // apex-patch (local) 149: the T2 yard and naval upgrades
+		Want@ sevW = SeaT2YardWant(unit);
+		const bool sevYard = (sevW !is null);
+		if (sevW is null)
+			@sevW = SeaUpWant(unit);
+		if (sevW !is null) {
+			ranked.insertAt(0, sevW);
+			why = sevYard ? "seat2" : "seaup";
+			coverPush = true;
+		}
+	}
+	if (!aaPanic && !superPush && !coverPush && (why != "estall") && !HardEStall()) {   // apex-patch (local) 145: sea growth while the bank is rich
+		Want@ sgW = SeaGrowWant(unit);
+		if (sgW !is null) {
+			ranked.insertAt(0, sgW);
+			why = "seagrow";
+			coverPush = true;
+		}
+	}
+	// apex-patch (local) 224: a builder about to build a T2 converter upgrades a base extractor on its own list first,
+	// unless metal is floating. After every hoist above, before the decide log reads top/next.
+	if (MexFirstOn() && !aaPanic && !superPush && !coverPush && !defRole && (ranked.length() > 1)
+		&& (ranked[0].kind == WK_CONVERT) && (ranked[0].def !is null)
+		&& (ranked[0].spotId != CV_GUNSTORE)   // apex-patch (local) 244: a tracked gun store stays first
+		&& ((ConvFloorTier(int(ranked[0].def.id)) == 2)
+			// apex-patch (local) 242: the T1 converter (floor included) also yields to a base mex or upgrade
+			|| (MexFirstT1On() && (ConvFloorTier(int(ranked[0].def.id)) == 1)))
+		&& !MexFirstMidBuild(unit, ranked[0]))   // apex-patch (local) 224 review: a converter already in hand is finished
+	{
+		CrewRefresh();   // homeR current (5 s clock)
+		int mfI = -1;
+		for (uint mfJ = 1; mfJ < ranked.length(); ++mfJ) {
+			// apex-patch (local) 242: a new mex (WK_MEX) counts as well as an upgrade, with the switch on
+			if (((ranked[mfJ].kind == WK_MEXUP) || (MexFirstT1On() && (ranked[mfJ].kind == WK_MEX)))
+				&& ((ranked[mfJ].kind == WK_MEXUP) || (ranked[mfJ].value > 0.f))   // apex-patch (local) 242 review: a new-extractor candidate must be worth doing; 224's upgrade path unchanged
+				&& !FieldSite(ranked[mfJ].pos)) {
+				mfI = int(mfJ);
+				break;
+			}
+		}
+		if (mfI > 0) {
+			if (MetalWasting()) {
+				++gMfWaste;
+			} else {
+				const bool mfFloor = (ranked[0].spotId == CV_FLOOR);
+				const CCircuitDef@ mfW0 = ranked[0].def;   // the converter being displaced (before the move)
+				Want@ mfW = ranked[uint(mfI)];
+				ranked.removeAt(uint(mfI));
+				ranked.insertAt(0, mfW);
+				why = "mexfirst";
+				++gMfMoved;
+				if (ConvFloorTier(int(mfW0.id)) == 1)   // apex-patch (local) 242 review: T1 swaps counted apart
+					++gMfMovedT1;
+				if (mfFloor)
+					++gMfFloor;
+			}
+		}
+		MexFirstLog();
+	}
+	// apex-patch (local) 252: a seat with no plant that makes a hand able to build a construction turret, and none in flight, puts that
+	// plant first, over every hoist above (aa, ownt3, the converter floor, the spill rungs). After the last of them, so none moves it.
+	// Not over a live stall, defence, pen or cover hoist (they are the emergencies below). The hand is taken off a job in hand
+	// as any non-emergency hoist is: it waits only while hoistWaits holds (a walk to a live job the want does not outbid).
+	if ((why == "estall") || (why == "defpanic") || (why == "penned") || (why == "cover")) {
+		if (NhdPlantFirstOn() && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && NhdNoPlant())
+			NhdPfLog("emergency", "-", unit);
+	} else {
+		Want@ pfW = NhdPlantFirstWant(unit);
+		if (pfW !is null) {
+			ranked.insertAt(0, pfW);
+			floorPush = true;
+			why = "plantfirst";
 		}
 	}
 	Want@ top = (ranked.length() > 0) ? ranked[0] : null;
@@ -3541,6 +4593,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				const bool keepOnDraw = ai.GetTunable("apex_keep_on_draw", 1.f) > 0.f;
 				const bool hoistWaits = HoistWaitsOn() && OnMap(ip) && !Builder::SiteHot(ip)
 						&& (!drawn || keepOnDraw)
+						&& !((why == "isthsea") && IsSeaWhy(why))   // apex-patch (local) 193: the first yard does not wait
+						&& !(BgOn() && (why == "biggun"))   // apex-patch (local) 203: the elected seat's super cannon is priced near 0 and never outbid the job in hand: its order died here silently
 						&& (remK > bdK + 64.f)
 						&& (top.value / ((top.nnMult > 0.f) ? top.nnMult : 1.f) <= incNow);
 				if (hoistWaits) {
@@ -3558,7 +4612,11 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 						&& OnMap(ip) && !Builder::SiteHot(ip);
 				if (sameJob)
 					++gSameJobKeep;
-				const bool dropped = !onCrew && !hoistWaits && !gunHeld && !sameJob;
+				// apex-patch (local) 203: the super cannon order does not take the only hands of our own frame that is over a quarter built
+				// (another hand of the seat takes the order), nor a gun job (gunHeld above, which holds the emergency ones too)
+				const bool bgOwnHold = BgOn() && (why == "biggun") && (inc.target !is null) && (Requests::Workers(inc) <= 1)
+						&& (Requests::Progress(inc) > 0.25f);
+				const bool dropped = !onCrew && !hoistWaits && !gunHeld && !sameJob && !bgOwnHold;
 				if (dropped) {
 					if (Requests::OrderReleaseOn()) {
 						const int li = Requests::LiveIndex(inc);
@@ -3579,6 +4637,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 							+ " kept=" + gKeepJob + " hoistWait=" + gHoistWaitN + " gunHeld=" + gGunHeldN
 							+ " sameType=" + gSameTypeKeep + " sameJob=" + gSameJobKeep);
 					}
+					++gDrsKeepFull;   // apex-patch (local) 201: a full decision that ended by keeping the job
+					if (BgOn() && (why == "biggun"))   // apex-patch (local) 203 (D6): the order the hoist wanted is left to another hand
+						BgRefusedLog(unit, top, gunHeld ? "keep-gun" : (bgOwnHold ? "keep-frame" : (sameJob ? "keep-same" : (onCrew ? "keep-crew" : "keep-job"))));
 					return inc;
 				}
 			}
@@ -3610,7 +4671,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	}
 	// THE SEAT PLAN DECIDES (apex_seat_plan 1; todo/seat-plan.md): its job for this hand, unless an emergency or a
 	// defence kind under its share holds it; an economy start the plan did not admit is not taken.
-	if (SeatPlanOn() && !emergency) {
+	if (SeatPlanOn() && !emergency && (why != "plantfirst") && !(BgOn() && (why == "biggun"))) {   // apex-patch (local) 203: the plan's job does not replace the big cannon's order
 		SeatPlanUpdate();
 		IUnitTask@ planT = SeatPlanDispatch(unit, ranked, top);
 		if (planT !is null)
@@ -3623,6 +4684,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			AiLog("apex: decide " + unit.circuitDef.GetName() + " #" + unit.id
 				+ " -> floor (no positive want)");
 		}
+		gDrsExit = DRS_NOWANT;   // apex-patch (local) 201: starts the rest (DrsNote)
+		if ((gDrsNilId == int(unit.id)) && (gDrsNilAt == ai.frame))
+			return null;   // 201: DrsSkip asked the floor for this hand in this very frame and it had nothing
 		return IdleFloor(unit, "no positive want");
 	}
 
@@ -3702,7 +4766,10 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		// Not a job where he already stands: the leash guards the walk out,
 		// and refusing it sent him home from the water with the tube unbuilt.
 		// ...except a claim where nothing can kill him (his 2026-10-05), escorted.
-		if (isComm && ComLeashed(unit, ranked[i], ranked[i].pos)) {
+		// apex-patch (local) 129: 123's sea yard is at a spot the user named, up to 2,600 from home (seat 5): the leash
+		// refused all three tries and seat 5 never opened at sea (2026-12-18 game).
+		const bool isSeaYard = (depth == 0) && ((why == "isthsea") || IsSeaWhy(why));   // 193: and its turrets
+		if (isComm && !isSeaYard && ComLeashed(unit, ranked[i], ranked[i].pos)) {
 			if (ai.frame >= gComFwdLogAt + 30 * SECOND) {
 				gComFwdLogAt = ai.frame;
 				AiLog("apex: com-fwd skip t=" + ai.teamId + " "
@@ -3716,7 +4783,14 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		}
 		// A want priced at nothing is not built (his 12-05): the fall-through took a tech want at v=0.00 once everything
 		// above it was refused, and raised an air plant at minute 2.5.
-		if (!refused && (ranked[i].value * 1000.f < 0.005f)) {
+		// apex-patch (local) 120: a forced front tower (108's heavy and screen, 111's leak tower, 113's commander LLT) is
+		// hoisted for where it stands, not for its price, and is often priced at exactly 0: skipped here, it was never
+		// booked and the next hand was sent again (2026-12-18: 158 of 213 heavy and 85 of 124 screen hoists dropped).
+		const bool isKeep = (depth == 0) && coverPush && (IsSeaWhy(why) || (why == "isthbeach"));   // apex-patch (local) 193: the sea seat's yard and turrets; 198: and its beach turrets
+		const bool fzKeep = isKeep || ((depth == 0) && coverPush && HfKeepWhy(why)
+				&& (ai.GetTunable("apex_front_zero_keep", TUNE_FRONT_ZERO_KEEP) > 0.f))
+				|| ((depth == 0) && superPush && (why == "biggun") && BgOn());   // apex-patch (local) 203 (D2): the hoisted super cannon is priced near 0 and was dropped here, never ordered
+		if (!refused && !fzKeep && (ranked[i].value * 1000.f < 0.005f)) {
 			if (ai.frame >= gNextZeroWantLog) {
 				gNextZeroWantLog = ai.frame + 30 * SECOND;
 				AiLog("apex: zero-want skip t=" + ai.teamId + " " + KindName(ranked[i].kind) + " by " + unit.circuitDef.GetName());
@@ -3724,7 +4798,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			refused = true;
 		}
 		// The hoists insert after the ranking filtered; the seat's limit holds for them too.
-		if (!refused && EcoSeatStrict() && !EcoSeatKeeps(ranked[i])) {
+		if (!refused && !isKeep && EcoSeatStrict() && !(ranked[i] is gIlLast) && !(ranked[i] is gSjLast) && !(ranked[i] is gIplLast) && !EcoSeatKeeps(ranked[i])) {   // 126: island wants kept; 228: and the plateau claim
 			EcoSeatRefuse(ranked[i]);
 			refused = true;
 		}
@@ -3734,6 +4808,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			gExecWhy = (depth == 0) ? why : "fall";
 			gExecRunnerV = (ranked.length() > 1) ? ranked[1].value : 0.f;
 			gExecWantV = ranked[i].value;
+			if (isKeep)
+				IsSeaTried(why);   // 193
 			@t = ExecuteWant(unit, ranked[i]);
 			if (t !is null)
 				BoardStarted(ranked[i], t);
@@ -3749,8 +4825,13 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				&& (curT.GetType() == Task::Type::BUILDER) && (t.GetType() == Task::Type::BUILDER)
 				&& (curT.GetBuildType() == t.GetBuildType()))
 			{
-				if ((Requests::Workers(t) == 0) && (t.target is null))
+				if ((Requests::Workers(t) == 0) && (t.target is null)) {
+					const bool bgPrevRel = Requests::gReleasing;   // apex-patch (local) 203: a fresh duplicate dropped here is no failed site
+					if (BgOn())
+						Requests::gReleasing = true;
 					t.Abort();
+					Requests::gReleasing = bgPrevRel;
+				}
 				@t = curT;
 				++gSameTypeKeep;
 			}
@@ -3762,6 +4843,57 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		}
 		if (t !is null) {
 			T2EcoNoteExec(unit, ranked[i], (depth == 0) ? why : "fall");
+			if ((depth == 0) && ((why == "heavyfront") || (why == "heavyscreen")))   // apex-patch (local) 108f
+				HfNoteOrder(ranked[i].pos, why == "heavyfront");
+			if ((depth == 0) && (why == "spillfront"))   // apex-patch (local) 249
+				SpfrNoteOrder(ranked[i].kind == WK_PROTECT);
+			if ((depth == 0) && (why == "spilloutpost"))   // apex-patch (local) 250: the 10 s gap runs from the order, not the offer
+				SpoNoteOrder(OgrAskSlot(unit));
+			if ((depth == 0) && (why == "comllt")) {   // apex-patch (local) 113
+				gCfLltDone = true;
+				gCfLltAt = ai.frame;
+				gCfLltSite = ranked[i].pos;
+				gCfLltSiteOk = true;
+				AiLog(Factory::T() + "apex: com-llt t=" + ai.teamId + " ev=exec at=" + int(ranked[i].pos.x) + ","
+					+ int(ranked[i].pos.z));
+			}
+			if ((depth == 0) && (why == "isthjoin")) {   // apex-patch (local) 132
+				if ((t.buildDef !is null) && (ranked[i].def !is null) && (t.buildDef.id == ranked[i].def.id))
+					gSjTryAt = ai.frame;   // not when the same-type keep swapped in another task
+				const AIFloat3 sjSite = t.GetBuildPos();
+				AiLog(Factory::T() + "apex: isth-join t=" + ai.teamId + " seat=" + gSjSeat + " ev=exec at="
+					+ int(ranked[i].pos.x) + "," + int(ranked[i].pos.z) + " site=" + int(sjSite.x) + "," + int(sjSite.z)
+					+ " off=" + int(sjSite.distance2D(ranked[i].pos)) + " by=" + unit.circuitDef.GetName());
+			}
+			if ((depth == 0) && (why == "isthbeach") && (ranked[i] is gIsbLast) && ((t.buildDef is null)
+					|| ((ranked[i].def !is null) && (t.buildDef.id == ranked[i].def.id))))   // apex-patch (local) 198: only what the unit keeps (not a same-type swap)
+				IsbNoteExec(unit, ranked[i], t);
+			if ((depth == 0) && (why == "isthplat") && (ranked[i] is gIplLast) && (ranked[i].kind == WK_AIRDEF))   // apex-patch (local) 228
+				AiLog(Factory::T() + "apex: isth-plat t=" + ai.teamId + " ev=aa at=" + int(ranked[i].pos.x) + "," + int(ranked[i].pos.z)
+					+ " by=" + unit.circuitDef.GetName());
+			if ((depth == 0) && (why == "isthisle"))   // apex-patch (local) 126
+				AiLog(Factory::T() + "apex: isth-isle t=" + ai.teamId + " seat=" + gIsSeat + " ev=build what="
+					+ ((ranked[i].def is null) ? "-" : ranked[i].def.GetName()) + " at=" + int(ranked[i].pos.x) + ","
+					+ int(ranked[i].pos.z) + " by=" + unit.circuitDef.GetName());
+			if ((depth == 0) && ((why == "isthsea") || (why == "isthnano"))) {   // apex-patch (local) 123
+				if (why == "isthnano")
+					++gIsNanoN;
+				AiLog(Factory::T() + "apex: isth-sea t=" + ai.teamId + " seat=" + gIsSeat + " ev="
+					+ ((why == "isthsea") ? "yard" : "nano") + " n=" + gIsNanoN + " at=" + int(ranked[i].pos.x) + ","
+					+ int(ranked[i].pos.z) + ((gIsBackup != gIsNear) ? " backup" : ""));
+			}
+			if ((BgOn() || TgpOn()) && (ranked[i].kind == WK_SUPER) && (ranked[i].def !is null) && (t.buildDef !is null)
+					&& (t.buildDef.id == ranked[i].def.id) && BgOrderClass(int(ranked[i].def.id)))   // 205: and a launcher
+				BgNoteOrder(t, unit);   // apex-patch (local) 203 (D5): who was given the order
+			if ((depth == 0) && BgOn()) {   // apex-patch (local) 203
+				if ((why == "biggun") && (ranked[i].def !is null) && (t.buildDef !is null) && (t.buildDef.id == ranked[i].def.id)) {
+					RgnOrdered();   // held 10 s from the order that was taken, not from the one that was wanted
+					AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " order " + ranked[i].def.GetName() + " at="
+						+ int(ranked[i].pos.x) + "," + int(ranked[i].pos.z) + " by=" + unit.circuitDef.GetName() + " #" + unit.id);
+				} else if (why == "bgcrew")
+					BgHelpSent(unit, ranked[i], t);
+			} else if ((depth == 0) && TgpOn() && (why == "bgcrew"))   // apex-patch (local) 205: a launcher's crew, with the cannons' switch off
+				BgHelpSent(unit, ranked[i], t);
 			if (ranked[i].kind == WK_MEXUP)
 				++gMuStarted;
 			// The execution just changed the counts that priced this kind --
@@ -3788,6 +4920,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			const bool fieldMexDone = (ranked[i].kind == WK_CONVERT) && (ranked[i].spotId < 0) && (ranked[i].def !is null)
 				&& (Catalog::gExtractsM[int(ranked[i].def.id)] > 0.f);
 			OpenNoteExec(isComm, fieldMexDone ? WK_MEX : ranked[i].kind);
+			if (isComm && ((ranked[i].kind == WK_MEX) || (ranked[i].kind == WK_ENERGY) || (ranked[i].kind == WK_GEO)
+					|| (ranked[i].kind == WK_CONVERT)))
+				++gCfEcoN;   // apex-patch (local) 122: the commander's eco buildings, for its LLT
 			ComFlipNote(unit, ranked[i], t, (depth == 0) ? why : "fall");
 			// What was EXECUTED, not what was drawn -- the decide line above
 			// prints ranked[0] even when the executor refuses it, so audits
@@ -3796,6 +4931,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			if (!isComm) {
 				ExpandFarNoteElect(ranked[i].kind);
 				ErNoteExec(ranked[i].kind);
+				OpoJobNote(unit, ranked[i]);   // apex-patch (local) 216: the job an outpost hand starts, and its distance to its outpost
 			}
 			if (DecideLogOn())
 				AiLog("apex: exec t=" + ai.teamId + " " + unit.circuitDef.GetName()
@@ -3813,12 +4949,26 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				gIncVal[int(unit.id)] = ranked[i].value / ranked[i].nnMult;
 				gIncGain[int(unit.id)] = ranked[i].gain;
 				gIncGun[int(unit.id)] = (depth == 0)
-						&& ((why == "cover") || (why == "aa") || (why == "defpanic"));
+						&& (isKeep || (why == "cover") || (why == "aa") || (why == "defpanic")
+							|| (BgOn() && ((why == "biggun") || (why == "bgcrew")))   // apex-patch (local) 203: the walk to the big cannon and the hand sent to help it are held
+								|| (TgpOn() && (why == "bgcrew"))   // 205: and to a launcher
+							// apex-patch (local) 118: the forced front-tower order, priced near 0, was dropped by the next election
+							|| (((why == "heavyfront") || (why == "heavyscreen") || (why == "leaktower") || (why == "raidpost") || (why == "gantguard"))   // 142; 159
+								&& (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_DEF)
+								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f))
+							// apex-patch (local) 249: the front's dome keeps its order on re-election like the heavy it shields
+							|| ((why == "spillfront") && (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_SHIELD)
+								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f))
+							// apex-patch (local) 250: the outpost kit's plant or generator keeps its order on re-election (a price of 1 would lose it)
+							|| ((why == "spilloutpost") && ((ranked[i].kind == WK_PLANT) || (ranked[i].kind == WK_ENERGY))
+								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f)));
 				// The walk this job started with, so a later election can ask
 				// how much of it has already been paid.
 				const AIFloat3 tp0 = t.GetBuildPos();
 				gIncWalk0[int(unit.id)] = OnMap(tp0) ? unit.GetPos(ai.frame).distance2D(tp0) : 0.f;
 			}
+			if ((depth == 0) && (why == "gantguard") && (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_DEF))
+				GgcTowerIssued(ranked[i].pos, ranked[i].def);   // apex-patch (local) 142 fixup: pending once issued
 			CrewPublish(unit, ranked);
 			return t;
 		}
@@ -3830,6 +4980,12 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 				+ " " + ((ranked[i].def is null) ? "-" : ranked[i].def.GetName()) + " depth=" + depth
 				+ " why=" + why + " leashed=" + (refused ? 1 : 0) + " verdict=" + Requests::gLastWhat
 				+ " at=" + int(ranked[i].pos.x) + "," + int(ranked[i].pos.z));
+		}
+		if ((depth == 0) && (why == "biggun") && BgOn()) {   // apex-patch (local) 203 (D6): the order the hoist wanted and nobody took, and the verdict
+			if (refused)
+				BgRefusedLog(unit, ranked[i], "pre");
+			else
+				BgRefusedLog(unit, ranked[i], Requests::gLastWhat);
 		}
 		NoteRefused(unit, ranked[i]);
 		// The stall's answer refused: the interrupt that freed this builder
@@ -3890,6 +5046,7 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// exit that actually fires (measured: 472 all-refused elections in one
 	// game against zero of the no-want exit above).
 	DefRoleForget(int(unit.id));
+	gDrsExit = DRS_REFUSED;   // apex-patch (local) 201
 	return IdleFloor(unit, "all wants refused");
 }
 

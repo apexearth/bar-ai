@@ -164,11 +164,47 @@ float NaEscortDps()
 		const float per = NaAirDps(int(fd.id));
 		for (uint k = 0; k < us.length(); ++k) {
 			if ((us[k] !is null) && !Covering(us[k].id) && (FlightOutIdx(us[k].id) < 0)
-				&& !InList(gHunters, us[k].id))
+				&& !InList(gHunters, us[k].id) && !FspTouring(us[k].id))   // apex-patch (local) 188: a fighter on a raid is no escort at home
 				a += per;
 		}
 	}
+	if (ai.GetTunable("apex_fighter_reserve", TUNE_FIGHTER_RESERVE) > 0.f)
+		a *= 0.5f;   // apex-patch (local) 99p: half the home fighters stay home
 	return a;
+}
+
+// apex-patch (local) 100: the fighters that fly with the next wave (free at home, half under 99p) as health and
+// metal: they take their share of the AA on the way and over the cell (NaEval).
+int gNaSoakAt = -1;
+float gNaSoakH = 0.f, gNaSoakM = 0.f;
+void NaSoakScan()
+{
+	if (gNaSoakAt == ai.frame)
+		return;
+	gNaSoakAt = ai.frame;
+	gNaSoakH = 0.f;
+	gNaSoakM = 0.f;
+	if (!AirSoakOn())
+		return;
+	for (int pass = 0; pass < 2; ++pass) {
+		CCircuitDef@ fd = (pass == 0) ? gFighter : gFighter1;
+		if (fd is null)
+			continue;
+		array<CCircuitUnit@>@ us = Commanded(fd, Builder::gHomePos, 0.f);
+		if (us is null)
+			continue;
+		for (uint k = 0; k < us.length(); ++k) {
+			if ((us[k] !is null) && !Covering(us[k].id) && (FlightOutIdx(us[k].id) < 0)
+				&& !InList(gHunters, us[k].id) && !FspTouring(us[k].id)) {   // apex-patch (local) 188
+				gNaSoakH += Catalog::gHealth[int(fd.id)];
+				gNaSoakM += Catalog::gCostM[int(fd.id)];
+			}
+		}
+	}
+	if (ai.GetTunable("apex_fighter_reserve", TUNE_FIGHTER_RESERVE) > 0.f) {
+		gNaSoakH *= 0.5f;
+		gNaSoakM *= 0.5f;
+	}
 }
 
 float NaEscorted(int kind, float ftrA, float escD)
@@ -222,7 +258,7 @@ float NaEscortEtaS(float missDps)
 bool NaEscortWaitPays(const NaCand@ c, NaPrice@ now, float escD, int n, float h, float dps1, float cost1, float spd,
 	float obs)
 {
-	if (!NaEscortOn() || (gNaFtrNeed <= escD) || (now is null))
+	if (!NaEscortOn() || (gNaFtrNeed <= escD) || (now is null) || FspQuietNow())   // apex-patch (local) 188: no launch waits for fighters in a quiet sky
 		return false;
 	const float tE = NaEscortEtaS(gNaFtrNeed - escD);
 	if (tE <= 0.f)
@@ -249,6 +285,37 @@ bool NaEscortWaitPays(const NaCand@ c, NaPrice@ now, float escD, int n, float h,
 	}
 	return wait;
 }
+bool gHoardGo = false;   // apex-patch (local) 99n: this decision's GO is the hoard's
+int gHoardGoN = 0;
+
+// apex-patch (local) 210 D5: their valuable static buildings (Military::BtValDef) in sight or on radar, kept ten seconds, for the
+// buildings near a geothermal plant that its explosion takes with it
+array<float> gNgX, gNgZ, gNgM;
+int gNgAt = -1000000;
+void NgRefresh()
+{
+	if (ai.frame - gNgAt < 10 * SECOND)
+		return;
+	gNgAt = ai.frame;
+	gNgX.resize(0);
+	gNgZ.resize(0);
+	gNgM.resize(0);
+	const int ngTotal = aiEnemyMgr.GetEnemyUnitTotal();
+	for (int ngI = 0; ngI < ngTotal; ++ngI) {
+		const int ngD = aiEnemyMgr.GetEnemyUnitDefAt(ngI);
+		if (!Military::BtValDef(ngD))
+			continue;
+		const int ngLos = aiEnemyMgr.GetEnemyUnitLosAt(ngI);
+		if ((ngLos < 0) || ((ngLos & (8 | 32 | 64)) != 0))
+			continue;
+		const AIFloat3 ngP = aiEnemyMgr.GetEnemyUnitPosAt(ngI);
+		if (!OnMap(ngP))
+			continue;
+		gNgX.insertLast(ngP.x);
+		gNgZ.insertLast(ngP.z);
+		gNgM.insertLast(Catalog::gCostM[ngD]);
+	}
+}
 
 // What a dead economy building costs them: its metal, and its output until one
 // of their constructors walks out from their base and builds it again.
@@ -262,9 +329,68 @@ float NaPrizeOf(int d, const AIFloat3& in at, const AIFloat3& in foe, float spot
 			+ Catalog::gConvCapacity[d] * Catalog::gConvRatio[d];
 	if (Catalog::gExtractsM[d] > 0.f)
 		rate += spotInc * Catalog::gExtractsM[d];
+	// apex-patch (local) 99n: A DEAD PRODUCER COSTS THEM AT LEAST apex_air_impact_s OF ITS OUTPUT (user 2026-12-10: "the
+	// cost is a combination of the cost of destroyed and impact to economy and production"), and a factory or nano its
+	// build power turned into army at their army's metal per build effort. 0 = stock (rebuild time, no production).
+	float npHold = rebuildS;
+	const float npImpS = ai.GetTunable("apex_air_impact_s", TUNE_AIR_IMPACT_S);
+	if (npImpS > 0.f) {
+		if (npHold < npImpS)
+			npHold = npImpS;
+		if (!Catalog::gMobile[d] && (Catalog::gBuildPower[d] > 0.f))
+			rate += Catalog::gBuildPower[d] * BpToM();
+	}
 	if (rate > 0.f)
-		v += rate * rebuildS;
+		v += rate * npHold;
+	// apex-patch (local) 210 D5: A GEOTHERMAL PLANT IS WORTH MORE DEAD (user 2026-12-21: "geos to be increased in value due to them being
+	// volatile generally and damage or destroy things nearby"): apex_target_geo_mul times its value, plus the valuable buildings of theirs
+	// within its death explosion's radius (Catalog::gBlastR, off the def). 1 = as before.
+	if (Catalog::gNeedGeo[d] && (Catalog::gMakeE[d] > 0.f)) {
+		const float geoMul = ai.GetTunable("apex_target_geo_mul", TUNE_TARGET_GEO_MUL);
+		if (geoMul > 1.f) {
+			float geoNear = 0.f;
+			const float geoR = Catalog::gBlastR[d];
+			if (geoR > 0.f) {
+				NgRefresh();
+				for (uint geoI = 0; geoI < gNgM.length(); ++geoI) {
+					const float geoDx = gNgX[geoI] - at.x;
+					const float geoDz = gNgZ[geoI] - at.z;
+					const float geoD2 = geoDx * geoDx + geoDz * geoDz;
+					if ((geoD2 <= geoR * geoR) && (geoD2 > 256.f))   // not itself
+						geoNear += gNgM[geoI];
+				}
+			}
+			v = v * geoMul + geoNear;
+		}
+	}
 	return v;
+}
+
+// apex-patch (local) 99n: metal per second one unit of build power makes, as army: the median of cost / build time
+// over the catalog's armed mobile defs, computed once the catalog is loaded.
+float gBpToM = -1.f;
+float BpToM()
+{
+	if (gBpToM >= 0.f)
+		return gBpToM;
+	if (Catalog::gDefCount <= 0)
+		return 0.f;
+	array<float> bpR;
+	for (int bpD = 1; bpD <= Catalog::gDefCount; ++bpD) {
+		if (!Catalog::gMobile[bpD] || (Catalog::gMaxRange[bpD] <= 0.f) || (Catalog::gBuildTime[bpD] <= 0.f)
+			|| (Catalog::gCostM[bpD] <= 0.f))
+			continue;
+		bpR.insertLast(Catalog::gCostM[bpD] / Catalog::gBuildTime[bpD]);
+	}
+	// ACCEPTED: with no armed mobile defs the production term is 0 (every side has armed units).
+	if (bpR.length() == 0) {
+		gBpToM = 0.f;
+		return 0.f;
+	}
+	bpR.sortAsc();
+	gBpToM = bpR[bpR.length() / 2];
+	AiLog(Factory::T() + "apex: bp-to-m t=" + ai.teamId + " ratio=" + Market::NnF(gBpToM, 4) + " n=" + bpR.length());
+	return gBpToM;
 }
 
 float gNaSpotInc = -1.f;
@@ -307,6 +433,19 @@ void NaSnapEnemy(const AIFloat3& in foe)
 		const int los = aiEnemyMgr.GetEnemyUnitLosAt(i);
 		if ((los < 0) || ((los & (8 | 32 | 64)) != 0))
 			continue;
+		// apex-patch (local) 99t: past apex_anti_hunt_silos team silos an enemy anti-nuke is a bomber prize, x
+		// apex_anti_hunt_mul its cost (user 2026-12-10: "bombing runs should prioritise ANs").
+		if (Catalog::gAntiNuke[d] && !Catalog::gFlyer[d] && Brain::AntiHuntOn()) {
+			if (Catalog::gMobile[d] && ((los & 3) == 0))
+				continue;   // review 99t: a mobile one last seen elsewhere is not there now
+			const AIFloat3 nhP = aiEnemyMgr.GetEnemyUnitPosAt(i);
+			if (Catalog::gFloater[d] || !(Catalog::gSub[d] || (nhP.y < -16.f))) {
+				gNaEcoP.insertLast(nhP);
+				gNaEcoD.insertLast(d);
+				gNaEcoV.insertLast(Catalog::gCostM[d] * ai.GetTunable("apex_anti_hunt_mul", TUNE_ANTI_HUNT_MUL));
+			}
+			continue;
+		}
 		const float aDps = NaAirDps(d);
 		if ((aDps > 0.f) && (Catalog::gMaxRange[d] > 0.f)) {
 			if (Catalog::gFlyer[d] && Catalog::gMobile[d]) {
@@ -375,6 +514,7 @@ void NaCands(float r, array<NaCand@>& out cs)
 				++c.n;
 			}
 		}
+		c.v *= NaEdgeF(c.at);   // apex-patch (local) 99p: the edge of their base first
 		for (uint e = 0; e < gNaAAP.length(); ++e) {
 			if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e] + r * 0.5f) {
 				c.aaT += gNaAAV[e];
@@ -426,7 +566,100 @@ void NaCands(float r, array<NaCand@>& out cs)
 			AiLog("apex: air-breach t=" + ai.teamId + " at=" + int(bAt.x) + "," + int(bAt.z) + " guns=" + c.n + " m=" + int(c.v) + " aa=" + int(c.aaT));
 		}
 	}
+	NaIsleCands(r, cs);   // apex-patch (local) 130
 	gNaCs = cs;
+}
+
+// apex-patch (local) 130: SUPREME ISTHMUS AIR SEATS STRIKE THE ENEMY ISLANDS (user 2026-12-18: "air from both teams,
+// which is spot 14 and 15, should also help contest both of the islands"; "Strike theirs only"; "Priced, weighted 3x").
+// Seat 14 (NE) targets seat 5's islands, seat 15 (SW) seat 4's. Each island 126 holds is one more cell: what we have
+// seen of theirs on it at its metal, x apex_isth_air_mul, with its anti-air as the risk. NaEval prices it as any other.
+int gNaIsleSea = -2;          // -2 not yet decided, -1 off, else the sea seat whose islands we strike
+int gNaIsleLogAt = 0;
+int NaIsleSea()
+{
+	if (gNaIsleSea != -2)
+		return gNaIsleSea;
+	if (!Builder::gHomeSet)
+		return -1;
+	gNaIsleSea = -1;
+	if ((ai.GetTunable("apex_isth_air", TUNE_ISTH_AIR) <= 0.f) || (int(AiTerrainWidth()) != 12288)
+		|| (int(AiTerrainHeight()) != 12288))
+		return gNaIsleSea;
+	const float niR = ai.GetTunable("apex_isth_seat_r", TUNE_ISTH_SEAT_R);
+	if (Builder::gHomePos.distance2D(AIFloat3(10150.f, 0.f, 600.f)) <= niR)
+		gNaIsleSea = 5;
+	else if (Builder::gHomePos.distance2D(AIFloat3(2200.f, 0.f, 11750.f)) <= niR)
+		gNaIsleSea = 4;
+	if (gNaIsleSea > 0)
+		AiLog(Factory::T() + "apex: isth-air t=" + ai.teamId + " sea=" + gNaIsleSea + " ev=seat home="
+			+ int(Builder::gHomePos.x) + "," + int(Builder::gHomePos.z));
+	return gNaIsleSea;
+}
+void NaIsleCands(float r, array<NaCand@>& cs)
+{
+	const int niSea = NaIsleSea();
+	if (niSea < 0)
+		return;
+	const float niR = ai.GetTunable("apex_isth_air_r", TUNE_ISTH_AIR_R);
+	const float niMul = ai.GetTunable("apex_isth_air_mul", TUNE_ISTH_AIR_MUL);
+	const bool niLog = ai.frame >= gNaIsleLogAt;
+	bool niLogged = false;
+	array<AIFloat3> niDone;
+	for (uint niI = 0; niI < Market::gIlTab.length() / Market::IL_W; ++niI) {
+		if (int(Market::gIlTab[niI * Market::IL_W]) != niSea)
+			continue;
+		const AIFloat3 niAt(Market::gIlTab[niI * Market::IL_W + 4], 0.f, Market::gIlTab[niI * Market::IL_W + 5]);
+		bool niSeen = false;
+		for (uint niJ = 0; niJ < niDone.length(); ++niJ)
+			if (niDone[niJ].distance2D(niAt) < 1.f)
+				niSeen = true;
+		if (niSeen)
+			continue;
+		niDone.insertLast(niAt);
+		NaCand c;
+		c.at = niAt;
+		for (uint e = 0; e < gNaAAP.length(); ++e) {
+			if (gNaAAP[e].distance2D(niAt) <= niR) {
+				c.v += Catalog::gCostM[gNaAAD[e]];
+				c.hp += Catalog::gHealth[gNaAAD[e]];
+				++c.n;
+			}
+		}
+		for (uint e = 0; e < gNaTurP.length(); ++e) {
+			if (gNaTurP[e].distance2D(niAt) <= niR) {
+				c.v += Catalog::gCostM[gNaTurD[e]];
+				c.hp += Catalog::gHealth[gNaTurD[e]];
+				++c.n;
+			}
+		}
+		for (uint e = 0; e < gNaEcoP.length(); ++e) {
+			if (gNaEcoP[e].distance2D(niAt) <= niR) {
+				c.v += gNaEcoV[e];
+				c.hp += Catalog::gHealth[gNaEcoD[e]];
+				++c.n;
+			}
+		}
+		if (c.n == 0)
+			continue;
+		for (uint e = 0; e < gNaAAP.length(); ++e) {
+			if (gNaAAP[e].distance2D(niAt) <= gNaAAR[e] + r * 0.5f) {
+				c.aaT += gNaAAV[e];
+				c.aaH += Catalog::gHealth[gNaAAD[e]];
+				if (gNaAAR[e] > c.aaR)
+					c.aaR = gNaAAR[e];
+			}
+		}
+		if (niLog) {
+			niLogged = true;
+			AiLog(Factory::T() + "apex: isth-air t=" + ai.teamId + " sea=" + niSea + " isle=" + int(niAt.x) + ","
+				+ int(niAt.z) + " m=" + int(c.v) + " aa=" + int(c.aaT) + " n=" + c.n);
+		}
+		c.v *= niMul;
+		cs.insertLast(c);
+	}
+	if (niLogged)
+		gNaIsleLogAt = ai.frame + 30 * SECOND;
 }
 
 // THEIR ARMY IS A CELL WHEN THEIR ECONOMY IS OUT OF REACH (todo/air-swarms-slow-push). Every cell was economy, so
@@ -755,10 +988,19 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 {
 	const float N = float(n);
 	const float pathD = (spd > 0.f) ? pathAAx / spd : 0.f;
-	float lostIn = (h > 0.f) ? pathD / h : N;
+	// apex-patch (local) 100: a bomber wing's fighters take their share of the AA, by health
+	// ...at most the wing's own health: a tiny wing is not hidden behind the whole fighter pool
+	float soakS = 1.f, soakHf = 0.f;
+	if (back && (h > 0.f) && (N > 0.f)) {
+		NaSoakScan();
+		soakHf = (gNaSoakH > N * h) ? N * h : gNaSoakH;
+		if (soakHf > 0.f)
+			soakS = N * h / (N * h + soakHf);
+	}
+	float lostIn = (h > 0.f) ? pathD * soakS / h : N;
 	lostIn = (lostIn > N) ? N : lostIn;
 	const float N1 = N - lostIn;
-	const float A = c.aaT + ftrA;
+	const float A = (c.aaT + ftrA) * soakS;   // apex-patch (local) 100
 	float killF = 0.f, tk = 0.f, lostT = 0.f;
 	// A GUNSHIP WING SHOOTS THE AA THAT SHOOTS IT (his 11-13: a 80-103 gunship wing held all game, "too scared to use
 	// them"). Both sides fall as they fire, so the square law: the wing outlasts AA of health H and dps A when
@@ -804,7 +1046,7 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 		&& (h > 0.f) && (N1 > 0.f))
 	{
 		const float dwellS = 2.f * c.aaR / spd;
-		lostT += c.aaT * dwellS / h;
+		lostT += c.aaT * soakS * dwellS / h;   // apex-patch (local) 100
 		if (lostT > N1) {
 			lostT = N1;
 			killF = 0.f;
@@ -814,10 +1056,21 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	N2 = (N2 > 0.f) ? N2 : 0.f;
 	float lostOut = 0.f;
 	if (back && (h > 0.f)) {
-		lostOut = pathD / h;
+		lostOut = pathD * soakS / h;   // apex-patch (local) 100
 		lostOut = (lostOut > N2) ? N2 : lostOut;
 	}
 	float lossN = lostIn + lostT + lostOut;
+	// apex-patch (local) 100: what the soak fighters lose, at their metal per health
+	// ...and the AA they could not absorb, once they are dead, falls on the bombers
+	float ftrLostM = 0.f;
+	if ((soakS < 1.f) && (soakHf > 0.f) && (gNaSoakH > 0.f)) {
+		float dmgF = lossN * h * (1.f - soakS) / soakS;
+		if (dmgF > soakHf) {
+			lossN += (dmgF - soakHf) / h;
+			dmgF = soakHf;
+		}
+		ftrLostM = dmgF * gNaSoakM / gNaSoakH;
+	}
 	// MEASURED BEATS MODELLED: a scored run of this type carries the AA we never saw
 	// ...as a number of planes, not a share: AA kills so many per pass, so a wing
 	// bigger than the measured run loses no more than it did (his 10-11: mass and rush)
@@ -835,21 +1088,25 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	// whole cost; what it destroys is still the drop of the planes that reach the cell (lostIn and the cell's AA
 	// above), so a wing that loses a fixed few on the way in pays only when it is big enough to drop on what matters.
 	if (back && (ai.GetTunable("apex_air_full_loss", TUNE_AIR_FULL_LOSS) > 0.f))
-		lossN = N;
+		lossN = N * RfyLossShare();   // apex-patch (local) 187: the worst loss share of the last three scored raids (at least 0.5); the whole wing with none, as before
 	// a building half-shot is repaired: only the ones finished count
 	if ((killF < 1.f) && (c.n > 0))
 		killF = float(int(killF * float(c.n))) / float(c.n);
 	// ...and a scored run of this type caps what a plane sent actually destroys
 	float got = c.v * killF;
-	if ((gNaObsDmg >= 0.f) && (got > gNaObsDmg * N))
-		got = gNaObsDmg * N;
+	// apex-patch (local) 187: a bomber wing's cap is the best damage per arrived bomber of the last three scored raids; with none the run's own record
+	float obsCap = gNaObsDmg;
+	if (back && (RfyBestDmg() >= 0.f))
+		obsCap = RfyBestDmg();
+	if ((obsCap >= 0.f) && (got > obsCap * N))
+		got = obsCap * N;
 	if (res !is null) {
 		res.at = c.at; res.v = c.v; res.hp = c.hp; res.n = c.n; res.aaT = c.aaT; res.army = c.army;
 		res.aaPath = pathAAx; res.aaFtr = ftrA; res.flyS = flyS; res.killS = tk;
-		res.killF = killF; res.lossN = lossN; res.lossM = lossN * cost1;
-		res.netM = got - lossN * cost1;
+		res.killF = killF; res.lossN = lossN; res.lossM = lossN * cost1 + ftrLostM;   // apex-patch (local) 100
+		res.netM = got - lossN * cost1 - ftrLostM;
 	}
-	return got - lossN * cost1;
+	return got - lossN * cost1 - ftrLostM;
 }
 
 // The group a decision is about: held bombers (kind 0) or gunships (kind 1).
@@ -1021,10 +1278,13 @@ int NaAsk(int kind, int n, float grpM, float hpSum, float dpsSum, float spd, flo
 int NaDecide(int kind, const string why)
 {
 	if (!Builder::gHomeSet || TairOn()) {
+		if (kind == 0)
+			LhReset();   // apex-patch (local) 99p
 		EvNoteSkip(kind, "teamair");
 		return -1;
 	}
 	if ((kind == 0) && gStrike) {
+		LhReset();   // apex-patch (local) 99p
 		EvNoteSkip(kind, "out");
 		return -1;
 	}
@@ -1034,6 +1294,8 @@ int NaDecide(int kind, const string why)
 	NaSnapGroup(kind, grpM, hpSum, dpsSum, spd, ctr);
 	const int n = int(gNaU.length());
 	if ((n == 0) || (spd <= 0.f)) {
+		if (kind == 0)
+			LhReset();   // apex-patch (local) 99p
 		EvNoteSkip(kind, "none");
 		Perf::Add("air.nnair", _t);
 		return -1;
@@ -1119,6 +1381,8 @@ int NaDecide(int kind, const string why)
 	NaPrice@ best = NaPrice();
 	bool have = false;
 	uint bestI = 0;
+	bool bestClr = false;   // apex-patch (local) 99p: a cell the wing can clear outranks a richer one it cannot
+	const bool clrOn = (kind == 0) && (ai.GetTunable("apex_edge_first", TUNE_EDGE_FIRST) > 0.f);
 	const float escD = (kind == 0) ? NaEscortDps() : 0.f;
 	bool ecoReach = false;
 	gNaAskP.resize(0);
@@ -1140,7 +1404,9 @@ int NaDecide(int kind, const string why)
 		NaLogCand(kind, i, n, cost1, p);
 		if ((p.killF > 0.f) || (ci.aaT + pAA + fAA <= 0.f))
 			ecoReach = true;
-		if (!have || (p.netM > best.netM)) {
+		const bool pClr = clrOn && (p.killF >= 0.5f);
+		if (!have || (pClr && !bestClr) || ((pClr == bestClr) && (p.netM > best.netM))) {
+			bestClr = pClr;
 			@best = p;
 			have = true;
 			bestI = i;
@@ -1179,11 +1445,16 @@ int NaDecide(int kind, const string why)
 				+ " wingBuys=" + (WingBuys() ? 1 : 0) + " lead=" + (IsAirLead() ? 1 : 0) + " held=" + int(StandingHeldMass()));
 		}
 	}
+	if (have && (kind == 0)) {   // apex-patch (local) 99o: where the wing's wanted look goes
+		gNaBestAt = best.at;
+		gNaBestHas = true;
+	}
 	const bool escWait = have && (kind == 0) && (bestI < cs.length())
 		&& NaEscortWaitPays(cs[bestI], best, escD, n, h, dps1, cost1, spd, obs);
 	int rule;
 	if (have)
-		rule = ((best.netM > gNaAskWait) && !escWait) ? NA_GO : NA_WAIT;
+		rule = ((best.netM > gNaAskWait + ((kind == 0) ? ai.GetTunable("apex_air_net_margin", TUNE_AIR_NET_MARGIN) * grpM : 0.f)) && !escWait)
+				? NA_GO : NA_WAIT;   // apex-patch (local): a bomber strike needs a margin, not just net > ask-wait
 	else
 		rule = legacy ? NA_GO : NA_WAIT;   // nothing of theirs known: the wing's own clock
 	array<float> st;
@@ -1269,7 +1540,7 @@ int NaDecide(int kind, const string why)
 	if (kind == 0) {
 		if (gNaWaitFrom < 0)
 			gNaWaitFrom = ai.frame;
-		if (have && (chosen == NA_WAIT) && ((best.netM >= 0.f) || (ai.GetTunable("apex_air_cadence_net", 1.f) <= 0.f)) && (ai.frame - gNaWaitFrom >= AIR_CADENCE)
+		if (have && (chosen == NA_WAIT) && ((best.netM >= ai.GetTunable("apex_air_net_margin", TUNE_AIR_NET_MARGIN) * grpM) || (ai.GetTunable("apex_air_cadence_net", 1.f) <= 0.f)) && (ai.frame - gNaWaitFrom >= AIR_CADENCE)
 			&& (CmdBomberMass() >= DeadlineBombBar()) && (CmdBomberMass() >= NaFinishBar()))
 		{
 			chosen = NA_GO;
@@ -1279,10 +1550,45 @@ int NaDecide(int kind, const string why)
 			gNaForced = true;
 		}
 	}
+	// apex-patch (local) 99n: A HOARD AT ITS BAR ALL GOES (user 2026-12-10: "once it accumulates to a certain amount they
+	// should go out"; "strategic bombings may cost more, but are valuable in longer term ... so first all will go"; the
+	// amount: Apex's own wing bar). Patch 50's margin charged the whole held group against each cell, so the larger the
+	// hoard the less it flew (t4, 8v8 2026-12-10: 304 decisions, 0 GO). No net, finish or escort test: the wing
+	// flies at the best cell it knows, by net, even a negative one.
+	if ((kind == 0) && have && (ai.GetTunable("apex_hoard_go", TUNE_HOARD_GO) > 0.f)
+		&& (CmdBomberMass() >= DeadlineBombBar()))
+	{
+		if (chosen == NA_WAIT) {
+			chosen = NA_GO;
+			pr[NA_WAIT] = 0.f;
+			pr[NA_GO] = 1.f;
+			gNaForced = true;
+		}
+		gHoardGo = true;
+		++gHoardGoN;
+		AiLog(Factory::T() + "apex: hoard-go t=" + ai.teamId + " mass=" + int(CmdBomberMass()) + " bar=" + int(DeadlineBombBar())
+			+ " bombers=" + HomeBombers() + " cell=" + int(best.at.x) + "," + int(best.at.z) + " prize=" + int(best.v)
+			+ " net=" + int(best.netM) + " escNeedDps=" + int(gNaFtrNeed) + " escDps=" + int(NaEscortDps())
+			+ " n=" + gHoardGoN);
+		AiLog(Factory::T() + "apex: hoard-cell t=" + ai.teamId + " edge=" + Market::NnF(NaEdgeF(best.at), 2)   // 99p
+			+ " clear=" + (bestClr ? 1 : 0) + " killF=" + Market::NnF(best.killF, 2) + " top=" + NaCellTop(best.at, r)
+			+ " raidMul=" + Market::NnF(gRaidMul, 2));
+	}
+	// apex-patch (local) 99o: one hold on a bomber GO (strike look; 99p adds the muster). Any other outcome ends it.
+	if (kind == 0) {
+		if ((chosen == NA_GO) && have && LhHolds(best.at)) {
+			chosen = NA_WAIT;
+			pr[NA_WAIT] = 1.f;
+			pr[NA_GO] = 0.f;
+		} else {
+			LhEnd(chosen == NA_GO, have ? best.at : gNaBestAt);
+		}
+	}
 	++gNaDecN;
 	if ((chosen != rule) && !gNaForced)
 		++gNaDevN;
 	gNaForced = false;
+	gHoardGo = false;
 	if (!gNaHeader) {
 		gNaHeader = true;
 		AiLog("apex: nnair-schema v2 state=" + Market::NN_STATE + " air=" + NNA_AIR
@@ -1412,119 +1718,6 @@ void NaJoinStrike(const AIFloat3& in at, float r)
 // our allies"). Under WAIT the gunship raids are goaled at a big enemy ground unit near our base, an Apex ally's base
 // or our army's front; with none, at the heavy-patrol point behind the front; with no front, home as before.
 // ACCEPTED: an Apex ally's front is not published, only its home.
-int gHpPtAt = -1;   // apex-patch (local) 102: the AA-checked patrol point, cached
-AIFloat3 gHpPtC;
-bool gHpPtOk = false;
-float gHpPtF = 0.f, gHpPtT = 0.f, gHpF = 0.f, gHpThr = -1.f;
-int gHpPtSince = 0;   // when the cached point last changed (it moves outward only after apex 20 s clean there)
-
-CCircuitUnit@ GunProbe()
-{
-	for (uint i = 0; i < Military::gSquads.length(); ++i) {
-		IUnitTask@ t = Military::gSquads[i];
-		if ((t is null) || t.IsDead())
-			continue;
-		array<CCircuitUnit@>@ on = t.GetUnits();
-		if (on is null)
-			continue;
-		for (uint j = 0; j < on.length(); ++j) {
-			if ((on[j] !is null) && (on[j].circuitDef !is null) && IsGunshipDef(int(on[j].circuitDef.id)))
-				return on[j];
-		}
-	}
-	return null;
-}
-
-bool HeavyPatrolPoint(AIFloat3 &out pt)
-{
-	pt = Builder::gHomePos;
-	if (!Builder::gHomeSet)
-		return false;
-	AIFloat3 hpFront;
-	if ((Builder::ArmyFront(hpFront) < 0.f) || !OnMap(hpFront))
-		return false;
-	const float hpF = ai.GetTunable("apex_heavy_patrol_frac", TUNE_HEAVY_PATROL_FRAC);
-	pt.x = Builder::gHomePos.x + hpF * (hpFront.x - Builder::gHomePos.x);
-	pt.z = Builder::gHomePos.z + hpF * (hpFront.z - Builder::gHomePos.z);
-	gHpF = hpF;
-	gHpThr = -1.f;
-	// apex-patch (local) 102: OUTSIDE THEIR AA (user 2026-12-11: "large dragon fleets circling just outside the enemy
-	// base"). From hpF toward home in 0.1 steps, the first point whose air threat to one of our heavies is at most
-	// apex_heavy_patrol_thr, else the least threatened. Cached 5 s; with no heavy alive, the fixed point.
-	// ACCEPTED: the threat map knows only the AA we have seen.
-	const float hsThr = ai.GetTunable("apex_heavy_patrol_thr", TUNE_HEAVY_PATROL_THR);
-	if (hsThr < 0.f)
-		return OnMap(pt);
-	if (gHpPtOk && (gHpPtAt >= 0) && (ai.frame < gHpPtAt + 5 * SECOND)) {
-		pt = gHpPtC;
-		gHpF = gHpPtF;
-		gHpThr = gHpPtT;
-		return OnMap(pt);
-	}
-	CCircuitUnit@ hsProbe = GunProbe();   // v0.5.28: heavies are gunships
-	if (hsProbe is null)
-		return OnMap(pt);
-	int hsBest = -1;
-	float hsBestT = 0.f, hsBestF = hpF, hsPickF = -1.f, hsPickT = 0.f;
-	AIFloat3 hsBestP = pt, hsPickP = pt;
-	for (int hsI = 0; hsI < 10; ++hsI) {
-		const float hsF = hpF - 0.1f * float(hsI);
-		if (hsF < 0.099f)
-			break;
-		AIFloat3 hsP = Builder::gHomePos;
-		hsP.x = Builder::gHomePos.x + hsF * (hpFront.x - Builder::gHomePos.x);
-		hsP.z = Builder::gHomePos.z + hsF * (hpFront.z - Builder::gHomePos.z);
-		if (!OnMap(hsP))
-			continue;
-		const float hsT = CellAA(hsProbe, hsP, 1400.f);   // review 102: the cell around it, not its centre
-		if ((hsBest < 0) || (hsT < hsBestT)) {
-			hsBest = hsI;
-			hsBestT = hsT;
-			hsBestF = hsF;
-			hsBestP = hsP;
-		}
-		if (hsT <= hsThr) {
-			hsPickF = hsF;
-			hsPickT = hsT;
-			hsPickP = hsP;
-			break;
-		}
-	}
-	if (hsBest < 0)
-		return OnMap(pt);
-	// review 102: OUT SLOWLY, IN AT ONCE. A point further out than the current one is taken only after the current one
-	// has stood clean for 20 s: AA that drops off the threat map unseen does not pull the patrol in and out.
-	const float hsNewF = (hsPickF >= 0.f) ? hsPickF : hsBestF;
-	if (gHpPtOk && (hsNewF > gHpPtF + 0.01f) && (ai.frame - gHpPtSince < 20 * SECOND)) {
-		const float hsOldT = CellAA(hsProbe, gHpPtC, 1400.f);
-		if (hsOldT <= hsThr) {
-			pt = gHpPtC;
-			gHpF = gHpPtF;
-			gHpThr = hsOldT;
-			gHpPtT = hsOldT;
-			gHpPtAt = ai.frame;
-			return OnMap(pt);
-		}
-	}
-	if (!gHpPtOk || (hsNewF < gHpPtF - 0.01f) || (hsNewF > gHpPtF + 0.01f))
-		gHpPtSince = ai.frame;
-	if (hsPickF >= 0.f) {
-		pt = hsPickP;
-		gHpF = hsPickF;
-		gHpThr = hsPickT;
-	} else {
-		pt = hsBestP;
-		gHpF = hsBestF;
-		gHpThr = hsBestT;
-	}
-	gHpPtAt = ai.frame;
-	gHpPtC = pt;
-	gHpPtF = gHpF;
-	gHpPtT = gHpThr;
-	gHpPtOk = true;
-	return OnMap(pt);
-}
-
 int gGgAt = -1;
 AIFloat3 gGgPos;
 float gGgR = 0.f;
@@ -1710,6 +1903,57 @@ void NaLegacy(const string why)
 	}
 }
 
+// apex-patch (local): THE WING WE CAN FIELD. How many of d we can hold within apex_air_finish_s: what we own, plus
+// what our air plants that list d build in that time at their own build power (nano towers not counted). At least
+// one more than we own while any plant of ours makes d. -1 (no cap) when none does: a type we cannot build yet
+// keeps its stock need, so the plant that makes it is still priced on it.
+int WingReach(int d)
+{
+	if (!Catalog::ValidId(d) || (Catalog::gBuildTime[d] <= 0.f))
+		return 0;
+	const int wrOwn = Have(Catalog::Def(d));
+	float wrRate = 0.f;
+	for (int wrJ = 0; wrJ < 2; ++wrJ) {
+		CCircuitDef@ wrPl = (wrJ == 0) ? gPlant1 : gPlant2;
+		if ((wrPl is null) || (Have(wrPl) <= 0))
+			continue;
+		const array<int>@ wrBl = Catalog::BuildsOf(int(wrPl.id));
+		if ((wrBl is null) || (wrBl.find(d) < 0))
+			continue;
+		wrRate += float(Have(wrPl)) * Catalog::gBuildPower[int(wrPl.id)] / Catalog::gBuildTime[d];
+	}
+	if (wrRate <= 0.f)
+		return -1;
+	const int wrMore = int(wrRate * ai.GetTunable("apex_air_finish_s", TUNE_AIR_FINISH_S));
+	return wrOwn + ((wrMore > 1) ? wrMore : 1);
+}
+int gWrLogAt = 0;   // apex-patch (local)
+
+// apex-patch (local): T1 BOMBERS THAT NO LONGER PAY. Set by NaDemandStep when it knew of target cells and found no
+// T1-bomber wing that comes out ahead at any of them; cleared the moment one does. Held apex_t2air_block_s, it owes
+// the side its T2 air plant (IntelPlantToBuild) and the air constructor that places it (T2AirConOrder).
+int gT1BlockFrom = -1;
+int gT2OwedLogAt = 0;
+bool T1StrikeBlocked()
+{
+	if ((ai.GetTunable("apex_t2air_unblock", TUNE_T2AIR_UNBLOCK) <= 0.f) || (gT1BlockFrom < 0))
+		return false;
+	return float(ai.frame - gT1BlockFrom) >= ai.GetTunable("apex_t2air_block_s", TUNE_T2AIR_BLOCK_S) * float(SECOND);
+}
+
+// apex-patch (local): the air constructor the T2 air plant needs (no ground constructor can build that plant), once,
+// from a plant that makes it, while T2 air is owed and none is held or queued. Null otherwise.
+CCircuitDef@ T2AirConOrder(const array<int>@ prods)
+{
+	if ((prods is null) || (gCon1 is null) || (gPlant2 is null) || !T1StrikeBlocked())
+		return null;
+	const int conD = int(gCon1.id);
+	if ((Have(gPlant2) > 0) || HaveAirCon() || !Catalog::gAvailable[conD] || (prods.find(conD) < 0)
+		|| (Brain::PendAnyOf(conD) > 0))
+		return null;
+	return gCon1;
+}
+
 // What the wing needs for the best cell, per bomber type: the smallest wing
 // that finishes the cell and still comes out ahead, and what that run nets.
 // Production prices bombers on it (StrikeGainFor).
@@ -1743,6 +1987,9 @@ void NaDemandStep()
 	Perf::Add("air.nd.pathaa", _tP);
 	gNdCandsN += int(cs.length());
 	const double _tE = Perf::T0();
+	const bool reachOn = ai.GetTunable("apex_air_reach", TUNE_AIR_REACH) > 0.f;   // apex-patch (local)
+	string wrLine = "";   // apex-patch (local)
+	bool t1Paid = false;   // apex-patch (local): some T1-bomber wing pays at some cell, before the reach cap
 	for (int k = 0; k < 2; ++k) {
 		CCircuitDef@ cd = StrikeDef(k);
 		gNaNeedDef[k] = (cd is null) ? -1 : int(cd.id);
@@ -1757,6 +2004,11 @@ void NaDemandStep()
 		const float obs = ObsSurv(d);
 		gNaObsDmg = ObsDmg(d);
 		gNaObsLost = ObsLost(d);
+		// apex-patch (local): only a wing we can field within apex_air_finish_s sets the need (-1: no cap).
+		// ACCEPTED: nano towers assisting the plant are not counted, so the cap can read low.
+		const int reachK = reachOn ? WingReach(d) : -1;
+		if (reachOn)
+			wrLine += " " + cd.GetName() + "=" + Have(cd) + "/" + reachK;
 		for (uint i = 0; i < cs.length(); ++i) {
 			// no wing nets more than the cell holds
 			if (cs[i].v <= gNaNeedV[k])
@@ -1785,6 +2037,10 @@ void NaDemandStep()
 						lo = m + 1;
 					}
 				}
+				if (k == 1)   // apex-patch (local): gBomber1 in v0.5.28's numbering
+					t1Paid = true;
+				if ((reachK >= 0) && (need > reachK))   // apex-patch (local): a wing we cannot field in time
+					break;
 				if (v > gNaNeedV[k]) {
 					gNaNeedV[k] = v;
 					gNaNeedN[k] = need;
@@ -1797,6 +2053,18 @@ void NaDemandStep()
 	if (ai.frame >= gNdLogAt) {
 		gNdLogAt = ai.frame + 60 * SECOND;
 		AiLog("apex: nademand-size t=" + ai.teamId + " cands=" + cs.length() + " candsSum=" + gNdCandsN);
+	}
+	if (reachOn && (wrLine != "") && (ai.frame >= gWrLogAt)) {   // apex-patch (local)
+		gWrLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: wing-reach t=" + ai.teamId + wrLine);
+	}
+	// apex-patch (local): the T1 bomber (k = 1, gBomber1) with cells known and no paying wing (see T1StrikeBlocked)
+	// -- judged before the reach cap (t1Paid), so a wing we cannot field yet does not read as T1 bombers failing
+	if ((gBomber1 !is null) && (cs.length() > 0) && (gNaNeedDef[1] == int(gBomber1.id))) {
+		if (t1Paid)
+			gT1BlockFrom = -1;
+		else if (gT1BlockFrom < 0)
+			gT1BlockFrom = ai.frame;
 	}
 }
 int gNdCandsN = 0;

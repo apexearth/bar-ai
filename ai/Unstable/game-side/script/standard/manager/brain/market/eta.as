@@ -784,7 +784,7 @@ bool OverflowBuysHands()
 {
 	if (!EtaOn())
 		return false;
-	return BPCapacity() < Eco::MInc();
+	return (BPCapacity() < Eco::MInc()) || HandsRichPull();   // apex-patch (local) 154: a rich bank also buys by the pull
 }
 
 // THE SHARE OF OUR INCOME NOTHING IS SPENDING.

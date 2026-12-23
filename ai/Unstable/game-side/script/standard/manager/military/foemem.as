@@ -49,6 +49,34 @@ array<float> gFmHpW(FM_HP_N, 0.f);
 int gFmPublishedAt = -1;
 int gFmNextLog = 0;
 
+// apex-patch (local) 210: THE ENEMY ARMY WE SEE NOW (user 2026-12-21: "zero out unseen enemy army ... our army will turn back", "radar blips
+// should count at 0.1 of price"; spec docs/superpowers/specs/2026-12-21-apex-seen-count-design.md). The units in sight or on radar at the
+// last sweep (or seen within apex_seen_mem_s), as a list: identified armed ground units that hit the ground, not builders or ships, at
+// their metal; unidentified radar dots at apex_blip_w of the mean such unit (commanders are builders, so out of the mean). The attack
+// decisions read this; the full estimate (FoeBelievedM, FoeArmyM) stays for production, anti-air and strikes.
+array<float> gFmSnX, gFmSnZ, gFmSnW;   // place and metal of each
+float gFmSnM = 0.f;                    // their sum
+float gFmSnBlipM = 0.f;                // ... of it the radar dots'
+int gFmSnN = 0, gFmSnNBlip = 0, gFmSnAaOut = 0;   // units, dots, armed ground-class units left out (anti-air only)
+int gFmSnNextLog = 0;
+int gFmSnOnFrame = -1;
+bool gFmSnOnV = false;
+
+bool SeenOn()
+{
+	if (gFmSnOnFrame != ai.frame) {
+		gFmSnOnFrame = ai.frame;
+		gFmSnOnV = (ai.GetTunable("apex_seen_count", TUNE_SEEN_COUNT) > 0.f);
+	}
+	return gFmSnOnV;
+}
+
+// does this enemy mobile def count as army that fights on the ground (the test our own army passes in OwnGroundArmyM)
+bool FmSeenDef(int d)
+{
+	return Catalog::ValidId(d) && !Catalog::gBuilder[d] && (Catalog::gSurfDps[d] > 0.f) && !Market::IsNavyDef(d);
+}
+
 int FmHpBin(float hp)
 {
 	int b = 0;
@@ -218,9 +246,20 @@ void FoeMemStep()
 				continue;
 		}
 		if (s < 0) {
+			// apex-patch (local) 278 (spec docs/superpowers/specs/2026-12-23-apex-foemem-no-origin-design.md): a unit first met
+			// out of sight took the slot's old place (0,0 for a new slot, the last unit's for a reused one) with a fresh seen
+			// frame, so readers counted it there: 189's fleet alarm fired at 0,0 (t277b/t277c). It now takes the engine's last
+			// known place, and is not remembered at all while the engine has none.
+			const bool fmFix = ai.GetTunable("apex_foemem_no_origin", TUNE_FOEMEM_NO_ORIGIN) > 0.f;
+			if (fmFix && !live && (sl[b + 3] < 1.f) && (sl[b + 4] < 1.f))
+				continue;
 			s = FmSlot(id);
 			if (s < 0)
 				continue;
+			if (fmFix && !live) {
+				gFmPos[s] = AIFloat3(sl[b + 3], 0.f, sl[b + 4]);
+				gFmVel[s] = AIFloat3(sl[b + 5], 0.f, sl[b + 6]);
+			}
 			if (d > 0)
 				gFmEverM += Catalog::gCostM[d];
 		} else if ((gFmDef[s] == 0) && (d > 0)) {
@@ -272,6 +311,15 @@ void FmPublish()
 	float baseRim = OnMap(fb) ? DgRim(fb) : -1.f;
 	if (baseRim < 0.f && OnMap(fb))
 		baseRim = 0.f;
+	// apex-patch (local) 210: the seen-now list, built beside pass 2
+	const bool snOn = SeenOn();
+	const float snMemS = ai.GetTunable("apex_seen_mem_s", TUNE_SEEN_MEM_S);
+	const float snBlipW = ai.GetTunable("apex_blip_w", TUNE_BLIP_W);
+	float snKnM = 0.f;
+	int snKnN = 0;
+	array<float> snX, snZ, snW;
+	float snM = 0.f, snBlipM = 0.f;
+	int snN = 0, snNBlip = 0, snAaOut = 0;
 	const uint n = gFmId.length();
 	// The gone slots by def, linked as pass 1 finds them, so a death below walks its own def's gone units
 	// instead of every slot (deaths x slots in a big fight).
@@ -311,6 +359,10 @@ void FmPublish()
 			knS += DgStr(d);
 			knM += Catalog::gCostM[d];
 			++knN;
+			if (snOn && FmSeenDef(d)) {   // apex-patch (local) 210: the mean armed ground unit a radar dot is priced on, commanders out
+				snKnM += Catalog::gCostM[d];
+				++snKnN;
+			}
 			hpW[FmHpBin(Catalog::gHealth[d])] += Catalog::gHealth[d];
 			if (gFmGone[s] && (d < int(gFmGoneHead.length()))) {
 				gFmGoneNext[s] = gFmGoneHead[d];
@@ -343,6 +395,7 @@ void FmPublish()
 	const float blipM = (knN > 0) ? knM / float(knN) : 0.f;
 	gFmBlipM = blipM;
 	const float blipSpd = (gDgFoeSpd > 1.f) ? gDgFoeSpd : Market::FoeSpeedCap();
+	const float snBlipMean = (snKnN > 0) ? snKnM / float(snKnN) : 0.f;   // apex-patch (local) 210
 	// Pass 2: bin every held unit by its arrival.
 	for (uint s = 0; s < n; ++s) {
 		if (gFmId[s] < 0)
@@ -360,6 +413,30 @@ void FmPublish()
 			spd = blipSpd;
 			rng = 0.f;
 			++nBlip;
+		}
+		if (snOn) {   // apex-patch (local) 210: in sight or on radar now (or within apex_seen_mem_s)
+			const float snDt = float(ai.frame - gFmSeen[s]) / float(SECOND);
+			if (gFmLive[s] || ((snMemS > 0.f) && (snDt <= snMemS))) {
+				float snU = 0.f;
+				if (d <= 0) {
+					snU = snBlipW * snBlipMean;
+					if (snU > 0.f) {
+						++snNBlip;
+						snBlipM += snU;
+					}
+				} else if (FmSeenDef(d)) {
+					snU = Catalog::gCostM[d];
+				} else if (gFmLive[s] && !Catalog::gBuilder[d]) {
+					++snAaOut;
+				}
+				if (snU > 0.f) {
+					snX.insertLast(gFmPos[s].x);
+					snZ.insertLast(gFmPos[s].z);
+					snW.insertLast(snU);
+					snM += snU;
+					++snN;
+				}
+			}
 		}
 		if ((spd <= 1.f) || (str <= 0.f))
 			continue;
@@ -438,8 +515,23 @@ void FmPublish()
 	gFmMemCert = (outS > 0.f) ? certW / outS : 0.f;
 	gFmNearLive = near;
 	gFmNGhost = nGh; gFmNGone = nGone; gFmNBlip = nBlip;
+	gFmSnX = snX; gFmSnZ = snZ; gFmSnW = snW;   // apex-patch (local) 210: empty with the switch off
+	gFmSnM = snM; gFmSnBlipM = snBlipM;
+	gFmSnN = snN; gFmSnNBlip = snNBlip; gFmSnAaOut = snAaOut;
 	gFmPublishedAt = ai.frame;
 	FmCensus();
+	FmSeenLog();
+}
+
+// apex-patch (local) 210: what the attack decisions see of their army, once a game-minute
+void FmSeenLog()
+{
+	if (!SeenOn() || (ai.frame < gFmSnNextLog))
+		return;
+	gFmSnNextLog = ai.frame + 60 * SECOND;
+	AiLog(Factory::T() + "apex: seen-count t=" + ai.teamId + " live=" + gFmSnN + " blips=" + gFmSnNBlip
+		+ " blipM=" + formatFloat(gFmSnBlipM, "", 0, 0) + " aaOut=" + gFmSnAaOut + " turOut=" + gFrGunPubN
+		+ " seenM=" + formatFloat(gFmSnM, "", 0, 0) + " believedM=" + formatFloat(FoeArmyM(), "", 0, 0));
 }
 
 // The instrument: what we hold of their army and where, once a game-minute.
@@ -505,6 +597,20 @@ bool FoeMemReady() { return gFmPublishedAt >= 0; }
 float FoeLiveM() { return gFmLiveM; }
 float FoeRememberedM() { return gFmMemM; }
 float FoeLostM() { return gFmLostM; }
+// apex-patch (local) 210: the army seen now (0 with the switch off: the attack decisions then read FoeArmyM themselves)
+float FoeSeenM() { return gFmSnM; }
+float FoeSeenNear(const AIFloat3& in snP, float snR)
+{
+	const float snR2 = snR * snR;
+	float snS = 0.f;
+	for (uint snI = 0; snI < gFmSnW.length(); ++snI) {
+		const float snDx = gFmSnX[snI] - snP.x;
+		const float snDz = gFmSnZ[snI] - snP.z;
+		if (snDx * snDx + snDz * snDz <= snR2)
+			snS += gFmSnW[snI];
+	}
+	return snS;
+}
 // Seconds for the nearest SEEN armed enemy ground unit to reach gun range of our edge.
 float FoeNearLiveS() { return gFmNearLive; }
 float FoeMemCum(bool liveOnly, float horizonS)
