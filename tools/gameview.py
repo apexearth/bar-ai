@@ -888,9 +888,12 @@ class Library:
 
 def default_roots():
     repo = HERE.parent
+    main = (repo / "vendor").resolve().parent   # a worktree's vendor/ links to the main checkout's
     roots = [repo / "matches", repo / "vendor" / "workhorse-outbox", repo / "results"]
-    roots += sorted(p / "matches" for p in repo.parent.glob(repo.name + "-*") if (p / "matches").is_dir())
-    return roots
+    if main != repo:
+        roots += [main / "matches", main / "results"]
+    roots += sorted(p / "matches" for p in main.parent.glob(main.name + "-*") if (p / "matches").is_dir())
+    return list(dict.fromkeys(roots))
 
 
 def main():
