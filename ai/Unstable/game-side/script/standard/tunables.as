@@ -1583,6 +1583,9 @@ const float TUNE_AIRCON_MAX = 10.f;   // 107: [count] most T2 air constructors o
 const float TUNE_HFRONT = 1.f;
 const float TUNE_HFRONT_R = 2000.f;   // 108: [elmos] a bot's front zone around its forward-most wall slot
 const float TUNE_HFRONT_MAX = 4.f;   // 108: [count] most heavies in a front zone
+// apex-patch (local) 243: [toggle 0/1] enemy T3 seen (Military::FoeT3M() > 0) counts a front as pressed and lifts its heavy cap. 0 = as before.
+const float TUNE_T3_HEAVY = 1.f;
+const float TUNE_T3_HEAVY_EXTRA = 2.f;   // 243: [count] heavies added to apex_hfront_max while enemy T3 is seen
 const float TUNE_HFRONT_SCREEN = 3.f;   // 108: [count] light T2 towers in front of each heavy (0 = none)
 const float TUNE_HFRONT_SCREEN_D = 300.f;   // 108: [elmos] how far in front of the heavy the screen stands
 // apex-patch (local) 117: [toggle 0/1] no new screen while the screens near the front (standing + ordered, ours and

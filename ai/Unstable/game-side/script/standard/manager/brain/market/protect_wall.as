@@ -1270,9 +1270,16 @@ int HfHave()
 int HfWant()
 {
 	int hfW = 1;
-	if (gHfPressed)
+	// apex-patch (local) 243: enemy T3 seen makes HfWant ask for more heavies (have + 1) and lifts its cap by
+	// apex_t3_heavy_extra. It does not set gHfPressed: the affordability horizon and the super-hold are unchanged.
+	// ACCEPTED: FoeT3M keeps a floor once T3 is seen, so the extra heavies keep coming after the T3 dies (up to
+	// apex_t3_heavy_extra more per front; BARb fields T3 continuously after its first). Switch 0 = as before.
+	const bool thOn = (ai.GetTunable("apex_t3_heavy", TUNE_T3_HEAVY) > 0.f) && (Military::FoeT3M() > 0.f);
+	if (gHfPressed || thOn)
 		hfW = HfHave() + 1;
-	const int hfMax = int(ai.GetTunable("apex_hfront_max", TUNE_HFRONT_MAX));
+	int hfMax = int(ai.GetTunable("apex_hfront_max", TUNE_HFRONT_MAX));
+	if (thOn)
+		hfMax += int(ai.GetTunable("apex_t3_heavy_extra", TUNE_T3_HEAVY_EXTRA));
 	return (hfW < hfMax) ? hfW : hfMax;
 }
 // apex-patch (local) 108f: the hoists no later filter may drop (the home-crew economy split dropped every heavy:
