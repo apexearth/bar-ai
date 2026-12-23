@@ -1029,6 +1029,15 @@ void HopOrders()
 	const int hopUntil = ai.frame + 6 * SECOND;
 	const bool hopGo = (gHopPhase == HOP_GO) && gHopToOk;
 	const bool hopJoin = hopGo && gHopAtOk && (HopTeamNearM() >= HOP_JOIN_M);
+	// apex-patch (local) 241: the sent groups (this seat's, not rez), their total metal once per call; rallying is bounded to apex_rally_late_s after GO began
+	const bool rlOn = hopGo && (ai.GetTunable("apex_rally_late", TUNE_RALLY_LATE) > 0.f)
+		&& (ai.frame - gHopLaunchAt < int(ai.GetTunable("apex_rally_late_s", TUNE_RALLY_LATE_S)) * SECOND);
+	float rlBodyM = 0.f;
+	if (rlOn)
+		for (uint rlJ = 0; rlJ < gHopT.length(); ++rlJ)
+			if (HopAnyIn(rlJ, gHopGone) && !HopAnyIn(rlJ, gHopRU))
+				rlBodyM += gHopTM[rlJ];
+	const bool rlBodyOk = rlOn && (rlBodyM >= HOP_JOIN_M);
 	AIFloat3 hopTo = gHopTo;
 	if (hopGo)
 		hopTo.y = ai.GetElevationAt(hopTo);
@@ -1049,7 +1058,39 @@ void HopOrders()
 			// at the start: those at the point, and those already nearer to them than it is
 			const bool hopSent = HopAnyIn(hopJ, gHopGone) || (gHopLaunch && gHopAtOk
 				&& ((hopD <= HOP_NEAR) || (hopC.distance2D(hopTo) < gHopAt.distance2D(hopTo))));
-			if ((hopSent || !gHopAtOk || (hopJoin && (hopD <= HOP_NEAR))) && ai.GroundConnected(hopC, hopTo)) {
+			// apex-patch (local) 241: a late group far from the sent groups walks to the nearest of them (a unit stands on pathable
+			// ground, a mass centroid may not); within HOP_NEAR of one it is sent with it. A rallying group is not marked sent:
+			// each call re-tests it, and once within HOP_NEAR it is marked and goes on to the target. Past apex_rally_late_s of GO,
+			// a body under HOP_JOIN_M (or dead) or no walking path: the old rule below. Alarms answered by this seat and heavies skip it.
+			// ACCEPTED: a late group parked at the hold point (under HOP_JOIN_M there) now joins the forward body instead of waiting -> less hold-point defence for up to apex_rally_late_s; alarms and heavies keep today's answer
+			// ACCEPTED: the target is stale up to 6 s (hopUntil); orders refresh every call. Air and naval groups are unaffected
+			// because HopGroups filters them out of the main groups, not because of GroundConnected.
+			bool rlNear = false;
+			if (rlBodyOk && !hopSent && !HopHeavyIn(hopJ) && !(gFalToOk && !gFrCallAtk && ai.GroundConnected(hopC, gFalTo))) {
+				int rlBest = -1;
+				float rlBestD = 0.f;
+				for (uint rlK = 0; rlK < gHopT.length(); ++rlK) {
+					if (!HopAnyIn(rlK, gHopGone) || HopAnyIn(rlK, gHopRU))
+						continue;
+					const float rlD = hopC.distance2D(AIFloat3(gHopTX[rlK], 0.f, gHopTZ[rlK]));
+					if ((rlBest < 0) || (rlD < rlBestD)) {
+						rlBest = int(rlK);
+						rlBestD = rlD;
+					}
+				}
+				if (rlBest >= 0) {
+					AIFloat3 rlAt(gHopTX[uint(rlBest)], 0.f, gHopTZ[uint(rlBest)]);
+					rlAt.y = ai.GetElevationAt(rlAt);
+					if (ai.GroundConnected(hopC, rlAt)) {
+						if (rlBestD > HOP_NEAR) {
+							gHopT[hopJ].SetNetMove(rlAt, hopUntil, true);
+							continue;
+						}
+						rlNear = true;
+					}
+				}
+			}
+			if ((hopSent || rlNear || !gHopAtOk || (hopJoin && (hopD <= HOP_NEAR))) && ai.GroundConnected(hopC, hopTo)) {
 				for (uint hopI = 0; hopI < gHopUId.length(); ++hopI)
 					if ((gHopUT[hopI] == int(hopJ)) && (gHopGone.find(gHopUId[hopI]) < 0))
 						gHopGone.insertLast(gHopUId[hopI]);
