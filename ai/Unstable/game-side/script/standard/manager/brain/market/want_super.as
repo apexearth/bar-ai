@@ -1677,7 +1677,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 				{ OspLog(ospS, OspKindOf(sc), OSP_EV_SKIP, ospWhy); continue; }
 		}
 		// apex-patch (local) 203: our own orphan frame of this def is taken up where it stands, whatever the site rules say of a new one
-		const bool bgOrph = (sc == SC_LRPC) && BgOn() && (gRgnOrphDef > 0) && (d == gRgnOrphDef) && RgnMine() && IsSuperGun(d);
+		const bool bgOrph = (sc == SC_LRPC) && BgOn() && (gRgnOrphDef > 0) && (d == gRgnOrphDef) && RgnMine() && RgnDueDef(d);   // apex-patch (local) 266: a due-kind frame (IsSuperGun with the switch off)
 		// apex-patch (local) 140: the team builds its first gantry first (teamgant.as GantFirstHold)
 		if (GantFirstHold() && ((sc == SC_LRPC) || (sc == SC_SILO) || ((sc == SC_ANTINUKE) && !AntiThreatKnown(sc))
 				|| ((sc != SC_GANTRY) && GfhAdvPlant(d) && (GfhOwnAdv() >= 1))))
@@ -1685,7 +1685,10 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		if ((sc != SC_GANTRY) && GfhAdvPlant(d) && (GfhOwnAdv() >= 1) && AdvPlantHold())   // 177
 			{ GfhNoteHeld(SuperName(sc) + ":" + Catalog::Def(d).GetName()); continue; }
 		// apex-patch (local) 178: super cannons go to the elected seat only, and it buys no plain one until it has ordered
-		if ((sc == SC_LRPC) && RgnOn() && (RgnMine() ? LrPlain(d) : IsSuperGun(d)))
+		// apex-patch (local) 266: the elected seat takes only the due kind of cannon (with the switch off: no plain one, as before); another
+		// seat takes no super one while 178 counts (RgnEvery() > 0), and a plain one on price as ever
+		if ((sc == SC_LRPC) && RgnOn()
+				&& (RgnMine() ? ((PlainDueOn() ? (LrPlain(d) || IsSuperGun(d)) : LrPlain(d)) && !RgnDueDef(d)) : ((RgnEvery() > 0) && IsSuperGun(d)) || (PlainDueOn() && (gRgnKind == RGK_SUPER) && LrPlain(d))))   // 266: while a super one is due, no plain one on price either
 			continue;
 		if ((sc == SC_GANTRY) && StrikeBuilding())
 			continue;   // a tier-up waits for the strike (strike.as)
@@ -2012,7 +2015,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			gLrpcInReach = lrpcInM;   // what it can reach is already inside LrpcGain
 		if ((sc == SC_GANTRY) && !EcoQuiet())
 			gain *= RushMul(Catalog::gCostM[d]);
-		const bool rgnD = (sc == SC_LRPC) && RgnMine() && IsSuperGun(d);   // 178: the count decides, not the gain
+		const bool rgnD = (sc == SC_LRPC) && RgnMine() && RgnDueDef(d);   // 178: the count decides, not the gain   // apex-patch (local) 266: of the due kind
 		if (rgnD && (gain < 1.f))
 			gain = 1.f;
 		if (rgnD && (gRgnOrphDef > 0)) {   // our abandoned frame first: the same def at its place takes it up

@@ -259,6 +259,8 @@ int MemoKey(int slot, CCircuitUnit@ unit, bool flags = true)
 		k = k * 8 + (GantFirstHold() ? 1 : 0) + (OwnGantWanted() ? 2 : 0) + (AdvPlantHold() ? 4 : 0);   // 177: so does our own due gantry
 	if (slot == 12)   // 178: and the role to build a super cannon
 		k = k * 2 + (RgnMine() ? 1 : 0);
+	if ((slot == 12) && PlainDueOn())   // apex-patch (local) 266: and the due kind and an orphan frame to take up
+		k = k * 8 + gRgnKind * 2 + ((gRgnOrphDef > 0) ? 1 : 0);
 	if ((slot == 12) && TgpOn())   // apex-patch (local) 205: and the turret groups that still need a launcher (their served signature)
 		k = k * 16 + (gTgpSerial % 16);
 	if (MemoPosSlot(slot)) {
@@ -2872,7 +2874,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			// exposure charge or a thin gain priced at 0 would never reach the hoist. It joins the list after the scoring, at a nothing of
 			// a value (the zero-want skip drops it unless it is the hoisted order), for a builder that may stand at its site.
 			if ((c !is null) && (c.kind == WK_SUPER) && (c.def !is null) && OnMap(c.pos) && BgOn() && RgnMine()
-					&& IsSuperGun(int(c.def.id)) && !RecentlyRefused(unit, c) && (BgBuilderWhy(unit, int(c.def.id), c.pos) == "")
+					&& RgnDueDef(int(c.def.id)) && !RecentlyRefused(unit, c) && (BgBuilderWhy(unit, int(c.def.id), c.pos) == "")
 					&& !unit.HotRoadTo(c.pos))
 				bgKeepW.insertLast(c);
 			continue;
@@ -3361,7 +3363,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	// is far past the super budget
 	if (!aaPanic && !superPush && RgnMine()) {
 		for (uint rgnI = 0; rgnI < ranked.length(); ++rgnI) {
-			if ((ranked[rgnI].kind != WK_SUPER) || (ranked[rgnI].def is null) || !IsSuperGun(int(ranked[rgnI].def.id)))
+			if ((ranked[rgnI].kind != WK_SUPER) || (ranked[rgnI].def is null) || !RgnDueDef(int(ranked[rgnI].def.id)))   // apex-patch (local) 266: the due kind
 				continue;
 			// apex-patch (local) 203: a builder that may not stand at the site leaves the order to the next one
 			if (BgOn()) {
