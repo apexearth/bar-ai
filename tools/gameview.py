@@ -909,9 +909,6 @@ def main():
         roots.append(Path(a.game).resolve().parent)
     lib = Library(roots, env.data, HERE.parent / "vendor" / "gameview-cache")
     icons = icon_table(sdd)
-    view_page = (HERE / "gameview.html").read_bytes()
-    index_page = (HERE / "gameview_index.html").read_bytes()
-    new_page = (HERE / "gameview_new.html").read_bytes()
     launcher = Launcher(HERE.parent, a.max_matches)
     last_file = HERE.parent / "vendor" / "gameview-cache" / "newmatch.json"
 
@@ -1017,13 +1014,13 @@ def main():
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             p = u.path
             if p == "/":
-                return self.send(index_page, "text/html")
+                return self.send((HERE / "gameview_index.html").read_bytes(), "text/html")
             if p == "/view":
-                return self.send(view_page, "text/html")
+                return self.send((HERE / "gameview.html").read_bytes(), "text/html")
             if p == "/games":
                 return self.send(json.dumps(lib.listing()).encode(), "application/json")
             if p == "/new":
-                return self.send(new_page, "text/html")
+                return self.send((HERE / "gameview_new.html").read_bytes(), "text/html")
             if p == "/options":
                 maps, ais = installed()
                 return self.json({"maps": maps, "ais": ais, "last": last_settings(), "defaults": DEFAULTS,

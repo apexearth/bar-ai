@@ -72,10 +72,27 @@ let N=0,maxF=0,F=0,playing=false,lastT=0;
 const teams={},mob={},bld={},deaths=[],stats={},eco={},ucount={},udef={},made={},thoughts=[],latestSnap={};
 function pushMade(t,f,m,e){const a=(made[t]=made[t]||[]);if(a.length&&a[a.length-1][0]===f)a[a.length-1]=[f,m,e];else a.push([f,m,e])}
 // income over the window that holds F (the last window once F passes the last sample), from the per-minute totals
-function incomeAt(t,F){let a=made[t];if(!a||a.length<2){a=[];for(const [f,o] of stats[t]||[])if(o.metalProduced!==undefined){const r=[f,+o.metalProduced,+o.energyProduced];if(a.length&&a[a.length-1][0]===f)a[a.length-1]=r;else a.push(r)}}
-  if(a.length<2)return '';let i=bsearchLE(a,F,x=>x[0]);if(i<0)return '';if(i>=a.length-1)i=a.length-2;
-  const p=a[i],q=a[i+1],dt=(q[0]-p[0])/30;if(dt<=0)return '';
-  return `<span style="color:#ddd">income ${Math.round((q[1]-p[1])/dt)} m/s · ${Math.round((q[2]-p[2])/dt)} E/s <span style="color:#888">(mean, ${fmt(p[0])}-${fmt(q[0])})</span></span><br>`}
+function incomeNum(t,F){let a=made[t];if(!a||a.length<2){a=[];for(const [f,o] of stats[t]||[])if(o.metalProduced!==undefined){const r=[f,+o.metalProduced,+o.energyProduced];if(a.length&&a[a.length-1][0]===f)a[a.length-1]=r;else a.push(r)}}
+  if(a.length<2)return null;let i=bsearchLE(a,F,x=>x[0]);if(i<0)return null;if(i>=a.length-1)i=a.length-2;
+  const p=a[i],q=a[i+1],dt=(q[0]-p[0])/30;if(dt<=0)return null;
+  return {m:(q[1]-p[1])/dt,e:(q[2]-p[2])/dt,f0:p[0],f1:q[0]}}
+function incomeAt(t,F){const v=incomeNum(t,F);if(!v)return '';
+  return `<span style="color:#ddd">income ${Math.round(v.m)} m/s · ${Math.round(v.e)} E/s <span style="color:#888">(mean, ${fmt(v.f0)}-${fmt(v.f1)})</span></span><br>`}
+function statAt(t,F){const st=stats[t];if(!st)return null;const i=bsearchLE(st,F,x=>x[0]);return i>=0?st[i][1]:null}
+// one row per side: every player's income, army, economy, defence and extractors added up
+function sideTotals(F){const by={};
+  for(const t of Object.keys(teams)){const a=(teams[t].ally!=null)?teams[t].ally:t;
+    const s=(by[a]=by[a]||{n:0,m:0,e:0,army:0,eco:0,def:0,mex:0,armed:0,cons:0,t:t});s.n++;
+    const v=incomeNum(t,F);if(v){s.m+=v.m;s.e+=v.e}
+    const o=statAt(t,F);if(o){s.army+=+(o.mArmy||0);s.eco+=+(o.mEco||0);s.def+=+(o.mDefence||0);s.mex+=+(o.mex||0)}
+    for(const m of Object.values(mob))if(m.team==t&&mobPos(m,F)){if(m.con)s.cons++;else s.armed++}}
+  const keys=Object.keys(by).sort();if(keys.length<2||keys.every(k=>by[k].n<2))return '';
+  const tot=k=>by[k];let h='<div style="border-bottom:1px solid #333;padding-bottom:6px;margin-bottom:6px">';
+  for(const k of keys){const s=tot(k),r=x=>Math.round(x).toLocaleString();
+    h+=`<div class="t"><span class="sw" style="background:${col(s.t)}"></span><b>side ${k} · ${s.n} players</b></div><div style="color:#ccc;margin-left:30px">income ${r(s.m)} m/s · ${r(s.e)} E/s<br>army ${r(s.army)}m · eco ${r(s.eco)}m · def ${r(s.def)}m · mex ${s.mex}<br>${s.armed} armed units · ${s.cons} constructors</div>`}
+  if(keys.length===2){const a=by[keys[0]],b=by[keys[1]],q=(x,y)=>y>0?(x/y).toFixed(2):'-';
+    h+=`<div style="color:#888;margin-left:30px">side ${keys[0]} / side ${keys[1]}: income ${q(a.m,b.m)} · army ${q(a.army,b.army)} · eco ${q(a.eco,b.eco)} · def ${q(a.def,b.def)}</div>`}
+  return h+'</div>'}
 let cam={x:0,y:0,z:0.1},teamOn={};
 
 // one colour per player, for the map when "team colours" is off. As in BAR: the first team in blues, greens and
@@ -376,7 +393,7 @@ function side(){
   ecoPanel();unitsPanel();cannonsPanel();
   document.getElementById('time').textContent=fmt(F)+' / '+fmt(maxF);
   const sl=document.getElementById('slider');sl.max=maxF;if(document.activeElement!==sl)sl.value=F;
-  let h='';
+  let h=sideTotals(F);
   for(const t of Object.keys(teams).sort((a,b)=>a-b)){const tm=teams[t],st=stats[t];let s='';
     const inc=incomeAt(t,F);s=inc;
     if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];s=`${inc}army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
