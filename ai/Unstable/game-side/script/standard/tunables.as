@@ -2933,6 +2933,12 @@ const float TUNE_SEA_FIRST = 1.f;
 const float TUNE_SEA_DOM_MIN = 3000.f;
 // apex-patch (local) 260: own navy metal must also reach this multiple of (known enemy wet metal x answer share)
 const float TUNE_SEA_DOM_RATIO = 1.5f;
+// apex-patch (local) 261: [toggle 0/1] ProposeConvert offers floating and underwater converters on a water map, sited at a wet place the hand can reach (the generator ladder's rule); 0 = every floater skipped, as before
+const float TUNE_SEA_CONV = 1.f;
+// apex-patch (local) 262: [toggle 0/1] the generator ladder admits underwater generators (underwater fusion) on a water map, and a wet generator or converter want orders a batch of separate wet sites; 0 = as before
+const float TUNE_SEA_ENERGY = 1.f;
+// apex-patch (local) 262: [count] most wet sites ordered at once for a wet generator or converter want (the first plus the rest)
+const float TUNE_SEA_BATCH = 4.f;
 // apex-patch (local) 247 (spec docs/superpowers/specs/2026-12-22-apex-spill-sink-design.md): THE SPILL SINK, rung 1. Every switch at 0 = today's code path.
 const float TUNE_SPILL = 1.f;   // [toggle 0/1] apex-patch (local) 247: a seat whose metal bank stays full (30 s EMA) is "spilling"; the four parts below read this one flag (0 = no flag, all parts as before)
 const float TUNE_SPILL_ON = 0.90f;   // apex-patch (local) 247: the metal bank EMA at or above this turns the flag on

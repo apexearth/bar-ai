@@ -1,4 +1,59 @@
 namespace Market {
+// apex-patch (local) 262: SEA ENERGY (spec docs/superpowers/specs/2026-12-22-apex-sea-seats-design.md section 14, user
+// "also add underwater fusion and more tidal for sea seats"). The generator ladder admits an underwater generator on a
+// water map, sited by the floater wet rule; a wet generator or converter want orders up to apex_sea_batch separate wet
+// sites, each its own task through Requests::Take (parallel), as land PackSlots does. Switch apex_sea_energy; 0 = as before.
+// ACCEPTED: a batch of 4 tidals is priced as one. Impact: up to 3 extra tidals (about 50 metal each) per election when
+//   energy is short, which is the point of the change.
+bool SeaBatchOn()
+{
+	return (ai.GetTunable("apex_sea_energy", TUNE_SEA_ENERGY) > 0.f) && MapHasWater();
+}
+
+// Orders up to `wbExtra` more wet sites of `wbDef` around `wbAt`, each at least `wbCell` from every taken one. Returns
+// the number of new tasks opened.
+int SeaBatchTake(CCircuitUnit@ wbUnit, CCircuitDef@ wbDef, Task::BuildType wbBt, const AIFloat3& in wbAt, float wbCell, int wbExtra)
+{
+	int wbOpen = 0;
+	if ((wbUnit is null) || (wbDef is null) || (wbExtra <= 0) || !OnMap(wbAt))   // apex-patch (local) 262: no asker, no reach test, no extra sites
+		return 0;
+	const double wbT0 = Perf::T0();
+	const AIFloat3 wbHere = wbUnit.GetPos(ai.frame);
+	const float wbGap = (wbCell > 48.f) ? wbCell : 48.f;
+	array<AIFloat3> wbTaken;
+	wbTaken.insertLast(wbAt);
+	for (int wbK = 0; (wbK < 4 * wbExtra + 4) && (wbOpen < wbExtra); ++wbK) {
+		const float wbAng = float(wbK) * 1.5708f + 0.4f * float(wbK / 4);
+		const float wbR = wbGap * (1.5f + float(wbK / 4));
+		const AIFloat3 wbAsk = wbAt + AIFloat3(cos(wbAng) * wbR, 0.f, sin(wbAng) * wbR);
+		if (!OnMap(wbAsk))
+			continue;
+		const AIFloat3 wbSite = ai.FindBuildSiteNear(wbDef, wbAsk, 600.f);
+		if (!OnMap(wbSite) || (wbSite.distance2D(wbAt) > 600.f)
+			|| !ai.CanDefReachAt(Catalog::Def(int(wbUnit.circuitDef.id)), wbHere, wbSite, Catalog::gBuildDist[int(wbUnit.circuitDef.id)]))   // apex-patch (local) 262: the first site's reach test
+			continue;
+		bool wbClear = true;
+		for (uint wbI = 0; wbI < wbTaken.length(); ++wbI) {
+			if (wbTaken[wbI].distance2D(wbSite) < wbGap) {
+				wbClear = false;
+				break;
+			}
+		}
+		if (!wbClear)
+			continue;
+		wbTaken.insertLast(wbSite);
+		bool wbMade = false;
+		IUnitTask@ wbT = Requests::Take(null, wbDef, wbBt, Task::Priority::NORMAL, wbSite, wbCell, 0.f, wbMade, true);
+		if (wbT is null)
+			break;   // refused (the in-flight cap or a gate): the rest would be too
+		if (wbMade)
+			++wbOpen;
+	}
+	Perf::Add("xw.seabatch", wbT0);
+	if (wbOpen > 0)
+		AiLog("apex: sea-batch t=" + ai.teamId + " " + wbDef.GetName() + " +" + wbOpen);
+	return wbOpen;
+}
 int gNanoHotRefused = 0;
 int gNextNanoHotLog = 0;
 int gInteriorRefused = 0;
@@ -1827,7 +1882,7 @@ IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 		// (apexearth: "place those next to each other... fusions belong
 		// in the back of the map, furthest from the enemy"). The farm sits in
 		// the rear of the base axis, which is that ground.
-		const bool floats = Catalog::gFloater[int(w.def.id)];
+		const bool floats = Catalog::gFloater[int(w.def.id)] || (Catalog::gSub[int(w.def.id)] && SeaBatchOn());   // apex-patch (local) 262: an underwater generator keeps its wet site too (switch on)
 		AIFloat3 slot = floats ? w.pos
 				: (gFarmSet ? FarmSlot(int(w.def.id), unit) : BigEnergySite());
 		// A DETERMINISTIC SLOT RE-ELECTED INTO REFUSED GROUND IS A DEADLOCK.
@@ -1876,6 +1931,9 @@ IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 		IUnitTask@ et = Requests::Take(unit, w.def, Task::BuildType::ENERGY,
 				Task::Priority::NORMAL, OnMap(slot) ? slot : w.pos, cell, 0.f,
 				crtd, par);
+		if (floats && crtd && !par && SeaBatchOn())   // apex-patch (local) 262: a wet generator orders a batch of separate wet sites (not on a rich seat's parallel ask)
+			SeaBatchTake(unit, w.def, Task::BuildType::ENERGY, OnMap(slot) ? slot : w.pos, cell,
+					int(ai.GetTunable("apex_sea_batch", TUNE_SEA_BATCH)) - 1);
 		if (et !is null)
 			return et;
 		// REFUSED IS NOT "NOTHING TO DO" WHILE WE ARE STALLED. The rung the
@@ -1900,6 +1958,8 @@ IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 			const int ad = gEAlt[k];
 			if ((w.def !is null) && (ad == int(w.def.id)))
 				continue;
+			if (Catalog::gFloater[ad] || Catalog::gSub[ad])
+				continue;   // apex-patch (local) 262: this fallback sites every rung on land
 			if (Catalog::gCostE[ad] > Eco::EInc() * Catalog::BuildSecondsAt(ad, stallBP))
 				continue;
 			CCircuitDef@ adef = Catalog::Def(ad);
@@ -1933,20 +1993,24 @@ IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 				return Requests::Take(unit, w.def, Task::BuildType::ENERGY, Task::Priority::NORMAL, w.pos, 256.f, 0.f);
 			return Requests::Take(unit, w.def, Task::BuildType::CONVERT, Task::Priority::NORMAL, w.pos, 256.f, 0.f);
 		}
-		AIFloat3 slot = gFarmSet ? FarmSlot(int(w.def.id), unit) : w.pos;
+		// apex-patch (local) 261: a floating or underwater converter keeps the wet site it was priced at, as WK_ENERGY does:
+		// no farm slot, probe, lathe pull, spot clearance or lattice batch (all land ground)
+		const bool cxWet = Catalog::gFloater[int(w.def.id)] || Catalog::gSub[int(w.def.id)];
+		AIFloat3 slot = (gFarmSet && !cxWet) ? FarmSlot(int(w.def.id), unit) : w.pos;
 		// The same deadlock the energy branch probes for: the farm slot is
 		// deterministic, and a seat whose farm sits past a cliff lost every
 		// advanced converter it ordered at one point (27 unreach deaths,
 		// zero built, 91% of its energy thrown away).
-		if ((unit !is null) && NearBlockedDef(slot, int(w.def.id)))
-			slot = ProbedSite(w.def, Catalog::Def(int(unit.circuitDef.id)), slot);
+		if ((unit !is null) && !cxWet && NearBlockedDef(slot, int(w.def.id)))   // apex-patch (local) 261
+			slot = ProbedSite(w.def,
+					Catalog::Def(int(unit.circuitDef.id)), slot);
 		// THE BLOCK GOES WHERE THE LATHE IS (apexearth 2026-10-02: converters
 		// "up on a hill" with no turret in reach took minutes while energy
 		// spilled). The slot is scored against every nano block, the idle
 		// ones first (LatheSite divides by what is already rising there).
-		if ((unit !is null) && OnMap(slot))
+		if ((unit !is null) && OnMap(slot) && !cxWet)   // apex-patch (local) 261
 			slot = LatheSite(w.def, Catalog::Def(int(unit.circuitDef.id)), slot);
-		const AIFloat3 cAt = OffFactoryExit(ClearOfSpots(OnMap(slot) ? slot : w.pos, 120.f));
+		const AIFloat3 cAt = cxWet ? w.pos : OffFactoryExit(ClearOfSpots(OnMap(slot) ? slot : w.pos, 120.f));   // apex-patch (local) 261
 		IUnitTask@ cFirst = Requests::Take(unit, w.def, Task::BuildType::CONVERT,
 				Task::Priority::NORMAL, cAt, cell, 0.f, crtd, par);
 		// HOW MANY, NOT WHETHER -- the same law the nano burst already uses,
@@ -2010,7 +2074,11 @@ IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 				// inside one sim frame.
 				if (wantC > 16)
 					wantC = 16;   // two rows of eight (his 2x8 block)
-				if ((wantC > 1) && (w.spotId != CV_FLOOR) && (w.spotId != CV_GUNSTORE)) {   // apex-patch (local) 147: the floor is one at a time; 244: so is a tracked gun store
+				if (cxWet && crtd && !par && (wantC > 1) && SeaBatchOn() && (w.spotId != CV_FLOOR) && (w.spotId != CV_GUNSTORE)) {   // apex-patch (local) 262: a wet converter orders up to the priced count, at most the batch, as separate wet sites
+					const int wbN = int(ai.GetTunable("apex_sea_batch", TUNE_SEA_BATCH));
+					SeaBatchTake(unit, w.def, Task::BuildType::CONVERT, cAt, cell, ((wantC < wbN) ? wantC : wbN) - 1);
+				}
+				if ((wantC > 1) && !cxWet && (w.spotId != CV_FLOOR) && (w.spotId != CV_GUNSTORE)) {   // apex-patch (local) 261: the batch packs land lattice slots   // apex-patch (local) 147: the floor is one at a time; 244: so is a tracked gun store
 					const double _tC = Perf::T0();
 					array<AIFloat3> packC;
 					PackSlots(cvd, cAt, -1, wantC - 1, packC);

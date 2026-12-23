@@ -144,9 +144,10 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 	Want etaW;
 	AIFloat3 etaSite = eSite;
 	Perf::Add("en.pre", _tPre);
+	const bool eSeaOn = SeaBatchOn();   // apex-patch (local) 262: underwater generators are admitted on a water map
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
-		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gSub[d])
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || (Catalog::gSub[d] && !eSeaOn))   // apex-patch (local) 262
 			continue;
 		if (Catalog::gMakeE[d] <= 1.f)
 			continue;
@@ -155,7 +156,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 		// A floater is priced at water this hand can build from, and placed
 		// there (execute.as) -- never at the land farm (the armfmkr churn).
 		AIFloat3 site = eSite;
-		if (Catalog::gFloater[d]) {
+		if (Catalog::gFloater[d] || Catalog::gSub[d]) {   // apex-patch (local) 262: a sub generator is sited by the same wet rule
 			if (!MapHasWater())
 				continue;
 			const AIFloat3 hereE = unit.GetPos(ai.frame);
@@ -2998,6 +2999,14 @@ Want@ GunStoreWant(CCircuitUnit@ unit)
 	return null;
 }
 
+// apex-patch (local) 261: SEA CONVERTERS (spec docs/superpowers/specs/2026-12-22-apex-sea-seats-design.md section 13, user
+// "Build 261" 2026-12-22). ProposeConvert skipped every floating and underwater converter ("floaters need water; land-base
+// v1"), so Apex sea seats stood at 11-42 metal income with 0 floating converters against BARb's 20-32 each (xn8_2362). With
+// apex_sea_conv > 0, a water map and a reachable wet site (the generator ladder's rule: NearestYard else home, WetNanoSite
+// 600, CanDefReachAt) a floater or sub converter is priced like any converter and placed AT that site (execute.as). It never
+// enters the land per-cell ceilings (cvBestPerCell, ConvObsoleteFor, the denser-converter ground charge).
+// ACCEPTED: a land seat with a sea constructor (hover cons count) may also buy floating converters near a yard. Impact:
+//   conversion on water instead of land, the same metal.
 Want@ ProposeConvert(CCircuitUnit@ unit)
 {
 	Want w;
@@ -3145,10 +3154,12 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 			cvBestPerCell = teamCell;
 	}
 	float cvDisp = 0.f, cvRisk = 0.f, cvFlow = 0.f, cvChew = 0.f;
+	const bool cvSea = (ai.GetTunable("apex_sea_conv", TUNE_SEA_CONV) > 0.f) && MapHasWater();   // apex-patch (local) 261
 	for (uint i = 0; i < builds.length(); ++i) {
 		const int d = builds[i];
-		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gFloater[d] || Catalog::gSub[d])
-			continue;   // floaters need water; land-base v1 (see armfmkr churn)
+		const bool cvWet = Catalog::gFloater[d] || Catalog::gSub[d];   // apex-patch (local) 261
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || (cvWet && !cvSea))
+			continue;   // floaters need water (see armfmkr churn); 261: with apex_sea_conv they are sited at wet ground below
 		if (Catalog::gConvCapacity[d] <= 0.f)
 			continue;
 		++gCwCand;
@@ -3156,6 +3167,17 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 			continue;   // apex-patch (local) 155: metal is short and one of this tier is already on its way
 		if ((ConvFloorTier(d) == 1) && ConvT2Only() && !ConvT1Relief() && ConvFloorShortRaw())
 			continue;   // apex-patch (local) 156: a T2 hand stands, so no basic converter while the floor is short
+		// apex-patch (local) 261: a wet converter is priced at water this hand can build from, as the generator ladder does
+		AIFloat3 cvSite = cSite;
+		if (cvWet) {
+			const AIFloat3 cvHere = unit.GetPos(ai.frame);
+			AIFloat3 cvAnchor = NearestYard(cvHere);
+			if (!OnMap(cvAnchor))
+				cvAnchor = Builder::gHomeSet ? Builder::gHomePos : cSite;
+			cvSite = WetNanoSite(d, cvAnchor, 600.f);
+			if (!OnMap(cvSite) || !ai.CanDefReachAt(Catalog::Def(uid), cvHere, cvSite, Catalog::gBuildDist[uid]))
+				continue;
+		}
 		// Same law as the generator ladder: never build a converter the
 		// per-cell dwarf test already marks edible.
 		// Per HAND, not globally -- see ConvObsoleteFor. Most constructors
@@ -3167,7 +3189,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		// only question is how many). Watched: standing=0, 4-5k E/s excess,
 		// T1 hands refusing the basic as obsolete-on-arrival while the T2
 		// hands priced the advanced one out.
-		if (ConvObsoleteFor(unit, d) && !ConvFloorShortRaw()) {   // apex-patch (local) 147: no hand is refused its converter while the floor is on
+		if (!cvWet && ConvObsoleteFor(unit, d) && !ConvFloorShortRaw()) {   // apex-patch (local) 147: no hand is refused its converter while the floor is on; 261: water is not the land farm
 			const bool starved = EnergyPinned()
 					&& (DenserConvStandingE(d) + ConvCapInFlight() < eSurplus);
 			if (!starved) {
@@ -3258,6 +3280,8 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 			const float allE = ConvCapE();
 			groundW = (allE > denserE) ? (denserE / allE) : ((denserE > 0.f) ? 1.f : 0.f);
 		}
+		if (cvWet)
+			groundW = 0.f;   // apex-patch (local) 261: the land farm's ground charge does not apply on water
 		if (groundW > 0.f) {
 			RefreshBestCells();
 			const float cellsR = float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
@@ -3271,7 +3295,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		}
 		float cGain = cYield;
 		float cAccel = 0.f;
-		if (cvBestPerCell > 0.f) {
+		if ((cvBestPerCell > 0.f) && !cvWet) {   // apex-patch (local) 261: no land per-cell ceiling for a floater
 			const float cellsI = float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
 			const float mine = Catalog::gConvCapacity[d] * Catalog::gConvRatio[d] / cellsI;
 			if (mine < cvBestPerCell)
@@ -3302,7 +3326,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 			cAccel = IncomeAccelM(cYield) * cvReal;
 			cGain += cAccel;
 		}
-		ValueOf(d, cGain, WalkSecTo(unit, cSite),
+		ValueOf(d, cGain, WalkSecTo(unit, cvSite),   // apex-patch (local) 261
 				Catalog::gBuildPower[uid], c, true, 0.f, EcoHorizonOn() || EcoReturnOn());
 		c.accelM = cAccel;
 		// SPACE IS WHAT THE ADVANCED CONVERTER BUYS. Ratio alone says T1 is
@@ -3313,10 +3337,11 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		{
 			const float cellsC = float((Catalog::gAreaCells[d] > 0)
 					? Catalog::gAreaCells[d] : 1);
-			float rent = ((Catalog::gAreaCells[d] > 0)
+			float rent = cvWet ? BlastCollateralM(cvSite, d)   // apex-patch (local) 261: water has no land rent or crowding; the blast is taken at the wet site
+				: (((Catalog::gAreaCells[d] > 0)
 						? (cvRentCell * float(Catalog::gAreaCells[d])) : 0.f)
 					+ cvCrowdCell * cellsC
-					+ BlastCollateralM(cSite, d);   // its fuse, and its neighbours'
+					+ BlastCollateralM(cSite, d));   // its fuse, and its neighbours'
 			// apex-patch (local) 156: the ground is charged per E/s converted, against the basic converter's energy per cell
 			if (ConvT2FirstOn() && (cv6T1Cell > 0.f)) {
 				const float cv6Mine = Catalog::gConvCapacity[d] / cellsC;
@@ -3332,7 +3357,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 			w = c;
 			w.kind = WK_CONVERT;
 			@w.def = Catalog::Def(d);
-			w.pos = cSite;
+			w.pos = cvSite;   // apex-patch (local) 261: the wet site for a floater
 			cvDisp = gPrLastDisp;
 			cvRisk = gPrLastRisk;
 			cvFlow = gPrLastFlow;

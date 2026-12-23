@@ -397,7 +397,11 @@ int SeaKindOf(int sbD)
 	if (gSeaKind[uint(sbD)] == 0) {
 		int sbR = 9;
 		const string sbNm = Catalog::Def(sbD).GetName();
-		if ((sbNm == "armfmkr") || (sbNm == "corfmkr") || (sbNm == "legfmkr"))
+		// apex-patch (local) 261: a converter is found by property, not name (Legion's are legfeconv and leganavaleconv): a
+		// non-mobile floater or sub with conversion capacity is kind 1 at the basic tier, else kind 2
+		if (!Catalog::gMobile[sbD] && (Catalog::gFloater[sbD] || Catalog::gSub[sbD]) && (Catalog::gConvCapacity[sbD] > 0.f))
+			sbR = (ConvFloorTier(sbD) == 1) ? 1 : 2;
+		else if ((sbNm == "armfmkr") || (sbNm == "corfmkr") || (sbNm == "legfmkr"))
 			sbR = 1;
 		else if ((sbNm == "armuwmmm") || (sbNm == "coruwmmm") || (sbNm == "leguwmmm"))
 			sbR = 2;
@@ -461,6 +465,8 @@ bool SeaEatHold(int sbD)
 	const int sbK = SeaKindOf(sbD);
 	if ((sbK != 1) && (sbK != 3))
 		return false;
+	if (SeaBatchOn())
+		return true;   // apex-patch (local) 262: the ladder builds underwater fusion and tidals on its own, so no T1 floating converter or tidal is eaten on a replacement count
 	SeaCapRefresh();
 	return !((gSeaPeak[uint(sbK)] - gSeaCap[uint(sbK)] + SeaDefCap(sbD)) <= gSeaCap[uint(sbK + 1)]);
 }
