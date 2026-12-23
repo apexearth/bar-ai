@@ -1364,7 +1364,7 @@ IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 		// A TURRET STANDS WHERE IT WAS PRICED (his 10-21: "we have 100+ turrets around our labs, few around the eco
 		// we're building"). Re-sited at the neediest line first, a turret bought for a frame or for the spill went to a
 		// plant whenever any line read short: 64 of 114 turrets in a plant's reach at minute 20, 257 of 581 at 30.
-		const bool atWork = (w.spotId == NS_SINK) || (w.spotId == NS_FARM);
+		const bool atWork = (w.spotId == NS_SINK) || (w.spotId == NS_FARM) || (w.spotId == NS_SPFRONT);   // apex-patch (local) 249: the front dome's turret stands where it was priced
 		bool sited = (((w.spotId == NS_FLOOR) || (w.spotId == NS_LAB)) || atWork) && OnMap(w.pos);
 		// The line's pull is priced ONCE, in NeediestLine, so the turret is
 		// sited by the same arithmetic that bought it.
@@ -1410,7 +1410,7 @@ IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 		// lines -- free flow less the lathe already on it. Bank-gated -- at an empty bank the lathe already outruns
 		// income and pre-positioning BP at a sink serves nothing.
 		const float mSt = Eco::MStor();
-		if ((w.spotId != NS_FLOOR) && (w.spotId != NS_LAB) && (mSt > 1.f) && (Eco::MCur() > mSt
+		if ((w.spotId != NS_FLOOR) && (w.spotId != NS_LAB) && (w.spotId != NS_SPFRONT) && (mSt > 1.f) && (Eco::MCur() > mSt
 				* ai.GetTunable("apex_nano_sink_bank", TUNE_NANO_SINK_BANK))) {
 			// Same hoist as the want side: one free-flow read for the walk.
 			const float skFeed = FreeMetalFlow()
@@ -1624,7 +1624,7 @@ IUnitTask@ ExecuteWantBody(CCircuitUnit@ unit, Want@ w)
 		// gate. The extras stand as unmanned requests adopt-orphan hands to
 		// the next askers; the ring bearings keep them off each other's
 		// ground. No cap: the bank is the bound and surplus refills it.
-		if (nFirst !is null) {
+		if ((nFirst !is null) && (w.spotId != NS_SPFRONT)) {   // apex-patch (local) 249: exactly the dome's turrets, no bank-wide batch
 			const float bankN = Eco::MCur();
 			if (Eco::MInc() > Eco::MPull()) {
 				const float perM = Catalog::gCostM[int(w.def.id)];

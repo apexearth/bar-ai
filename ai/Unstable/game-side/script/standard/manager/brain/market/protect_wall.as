@@ -1280,7 +1280,216 @@ int HfWant()
 	int hfMax = int(ai.GetTunable("apex_hfront_max", TUNE_HFRONT_MAX));
 	if (thOn)
 		hfMax += int(ai.GetTunable("apex_t3_heavy_extra", TUNE_T3_HEAVY_EXTRA));
+	// apex-patch (local) 249: rung 3 of the spill ladder lifts the cap while it is open (never lowers it)
+	if (RungOpen(3)) {
+		const int spfrMax = int(ai.GetTunable("apex_spill_hfront_max", TUNE_SPILL_HFRONT_MAX));
+		if (spfrMax > hfMax)
+			hfMax = spfrMax;
+	}
 	return (hfW < hfMax) ? hfW : hfMax;
+}
+// apex-patch (local) 249 (spec docs/superpowers/specs/2026-12-22-apex-spill-rungs-design.md part 2, rung 3): THE FRONT'S DOME AND ITS NANOS.
+// While rung 3 is open (the seat has spilled for apex_spill_rung3_min minutes), the zone 108 keeps (around the forward-most wall slot,
+// so it follows 246's front) gets one shield dome once at least two heavies stand in it and no dome of ours or an ally's covers their
+// centroid, and apex_spill_front_nanos construction turrets beside our standing dome. The want is hoisted like 108's heavy (why
+// "spillfront"); the dome rides the PROT_SHIELD post, the turret NS_SPFRONT, which execute sites at the dome and does not batch.
+// ACCEPTED: a dome left behind when the zone moves (246) is a rear shield, not waste; its nanos stay with it.
+// ACCEPTED: two seats electing in the same second may both order a dome (the ledger counts an order from the next election); nanos are
+// counted per seat (our own turrets in reach), so each seat tops up its own pair.
+// ACCEPTED: the dome sits at the heavies' centroid, which for heavies spread over the 2,000 zone covers only part of them, and the
+// centroid drifts as heavies are added (a dome ordered earlier then reads as covering, or not, from the new site).
+// ACCEPTED: the standing heavies counted are the team's (allies' included, as 108 counts them); an ally's dome covers the site but gets no
+// turrets from us; NanoHaveAt counts any construction turret of ours in reach of the dome, whatever bought it.
+int gSpfrOrdAt = -999999;   // the frame a spill-front dome order was last taken (3 minutes before another)
+int gSpfrTryAt = -999999, gSpfrLogAt = -999999, gSpfrLogChgAt = -999999, gSpfrSig = -1, gSpfrFirstAt = -1, gSpfrDefSeenAt = -999999;
+bool SpfrOn()
+{
+	const bool spfrOn = RungOpen(3) && HfOn();
+	if (!spfrOn)
+		gSpfrFirstAt = -1;
+	else if (gSpfrFirstAt < 0)
+		gSpfrFirstAt = ai.frame;
+	return spfrOn;
+}
+// This hand's best affordable static shield def for a site: not mobile, available, a floater only on a wet site (a land def never on
+// a wet one); the widest dome that fits spfrCapM and spfrFlowE wins. spfrWidest is the widest buildable one's radius, affordable or not (0 = none).
+CCircuitDef@ SpfrDomeDef(CCircuitUnit@ spfrU, const AIFloat3& in spfrAt, float spfrCapM, float spfrFlowE, float& out spfrWidest)
+{
+	spfrWidest = 0.f;
+	const array<int>@ spfrB = Catalog::BuildsOf(int(spfrU.circuitDef.id));
+	if (spfrB is null)
+		return null;
+	const bool spfrWet = WaterLineAt(spfrAt);
+	int spfrBest = -1;
+	for (uint spfrI = 0; spfrI < spfrB.length(); ++spfrI) {
+		const int spfrD = spfrB[spfrI];
+		if (!Catalog::gAvailable[spfrD] || Catalog::gMobile[spfrD] || !Catalog::gShield[spfrD] || Catalog::gSub[spfrD]
+			|| (Catalog::gFloater[spfrD] != spfrWet))
+			continue;
+		if (Catalog::gShieldR[spfrD] > spfrWidest)
+			spfrWidest = Catalog::gShieldR[spfrD];
+		if ((Catalog::gCostM[spfrD] > spfrCapM) || (Catalog::gCostE[spfrD] > spfrFlowE))
+			continue;
+		if ((spfrBest < 0) || (Catalog::gShieldR[spfrD] > Catalog::gShieldR[spfrBest]))
+			spfrBest = spfrD;
+	}
+	return (spfrBest > 0) ? Catalog::Def(spfrBest) : null;
+}
+// This hand's biggest construction turret that is not obsolete for it (the nano want's own filters).
+CCircuitDef@ SpfrNanoDef(CCircuitUnit@ spfrU, bool spfrWet)
+{
+	const array<int>@ spfrB = Catalog::BuildsOf(int(spfrU.circuitDef.id));
+	if (spfrB is null)
+		return null;
+	int spfrBest = -1;
+	for (uint spfrI = 0; spfrI < spfrB.length(); ++spfrI) {
+		const int spfrD = spfrB[spfrI];
+		if (!Catalog::gAvailable[spfrD] || Catalog::gMobile[spfrD] || Catalog::gSub[spfrD] || (Catalog::gFloater[spfrD] != spfrWet)
+			|| (Catalog::gBuildPower[spfrD] <= 0.f) || (Catalog::gBuildsList[spfrD].length() > 0) || LatheObsoleteFor(spfrU, spfrD))
+			continue;
+		if ((spfrBest < 0) || (Catalog::gBuildPower[spfrD] > Catalog::gBuildPower[spfrBest]))
+			spfrBest = spfrD;
+	}
+	return (spfrBest > 0) ? Catalog::Def(spfrBest) : null;
+}
+// `spill-front` on a change (at most every 10 s) and as a heartbeat each minute.
+void SpfrLog(int spfrHeavies, int spfrShield, int spfrNanos, const string& in spfrWhy)
+{
+	const int spfrWhyN = (spfrWhy == "nodef") ? 1 : ((spfrWhy == "poor") ? 2 : 0);
+	const int spfrKey = ((int(gHfFront.x) >> 8) * 64 + (int(gHfFront.z) >> 8)) * 4096;
+	const int spfrSig = spfrKey + ((spfrHeavies * 2 + spfrShield) * 16 + spfrNanos) * 4 + spfrWhyN;
+	const bool spfrChg = (spfrSig != gSpfrSig) && (ai.frame - gSpfrLogChgAt >= 10 * SECOND);
+	if (!spfrChg && (ai.frame - gSpfrLogAt < 60 * SECOND))
+		return;
+	gSpfrSig = spfrSig;
+	gSpfrLogAt = ai.frame;
+	gSpfrLogChgAt = ai.frame;
+	AiLog(Factory::T() + "apex: spill-front t=" + ai.teamId + " zone=" + int(gHfFront.x) + "," + int(gHfFront.z)
+		+ " heavies=" + spfrHeavies + " shield=" + spfrShield + " nanos=" + spfrNanos
+		+ ((spfrWhy.length() > 0) ? (" why=" + spfrWhy) : ""));
+}
+// An order was taken for a spill-front want (decide.as, where 108 books its heavy): the 10 s gap, and the dome's 3 minutes.
+void SpfrNoteOrder(bool spfrDome)
+{
+	gSpfrTryAt = ai.frame;
+	if (spfrDome)
+		gSpfrOrdAt = ai.frame;
+}
+// The want this hand should hoist for the front (the dome first, then its turrets), or null; also logs the zone's state.
+Want@ SpfrWant(CCircuitUnit@ spfrU)
+{
+	if (!SpfrOn())
+		return null;
+	// an outpost's hand builds its own base's turrets (OgrRoute); the commander is not sent to a front
+	if ((OgrAskSlot(spfrU) >= 0) || spfrU.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		return null;
+	HfRefresh();
+	if (!gHfFrontOk)
+		return null;
+	const int spfrHeavies = int(gHfHeavyAt.length());
+	if (spfrHeavies < 2) {
+		SpfrLog(spfrHeavies, 0, 0, "");
+		return null;
+	}
+	// the heavies' centroid, pulled toward home
+	float spfrX = 0.f, spfrZ = 0.f;
+	for (uint spfrI = 0; spfrI < gHfHeavyAt.length(); ++spfrI) {
+		spfrX += gHfHeavyAt[spfrI].x;
+		spfrZ += gHfHeavyAt[spfrI].z;
+	}
+	AIFloat3 spfrSite(spfrX / float(spfrHeavies), 0.f, spfrZ / float(spfrHeavies));
+	if (Builder::gHomeSet) {
+		const float spfrD = Builder::gHomePos.distance2D(spfrSite);
+		const float spfrPull = ai.GetTunable("apex_spill_front_pull", TUNE_SPILL_FRONT_PULL);
+		if (spfrD > 1.f) {
+			AIFloat3 spfrDir = Builder::gHomePos - spfrSite;
+			spfrDir.y = 0.f;
+			spfrDir.SafeNormalize2D();
+			spfrSite = spfrSite + spfrDir * ((spfrD < spfrPull) ? spfrD : spfrPull);
+		}
+	}
+	if (!OnMap(spfrSite))
+		return null;
+	// 108's afford tests, for the dome and for the turrets
+	const float spfrHor = gHfPressed
+			? ai.GetTunable("apex_hfront_afford_pressed_s", TUNE_HFRONT_AFFORD_PRESSED_S)
+			: ai.GetTunable("apex_hfront_afford_s", TUNE_HFRONT_AFFORD_S);
+	const float spfrCapM = EcoPowerM() * spfrHor;
+	const float spfrFlowE = Eco::EInc() * spfrHor;
+	float spfrWidest = 0.f;
+	CCircuitDef@ spfrDome = SpfrDomeDef(spfrU, spfrSite, spfrCapM, spfrFlowE, spfrWidest);
+	if (spfrWidest > 0.f)
+		gSpfrDefSeenAt = ai.frame;
+	// one radius for the cover test and the turret branch: the widest dome this hand could build, else 400
+	const float spfrR = (spfrWidest > 1.f) ? spfrWidest : 400.f;
+	const int spfrCover = ProtCoverCount(PROT_SHIELD, spfrSite, spfrR);
+	if (spfrCover == 0) {
+		if (spfrDome is null) {
+			if (spfrWidest > 0.f) {   // buildable, but 108's tests refuse it
+				SpfrLog(spfrHeavies, 0, 0, "poor");
+				return null;
+			}
+			// no hand of ours may build a dome: logged once no hand has been able to for a minute
+			if ((ai.frame - gSpfrDefSeenAt >= 60 * SECOND) && (ai.frame - gSpfrFirstAt >= 60 * SECOND))
+				SpfrLog(spfrHeavies, 0, 0, "nodef");
+			return null;
+		}
+		const int spfrDd = int(spfrDome.id);
+		if (HardEStall()) {
+			SpfrLog(spfrHeavies, 0, 0, "poor");
+			return null;
+		}
+		SpfrLog(spfrHeavies, 0, 0, "");
+		if ((ai.frame - gSpfrTryAt < 10 * SECOND) || (ai.frame - gSpfrOrdAt < 3 * 60 * SECOND))
+			return null;
+		Want@ spfrW = Want();
+		spfrW.kind = WK_PROTECT;
+		spfrW.spotId = PROT_SHIELD;
+		@spfrW.def = spfrDome;
+		spfrW.pos = spfrSite;
+		spfrW.posted = true;
+		const float spfrSpd = Catalog::gSpeed[int(spfrU.circuitDef.id)];
+		ValueOf(spfrDd, 1.f, (spfrSpd > 1.f) ? (spfrU.GetPos(ai.frame).distance2D(spfrSite) / spfrSpd) : 30.f,
+				Catalog::gBuildPower[int(spfrU.circuitDef.id)], spfrW, true);
+		return spfrW;
+	}
+	// a dome covers the heavies: the nearest one of ours that stands, and its turrets
+	int spfrFound = -1;
+	float spfrBestD = 1e9f;
+	for (uint spfrI = 0; (spfrI < gProtPos[PROT_SHIELD].length()) && (spfrI < gProtDefId[PROT_SHIELD].length()); ++spfrI) {
+		const float spfrDd2 = gProtPos[PROT_SHIELD][spfrI].distance2D(spfrSite);
+		if ((spfrDd2 < spfrBestD) && OnMap(gProtPos[PROT_SHIELD][spfrI]) && (spfrDd2 <= spfrR))
+		{
+			spfrBestD = spfrDd2;
+			spfrFound = int(spfrI);
+		}
+	}
+	if (spfrFound < 0) {
+		SpfrLog(spfrHeavies, 1, 0, "");   // an ally's dome, or ours still a frame: no turrets yet
+		return null;
+	}
+	const AIFloat3 spfrDomeAt = gProtPos[PROT_SHIELD][uint(spfrFound)];
+	const int spfrHave = NanoHaveAt(spfrDomeAt);
+	const int spfrWantN = int(ai.GetTunable("apex_spill_front_nanos", TUNE_SPILL_FRONT_NANOS));
+	SpfrLog(spfrHeavies, 1, spfrHave, "");
+	if ((spfrHave >= spfrWantN) || (ai.frame - gSpfrTryAt < 10 * SECOND))
+		return null;
+	CCircuitDef@ spfrNano = SpfrNanoDef(spfrU, WaterLineAt(spfrDomeAt));
+	if (spfrNano is null)
+		return null;
+	const int spfrNd = int(spfrNano.id);
+	if (HardEStall() || (Catalog::gCostM[spfrNd] > spfrCapM) || (Catalog::gCostE[spfrNd] > spfrFlowE)) {
+		SpfrLog(spfrHeavies, 1, spfrHave, "poor");
+		return null;
+	}
+	Want@ spfrN = Want();
+	spfrN.kind = WK_NANO;
+	spfrN.spotId = NS_SPFRONT;
+	@spfrN.def = spfrNano;
+	spfrN.pos = spfrDomeAt;
+	ValueOf(spfrNd, Catalog::gBuildPower[spfrNd] * (7.f / 80.f), WalkSecTo(spfrU, spfrDomeAt),
+			Catalog::gBuildPower[int(spfrU.circuitDef.id)], spfrN);
+	return spfrN;
 }
 // apex-patch (local) 108f: the hoists no later filter may drop (the home-crew economy split dropped every heavy:
 // 109 of 110 heavy-front hoists in the 2026-12-11 game ended on economy work, while supers went up).
@@ -1288,6 +1497,7 @@ bool HfKeepWhy(const string& in hkWhy)
 {
 	return (hkWhy == "heavyfront") || (hkWhy == "heavyscreen") || (hkWhy == "leaktower")
 		|| (hkWhy == "raidpost")   // apex-patch (local) 159
+		|| (hkWhy == "spillfront")   // apex-patch (local) 249
 		|| (hkWhy == "comllt")   // apex-patch (local) 113
 		|| (hkWhy == "gantguard")   // apex-patch (local) 142
 		|| (hkWhy == "isthbeach")   // apex-patch (local) 198: the beach turrets

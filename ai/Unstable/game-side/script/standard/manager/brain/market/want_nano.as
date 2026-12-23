@@ -12,6 +12,7 @@ const int NS_FARM = 5;
 const int NS_FLOOR = 6;
 const int NS_YARD = 7;   // beside a yard, at the exact spot priced: the land probe cannot place it
 const int NS_YARDFLOOR = 8;   // apex-patch (local) 183: a yard's own minimum: placed as NS_YARD, hoisted as NS_FLOOR
+const int NS_SPFRONT = 9;   // apex-patch (local) 249: beside the front's spill dome: sited at w.pos, no bank-wide batch
 
 // BARb's floor (apexearth 2026-09-11, twice: "we have to do at least that
 // good"; "factories with insufficient supporting nanos should have nanos as

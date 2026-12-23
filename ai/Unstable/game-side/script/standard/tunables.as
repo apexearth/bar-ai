@@ -2947,3 +2947,8 @@ const float TUNE_SPILL_RUNG3_MIN = 4.f;   // apex-patch (local) 248: the same fo
 const float TUNE_SPILL_RUNG4_MIN = 6.f;   // apex-patch (local) 248: the same for rung 4 (outposts, patch 250; read by RungOpen(4))
 const float TUNE_SPILL_PLANTS = 1.f;   // [toggle 0/1] apex-patch (local) 248: rung 2: while open the spend mandate allows apex_spill_plants_inflight plants in flight, skips the income test, and picks a copy of the busiest T2 plant > a second gantry once the first has its nanos > today's pick (0 = as before)
 const float TUNE_SPILL_PLANTS_INFLIGHT = 2.f;   // apex-patch (local) 248: plants the spend mandate lets be in flight while rung 2 is open
+// apex-patch (local) 249 (spec docs/superpowers/specs/2026-12-22-apex-spill-rungs-design.md part 2): rung 3, the front's dome and nanos. Switch at 0 = today's code path.
+const float TUNE_SPILL_FRONT = 1.f;   // [toggle 0/1] apex-patch (local) 249: rung 3: once open, 108's front zone takes up to apex_spill_hfront_max heavies, one shield dome per zone with 2+ heavies and no dome, and apex_spill_front_nanos turrets beside the dome (0 = as before)
+const float TUNE_SPILL_HFRONT_MAX = 8.f;   // [count] apex-patch (local) 249: most heavies in a front zone while rung 3 is open (apex_hfront_max applies when closed; the larger of the two wins)
+const float TUNE_SPILL_FRONT_NANOS = 2.f;   // [count] apex-patch (local) 249: construction turrets (ours, in reach) wanted beside the front's dome while rung 3 is open
+const float TUNE_SPILL_FRONT_PULL = 150.f;   // [elmos] apex-patch (local) 249: the dome stands at the heavies' centroid pulled this far toward home

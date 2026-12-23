@@ -3656,6 +3656,15 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			}
 		}
 	}
+	// apex-patch (local) 249: rung 3 of the spill ladder: the front's dome, then its turrets (SpfrWant, protect_wall.as)
+	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && HfOn()) {
+		Want@ spfrHoist = SpfrWant(unit);
+		if (spfrHoist !is null) {
+			ranked.insertAt(0, spfrHoist);
+			why = "spillfront";
+			coverPush = true;
+		}
+	}
 	// apex-patch (local) 111: a stronger tower where enemy ground units have been killing our buildings
 	if (!aaPanic && !superPush && !convertPush && !coverPush && !mexOnList && PlantFramed() && LwOn()) {
 		LwRefresh();
@@ -4258,7 +4267,7 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 	// defjoin names. The emergencies stand.
 	if ((bdhSnap.length() > 1) && (ranked.length() > 0) && (why != "draw") && (why != "ladder")
 		&& (why != "estall") && (why != "aa") && (why != "defpanic") && (why != "penned")
-		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen")   // 108: a floor, not a ticket
+		&& (why != "cover") && (why != "heavyfront") && (why != "heavyscreen") && (why != "spillfront")   // 108: a floor, not a ticket
 		&& (why != "leaktower") && (why != "raidpost") && (why != "comllt") && (why != "isthbeach") && (why != "isthplat"))   // 111: likewise; review 113: his tower too; 159; 198; 228
 	{
 		const int hk = ranked[0].kind;
@@ -4797,6 +4806,8 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 			T2EcoNoteExec(unit, ranked[i], (depth == 0) ? why : "fall");
 			if ((depth == 0) && ((why == "heavyfront") || (why == "heavyscreen")))   // apex-patch (local) 108f
 				HfNoteOrder(ranked[i].pos, why == "heavyfront");
+			if ((depth == 0) && (why == "spillfront"))   // apex-patch (local) 249
+				SpfrNoteOrder(ranked[i].kind == WK_PROTECT);
 			if ((depth == 0) && (why == "comllt")) {   // apex-patch (local) 113
 				gCfLltDone = true;
 				gCfLltAt = ai.frame;
@@ -4903,6 +4914,9 @@ IUnitTask@ DrsDecideBody(CCircuitUnit@ unit)
 							// apex-patch (local) 118: the forced front-tower order, priced near 0, was dropped by the next election
 							|| (((why == "heavyfront") || (why == "heavyscreen") || (why == "leaktower") || (why == "raidpost") || (why == "gantguard"))   // 142; 159
 								&& (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_DEF)
+								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f))
+							// apex-patch (local) 249: the front's dome keeps its order on re-election like the heavy it shields
+							|| ((why == "spillfront") && (ranked[i].kind == WK_PROTECT) && (ranked[i].spotId == PROT_SHIELD)
 								&& (ai.GetTunable("apex_front_hold", TUNE_FRONT_HOLD) > 0.f)));
 				// The walk this job started with, so a later election can ask
 				// how much of it has already been paid.

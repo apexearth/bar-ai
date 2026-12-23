@@ -1700,11 +1700,13 @@ float SpillMin()
 	return float(ai.frame - gSpOnAt) / float(MINUTE);
 }
 
-// the rung's own switch: 2 is apex_spill_plants; 3 and 4 get theirs in patches 249 and 250 (closed until then)
+// the rung's own switch: 2 is apex_spill_plants, 3 is apex_spill_front (249); 4 gets its own in patch 250 (closed until then)
 bool SprSwitch(int sprN)
 {
 	if (sprN == 2)
 		return ai.GetTunable("apex_spill_plants", TUNE_SPILL_PLANTS) > 0.f;
+	if (sprN == 3)   // apex-patch (local) 249
+		return ai.GetTunable("apex_spill_front", TUNE_SPILL_FRONT) > 0.f;
 	return false;
 }
 
