@@ -173,7 +173,15 @@ int OpoOwnCap(int ombS)
 	if (!OpoOwnOn() || (ombS < 0) || (ombS >= OPO_SLOTS) || !gOpoLive[ombS])
 		return 0;
 	int ombCap = int(ai.GetTunable("apex_outpost_own_per_plant", TUNE_OUTPOST_OWN_PER_PLANT)) * OgrPlantsAt(ombS, -1, true) + gOpoRSteps[ombS];
-	const int ombMax = int(ai.GetTunable("apex_outpost_own_max", TUNE_OUTPOST_OWN_MAX));
+	int ombMax = int(ai.GetTunable("apex_outpost_own_max", TUNE_OUTPOST_OWN_MAX));
+	// apex-patch (local) 250: rung 4 of the spill ladder lifts the ceiling while it is open (never lowers it)
+	// ACCEPTED: the lift is inert below 5 plants (2 per plant + radius steps stays under 8 until then); it works with the plant cap lift
+
+	if (RungOpen(4)) {
+		const int spoOwn = int(ai.GetTunable("apex_spill_outpost_own", TUNE_SPILL_OUTPOST_OWN));
+		if (spoOwn > ombMax)
+			ombMax = spoOwn;
+	}
 	if (ombCap > ombMax)
 		ombCap = ombMax;
 	return (ombCap < 0) ? 0 : ombCap;

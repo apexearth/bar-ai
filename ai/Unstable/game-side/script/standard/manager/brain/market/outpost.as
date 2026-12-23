@@ -352,6 +352,20 @@ bool OpoFieldRoom(float bp)
 	return (gCrewFieldBP + bp + gOpoCrewBP) <= gCrewAllBP * (1.f - OpoHomeKeep());
 }
 
+// apex-patch (local) 250: the share of our build power one outpost's crew may hold: apex_outpost_crew_cap, and while rung 4 of the spill ladder
+// is open the larger of that and apex_spill_outpost_crew.
+// ACCEPTED: the lifted share is a ceiling; OpoRebalance's budget (all but apex_outpost_home_keep, less the field crew's third) still bounds the crew.
+float OpoCrewShare()
+{
+	float spoSh = ai.GetTunable("apex_outpost_crew_cap", TUNE_OUTPOST_CREW_CAP);
+	if (RungOpen(4)) {
+		const float spoUp = ai.GetTunable("apex_spill_outpost_crew", TUNE_SPILL_OUTPOST_CREW);
+		if (spoUp > spoSh)
+			spoSh = spoUp;
+	}
+	return spoSh;
+}
+
 // D5: shape an outpost hand's list. True when it keeps a list of this outpost's jobs; false when it was released home.
 bool OpoCrewList(CCircuitUnit@ unit, array<Want@>@ ranked)
 {
@@ -1003,7 +1017,7 @@ void OpoRebalance()
 	float opBudget = opAll * (1.f - OpoHomeKeep()) - opReserve;
 	if (opBudget < 0.f)
 		opBudget = 0.f;
-	float opCapShare = ai.GetTunable("apex_outpost_crew_cap", TUNE_OUTPOST_CREW_CAP);
+	float opCapShare = OpoCrewShare();   // apex-patch (local) 250: apex_outpost_crew_cap, or the larger rung-4 share while it is open
 	if (opCapShare > 1.f)
 		opCapShare = 1.f;
 	const float opCap = opAll * opCapShare;

@@ -840,6 +840,8 @@ const float TUNE_PLAN_EXPLORE = 0.f;
 const float TUNE_NN_EXPLORE_TEAM = -1.f;   // [team] >= 0: that team is the explorer, the other plays normally (watched self-play)
 const float TUNE_GUNP_RULE = 1.f;   // [0..4] the forced-gun head's rule value (protect_nn.as); A/B 10-10
 const float TUNE_CON_RULE = 2.5f;   // [0.25..8] the constructor head's rule value (econet.as); docs/tunables.md
+const float TUNE_TEAM_ARMY_SHARE = 1.f;   // apex-patch (local) 238: on; [toggle 0/1] production.as, openrace.as: in a team game the con-floor yield, WeOutEarnThem, ArmyShortOfFoe and the open race compare this seat's army and income with its share of the answer (AnswerShare) instead of the whole enemy side
+const float TUNE_CON_YIELD_K = 0.8f;   // apex-patch (local) 238: [0.2..1.5] production.as: with apex_team_army_share on, the con floor yields to army while ShareOf(ARMY) < TargetShare(ARMY) x this
 const float TUNE_PLAN_FORCE = -1.f;   // [plan] >= 0: every team plays that plan (0 NORMAL 1 T3 2 MISSILE 3 ARTY 4 MASS); an A/B instrument
 const float TUNE_TEAM_ARMY = 1.f;    // [plan] 0: no team-army operation (A/B instrument for the 10-11 team army)
 
@@ -969,7 +971,10 @@ const float TUNE_CATCHUP_WALL = 1.f;   // [toggle 0/1] a host running faster tha
 const float TUNE_FLUSH_PLACE = 2.f;   // [0/1/2] (C++ apex_flush_place; needs the rebuilt DLL) 1: a farm build takes the nearest free site flush against an edge of one of our buildings before the lattice rings (BuilderTask.cpp; his 2026-10-18: "build up down left right off one of the existing types when you can"); 2 (his 11-22, no off-by-one): only lattice cells, near first, ranked by slivers left then edge shared; an off-lattice fallback that spoils a buildable cell is refused
 const float TUNE_STREETS = 2.f;   // [1/2] base/grid.as + C++ (needs the rebuilt DLL): 1 the street grid everywhere forward of the anchor; 2 (his 11-22) a street only forward of one of our ground plants, block-wide on the 12-square block grid
 const float TUNE_VALUE_PLOT = 0.f;   // [toggle 0/1] plot.as (his 11-22, "if i remove these 9 con turrets I can fit in one more AFUS here"): a big reactor or converter with a legal site also prices clearing core ground for it -- output started sooner under the build power there plus the loss avoided, against the occupants' output until rebuilt -- and plots the best site whose net is positive
-const float TUNE_T3_SINK = 0.f;   // [toggle 0/1] production.as (his 11-22: "extra income always should be going into more production of T3"): a T3 ground line takes the spare metal flow (gMSpareEma x the fill window) as army gap whether or not the bank is spilling; prodrank src=t3sink
+const float TUNE_T3_SINK = 1.f;   // apex-patch (local) 236: on (a finished gantry stood idle at gap0 for 10 min in the 2026-12-22 Tropical 8v8); [toggle 0/1] production.as (his 11-22: "extra income always should be going into more production of T3"): a T3 ground line takes the spare metal flow (gMSpareEma x the fill window) as army gap whether or not the bank is spilling; prodrank src=t3sink
+const float TUNE_T1_CUT = 1.f;   // apex-patch (local) 237: on [toggle 0/1] worth.as Outgrown: T1 combat units stop once a T2 lab stands and either the T2 plant has stood for apex_t1_cut_after_s or the identified foe metal above T1 reaches apex_t1_cut_foe, even while the T2 switch is still pending (the T1 lab kept turning out units into T2 fights)
+const float TUNE_T1_CUT_AFTER_S = 90.f;   // apex-patch (local) 237: [seconds] how long a T2 land plant must have stood before the T1 combat line is cut
+const float TUNE_T1_CUT_FOE = 0.4f;   // apex-patch (local) 237: [0..1] share of identified enemy metal above T1 that cuts the T1 combat line at once
 const float TUNE_HOME_RADAR = 1.f;   // [toggle 0/1] protect_senseprice.as (his 11-20: "radar should be up before the commander leaves the home base"): a radar mast offered at home while home is not under our radar, priced at what we own over the fill horizon. Unmeasured; bisected for v0.5.18
 const float TUNE_HOIST_WAITS = 1.f;   // [toggle 0/1] a hoist (floor, role, field, defjoin, metalfirst...) waits while the hand is still walking to a live job; the draw and the emergencies still move it (decide.as; his 2026-10-18: cons walk far, work 2 s, walk back)
 const float TUNE_UNLOCK_ONCE = 1.f;   // [toggle 0/1] a T2/T3 plant is the metal unlock (metal-first assists, MetalPathStarved) only if its units upgrade extractors and only until such a plant stands -- the extractor rule's sibling (register.as IsMetalUnlock; his 2026-10-18); and the tech market prices the unlock once: a second plant beside a standing or ordered kin gets no unlock value (want_tech.as)
@@ -1578,6 +1583,9 @@ const float TUNE_AIRCON_MAX = 10.f;   // 107: [count] most T2 air constructors o
 const float TUNE_HFRONT = 1.f;
 const float TUNE_HFRONT_R = 2000.f;   // 108: [elmos] a bot's front zone around its forward-most wall slot
 const float TUNE_HFRONT_MAX = 4.f;   // 108: [count] most heavies in a front zone
+// apex-patch (local) 243: [toggle 0/1] enemy T3 seen (Military::FoeT3M() > 0) counts a front as pressed and lifts its heavy cap. 0 = as before.
+const float TUNE_T3_HEAVY = 1.f;
+const float TUNE_T3_HEAVY_EXTRA = 2.f;   // 243: [count] heavies added to apex_hfront_max while enemy T3 is seen
 const float TUNE_HFRONT_SCREEN = 3.f;   // 108: [count] light T2 towers in front of each heavy (0 = none)
 const float TUNE_HFRONT_SCREEN_D = 300.f;   // 108: [elmos] how far in front of the heavy the screen stands
 // apex-patch (local) 117: [toggle 0/1] no new screen while the screens near the front (standing + ordered, ours and
@@ -1717,6 +1725,8 @@ const float TUNE_SUPER_GUN_AUTO = 1.f;
 // apex-patch (local) 99r: [metal] an LRPC costing at least this is a super gun (Ragnarok 70k; a Bertha a few k).
 const float TUNE_SUPER_GUN_M = 20000.f;
 const float TUNE_SUPER_GUN_EVERY = 5.f;   // [count] apex-patch (local) 178: the team's every this many-th long-range cannon is a super one, built by one elected seat (0 = bought on price by any seat, as before)
+const float TUNE_PLAIN_GUN_DUE = 1.f;   // [toggle 0/1] apex-patch (local) 266: the team's next plain long-range cannon is due as soon as none is rising, built by the elected seat whatever its price, and every plain cannon frame gets 203's crew (0 = 178 and 203 as before)
+const float TUNE_DUE_GUN_PB_KEEP = 1.f;   // [toggle 0/1] apex-patch (local) 276: the due cannon of the elected seat is not dropped by the production pick (0 = 266 as before)
 const float TUNE_SUPER_GUN_PAY_S = 300.f;   // [s] apex-patch (local) 178: a seat may build a super cannon when this much of its income, its bank and teammates' surplus cover it
 const float TUNE_BIG_GUNS = 1.f;   // [toggle 0/1] apex-patch (local) 203: cannon sites inside the forward limit and tried for the builder, no zero-want skip for the super cannon's order, a banned site after a dead super order, a crew for the team's rising super cannon, dead orders released (0 = 178, 99r and 99v as before)
 const float TUNE_BIG_GUN_CREW = 3.f;   // [count] apex-patch (local) 203: hands of one seat on the team's rising super cannon at most, its own builder included
@@ -1747,6 +1757,10 @@ const float TUNE_GUN_RATE_E_LEGSTARFALL = 25714.f;
 const float TUNE_GUN_RATE_E_OTHER = 25000.f;
 // apex-patch (local) 233: [toggle 0/1] a seat that has a super cannon ordered, framed or standing wants energy storage of its largest shot x 1.2, from the order on, not held while metal is short and without the starve test or the converter-level division; 0 = 99r as installed
 const float TUNE_GUN_STORE_EARLY = 1.f;
+// apex-patch (local) 244: [toggle 0/1] with apex_gun_store_early on, a seat's gun-store target follows its super cannon's frame: the largest shot x 1.2 / converter level x min(1, build progress + lead) (a finished gun: 1; an order with no frame: 0), bought as T2 energy stores hoisted ahead of other builds like the converter floor; 0 = 233 as installed
+const float TUNE_GUN_STORE_TRACK = 1.f;
+// apex-patch (local) 244: [share of the shot bank] added to the frame's build progress when the gun-store target is read (one T2 store is about 7% of a Starfall's bank)
+const float TUNE_GUN_STORE_LEAD = 0.1f;
 // apex-patch (local) 99t: [silos] past this many team silos (ours + allies'), bombers hunt enemy anti-nukes.
 const float TUNE_ANTI_HUNT_SILOS = 10.f;
 // apex-patch (local) 99t: [x cost] an enemy anti-nuke's bomber value while hunting.
@@ -1915,7 +1929,7 @@ const float TUNE_ECO_LATCH = 1.f;
 const float TUNE_TEAM_TECH = 1.f;
 const float TUNE_TEAM_GANTRY_MIN = 5.f;   // apex-patch (local) 133: the fewest seats for the team gantry (was 6; a five-bot team never elected a host)
 const float TUNE_GANTRY_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 140: hold second advanced plants, LRPCs, silos and insurance anti-nukes while the team gantry is affordable and unordered; the host pushes it
-const float TUNE_GANTRY_FIRST_MAX_S = 240.f;   // apex-patch (local) 140: seconds before an unmet gantry-first hold lapses (until the host changes)
+const float TUNE_GANTRY_FIRST_MAX_S = 40.f;   // apex-patch (local) 140; 263: 40 (was 240): seconds before an unmet gantry-first hold lapses (until the host changes). ACCEPTED (263): non-host seats may open their own gantry 40 s after the host is ready (OwnT3Open reads this too)
 const float TUNE_TG_RICH_MARGIN = 0.25f;   // apex-patch (local) 140: how much richer an eligible seat must be to take the team gantry host role
 const float TUNE_GANT_SITE = 1.f;   // [toggle 0/1] apex-patch (local) 142: a gantry is sited no further toward the enemy than its builder's own base
 const float TUNE_GANT_ALLY_SG = 1.f;   // [toggle 0/1] apex-patch (local) 209: a teammate's finished gantry lets this seat elect a super gun (0 = its own only)
@@ -1928,6 +1942,8 @@ const float TUNE_GANT_GUARD_TOWERS = 2.f;   // apex-patch (local) 142: towers pu
 const float TUNE_GANT_CREW_R = 4000.f;   // apex-patch (local) 142: a seat whose home is this near the host's rising gantry sends constructors to it
 const float TUNE_GANT_CREW_N = 2.f;   // apex-patch (local) 142: constructors our seats have on one ally gantry at most (0 off)
 const float TUNE_GANT_COM_R = 2500.f;   // apex-patch (local) 142: the host's commander helps its gantry within this reach (0 off)
+const float TUNE_GANT_HOME = 1.f;   // [toggle 0/1] apex-patch (local) 240: a gantry site stands no further forward than the builder's home fraction + apex_gant_home_fwd (0 = the anchor's limit alone)
+const float TUNE_GANT_HOME_FWD = 0.05f;   // apex-patch (local) 240: forward fraction a gantry site may stand beyond the builder's home
 const float TUNE_NANO_WAVE = 4.f;   // apex-patch (local) 143: construction-turret sites rising at once per seat (0 = today's rule)
 const float TUNE_NANO_WAVE_WASTE = 8.f;   // apex-patch (local) 143: the same while metal is wasting
 const float TUNE_BANK_FLOOR = 0.10f;   // apex-patch (local) 144: the bank above this share of storage is spare metal (0 = today's 80% rule)
@@ -1944,12 +1960,18 @@ const float TUNE_ELEC_AVG_MUL = 4.f;   // apex-patch (local) 180: the average el
 const float TUNE_WAIT_JOB_S = 10.f;   // [s, 0 off] apex-patch (local) 180: a builder queued this long takes the better of its nearest metal spot and extractor upgrade; idle constructors are counted without the queued ones
 const float TUNE_CON_MIN_PER = 100.f;   // [metal income, 0 off] apex-patch (local) 180: each seat keeps 3 + income / this land constructors, and as many air ones, at most 10 of each
 const float TUNE_YARD_RING = 1.f;   // [toggle 0/1] apex-patch (local) 183: a yard's missing construction turrets are asked by the sea builders who can fill them, and hoisted like a land plant's floor (0 = as before)
+const float TUNE_NANO_BARE_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 235: a plant with no construction turret in reach gets one before any other plant's, is not refused it for a forecast energy shortfall (no stall), and an outpost's turret stands at its bare plant (0 = as before)
+const float TUNE_PLANT_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 252: a seat that had a plant and now has none that makes a hand able to build a construction turret, and none in flight, orders one first, above every other hoist (0 = as before)
+const float TUNE_NANO_HANDS_MIN = 2.f;   // [count, 0 off] apex-patch (local) 252: each seat keeps this many mobile non-commander units whose build list holds a construction turret; below it a standing plant that can build one orders one, a floor apart from 180's
 const float TUNE_T3_MIX_N = 12.f;   // apex-patch (local) 146: the last this many judged T3 orders are the mix ring
 const float TUNE_T3_MIX_LIGHT = 0.34f;   // apex-patch (local) 146: the share of a seat's T3 orders that may be lighter than 125's match (0 = 125 exactly)
 const float TUNE_T3_MIX_LIGHT_WASTE = 0.5f;   // apex-patch (local) 146: the same share while the bank is rich
 const float TUNE_CONV_FLOOR = 1.f;   // [toggle 0/1] apex-patch (local) 147: converters are a floor want while the energy bank averages above the conversion slider (0 = today's pricing)
 const float TUNE_CONV_FLOOR_BAND = 0.03f;   // apex-patch (local) 147: the bank must average this share of storage above the slider to switch the floor on (it switches off at the slider)
 const float TUNE_CONV_FLOOR_INFLIGHT = 2.f;   // apex-patch (local) 147: converters of one tier in flight at most while the floor is on
+const float TUNE_REACTOR_FLOOR = 1.f;   // [toggle 0/1] apex-patch (local) 239: from apex_reactor_from_m metal income a seat that can build a land reactor gets one as a floor want, one at a time, and no advanced solar is started while it builds (0 = today's ladder)
+const float TUNE_REACTOR_FROM_M = 25.f;   // apex-patch (local) 239: metal income per second from which the reactor floor is offered
+const float TUNE_AFUS_FROM_M = 60.f;   // apex-patch (local) 239: metal income per second from which the reactor floor picks the largest reactor once one stands (before: the cheapest)
 const float TUNE_CONV_FLOOR_WALK_S = 40.f;   // apex-patch (local) 147: the floor want is not offered to a constructor farther than this many seconds' walk from its site
 const float TUNE_RICH_LINES = 1.f;   // [toggle 0/1] apex-patch (local) 148: while the bank is rich each working plant counts its share of the spare bank as army demand, and a T3 plant never idles (0 = off)
 const float TUNE_SEA_T2 = 1.f;   // [toggle 0/1] apex-patch (local) 149: every sea seat gets a T2 yard once it has a T2 plant, its T2 sea constructors upgrade naval eco, and no T1 naval converter or tidal is eaten before its T2 kind stands (0 = off)
@@ -1996,6 +2018,8 @@ const float TUNE_LOCAL_PUSH_BACK = 0.7f;   // apex-patch (local) 211: a front's 
 const float TUNE_LOCAL_PUSH_REST_S = 60.f;   // [seconds] apex-patch (local) 211: a front that turned back for being weaker rests this long before it attacks again (207: 30; other ends rest 30)
 const float TUNE_HOLD_PUSH_BACK = 0.7f;   // apex-patch (local) 211: the team push ends when the army over the enemy's stays under this (207: 0.8)
 const float TUNE_HOLD_PUSH_REST_S = 60.f;   // [seconds] apex-patch (local) 211: after the team push turned back for being weaker, no new push for this long (0 = none, as in 207)
+const float TUNE_RALLY_LATE = 1.f;   // [toggle 0/1] apex-patch (local) 241: on (Apex's own groups average 1-2 units against the enemy's 6-11, each late group walking alone); holdpush.as HopOrders: on GO a group that is not yet sent and is more than HOP_NEAR from the nearest group already sent walks to it first, when the sent groups hold HOP_JOIN_M or more and the ground connects; within HOP_NEAR of it the group is sent with it (0 = a late group goes by the old join rule)
+const float TUNE_RALLY_LATE_S = 90.f;   // [seconds] apex-patch (local) 241: a late group rallies on the sent groups only this long after the push's GO began; after that it goes by the old join rule (0 = no rally window)
 const float TUNE_LOCAL_JOIN_R = 7000.f;   // [elmos] apex-patch (local) 211: a holding seat joins the attacking front with the best target within this of its hold point (207: 4500, the nearest)
 const float TUNE_ALARM_MAX_S = 120.f;   // [seconds] apex-patch (local) 212: an alarm a seat asks lasts at most this long, then it ends and that seat cannot ask again for apex_alarm_rest_s (0 = no limit, as in 207)
 const float TUNE_ALARM_REST_S = 60.f;   // [seconds] apex-patch (local) 212: a seat whose alarm timed out cannot ask again for this long
@@ -2033,6 +2057,13 @@ const float TUNE_OUTPOST_R_FULL = 12.f;   // [buildings] apex-patch (local) 229:
 const float TUNE_OUTPOST_OWN_MAX = 8.f;   // [constructors] apex-patch (local) 229: at most this many own constructors at one outpost
 const float TUNE_REHOME_TEST_S = 0.f;   // [seconds] apex-patch (local) 218: test only: above 0, the seat of team 0 treats its home as lost once at this game time
 const float TUNE_HOLD_AHEAD_WIN = 600.f;   // [elmos] apex-patch (local) 212: a seat whose front is at 1.0 or more by the seen count, with no alarm, holds this far ahead of its forward-most tower (150 = as in 207)
+const float TUNE_LANE_REAL_HOME = 1.f;   // [toggle 0/1] apex-patch (local) 246: a lane is a real front (179's test) when it lies 0.2 of the way from this seat's own home to the enemy anchor; ForwardFraction measured from the holdings' centroid, which outposts drag across the map, so a corner seat's base rim passed (0 = ForwardFraction as before)
+const float TUNE_HOLD_STAND = 1.f;   // [toggle 0/1] apex-patch (local) 246: after a push the hold point stays where the seat's army got to while that ground is ours and its front is winning (0 = the forward-most tower, as before)
+const float TUNE_HOLD_STAND_DROP_S = 30.f;   // [seconds] apex-patch (local) 246: the stand is dropped after its front has not been winning this long
+const float TUNE_HOLD_STAND_SIDE = 2000.f;   // [elmos] apex-patch (local) 246: a stand is at most this far off the line from the lane to the enemy anchor
+const float TUNE_SEA_FRONT = 1.f;   // [toggle 0/1] apex-patch (local) 265: a sea seat's front is at sea until 260 lets it build land plants; its lane is not published meanwhile (0 = off)
+const float TUNE_SEA_FRONT_DWELL_S = 60.f;   // [s] apex-patch (local) 265: the sea/land front changes only after the new reading held this long
+const float TUNE_SEA_FRONT_FOE = 1.f;   // [toggle 0/1] apex-patch (local) 277: a sea seat's sea front is the nearest enemy fleet to home when one is known (0 = our own fleet's place, as 265)
 const float TUNE_SEEN_COUNT = 1.f;   // [toggle 0/1] apex-patch (local) 210: the attack decisions (the team push, the fronts, the alarm, the pressed test) count the enemy army seen now (in sight or on radar), radar dots at apex_blip_w, and only the towers that reach the front's route; production, anti-air and strikes keep the full estimate (0 = every reading as in 207)
 const float TUNE_SEEN_MEM_S = 0.f;   // [seconds] apex-patch (local) 210: an enemy unit that left our sight and radar still counts as seen this long
 const float TUNE_BLIP_W = 0.1f;   // apex-patch (local) 210: an unidentified radar dot counts this share of the mean armed ground unit (most dots are buildings, builders and rez bots)
@@ -2097,7 +2128,8 @@ const float TUNE_KIT = 1.f;   // [toggle 0/1] apex-patch (local) 151: every seat
 const float TUNE_KIT_SPARE = 3.f;   // apex-patch (local) 151: own-faction T2 constructors a seat must hold before it gives one to a teammate missing the faction
 const float TUNE_KIT_REST_S = 60.f;   // apex-patch (local) 151: seconds of rest after each faction-kit gift
 const float TUNE_KIT_VARIETY = 1.25f;   // apex-patch (local) 151: value multiplier of a T2 lab or gantry of another faction beside one of the seat's own
-const float TUNE_OWN_GANT_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 177: while a seat's own first gantry is allowed and affordable it is offered before Berthas and silos, and no second T2 plant is started for up to apex_gantry_first_max_s (0 = off)
+const float TUNE_OWN_GANT_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 177: while a seat's own first gantry is allowed and affordable it is offered before Berthas and silos, and no second T2 plant is started for up to apex_gantry_first_max_s (40 s since 263) (0 = off)
+const float TUNE_PB_GANT_FIRST = 1.f;   // [toggle 0/1] apex-patch (local) 263: while a gantry push (140/150) would order our first gantry, the base's production pick counts every land plant just below the gantry's price (0 = off)
 const float TUNE_OWN_T3 = 1.f;   // [toggle 0/1] apex-patch (local) 150: once the team gantry stands (or no host / the host role lapsed) a seat with a T2 plant that can afford one hoists its own land gantry (0 = off)
 const float TUNE_BASE_GROW = 1.f;   // [toggle 0/1] apex-patch (local) 150: the base radius doubles, up to the map, while building-site searches keep failing (0 keeps it at apex_eco_leash)
 const float TUNE_BASE_GROW_FAILS = 3.f;   // apex-patch (local) 150: failed site searches in 2 minutes (and at least half of the searches) that double the base radius
@@ -2552,6 +2584,7 @@ const float TUNE_RAID_HOLD_S = 30.f;
 const float TUNE_LAG_SPEED = 0.3f;   // apex-patch (local) 169: was 0.98; lag is a measured sim speed under this x the bar
 const float TUNE_FTR_TEAM = 1.f;   // [toggle 0/1] every.as EveryFighterGainFor: fighters (and an air plant for them) priced on the team's whole shortfall against the team's fighters, not this seat's army share (his 11-01)
 const float TUNE_FOE_AIR_MEM = 1.f;   // [toggle 0/1] foemem.as: their armed planes counted once by id and kept until seen dying; the fighter answer sizes on that memory, not on what is in sight (11-01 mirror 4v4s)
+const float TUNE_FOEMEM_NO_ORIGIN = 1.f;   // [toggle 0/1] apex-patch (local) 278: a unit first met out of sight is remembered at the engine's last known place, or not at all while that is 0,0 (0 = the slot keeps 0,0 or the last unit's place, as before)
 const float TUNE_LAG_BEHIND = 1.f;   // [toggle 0/1] perf.as BehindS: the lag ladder holds and deepens while the measured order lag says we are behind the server, not only while the sim is under 1x (his 10-31)
 
 // [severity] -- How much lag severity rises per slow-speed sample; higher cuts
@@ -2745,6 +2778,10 @@ const float TUNE_MEXUP_BOOST = 1.f;
 // apex-patch (local) 224: [toggle 0/1] a T2 builder upgrades a base extractor before it builds a T2 converter, unless metal floats.
 const float TUNE_MEX_FIRST = 1.f;
 
+// apex-patch (local) 242: [toggle 0/1] 224's mex-first also fires for a T1 converter (floor too), and the candidate may be a new mex.
+//   0 = 224 exactly (tier 2 only, upgrades only). Hold-out: spec 2026-12-22-apex-beat-barb-design.md.
+const float TUNE_MEX_FIRST_T1 = 1.f;
+
 // [toggle 0/1] -- Price a DUPLICATE line's throughput against the cheaper way
 //   to buy the same build power. See docs/tunables.md.
 const float TUNE_DUP_BP_SUBST = 1.f;
@@ -2887,3 +2924,63 @@ const float TUNE_OUTPOST_ISLE = 1.f;
 const float TUNE_ISTH_PLATEAU = 1.f;
 // apex-patch (local) 234: [toggle 0/1] outposts are founded and held on the team's extractors: ours and our allies' within 1,200 of each other count together, a seat founds only a group with at least one extractor of its own, never within apex_outpost_gap of an ally's published outpost, and the higher team id ends a duplicate; 0 = 233 as installed
 const float TUNE_OUTPOST_TEAM = 1.f;
+// apex-patch (local) 264 (spec docs/superpowers/specs/2026-12-22-apex-gantry-ground-design.md): [toggle 0/1] from its first finished T2 plant a seat holds ground at home for its own gantry (a plot with no occupants, with the door lane free), and LatheSite answers it first; 0 = 263 as installed
+const float TUNE_GANT_HOLD = 1.f;
+// apex-patch (local) 264: [s] the rest after a held gantry plot is dropped (or none was found) before another is tried
+const float TUNE_GANT_HOLD_REST_S = 60.f;
+// apex-patch (local) 264: [toggle 0/1] congift never gives away a constructor whose task is an own gantry order; 0 = 263 as installed
+const float TUNE_GIFT_KEEP_GANT = 1.f;
+// apex-patch (local) 260: [toggle 0/1] a seat whose commander spawned on water (home height below 0) is a sea seat: T1 yard first, naval mandate whatever the quota, own T2 yard, no land or air plant until it has won the sea; 0 = the stack as installed
+const float TUNE_SEA_SEAT = 1.f;
+// apex-patch (local) 260: [s] a sea seat's first plant is a yard for at most this long after the seat is known; then the rule releases
+const float TUNE_SEA_SEAT_FIRST_S = 60.f;
+// apex-patch (local) 260: [s] a sea seat owes its own T2 yard this long after its own T1 yard first stood
+const float TUNE_SEA_T2_AFTER_S = 360.f;
+// apex-patch (local) 260: [toggle 0/1] while a sea seat owns a yard it proposes no land or air plant until SeaDominant; 0 = no hold
+const float TUNE_SEA_FIRST = 1.f;
+// apex-patch (local) 260: [metal] a sea seat's own navy metal must reach this before it counts as having won the sea by fleet
+const float TUNE_SEA_DOM_MIN = 3000.f;
+// apex-patch (local) 260: own navy metal must also reach this multiple of (known enemy wet metal x answer share)
+const float TUNE_SEA_DOM_RATIO = 1.5f;
+// apex-patch (local) 261: [toggle 0/1] ProposeConvert offers floating and underwater converters on a water map, sited at a wet place the hand can reach (the generator ladder's rule); 0 = every floater skipped, as before
+const float TUNE_SEA_CONV = 1.f;
+// apex-patch (local) 262: [toggle 0/1] the generator ladder admits underwater generators (underwater fusion) on a water map, and a wet generator or converter want orders a batch of separate wet sites; 0 = as before
+const float TUNE_SEA_ENERGY = 1.f;
+// apex-patch (local) 262: [count] most wet sites ordered at once for a wet generator or converter want (the first plus the rest)
+const float TUNE_SEA_BATCH = 4.f;
+// apex-patch (local) 247 (spec docs/superpowers/specs/2026-12-22-apex-spill-sink-design.md): THE SPILL SINK, rung 1. Every switch at 0 = today's code path.
+const float TUNE_SPILL = 1.f;   // [toggle 0/1] apex-patch (local) 247: a seat whose metal bank stays full (30 s EMA) is "spilling"; the four parts below read this one flag (0 = no flag, all parts as before)
+const float TUNE_SPILL_ON = 0.90f;   // apex-patch (local) 247: the metal bank EMA at or above this turns the flag on
+const float TUNE_SPILL_OFF = 0.80f;   // apex-patch (local) 247: the metal bank EMA under this turns the flag off (between the two it keeps its state)
+const float TUNE_SPILL_CONV_STOP = 1.f;   // [toggle 0/1] apex-patch (local) 247: while spilling no new converter is proposed and the converter floor reads not short (0 = as before)
+const float TUNE_SPILL_E_NOW = 1.f;   // [toggle 0/1] apex-patch (local) 247: while spilling the nano energy check reads the pull now, not the held peak (0 = peak held as before)
+const float TUNE_SPILL_NANO = 1.f;   // [toggle 0/1] apex-patch (local) 247: while spilling a T2 plant wants apex_spill_nano_t2 nanos and the floor picks bare > gantry > fewest-nano T2 > largest gap (0 = as before)
+const float TUNE_SPILL_NANO_T2 = 12.f;   // apex-patch (local) 247: the nanos a T2 plant (and a T2 yard, if lower) wants while its seat spills
+// apex-patch (local) 248 (spec docs/superpowers/specs/2026-12-22-apex-spill-rungs-design.md): THE SPILL CLOCK and rung 2. Every switch at 0 = today's code path.
+const float TUNE_SPILL_RUNG2_MIN = 2.f;   // apex-patch (local) 248: minutes the spill flag must have stood on before rung 2 (more plants) opens
+const float TUNE_SPILL_RUNG3_MIN = 4.f;   // apex-patch (local) 248: the same for rung 3 (front fortification, patch 249; read by RungOpen(3))
+const float TUNE_SPILL_RUNG4_MIN = 6.f;   // apex-patch (local) 248: the same for rung 4 (outposts, patch 250; read by RungOpen(4))
+const float TUNE_SPILL_PLANTS = 1.f;   // [toggle 0/1] apex-patch (local) 248: rung 2: while open the spend mandate allows apex_spill_plants_inflight plants in flight, skips the income test, and picks a copy of the busiest T2 plant > a second gantry once the first has its nanos > today's pick (0 = as before)
+const float TUNE_SPILL_PLANTS_INFLIGHT = 2.f;   // apex-patch (local) 248: plants the spend mandate lets be in flight while rung 2 is open
+// apex-patch (local) 249 (spec docs/superpowers/specs/2026-12-22-apex-spill-rungs-design.md part 2): rung 3, the front's dome and nanos. Switch at 0 = today's code path.
+const float TUNE_SPILL_FRONT = 1.f;   // [toggle 0/1] apex-patch (local) 249: rung 3: once open, 108's front zone takes up to apex_spill_hfront_max heavies, one shield dome per zone once 1 heavy or 2 screen towers stand (stacked up to apex_spill_front_domes_max under plasma fire), and construction turrets per standing structure: apex_spill_front_nanos_heavy / _light (0 = as before)
+const float TUNE_SPILL_HFRONT_MAX = 8.f;   // [count] apex-patch (local) 249: most heavies in a front zone while rung 3 is open (apex_hfront_max applies when closed; the larger of the two wins)
+const float TUNE_SPILL_FRONT_NANOS_HEAVY = 2.f;   // [count] apex-patch (local) 249 rework: construction turrets (ours, in reach) wanted beside each of our standing shields and heavy statics (tier 2+, long-range plasma, paralyzer and tactical-missile launchers) in the front zone (0 with the light count at 0 = no front nanos)
+const float TUNE_SPILL_FRONT_NANOS_LIGHT = 1.f;   // [count] apex-patch (local) 249 rework: the same for our standing light statics (T1 and pop-up turrets)
+const float TUNE_SPILL_FRONT_DOMES_MAX = 4.f;   // [count] apex-patch (local) 249 rework: most overlapping domes over the front zone while enemy plasma or artillery is known in reach of it or shelling it (1 = one dome per zone, as before)
+const float TUNE_SPILL_FRONT_PULL = 150.f;   // [elmos] apex-patch (local) 249: the dome stands at the heavies' centroid pulled this far toward home
+const float TUNE_SPILL_FRONT_MIN_HEAVIES = 1.f;   // [count] apex-patch (local) 249 fix: standing heavies in the zone that anchor the front's dome (was 2; 108 rarely finished one, the stack games saw heavies=0/1 throughout)
+const float TUNE_SPILL_FRONT_MIN_TOWERS = 2.f;   // [count] apex-patch (local) 249 fix: with fewer heavies than that, this many standing screen towers (108's light T2 turrets) in the zone anchor the dome instead (0 = heavies only)
+// apex-patch (local) 250 (spec docs/superpowers/specs/2026-12-22-apex-spill-rungs-design.md part 3): rung 4, outposts as self-sufficient bases. Switch at 0 = today's code path.
+const float TUNE_SPILL_OUTPOSTS = 1.f;   // [toggle 0/1] apex-patch (local) 250: rung 4: once open, outposts take apex_spill_outpost_plants plants, apex_spill_outpost_own own constructors and apex_spill_outpost_crew of our build power (each the larger of it and today's cap), and each outpost lacking it gets, in order, a T2 plant that makes T2 constructors, a fusion-class generator, then nanos at its plants (0 = as before)
+const float TUNE_SPILL_OUTPOST_PLANTS = 5.f;   // [count] apex-patch (local) 250: most plants at one outpost while rung 4 is open (apex_outpost_plants applies when closed; the larger wins)
+const float TUNE_SPILL_OUTPOST_OWN = 16.f;   // [constructors] apex-patch (local) 250: most own constructors at one outpost while rung 4 is open (apex_outpost_own_max applies when closed; the larger wins)
+const float TUNE_SPILL_OUTPOST_CREW = 0.40f;   // [share of build power] apex-patch (local) 250: one outpost's crew holds at most this share while rung 4 is open (apex_outpost_crew_cap applies when closed; the larger wins)
+// apex-patch (local) 251 (spec docs/superpowers/specs/2026-12-22-apex-spill-rungs-design.md part 4): rung 5, overflow buys nanos, not constructors.
+const float TUNE_SPILL_HANDS = 1.f;   // [toggle 0/1] apex-patch (local) 251: while rung 2 is open (it needs apex_spill_plants on) the rich-bank pull (154/169) buys no constructors at or above 180's floor (3 + income / apex_con_min_per); the nanos 247 wants take the metal, so it relies on 247's apex_spill_nano to spend it (0 = as before)
+// apex-patch (local) 268: [count] a sea seat orders no plain-floor constructor from its yard (all game, 268 live fix) once it owns this many constructors (standing plus in flight); 0 = off
+const float TUNE_SEA_CON_CAP = 8.f;
+// apex-patch (local) 275: [toggle 0/1] a sea seat has won the sea when its navy reaches apex_sea_dom_min and no known enemy ship, sea constructor or water plant is in the water body its yard's ships reach; 0 = 260's share test
+const float TUNE_SEA_DOM_BODY = 1.f;
+// apex-patch (local) 275 (user: "should be at least 30,000 in case enemy drops an assisted shipyard into sea, 3000 will be overrun"): [metal] own combat ships a sea seat must field before the body rule can call the sea won
+const float TUNE_SEA_DOM_BODY_MIN = 30000.f;

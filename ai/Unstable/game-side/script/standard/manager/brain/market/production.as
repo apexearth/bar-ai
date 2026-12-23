@@ -1170,6 +1170,12 @@ void WorkingLathe()
 int gEarnAt = -999999;
 bool gOutEarn = true;
 float gEarnOurs = 0.f, gEarnTheirs = 0.f;
+// apex-patch (local) 238: the per-seat army share applies in team games only; 1v1 keeps today's tests
+bool TeamArmyShareOn()
+{
+	return (ai.GetTunable("apex_team_army_share", TUNE_TEAM_ARMY_SHARE) > 0.5f) && (ai.GetTeamIds().length() > 1);
+}
+
 bool WeOutEarnThem()
 {
 	if (ai.frame < gEarnAt + 10 * SECOND)
@@ -1198,7 +1204,10 @@ bool WeOutEarnThem()
 		if ((gOwnCount[d] > 0) && !Catalog::gMobile[d] && (Catalog::gExtractsM[d] > 0.f))
 			gEarnOurs += float(gOwnCount[d]) * Catalog::gExtractsM[d];
 	}
-	gOutEarn = gEarnOurs >= gEarnTheirs;
+	// apex-patch (local) 238: a team game compares this seat's extraction with its share of the enemy's
+	// ACCEPTED: allies unpublished in the first seconds -> AnswerShare 1/N (cached 5 s), a looser test for up to 5 s while the enemy army seen is still ~0
+	const float tasWo = TeamArmyShareOn() ? AnswerShare() : 1.f;
+	gOutEarn = gEarnOurs >= gEarnTheirs * tasWo;
 	return gOutEarn;
 }
 
@@ -1339,7 +1348,10 @@ bool ArmyShortOfFoe()
 	if (gFoeOutgunsAt == ai.frame)
 		return gFoeOutguns;
 	gFoeOutgunsAt = ai.frame;
-	const float need = Military::EnemyArmyCost() * ai.GetTunable("apex_match_ratio", TUNE_MATCH_RATIO);
+	// apex-patch (local) 238: a team game owes this seat its share of the enemy army, not all of it
+	// ACCEPTED: allies unpublished in the first seconds -> AnswerShare 1/N (cached 5 s), a looser test for up to 5 s while the enemy army seen is still ~0
+	const float tasAf = TeamArmyShareOn() ? AnswerShare() : 1.f;
+	const float need = Military::EnemyArmyCost() * ai.GetTunable("apex_match_ratio", TUNE_MATCH_RATIO) * tasAf;
 	const float have = ArmyValue();
 	gFoeOutguns = need > have;
 	if (gFoeOutguns) {
@@ -1808,6 +1820,36 @@ bool ConPoolFull(int d)
 	return ConPoolHave(pool) >= ConPoolCap(pool);
 }
 // The floors obey the same cap: they skipped it, 74-235 cons against 40 at +50 and 143-232 in his 11-14 game.
+// apex-patch (local) 268: SEA-SEAT CONSTRUCTOR CAP (spec docs/superpowers/specs/2026-12-22-apex-sea-seats-design.md section 17,
+// user "Cap at BARb level"). A sea seat's shipyard is its only plant, so the whole plain constructor floor (about 26 hands)
+// came out of the yard ahead of warships: 15-37 sea constructors and 13-35% of metal, against BARb's 5-7 and 5-6%. For
+// the whole game (live fix: 260's hold released at 7 min and the yard went back to 26-30 cons) the floor orders a walking constructor from a yard only while ConsOwnedAny + in flight is
+// below apex_sea_con_cap (TUNE 8; 0 = off); the yard then falls through to the draw. The T2 floor, the first-hand rule,
+// 260's sea-con opening and the draw are untouched.
+// ACCEPTED: a sea seat whose constructors die below the cap rebuilds them through the floor as before.
+// ACCEPTED: priced (draw) constructors can still exceed the cap. Impact: a few more when the draw values them.
+int gSeaConCapN = 0;
+int gSeaConCapLogAt = -999999;
+bool SeaConCapped(CCircuitUnit@ sccFac, bool sccWalker)
+{
+	const int sccCap = int(ai.GetTunable("apex_sea_con_cap", TUNE_SEA_CON_CAP));
+	if ((sccCap <= 0) || !sccWalker || (sccFac is null) || !SeaSeat())   // 268 live fix: the whole game, not only under the hold (the hold released at 7 min)
+		return false;
+	const int sccFid = int(sccFac.circuitDef.id);
+	if ((PlantClass(sccFid) != PC_WATER) || !PlantMakesShips(sccFid))
+		return false;
+	const int sccHave = ConsOwnedAny() + ConsInFlightAny();
+	if (sccHave < sccCap)
+		return false;
+	++gSeaConCapN;
+	if (ai.frame >= gSeaConCapLogAt) {
+		gSeaConCapLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: sea-con-cap t=" + ai.teamId + " have=" + sccHave + " cap=" + sccCap
+			+ " skipped=" + gSeaConCapN);
+	}
+	return true;
+}
+
 bool FloorUnderCap(int d)
 {
 	return (ai.GetTunable("apex_con_floor_cap", 1.f) <= 0.f) || !ConPoolFull(d);
@@ -4262,9 +4304,17 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		const bool handsBare = (ai.GetTunable("apex_con_bare_floor", 1.f) > 0.f)
 				&& (float(ConsOwnedAny() + ConsInFlightAny()) < ai.GetTunable("apex_con_base", TUNE_CON_BASE));
 		// apex-patch (local) 154: a rich bank waives only the army-share yield; the foe and fighter yields stay
+		// apex-patch (local) 238: with apex_team_army_share on, the yield fires below apex_con_yield_k of the army target
+		// share, with no gConFloorMul; an economy seat (gEcoRole, or the economy-only benchmark) keeps today's test
+		// ACCEPTED: the yield fires at a higher army share -> fewer extractors in the opening; Comet (4-11 vs 59) is the known failure, kept in check by k 0.8, handsBare and the rich-bank waiver; measured on the panel
+		const bool tasOn = TeamArmyShareOn() && !gEcoRole && !EcoOnly();
+		const float tasK = ai.GetTunable("apex_con_yield_k", TUNE_CON_YIELD_K);
+		const bool tasBehind = tasOn
+			? (Brain::ShareOf(Brain::ARMY) < Brain::TargetShare(Brain::ARMY) * tasK)
+			: (Brain::ShareOf(Brain::ARMY) * yieldMul < Brain::TargetShare(Brain::ARMY));
 		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || (!HandsRichOn() && (Brain::gSpentTotal > 1.f)
 			&& (float(ConsOwnedAny() + ConsInFlightAny()) >= yieldCons)
-			&& (Brain::ShareOf(Brain::ARMY) * yieldMul < Brain::TargetShare(Brain::ARMY))));
+			&& tasBehind));
 		const bool floorOn = !armyBehind;
 		if (!floorOn && (consNeedA > 0)) {
 			++gConFloorYieldN;
@@ -4300,6 +4350,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				++gCfUpk;
 			else if (!Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97))
 				++gCfHold;
+			else if (SeaConCapped(fac, walker))   // apex-patch (local) 268: a sea seat at the constructor cap leaves the yard to the draw
+				{ }
 			else
 				cfGo = true;
 		}
@@ -4358,6 +4410,17 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
 				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
 				+ " (aircon floor want=" + XaWant() + " have=" + gXaHaveN + " einc=" + int(Eco::EInc()) + ")");
+			return Catalog::Def(d);
+		}
+		// apex-patch (local) 252: the minimum of constructors whose build list holds a construction turret, a floor of its own (NhdMinWants):
+		// 180's count takes T2 hands, which list none, so a seat of T2 hands alone orders no hand that can rebuild a nano. Not under
+		// foeOutguns or the army yield: a seat that cannot rebuild its nanos is not helped by more army.
+		if (!ftrOwed && NhdMinWants(d, fac) && FloorUnderCap(d) && UpkeepFloorPasses(d, fac, slot)
+			&& Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97)) {
+			NhdNoteOrder(d, fac);
+			AiLog(Factory::T() + "apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
+				+ " (nano hands have=" + gNhdHave + " want=" + NhdMin() + ")");
 			return Catalog::Def(d);
 		}
 		// apex-patch (local) 180: the minimum of land and of air constructors, one at a time per kind (BkwConMinWants).

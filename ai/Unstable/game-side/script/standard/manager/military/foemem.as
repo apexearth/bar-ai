@@ -246,9 +246,20 @@ void FoeMemStep()
 				continue;
 		}
 		if (s < 0) {
+			// apex-patch (local) 278 (spec docs/superpowers/specs/2026-12-23-apex-foemem-no-origin-design.md): a unit first met
+			// out of sight took the slot's old place (0,0 for a new slot, the last unit's for a reused one) with a fresh seen
+			// frame, so readers counted it there: 189's fleet alarm fired at 0,0 (t277b/t277c). It now takes the engine's last
+			// known place, and is not remembered at all while the engine has none.
+			const bool fmFix = ai.GetTunable("apex_foemem_no_origin", TUNE_FOEMEM_NO_ORIGIN) > 0.f;
+			if (fmFix && !live && (sl[b + 3] < 1.f) && (sl[b + 4] < 1.f))
+				continue;
 			s = FmSlot(id);
 			if (s < 0)
 				continue;
+			if (fmFix && !live) {
+				gFmPos[s] = AIFloat3(sl[b + 3], 0.f, sl[b + 4]);
+				gFmVel[s] = AIFloat3(sl[b + 5], 0.f, sl[b + 6]);
+			}
 			if (d > 0)
 				gFmEverM += Catalog::gCostM[d];
 		} else if ((gFmDef[s] == 0) && (d > 0)) {

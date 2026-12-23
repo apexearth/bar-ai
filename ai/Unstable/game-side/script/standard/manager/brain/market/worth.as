@@ -437,6 +437,7 @@ float OwnTierMul(int d)
 // shipyard is T2 too, and counting it would leave no ground army at all.
 int gTopLandTier = 1;
 int gTopLandTierAt = -1;
+int gLand2At = -1;   // apex-patch (local) 237: first frame the top land tier read >= 2; -1 while it reads below 2
 int TopOwnLandPlantTier()
 {
 	if (ai.frame < gTopLandTierAt)
@@ -456,6 +457,12 @@ int TopOwnLandPlantTier()
 		else if (((at & Factory::Attr::T2) != 0) && (gTopLandTier < 2))
 			gTopLandTier = 2;
 	}
+	// apex-patch (local) 237: when the T2 plant first stood, for Outgrown's timer.
+	// ACCEPTED: tier read up to 10 s stale after the T2 lab dies -> at most 10 s of no T1 combat orders; the cache already does this for the old rule
+	if (gTopLandTier < 2)
+		gLand2At = -1;
+	else if (gLand2At < 0)
+		gLand2At = ai.frame;
 	return gTopLandTier;
 }
 
@@ -520,7 +527,26 @@ bool Outgrown(int d)
 	// T2 is not stopped by T3 (his 2026-09-29): fewer of them, through the
 	// gantry's yield and OwnTierMul, never none.
 	if (tier == 1)
-		return (TopOwnLandPlantTier() >= 2) && !T2SwitchPending();
+	{
+		if (TopOwnLandPlantTier() < 2)   // apex-patch (local) 237
+			return false;
+		if (!T2SwitchPending())
+			return true;
+		// apex-patch (local) 237: the switch holds T1 back only until a T2 plant has stood for a while or the foe fields T2+.
+		// ACCEPTED: a T1 lab idles once its combat units are outgrown -> lab time unused; its metal goes to the T2 line
+		if (ai.GetTunable("apex_t1_cut", TUNE_T1_CUT) <= 0.f)
+			return false;
+		const float t1cAfter = ai.GetTunable("apex_t1_cut_after_s", TUNE_T1_CUT_AFTER_S);
+		const float t1cFoe = ai.GetTunable("apex_t1_cut_foe", TUNE_T1_CUT_FOE);
+		// apex-patch (local) 237 review: no cut while danger is near home (T1 is the quick answer there), and the foe term waits until the T2 plant has stood 30 s so one T2 scout or constructor seen early does not cut T1 at once
+		if (EcoDangerNear())
+			return false;
+		if (gLand2At < 0)
+			return false;
+		const float t1cAge = float(ai.frame - gLand2At);
+		return (t1cAge >= t1cAfter * float(SECOND))
+			|| ((t1cAge >= 30.f * float(SECOND)) && (Military::FoeTierAbove(1) >= t1cFoe));
+	}
 	return false;
 }
 

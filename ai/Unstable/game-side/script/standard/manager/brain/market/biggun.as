@@ -13,6 +13,8 @@ const string TV_RGNS = "rgns";     // its super cannons, standing, rising or ord
 const string TV_RGNR = "rgnr";     // 1 while one of those is not finished
 const string TV_RGNOK = "rgnok";   // 1 when it may build one
 const string TV_RGNSEAT = "rgnseat";   // 1 when it holds the role
+const string TV_RGNRS = "rgnrs";   // apex-patch (local) 266: 1 while a SUPER cannon is not finished (TV_RGNR now counts plain ones too); HopGift reads this
+const string TV_RGNK = "rgnk";     // apex-patch (local) 266: the kind of the team's next cannon this seat reads: 0 none, 1 plain, 2 super (for the log)
 
 const int RGN_TRY_S = 240;         // an elected seat that has ordered none steps down after this
 const int RGN_REST_S = 600;        // ... for this long
@@ -35,9 +37,37 @@ int RgnEvery()
 	return (rgnN >= 2) ? rgnN : 0;
 }
 
+// apex-patch (local) 266: the plain cannon is due too (the team cannon slot has a kind)
+bool PlainDueOn()
+{
+	return ai.GetTunable("apex_plain_gun_due", TUNE_PLAIN_GUN_DUE) > 0.f;
+}
+
 bool RgnOn()
 {
-	return RgnEvery() > 0;
+	return (RgnEvery() > 0) || PlainDueOn();   // apex-patch (local) 266: or the plain cannon is due (then with apex_super_gun_every 0 the slot serves plain cannons only)
+}
+
+// apex-patch (local) 266: the kind of the team's next cannon, set by BigGunTick on every seat from the same published counts
+const int RGK_NONE = 0;
+const int RGK_PLAIN = 1;
+const int RGK_SUPER = 2;
+int gRgnKind = RGK_NONE;
+int gRgnPbKeep = 0;   // apex-patch (local) 276: orders the 178 hoist took (decide.as) for a due cannon the production pick would have dropped, since game start
+
+// apex-patch (local) 266: a def of the kind that is due, for the elected seat. With the switch off it is IsSuperGun, as 178 asked.
+// Our own orphaned frame's def is due whatever its kind (the seat takes it up first).
+bool RgnDueDef(int pgdD)
+{
+	if (!PlainDueOn())
+		return IsSuperGun(pgdD);
+	if (gRgnOrphDef > 0)
+		return (pgdD == gRgnOrphDef) && (IsSuperGun(pgdD) || LrPlain(pgdD));
+	if (gRgnKind == RGK_SUPER)
+		return IsSuperGun(pgdD);
+	if (gRgnKind == RGK_PLAIN)
+		return LrPlain(pgdD);
+	return false;
 }
 
 bool RgnMine()
@@ -64,15 +94,35 @@ float RgnBill()
 	return rgnB;
 }
 
+// apex-patch (local) 266: the cheapest plain long-range cannon we can field, or -1
+float RgnPlainBill()
+{
+	float pgdB = -1.f;
+	for (int pgdD = 1; pgdD <= Catalog::gDefCount; ++pgdD) {
+		if (!Catalog::gAvailable[pgdD] || !LrPlain(pgdD))
+			continue;
+		const float pgdM = SuperBill(pgdD);
+		if ((pgdB < 0.f) || (pgdM < pgdB))
+			pgdB = pgdM;
+	}
+	return pgdB;
+}
+
+// a team gantry stands: ours, or an ally's (209)
+bool RgnGantStands()
+{
+	int rgnG = -1;
+	return (TgOwnState(rgnG) == 2) || GtrAllyGantStands();
+}
+
 // why we may not build one, "" when we may
-string RgnWhyNot(float rgnB)
+string RgnWhyNot(float rgnB, bool pgdGantTest = true)
 {
 	if (ai.frame < gRgnRestTo)
 		return "rest";
 	if (TgEcoSeat(ai.teamId) || EcoRoleGrowing())
 		return "eco";
-	int rgnG = -1;
-	if ((TgOwnState(rgnG) != 2) && !GtrAllyGantStands())   // apex-patch (local) 209: an ally's finished gantry counts
+	if (pgdGantTest && !RgnGantStands())   // apex-patch (local) 209: an ally's finished gantry counts   // 266: only when the due cannon is a super one
 		return "nogantry";
 	if ((rgnB <= 0.f) || (SuperBudget() <= 0.f))
 		return "nodef";
@@ -105,12 +155,24 @@ void BigGunTick()
 		gRgnRestTo = ai.frame + (BgOn() ? BG_REST_S : RGN_REST_S) * SECOND;   // it found no way to order one: the next seat tries   // apex-patch (local) 203: after 120 s, not 600
 	int rgnP = 0, rgnS = 0;
 	bool rgnUp = false;
+	bool pgdUpS = false;   // apex-patch (local) 266: a super cannon rising (what rgnUp was before plain rows joined it)
+	const bool pgdOn = PlainDueOn();   // apex-patch (local) 266
 	gRgnOrphDef = -1;
 	for (uint rgnC = 0; rgnC < ComLen(); ++rgnC) {
 		const int rgnD = gComDef[rgnC];
 		if (LrPlain(rgnD)) {
-			if (gComState[rgnC] == CS_FINISHED)
+			if (gComState[rgnC] == CS_FINISHED) {
 				++rgnP;
+			} else if (pgdOn && !ComAbandoned(rgnC)) {
+				// apex-patch (local) 266: a plain cannon not finished is rising, and an orphaned frame of one is retaken as a super one is
+				if (ComIsOrphan(rgnC)) {
+					if (ai.frame < gRgnRestTo)
+						continue;
+					gRgnOrphDef = rgnD;
+					gRgnOrphPos = gComPos[rgnC];
+				}
+				rgnUp = true;
+			}
 		} else if (IsSuperGun(rgnD) && !ComAbandoned(rgnC)) {
 			if (ComIsOrphan(rgnC)) {
 				// review 178: only a new request for the same def takes up an abandoned frame, so we ask again; when that
@@ -121,23 +183,19 @@ void BigGunTick()
 				gRgnOrphPos = gComPos[rgnC];
 			}
 			++rgnS;
-			if (gComState[rgnC] != CS_FINISHED)
+			if (gComState[rgnC] != CS_FINISHED) {
 				rgnUp = true;
+				pgdUpS = true;   // apex-patch (local) 266
+			}
 		}
 	}
-	const float rgnB = RgnBill();
-	const string rgnWhy = RgnWhyNot(rgnB);
-	const bool rgnOk = (rgnWhy == "");
-	const float rgnInc = Eco::MInc();
 	ai.PublishTeamValue(TV_RGNP, float(rgnP));
 	ai.PublishTeamValue(TV_RGNS, float(rgnS));
 	ai.PublishTeamValue(TV_RGNR, rgnUp ? 1.f : 0.f);
-	ai.PublishTeamValue(TV_RGNOK, rgnOk ? (1.f + rgnInc) : 0.f);   // the income rides along, so all compare one reading
+	ai.PublishTeamValue(TV_RGNRS, pgdUpS ? 1.f : 0.f);   // apex-patch (local) 266
 	int rgnTp = rgnP, rgnTs = rgnS;
 	int rgnRiseT = rgnUp ? ai.teamId : -1;
-	int rgnBest = rgnOk ? ai.teamId : -1;
-	float rgnBestM = rgnOk ? (1.f + rgnInc) : 0.f;
-	bool rgnBestHeld = rgnOk && gRgnMine;
+	int pgdRiseS = pgdUpS ? ai.teamId : -1;   // 266: the lowest seat with a super cannon rising
 	array<Id>@ rgnMates = ai.GetTeamIds();
 	for (uint rgnI = 0; (rgnMates !is null) && (rgnI < rgnMates.length()); ++rgnI) {
 		const int rgnT = int(rgnMates[rgnI]);
@@ -147,9 +205,38 @@ void BigGunTick()
 		rgnTs += int(ai.ReadTeamValue(rgnT, TV_RGNS, 0.f));
 		if ((ai.ReadTeamValue(rgnT, TV_RGNR, 0.f) > 0.5f) && ((rgnRiseT < 0) || (rgnT < rgnRiseT)))
 			rgnRiseT = rgnT;
+		if ((ai.ReadTeamValue(rgnT, TV_RGNRS, 0.f) > 0.5f) && ((pgdRiseS < 0) || (rgnT < pgdRiseS)))
+			pgdRiseS = rgnT;
+	}
+	// apex-patch (local) 266: the kind of the next cannon, from counts every seat reads alike. A super one is due after every
+	// (RgnEvery() - 1) plain ones, once a team gantry stands; else a plain one when it is on and one can be had. With the switch off
+	// the kind is a super one whenever 178 counts one due, as before (the gantry is then tested in RgnWhyNot).
+	const float pgdPlainBill = pgdOn ? RgnPlainBill() : -1.f;
+	const bool pgdSuperDue = (RgnEvery() > 0) && (rgnTp / (RgnEvery() - 1) > rgnTs);
+	int pgdKind = RGK_NONE;
+	if (pgdSuperDue && (!pgdOn || RgnGantStands()))
+		pgdKind = RGK_SUPER;
+	else if (pgdOn && (pgdPlainBill > 0.f))
+		pgdKind = RGK_PLAIN;
+	gRgnKind = pgdKind;
+	ai.PublishTeamValue(TV_RGNK, float(pgdKind));
+	const float rgnB = (pgdKind == RGK_PLAIN) ? pgdPlainBill : RgnBill();   // 266: the due kind's bill
+	const string rgnWhy = RgnWhyNot(rgnB, pgdKind != RGK_PLAIN);
+	const bool rgnOk = (rgnWhy == "") && (!pgdOn || (pgdKind != RGK_NONE));   // apex-patch (local) 266: no due kind, no candidate
+	const float rgnInc = Eco::MInc();
+	ai.PublishTeamValue(TV_RGNOK, rgnOk ? (1.f + rgnInc) : 0.f);   // the income rides along, so all compare one reading
+	int rgnBest = rgnOk ? ai.teamId : -1;
+	float rgnBestM = rgnOk ? (1.f + rgnInc) : 0.f;
+	bool rgnBestHeld = rgnOk && gRgnMine;
+	for (uint rgnJ = 0; (rgnMates !is null) && (rgnJ < rgnMates.length()); ++rgnJ) {
+		const int rgnT = int(rgnMates[rgnJ]);
+		if ((rgnT == ai.teamId) || !TtAlive(rgnT))
+			continue;
 		const float rgnM = ai.ReadTeamValue(rgnT, TV_RGNOK, 0.f);
 		if (rgnM < 0.5f)
 			continue;
+		if (pgdOn && (int(ai.ReadTeamValue(rgnT, TV_RGNK, 0.f)) != pgdKind))
+			continue;   // apex-patch (local) 266: a seat that reads another kind is no candidate
 		// the seat that holds the role keeps it while it may; else the richest, ties to the lower id
 		const bool rgnHeld = ai.ReadTeamValue(rgnT, TV_RGNSEAT, 0.f) > 0.5f;
 		bool rgnBetter = (rgnBest < 0) || (rgnHeld && !rgnBestHeld);
@@ -161,9 +248,9 @@ void BigGunTick()
 			rgnBestHeld = rgnHeld;
 		}
 	}
-	const bool rgnDue = (rgnRiseT < 0) && (rgnTp / (RgnEvery() - 1) > rgnTs);
+	const bool rgnDue = (rgnRiseT < 0) && (pgdKind != RGK_NONE);   // apex-patch (local) 266: of the due kind (with the switch off, a super one, as 178)
 	const bool rgnWas = gRgnMine;
-	gRgnRise = rgnRiseT;
+	gRgnRise = pgdRiseS;   // apex-patch (local) 266: a super cannon rising, as 178's gift reads it (the due test above uses rgnRiseT)
 	gRgnMine = (rgnDue && (rgnBest == ai.teamId)) || (gRgnOrphDef > 0);
 	if (!gRgnMine)
 		gRgnSince = -1;
@@ -174,10 +261,11 @@ void BigGunTick()
 		gRgnLogAt = ai.frame + 60 * SECOND;
 		AiLog(Factory::T() + "apex: big-gun t=" + ai.teamId + " seat=" + (rgnDue ? ("t" + rgnBest) : "-")
 			+ " mine=" + (gRgnMine ? 1 : 0) + " plain=" + rgnP + "/" + rgnTp + " super=" + rgnS + "/" + rgnTs
-			+ " due=" + (rgnDue ? 1 : 0) + " rise=" + ((rgnRiseT >= 0) ? ("t" + rgnRiseT) : "-")
+			+ " due=" + (rgnDue ? 1 : 0) + " kind=" + ((pgdKind == RGK_PLAIN) ? "plain" : ((pgdKind == RGK_SUPER) ? "super" : "-")) + " rise=" + ((rgnRiseT >= 0) ? ("t" + rgnRiseT) : "-")
 			+ " orphan=" + ((gRgnOrphDef > 0) ? 1 : 0)
-			+ " bill=" + int(rgnB) + " why=" + (rgnOk ? "ok" : rgnWhy)
-			+ " gant=" + GtrGantKind());   // apex-patch (local) 209
+			+ " bill=" + int(rgnB) + " planBill=" + int(pgdPlainBill) + " why=" + (rgnOk ? "ok" : rgnWhy)
+			+ " gant=" + GtrGantKind()   // apex-patch (local) 209
+			+ " pbKeep=" + gRgnPbKeep);   // apex-patch (local) 276
 	}
 }
 
@@ -355,7 +443,7 @@ bool BgOrderClass(int bgD)
 // ... and those whose frames get a crew: a super cannon (apex_big_guns), a launcher (apex_emp_groups)
 bool BgFrameClass(int bgD)
 {
-	return (BgOn() && IsSuperGun(bgD)) || TgpClass(bgD);
+	return (BgOn() && (IsSuperGun(bgD) || (PlainDueOn() && LrPlain(bgD)))) || TgpClass(bgD);   // apex-patch (local) 266: every plain cannon frame gets the crew too, while the plain cannon is due
 }
 
 // D6: one site line per def per 30 s
@@ -462,7 +550,7 @@ void BgScan()
 	if (!gBgSupDefsOk) {
 		gBgSupDefsOk = true;
 		for (int bgD = 1; bgD <= Catalog::gDefCount; ++bgD) {
-			if (IsSuperGun(bgD))
+			if (IsSuperGun(bgD) || (PlainDueOn() && LrPlain(bgD)))   // apex-patch (local) 266: and the plain cannons' frames, scanned and crewed too
 				gBgSupDefs.insertLast(bgD);
 		}
 	}

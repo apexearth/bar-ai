@@ -286,7 +286,13 @@ int OpenRacePick(CCircuitUnit@ fac, int fid, const array<int>@ prods, int conDef
 	// is over for good: a lost fight at minute 25 must not put every lab back on the cheapest raider, and human allies'
 	// armies are not in A at all.
 	const bool pastRace = (gOrcLabAt >= 0) && (float(ai.frame - gOrcLabAt) > H * float(SECOND));
-	if ((tR <= 0.f) && ((A >= gSmhSeen) || pastRace)) {
+	// apex-patch (local) 238: with apex_team_army_share on, the race is over when THIS seat's army (standing + in flight)
+	// meets its share of the enemy army seen; A still feeds hold0 as today
+	// ACCEPTED: allies unpublished in the first seconds -> AnswerShare 1/N (cached 5 s), a looser test for up to 5 s while the enemy army seen is still ~0
+	const bool tasMet = TeamArmyShareOn()
+		? (ArmyValue() + ArmyInFlightM() >= gSmhSeen * AnswerShare())
+		: (A >= gSmhSeen);
+	if ((tR <= 0.f) && (tasMet || pastRace)) {
 		++gOrcOverN;
 		return -1;
 	}

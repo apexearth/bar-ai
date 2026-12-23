@@ -632,7 +632,7 @@ string TgpHoldWhy()
 		return "gantry-first";
 	if (HardEStall())
 		return "panic";
-	if (BgOn() && RgnMine())
+	if (BgOn() && RgnMine() && (!PlainDueOn() || (gRgnKind == RGK_SUPER)))   // apex-patch (local) 266: only while the due cannon is a super one
 		return "supergun";
 	if (gTgpRiseOwn >= 1)
 		return "rising";

@@ -262,6 +262,50 @@ int gNextTeamLaneLog = 0;
 const string TV_LANEX = "lanex";
 const string TV_LANEZ = "lanez";
 const string TV_LANEF = "lanef";
+// apex-patch (local) 265 (spec docs/superpowers/specs/2026-12-22-apex-sea-front-design.md): A SEA SEAT'S FRONT IS AT SEA UNTIL
+// IT HAS WON THE SEA. While 260 holds a sea seat's land plants (or it is still opening with its first yard) the seat is "at
+// sea": it publishes no lane (so no teammate takes, merges onto or stands at it), its own lane is not a real front for its
+// hold point (179's fallbacks pick a teammate's), and its hold-push line names its fleet's place (sea=). A change waits
+// apex_sea_front_dwell_s of the new reading. apex_sea_front 0: never at sea, as before.
+// ACCEPTED: the engine's front position (SetFrontPos) stays the seat's land lane for the stock army's own tasks.
+// ACCEPTED: with no teammate lane at all the seat keeps its own lane (179's last resort).
+bool gSfSea = false;
+bool gSfRead = false;
+int gSfOtherFrom = -1;   // the frame SfWant first read the other value, -1 none
+bool SfWant()
+{
+	if ((ai.GetTunable("apex_sea_front", TUNE_SEA_FRONT) <= 0.f) || !Market::SeaSeat())
+		return false;
+	if (Market::SeaDominant())
+		return false;
+	return (Market::SeatYardN() > 0) || Market::SeaFirstPlant();
+}
+void SfTick()
+{
+	if (!Builder::gHomeSet)
+		return;
+	const bool sfW = SfWant();
+	if (gSfRead && (sfW == gSfSea)) {
+		gSfOtherFrom = -1;
+		return;
+	}
+	if (gSfRead) {
+		if (gSfOtherFrom < 0)
+			gSfOtherFrom = ai.frame;
+		if (ai.frame - gSfOtherFrom < int(ai.GetTunable("apex_sea_front_dwell_s", TUNE_SEA_FRONT_DWELL_S)) * SECOND)
+			return;
+	}
+	const bool sfFirst = !gSfRead;
+	gSfRead = true;
+	gSfOtherFrom = -1;
+	if (sfFirst && !sfW)
+		return;   // a land seat, or a sea seat already past the sea: nothing to log
+	gSfSea = sfW;
+	if (gSfSea)
+		ai.PublishTeamValue(TV_LANEF, -1.f);   // every reader of teammates' lanes skips us at once
+	AiLog(Factory::T() + "apex: sea-front t=" + ai.teamId + " on=" + (gSfSea ? 1 : 0) + " dom=" + (Market::SeaDominant() ? 1 : 0)
+		+ " yards=" + Market::SeatYardN());
+}
 int LaneLeader()
 {
 	array<Id>@ mates = ai.GetTeamIds();
@@ -308,6 +352,10 @@ bool TeamLaneRead(AIFloat3& out p)
 }
 void TeamLanePublish()
 {
+	if (!gSfRead)
+		SfTick();   // apex-patch (local) 265 (v2): the first lane goes out at frame 0, before the hold tick latched the state
+	if (gSfSea)   // apex-patch (local) 265: a seat at sea publishes no lane
+		return;
 	if (((LaneLeader() != ai.teamId) && !LaneOwnOn()) || !OnMap(gLaneAt))   // 114: every seat publishes
 		return;
 	ai.PublishTeamValue(TV_LANEX, gLaneAt.x);

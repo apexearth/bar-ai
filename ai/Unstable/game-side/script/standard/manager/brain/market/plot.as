@@ -23,6 +23,8 @@ final class Plot {
 	int unitWaits = 0;
 	bool byValue = false;
 	int madeAt = 0;
+	int waitAt = -999999;   // 264 review F3: the frame a held plot's unit wait last advanced
+	bool held = false;   // apex-patch (local) 264: ground held ahead of the ask for the first gantry; no occupants
 }
 array<Plot@> gPlots;
 
@@ -452,6 +454,13 @@ void PlotZones()
 
 void PlotDrop(Plot@ p, const string why)
 {
+	if (p.held) {   // apex-patch (local) 264 D5: every drop of a held plot starts the rest, and its cached site answers go
+		gGhRestUntil = ai.frame + GhRest();
+		GhPublish(false, p.at);   // 264 A1
+		SiteCacheDropDef(p.def);
+		AiLog("apex: gant-hold t=" + ai.teamId + " ev=drop why=" + why + " def=" + Catalog::Def(p.def).GetName()
+			+ " at=" + int(p.at.x) + "," + int(p.at.z) + " age=" + ((ai.frame - p.madeAt) / SECOND) + "s");
+	}
 	AiLog("apex: plot-drop t=" + ai.teamId + " " + Catalog::Def(p.def).GetName()
 		+ " at=" + int(p.at.x) + "," + int(p.at.z) + " left=" + PlotLeft(p) + " why=" + why
 		+ " standing=" + PlotStanding(p) + " plots=" + (gPlots.length() - 1));
@@ -477,9 +486,275 @@ bool PlotTaken(int bd, const AIFloat3& in c)
 	return false;
 }
 
+//------------------------------------------------------------------------------
+// apex-patch (local) 264 (spec docs/superpowers/specs/2026-12-22-apex-gantry-ground-design.md): THE GANTRY'S GROUND IS HELD AT HOME.
+// Of 71 own-gantry orders in three Glitters games 26 died no-site: the home base was full when the gantry was wanted. From its
+// first finished T2 plant a seat holds clear ground near its anchor for its own gantry def, as a plot with no occupants (held = true):
+// PlotZones keeps every other building off it, LatheSite answers it first (sites.as D4), and it ends when a gantry stands, a gantry
+// stands elsewhere, the switch goes off, or it stops fitting. State gGh*, its own time slice; only the cell tests are shared with
+// the plot search. D1 GhTrigger, D2 GhScanStep / GhTestCell, D3 GhSet, D5 RefreshPlot's retire loop and PlotDrop.
+//------------------------------------------------------------------------------
+bool GhOn()
+{
+	return ai.GetTunable("apex_gant_hold", TUNE_GANT_HOLD) > 0.f;
+}
+
+int GhRest()
+{
+	const float ghR = ai.GetTunable("apex_gant_hold_rest_s", TUNE_GANT_HOLD_REST_S);
+	return int(((ghR > 0.f) ? ghR : 0.f) * float(SECOND));
+}
+
+bool gGhOn = false;       // a held scan is running
+int gGhDef = -1;
+int gGhRing = 1, gGhKk = -1, gGhSide = 0, gGhFlat = 0;
+int gGhCand = 0, gGhGround = 0, gGhTaken = 0, gGhNoPlace = 0, gGhNoDoor = 0, gGhOk = 0;
+int gGhAlly = 0;   // 264 A1: cells nearer an ally's home than ours
+float gGhBestD = 1e30f;
+int gGhBestRing = 0;
+AIFloat3 gGhBestAt;
+int gGhRestUntil = 0;
+int gGhUseLogAt = 0;
+int gGhDefAt = -999999;
+int gGhDefMemo = -1;
+
+// The first gantry def, in catalog order, that is available, is not a water plant and one of our constructors can build; -1 if none.
+int GhDef()
+{
+	if (ai.frame - gGhDefAt < 30 * SECOND)
+		return gGhDefMemo;
+	gGhDefAt = ai.frame;
+	gGhDefMemo = -1;
+	for (int ghD = 1; (gGhDefMemo < 0) && (ghD <= Catalog::gDefCount); ++ghD) {
+		if (!Catalog::ValidId(ghD) || !Catalog::gAvailable[ghD] || !IsGantryDef(ghD) || (PlantClass(ghD) == PC_WATER) || PsBlocked(ghD))   // 264 review F2
+			continue;
+		for (uint ghW = 0; ghW < gWorkers.length(); ++ghW) {
+			CCircuitUnit@ ghU = gWorkers[ghW];
+			if ((ghU is null) || (ghU.circuitDef is null))
+				continue;
+			if (Catalog::gBuildsList[int(ghU.circuitDef.id)].find(ghD) >= 0) {
+				gGhDefMemo = ghD;
+				break;
+			}
+		}
+	}
+	return gGhDefMemo;
+}
+
+void GhBegin(int ghD)
+{
+	gGhOn = true;
+	gGhDef = ghD;
+	gGhRing = 1;
+	gGhKk = -1;
+	gGhSide = 0;
+	gGhFlat = 0;
+	gGhCand = 0; gGhGround = 0; gGhTaken = 0; gGhNoPlace = 0; gGhNoDoor = 0; gGhOk = 0;
+	gGhAlly = 0;
+	gGhBestD = 1e30f;
+	gGhBestRing = 0;
+	gGhBestAt = AIFloat3();
+}
+
+// D1: a held scan starts when a T2 plant stands, the seat has no gantry ordered or standing, none is held, and the rest is over.
+void GhTrigger()
+{
+	const bool ghSwitch = GhOn();
+	if (gGhOn || !ghSwitch || !Base::gAnchorSet || (ai.frame < gGhRestUntil))
+		return;
+	bool ghT2 = false;
+	for (uint ghI = 0; !ghT2 && (ghI < Factory::gFacUnits.length()); ++ghI) {
+		CCircuitUnit@ ghF = Factory::gFacUnits[ghI];
+		if ((ghF is null) || (ghF.circuitDef is null))
+			continue;
+		ghT2 = (PlantTier(int(ghF.circuitDef.id)) == 2);
+	}
+	if (!ghT2)
+		return;
+	int ghOwnD = -1;
+	if (TgOwnState(ghOwnD) != 0)
+		return;
+	const int ghGd = GhDef();
+	if ((ghGd < 0) || (PlotOf(ghGd) !is null) || IsthYardHold())
+		return;
+	GhBegin(ghGd);
+	GhScanStep();
+}
+
+// 264 A1: a seat's held gantry cell is published so its allies keep off it
+const string TV_GH_ON = "ghon";
+const string TV_GH_X = "ghx";
+const string TV_GH_Z = "ghz";
+
+void GhPublish(bool ghHeld, const AIFloat3& in ghAt)
+{
+	ai.PublishTeamValue(TV_GH_ON, ghHeld ? 1.f : 0.f);
+	ai.PublishTeamValue(TV_GH_X, ghAt.x);
+	ai.PublishTeamValue(TV_GH_Z, ghAt.z);
+}
+
+// 264 A1: within two footprints of a live ally's held gantry cell
+bool GhAllyHeldNear(const AIFloat3& in ghC, float ghFp)
+{
+	array<Id>@ ghMates = ai.GetTeamIds();
+	for (uint ghI = 0; (ghMates !is null) && (ghI < ghMates.length()); ++ghI) {
+		const int ghT = int(ghMates[ghI]);
+		if ((ghT == ai.teamId) || !TtAlive(ghT) || (ai.ReadTeamValue(ghT, TV_GH_ON, 0.f) < 0.5f))
+			continue;
+		const AIFloat3 ghAt(ai.ReadTeamValue(ghT, TV_GH_X, -1.f), 0.f, ai.ReadTeamValue(ghT, TV_GH_Z, -1.f));
+		if (OnMap(ghAt) && (ghC.distance2D(ghAt) < 2.f * ghFp))
+			return true;
+	}
+	return false;
+}
+
+// no other plot's ground, no ally's held cell and no failed plot cell within a footprint
+bool GhFree(int ghD, const AIFloat3& in ghC, float ghFp)
+{
+	bool ghBad = PlotTaken(ghD, ghC) || GhAllyHeldNear(ghC, ghFp);   // 264 A1
+	for (uint ghB = 0; !ghBad && (ghB < gPlotBad.length()); ++ghB)
+		ghBad = gPlotBad[ghB].distance2D(ghC) < ghFp;
+	return !ghBad;
+}
+
+// the door: the DLL's own facing test is IsPossibleToBuildAt one footprint out along the exit
+bool GhDoorOk(int ghD, const AIFloat3& in ghC, float ghFp)
+{
+	const AIFloat3 ghDoor = ghC + PlotExitDir() * ghFp;
+	AIFloat3 ghCell2;
+	return OnMap(ghDoor) && ai.CanPlaceCell(Catalog::Def(ghD), ghDoor, ghCell2);
+}
+
+// D2: one lattice cell tested; the nearest accepted cell to the anchor is kept.
+void GhTestCell(int ghD, const AIFloat3& in ghG, int ghRing, float ghFp)
+{
+	const AIFloat3 ghC = ai.SnapToLattice(Catalog::Def(ghD), ghG);
+	++gGhCand;
+	if (!OnMap(ghC) || !PlotGround(ghD, ghC) || PlotUnfreeable(ghD, ghC)) {
+		++gGhGround;
+		return;
+	}
+	if (!Front::Mine(ghC)) {   // 264 A1: a cell nearer an ally's home (Front's Voronoi split) is not ours to hold and does not count toward the cap
+		++gGhAlly;
+		return;
+	}
+	if (!LatheDepthOk(ghD, true, ghC)) {
+		++gGhGround;
+		return;
+	}
+	++gGhFlat;   // 264 review F1, A/B fix F7: only a cell the ground and the depth rule allow counts toward the PLOT_GRID_MAX cap, as gPlsFlat does
+	if (!GhFree(ghD, ghC, ghFp)) {
+		++gGhTaken;
+		return;
+	}
+	AIFloat3 ghCell;
+	if (!ai.CanPlaceCell(Catalog::Def(ghD), ghC, ghCell)) {
+		++gGhNoPlace;
+		return;
+	}
+	if (!GhDoorOk(ghD, ghC, ghFp)) {
+		++gGhNoDoor;
+		return;
+	}
+	++gGhOk;
+	const float ghDist = ghC.distance2D(Base::gAnchor);
+	if (ghDist < gGhBestD) {
+		gGhBestD = ghDist;
+		gGhBestAt = ghC;
+		gGhBestRing = ghRing;
+	}
+}
+
+// D3: insert the plot with no occupants and reserve its ground.
+void GhSet(int ghD, const AIFloat3& in ghAt, const AIFloat3& in ghCellAt, int ghRing)
+{
+	Plot p;
+	p.def = ghD;
+	p.at = ghAt;
+	p.held = true;
+	p.madeAt = ai.frame;
+	gPlots.insertLast(p);
+	PlotZones();
+	SiteCacheDropDef(ghD);   // a cached far site would outlive the hold (spec check 1)
+	GhPublish(true, ghAt);   // 264 A1
+	// ACCEPTED: the DLL may still refuse the held cell on door or exit-path rules only it tests (DoorEscapes) and then searches 1600 round it as before
+	AiLog("apex: gant-hold t=" + ai.teamId + " ev=set def=" + Catalog::Def(ghD).GetName() + " at=" + int(ghAt.x) + "," + int(ghAt.z)
+		+ " cell=" + int(ghCellAt.x) + "," + int(ghCellAt.z) + " ring=" + ghRing + " cand=" + gGhCand + " ally=" + gGhAlly + " ok=" + gGhOk + " dist=" + int(ghAt.distance2D(Base::gAnchor)));
+}
+
+void GhFinish()
+{
+	gGhOn = false;
+	const int ghD = gGhDef;
+	gGhDef = -1;
+	int ghOwnD = -1;
+	if (!GhOn() || (ghD < 0) || (TgOwnState(ghOwnD) != 0) || (PlotOf(ghD) !is null))
+		return;   // the seat's gantry state changed while the scan ran
+	if (gGhOk == 0) {
+		gGhRestUntil = ai.frame + GhRest();
+		AiLog("apex: gant-hold t=" + ai.teamId + " ev=none def=" + Catalog::Def(ghD).GetName() + " cand=" + gGhCand
+			+ " flat=" + gGhFlat + " ground=" + gGhGround + " ally=" + gGhAlly + " taken=" + gGhTaken + " place=" + gGhNoPlace + " door=" + gGhNoDoor);
+		return;
+	}
+	// 264 review F4: the best cell was found some slices ago; it must still be free, placeable and have its door
+	const float ghFp = float((Catalog::gFootX[ghD] > Catalog::gFootZ[ghD]) ? Catalog::gFootX[ghD] : Catalog::gFootZ[ghD]) * 8.f;
+	AIFloat3 ghCell;
+	if (!GhFree(ghD, gGhBestAt, ghFp) || !ai.CanPlaceCell(Catalog::Def(ghD), gGhBestAt, ghCell) || !GhDoorOk(ghD, gGhBestAt, ghFp)) {
+		gGhRestUntil = ai.frame + GhRest();
+		AiLog("apex: gant-hold t=" + ai.teamId + " ev=none why=stale def=" + Catalog::Def(ghD).GetName() + " at=" + int(gGhBestAt.x)
+			+ "," + int(gGhBestAt.z) + " cand=" + gGhCand + " ok=" + gGhOk);
+		return;
+	}
+	GhSet(ghD, gGhBestAt, ghCell, gGhBestRing);
+}
+
+// D2: the plot grid's ring walk round the anchor, a slice at a time.
+void GhScanStep()
+{
+	if (!gGhOn)
+		return;
+	const double ghT0 = ai.ClockUs();
+	const int ghD = gGhDef;
+	const float ghFp = float((Catalog::gFootX[ghD] > Catalog::gFootZ[ghD]) ? Catalog::gFootX[ghD] : Catalog::gFootZ[ghD]) * 8.f;
+	const float ghLeash = BaseR();
+	while (true) {
+		if ((gGhFlat >= PLOT_GRID_MAX) || (float(gGhRing) * ghFp > ghLeash)) {
+			GhFinish();
+			return;
+		}
+		if (gGhSide > 3) {
+			gGhSide = 0;
+			++gGhKk;
+			continue;
+		}
+		if (gGhKk > gGhRing) {
+			++gGhRing;
+			gGhKk = -gGhRing;
+			gGhSide = 0;
+			continue;
+		}
+		const int ghRing = gGhRing, ghKk = gGhKk, ghSide = gGhSide;
+		++gGhSide;
+		if ((ghSide >= 2) && ((ghKk == -ghRing) || (ghKk == ghRing)))
+			continue;
+		const float ghOx = (ghSide < 2) ? float(ghKk) : float((ghSide == 2) ? -ghRing : ghRing);
+		const float ghOz = (ghSide < 2) ? float((ghSide == 0) ? -ghRing : ghRing) : float(ghKk);
+		const AIFloat3 ghG(Base::gAnchor.x + ghOx * ghFp, 0.f, Base::gAnchor.z + ghOz * ghFp);
+		if (OnMap(ghG))
+			GhTestCell(ghD, ghG, ghRing, ghFp);
+		if (ai.ClockUs() - ghT0 >= PLOT_SLICE_US)
+			return;
+	}
+}
+
 // Once per PLOT_SCAN: retire built and stale plots, then one new plot for the oldest waiting def without one.
 void RefreshPlot()
 {
+	if (gGhOn) {   // apex-patch (local) 264: a running held scan continues past both early returns below
+		const double _tGh = Perf::T0();
+		GhScanStep();
+		Perf::Add("plot.ghold", _tGh);
+	}
 	if (gPlsDef >= 0) {
 		const double _tPs = Perf::T0();
 		PlotSearchStep();
@@ -496,6 +771,11 @@ void RefreshPlot()
 		for (uint k = 0; (on !is null) && (k < on.length()) && !built; ++k)
 			built = (on[k] !is null) && (on[k].circuitDef !is null) && (int(on[k].circuitDef.id) == p.def);
 		if (built) {
+			if (p.held) {   // 264 review F5
+				GhPublish(false, p.at);   // 264 A1
+				AiLog("apex: gant-hold t=" + ai.teamId + " ev=built def=" + Catalog::Def(p.def).GetName() + " at=" + int(p.at.x) + ","
+					+ int(p.at.z) + " age=" + ((ai.frame - p.madeAt) / SECOND) + "s");
+			}
 			AiLog("apex: plot-built t=" + ai.teamId + " " + Catalog::Def(p.def).GetName()
 				+ " at=" + int(p.at.x) + "," + int(p.at.z) + " plots=" + (gPlots.length() - 1));
 			ForgetNoRoom(p.def);
@@ -503,12 +783,28 @@ void RefreshPlot()
 			PlotZones();
 			continue;
 		}
-		if (ai.frame - (p.byValue ? p.madeAt : NoRoomAt(p.def)) > 3 * PLOT_MEMORY) {
+		if (p.held) {   // apex-patch (local) 264 D5: a held plot is exempt from the stale drop
+			int ghHave = -1;
+			if (!GhOn()) {
+				PlotDrop(p, "off");
+				continue;
+			}
+			// ACCEPTED: a gantry ordered elsewhere (the DLL moved it away) keeps this plot until that gantry finishes; the ground stays held a few minutes longer
+			if (TgOwnState(ghHave) == 2) {
+				PlotDrop(p, "have");
+				continue;
+			}
+		} else if (ai.frame - (p.byValue ? p.madeAt : NoRoomAt(p.def)) > 3 * PLOT_MEMORY) {
 			PlotDrop(p, "stale");
 			continue;
 		}
 		Base::ReserveSite(p.at);
 		++i;
+	}
+	{
+		const double _tGt = Perf::T0();
+		GhTrigger();   // apex-patch (local) 264 D1
+		Perf::Add("plot.ghold", _tGt);
 	}
 	int pick = -1;
 	for (uint k = 0; k < gNoRoomDefs.length(); ++k) {
@@ -837,6 +1133,11 @@ bool PlotSite(int d, AIFloat3& out site)
 				&& ai.CanPlaceCell(Catalog::Def(d), near, cell);
 	}
 	if (fit) {
+		if (p.held && (ai.frame >= gGhUseLogAt)) {   // apex-patch (local) 264 D4: ev=ask = an ask answered from the hold
+			gGhUseLogAt = ai.frame + 10 * SECOND;
+			AiLog("apex: gant-hold t=" + ai.teamId + " ev=ask def=" + Catalog::Def(d).GetName() + " at=" + int(p.at.x) + ","
+				+ int(p.at.z) + " cell=" + int(cell.x) + "," + int(cell.z));
+		}
 		const bool plNeeded = (p.occ.length() > 0);   // apex-patch (local) 156
 		if (p.occ.length() > 0) {
 			++gPlotClearedN;
@@ -855,6 +1156,11 @@ bool PlotSite(int d, AIFloat3& out site)
 	{
 		const string why = ai.PlaceWhy(Catalog::Def(d), p.at);
 		if ((why.findFirst("engine:") == 0) && (why.findFirst("units=0") < 0) && (p.unitWaits < PLOT_UNIT_WAITS)) {
+			if (p.held) {   // 264 review F3: a held plot is asked every order tick; its wait advances once per PLOT_SCAN
+				if (ai.frame - p.waitAt < PLOT_SCAN)
+					return false;
+				p.waitAt = ai.frame;
+			}
 			++p.unitWaits;
 			const int moved = ai.PlotShoo(Catalog::Def(d), p.at);
 			if (p.unitWaits == 1)
@@ -887,6 +1193,11 @@ bool PlotSite(int d, AIFloat3& out site)
 				+ int(p.at.z) + " round=" + p.round + " clear=" + names);
 			return false;
 		}
+	}
+	if (p.held) {   // 264 review F6: with a gantry ordered or standing the held plot only waits; RefreshPlot ends it (built, have)
+		int ghStD = -1;
+		if (TgOwnState(ghStD) != 0)
+			return false;
 	}
 	++gPlotBadN;
 	gPlotBad.insertLast(p.at);
