@@ -1060,6 +1060,8 @@ float gPnOwedHands = 0.f;   // hands the planner has on them
 // What it would draw is the open frames' own mix at its power; what can feed it is the income and the bank over the
 // lookahead less what the frames and lines already draw. (Read against every hand's power instead, the walking hands
 // counted as drawing, the base read three times over-handed all game and no turret was built in 17 minutes.)
+// Its own bill comes out of the bank that would feed it: the opening float read turrets fed at minutes 2-4, three went
+// up for 690 metal and the release stood ten more extractors (Comet 4v4 12-25).
 int gPnFedLogAt = 0;
 float PnBPFedShare(int d)
 {
@@ -1068,8 +1070,8 @@ float PnBPFedShare(int d)
 		return 1.f;
 	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
 	const float lk = (look > 1.f) ? look : 30.f;
-	const float slackM = Eco::MInc() + Eco::MCur() / lk - MPullSmooth();
-	const float slackE = Eco::EInc() - ConvUseE() + Eco::ECur() / lk - EPullSmooth();
+	const float slackM = Eco::MInc() + (Eco::MCur() - Catalog::gCostM[d]) / lk - MPullSmooth();
+	const float slackE = Eco::EInc() - ConvUseE() + (Eco::ECur() - Catalog::gCostE[d]) / lk - EPullSmooth();
 	float f = 1.f;
 	if (gPnOwedM > 1.f) {
 		const float fm = slackM / (add * gPnOwedM / gPnOwedT);
@@ -1138,6 +1140,8 @@ void PnQueue()
 // has paid what they owe, and a building that adds to the slower one lets all of them finish sooner. It carries their
 // worth by the share of the wait it takes off, net of its own bill; with the bank covering what is owed nothing waits
 // and it carries nothing (his 12-16: a light tower that wants energy makes the solar it waits on more important)
+// THE SECONDS IT SAVES ARE SECONDS OF THE PLAN, not of the wait: read as a share of the wait, one second off fourteen
+// gave a solar 0.39 of the open work's worth and 16 went up in minutes 4-6 on full storage (Comet 4v4 12-25).
 float gPnOpenSv = 0.f, gPnDepFin = 0.f;
 int gPnDepLogAt = 0;
 float PnFinishS(float owed, float feed, float add, float head)
@@ -1210,7 +1214,8 @@ void PnDeps()
 		const float others = openSv - (open ? p.sv : 0.f);
 		if (others <= 0.f)
 			continue;
-		p.dep = others * saved / fin;
+		const float planS = (gPnEtaMin < ETA_BIG) ? gPnEtaMin : 600.f;
+		p.dep = others * saved / ((fin > planS) ? fin : planS);
 		p.sv += p.dep;
 		if (saved > topSaved) {
 			topSaved = saved;
@@ -1221,7 +1226,7 @@ void PnDeps()
 		gPnDepLogAt = ai.frame + 15 * SECOND;
 		AiLog("apex: pn-dep t=" + ai.teamId + " " + top.w.def.GetName() + " open=" + ((top.t !is null) ? 1 : 0)
 			+ " dep=" + formatFloat(top.dep, "", 0, 2) + " sv=" + formatFloat(top.sv, "", 0, 2)
-			+ " saved=" + int(topSaved) + " fin=" + int(fin) + " tM=" + int(tM) + " tE=" + int(tE)
+			+ " saved=" + int(topSaved) + " fin=" + int(fin) + " plan=" + int(gPnEtaMin) + " tM=" + int(tM) + " tE=" + int(tE)
 			+ " openSv=" + formatFloat(openSv, "", 0, 2) + " owM=" + int(owM) + " owE=" + int(owE)
 			+ " feedM=" + formatFloat(gPnBuildM, "", 0, 1) + " feedE=" + formatFloat(gPnBuildE, "", 0, 1));
 	}
