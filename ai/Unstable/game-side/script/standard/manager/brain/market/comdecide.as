@@ -303,6 +303,7 @@ float gCsMyDps = 0.f;
 float gCsFoeHp = 0.f;
 float gCsFoeM = 0.f;
 float gCsFoeDps = 0.f;
+float gCsStaticDps = 0.f;
 float gCsFoeSpd = 0.f;
 float gCsNearD = -1.f;
 float gCsApp = 0.f;
@@ -607,6 +608,7 @@ void ComAssess(CCircuitUnit@ u)
 	gCsSafeS = walk / spd;
 	gCsHorizon = (gCsSafeS > gCsTowerS) ? gCsSafeS : gCsTowerS;
 	ComAirAssess(u, here, hpMax);
+	gCsStaticDps = OnMap(here) ? ai.GetEnemyStaticDpsAt(here, gComArmor) : 0.f;
 	gCsFoeHp = 0.f; gCsFoeM = 0.f; gCsFoeDps = 0.f; gCsFoeSpd = 0.f;
 	gCsTier = 0; gCsN = 0; gCsNearD = -1.f; gCsApp = 0.f; gCsArrive = -1.f;
 	int nClose = 0;
@@ -851,7 +853,7 @@ string ComSitText()
 		+ " fwd=" + formatFloat(gCsFwd, "", 0, 2) + " t2=" + (gCsT2 ? 1 : 0)
 		+ " unseen=" + (gCsHurtUnseen ? 1 : 0)
 		+ " win=" + (gCsWin ? 1 : 0) + " bar=" + int(gCsBar * 100.f) + " air=" + ComOptName(gCaVerdict)
-		+ " towersK=" + gCsTowersK + " hpTower=" + int(gCsHpTower * 100.f);
+		+ " towersK=" + gCsTowersK + " hpTower=" + int(gCsHpTower * 100.f) + " sdps=" + int(gCsStaticDps);
 }
 
 void ComDecide(CCircuitUnit@ u, const string& in why)

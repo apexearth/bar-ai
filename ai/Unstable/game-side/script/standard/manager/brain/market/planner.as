@@ -24,6 +24,7 @@ final class PnProj {
 	int askStep = -1;
 	array<int> hands;   // unit ids the planner sent to it
 	float handPs = 0.f; // share of a hand's own metal lost per second at the site
+	float siteDps = 0.f; // damage per second the enemy buildings we know of put on the site
 	int handPsAt = -1000000;
 	float sv = 0.f;     // the project's worth on the base's scale
 	float svA = 0.f;    // the part of it that is army: what its lathe lets the army share buy
@@ -1551,7 +1552,7 @@ int PnConsNeed()
 	// v0.5.28 at minute 5 over 18 games). The hands owed are the most any head of the list needs to finish when its
 	// metal and energy arrive, and no head finishes sooner than its longest single job.
 	float lathe = 0.f, latheN = 0.f, walk = 0.f, m = 0.f, e = 0.f, longest = 0.f;
-	float need = 0.f, needL = 0.f, needW = 0.f, rate = gPnBuildM, needAvg = 0.f, genE = 0.f, genM = 0.f;
+	float need = 0.f, needL = 0.f, needW = 0.f, rate = gPnBuildM, needAvg = 0.f, genE = 0.f, genM = 0.f, genRaw = 0.f;
 	for (uint i = 0; i < gPnOrd.length(); ++i) {
 		if ((budget > 0.f) && (m >= budget))
 			break;
@@ -1596,8 +1597,14 @@ int PnConsNeed()
 		const float eF = eB + 0.5f * genE;
 		// ...THE EXTRACTORS AHEAD FEED THEM TOO: held at today's income, 6.6 m/s read 3-4 hands as enough for 15 open
 		// spots at minute 2.6, and the release stood 23 extractors at minute 4 to our 14 (Comet 4v4 12-22)
-		if (p.w.kind == WK_MEX)
-			genM += SpotM() * left * ours * (1.f - Brain::TargetShare(Brain::ARMY));
+		// ...AS MUCH OF EACH AS WE EXPECT TO COLLECT: every open spot fed at full, their half's too, the hands were sized
+		// on 60-85 m/s a seat against the 35-40 that came in; 69 constructors to v0.5.28's 54 at minute 8, 4,000 more
+		// metal in build power, and it banked 5,300 while we stood stalled (Comet 4v4 12-25)
+		if (p.w.kind == WK_MEX) {
+			const float g = SpotM() * left * ours * (1.f - Brain::TargetShare(Brain::ARMY));
+			genRaw += g;
+			genM += g * (OnMap(p.w.pos) ? StreamSurvival(p.w.pos) : 1.f);
+		}
 		// ...AT THE CREW IT HOLDS: one hand's time on the plan's longest job stretched the whole list to 840-900 s while its
 		// metal came in 130-150 s, and 9-27 hands read as owed against 47-186 by the metal (Full Metal Plate 12-19)
 		const float lc = Catalog::gBuildTime[d] * left / ((p.crew > bpc) ? p.crew : bpc);
@@ -1643,7 +1650,8 @@ int PnConsNeed()
 		AiLog(Factory::T() + "apex: pn-consdbg t=" + ai.teamId + " budget=" + int(budget) + " rate=" + formatFloat(rate, "", 0, 1) + " m=" + int(m) + " e=" + int(e)
 				+ " lathe=" + int(lathe) + " latheN=" + int(latheN) + " walk=" + int(walk) + " n=" + gPn.length() + " needL=" + formatFloat(needL, "", 0, 2)
 				+ " needW=" + formatFloat(needW, "", 0, 2) + " nanoH=" + formatFloat(nanoH, "", 0, 1) + " bodies=" + int(bodies)
-				+ " bodyBP=" + formatFloat(bodyBP, "", 0, 1) + " have=" + formatFloat(have, "", 0, 2) + " avg=" + formatFloat(needAvg, "", 0, 2) + " longest=" + int(longest));
+				+ " bodyBP=" + formatFloat(bodyBP, "", 0, 1) + " have=" + formatFloat(have, "", 0, 2) + " avg=" + formatFloat(needAvg, "", 0, 2) + " longest=" + int(longest)
+				+ " genM=" + formatFloat(genM, "", 0, 1) + " genRaw=" + formatFloat(genRaw, "", 0, 1) + " buildM=" + formatFloat(gPnBuildM, "", 0, 1));
 	}
 	const int gap = int(need - have + 0.999f);
 	gPnConVal = (gap > 0) ? gap : 0;
@@ -4125,13 +4133,24 @@ float PnENet()
 // THE HAND IS AT STAKE ON THE TRIP TOO: a site was priced for what the building loses there and never for the builder
 // sent to it, so the commander took an extractor 1,000 past his start on their half and died at it (Comet 4v4 12-24).
 // His own metal, at the loss rate the site runs, for the walk and the build, is on the job's bill.
-float PnHandRiskM(PnProj@ p, int ud, float secs)
+// THE LOSS RATE IS WHAT HAS DIED THERE, NOT WHAT STANDS THERE: an extractor 64 from their heavy laser tower, up four
+// minutes, read 0.65 per thousand a second and the commander died on the way in (Comet 4v4 12-25). The guns in reach
+// of the site take the hand's health for the build, and what is built stands only as long as its own health lasts.
+float PnHandRiskM(PnProj@ p, int ud, float secs, float buildS)
 {
 	if (ai.frame - p.handPsAt >= 3 * SECOND) {
 		p.handPsAt = ai.frame;
-		p.handPs = OnMap(p.w.pos) ? ExpectedLossAt(p.w.pos, 1.f) : 0.f;
+		const bool on = OnMap(p.w.pos);
+		p.handPs = on ? ExpectedLossAt(p.w.pos, 1.f) : 0.f;
+		p.siteDps = on ? ai.GetEnemyStaticDpsAt(p.w.pos, -1) : 0.f;
 	}
-	return p.handPs * Catalog::gCostM[ud] * secs;
+	float m = p.handPs * Catalog::gCostM[ud] * secs;
+	if (p.siteDps > 0.f) {
+		const float hp = Catalog::gHealth[ud];
+		const float share = (hp > 1.f) ? (p.siteDps * buildS / hp) : 1.f;
+		m += Catalog::gCostM[ud] * ((share < 1.f) ? share : 1.f);
+	}
+	return m;
 }
 
 float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart = false)
@@ -4139,6 +4158,12 @@ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed,
 	float s = PnScoreRaw(p, unit, at, speed, myBP, help, asStart);
 	if ((s > 0.f) && (PnGroup(p.w.kind, p.w.spotId) == int(Brain::BUILDPOWER)))
 		s *= PnBPFedShare(int(p.w.def.id));
+	if ((s > 0.f) && (p.siteDps > 0.f)) {
+		const float life = Catalog::gHealth[int(p.w.def.id)] / p.siteDps;
+		const float baseS = (gPnEtaMin < ETA_BIG) ? gPnEtaMin : 600.f;
+		if (life < baseS)
+			s *= life / baseS;
+	}
 	return s;
 }
 
@@ -4159,7 +4184,8 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	// rocket tower at a fifth of its worth while an extractor on the ladder kept two thirds; no hand started anti-air
 	// in 14 minutes and bombers made ten passes before one stood (his 12-14 watch). The hand's own walk stays its cost.
 	float tc = w.tCost + walk * w.walkSlope + feedM;
-	const float riskM = PnHandRiskM(p, int(unit.circuitDef.id), walk + Catalog::gBuildTime[int(w.def.id)] / ((myBP > 1.f) ? myBP : 1.f));
+	const float buildS = Catalog::gBuildTime[int(w.def.id)] / ((myBP > 1.f) ? myBP : 1.f);
+	const float riskM = PnHandRiskM(p, int(unit.circuitDef.id), walk + buildS, buildS);
 	const float riskS = riskM / ((gPnBuildM > 1.f) ? gPnBuildM : 1.f);
 	tc += riskM;
 	const float baseS = (gPnEtaMin < ETA_BIG) ? gPnEtaMin : 600.f;
@@ -5701,7 +5727,7 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
 		AiLog(Factory::T() + "apex: com-job t=" + ai.teamId + " " + (help ? "helps " : "starts ") + KindName(p.w.kind) + ":"
 			+ p.w.def.GetName() + " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " from=" + int(cp.x) + "," + int(cp.z)
 			+ " d=" + int(cp.distance2D(p.w.pos)) + " s=" + formatFloat(s, "", 0, 3) + " step=" + p.askStep + " src=" + p.src
-			+ " riskPs=" + formatFloat(p.handPs * 1000.f, "", 0, 2));
+			+ " riskPs=" + formatFloat(p.handPs * 1000.f, "", 0, 2) + " sdps=" + int(p.siteDps));
 	}
 	// every gun started, with the purpose its site was priced for (his 12-12: guns by a lone extractor, none by an
 	// extractor with two solars)

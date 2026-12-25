@@ -1139,6 +1139,28 @@ static int CCircuitAI_CountEnemyDefNear(CCircuitAI* circuit, int defId,
 	return n;
 }
 
+// apex: what the enemy buildings we know of deal a second to one armour class at a point: every standing gun
+// whose surface reach covers it. The enemy groups the script reads hold mobile units only.
+static float CCircuitAI_GetEnemyStaticDpsAt(CCircuitAI* circuit, const AIFloat3& pos, int armor)
+{
+	float dps = 0.f;
+	for (const auto& kv : circuit->GetEnemyInfos()) {
+		CEnemyInfo* e = kv.second;
+		if ((e == nullptr) || e->IsHidden()) {
+			continue;
+		}
+		CCircuitDef* edef = e->GetCircuitDef();
+		if ((edef == nullptr) || edef->IsMobile()) {
+			continue;
+		}
+		const float reach = edef->GetAutoRange(CCircuitDef::RangeType::LAND);
+		if ((reach > 0.f) && (e->GetPos().SqDistance2D(pos) < reach * reach)) {
+			dps += edef->GetDpsVs(armor);
+		}
+	}
+	return dps;
+}
+
 // apex: the enemy cluster model, read-only. Index bounds-checked because the
 // group vector changes between updates.
 static int CEnemyManager_GetEnemyGroupCount(CEnemyManager* mgr)
@@ -3400,6 +3422,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitAI", "AIFloat3 SnapBuildPos(CCircuitDef@, const AIFloat3& in) const", asFUNCTION(CCircuitAI_SnapBuildPos), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "int GetEnemyTeamSize() const", asMETHOD(CCircuitAI, GetEnemyTeamSize), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "int CountEnemyDefNear(int, const AIFloat3& in, float)", asFUNCTION(CCircuitAI_CountEnemyDefNear), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitAI", "float GetEnemyStaticDpsAt(const AIFloat3& in, int)", asFUNCTION(CCircuitAI_GetEnemyStaticDpsAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool CanDefReach(CCircuitDef@, const AIFloat3& in, const AIFloat3& in)", asFUNCTION(CCircuitAI_CanDefReach), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "float DefMapCoverage(CCircuitDef@)", asFUNCTION(CCircuitAI_DefMapCoverage), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool CanDefReachAt(CCircuitDef@, const AIFloat3& in, const AIFloat3& in, float)", asFUNCTION(CCircuitAI_CanDefReachAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
