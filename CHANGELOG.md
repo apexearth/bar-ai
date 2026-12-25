@@ -31,6 +31,25 @@ Mountain and Comet Catcher, both factions: **14-5 with both at +50** (30 min; 5 
   half the games), more unfinished frames are left to decay, more extractors stand without a turret covering them,
   and fewer of the enemy's extractors are raided.
 
+## v0.5.29 (12-25)
+
+Against v0.5.28 at +50 over 18 games (Comet Catcher 4v4, Bismuth Valley and Altored Divide 1v1, both factions) it
+won 5 and lost 2, and of the 11 games that reached the time limit it was ahead in 8. Its seats were winning or ahead
+72% of the time, against 50% for an even match. What changed, mostly from ANikoliouk's PR #15:
+
+- **Allies' gifts arrive.** Metal and energy sent to a living ally were silently dropped; they are now delivered.
+- **Air:** bombers and gunships fly with fighter escort, scout planes are no longer all lost to enemy fighters, and
+  fighters defend an ally under a large air raid instead of holding fixed patrols.
+- **Defence:** about twice as many long-range plasma cannons; anti-nukes are planned against 2 nukes at once, not
+  6; shield domes go up at the front while the enemy's long-range guns are known or firing.
+- **The army:** each seat holds the front nearest its own base; waiting gunships guard behind the front.
+- **Defence pricing:** passing enemy armies and scouts no longer make every extractor look under attack, so the
+  economy is not spent on guns against threats that never land; heavy T2 guns are spread out instead of stacked in
+  one gap.
+- **Two crashes fixed.** A constructor could hold on to a build job that no longer existed and crash the game when
+  it went idle (twice, in 8v8 games on Supreme Isthmus). A unit now always knows whether its job is still its own.
+  The D-gun also holds its shot only for a heavy friendly unit in the beam.
+
 ## v0.5.28 (12-11)
 
 The first version since v0.5.23 that beats it: 37-23-12 over 72 games at +50 across four maps and both factions.

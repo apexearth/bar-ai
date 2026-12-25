@@ -508,6 +508,7 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 			bool bestIsKeep = false;
 			bool bestIsKnot = false;
 			float bestKappa = 1.f;
+			float bestSpread = 1.f;   // 131
 			float bestFace = 1.f;
 			float bestSup = 0.f;
 			// THE ASKER'S OWN GUNS ARE TOLERANCE (his ruling: commanders are
@@ -543,6 +544,7 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 				const array<int>@ dsKeep = gDsKeep[d];
 				const array<bool>@ dsKnot = gDsKnot[d];
 				const array<float>@ dsKappa = gDsKappa[d];
+				const array<float>@ dsSpread = gDsSpread[d];   // 131
 				const array<float>@ dsFace = gDsFace[d];
 				const array<float>@ dsSup = gDsSup[d];
 				const bool dsTerms = (dsKnot !is null) && (dsKappa !is null) && (dsFace !is null)
@@ -640,6 +642,9 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 						bestIsKeep = kid >= 0;
 						bestIsKnot = dsTerms && dsKnot[si];
 						bestKappa = dsTerms ? dsKappa[si] : 1.f;
+						bestSpread = 1.f;
+						if ((dsSpread !is null) && (si < dsSpread.length()))
+							bestSpread = dsSpread[si];
 						bestFace = dsTerms ? dsFace[si] : 1.f;
 						bestSup = dsTerms ? dsSup[si] : 0.f;
 					}
@@ -683,6 +688,7 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 			gDwSite[d] = bestIsKeep ? 4 : (bestIsWall ? 3 : (bestIsFront ? 1
 					: (bestIsRing ? 2 : (bestIsKnot ? 5 : 0))));
 			gDwKappa[d] = bestKappa;
+			gDwSpread[d] = bestSpread;   // 131
 			gDwFace[d] = bestFace;
 			gDwSup[d] = bestSup;
 			gDwWave[d] = gDsWave[d];

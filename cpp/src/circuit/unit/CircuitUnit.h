@@ -77,7 +77,10 @@ public:
 	virtual ~CCircuitUnit();
 
 	void SetTask(IUnitTask* task);
-	void SetTaskFrame(int frame) { taskFrame = frame; }
+	// True unless the task pointer is not the live task this unit holds a reference on: freed, or a recycled address.
+	bool IsTaskOwned() const;
+	// a stale task pointer is dropped without its Release: the reference died with that task
+	void ForgetTask() { task = nullptr; taskSerial = 0; }	void SetTaskFrame(int frame) { taskFrame = frame; }
 	int GetTaskFrame() const { return taskFrame; }
 
 	void SetManager(ITaskModule* mgr) { manager = mgr; }
@@ -362,6 +365,7 @@ private:
 	// NOTE: taskFrame assigned on task change and OnUnitIdle to workaround idle spam.
 	//       Proper fix: do not issue any commands OnUnitIdle, delay them until next frame?
 	int taskFrame;
+	unsigned long long taskSerial = 0;  // serial of the task SetTask took its reference on
 	// The live movement intent: whose decision the unit is carrying out, and
 	// when it was taken. A lower-ranked centre may not overwrite it while it is
 	// still running (apex_intent_hold).

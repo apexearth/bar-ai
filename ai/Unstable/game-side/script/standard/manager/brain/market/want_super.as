@@ -818,7 +818,10 @@ float LrpcGain(int d, const AIFloat3& in at, float &out inReachM)
 	float killM = Catalog::gSurfDps[d] * StructMetalPerHp() * horizon;
 	// The next cannon grinds only what the standing ones leave: the count
 	// comes out of what is in reach, not out of a ladder on income.
-	float left = inReachM - float(SuperHave(SC_LRPC)) * killM;
+	float lrpcMul = ai.GetTunable("apex_lrpc_mul", TUNE_LRPC_MUL);   // apex-patch (local)
+	if (lrpcMul < 1.f)
+		lrpcMul = 1.f;
+	float left = inReachM - (float(SuperHave(SC_LRPC)) / lrpcMul) * killM;
 	if (left < 0.f)
 		left = 0.f;
 	if (killM > left)
@@ -833,7 +836,7 @@ float LrpcGain(int d, const AIFloat3& in at, float &out inReachM)
 		foeN = 1;
 	if ((plasma > 0.f) && (foeN > 0) && (Catalog::gHealth[d] > 1.f)) {
 		const float kills = Catalog::gSurfDps[d] * horizon / Catalog::gHealth[d];
-		const float have = float(SuperHave(SC_LRPC));
+		const float have = float(SuperHave(SC_LRPC)) / lrpcMul;   // apex-patch (local)
 		float f0 = have * kills / float(foeN);
 		float f1 = (have + 1.f) * kills / float(foeN);
 		f0 = (f0 < 1.f) ? f0 : 1.f;

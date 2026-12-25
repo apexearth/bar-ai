@@ -107,6 +107,9 @@ public:
 		int sub;     // subtype ordinal recorded by NoteSubtype, -1 if none
 	};
 	static SLiveness Probe(const IUnitTask* task);
+	// Identity: unique per task ever made. A live task at a recycled address has a different serial than the one
+	// a unit took its reference on (CCircuitUnit::IsTaskOwned).
+	unsigned long long GetSerial() const { return serial; }
 	static const char* TypeName(Type t);
 	// Refines a live entry with a derived-class subtype. Must be called from
 	// the DERIVED constructor: at IUnitTask's own ctor the derived part does
@@ -142,8 +145,9 @@ protected:
 
 	unsigned int updCount;
 	bool isDead;
+	unsigned long long serial;
 
-	std::string pingMsg;                 // see IntentPing
+	std::string pingMsg;                // see IntentPing
 	springai::AIFloat3 pingPos;
 
 #ifdef DEBUG_VIS

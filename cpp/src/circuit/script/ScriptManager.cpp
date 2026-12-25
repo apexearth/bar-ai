@@ -154,6 +154,7 @@ bool CScriptManager::Load(const char* modname, const std::string& subdir, const 
 		circuit->LOG("Script: Unrecoverable error while starting a new module!");
 		return false;
 	}
+	builder.DefineWord("APEX_AIM_ORDER");  // apex-patch (local) 202: scripts may call CCircuitUnit::CmdAimAt
 
 	std::string dirname;
 	OptionValues* options = circuit->GetSkirmishAI()->GetOptionValues();

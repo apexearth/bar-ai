@@ -479,6 +479,9 @@ const float TUNE_SHIELD_COVER_FRAC = 0.5f;
 // SHIELD_URGENCY: multiplier on the bombardment arrival rate, the plasma twin
 //   of AA_URGENCY. Replaces an undocumented literal x4. See docs/tunables.md.
 const float TUNE_SHIELD_URGENCY = 1.f;
+const float TUNE_SHIELD_FRONT = 1.f;   // apex-patch (local) 103: while their long-range guns are known or firing, domes go on the rim toward them, stacked by guns in reach; 0 = stock
+const float TUNE_SHIELD_SHELL_M = 4600.f;   // apex-patch (local) 103: enemy super-weapon metal in reach per dome wanted (one LRPC)
+const float TUNE_SHIELD_STACK_MAX = 4.f;   // apex-patch (local) 103: most domes at one stretch of front
 
 // [toggle 0/1] -- Stuck units get an unblock nudge (reclaim/move of what pins
 //   them); 0 disables.
@@ -632,7 +635,7 @@ const float TUNE_INTERCEPT_MIN_FIGHTERS = 4.f;
 //   See docs/tunables.md.
 const float TUNE_AIR_COVER = 1.f;
 const float TUNE_AIR_VANGUARD_LATE = 0.f;   // [toggle 0/1] wave fighters guard the bombers and break ahead only when the bombers reach the target cell plus its AA reach (his 11-09: fighters sent at launch arrived first and gave the strike away)
-const float TUNE_AIR_ESCORT_PRICED = 0.f;   // [toggle 0/1] a bomber strike counts its escort fighters against the fighters of theirs that reach the cell, and the escort asked of the plant covers those fighters (his 11-09: too few fighters went with the bombers)
+const float TUNE_AIR_ESCORT_PRICED = 1.f;   // apex-patch (local): on, so bombers wait for an escort sized to the fighters at the target. ACCEPTED: bombers may wait at home longer. Was: [toggle 0/1] a bomber strike counts its escort fighters against the fighters of theirs that reach the cell, and the escort asked of the plant covers those fighters (his 11-09: too few fighters went with the bombers)
 
 // [ratio] -- One-shot bombers (Legion Martyr) get their wanted count scaled by
 //   this -- they die on delivery, so a full bomber count overbuys.
@@ -731,7 +734,7 @@ const float TUNE_DECIDE_LOG = 1.f;
 const float TUNE_NN_RECORD = 0.f;   // [toggle 0/1] the `apex: nn` training record per election; the trainer reads only harness games, so a hosted game can set 0 (nnlog.as NnRecord)
 const float TUNE_GIFT_STAKE = 0.f;   // [toggle 0/1] gift.as: a seat asks for gifted army only while its standing economy plus a living commander outweighs the gap it asks to cover (his 10-19)
 const float TUNE_LAB_BEST = 0.f;   // [toggle 0/1] production.as: a lab builds its best-priced unit, not a value-weighted draw (his 10-19)
-const float TUNE_ANTI_AT_ONCE = 6.f;   // [count] nukes one anti stops at once (his 10-19: "about 6"); the worst salvo / this = antis a target needs
+const float TUNE_ANTI_AT_ONCE = 2.f;   // apex-patch (local): was 6. Players landed nukes through single antis (nukepress landed, countNeed=1 against salvos of 3-6), so plan for 2 stopped per anti: about 3x the antis over each target. [count] nukes one anti stops at once (his 10-19: "about 6"); the worst salvo / this = antis a target needs
 const float TUNE_LAB_INHERIT = 1.f;   // [toggle 0/1] want_tech.as: the advanced lab's gain is its upgrades at their own prices, its time a horizon share (his 10-19)
 const float TUNE_AIR_FEED_CAP = 1.f;   // [toggle 0/1] want_plant.as: a new air plant's production yield is capped at the metal nothing spends while an air plant stands (his 10-19; first or replacement air plant uncapped since his 11-05)
 const float TUNE_NANO_UPGRADE = 1.f;   // [toggle 0/1] want_reclaim.as: a patrolling nano turret in reach of a rising mex upgrade guards it (his 10-19)
@@ -1351,6 +1354,11 @@ const float TUNE_DEF_SETBACK = 250.f;
 //   position this often ("I don't see any scouts flying over their base"). See
 //   docs/tunables.md.
 const float TUNE_SCOUT_OVER_S = 45.f;
+// apex-patch (local) 131: sightings count at the share that became losses ([on/off], [floor]); each T2+ gun
+// within a T2+ site's reach multiplies its value by apex_t2_spread (1 = off)
+const float TUNE_DEF_SIGHT_SHARE = 1.f;
+const float TUNE_DEF_SIGHT_FLOOR = 0.25f;
+const float TUNE_T2_SPREAD = 0.5f;
 
 // RE-ARMED 2026-08-31 on his ask, with the mechanism replaced. See docs/tunables.md.
 const float TUNE_ECO_ROLE = 1.f;
@@ -1644,6 +1652,9 @@ const float TUNE_PLANNER = 1.f;   // [toggle 0/1] planner.as: the base decides e
 const float TUNE_DYN_MOD = 0.f;   // [toggle 0/1] strike.as DynMod: the attack threat modifier follows the balance -- (theirs/ours)^2 when we outweigh them
 const float TUNE_DOOR_CLEAR = 1.f;   // [toggle 0/1] BuilderTask.cpp SitePredicate: no building in any friendly factory's doorway (ours or an ally's)
 const float TUNE_LRPC_FOCUS = 1.f;   // [toggle 0/1] brain/lrpc.as: every long-range gun in reach fires at one focus cell (buildings, or an army on our half), switched whole
+// apex-patch (local): [x] standing long-range plasma cannons count 1/mul toward the enemy buildings in reach they
+//   already grind, so about mul times as many get built. 1 = stock.
+const float TUNE_LRPC_MUL = 2.f;
 const float TUNE_AA_DWELL = 1.f;   // [toggle 0/1] nnair.as NaEval: a strike pays the AA it crosses inside the cell (2 x its air reach at the wing's speed)
 const float TUNE_GUN_REFUSE = 1.f;   // [toggle 0/1] RaidTask.cpp + nnair.as: a gunship wing that takes nothing at its goal for 3 s is recalled and the cell remembered (pain point); the unseen-base cell from the enemy start box
 const float TUNE_MEX_BASIC = 1.f;   // [toggle 0/1] protect_target.as: mex cover is tower reach less raider reach, guard sites cover several mexes, a mex's first gun not scaled by the gunp head
@@ -1794,6 +1805,13 @@ const float TUNE_INTERCEPT_MIN = 500.f;
 // [elmos] -- Radius around each home in which enemy air value is measured for
 //   the intercept decision.
 const float TUNE_INTERCEPT_R = 1400.f;
+// apex-patch (local): [metal] an air raid on any seat at least this big is a BIG raid: air plants build fighters
+//   first (v0.5.28's intercept already joins and diverts fighters on its own). Effectively off at a very large value.
+const float TUNE_RAID_BIG = 20000.f;
+// apex-patch (local): [x] fighter candidates' price in production while a big raid is live. 1 = stock.
+const float TUNE_RAID_FTR_MUL = 10.f;
+// apex-patch (local): [s] a big raid stays live this long after it last read big (no flapping).
+const float TUNE_RAID_HOLD_S = 30.f;
 
 // THE SEVERITY LADDER (apexearth: "keep cutting back until we've caught up"):
 //   every window still under the bar climbs it, every...
@@ -1875,7 +1893,7 @@ const float TUNE_AIR_ARMY_CELLS = 0.f; // [toggle 0/1] air/nnair.as NaArmyCands:
 const float TUNE_AIR_AA_UNLOCK = 0.f; // [toggle 0/1] air/nnair.as NaAACands: seen AA clusters offered to the bombers at their metal plus the strike they unlock (his 11-07)
 const float TUNE_AIR_LATE_COPY = 0.f; // [toggle 0/1] want_plant.as AirLateCopy: a copy of the advanced air plant once its nano block is full while the wing waits (his 11-07)
 const float TUNE_AIR_FULL_LOSS = 0.f; // [toggle 0/1] air/nnair.as NaEval: a bomber run is priced at its whole wing's cost (his 11-07)
-const float TUNE_WING_RULE = 0.f;    // [toggle 0/1] air/nnair.as NaDecide: the net may not turn the bomber rule's WAIT into GO (his 11-07)
+const float TUNE_WING_RULE = 1.f;    // apex-patch (local): on, so the net cannot send bombers on a strike the rule prices as losing. ACCEPTED: bombers may wait at home longer. Was: [toggle 0/1] air/nnair.as NaDecide: the net may not turn the bomber rule's WAIT into GO (his 11-07)
 const float TUNE_AIR_HOLD_HOME = 1.f; // [toggle 0/1] air/update.as HoldHome: a held strike plane away from home with no orders flies home
 const float TUNE_SPAM_SUICIDAL = 1.f;
 
@@ -2100,3 +2118,18 @@ const float TUNE_SPILL_OUTGROWN = 0.f;   // script: manager/brain/market/product
 const float TUNE_TECHCAND_DIAG = 0.f;   // script: manager/brain/market/want_tech.as
 const float TUNE_UNIT_COVER = 1.f;   // script: manager/brain/market/coverage.as
 const float TUNE_WANTTEST = 0.f;   // script: manager/brain/market/wanttest.as
+// PR #15 110 + 102 (ANikoliouk): waiting gunships guard behind the front
+const float TUNE_HEAVY_PATROL_FRAC = 0.8f;
+const float TUNE_HEAVY_PATROL_THR = 0.05f;   // the patrol point: furthest toward the front (from apex_heavy_patrol_frac, 0.1 steps) whose air threat (CellAA over 1,400) is at most this, else the least; moves out only after 20 s clean; < 0 = the fixed point
+const float TUNE_GUN_GUARD = 1.f;
+const float TUNE_GUN_GUARD_R = 2500.f;   // [elmos] how near a base or our front a big enemy unit must be
+const float TUNE_GUN_GUARD_M = 1500.f;   // [metal] least cost of a big enemy unit (or tier 3)
+// apex-patch (local) 114: each seat holds the front nearest its own base (the team choke only where it lies ahead of
+// that seat, within apex_lane_choke_r); seats within apex_lane_merge_r of a lower seat's lane stand on it. A group at a
+// front is drawn to a raid only when the raid is massive: >= apex_raid_massive_m metal and > apex_raid_massive_x times
+// what fights there already (Market::CoverAt).
+const float TUNE_LANE_OWN = 1.f;
+const float TUNE_LANE_MERGE_R = 1500.f;
+const float TUNE_LANE_CHOKE_R = 3500.f;
+const float TUNE_RAID_MASSIVE_M = 3000.f;
+const float TUNE_RAID_MASSIVE_X = 2.f;

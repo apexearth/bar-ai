@@ -89,6 +89,28 @@ local NAMES = {
 	"apex_m_realize",
 	"apex_m_waste_worth",
 	"apex_dgun_ff",
+	"apex_dgun_ff_cost",           -- DGunAction.cpp: a friendly in the beam holds the shot only if mobile and >= this metal (13000)
+	"apex_def_sight_share",        -- protect_measured.as: sightings count at the recent loss share (1; 0 off)
+	"apex_def_sight_floor",        -- protect_measured.as: floor of that share (0.25)
+	"apex_t2_spread",              -- protect_fill.as: each nearby standing T2+ gun multiplies a T2 site's value (0.5; 1 off)
+	"apex_gun_guard",              -- nnair.as: waiting gunships guard behind the front (1; 0 home as before)
+	"apex_gun_guard_r",            -- nnair.as: how near a base or our front a big enemy unit must be (2500)
+	"apex_gun_guard_m",            -- nnair.as: least cost of that unit (1500)
+	"apex_heavy_patrol_frac",      -- nnair.as: patrol point as a fraction of home->front (0.8)
+	"apex_heavy_patrol_thr",       -- nnair.as: air threat allowed at the patrol point (0.05; <0 fixed point)
+	"apex_raid_big",               -- air/update.as: ally air raid metal that starts raid defence (20000)
+	"apex_raid_ftr_mul",           -- production.as: fighter multiplier during raid defence (10)
+	"apex_raid_hold_s",            -- air/update.as: raid defence lasts this long after the raid (30)
+	"apex_lrpc_mul",               -- want_super.as: long-range plasma cannon count multiplier (2)
+	"apex_anti_at_once",           -- nukes.as: nukes one anti is planned to stop at once (2)
+	"apex_shield_front",           -- protect_senseprice.as: domes face their long-range guns (1; 0 stock)
+	"apex_shield_shell_m",         -- protect_senseprice.as: enemy super-weapon metal in reach per dome (4600)
+	"apex_shield_stack_max",       -- protect_senseprice.as: most domes at one stretch of front (4)
+	"apex_lane_own",               -- posture.as: each seat holds the front nearest its own base (1; 0 one team lane)
+	"apex_lane_merge_r",           -- posture.as: seats this near a lower seat's lane stand on it (1500)
+	"apex_lane_choke_r",           -- posture.as: the team choke is held by a seat it lies ahead of within this (3500)
+	"apex_raid_massive_m",         -- posture.as: least metal of a raid that pulls a group off its front (3000)
+	"apex_raid_massive_x",         -- posture.as: and how many times what fights there already (2)
 	"apex_con_escort",
 	"apex_escort_max_cost",
 	"apex_mex_cover_floor",

@@ -26,15 +26,18 @@ import bar_env
 class UnitSync:
     def __init__(self, env: bar_env.BarEnv | None = None):
         self.env = env or bar_env.load()
-        dll = self.env.engine_dir / "unitsync.dll"
+        dll = self.env.engine_dir / bar_env.UNITSYNC_LIB
         if not dll.exists():
             raise FileNotFoundError(dll)
 
         # unitsync links against the engine's sibling DLLs (libcurl, zlib, ...),
         # so the engine dir has to be searchable before the load.
-        os.add_dll_directory(str(self.env.engine_dir))
+        if hasattr(os, "add_dll_directory"):
+            os.add_dll_directory(str(self.env.engine_dir))
         # Tells unitsync which data dir to scan; without it, it guesses.
-        os.environ.setdefault("SPRING_DATADIR", str(self.env.data))
+        # Off Windows unitsync does not search its own folder, where base/ is.
+        os.environ.setdefault("SPRING_DATADIR", str(self.env.data) if bar_env.IS_WINDOWS
+                              else os.pathsep.join([str(self.env.data), str(self.env.engine_dir)]))
 
         self.lib = ctypes.CDLL(str(dll))
         self._declare()

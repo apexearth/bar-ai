@@ -51,10 +51,12 @@ array<array<bool>@> gDsWall;
 array<array<int>@> gDsKeep;   // keep-out gap id of a site, -1 for every other kind
 array<array<bool>@> gDsKnot;  // a site beside one of our gun knots
 array<array<float>@> gDsKappa;
+array<array<float>@> gDsSpread;   // 131: the T2 spread term per site
 array<array<float>@> gDsFace;
 array<array<float>@> gDsSup;  // standing gun cover (ours and allies') at the site
 array<float> gDsWave;         // the def's knot wave at its last fill
 array<int> gDsAt;
+array<int> gDsT2Stamp;   // 131: gSpT2Stamp at a T2 def's last fill
 array<int> gDsLineN;
 int gDsFillFrame = -1;
 int gDsFillN = 0;
@@ -112,6 +114,73 @@ bool WaterInReach(const AIFloat3& in s, float r)
 	return false;
 }
 
+// apex-patch (local) 131: T2 GUNS SPREAD ALONG THE FRONT (user 2026-12-18: "spread the t2 defences ... wide front,
+// t2 defenses clumped"; "Diminishing per neighbour"). The keep-out gap with the most stake behind it never reads covered
+// while the wave dwarfs the guns, so every T2 gun went to it (t7: 10 Doombringers in 1,900 x 1,200). Each T2+ gun of
+// ours or an ally's standing within this gun's reach of the site multiplies its value by apex_t2_spread.
+int gSpAllyAt = -999999, gSpOwnStamp = -1, gSpKAt = -1;
+int gSpT2Stamp = 0;     // bumped only when OUR set of T2+ guns changes (a T1 tower coming or going is not a reason to refill)
+int gSpOwnT2N = -1;
+float gSpOwnT2Sum = 0.f;
+float gSpK = 1.f;
+array<AIFloat3> gSpP;   // standing T2+ guns, ours and allies' (deduped), rebuilt when either list changes
+void SpListFill()
+{
+	AllyStaticsSync();
+	if ((gSpAllyAt == gAllyStAt) && (gSpOwnStamp == gProtDefStamp))
+		return;
+	gSpAllyAt = gAllyStAt;
+	gSpOwnStamp = gProtDefStamp;
+	gSpP.resize(0);
+	for (uint t2lI = 0; (t2lI < gProtPos[PROT_DEF].length()) && (t2lI < gProtDefId[PROT_DEF].length()); ++t2lI)
+		if (DrAdvancedGun(gProtDefId[PROT_DEF][t2lI]))
+			gSpP.insertLast(gProtPos[PROT_DEF][t2lI]);
+	const uint t2lOwnN = gSpP.length();
+	float t2lSum = 0.f;
+	for (uint t2lK = 0; t2lK < t2lOwnN; ++t2lK)
+		t2lSum += gSpP[t2lK].x + gSpP[t2lK].z * 3.f;
+	if ((int(t2lOwnN) != gSpOwnT2N) || (t2lSum != gSpOwnT2Sum)) {
+		gSpOwnT2N = int(t2lOwnN);
+		gSpOwnT2Sum = t2lSum;
+		++gSpT2Stamp;
+	}
+	for (uint t2lJ = 0; (t2lJ < gAllyStPos.length()) && (t2lJ < gAllyStDef.length()); ++t2lJ) {
+		if (!DrAdvancedGun(gAllyStDef[t2lJ]))
+			continue;
+		bool t2lMine = false;   // the ally list may hold our own guns: never count one twice
+		for (uint t2lK = 0; t2lK < t2lOwnN; ++t2lK) {
+			if (gSpP[t2lK].distance2D(gAllyStPos[t2lJ]) < 1.f) {
+				t2lMine = true;
+				break;
+			}
+		}
+		if (!t2lMine)
+			gSpP.insertLast(gAllyStPos[t2lJ]);
+	}
+}
+int SpT2Stamp()
+{
+	SpListFill();
+	return gSpT2Stamp;
+}
+float PfSpreadMul(int t2sD, const AIFloat3& in t2sS, float t2sR)
+{
+	if (!DrAdvancedGun(t2sD))
+		return 1.f;
+	if (gSpKAt != ai.frame) {
+		gSpKAt = ai.frame;
+		gSpK = ai.GetTunable("apex_t2_spread", TUNE_T2_SPREAD);
+	}
+	if ((gSpK < 0.f) || (gSpK >= 1.f))
+		return 1.f;
+	SpListFill();
+	int t2sN = 0;
+	for (uint t2sI = 0; t2sI < gSpP.length(); ++t2sI)
+		if (gSpP[t2sI].distance2D(t2sS) <= t2sR)
+			++t2sN;
+	return pow(gSpK, float(t2sN));
+}
+
 void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		float siteWave, float siegeFrac)
 {
@@ -127,10 +196,12 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		gDsKeep.resize(uint(Catalog::gDefCount + 1));
 		gDsKnot.resize(uint(Catalog::gDefCount + 1));
 		gDsKappa.resize(uint(Catalog::gDefCount + 1));
+		gDsSpread.resize(uint(Catalog::gDefCount + 1));
 		gDsFace.resize(uint(Catalog::gDefCount + 1));
 		gDsSup.resize(uint(Catalog::gDefCount + 1));
 		gDsWave.resize(uint(Catalog::gDefCount + 1));
 		gDsAt.resize(uint(Catalog::gDefCount + 1));
+		gDsT2Stamp.resize(uint(Catalog::gDefCount + 1));
 		gDsLineN.resize(uint(Catalog::gDefCount + 1));
 	}
 	// 4s, not 2: with the election memo in front of this, misses concentrate
@@ -138,7 +209,10 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 	// clock. Defence siting tolerates 4s staleness; the 2-fills-per-frame
 	// cap below still bounds the worst frame.
 	// Where a type of tower goes is re-ranked once a minute.
-	if (Gate(GATE_FILL_CACHE, (gDsAt[d] > 0) && (ai.frame - gDsAt[d] < 60 * SECOND)))
+	// apex-patch (local) 131: ...except a T2 def once a gun of ours has joined or left: the spread term (PfSpreadMul)
+	// would read the old guns for up to a minute and send the next gun to the same gap (review 131).
+	const bool t2Stale = DrAdvancedGun(d) && (gDsT2Stamp[d] != SpT2Stamp());
+	if (Gate(GATE_FILL_CACHE, (gDsAt[d] > 0) && (ai.frame - gDsAt[d] < 60 * SECOND) && !t2Stale))
 		return;
 	// A bound on WORK per frame, not on defence: one frame refreshes at most
 	// two def fills; a def that already has a cache serves it one election
@@ -180,6 +254,7 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		++gDsFirstN;
 	++gDsFillN;
 	gDsAt[d] = (ai.frame > 0) ? ai.frame : 1;
+	gDsT2Stamp[d] = SpT2Stamp();   // 131
 	const double _tSites = Perf::T0();
 	// THE WALL REPLACES THE INTERIOR (apexearth 2026-08-30: towers blobbed
 	// "right around our start area"; the asset-cluster candidates concentrate
@@ -354,6 +429,7 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 	array<bool> wallA(sites.length(), false);
 	array<bool> knotA(sites.length(), false);
 	array<float> kappaA(sites.length(), 1.f);
+	array<float> spreadA(sites.length(), 1.f);   // 131
 	array<float> faceA(sites.length(), 1.f);
 	array<float> supA(sites.length(), 0.f);
 	FacePrep();
@@ -876,6 +952,9 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		const float kappa = KnotKappa(supG, wkS);
 		prevented *= kappa;
 		kappaA[si] = kappa;
+		const float pfSp = PfSpreadMul(d, s, reach);   // 131
+		prevented *= pfSp;
+		spreadA[si] = pfSp;
 		faceA[si] = face;
 		supA[si] = supG;
 		prevA[si] = prevented;
@@ -933,6 +1012,7 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 	@gDsKeep[d] = keepA;
 	@gDsKnot[d] = knotA;
 	@gDsKappa[d] = kappaA;
+	@gDsSpread[d] = spreadA;
 	@gDsFace[d] = faceA;
 	@gDsSup[d] = supA;
 	gDsWave[d] = knotWave;

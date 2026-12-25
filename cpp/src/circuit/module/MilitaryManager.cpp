@@ -87,29 +87,29 @@ CMilitaryManager::~CMilitaryManager()
 
 #if CIRCUIT_TASK_REGISTRY
 namespace {
-// True when `task` is not a live object, in which case the caller must avoid
-// EVERY dereference of it -- the vtable fetch is the fault. Nothing here reads
-// *task: the names come from what the registry recorded while it was alive.
+// True when `task` is not the live task the unit holds (freed, or a recycled address), in which case the caller must
+// avoid EVERY dereference of it -- the vtable fetch is the fault. The names come from what the registry recorded.
 bool IsTaskStale(CCircuitAI* circuit, CCircuitUnit* unit, const IUnitTask* task,
 		const char* at)
 {
-	const IUnitTask::SLiveness live = IUnitTask::Probe(task);
-	if (live.live) {
+	if ((task == unit->GetTask()) && unit->IsTaskOwned()) {
 		return false;
 	}
+	const IUnitTask::SLiveness live = IUnitTask::Probe(task);
 	static int staleHits = 0;  // AI event path is single-threaded
 	const int n = ++staleHits;
 	if ((n <= 20) || (n % 100 == 0)) {
 		const int frame = circuit->GetLastFrame();
-		circuit->LOG("apex STALETASK: at=%s unit=%s id=%i taskFrame=%i frame=%i"
+		circuit->LOG("apex STALETASK: at=%s why=%s unit=%s id=%i taskFrame=%i frame=%i"
 				" age=%i task=%p lastType=%s/%s known=%i hits=%i",
-				at, unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(),
+				at, live.live ? "recycled" : "freed", unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(),
 				unit->GetTaskFrame(), frame, frame - unit->GetTaskFrame(),
 				(const void*)task, IUnitTask::TypeName(live.type),
 				(live.type == IUnitTask::Type::FIGHTER)
 						? IFighterTask::FightTypeName(live.sub) : "-",
 				int(live.known), n);
 	}
+	unit->ForgetTask();
 	return true;
 }
 } // namespace
@@ -162,7 +162,8 @@ void CMilitaryManager::InitHandlers()
 			IUnitTask* task = unit->GetTask();
 #if CIRCUIT_TASK_REGISTRY
 			if (IsTaskStale(this->circuit, unit, task, "idle")) {
-				return;  // survive and keep logging, instead of faulting on the vtable
+				idleTask->AssignTo(unit);
+				return;
 			}
 #endif
 			task->OnUnitIdle(unit);
@@ -172,7 +173,8 @@ void CMilitaryManager::InitHandlers()
 		IUnitTask* task = unit->GetTask();
 #if CIRCUIT_TASK_REGISTRY
 		if (IsTaskStale(this->circuit, unit, task, "damaged")) {
-			return;  // nothing to unwind here; the handler only forwards
+			idleTask->AssignTo(unit);
+			return;
 		}
 #endif
 		task->OnUnitDamaged(unit, attacker);
@@ -193,6 +195,7 @@ void CMilitaryManager::InitHandlers()
 				stockpilers.erase(unit);
 			}
 			UnitRemoved(unit, UseAs::COMBAT);
+			nilTask->AssignTo(unit);
 			return;
 		}
 #endif

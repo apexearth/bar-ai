@@ -243,6 +243,7 @@ array<float> gDwCov0;
 array<float> gDwCov1;
 array<float> gDwKill;    // PfTowerKill(d)
 array<int> gDwSite;      // 0 asset, 1 front, 2 ring, 3 wall, 4 keep, 5 knot
+array<float> gDwSpread;   // 131: the T2 spread term at the chosen site
 array<float> gDwKappa;   // the knot term at the chosen site, and what fed it
 array<float> gDwFace;
 array<float> gDwSup;
@@ -265,6 +266,7 @@ void DwEnsure(int d)
 	gDwStop.resize(n);  gDwThreat.resize(n); gDwCov0.resize(n);
 	gDwCov1.resize(n);  gDwKill.resize(n);   gDwSite.resize(n);
 	gDwKappa.resize(n); gDwFace.resize(n);   gDwSup.resize(n);  gDwWave.resize(n);
+	gDwSpread.resize(n);
 }
 
 string DwSiteName(int k)
@@ -327,6 +329,7 @@ string DefWhyTerms(int d)
 		+ " xFill=" + formatFloat(gDwFill[d], "", 0, 3)
 		+ " xTeamPow=" + formatFloat(gDwTeam[d], "", 0, 3)
 		+ " xKnot=" + formatFloat(gDwKappa[d], "", 0, 3)
+		+ " xSpread=" + formatFloat(gDwSpread[d], "", 0, 3)   // 131
 		+ " sup=" + formatFloat(gDwSup[d], "", 0, 0)
 		+ "/wave" + formatFloat(gDwWave[d], "", 0, 0)
 		+ " xFace=" + formatFloat(gDwFace[d], "", 0, 2)

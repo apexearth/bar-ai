@@ -41,6 +41,8 @@ from pathlib import Path
 import bar_env
 from bar_env import REPO, BarEnvError
 
+LIB = bar_env.AI_LIB
+
 AI_DIR = REPO / "ai"
 PATCH_DIR = REPO / "game-patches"
 
@@ -102,7 +104,7 @@ def _tree_digest(root: Path) -> str:
 
 def _copy_tree(src: Path, dst: Path, skip_dll: bool = False) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    ignore = (lambda d, names: [n for n in names if n == "SkirmishAI.dll"]) if skip_dll else None
+    ignore = (lambda d, names: [n for n in names if n == LIB]) if skip_dll else None
     shutil.copytree(src, dst, dirs_exist_ok=True, ignore=ignore)
 
 
@@ -274,7 +276,7 @@ def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
         print(f"  note         {', '.join(busy)} is running -- the live DLL's lock decides")
 
     stable = env.skirmish_dir(BASE_SHORT_NAME, "stable")
-    if not (stable / "SkirmishAI.dll").exists():
+    if not (stable / LIB).exists():
         raise SystemExit(
             f"engine {env.engine_version} has no BARb/stable to derive from:\n  {stable}"
         )
@@ -320,8 +322,8 @@ def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
     # different and locked -> refuse before touching a file.
     built_dll = (_lane.artifact(variant[len('lane-'):]) if variant.startswith('lane-')
                  else _lane.artifact())
-    want_dll = built_dll if (built_dll.exists() and not own_dll) else (src / "engine-side" / "SkirmishAI.dll")
-    live_dll = target / "SkirmishAI.dll"
+    want_dll = built_dll if (built_dll.exists() and not own_dll) else (src / "engine-side" / LIB)
+    live_dll = target / LIB
     keep_dll = False
     if live_dll.exists():
         try:
@@ -367,17 +369,17 @@ def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
     # The DLL of the lane being DEPLOYED, never the checkout's active lane: a
     # named-lane deploy took the active lane's artifact mid-link (2026-09-07)
     # and shipped a truncated DLL the engine reported as 'not found'.
-    for name in ("AIInfo.lua", "AIOptions.lua", "SkirmishAI.dll"):
+    for name in ("AIInfo.lua", "AIOptions.lua", LIB):
         f = engine_side / name
-        if name == "SkirmishAI.dll" and keep_dll:
+        if name == LIB and keep_dll:
             overlaid.append("SkirmishAI.dll (loaded, identical, kept)")
             continue
-        if name == "SkirmishAI.dll" and own_dll and f.exists():
+        if name == LIB and own_dll and f.exists():
             name += " (the tree's own engine-side build)"
-        elif name == "SkirmishAI.dll" and built_dll.exists():
+        elif name == LIB and built_dll.exists():
             f = built_dll
             name += " (local build)"
-        elif name == "SkirmishAI.dll":
+        elif name == LIB:
             # The checked-in DLL is a stripped snapshot that goes stale the
             # moment a binding is added: 2026-09-08 it lacked
             # GetEnemyStructCostAt, raid.as failed to compile, and the variant
@@ -398,7 +400,7 @@ def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
                 raise SystemExit(f"{f} changed while being copied -- a build is writing it; retry")
             overlaid.append(name)
 
-    for required in ("AIInfo.lua", "SkirmishAI.dll"):
+    for required in ("AIInfo.lua", LIB):
         if not (target / required).exists():
             raise SystemExit(
                 f"engine-side deploy incomplete: {target / required} is missing.\n"
@@ -453,8 +455,8 @@ def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
     import provenance
     import contract as _contract
     prov = provenance.write([target, game_target], ai=f"{short}:{variant}", game_digest=digest,
-                            dll_sha=hashlib.sha256((target / "SkirmishAI.dll").read_bytes()).hexdigest()[:12]
-                            if (target / "SkirmishAI.dll").is_file() else "",
+                            dll_sha=hashlib.sha256((target / LIB).read_bytes()).hexdigest()[:12]
+                            if (target / LIB).is_file() else "",
                             tree=_contract.tree_hash(src))
     print(f"  provenance   {provenance.label(prov)}" + (f"  ({prov['patch']})" if prov.get("patch") else ""))
     # the deployed copy must play tunables.as as committed (tools/settings_check.py)
@@ -562,7 +564,7 @@ def status(env: bar_env.BarEnv) -> None:
     for v in variants():
         repo_game = AI_DIR / v / "game-side"
         live_game = env.game_config_dir(short_name(v), v)
-        engine_ok = (env.skirmish_dir(short_name(v), v) / "SkirmishAI.dll").exists()
+        engine_ok = (env.skirmish_dir(short_name(v), v) / LIB).exists()
 
         repo_d, live_d = _tree_digest(repo_game), _tree_digest(live_game)
         if not engine_ok and live_d == "(absent)":

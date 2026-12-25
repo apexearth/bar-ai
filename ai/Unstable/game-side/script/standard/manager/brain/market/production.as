@@ -3973,6 +3973,16 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 		}
 	}
+	// apex-patch (local): an ally under a big air raid -- fighters first until it is stopped.
+	if (Air::RaidDefenseLive()) {
+		const float rftr = ai.GetTunable("apex_raid_ftr_mul", TUNE_RAID_FTR_MUL);
+		sumV = 0.f;
+		for (uint rci = 0; rci < candV.length(); ++rci) {
+			if (Air::IsFighterDef(candDef[rci]))
+				candV[rci] *= rftr;
+			sumV += candV[rci];
+		}
+	}
 	if (gPlan == NG_AIR) {
 		sumV = 0.f;
 		for (uint ci = 0; ci < candV.length(); ++ci) {

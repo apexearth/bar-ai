@@ -93,6 +93,33 @@ CBuilderManager::~CBuilderManager()
 	}
 }
 
+#if CIRCUIT_TASK_REGISTRY
+namespace {
+// MilitaryManager's guard for the builder handlers: the 2026-12-22 segfault was a builder's UnitIdle through a task
+// pointer that was not a live task. A recycled address reads as live (the 2026-12-24 segfault: guard passed, jump to
+// garbage), so the test is identity (CCircuitUnit::IsTaskOwned). A stale pointer is forgotten, never Released.
+bool IsWorkerTaskStale(CCircuitAI* circuit, CCircuitUnit* unit, const IUnitTask* task, const char* at)
+{
+	if ((task == unit->GetTask()) && unit->IsTaskOwned()) {
+		return false;
+	}
+	const IUnitTask::SLiveness live = IUnitTask::Probe(task);
+	static int staleHits = 0;
+	const int n = ++staleHits;
+	if ((n <= 20) || (n % 100 == 0)) {
+		const int frame = circuit->GetLastFrame();
+		circuit->LOG("apex STALETASK: at=worker-%s why=%s unit=%s id=%i taskFrame=%i frame=%i age=%i task=%p"
+				" lastType=%s sub=%i known=%i hits=%i",
+				at, live.live ? "recycled" : "freed", unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(),
+				unit->GetTaskFrame(), frame, frame - unit->GetTaskFrame(), (const void*)task,
+				IUnitTask::TypeName(live.type), live.sub, int(live.known), n);
+	}
+	unit->ForgetTask();
+	return true;
+}
+} // namespace
+#endif
+
 void CBuilderManager::InitHandlers()
 {
 	/*
@@ -143,14 +170,43 @@ void CBuilderManager::InitHandlers()
 		//        Can cause idle builder, but Watchdog should catch it eventually.
 		//        Unfortunately can't use EVENT_COMMAND_FINISHED because there is no unique commandId like unitId
 		if (this->circuit->GetLastFrame() > unit->GetTaskFrame()/* + FRAMES_PER_SEC*/) {
+#if CIRCUIT_TASK_REGISTRY
+			if (IsWorkerTaskStale(this->circuit, unit, unit->GetTask(), "idle")) {
+				idleTask->AssignTo(unit);
+				return;
+			}
+#endif
 			unit->GetTask()->OnUnitIdle(unit);
 		}
 	};
-	auto workerDamagedHandler = [](CCircuitUnit* unit, CEnemyInfo* attacker) {
+	auto workerDamagedHandler = [this](CCircuitUnit* unit, CEnemyInfo* attacker) {
+#if CIRCUIT_TASK_REGISTRY
+		if (IsWorkerTaskStale(this->circuit, unit, unit->GetTask(), "damaged")) {
+			idleTask->AssignTo(unit);
+			return;
+		}
+#endif
 		unit->GetTask()->OnUnitDamaged(unit, attacker);
 	};
 	auto workerDestroyedHandler = [this](CCircuitUnit* unit, CEnemyInfo* attacker) {
 		IUnitTask* task = unit->GetTask();
+#if CIRCUIT_TASK_REGISTRY
+		if (IsWorkerTaskStale(this->circuit, unit, task, "destroyed")) {
+			// the task calls and the NIL test read *task; the accounting still runs, as in MilitaryManager
+			--buildAreas[unit->GetArea()][unit->GetCircuitDef()];
+			DelBuildPower(unit);
+			this->circuit->GetMilitaryManager()->DelResponse(unit);
+			workers.erase(unit);
+			costQueries.erase(unit);
+			if (unit->GetCircuitDef()->IsAbleToAssist()) {
+				--assistCount;
+			}
+			RemoveBuildList(unit, 0);
+			UnitRemoved(unit, UseAs::BUILDER);
+			nilTask->AssignTo(unit);
+			return;
+		}
+#endif
 		task->OnUnitDestroyed(unit, attacker);  // can change task
 		unit->GetTask()->RemoveAssignee(unit);  // Remove unit from IdleTask
 
@@ -1918,6 +1974,12 @@ void CBuilderManager::Watchdog()
 			continue;
 		}
 		IUnitTask* task = worker->GetTask();
+#if CIRCUIT_TASK_REGISTRY
+		if (IsWorkerTaskStale(circuit, worker, task, "watchdog")) {
+			idleTask->AssignTo(worker);
+			continue;
+		}
+#endif
 		bool isLost = !circuit->GetCallback()->Unit_HasCommands(worker->GetId());
 		if (!isLost && (task->GetType() == IUnitTask::Type::BUILDER)) {
 			IBuilderTask* taskB = static_cast<IBuilderTask*>(task);

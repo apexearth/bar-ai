@@ -69,7 +69,7 @@ CLAIMS_FILE = REPO / ".barai-lanes"   # "<session> <lane>" per line
 SHARED_KEY = "shared"                 # BARAI_LANE=shared: the shared slot, on purpose
 
 SHARED_BARB = ENGINE / "AI" / "Skirmish" / "BARb"
-SHARED_BUILD = ENGINE / "build-amd64-windows"
+SHARED_BUILD = ENGINE / ("build-amd64-windows" if os.name == "nt" else "build-headless")
 SHARED_WRITE = REPO / "matches" / "_engine"
 
 # The variant every lane forks from, and the shortName it ships under.
@@ -162,7 +162,8 @@ def build_out(lane: str = None) -> pathlib.Path:
 
 
 def artifact(lane: str = None) -> pathlib.Path:
-    return build_out(lane) / "AI" / "Skirmish" / "BARb" / "data" / "SkirmishAI.dll"
+    import bar_env
+    return build_out(lane) / "AI" / "Skirmish" / "BARb" / "data" / bar_env.AI_LIB
 
 
 def write_dir(lane: str = None) -> pathlib.Path:

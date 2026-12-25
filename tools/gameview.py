@@ -45,6 +45,9 @@ XY = re.compile(r"(?:\bat[= ]|task=|\bto[= ])(\d+),(\d+)")
 UID = re.compile(r"#(\d+)")
 LINE_F = re.compile(r"\[f=(-?\d+)\]")
 KV = re.compile(r"(\w+)=(\S+)")
+BASE_AT = re.compile(r"base frame anchor=(-?\d+),(-?\d+)")
+BASE_R = re.compile(r"base-grow t=\d+ r=(\d+)")
+OUTPOST = re.compile(r"outpost t=\d+ ev=")
 
 
 class Tail:
@@ -65,6 +68,14 @@ class Tail:
         return [p.decode("utf-8", "replace") for p in parts]
 
 
+def shrunk(t: "Tail") -> bool:
+    """The file is shorter than what was already read from it: it was replaced by a new one."""
+    try:
+        return t.path.stat().st_size < t.off
+    except OSError:
+        return False
+
+
 class Game:
     """Parsed events, append-only, so the page can poll /ev?from=N."""
 
@@ -75,7 +86,11 @@ class Game:
         self.apex = {}
         self.ev, self.lock = [], threading.Lock()
         self.meta = {"teams": {}, "map": mapname or self._mapname(script), "done": False}
+        self.script = script
+        self._script_teams()
         self.dirs = [infolog.parent]
+        self.frozen = False     # a live game whose write dir is no longer its own
+        self.gen = 0    # goes up when the logs were replaced under us and everything was read again
 
     @staticmethod
     def _mapname(script):
@@ -85,13 +100,49 @@ class Game:
                 return m.group(1).strip()
         return None
 
+    def _script_teams(self):
+        """Each team's bonus (the start script's Handicap, as the lobby's bonus percent)."""
+        try:
+            text = self.script.read_text(errors="replace") if self.script and self.script.is_file() else ""
+        except OSError:
+            text = ""
+        patch = read_patch(self.script.parent) if self.script else {}
+        for block in re.findall(r"\[AI\d+\]\s*\{([^}]*)\}", text, re.I):
+            sn, tm = (re.search(r"%s\s*=\s*([^;]+);" % k, block, re.I) for k in ("ShortName", "Team"))
+            if sn and tm and sn.group(1).strip() in patch:
+                self.team(tm.group(1).strip(), patch=patch[sn.group(1).strip()])
+        for t, block in re.findall(r"\[TEAM(\d+)\]\s*\{([^}]*)\}", text, re.I):
+            m = re.search(r"Handicap\s*=\s*(-?[\d.]+)", block, re.I)
+            if m:
+                self.team(t, bonus=float(m.group(1)))
+            sx, sz = (re.search(r"StartPos%s\s*=\s*(-?[\d.]+)" % a, block, re.I) for a in "XZ")
+            if sx and sz:
+                self.team(t, sx=float(sx.group(1)), sz=float(sz.group(1)))
+
     def team(self, t, **kw):
         self.meta["teams"].setdefault(str(t), {}).update(kw)
 
     def poll(self):
+        if self.frozen:
+            return
+        # A write dir keeps the previous match's logs until the new engine truncates them. Opened in that
+        # gap, this game was parsed from the OLD match; when a log shrinks, forget all of it and start over.
+        if self.live and any(shrunk(t) for t in self.logs + [a for a, _ in self.apex.values()]):
+            with self.lock:
+                self.logs = [Tail(t.path) for t in self.logs]
+                self.apex, self.ev = {}, []
+                self.meta["teams"], self.meta["done"] = {}, False
+                self._script_teams()
+                self.gen += 1
         out = []
         for line in (ln for t in self.logs for ln in t.lines()):
             if "[BARAI_" not in line:
+                # A finished game keeps no per-seat bot logs; its base and outpost lines are in the infolog.
+                j = -1 if self.live else line.find("apex: ")
+                if j >= 0 and ("apex: outpost t=" in line or "apex: base-grow t=" in line):
+                    mf = LINE_F.search(line)
+                    if mf and int(mf.group(1)) >= 0:
+                        base_ev(line[j + 6:].strip(), int(mf.group(1)), None, out)
                 continue
             i = line.index("[BARAI_")
             tag = line[i + 7:line.index("]", i)]
@@ -115,6 +166,35 @@ class Game:
                 self.team(kv["team"], ally=int(kv["ally"]))
                 out.append(["s", int(kv["frame"]), int(kv["team"]), {k: kv[k] for k in
                             ("mArmy", "mEco", "mDefence", "mex", "mKillMobile", "mLostMobile", "mBuiltReal", "metalProduced", "energyProduced") if k in kv}])
+            elif tag == "ECO":
+                # dev_eco_view.lua, every 5 game seconds: bank, storage, income, spending for metal then energy
+                try:
+                    vals = [float(kv[k]) for k in ("m", "ms", "mi", "mu", "e", "es", "ei", "eu")]
+                    self.team(kv["team"], ally=int(kv["ally"]))
+                    out.append(["e", int(kv["frame"]), int(kv["team"]), vals])
+                except (KeyError, ValueError):
+                    pass    # a malformed line costs one 5 s sample; the panel keeps the previous one
+            elif tag == "UDEF":
+                # dev_unit_view.lua, once per unit kind: what the units panel needs to put it in a row
+                try:
+                    out.append(["f", 0, kv["name"], {
+                        "t": int(kv["t"]), "mv": kv["mv"], "m": float(kv["m"]), "e": float(kv["e"]),
+                        "bp": float(kv["bp"]), "grp": kv["grp"], "f": kv["f"], "w": float(kv["w"]),
+                        "st": int(kv["st"]), "sp": int(kv["sp"]), "ic": int(kv["ic"]), "x": kv["x"]}])
+                except (KeyError, ValueError):
+                    pass    # the kind then shows under Other
+            elif tag == "UNITS":
+                # dev_unit_view.lua, every 10 game seconds: finished units per kind ("-" = none left)
+                try:
+                    counts = {}
+                    last = body.rsplit(" ", 1)[-1].strip()
+                    for pair in ([] if last == "-" else last.split(",")):
+                        name, n = pair.split(":")
+                        counts[name] = int(n)
+                    self.team(kv["team"], ally=int(kv["ally"]))
+                    out.append(["n", int(kv["frame"]), int(kv["team"]), counts])
+                except (KeyError, ValueError):
+                    pass    # a malformed line costs one 10 s sample; the panel keeps the previous one
             elif tag == "WASTE" and "mMade" in kv:
                 # income summed each second by dev_team_income, every minute, the same clock for every team; the
                 # STATS totals read the engine's 15 s team history, each team stale by a different amount
@@ -136,6 +216,7 @@ class Game:
                 if j < 0 or not mf or int(mf.group(1)) < 0:
                     continue
                 text = line[j + 6:].strip()
+                base_ev(text, int(mf.group(1)), team, out)
                 if NOISY.match(text):
                     continue
                 xy = XY.search(text)
@@ -163,14 +244,23 @@ def minimap(dd: Path, mapname: str, cache: Path):
         arch = cands[0]
     sz = shutil.which("7z") or shutil.which("7za") or next(
         (str(p) for p in (Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "7-Zip" / "7z.exe",) if p.is_file()), None)
-    if not sz:
+    # No 7-Zip installed: Windows' own tar.exe is bsdtar (libarchive) and reads .sd7 too.
+    bsdtar = None if sz else next((str(p) for p in (Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32" / "tar.exe",)
+                                   if p.is_file()), None)
+    if sz:
+        listing = subprocess.run([sz, "l", "-slt", str(arch)], capture_output=True, text=True).stdout
+        names = [l.split(" = ", 1)[1] for l in listing.splitlines() if l.startswith("Path = ")]
+    elif bsdtar:
+        names = subprocess.run([bsdtar, "-tf", str(arch)], capture_output=True, text=True).stdout.splitlines()
+    else:
         return None
-    listing = subprocess.run([sz, "l", "-slt", str(arch)], capture_output=True, text=True).stdout
-    smf = next((l.split(" = ", 1)[1] for l in listing.splitlines()
-                if l.startswith("Path = ") and l.lower().endswith(".smf")), None)
+    smf = next((n for n in names if n.lower().endswith(".smf")), None)
     if not smf:
         return None
-    raw = subprocess.run([sz, "e", "-so", str(arch), smf], capture_output=True).stdout
+    raw = subprocess.run([sz, "e", "-so", str(arch), smf] if sz else [bsdtar, "-xOf", str(arch), smf],
+                         capture_output=True).stdout
+    if len(raw) < 80:
+        return None
     mapx, mapy = struct.unpack_from("<ii", raw, 24)
     minimap_ptr = struct.unpack_from("<i", raw, 16 + 4 * 7 + 4 * 2 + 4 * 3)[0]
     dxt = raw[minimap_ptr:minimap_ptr + 1024 * 1024 // 2]
@@ -186,30 +276,444 @@ def icon_table(sdd: Path):
         r"\n\t(\w+) = \{\s*bitmap = \"([^\"]+)\",\s*size = ([\d.]+)", text)}
 
 
-def running_games():
-    """(out, write_dir) of every engine running here: `spring* --write-dir WD ... <out>/script.txt`,
-    whoever launched it."""
+def engine_procs():
+    """Every engine running here that was started as `spring* --write-dir WD ... <out>/script.txt`, whoever
+    launched it: dicts of pid, exe (file name, lower case), out (the match folder) and wd."""
     cmd = (["powershell", "-NoProfile", "-Command",
-            "Get-CimInstance Win32_Process -Filter \"Name like 'spring%'\" | ForEach-Object { $_.CommandLine }"]
-           if os.name == "nt" else ["ps", "-axo", "command="])
+            "Get-CimInstance Win32_Process -Filter \"Name like 'spring%'\" | "
+            "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }"]
+           if os.name == "nt" else ["ps", "-axo", "pid=,command="])
     try:
         ps = subprocess.run(cmd, capture_output=True, text=True).stdout
     except OSError:
         return []
-    games = []
+    procs = []
     for line in ps.splitlines():
-        if "spring" not in line or "--write-dir" not in line:
+        pid, _, line = line.strip().partition("\t" if os.name == "nt" else " ")
+        if not pid.isdigit() or "spring" not in line or "--write-dir" not in line:
             continue
-        args = [a.strip('"') for a in shlex.split(line, posix=False)]
-        if not Path(args[0]).name.lower().startswith("spring") or not args[-1].lower().endswith(".txt"):
+        try:
+            args = [a.strip('"') for a in shlex.split(line, posix=False)]
+            exe = Path(args[0]).name.lower()
+            if not exe.startswith("spring") or not args[-1].lower().endswith(".txt"):
+                continue
+            wd = args[args.index("--write-dir") + 1]
+        except (ValueError, IndexError):
             continue
-        wd = args[args.index("--write-dir") + 1]
-        games.append((Path(args[-1]).parent, Path(wd)))
-    return games
+        procs.append({"pid": int(pid), "exe": exe, "out": Path(args[-1]).parent, "wd": Path(wd)})
+    return procs
+
+
+def running_games():
+    return [(e["out"], e["wd"]) for e in engine_procs()]
+
+
+def same_path(a: Path, b: Path) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def kill_pid(pid: int):
+    """End one process. Returns an error text, or None when it is gone."""
+    if os.name == "nt":
+        r = subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, text=True)
+        return None if r.returncode == 0 else (r.stderr or r.stdout).strip() or f"taskkill exit {r.returncode}"
+    try:
+        os.kill(pid, 15)
+    except OSError as e:
+        return str(e)
+    return None
+
+
+# ---- new match: the AI's own lobby options, the settings form, the one child ----
+
+LUA_VAL = r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|-?[\d.]+|true|false"""
+LUA_FIELD = re.compile(r"\b(key|name|desc|type|def|min|max|step|section)\s*=\s*(" + LUA_VAL + ")")
+
+
+def _lua_val(v: str):
+    if v[0] in "'\"":
+        return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), v[1:-1])
+    if v in ("true", "false"):
+        return v == "true"
+    return float(v)
+
+
+def _lua_blocks(text: str):
+    """The top-level {...} tables inside `text` (strings may hold braces)."""
+    out, depth, start, quote, i = [], 0, 0, "", 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c in "'\"":
+            quote = c
+        elif c == "{":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                out.append(text[start:i])
+            if depth < 0:
+                raise ValueError("unbalanced braces")
+        i += 1
+    if depth or quote:
+        raise ValueError("unbalanced braces")
+    return out
+
+
+def ai_options(path: Path):
+    """The options an AI's AIOptions.lua declares, as the lobby's add-AI dialog shows them: a list of
+    {key, name, desc, type, def, min, max, step, items}. None when the file is missing or is not the flat
+    table-of-tables shape; the form then offers a free key=value box instead."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("--"))
+        m = re.search(r"\boptions\s*=\s*\{", text)
+        if not m:
+            return None
+        body = _lua_blocks(text[m.end() - 1:])[0]
+        opts = []
+        for blk in _lua_blocks(body):
+            items = None
+            im = re.search(r"\bitems\s*=\s*\{", blk)
+            if im:
+                inner = _lua_blocks(blk[im.end() - 1:])[0]
+                items = [{k: _lua_val(v) for k, v in LUA_FIELD.findall(b)} for b in _lua_blocks(inner)]
+                blk = blk[:im.start()] + blk[im.end() - 1 + len(inner) + 2:]
+            o = {k: _lua_val(v) for k, v in LUA_FIELD.findall(blk)}
+            if not isinstance(o.get("key"), str) or o.get("type") not in ("section", "bool", "number", "list", "string"):
+                return None
+            if o["type"] == "list":
+                if not items or not all(isinstance(it.get("key"), str) for it in items):
+                    return None
+                o["items"] = [{"key": it["key"], "name": it.get("name", it["key"]), "desc": it.get("desc", "")}
+                              for it in items]
+            opts.append(o)
+        return opts
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+_MAPS = {"key": None, "names": []}
+
+
+def map_names(maps_dir: Path):
+    """Display names of the installed maps, as the start script wants them. Asked of the harness's own
+    unitsync.py in a child process (the engine's library stays out of this server) and kept until the maps
+    folder changes. An empty list when that fails: the form then has no map to offer and Start is refused."""
+    try:
+        key = maps_dir.stat().st_mtime
+    except OSError:
+        return []
+    if _MAPS["key"] != key:
+        try:
+            out = subprocess.run([sys.executable, str(HERE / "unitsync.py"), "maps"], capture_output=True,
+                                 text=True, errors="replace", timeout=120, cwd=str(HERE.parent),
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        names = sorted({ln[2:].rstrip() for ln in out.splitlines() if re.match(r"  \S", ln)}, key=str.lower)
+        if not names:
+            return []
+        _MAPS.update(key=key, names=names)
+    return _MAPS["names"]
+
+
+FACTIONS = ("Armada", "Cortex", "Legion", "random")
+BOXES = ("", "lr", "tb", "trbl", "tlbr")
+KEY_RE = re.compile(r"[A-Za-z0-9_]+\Z")
+DEFAULTS = {"map": "", "per_side": 8, "minutes": 30, "limit": 90, "seed": "1", "speed": 20, "replay": False,
+            "boxes": "", "modoptions": "",
+            "teams": [{"ai": "", "opts": {}, "raw": "", "faction": "Armada", "bonus": 100},
+                      {"ai": "", "opts": {}, "raw": "", "faction": "Armada", "bonus": 100}]}
+
+
+class Refused(ValueError):
+    """A setting the form sent that will not be launched; the text names the field."""
+
+
+def _int(v, name, lo, hi):
+    try:
+        n = int(str(v).strip())
+    except ValueError:
+        raise Refused(f"{name}: not a whole number") from None
+    if not lo <= n <= hi:
+        raise Refused(f"{name}: must be {lo} to {hi}")
+    return n
+
+
+def _kv_lines(text, name):
+    out = []
+    for ln in str(text or "").replace("\r", "").split("\n"):
+        ln = ln.strip()
+        if not ln:
+            continue
+        k, eq, v = ln.partition("=")
+        k, v = k.strip(), v.strip()
+        if not eq or not KEY_RE.match(k) or ";" in v:
+            raise Refused(f"{name}: '{ln[:40]}' is not key=value")
+        out.append(f"{k}={v}")
+    return out
+
+
+def _opt_value(o, v, name):
+    """One AI option as the start script wants it, or None to leave it out."""
+    t = o["type"]
+    if v is None:
+        v = o.get("def", "")
+    if t == "bool":
+        if isinstance(v, str):
+            v = v.strip().lower() in ("true", "1", "on", "yes")
+        return "true" if v else "false"
+    if t == "number":
+        try:
+            n = float(v)
+        except (TypeError, ValueError):
+            raise Refused(f"{name}: not a number") from None
+        if n != n or ("min" in o and n < o["min"]) or ("max" in o and n > o["max"]):
+            raise Refused(f"{name}: out of range")
+        return f"{n:g}"
+    if t == "list":
+        v = str(v)
+        if v not in [it["key"] for it in o["items"]]:
+            raise Refused(f"{name}: '{v[:40]}' is not one of its choices")
+        return v
+    v = str(v)
+    if "\n" in v or "\r" in v or ";" in v:
+        raise Refused(f"{name}: no line breaks or ';'")
+    return v or None
+
+
+def build_match(s, maps, ais):
+    """Check the form's settings against what is installed now. Returns (run_match arguments, the cleaned
+    settings to remember). Raises Refused naming the first bad field. `ais` maps 'Short:Version' to its
+    declared options (None = unknown shape)."""
+    if not isinstance(s, dict) or not isinstance(s.get("teams"), list) or len(s["teams"]) != 2:
+        raise Refused("settings: wrong shape")
+    if s.get("map") not in maps:
+        raise Refused("map: not an installed map")
+    c = {"map": s["map"], "per_side": _int(s.get("per_side"), "bots per team", 1, 8),
+         "minutes": _int(s.get("minutes"), "game minutes", 1, 180),
+         "limit": _int(s.get("limit"), "wall-clock limit", 1, 600),
+         "seed": "" if str(s.get("seed", "")).strip() == "" else str(_int(s.get("seed"), "seed", 0, 2**31 - 1)),
+         "replay": bool(s.get("replay")), "boxes": s.get("boxes") or "", "teams": []}
+    try:
+        c["speed"] = float(s.get("speed"))
+    except (TypeError, ValueError):
+        raise Refused("speed: not a number") from None
+    if not 1 <= c["speed"] <= 100:
+        raise Refused("speed: must be 1 to 100")
+    if c["boxes"] not in BOXES:
+        raise Refused("start boxes: not one of the layouts")
+    mods = _kv_lines(s.get("modoptions"), "game options")
+    c["modoptions"] = "\n".join(mods)
+    args = ["--map", c["map"], "--per-side", str(c["per_side"]), "--minutes", str(c["minutes"]),
+            "--timeout", str(c["limit"] * 60), "--speed", f"{c['speed']:g}"]
+    if c["seed"]:
+        args += ["--seed", c["seed"]]
+    if c["replay"]:
+        args.append("--replay")
+    if c["boxes"]:
+        args += ["--boxes", c["boxes"]]
+    for i, t in enumerate(s["teams"]):
+        who = "team " + "AB"[i]
+        if not isinstance(t, dict) or t.get("ai") not in ais:
+            raise Refused(f"{who} AI: not an installed AI")
+        if t.get("faction") not in FACTIONS:
+            raise Refused(f"{who} faction: not a faction")
+        ct = {"ai": t["ai"], "faction": t["faction"], "bonus": _int(t.get("bonus"), f"{who} bonus", 0, 1000),
+              "opts": {}, "raw": ""}
+        flag = "--ai-option" if i == 0 else "--ai-option-b"
+        args += ["--a" if i == 0 else "--b", ct["ai"]]
+        declared = ais[ct["ai"]]
+        if declared is None:
+            pairs = _kv_lines(t.get("raw"), f"{who} options")
+            ct["raw"] = "\n".join(pairs)
+        else:
+            given = t.get("opts") if isinstance(t.get("opts"), dict) else {}
+            pairs = []
+            for o in declared:
+                if o["type"] == "section":
+                    continue
+                v = _opt_value(o, given.get(o["key"]), f"{who} {o.get('name', o['key'])}")
+                if not KEY_RE.match(o["key"]):
+                    continue
+                if v is not None:
+                    ct["opts"][o["key"]] = v
+                    pairs.append(f"{o['key']}={v}")
+        for kv in pairs:
+            args += [flag, kv]
+        c["teams"].append(ct)
+    args += ["--sides", ",".join(t["faction"] for t in c["teams"]),
+             "--handicap", ",".join(str(t["bonus"]) for t in c["teams"])]
+    for kv in mods:
+        args += ["--modoption", kv]
+    return args, c
+
+
+class Launcher:
+    """The matches this viewer has started: each a run_match.py child with its own engine folder and match folder."""
+
+    KEEP = 6    # finished launches still listed
+
+    def __init__(self, repo: Path, cap: int = 4):
+        self.repo, self.cap = repo, max(1, cap)
+        self.lock, self.runs = threading.Lock(), []    # runs: {"proc", "out", "wd", "tail"}, oldest first
+
+    @staticmethod
+    def _alive(r):
+        return r["proc"].poll() is None
+
+    def state(self):
+        with self.lock:
+            runs = list(self.runs)
+        live = [e["out"] for e in engine_procs()] if any(self._alive(r) for r in runs) else []
+        rows = []
+        for r in runs:
+            code = r["proc"].poll()
+            rows.append({"id": tok(r["out"]), "name": r["out"].name, "state": "running" if code is None else "exited",
+                         "code": code, "tail": r["tail"][-40:],
+                         "live": code is None and any(same_path(o, r["out"]) for o in live)})
+        return {"runs": rows, "cap": self.cap}
+
+    def start(self, args):
+        """Start run_match.py with `args` in a free engine folder. Returns (error text, None) or (None, match folder)."""
+        with self.lock:
+            alive = [r for r in self.runs if self._alive(r)]
+            if len(alive) >= self.cap:
+                return f"{len(alive)} matches started here are still running (the limit is {self.cap})", None
+            self.runs = alive + [r for r in self.runs if not self._alive(r)][-self.KEEP:]
+            self.runs.sort(key=lambda r: r["at"])
+            engines = engine_procs()
+            wd = None
+            for n in range(1, self.cap + 8):
+                cand = self.repo / "matches" / ("_engine-gui" if n == 1 else f"_engine-gui-{n}")
+                # a child of ours that has no engine yet has still claimed its folder
+                if any(same_path(r["wd"], cand) for r in alive) or any(same_path(e["wd"], cand) for e in engines):
+                    continue
+                wd = cand
+                break
+            if wd is None:
+                return "no free engine folder", None
+            a, b = args[args.index("--a") + 1], args[args.index("--b") + 1]
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{a}_vs_{b}")
+            base = f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}"
+            out, k = self.repo / "matches" / base, 1
+            while out.exists() or any(same_path(r["out"], out) for r in self.runs):   # two starts in one second
+                k += 1
+                out = self.repo / "matches" / f"{base}-{k}"
+            env = dict(os.environ)
+            env.setdefault("BARAI_LANE", "shared")
+            # No engine uses the folder (checked above), so its logs are a finished match's. Left in place
+            # they would be shown as this match until the new engine truncates them.
+            for old in [wd / "infolog.txt", wd / "barai-gadgets.log", *wd.glob("AI/Skirmish/*/*/apex-t*.log")]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass    # still shown stale for a moment; the reader starts over once it is truncated
+            proc = subprocess.Popen(
+                [sys.executable, "-u", str(HERE / "run_match.py"), *args, "--write-dir", str(wd), "--out", str(out)],
+                cwd=str(self.repo), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            run = {"proc": proc, "out": out, "wd": wd, "tail": [], "at": time.time()}
+            self.runs.append(run)
+            threading.Thread(target=self._pump, args=(proc, run["tail"]), daemon=True).start()
+            return None, out
+
+    @staticmethod
+    def _pump(proc, tail):
+        for line in proc.stdout:
+            tail.append(line.rstrip()[:300])
+            del tail[:-200]
+
+    def cancel(self, rid):
+        """End one child while it has no engine yet (waiting for memory, or still checking)."""
+        with self.lock:
+            run = next((r for r in self.runs if tok(r["out"]) == rid), None)
+            if run is None or not self._alive(run):
+                return "nothing is starting under that id"
+            if any(same_path(e["out"], run["out"]) for e in engine_procs()):
+                return "the match is already playing: stop it from the list"
+            run["proc"].terminate()
+            return None
 
 
 def tok(p: Path) -> str:
     return hashlib.sha1(str(p).encode()).hexdigest()[:12]
+
+
+def side_bonus(d):
+    """[A, B]: each side's resource bonus as text ("100", or "50-100" when its seats differ), from the start script."""
+    try:
+        text = (Path(d) / "script.txt").read_text(errors="replace")
+    except OSError:
+        return ["", ""]
+    by = {}
+    for block in re.findall(r"\[TEAM\d+\]\s*\{([^}]*)\}", text, re.I):
+        al, hc = (re.search(r"%s\s*=\s*(-?[\d.]+)" % k, block, re.I) for k in ("AllyTeam", "Handicap"))
+        if al:
+            by.setdefault(int(al.group(1)), []).append(round(float(hc.group(1))) if hc else 0)
+    out = []
+    for al in (0, 1):
+        v = by.get(al) or []
+        out.append("" if not v else str(v[0]) if min(v) == max(v) else f"{min(v)}-{max(v)}")
+    return out
+
+
+def side_ais(d):
+    """[A, B]: each side's AI as "ShortName:Version", from the start script (a live game has no result.json yet)."""
+    try:
+        text = (Path(d) / "script.txt").read_text(errors="replace")
+    except OSError:
+        return ["", ""]
+    ally = {}
+    for t, block in re.findall(r"\[TEAM(\d+)\]\s*\{([^}]*)\}", text, re.I):
+        al = re.search(r"AllyTeam\s*=\s*(\d+)", block, re.I)
+        if al:
+            ally[t] = int(al.group(1))
+    out = {}
+    for block in re.findall(r"\[AI\d+\]\s*\{([^}]*)\}", text, re.I):
+        sn, ver, tm = (re.search(r"\b%s\s*=\s*([^;]+);" % k, block, re.I) for k in ("ShortName", "Version", "Team"))
+        if sn and tm and tm.group(1).strip() in ally:
+            name = sn.group(1).strip() + (":" + ver.group(1).strip() if ver else "")
+            names = out.setdefault(ally[tm.group(1).strip()], [])
+            if name not in names:
+                names.append(name)
+    return [", ".join(out.get(al, [])) for al in (0, 1)]
+
+
+def read_patch(d):
+    """{AI short name: highest local patch number} as run_match.py recorded it at launch; {} for older games."""
+    try:
+        v = json.loads((Path(d) / "patch.json").read_text(errors="replace"))
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def base_ev(text, f, team, out):
+    """Main base (anchor, grow radius) and outpost events from one 'apex: ' line, for the map overlay."""
+    mb = BASE_AT.match(text) or BASE_R.match(text) or OUTPOST.match(text)
+    if not mb:
+        return
+    kv = dict(KV.findall(text))
+    try:
+        if team is None:
+            team = int(kv["t"])     # a finished game: the line comes from the infolog, the seat is in the line
+        if mb.re is BASE_AT:
+            out.append(["ba", f, team, int(mb.group(1)), int(mb.group(2))])
+        elif mb.re is BASE_R:
+            out.append(["br", f, team, int(mb.group(1))])
+        elif kv["ev"] in ("found", "tech", "tech2", "end", "home"):
+            out.append(["op", f, team, kv["ev"], int(kv["id"]), int(kv.get("x", -1)), int(kv.get("z", -1)),
+                        int(kv.get("tech", 0)), int(kv.get("isle", 0))])
+    except (KeyError, ValueError):
+        pass
 
 
 class Library:
@@ -218,7 +722,7 @@ class Library:
     def __init__(self, roots, dd, cache):
         self.roots, self.dd, self.cache = roots, dd, cache
         self.paths, self.info, self.games, self.mm = {}, {}, {}, {}
-        self.scanned, self.lock = 0.0, threading.Lock()
+        self.scanned, self.lock, self.headless = 0.0, threading.Lock(), set()
 
     def _summary(self, g: Path):
         r = g / "result.json"
@@ -235,7 +739,8 @@ class Library:
              "b": spec(teams[1]) if len(teams) > 1 else "?",
              "winner": "draw" if not win else ("A" if 0 in win else "B"), "reason": res.get("reason", ""),
              "min": res.get("game_minutes", 0), "seed": d.get("seed"), "sides": d.get("sides"),
-             "valid": res.get("valid", True), "crashed": res.get("crashed", False)}
+             "valid": res.get("valid", True), "crashed": res.get("crashed", False),
+             "patch": " / ".join(str(v) for v in dict.fromkeys(read_patch(g).values())), "bonus": side_bonus(g)}
         if not win:
             s.update(self._soft(g, st))
         self.info[g] = s
@@ -299,10 +804,13 @@ class Library:
                 if "infolog.txt" in filenames and "result.json" in filenames:
                     p = Path(dirpath)
                     found[tok(p)] = ("past", p, None)
-        for out, wd in running_games():
-            found[tok(out)] = ("live", out, wd)
+        headless = set()
+        for e in engine_procs():
+            found[tok(e["out"])] = ("live", e["out"], e["wd"])
+            if e["exe"].startswith("spring-headless"):
+                headless.add(tok(e["out"]))
         with self.lock:
-            self.paths, self.scanned = found, time.time()
+            self.paths, self.scanned, self.headless = found, time.time(), headless
 
     def listing(self):
         self.scan()
@@ -317,6 +825,10 @@ class Library:
                 else:
                     row["when"] = (wd / "infolog.txt").stat().st_mtime
                     row["map"] = Game._mapname(p / "script.txt") or ""
+                    row["stop"] = t in self.headless
+                    row["patch"] = " / ".join(str(v) for v in dict.fromkeys(read_patch(p).values()))
+                    row["bonus"] = side_bonus(p)
+                    row["a"], row["b"] = side_ais(p)
             except (OSError, ValueError):
                 continue
             rows.append(row)
@@ -334,7 +846,21 @@ class Library:
         self.scan()
         with self.lock:
             if t in self.games:
-                return self.games[t]
+                g = self.games[t]
+                # A live game reads its write dir. Once the engine is gone, or another match has claimed that
+                # dir (engine.pid rewritten), those logs belong to someone else: read the finished game instead.
+                if not g.live or not g.gone():
+                    return g
+                g.frozen = True     # never read that dir again for this game
+                if self.paths.get(t, ("",))[0] != "past":
+                    self.scanned = 0    # the result is not written yet: keep what was read, look again next time
+                    return g
+                del self.games[t]
+                gen = g.gen + 1
+            else:
+                gen = 0
+        self.scan()
+        with self.lock:
             if t not in self.paths:
                 self.scanned = 0
                 return None
@@ -345,6 +871,11 @@ class Library:
         else:
             mapname = self._summary(p).get("map") or None
             g = Game(p / "infolog.txt", lambda: list(p.glob("*apex-t*.log")), p / "script.txt", mapname)
+        g.gen = gen
+        if kind == "live":
+            pid = wd / "engine.pid"
+            stamp = pid.stat().st_mtime if pid.is_file() else None
+            g.gone = lambda: (pid.stat().st_mtime if pid.is_file() else None) != stamp or self.paths.get(t, ("",))[0] != "live"
         g.poll()
         mm = minimap(self.dd, g.meta["map"], self.cache) if g.meta["map"] else None
         if mm:
@@ -357,9 +888,12 @@ class Library:
 
 def default_roots():
     repo = HERE.parent
-    roots = [repo / "matches", repo / "tournaments", repo / "vendor" / "workhorse-outbox", repo / "results"]
-    roots += sorted(p / "matches" for p in repo.parent.glob(repo.name + "-*") if (p / "matches").is_dir())
-    return roots
+    main = (repo / "vendor").resolve().parent   # a worktree's vendor/ links to the main checkout's
+    roots = [repo / "matches", repo / "vendor" / "workhorse-outbox", repo / "results"]
+    if main != repo:
+        roots += [main / "matches", main / "results"]
+    roots += sorted(p / "matches" for p in main.parent.glob(main.name + "-*") if (p / "matches").is_dir())
+    return list(dict.fromkeys(roots))
 
 
 def main():
@@ -369,6 +903,7 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="address to listen on; 'tailscale' for this machine's tailnet IP")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-open", action="store_true")
+    ap.add_argument("--max-matches", type=int, default=4, help="most matches the New match screen runs at once")
     a = ap.parse_args()
     env = bar_env.load()
     sdd = env.game_sdd
@@ -377,6 +912,35 @@ def main():
         roots.append(Path(a.game).resolve().parent)
     lib = Library(roots, env.data, HERE.parent / "vendor" / "gameview-cache")
     icons = icon_table(sdd)
+    launcher = Launcher(HERE.parent, a.max_matches)
+    last_file = HERE.parent / "vendor" / "gameview-cache" / "newmatch.json"
+
+    def installed():
+        """What can be launched right now: map file names, and each AI's declared options."""
+        maps = map_names(env.data / "maps")
+        ais = {}
+        for spec in env.installed_ais():
+            short, _, ver = spec.partition(":")
+            ais[spec] = ai_options(env.skirmish_dir(short, ver) / "AIOptions.lua")
+            # BARb's options file lists one profile; the lobby offers the rest itself. A profile is a
+            # folder of configs, game side or engine side, so offer every such folder.
+            for o in ais[spec] or []:
+                if o["key"] == "profile" and o["type"] == "list":
+                    have = {it["key"] for it in o["items"]}
+                    for base in (env.game_config_dir(short, ver), env.skirmish_dir(short, ver)):
+                        for d in sorted((base / "config").glob("*/")):
+                            if d.is_dir() and d.name not in have and KEY_RE.match(d.name):
+                                have.add(d.name)
+                                o["items"].append({"key": d.name, "name": d.name, "desc": ""})
+                    o["items"].sort(key=lambda it: it["key"] == "dev")
+        return maps, ais
+
+    def last_settings():
+        try:
+            d = json.loads(last_file.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else DEFAULTS
+        except (OSError, ValueError):
+            return DEFAULTS
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -385,9 +949,68 @@ def main():
         def send(self, body, ctype, code=200):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
-            self.send_header("Cache-Control", "no-store" if ctype.startswith("application/json") else "max-age=3600")
+            self.send_header("Cache-Control", "no-store" if ctype.startswith(("application/json", "text/html")) else "max-age=3600")
             self.end_headers()
             self.wfile.write(body)
+
+        def json(self, obj, code=200):
+            self.send(json.dumps(obj).encode(), "application/json", code)
+
+        def local_only(self):
+            """Start and stop are for a page of this viewer, opened on this computer: a loopback client, a
+            loopback Host (no DNS rebinding), a JSON body (no cross-site form) and no foreign Origin."""
+            names = {f"{h}:{self.server.server_port}" for h in ("127.0.0.1", "localhost", "[::1]")}
+            origin = self.headers.get("Origin")
+            return (self.client_address[0] in ("127.0.0.1", "::1")
+                    and self.headers.get("Host", "") in names
+                    and self.headers.get("Content-Type", "").split(";")[0].strip() == "application/json"
+                    and (origin is None or origin in {"http://" + n for n in names}))
+
+        def do_POST(self):
+            p = urlparse(self.path).path
+            if p not in ("/start", "/stop", "/cancel"):
+                return self.send(b"not found", "text/plain", 404)
+            if not self.local_only():
+                return self.json({"error": "only this computer can start or stop a match"}, 403)
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(n) or b"{}") if 0 <= n <= 200000 else None
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return self.json({"error": "bad request"}, 400)
+            if p == "/start":
+                try:
+                    args, clean = build_match(body, *installed())
+                except Refused as e:
+                    return self.json({"error": str(e)}, 400)
+                err, out = launcher.start(args)
+                if err:
+                    return self.json({"error": err}, 409)
+                try:
+                    last_file.parent.mkdir(parents=True, exist_ok=True)
+                    last_file.write_text(json.dumps(clean, indent=1), encoding="utf-8")
+                except OSError:
+                    pass    # the match is started; only the pre-fill of the next visit is lost
+                lib.scanned = 0
+                return self.json({"ok": True, "id": tok(out)})
+            if p == "/cancel":
+                err = launcher.cancel(str(body.get("id", "")))
+                return self.json({"error": err}, 409) if err else self.json({"ok": True})
+            # /stop: the engine of one listed match, found in the process list as it is now
+            with lib.lock:
+                hit = lib.paths.get(str(body.get("id", "")))
+            if hit is None:
+                return self.json({"error": "no such match"}, 404)
+            procs = [e for e in engine_procs() if same_path(e["out"], hit[1])]
+            if not procs:
+                lib.scanned = 0
+                return self.json({"error": "not running any more"}, 409)
+            if not all(e["exe"].startswith("spring-headless") for e in procs):
+                return self.json({"error": "not a headless match: close that game in its own window"}, 409)
+            errs = [x for x in (kill_pid(e["pid"]) for e in procs) if x]
+            lib.scanned = 0
+            return self.json({"error": "; ".join(errs)}, 500) if errs else self.json({"ok": True})
 
         def do_GET(self):
             u = urlparse(self.path)
@@ -399,6 +1022,14 @@ def main():
                 return self.send((HERE / "gameview.html").read_bytes(), "text/html")
             if p == "/games":
                 return self.send(json.dumps(lib.listing()).encode(), "application/json")
+            if p == "/new":
+                return self.send((HERE / "gameview_new.html").read_bytes(), "text/html")
+            if p == "/options":
+                maps, ais = installed()
+                return self.json({"maps": maps, "ais": ais, "last": last_settings(), "defaults": DEFAULTS,
+                                  "factions": FACTIONS, "boxes": BOXES})
+            if p == "/launch":
+                return self.json(launcher.state())
             if p.startswith("/icons/"):
                 f = (sdd / p.lstrip("/")).resolve()
                 if f.is_file() and f.parent == (sdd / "icons").resolve():
@@ -414,7 +1045,7 @@ def main():
                 n = int(q.get("from", 0))
                 with game.lock:
                     body = {"n": len(game.ev), "ev": game.ev[n:], "teams": game.meta["teams"],
-                            "done": game.meta["done"]}
+                            "done": game.meta["done"], "gen": game.gen}
                 return self.send(json.dumps(body, separators=(",", ":")).encode(), "application/json")
             if p == "/minimap" and game.meta.get("map") in lib.mm:
                 return self.send(lib.mm[game.meta["map"]], "application/octet-stream")

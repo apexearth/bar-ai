@@ -989,6 +989,8 @@ float WatchGainFor(int d, float fillSec)
 		return 0.f;
 	array<CCircuitUnit@>@ up = Commanded(Catalog::Def(d), Builder::gHomePos, 0.f);
 	const float n = float((up is null) ? 0 : up.length()) + float(Brain::PendAnyOf(d));
+	if (ScoutsDie() && (n >= 1.f))
+		return 0.f;   // apex-patch (local): one watch plane per seat while their fighters are up
 	return unseen / ((fillSec > 1.f) ? fillSec : 180.f) * Military::ScoutMult() / (1.f + n) * LifeShare(d, (fillSec > 1.f) ? fillSec : 180.f);
 }
 

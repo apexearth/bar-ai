@@ -187,6 +187,12 @@ const char* IUnitTask::TypeName(Type t)
 	return "?";
 }
 
+static unsigned long long NextTaskSerial()
+{
+	static std::atomic<unsigned long long> next(1);
+	return next.fetch_add(1);
+}
+
 IUnitTask::IUnitTask(ITaskModule* mgr, Priority priority, Type type, int timeout)
 		: manager(mgr)
 		, type(type)
@@ -195,6 +201,7 @@ IUnitTask::IUnitTask(ITaskModule* mgr, Priority priority, Type type, int timeout
 		, timeout(timeout)
 		, updCount(0)
 		, isDead(false)
+		, serial(NextTaskSerial())
 		, pingPos(-RgtVector)
 {
 	lastTouched = manager->GetCircuit()->GetLastFrame();
@@ -212,6 +219,7 @@ IUnitTask::IUnitTask(ITaskModule* mgr, Type type)
 		, timeout(-1)
 		, updCount(0)
 		, isDead(false)
+		, serial(NextTaskSerial())
 		, pingPos(-RgtVector)
 {
 #if CIRCUIT_TASK_REGISTRY

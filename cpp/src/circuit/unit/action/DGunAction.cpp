@@ -107,6 +107,8 @@ void CDGunAction::Update(CCircuitAI* circuit)
 	// callback per candidate is both the buffer hazard above and needless cost.
 	// A building is its footprint, not its centre: the disc is far narrower
 	// than a lab, and the beam killed one it missed by that test.
+	// Metal cost from which one of ours counts: the Titan's 13500, with room for a tweaked cost.
+	const float ffCost = circuit->GetTunable("apex_dgun_ff_cost", 13000.f);
 	std::vector<float> ffX, ffZ, ffR;
 	bool ffBuilt = false;
 	auto buildFF = [&]() {
@@ -123,11 +125,20 @@ void CDGunAction::Update(CCircuitAI* circuit)
 			if (f == nullptr) {
 				continue;
 			}
+			// apex-patch (local): ONLY A HEAVY OF OURS HOLDS THE SHOT. Any friendly in
+			// the corridor used to: a commander ringed by his own gunships and scout
+			// cars held the D-gun on a Titan until it stood on him (2026-12-21, t15,
+			// order sent 12 frames before he died). The user: "don't hold dgun for
+			// any but the heavy T3 friendlies: Titan or heavier".
+			// ACCEPTED: cheaper units and all buildings of ours in the beam are shot through.
+			CCircuitDef* fdef = f->GetCircuitDef();
+			if ((fdef == nullptr) || !fdef->IsMobile() || (fdef->GetCostM() < ffCost)) {
+				continue;
+			}
 			const AIFloat3& fp = f->GetPos(frame);
 			ffX.push_back(fp.x);
 			ffZ.push_back(fp.z);
-			CCircuitDef* fdef = f->GetCircuitDef();
-			ffR.push_back((fdef != nullptr) ? fdef->GetRadius() : 0.f);
+			ffR.push_back(fdef->GetRadius());
 		}
 	};
 	// True when firing from `fx,fz` along the unit 2D heading `dx,dz` would put
