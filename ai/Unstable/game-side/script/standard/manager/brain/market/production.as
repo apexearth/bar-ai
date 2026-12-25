@@ -1907,6 +1907,9 @@ bool OtherPlantMakes(CCircuitUnit@ fac, int own)
 	return false;
 }
 
+// per lab (unit id), the forced order it gave last: 1 anti-air, 2 anti-nuke
+dictionary gAnAaLast;
+
 CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 {
 	if (fac is null)
@@ -1948,6 +1951,15 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	if (Brain::YardSlot(fac.id) >= 0) {
 		gNoOrder = "yard-jammed";
 		return null;
+	}
+	// the constructor the mobile anti-nuke chain needs (want_plant.as AnConOrder).
+	{
+		CCircuitDef@ anCon = AnConOrder(Catalog::BuildsOf(int(fac.circuitDef.id)));
+		if (anCon !is null) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id
+				+ " -> produce:" + anCon.GetName() + " (an-con)");
+			return anCon;
+		}
 	}
 	// THE ESCORT FLOOR, ahead of everything: a constructor working without a
 	// guard is a write-off waiting to happen, and the cheapest answer costs a
@@ -1992,20 +2004,41 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		&& (armyT0 - armyHave <= 0.5f)
 		&& (AARoleGap(false, armyT0) <= 0.5f) && (AARoleGap(true, armyT0) <= 0.5f)
 		&& (richGap <= 0.5f) && (waterGap <= 0.5f)
-		&& !Air::AnswerFighterOwed(Catalog::BuildsOf(int(fac.circuitDef.id))))
+		&& !Air::AnswerFighterOwed(Catalog::BuildsOf(int(fac.circuitDef.id)))
+		&& (MobAnLabOrder(Catalog::BuildsOf(int(fac.circuitDef.id))) <= 0))
 	{
 		gNoOrder = "all-quiet";
 		return null;
 	}
 	const int fid = int(fac.circuitDef.id);
 	const array<int>@ prods = Catalog::BuildsOf(fid);
-	if (AatOn() && !EcoOnly()) {
-		const int aad = AatLabOrder(prods);
+	// with both forced orders owed at one lab, anti-air and the mobile anti-nuke take turns
+	const int aad = (AatOn() && !EcoOnly()) ? AatLabOrder(prods) : 0;
+	const int mad = !EcoOnly() ? MobAnLabOrder(prods) : 0;
+	const string aaKey = "" + fac.id;
+	bool anTurn = false;
+	if ((aad > 0) && (mad > 0) && (ai.GetTunable("apex_an_aa_turns", TUNE_AN_AA_TURNS) > 0.f)) {
+		int aaLast = 0;
+		gAnAaLast.get(aaKey, aaLast);
+		anTurn = (aaLast == 1);
+	}
+	if (!anTurn) {
 		if (aad > 0) {
+			gAnAaLast.set(aaKey, 1);
 			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
 				+ " #" + fac.id + " -> produce:" + Catalog::Def(aad).GetName()
 				+ " (aa-threat short=" + int(AatGroundShortM()) + ")");
 			return Catalog::Def(aad);
+		}
+	}
+	{   // an owed mobile anti-nuke comes before the price ranking
+		if (mad > 0) {
+			gAnAaLast.set(aaKey, 2);
+			const bool madNavy = IsNavyDef(mad);
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
+				+ " #" + fac.id + " -> produce:" + Catalog::Def(mad).GetName()
+				+ " (mobile-an owed=" + (madNavy ? MobAnOwedNavy() : MobAnOwedLand()) + " have=" + MobAnHave(madNavy) + ")");
+			return Catalog::Def(mad);
 		}
 	}
 	// Each product priced, best value ordered. A constructor's gain: the

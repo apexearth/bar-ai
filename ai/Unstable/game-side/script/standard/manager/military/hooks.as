@@ -497,6 +497,471 @@ IUnitTask@ EscortElect(CCircuitUnit@ unit, const CCircuitDef@ cdef, bool free)
 	return eg;
 }
 
+// MOBILE ANTI-NUKES ARE POSTED, NOT ELECTED. By rank (unit id) among ours of the kind:
+// land, every other one behind the army front (apex_an_front_back), the rest round our base and ally bases;
+// naval, the nuke share guards our costliest armed ship (the fleet), the rest sit at our shipyards. Held units
+// stay idle and re-ask, so each re-ask re-checks the post.
+array<int> gMaPostId;
+array<string> gMaPostTag;
+array<AIFloat3> gMaPostAt;   // each unit's last post (a line post keeps it while the line is unusable)
+array<int> gMaOrdId;
+array<int> gMaOrdAt;
+array<AIFloat3> gMaOrdPos;
+
+bool MobAnMine(CCircuitUnit@ unit)
+{
+	if ((unit is null) || (unit.circuitDef is null) || !Market::MobAnOn())
+		return false;
+	const int maU = int(unit.circuitDef.id);
+	return Catalog::gMobile[maU] && Catalog::gAntiNuke[maU] && !Catalog::gBuilder[maU];
+}
+
+void MobAnNote(CCircuitUnit@ unit, const string& in tag, const AIFloat3& in at)
+{
+	const int maI = gMaPostId.find(int(unit.id));
+	if ((maI >= 0) && (uint(maI) < gMaPostAt.length()))
+		gMaPostAt[uint(maI)] = at;
+	if ((maI >= 0) && (gMaPostTag[uint(maI)] == tag))
+		return;
+	if (maI < 0) {
+		gMaPostId.insertLast(int(unit.id));
+		gMaPostTag.insertLast(tag);
+		gMaPostAt.insertLast(at);
+	} else {
+		gMaPostTag[uint(maI)] = tag;
+	}
+	AiLog(Factory::T() + "apex: mobile-an t=" + ai.teamId + " id=" + unit.id + " def=" + unit.circuitDef.GetName()
+		+ " post=" + tag + " at=" + int(at.x) + "," + int(at.z));
+}
+
+CCircuitUnit@ MobAnFlagship()
+{
+	CCircuitUnit@ maFs = null;
+	float maFsM = 0.f;
+	const array<int>@ maOwn = Market::OwnedDefs();
+	for (uint oi = 0; oi < maOwn.length(); ++oi) {
+		const int od = maOwn[oi];
+		if (!Catalog::gMobile[od] || !Market::IsNavyDef(od) || Catalog::gBuilder[od] || Catalog::gAntiNuke[od]
+			|| (Catalog::gDps[od] <= 0.f) || (Catalog::gCostM[od] <= maFsM))
+			continue;
+		array<CCircuitUnit@>@ maUs = ai.GetOwnUnitsOfDef(Catalog::Def(od), Builder::gHomePos, 0.f);
+		if (maUs is null)
+			continue;
+		for (uint j = 0; j < maUs.length(); ++j) {
+			if (maUs[j] !is null) {
+				@maFs = maUs[j];
+				maFsM = Catalog::gCostM[od];
+				break;
+			}
+		}
+	}
+	return maFs;
+}
+
+// SQUAD POST: land ones stand apex_an_front_back behind a ground squad near the front, spread over those squads by
+// rank; ships all guard the fleet. ACCEPTED: a base with no static anti-nuke is bare.
+bool MobAnFrontOn()
+{
+	return ai.GetTunable("apex_an_front", TUNE_AN_FRONT) > 0.f;
+}
+
+bool MobAnFrontPost(CCircuitUnit@ unit, AIFloat3& out post)
+{
+	post = Builder::gHomePos;
+	if (!Builder::gHomeSet)
+		return false;
+	AIFloat3 mfFront;
+	const float mfFf = Builder::ArmyFront(mfFront);
+	if ((mfFf < 0.f) || !OnMap(mfFront))
+		return false;
+	array<AIFloat3> mfAt;
+	array<float> mfFwd;
+	for (uint mfI = 0; mfI < gSquads.length(); ++mfI) {
+		IUnitTask@ mfT = gSquads[mfI];
+		if ((mfT is null) || mfT.IsDead())
+			continue;
+		const int mfFt = mfT.GetFightType();
+		if ((mfFt != Task::FightType::ATTACK) && (mfFt != Task::FightType::RAID) && (mfFt != Task::FightType::DEFEND)
+			&& (mfFt != Task::FightType::SIEGE) && (mfFt != Task::FightType::ARTY) && (mfFt != Task::FightType::MELEE))
+			continue;
+		array<CCircuitUnit@>@ mfUs = mfT.GetUnits();
+		if (mfUs is null)
+			continue;
+		float mfSx = 0.f, mfSz = 0.f;
+		int mfN = 0;
+		bool mfWet = false;   // a fleet's centre is water, unreachable for a land anti-nuke
+		for (uint mfK = 0; mfK < mfUs.length(); ++mfK) {
+			if ((mfUs[mfK] is null) || (mfUs[mfK].circuitDef is null) || Catalog::gFlyer[int(mfUs[mfK].circuitDef.id)])
+				continue;
+			if (Market::IsNavyDef(int(mfUs[mfK].circuitDef.id))) {
+				mfWet = true;
+				break;
+			}
+			const AIFloat3 mfP = mfUs[mfK].GetPos(ai.frame);
+			mfSx += mfP.x;
+			mfSz += mfP.z;
+			++mfN;
+		}
+		if (mfWet || (mfN < 2))
+			continue;
+		const AIFloat3 mfCen(mfSx / float(mfN), 0.f, mfSz / float(mfN));
+		if (!OnMap(mfCen))
+			continue;
+		const float mfF = ForwardFraction(mfCen);
+		if (mfF < 0.5f * mfFf)
+			continue;
+		uint mfJ = 0;   // most forward first
+		while ((mfJ < mfFwd.length()) && (mfFwd[mfJ] >= mfF))
+			++mfJ;
+		mfFwd.insertAt(mfJ, mfF);
+		mfAt.insertAt(mfJ, mfCen);
+	}
+	if (mfAt.length() == 0)
+		return false;   // no land squad near the front -- home (the army front may be a fleet)
+	AIFloat3 mfC = mfAt[0];
+	{
+		uint mfRank = 0;   // by id among our living front-posted ones, so a death shifts only those above it
+		for (uint mfQ = 0; mfQ < gMaPostId.length(); ++mfQ) {
+			if ((gMaPostId[mfQ] < int(unit.id)) && (gMaPostTag[mfQ] == "front")
+				&& MobAnLives(gMaPostId[mfQ]))
+				++mfRank;
+		}
+		mfC = mfAt[mfRank % mfAt.length()];
+	}
+	const float mfBack = ai.GetTunable("apex_an_front_back", TUNE_AN_FRONT_BACK);
+	const float mfD = mfC.distance2D(Builder::gHomePos);
+	if (mfD <= mfBack)
+		return true;
+	const float mfS = mfBack / mfD;
+	post.x = mfC.x + mfS * (Builder::gHomePos.x - mfC.x);
+	post.z = mfC.z + mfS * (Builder::gHomePos.z - mfC.z);
+	return OnMap(post);
+}
+
+// LINE POST: each land one takes a share of our sector of the front line (Front: the territory edge facing the
+// enemy), split by sideways position and rank, and stands as far back from it as its interception radius still
+// covers the share, never closer than apex_an_line_min_back; with no line it keeps its last post.
+// ACCEPTED: static and allied anti-nukes are not counted; more anti-nukes than front cells share a group.
+array<int> gAlId;
+array<string> gAlWhy;
+array<AIFloat3> gAlAt;
+array<int> gAlLogAt;
+
+bool MobAnLineOn()
+{
+	return ai.GetTunable("apex_an_line", TUNE_AN_LINE) > 0.f;
+}
+
+// The post for this unit's share of the line; false when there is no usable line, radius or post.
+bool MobAnLinePost(CCircuitUnit@ unit, AIFloat3& out post, string& out why, string& out info)
+{
+	post = Builder::gHomePos;
+	why = "home";
+	info = "";
+	if (!Builder::gHomeSet)
+		return false;
+	const float alR = Catalog::gAntiR[int(unit.circuitDef.id)];
+	if (alR <= 0.f)
+		return false;
+	array<AIFloat3> alCells;
+	AIFloat3 alFwd = Front::gFoeMid - Front::gOurMid;
+	alFwd.y = 0.f;
+	if (Front::gFoeKnown && (alFwd.SqLength2D() >= 1.f)) {
+		const uint alN = Front::gPerim.length();
+		for (uint alK = 0; (alK < alN) && (alK < Front::gEdge.length()) && (alK < Front::gMine.length()); ++alK)
+			if ((Front::gEdge[alK] == int(Front::Edge::FRONT)) && Front::gMine[alK])
+				alCells.insertLast(Front::gPerim[alK]);
+	}
+	bool alLane = false;
+	if (alCells.length() == 0) {
+		AIFloat3 alL;
+		if (!Front::LaneFront(alL))
+			return false;
+		alCells.insertLast(alL);
+		alLane = true;
+		alFwd = alL - Builder::gHomePos;
+		alFwd.y = 0.f;
+		if (alFwd.SqLength2D() < 1.f)
+			return false;
+	}
+	alFwd.SafeNormalize2D();
+	const AIFloat3 alSide(-alFwd.z, 0.f, alFwd.x);
+	// rank by id among our living land mobile anti-nukes (navy ones are posted fleet or yard)
+	uint alRank = 0, alCount = 1;
+	for (uint alQ = 0; alQ < gMaPostId.length(); ++alQ) {
+		if (gMaPostId[alQ] == int(unit.id))
+			continue;
+		CCircuitUnit@ alO = ai.GetTeamUnit(Id(gMaPostId[alQ]));
+		if (!MobAnMine(alO) || Market::IsNavyDef(int(alO.circuitDef.id)))
+			continue;   // by def, not tag (a ship with no yard is posted "base")
+		++alCount;
+		if (gMaPostId[alQ] < int(unit.id))
+			++alRank;
+	}
+	// the cells in sideways order, cut into contiguous groups, one per anti-nuke
+	array<float> alKey;
+	array<AIFloat3> alSorted;
+	for (uint alK = 0; alK < alCells.length(); ++alK) {
+		const float alS = alCells[alK].x * alSide.x + alCells[alK].z * alSide.z;
+		uint alJ = 0;
+		while ((alJ < alKey.length()) && (alKey[alJ] <= alS))
+			++alJ;
+		alKey.insertAt(alJ, alS);
+		alSorted.insertAt(alJ, alCells[alK]);
+	}
+	const uint alCellN = alSorted.length();
+	const uint alGroups = (alCount < alCellN) ? alCount : alCellN;
+	const uint alG = alRank % alGroups;
+	const uint alFrom = (alG * alCellN) / alGroups;
+	const uint alTo = ((alG + 1) * alCellN) / alGroups;
+	float alCx = 0.f, alCz = 0.f;
+	for (uint alK = alFrom; alK < alTo; ++alK) {
+		alCx += alSorted[alK].x;
+		alCz += alSorted[alK].z;
+	}
+	const float alGn = float(alTo - alFrom);
+	const AIFloat3 alC(alCx / alGn, 0.f, alCz / alGn);
+	float alW = 0.f;
+	for (uint alK = alFrom; alK < alTo; ++alK) {
+		const float alD = alSorted[alK].distance2D(alC);
+		if (alD > alW)
+			alW = alD;
+	}
+	const float alRc = alR * ai.GetTunable("apex_an_line_cover", TUNE_AN_LINE_COVER);
+	const float alMin = ai.GetTunable("apex_an_line_min_back", TUNE_AN_LINE_MIN_BACK);
+	// home already covers the share: stay home
+	bool alHomeCov = true;
+	for (uint alK = alFrom; (alK < alTo) && alHomeCov; ++alK)
+		alHomeCov = alSorted[alK].distance2D(Builder::gHomePos) <= alRc;
+	// how far the share's centre stands ahead of home along the forward axis; no post goes behind home
+	const AIFloat3 alAhead = alC - Builder::gHomePos;
+	const float alHomeBack = alAhead.x * alFwd.x + alAhead.z * alFwd.z;
+	float alBack = alMin;
+	if (alHomeCov) {
+		post = Builder::gHomePos;
+		why = "homecov";
+		alBack = (alHomeBack > 0.f) ? alHomeBack : 0.f;
+	} else {
+		why = alLane ? "lane" : "line";
+		if (alW < alRc)
+			alBack = sqrt(alRc * alRc - alW * alW);
+		else
+			why = "part";
+		if (alBack < alMin)
+			alBack = alMin;
+		if ((alHomeBack > alMin) && (alBack > alHomeBack))
+			alBack = alHomeBack;
+		post = alC - alFwd * alBack;
+		post.y = 0.f;
+		if (!OnMap(post))
+			return false;
+	}
+	int alCov = 0;
+	for (uint alK = alFrom; alK < alTo; ++alK)
+		if (alSorted[alK].distance2D(post) <= alR)
+			++alCov;
+	info = " rank=" + alRank + "/" + alCount + " cells=" + (alTo - alFrom) + "/" + alCellN + " w=" + int(alW)
+		+ " R=" + int(alR) + " back=" + int(alBack) + " cov=" + alCov + "/" + (alTo - alFrom);
+	return true;
+}
+
+// one line per unit when its post moves over 300 or its reason changes, at most every 20 s
+void MobAnLineLog(CCircuitUnit@ unit, const string& in why, const AIFloat3& in at, const string& in info)
+{
+	int alI = gAlId.find(int(unit.id));
+	if (alI < 0) {
+		gAlId.insertLast(int(unit.id));
+		gAlWhy.insertLast("");
+		gAlAt.insertLast(AIFloat3(-1.f, 0.f, -1.f));
+		gAlLogAt.insertLast(0);
+		alI = int(gAlId.length()) - 1;
+	}
+	const uint alU = uint(alI);
+	if ((ai.frame < gAlLogAt[alU]) || ((gAlWhy[alU] == why) && (gAlAt[alU].distance2D(at) <= 300.f)))
+		return;
+	gAlWhy[alU] = why;
+	gAlAt[alU] = at;
+	gAlLogAt[alU] = ai.frame + 20 * SECOND;
+	AiLog(Factory::T() + "apex: an-line t=" + ai.teamId + " id=" + unit.id + info + " at=" + int(at.x) + ","
+		+ int(at.z) + " why=" + why);
+}
+
+// The posting lists keep only living mobile anti-nukes of ours: the engine reuses unit ids, so a dead one's id read
+// alive on whatever unit took it, counted as an anti-nuke and split the line one group too many.
+int gMaPruneAt = 0;
+bool MobAnLives(int id)
+{
+	return MobAnMine(ai.GetTeamUnit(Id(id)));
+}
+void MobAnPrune()
+{
+	if (ai.frame < gMaPruneAt)
+		return;
+	gMaPruneAt = ai.frame + 5 * SECOND;
+	for (int i = int(gMaPostId.length()) - 1; i >= 0; --i) {
+		if (MobAnLives(gMaPostId[i]))
+			continue;
+		gMaPostId.removeAt(i);
+		gMaPostTag.removeAt(i);
+		if (uint(i) < gMaPostAt.length())
+			gMaPostAt.removeAt(i);
+	}
+	for (int i = int(gMaOrdId.length()) - 1; i >= 0; --i) {
+		if (MobAnLives(gMaOrdId[i]))
+			continue;
+		gMaOrdId.removeAt(i);
+		gMaOrdAt.removeAt(i);
+		gMaOrdPos.removeAt(i);
+	}
+	for (int i = int(gAlId.length()) - 1; i >= 0; --i) {
+		if (MobAnLives(gAlId[i]))
+			continue;
+		gAlId.removeAt(i);
+		gAlWhy.removeAt(i);
+		gAlAt.removeAt(i);
+		gAlLogAt.removeAt(i);
+	}
+}
+
+// null holds the unit (idle, moved to its post); a task when it guards the fleet.
+IUnitTask@ MobAnElect(CCircuitUnit@ unit)
+{
+	MobAnPrune();
+	const bool maNavy = Market::IsNavyDef(int(unit.circuitDef.id));
+	// THE POST STICKS: a unit keeps its class (front or spread, fleet or yard); a new one takes the
+	// class that is short among the living. Slots within a class go by unit id, so a death moves no one else.
+	const int maMine = gMaPostId.find(int(unit.id));
+	const string maWas = (maMine >= 0) ? gMaPostTag[uint(maMine)] : "";
+	int maFront = 0;
+	int maSpread = 0;
+	int maFleet = 0;
+	for (uint q = 0; q < gMaPostId.length(); ++q) {
+		if ((gMaPostId[q] == int(unit.id)) || !MobAnLives(gMaPostId[q]))
+			continue;
+		if (gMaPostTag[q] == "front")
+			++maFront;
+		else if ((gMaPostTag[q] == "base") || (gMaPostTag[q] == "ally"))
+			++maSpread;
+		else if (gMaPostTag[q] == "fleet")
+			++maFleet;
+	}
+	const uint maSlotId = uint(unit.id);
+	AIFloat3 maAt = Builder::gHomePos;
+	string maTag = "base";
+	if (maNavy) {
+		// the navy_max lowest-id ones alive guard the fleet; the rest wait at our yards
+		const int maFleetN = (Market::NavyValue() > 0.f)
+			? int(ai.GetTunable("apex_mobile_an_navy_max", TUNE_MOBILE_AN_NAVY_MAX)) : 0;
+		int maNavRank = 0;
+		for (uint maQ = 0; maQ < gMaPostId.length(); ++maQ) {
+			if (gMaPostId[maQ] >= int(unit.id))
+				continue;
+			CCircuitUnit@ maNv = ai.GetTeamUnit(Id(gMaPostId[maQ]));
+			if (MobAnMine(maNv) && Market::IsNavyDef(int(maNv.circuitDef.id)))
+				++maNavRank;
+		}
+		if (maNavRank < maFleetN) {
+			CCircuitUnit@ maVip = MobAnFlagship();
+			if (maVip !is null) {
+				IUnitTask@ maG = JwJoinable(aiMilitaryMgr.Enqueue(TaskF::Guard(maVip)), unit);
+				if (maG !is null) {
+					MobAnNote(unit, "fleet", maVip.GetPos(ai.frame));
+					return maG;
+				}
+			}
+		}
+		array<AIFloat3> maYards;
+		for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+			CCircuitUnit@ maF = Factory::gFacUnits[fi];
+			if ((maF is null) || (maF.circuitDef is null))
+				continue;
+			const int maFd = int(maF.circuitDef.id);
+			if (Market::IsNavyDef(maFd) || Catalog::gNeedWater[maFd])
+				maYards.insertLast(maF.GetPos(ai.frame));
+		}
+		if (maYards.length() > 0) {
+			maAt = maYards[maSlotId % maYards.length()];
+			maTag = "yard";
+		}
+	} else if (MobAnLineOn()) {   // the line; else the last post; else the squad post
+		AIFloat3 maPt;
+		string maWhy, maInfo;
+		if (MobAnLinePost(unit, maPt, maWhy, maInfo)) {
+			maAt = maPt;
+			maTag = "front";
+		} else if ((maWas == "front") && (maMine >= 0) && (uint(maMine) < gMaPostAt.length())) {
+			maAt = gMaPostAt[uint(maMine)];
+			maTag = "front";
+			maWhy = "keep";
+		} else if (MobAnFrontPost(unit, maPt)) {
+			maAt = maPt;
+			maTag = "front";
+			maWhy = "squad";
+		} else {
+			maWhy = "home";
+		}
+		MobAnLineLog(unit, maWhy, maAt, maInfo);
+	} else if (MobAnFrontOn()) {
+		AIFloat3 maPt;
+		if (MobAnFrontPost(unit, maPt)) {
+			maAt = maPt;
+			maTag = "front";
+		}
+	} else if ((maWas == "front") || ((maWas == "") && (maFront <= maSpread))) {
+		AIFloat3 maPt;
+		if ((Builder::ArmyFront(maPt) >= 0.f) && OnMap(maPt)) {
+			const float maBack = ai.GetTunable("apex_an_front_back", TUNE_AN_FRONT_BACK);
+			const float maD = maPt.distance2D(Builder::gHomePos);
+			if (maD > maBack) {
+				maPt.x += maBack / maD * (Builder::gHomePos.x - maPt.x);
+				maPt.z += maBack / maD * (Builder::gHomePos.z - maPt.z);
+			}
+			maAt = maPt;
+			maTag = "front";
+		}
+	} else {
+		array<AIFloat3> maBases;
+		maBases.insertLast(Builder::gHomePos);
+		Market::AllyStaticsSync();
+		for (uint s = 0; s < Market::gAllyStPos.length(); ++s) {
+			const int maSd = Market::gAllyStDef[s];
+			if (Catalog::gMobile[maSd] || (Catalog::gBuildsList[maSd].length() == 0))
+				continue;
+			bool maNear = false;
+			for (uint b = 0; b < maBases.length(); ++b) {
+				if (maBases[b].distance2D(Market::gAllyStPos[s]) < 2000.f) {
+					maNear = true;
+					break;
+				}
+			}
+			if (!maNear)
+				maBases.insertLast(Market::gAllyStPos[s]);
+		}
+		const uint maSlot = maSlotId % maBases.length();
+		maAt = maBases[maSlot];
+		maTag = (maSlot == 0) ? "base" : "ally";
+	}
+	MobAnNote(unit, maTag, maAt);
+	// One order per post: re-sent only when the post moved (300) or 10 s passed (an unreachable post
+	// re-ordered on every idle ask).
+	if (unit.GetPos(ai.frame).distance2D(maAt) > 400.f) {
+		const int maO = gMaOrdId.find(int(unit.id));
+		if ((maO < 0) || (gMaOrdPos[uint(maO)].distance2D(maAt) > 300.f)
+			|| (ai.frame - gMaOrdAt[uint(maO)] >= 10 * SECOND)) {
+			unit.CmdMoveTo(maAt);
+			if (maO < 0) {
+				gMaOrdId.insertLast(int(unit.id));
+				gMaOrdAt.insertLast(ai.frame);
+				gMaOrdPos.insertLast(maAt);
+			} else {
+				gMaOrdAt[uint(maO)] = ai.frame;
+				gMaOrdPos[uint(maO)] = maAt;
+			}
+		}
+	}
+	return null;
+}
+
 IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 {
 
@@ -517,6 +982,9 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		if (et !is null)
 			return NoteElect("escort", et);
 	}
+
+	if (MobAnMine(unit))   // posted, never elected into support (StockDef keeps them out of squads)
+		return NoteElect("mobile-an", JwJoinable(MobAnElect(unit), unit));
 	{
 		const int sp = (unit.circuitDef !is null) ? SpamSend(unit, unit.circuitDef) : 0;
 		if (sp > 0)
