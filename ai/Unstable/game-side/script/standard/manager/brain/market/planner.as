@@ -2506,7 +2506,10 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 			float downS = Catalog::gBuildTime[mexDef] / ((bpU > 1.f) ? bpU : 1.f);
 			if (Builder::gHomeSet && (Catalog::gSpeed[ud] > 1.f))
 				downS += pos.distance2D(Builder::gHomePos) / Catalog::gSpeed[ud];
-			const float perDeath = downS + (bodyM + handM + downS * WalkRateWith(bpU, Wage()) * gVwWalk) / y;
+			// the walking hand forgoes its lathe only for the share of the plan that waits on hands: charged the fleet's
+			// average earnings with more hands than metal, a spot living 124 s at 3.4 m/s (8x its cost) read keep 0, and
+			// seats held 30-45 open spots from minute 8 while 16 constructors built towers (4v4 Comet 12-24)
+			const float perDeath = downS + (bodyM + handM + downS * WalkRateWith(bpU, Wage()) * gVwWalk * EtaHandsShare()) / y;
 			if ((lostBest < 0.f) || (perDeath < lostBest)) {
 				lostBest = perDeath;
 				downBest = downS;
@@ -2522,7 +2525,7 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 		gPnKeepLogAt = ai.frame + 20 * SECOND;
 		AiLog("apex: pn-keep t=" + ai.teamId + " at=" + int(pos.x) + "," + int(pos.z) + " dM=" + int(dM) + " arrive=" + int(arrive)
 				+ " dps=" + formatFloat(dps, "", 0, 1) + " hp=" + int(Catalog::gHealth[mexDef]) + " cov=" + formatFloat(cov, "", 0, 2)
-				+ " life=" + int(life) + " handM=" + int(PnMexHandLossM()) + " y=" + formatFloat(y, "", 0, 2) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
+				+ " life=" + int(life) + " handM=" + int(PnMexHandLossM()) + " y=" + formatFloat(y, "", 0, 2) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " hs=" + formatFloat(EtaHandsShare(), "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
 	}
 	return cov + (1.f - cov) * keep;
 }
@@ -4624,6 +4627,13 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 		// same ships' extractors that passed the reach test still died the frame they were made, 192 of 202 (12-18)
 		if ((s > bestS) && (p.t is null) && OnMap(p.w.pos) && !ai.BuildSiteSafe(unit, p.w.pos)) {
 			++gPnUnsafeN;
+			if (ai.frame >= gPnUnsafeLogAt) {
+				gPnUnsafeLogAt = ai.frame + 10 * SECOND;
+				AiLog(Factory::T() + "apex: pn-unsafe t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + unit.circuitDef.GetName()
+					+ " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " d=" + int(at.distance2D(p.w.pos)) + " sv=" + formatFloat(p.sv, "", 0, 2)
+					+ " ourSide=" + (Military::ArcOurSide(p.w.pos) ? 1 : 0) + " foeM=" + int(ai.GetEnemyCostAt(p.w.pos, 900.f))
+					+ " thr=" + formatFloat(Builder::ThreatFor(unit, p.w.pos), "", 0, 2));
+			}
 			continue;
 		}
 		if (s > bestS) {
@@ -4636,6 +4646,7 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 }
 int gPnUnreachN = 0;
 int gPnUnsafeN = 0;
+int gPnUnsafeLogAt = 0;
 
 // The best project after the road: a closed road drops that pair for this frame and the next best is taken.
 int gPnRoadDbgAt = 0;

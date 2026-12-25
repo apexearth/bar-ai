@@ -1080,6 +1080,8 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 				}
 				if (gUse <= 0.0001f)
 					continue;
+				if (gLadderTrace && (p.makeE[j] > 0.f) && (gLadderTraceS.length() < 900))
+					gLadderTraceS += " ?" + Catalog::Def(p.def[j]).GetName() + ":" + formatFloat(sj, "", 0, 1) + "/" + formatFloat(gj, "", 0, 2) + "/" + formatFloat(raw, "", 0, 2) + "=" + formatFloat(kj, "", 0, 1);
 				if (kj < kBest) {
 					kBest = kj;
 					c = int(j);

@@ -196,6 +196,16 @@ array<float> gEffBPN(ai.GetDefCount() + 1, 0.f);
 // would admit.
 float gEffBPBigSum = 0.f;
 float gEffBPBigN = 0.f;
+// ...and one for the small generators: the hands a generator gets are ours to place. Per def, an advanced solar read
+// 85 (one hand) beside a plain solar's 217, the plan timed the plain one faster and stood 158 to v0.5.28's 50, at half
+// its energy from minute 16 (4v4 Comet 12-22)
+float gEffBPGenSum = 0.f;
+float gEffBPGenN = 0.f;
+bool IsSmallGen(int id)
+{
+	return Catalog::ValidId(id) && !Catalog::gMobile[id] && (Catalog::gMakeE[id] > 1.f) && !Catalog::gNeedGeo[id]
+		&& (Catalog::gExtractsM[id] <= 0.f) && !IsBigEnergy(Catalog::Def(id));
+}
 float EffBPFor(int defId)
 {
 	if ((defId < 0) || (defId >= int(gEffBPN.length())))
@@ -203,8 +213,13 @@ float EffBPFor(int defId)
 	// ONE RECORD FOR BIG ENERGY, as one crew rule (SiteWorkerCapFed: the whole pool, whichever reactor). Per def,
 	// the fusion's record froze at its minute-12 build once the cloakable fusion, reading the class's later and
 	// richer builds, out-timed it in the ETA: 1,545 s against 2,015, and no fusion was built again (his 10-21).
-	if ((gEffBPBigN > 0.f) && IsBigEnergy(Catalog::Def(defId)))
-		return gEffBPBigSum / gEffBPBigN;
+	// ...and the plain generators read the same lathe: the larger of the two crews we have put on a generator
+	if (IsBigEnergy(Catalog::Def(defId)) || IsSmallGen(defId)) {
+		const float big = (gEffBPBigN > 0.f) ? (gEffBPBigSum / gEffBPBigN) : 0.f;
+		const float gen = (gEffBPGenN > 0.f) ? (gEffBPGenSum / gEffBPGenN) : 0.f;
+		if ((big > 0.f) || (gen > 0.f))
+			return (big > gen) ? big : gen;
+	}
 	if (gEffBPN[defId] > 0.f)
 		return gEffBPSum[defId] / gEffBPN[defId];
 	return 0.f;
@@ -441,6 +456,10 @@ void Forget(IUnitTask@ task)
 						if (IsBigEnergy(task.buildDef)) {
 							gEffBPBigSum = gEffBPBigSum * 0.5f + Catalog::gBuildTime[did] / secs;
 							gEffBPBigN = gEffBPBigN * 0.5f + 1.f;
+						}
+						if (IsSmallGen(did)) {
+							gEffBPGenSum = gEffBPGenSum * 0.5f + Catalog::gBuildTime[did] / secs;
+							gEffBPGenN = gEffBPGenN * 0.5f + 1.f;
 						}
 					}
 				}
