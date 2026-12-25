@@ -1723,9 +1723,10 @@ def army_lost_to_towers(s: Seat):
                     rows.append((int(d.group(1)), int(d.group(2)), d.group(3), float(d.group(4)), int(d.group(5)),
                                  d.group(6)))
         _TOWER_DEATHS[m] = rows
+    foes = {o.team for o in s.foes}
     tot = tower = 0.0
     for f, team, unit, cost, atkteam, atk in _TOWER_DEATHS[m]:
-        if team != s.team or f > 20 * 1800 or atkteam < 0 or atkteam == team or _unit_facts(unit)[1]:
+        if team != s.team or f > 20 * 1800 or atkteam not in foes or _unit_facts(unit)[1]:
             continue
         tot += cost
         if _unit_facts(atk)[0] and _air(atk)[1] > 0:
