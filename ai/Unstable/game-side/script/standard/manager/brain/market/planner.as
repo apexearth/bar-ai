@@ -2553,6 +2553,15 @@ bool PnGunInReach(const AIFloat3& in pos, float r)
 	return false;
 }
 
+// THE RAID ONE SPOT FACES IS THE PARTY THAT ARRIVES THERE: the mean armed metal arriving at our extractors, once any
+// has. Sized on their whole raider fleet (480 metal a seat where 66 arrived), a light tower stopped a tenth of it, the
+// start took five guns to hold and 74% of outlying extractors stood bare (4v4 Comet vs BARb hard, 12-25)
+float PnSpotWave(float adds)
+{
+	const float m = DmArriveMean();
+	return (m > 0.f) ? m : KnotWave(adds);
+}
+
 // A GUARDED SPOT LOSES ONLY WHAT ITS GUNS CANNOT HOLD: guns standing or framed in reach, in metal against the raid
 // wave, and what the line in front lets through. Priced bare for every gun it wants, a second tower went up beside the
 // first while two extractors stood with none (his 12-16 BARb watch: turrets next to each other, the rest undefended)
@@ -2571,7 +2580,7 @@ float PnHeldAt(const AIFloat3& in at, int lightD, float lightR)
 			coverM += g2.w.mCost;
 	}
 	if (coverM > 0.f) {
-		const float wave = KnotWave(Catalog::gCostM[lightD]);
+		const float wave = PnSpotWave(Catalog::gCostM[lightD]);
 		held *= (coverM < wave) ? (1.f - coverM / wave) : 0.f;
 	}
 	return held * PnLineLets(at);
@@ -2778,7 +2787,7 @@ void PnGunNanos()
 		return;
 	PnOutUpdate();
 	KnotPrep();
-	const float waveM = KnotWave(Catalog::gCostM[lightD]);
+	const float waveM = PnSpotWave(Catalog::gCostM[lightD]);
 	const float raidK = waveM * PfTowerKill(lightD) / Catalog::gCostM[lightD];
 	const float D = waveM * PnFoeDpsPerMetal();
 	if ((D <= 0.f) || (raidK <= 0.f))
@@ -2913,7 +2922,7 @@ float PnGunStop(int gd)
 	if ((gd <= 0) || (lightD < 0) || (Catalog::gCostM[lightD] <= 0.f))
 		return 0.f;
 	const float kG = PfTowerKill(gd);
-	const float raidK = KnotWave(Catalog::gCostM[lightD]) * PfTowerKill(lightD) / Catalog::gCostM[lightD];
+	const float raidK = PnSpotWave(Catalog::gCostM[lightD]) * PfTowerKill(lightD) / Catalog::gCostM[lightD];
 	return (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
 }
 
@@ -2981,7 +2990,7 @@ void PnMexGuards()
 		// ...AND WITH THE SHARE OF THE RAID ITS OWN FIRE STOPS: credited with stopping all of it whatever it was, one light
 		// tower beat every gun on price and stood alone where the raid killed it (43 finished ones lost a game to v0.5.28's 10)
 		const array<int>@ guardGuns = PnLineGuns();
-		const float raidK = KnotWave(Catalog::gCostM[d]) * PfTowerKill(d) / Catalog::gCostM[d];
+		const float raidK = PnSpotWave(Catalog::gCostM[d]) * PfTowerKill(d) / Catalog::gCostM[d];
 		Want c;
 		float bldKept = 0.f, gain = 0.f;
 		string tr = "";
