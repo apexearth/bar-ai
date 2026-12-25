@@ -23,6 +23,8 @@ final class PnProj {
 	int askUd = -1;
 	int askStep = -1;
 	array<int> hands;   // unit ids the planner sent to it
+	float handPs = 0.f; // share of a hand's own metal lost per second at the site
+	int handPsAt = -1000000;
 	float sv = 0.f;     // the project's worth on the base's scale
 	float svA = 0.f;    // the part of it that is army: what its lathe lets the army share buy
 	float rowM = 1.f;   // its row's weight with it bought (PnRowMultFor)
@@ -4120,6 +4122,18 @@ float PnENet()
 	return gPnENet;
 }
 
+// THE HAND IS AT STAKE ON THE TRIP TOO: a site was priced for what the building loses there and never for the builder
+// sent to it, so the commander took an extractor 1,000 past his start on their half and died at it (Comet 4v4 12-24).
+// His own metal, at the loss rate the site runs, for the walk and the build, is on the job's bill.
+float PnHandRiskM(PnProj@ p, int ud, float secs)
+{
+	if (ai.frame - p.handPsAt >= 3 * SECOND) {
+		p.handPsAt = ai.frame;
+		p.handPs = OnMap(p.w.pos) ? ExpectedLossAt(p.w.pos, 1.f) : 0.f;
+	}
+	return p.handPs * Catalog::gCostM[ud] * secs;
+}
+
 float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart = false)
 {
 	float s = PnScoreRaw(p, unit, at, speed, myBP, help, asStart);
@@ -4145,12 +4159,15 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	// rocket tower at a fifth of its worth while an extractor on the ladder kept two thirds; no hand started anti-air
 	// in 14 minutes and bombers made ten passes before one stood (his 12-14 watch). The hand's own walk stays its cost.
 	float tc = w.tCost + walk * w.walkSlope + feedM;
+	const float riskM = PnHandRiskM(p, int(unit.circuitDef.id), walk + Catalog::gBuildTime[int(w.def.id)] / ((myBP > 1.f) ? myBP : 1.f));
+	const float riskS = riskM / ((gPnBuildM > 1.f) ? gPnBuildM : 1.f);
+	tc += riskM;
 	const float baseS = (gPnEtaMin < ETA_BIG) ? gPnEtaMin : 600.f;
 	// an economy project's walk is seconds added to the ladder's time to target, as the election's ETA pick read it
 	const bool onLadder = (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f);
 	const float armyS = (PnGroup(w.kind, w.spotId) == int(Brain::ARMY)) ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
-	const float s0 = onLadder ? (p.rowM * PnEtaRef(wait) / (p.eta + wait) + armyS + p.dep)
+	const float s0 = onLadder ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
 	if (!help) {
 		// A START SLOWS THE WORK ALREADY OPEN by the part of its bill the bank does not cover, over what the
@@ -4209,7 +4226,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 			}
 		}
 		if (onLadder)
-			return PnStartFed(p, myBP, p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen) + armyS + p.dep);
+			return PnStartFed(p, myBP, p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + armyS + p.dep);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		const float late = baseS / (baseS + gPnQueueS + hold);
 		const float sOut = ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv) * late;
@@ -5683,7 +5700,8 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
 		const AIFloat3 cp = unit.GetPos(ai.frame);
 		AiLog(Factory::T() + "apex: com-job t=" + ai.teamId + " " + (help ? "helps " : "starts ") + KindName(p.w.kind) + ":"
 			+ p.w.def.GetName() + " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " from=" + int(cp.x) + "," + int(cp.z)
-			+ " d=" + int(cp.distance2D(p.w.pos)) + " s=" + formatFloat(s, "", 0, 3) + " step=" + p.askStep + " src=" + p.src);
+			+ " d=" + int(cp.distance2D(p.w.pos)) + " s=" + formatFloat(s, "", 0, 3) + " step=" + p.askStep + " src=" + p.src
+			+ " riskPs=" + formatFloat(p.handPs * 1000.f, "", 0, 2));
 	}
 	// every gun started, with the purpose its site was priced for (his 12-12: guns by a lone extractor, none by an
 	// extractor with two solars)
