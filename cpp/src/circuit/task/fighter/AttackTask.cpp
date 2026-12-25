@@ -1616,7 +1616,7 @@ void CAttackTask::ApplyTargetPath(const CQueryPathSingle* query, bool viaPath)
 void CAttackTask::FallbackFrontPos()
 {
 	CCircuitAI* circuit = manager->GetCircuit();
-	circuit->GetMilitaryManager()->FillFrontPos(leader, urgentPositions);
+	circuit->GetMilitaryManager()->FillFrontPos(leader, urgentPositions, attackPower);
 	if (urgentPositions.empty()) {
 		FallbackBasePos();
 		return;

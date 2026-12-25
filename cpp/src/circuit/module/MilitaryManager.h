@@ -180,7 +180,7 @@ public:
 	// outSpot for the caller to add to.
 	bool GetGuardAnchor(const springai::AIFloat3& from, const std::vector<float>& assigned,
 			springai::AIFloat3& outPos, int& outSpot) const;
-	void FillFrontPos(CCircuitUnit* unit, F3Vec& outPositions);
+	void FillFrontPos(CCircuitUnit* unit, F3Vec& outPositions, float power = -1.f);
 	// apex_shell_answer: whoever is shooting our structures is the defenders' business (his 11-07)
 	void NoteStructFire(CCircuitUnit* unit, CEnemyInfo* attacker, int weaponId, const springai::AIFloat3& dir);
 	bool IsSheller(int enemyId) const;
@@ -352,6 +352,7 @@ public:
 	unsigned int GetGuardTaskNum() const { return defence->GetGuardTaskNum(); }
 	unsigned int ReleaseHoldPools();
 	float PoolLeaveBar(float mul);
+	int waitLogAt = 0;
 	unsigned int HoldPools();
 	unsigned int LaunchPools();
 	float HoldPoolsUpTo(float needM);

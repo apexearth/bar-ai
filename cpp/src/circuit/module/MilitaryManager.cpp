@@ -1660,7 +1660,7 @@ bool CMilitaryManager::ShellPointNear(const AIFloat3& from, AIFloat3& outPos) co
 	return best < std::numeric_limits<float>::max();
 }
 
-void CMilitaryManager::FillFrontPos(CCircuitUnit* unit, F3Vec& outPositions)
+void CMilitaryManager::FillFrontPos(CCircuitUnit* unit, F3Vec& outPositions, float power)
 {
 	outPositions.clear();
 
@@ -1698,21 +1698,52 @@ void CMilitaryManager::FillFrontPos(CCircuitUnit* unit, F3Vec& outPositions)
 	CMetalManager* metalMgr = circuit->GetMetalManager();
 	const CMetalData::Clusters& clusters = metalMgr->GetClusters();
 
-	CMetalData::PointPredicate predicate = [inflMap, metalMgr, terrainMgr, area, clusters](const int index) {
-		return ((inflMap->GetInfluenceAt(clusters[index].position) > -INFL_EPS)
+	// apex: A WAITING POINT COSTS THE FIRE THAT REACHES IT. The pool waits where it can beat what shoots at it, by the
+	// same power-against-threat comparison its targets pass; nearest to the lane alone stood it 250 elmos from their
+	// forward towers, and each unit that arrived died there alone (Comet 4v4 12-24: 4,800 metal by minute 10).
+	CThreatMap* threatMap = circuit->GetThreatMap();
+	const CDefenceData* defData = defence;
+	const CDefenceData::DefPoints& points = defence->GetDefPoints();
+	int outgunned = 0;
+	float worst = 0.f;
+	CMetalData::PointPredicate predicate = [inflMap, metalMgr, terrainMgr, area, clusters, threatMap, defData, &points,
+			power, &outgunned, &worst](const int index) {
+		if (!((inflMap->GetInfluenceAt(clusters[index].position) > -INFL_EPS)
 			&& (metalMgr->IsClusterQueued(index) || metalMgr->IsClusterFinished(index))
-			&& terrainMgr->CanMoveToPos(area, clusters[index].position));
+			&& terrainMgr->CanMoveToPos(area, clusters[index].position)))
+		{
+			return false;
+		}
+		if (power < 0.f) {
+			return true;
+		}
+		for (int idx : defData->GetDefIndices(index)) {
+			const float thr = threatMap->GetThreatAt(points[idx].position);
+			if (thr >= power) {
+				++outgunned;
+				worst = std::max(worst, thr);
+				return false;
+			}
+		}
+		return true;
 	};
 
 	CSetupManager* setupMgr = circuit->GetSetupManager();
 	int index = metalMgr->FindNearestCluster(setupMgr->GetLanePos(), predicate);
 
 	if (index >= 0) {
-		const CDefenceData::DefPoints& points = defence->GetDefPoints();
 		const CDefenceData::DefIndices& indices = defence->GetDefIndices(index);
 		for (int idx : indices) {
 			outPositions.push_back(points[idx].position);
 		}
+	}
+	if ((power >= 0.f) && (circuit->GetLastFrame() >= waitLogAt)) {
+		waitLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
+		const AIFloat3& lane = setupMgr->GetLanePos();
+		const AIFloat3 at = (index >= 0) ? clusters[index].position : AIFloat3(-1.f, 0.f, -1.f);
+		circuit->LOG("apex: wait-point t=%i power=%.1f lane=%.0f,%.0f at=%.0f,%.0f d=%.0f outgunned=%i worst=%.1f",
+				circuit->GetTeamId(), power, lane.x, lane.z, at.x, at.z,
+				(index >= 0) ? at.distance2D(lane) : -1.f, outgunned, worst);
 	}
 }
 

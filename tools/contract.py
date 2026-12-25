@@ -1695,6 +1695,44 @@ def army_off_the_line(s: Seat):
     return off / tot if tot else None
 
 
+_TOWER_DEATHS: dict = {}
+TOWER_DEATH = re.compile(r"\[BARAI_DEATH\] frame=(\d+) team=(\d+) unit=(\w+) cost=([\d.]+) .*? built=1 mob=1 "
+                         r"atkteam=(-?\d+) atk=(\S+)")
+
+
+def _unit_facts(name: str) -> tuple[bool, bool]:
+    """(is a building, is a builder) from runtime/armynet/defs.json."""
+    if "facts" not in _TOWER_DEATHS:
+        d = json.loads((REPO / "runtime" / "armynet" / "defs.json").read_text(encoding="utf-8"))
+        _TOWER_DEATHS["facts"] = {n: (bool(u.get("building")), bool(u.get("builder"))) for n, u in d["units"].items()}
+    return _TOWER_DEATHS["facts"].get(name, (False, False))
+
+
+def army_lost_to_towers(s: Seat):
+    """12-24: the enemy should lose its army against our towers, not we ours against theirs. Share of this seat's
+    army metal lost by minute 20 (finished mobile units that are not builders) whose killer was an enemy building
+    with a gun that hits ground."""
+    m = _MATCH_DIRS.get(s.match)
+    if m is None:
+        return None
+    if m not in _TOWER_DEATHS:
+        rows = []
+        with open(Path(m) / "infolog.txt", errors="replace") as fh:
+            for raw in fh:
+                if "[BARAI_DEATH]" in raw and (d := TOWER_DEATH.search(raw)):
+                    rows.append((int(d.group(1)), int(d.group(2)), d.group(3), float(d.group(4)), int(d.group(5)),
+                                 d.group(6)))
+        _TOWER_DEATHS[m] = rows
+    tot = tower = 0.0
+    for f, team, unit, cost, atkteam, atk in _TOWER_DEATHS[m]:
+        if team != s.team or f > 20 * 1800 or atkteam < 0 or atkteam == team or _unit_facts(unit)[1]:
+            continue
+        tot += cost
+        if _unit_facts(atk)[0] and _air(atk)[1] > 0:
+            tower += cost
+    return tower / tot if tot > 0 else None
+
+
 def army_idle_while_base_raided(s: Seat):
     """His 12-19 Full Metal Plate watch game: enemies were inside our base and our army stood in the middle of it
     without fighting them, packed so tight the commander could not get out. Share of our army metal inside our base
@@ -3667,6 +3705,7 @@ CHECKS = [
     ("army metal standing far from every building of our side", army_guards_nothing, "mean", 0.10, None),
     ("army metal standing in the middle of the map", army_in_the_middle, "mean", 0.05, None),
     ("minute the army first reached the enemy start nearest its own", army_reached_own_foe, "mean", 1.0, None),
+    ("share of army metal lost to enemy towers by minute 20", army_lost_to_towers, "mean", 0.05, None),
     ("army idle in our base while their army is in it", army_idle_while_base_raided, "mean", 0.10, None),  # his 12-19 FMP watch
     ("planner offers of buildings we cannot build", unbuildable_offers, "mean", 1.0, 0.0),
     ("-advanced share of gun metal after T2", adv_gun_share_neg, "mean", 0.10, None),

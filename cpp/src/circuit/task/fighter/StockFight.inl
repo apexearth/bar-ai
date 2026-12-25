@@ -625,6 +625,7 @@ bool CDefendTask::StockFindTarget()
 
 	CEnemyInfo* bestTarget = nullptr;
 	float minSqDist = std::numeric_limits<float>::max();
+	int fixedPassed = 0;
 
 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
 	enemyPositions.clear();
@@ -646,10 +647,20 @@ bool CDefendTask::StockFindTarget()
 
 		const float sqEBDist = basePos.SqDistance2D(ePos);
 		float checkPower = maxPower;
-		if (sqEBDist < sqBaseRange) {
+		// apex: THE HOME ODDS ARE FOR WHAT WALKS. Near the base a pool fights at up to four times its strength because
+		// a raider left alone goes on to the next building; a tower reaches no further for being left, so it is
+		// fought at the pool's own strength (Comet 4v4 12-24: 5,900 metal of single units into towers they built on
+		// our half by minute 12).
+		const CCircuitDef* tdef = enemy->GetCircuitDef();
+		const bool walks = (tdef == nullptr) || tdef->IsMobile();
+		if (walks && (sqEBDist < sqBaseRange)) {
 			checkPower *= 4.0f - 3.0f / baseRange * sqrtf(sqEBDist);  // 400% near base
 		}
-		if (checkPower <= threatMap->GetThreatAt(ePos)) {
+		const float eThr = threatMap->GetThreatAt(ePos);
+		if (checkPower <= eThr) {
+			if (!walks) {
+				++fixedPassed;
+			}
 			continue;
 		}
 
@@ -693,6 +704,17 @@ bool CDefendTask::StockFindTarget()
 		enemyPositions.push_back(ePos);
 	}
 
+	if (circuit->GetLastFrame() >= pickLogAt) {
+		pickLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
+		const CCircuitDef* bd = (bestTarget != nullptr) ? bestTarget->GetCircuitDef() : nullptr;
+		const AIFloat3 tp = (bestTarget != nullptr) ? AIFloat3(bestTarget->GetPos()) : AIFloat3(-1.f, 0.f, -1.f);
+		circuit->LOG("apex: stock-pick t=%i n=%u pow=%.1f at=%.0f,%.0f target=%s@%.0f,%.0f walks=%i thr=%.1f dBase=%.0f baseR=%.0f towersPassed=%i",
+				circuit->GetTeamId(), (unsigned)units.size(), maxPower, pos.x, pos.z,
+				(bd != nullptr) ? bd->GetDef()->GetName() : "-", tp.x, tp.z,
+				((bd == nullptr) || bd->IsMobile()) ? 1 : 0,
+				(bestTarget != nullptr) ? threatMap->GetThreatAt(tp) : 0.f,
+				(bestTarget != nullptr) ? basePos.distance2D(tp) : -1.f, baseRange, fixedPassed);
+	}
 	if (bestTarget != nullptr) {
 		SetTarget(bestTarget);
 		position = GetTarget()->GetPos();

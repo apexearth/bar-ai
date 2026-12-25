@@ -180,8 +180,10 @@ void CDefendTask::BirthUpdate()
 		return;
 	}
 	if (!isTargetsFound) {
-		position = anchor;
-		if (anchor.SqDistance2D(startPos) > SQUARE(DEFAULT_SLACK * 2)) {
+		// apex: with nothing to fight the pool waits at its seat's stretch of the front line (arcfront.as), not the base
+		const CCircuitAI* c = manager->GetCircuit();
+		position = (!birth && c->HasFrontPos()) ? c->GetFrontPos() : anchor;
+		if (position.SqDistance2D(startPos) > SQUARE(DEFAULT_SLACK * 2)) {
 			Fallback();
 		}
 		return;
@@ -398,7 +400,24 @@ bool CDefendTask::FindTarget()
 	const int noChaseCat = cdef->GetNoChaseCategory();
 
 	const AIFloat3& basePos = circuit->GetSetupManager()->GetBasePos();
+	// apex: A TARGET COSTS THE WALK BACK TO THE POST TOO (his 12-21 watch). Ranked by distance from where the pool
+	// stood, each kill walked it to the next nearest enemy by any of our team's buildings, step by step into the
+	// middle, and its own stretch of the line stood open the whole time
+	const AIFloat3 post = (!birth && circuit->HasFrontPos()) ? circuit->GetFrontPos() : basePos;
 	const float baseRange = circuit->GetMilitaryManager()->GetBaseDefRange();
+	// apex: OUR SIDE OF THE LINE IS OURS (his 12-21). The script stands this seat on the front line straight across from
+	// its base (front pos), aims it straight across (foe base) and puts the focus on the line itself. Anything of theirs
+	// behind that line is a target, unit or building: by our buildings only, a turret pair on an extractor they took
+	// from us was nobody's, and our squads walked around it.
+	const AIFloat3 across = circuit->GetSetupManager()->GetEnemyBoxCentre();
+	const AIFloat3 lineAt = circuit->GetMilitaryManager()->GetFocusPos();
+	AIFloat3 lineDir(across.x - post.x, 0.f, across.z - post.z);
+	const float lineLen = std::sqrt(lineDir.x * lineDir.x + lineDir.z * lineDir.z);
+	const bool lined = !birth && circuit->HasFrontPos() && (across.x >= 0.f) && (lineAt.x >= 0.f) && (lineLen > 1.f);
+	if (lined) {
+		lineDir.x /= lineLen;
+		lineDir.z /= lineLen;
+	}
 	const float sqBaseRange = SQUARE(baseRange);
 
 	CEnemyInfo* bestTarget = nullptr;
@@ -437,6 +456,7 @@ bool CDefendTask::FindTarget()
 	float detachThreat = .0f;
 	const bool catchOn = (circuit->GetTunable("apex_open_race", 0.f) > 0.f) && !IsStockTask();
 	SChaseStat& chase = ChaseStat(circuit);
+	int pickCand = 0, pickStrong = 0;
 	for (auto& kv : enemies) {
 		CEnemyInfo* enemy = kv.second;
 		if (enemy->IsHidden() || (enemy->GetTasks().size() > 2)) {
@@ -454,12 +474,14 @@ bool CDefendTask::FindTarget()
 			if ((anchor.SqDistance2D(ePos) > SQUARE(r)) || !terrainMgr->CanMoveToPos(area, ePos)) {
 				continue;
 			}
-		} else if ((inflMap->GetAllyDefendInflAt(ePos) < INFL_EPS)
+		} else if (((inflMap->GetAllyDefendInflAt(ePos) < INFL_EPS)
+				&& (!lined || ((ePos.x - lineAt.x) * lineDir.x + (ePos.z - lineAt.z) * lineDir.z > 0.f)))
 			|| !terrainMgr->CanMoveToPos(area, ePos))
 		{
 			continue;
 		}
 
+		++pickCand;
 		const float sqEBDist = basePos.SqDistance2D(ePos);
 		// apex_pool_leash: a gathering pool does not chase past its own staging line
 		// (his "units must not trickle"): 79% of the army lost on their side died in this task.
@@ -473,6 +495,7 @@ bool CDefendTask::FindTarget()
 		}
 		const float eThreat = threatMap->GetThreatAt(ePos);
 		if (!birth && (checkPower <= eThreat)) {
+			++pickStrong;
 			continue;
 		}
 		const bool petty = !birth && !detached && (units.size() > 1)
@@ -530,10 +553,11 @@ bool CDefendTask::FindTarget()
 			}
 			continue;
 		}
-		float score = sqDist;
+		const float back = ePos.distance2D(post);
+		float score = SQUARE(std::sqrt(sqDist) + back);
 		if (tv && (edef != nullptr) && (FireAt(fire, edef) > 0.f)) {
 			const float killS = EnemyHp(enemy) / FireAt(fire, edef);
-			score = SQUARE((std::sqrt(sqDist) + killS * ourSpeed) / std::max(TargetWorth(fire, enemy, killS), 1.f));
+			score = SQUARE((std::sqrt(sqDist) + back + killS * ourSpeed) / std::max(TargetWorth(fire, enemy, killS), 1.f));
 		}
 		if (catchOn) {
 			score /= SQUARE(catchP);
@@ -545,6 +569,15 @@ bool CDefendTask::FindTarget()
 		enemyPositions.push_back(ePos);
 	}
 
+	if (frame >= pickLogAt) {
+		pickLogAt = frame + FRAMES_PER_SEC * 20;
+		const AIFloat3 tp = (bestTarget != nullptr) ? AIFloat3(bestTarget->GetPos()) : AIFloat3(-1.f, 0.f, -1.f);
+		circuit->LOG("apex: defend-pick t=%i n=%u pow=%.0f at=%.0f,%.0f post=%.0f,%.0f lined=%i cand=%i strong=%i petty=%i leash=%i target=%s@%.0f,%.0f",
+				circuit->GetTeamId(), (unsigned)units.size(), attackPower, pos.x, pos.z, post.x, post.z, lined ? 1 : 0,
+				pickCand, pickStrong, pettySkipped, leashSkipped,
+				((bestTarget != nullptr) && (bestTarget->GetCircuitDef() != nullptr)) ? bestTarget->GetCircuitDef()->GetDef()->GetName() : "-",
+				tp.x, tp.z);
+	}
 	if (detached && (bestTarget != nullptr)) {
 		detachUntil = std::max(detachUntil, frame + FRAMES_PER_SEC * 10);
 	}
@@ -658,7 +691,7 @@ void CDefendTask::ApplyTargetPath(const CQueryPathMulti* query)
 void CDefendTask::FallbackFrontPos()
 {
 	CCircuitAI* circuit = manager->GetCircuit();
-	circuit->GetMilitaryManager()->FillFrontPos(leader, urgentPositions);
+	circuit->GetMilitaryManager()->FillFrontPos(leader, urgentPositions, attackPower);
 	if (urgentPositions.empty()) {
 		FallbackBasePos();
 		return;
