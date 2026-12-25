@@ -546,6 +546,9 @@ const float TUNE_SHIELD_COVER_FRAC = 0.5f;
 // SHIELD_URGENCY: multiplier on the bombardment arrival rate, the plasma twin
 //   of AA_URGENCY. Replaces an undocumented literal x4. See docs/tunables.md.
 const float TUNE_SHIELD_URGENCY = 1.f;
+const float TUNE_SHIELD_FRONT = 1.f;   // apex-patch (local) 103: while their long-range guns are known or firing, domes go on the rim toward them, stacked by guns in reach; 0 = stock
+const float TUNE_SHIELD_SHELL_M = 4600.f;   // apex-patch (local) 103: enemy super-weapon metal in reach per dome wanted (one LRPC)
+const float TUNE_SHIELD_STACK_MAX = 4.f;   // apex-patch (local) 103: most domes at one stretch of front
 
 // [toggle 0/1] -- Stuck units get an unblock nudge (reclaim/move of what pins
 //   them); 0 disables.
