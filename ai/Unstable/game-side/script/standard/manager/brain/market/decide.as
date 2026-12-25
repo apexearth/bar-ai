@@ -2171,6 +2171,391 @@ bool EcoOnly()
 	return ai.GetTunable("apex_eco_only", TUNE_ECO_ONLY) > 0.f;
 }
 
+// The rules that rebuild a lost lab at once ask for zero plants of any kind, so a seat left with only an air plant
+// prices its next ground lab as an ordinary extra line. Once a ground army plant of ours has stood and none stands or
+// rises, a free hand that can build one takes it first when the bank covers it.
+int gGpfSeenAt = -1;     // last frame a ground army plant of ours stood or was being built; -1 never
+int gGpfLastDef = -1;   // the ground army plant seen standing last
+int gGpfLogAt = 0;
+int gGpfTakes = 0;
+int gGpfComWait = 0;     // no site for him / for another hand: the search is not repeated before this frame
+int gGpfHandWait = 0;
+
+bool GpfHasLine()
+{
+	for (uint i = 0; i < Factory::gFacUnits.length(); ++i) {
+		CCircuitUnit@ f = Factory::gFacUnits[i];
+		if ((f !is null) && (f.circuitDef !is null) && GroundArmyPlant(int(f.circuitDef.id))) {
+			gGpfLastDef = int(f.circuitDef.id);
+			return true;
+		}
+	}
+	for (uint i = 0; i < Requests::gLive.length(); ++i) {
+		IUnitTask@ t = Requests::gLive[i];
+		if ((t is null) || t.IsDead() || (t.buildDef is null) || !GroundArmyPlant(int(t.buildDef.id)))
+			continue;
+		if (Requests::Workers(t) > 0)
+			return true;
+	}
+	return false;
+}
+
+Want@ GpfHold(CCircuitUnit@ unit, const string& in why)
+{
+	if (ai.frame >= gGpfLogAt) {
+		gGpfLogAt = ai.frame + 15 * SECOND;
+		AiLog("apex: ground-first t=" + ai.teamId + " hold=" + why + " " + unit.circuitDef.GetName() + " #" + unit.id
+			+ " gap=" + ((ai.frame - gGpfSeenAt) / SECOND) + "s bank=" + int(Eco::MCur()));
+	}
+	return null;
+}
+
+// Where the market would put it, then the base interior, then home: the first the asker may and can work at. `inside`
+// takes the one nearest home of all that pass: a plant wanted for its constructors has no business at the front.
+bool GpfSite(CCircuitUnit@ unit, CCircuitDef@ def, bool isComm, bool inside, Want@ w, string& out no)
+{
+	no = "";
+	const int uid = int(unit.circuitDef.id);
+	CCircuitDef@ mover = Catalog::Def(uid);
+	const bool comHome = isComm && Builder::gHomeSet && (ai.GetTunable("apex_com_home_assist", TUNE_COM_HOME_ASSIST) > 0.f);
+	const AIFloat3 inner = InteriorSite(EcoSiteFor(unit), mover);
+	array<AIFloat3> at;
+	at.insertLast(LatheSite(def, mover, inner));
+	at.insertLast(inner);
+	if (Builder::gHomeSet)
+		at.insertLast(Builder::gHomePos);
+	const bool nearest = inside && Builder::gHomeSet;
+	AIFloat3 best;
+	float bestD = -1.f;
+	w.kind = WK_PLANT;
+	@w.def = def;
+	for (uint k = 0; k < at.length(); ++k) {
+		if (!OnMap(at[k])) {
+			no += " off";
+			continue;
+		}
+		// The executor moves the ask the same way, so the tests below read the site it will really stand on.
+		w.pos = PlantNudge(def, mover, at[k]);
+		if (!OnMap(w.pos))
+			no += " off";
+		else if (Builder::SiteHot(w.pos))
+			no += " hot";
+		else if (RecentlyRefused(unit, w))
+			no += " refused";
+		else if (ComLeashed(unit, w, w.pos)
+			|| (comHome && (w.pos.distance2D(Builder::gHomePos) > COM_HOME_REACH)))
+			no += " leash";
+		else if (!Catalog::gFlyer[uid] && !ReachableBy(mover, w.pos))
+			no += " unreach";
+		else if (!nearest)
+			return true;
+		else {
+			const float dist = w.pos.distance2D(Builder::gHomePos);
+			if ((bestD < 0.f) || (dist < bestD)) {
+				bestD = dist;
+				best = w.pos;
+			}
+		}
+	}
+	if (bestD < 0.f)
+		return false;
+	w.pos = best;
+	return true;
+}
+
+// The executor sends the asker to a live order of the same plant wherever that stands, so the site tested above is not
+// always the one he walks to: a plant already ordered past the commander's leash is not his to ask for.
+bool GpfComLiveFar(CCircuitUnit@ unit, int d)
+{
+	const bool home = Builder::gHomeSet && (ai.GetTunable("apex_com_home_assist", TUNE_COM_HOME_ASSIST) > 0.f);
+	for (uint i = 0; i < Requests::gLive.length(); ++i) {
+		IUnitTask@ t = Requests::gLive[i];
+		if ((t is null) || t.IsDead() || (t.buildDef is null) || (int(t.buildDef.id) != d))
+			continue;
+		const AIFloat3 at = t.GetBuildPos();
+		if (!OnMap(at))
+			continue;
+		Want w;
+		w.kind = WK_PLANT;
+		@w.def = t.buildDef;
+		w.pos = at;
+		if (ComLeashed(unit, w, at) || (home && (at.distance2D(Builder::gHomePos) > COM_HOME_REACH)))
+			return true;
+	}
+	return false;
+}
+
+// Its price: never below the winner it is put ahead of.
+void GpfPrice(CCircuitUnit@ unit, CCircuitDef@ def, float walk, array<Want@>@ ranked, Want@ w)
+{
+	const AIFloat3 site = w.pos;
+	const float spare = SpareMetalRate();
+	ValueOf(int(def.id), (spare > 1.f) ? spare : 1.f, walk, Catalog::gBuildPower[int(unit.circuitDef.id)], w);
+	w.kind = WK_PLANT;
+	@w.def = def;
+	w.pos = site;
+	if (w.value < 0.5f)
+		w.value = 0.5f;
+	if ((ranked.length() > 0) && (ranked[0].value > w.value))
+		w.value = ranked[0].value;
+}
+
+Want@ GroundPlantFirst(CCircuitUnit@ unit, array<Want@>@ ranked)
+{
+	if (GpfHasLine()) {
+		gGpfSeenAt = ai.frame;
+		return null;
+	}
+	// Scrapped by our own hand (want_reclaim.as: walled in, in a lane, outgrown), not lost to the enemy: the market
+	// decides as before, until a ground plant stands again.
+	if ((gGpfSeenAt >= 0) && (gGpfLastDef > 0) && (gGpfLastDef < int(gDefRetiredAt.length()))
+		&& (gDefRetiredAt[gGpfLastDef] > 0) && (gGpfSeenAt - gDefRetiredAt[gGpfLastDef] < 3 * MINUTE)) {
+		AiLog("apex: ground-first t=" + ai.teamId + " off=scrapped " + Catalog::Def(gGpfLastDef).GetName());
+		gGpfSeenAt = -1;
+	}
+	if ((gGpfSeenAt < 0) || (Factory::gFacUnits.length() == 0) || !Base::gAnchorFinal
+		|| EcoOnly() || EcoQuiet() || LandLocked())
+		return null;
+	const bool isComm = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
+	if (ai.frame < (isComm ? gGpfComWait : gGpfHandWait))
+		return null;
+	const int uid = int(unit.circuitDef.id);
+	const array<int>@ builds = Catalog::BuildsOf(uid);
+	int best = -1;
+	float bestS = 0.f;
+	bool can = false, far = false;
+	for (uint i = 0; i < builds.length(); ++i) {
+		const int d = builds[i];
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gSub[d] || Catalog::gFloater[d]
+			|| !GroundArmyPlant(d) || StrikeHoldsPlant(d) || Builder::AbortBackoff(d))
+			continue;
+		if (PlantTier(d) >= 3)
+			continue;   // a gantry is no quick replacement, and one rising would hold every cheaper lab back
+		if (isComm && GpfComLiveFar(unit, d)) {
+			far = true;
+			continue;
+		}
+		can = true;
+		const float cost = Catalog::gCostM[d];
+		if ((cost < 1.f) || (Eco::MCur() < cost))
+			continue;
+		const float s = LineTerrainMul(d) * RecordLineMul(d) * FoeTierPlantMul(d) * Builder::PlantSiteOdds(d) / cost;
+		if (s > bestS) {
+			bestS = s;
+			best = d;
+		}
+	}
+	if (!can)
+		return far ? GpfHold(unit, "live-far") : null;
+	if (best < 0)
+		return GpfHold(unit, "bank");
+	CCircuitDef@ def = Catalog::Def(best);
+	Want w;
+	string no;
+	if (!GpfSite(unit, def, isComm, false, w, no)) {
+		if (isComm)
+			gGpfComWait = ai.frame + 10 * SECOND;
+		else
+			gGpfHandWait = ai.frame + 10 * SECOND;
+		return GpfHold(unit, "site:" + no);
+	}
+	// A hand far out leaves the job to one nearer home for the first minute.
+	const float walk = WalkSecTo(unit, w.pos);
+	if ((walk > 60.f) && (ai.frame - gGpfSeenAt < 60 * SECOND))
+		return GpfHold(unit, "walk");
+	GpfPrice(unit, def, walk, ranked, w);
+	const AIFloat3 site = w.pos;
+	// One ask at a time, as below.
+	gGpfComWait = ai.frame + 3 * SECOND;
+	gGpfHandWait = ai.frame + 3 * SECOND;
+	++gGpfTakes;
+	AiLog("apex: ground-first t=" + ai.teamId + " take=" + gGpfTakes + " " + def.GetName() + " by " + unit.circuitDef.GetName()
+		+ " #" + unit.id + " at=" + int(site.x) + "," + int(site.z) + " walk=" + int(walk) + "s gap="
+		+ ((ai.frame - gGpfSeenAt) / SECOND) + "s bank=" + int(Eco::MCur()) + " facs=" + Factory::gFacUnits.length()
+		+ ((no.length() > 0) ? (" skipped:" + no) : ""));
+	return w;
+}
+
+// Without the extra-units option only first-tier constructors list a construction turret, but HandsDominated reads a
+// T2 plant's constructors as better at everything, so a seat left with those never buys its turret builders back.
+// With a ground plant standing, the bank full and those builders gone, a free hand takes the cheapest plant that
+// makes them first.
+array<int> gThfHandDef;   // per def: 0 unknown, 1 a mobile builder that lists a land turret, 2 no
+array<int> gThfPlantDef;  // per def: 0 unknown, 1 a plant that makes one, 2 no
+int gThfAt = -1000;
+int gThfHands = 0;
+int gThfSince = -1;       // bank full and turret builders short since this frame; -1 not so
+int gThfLogAt = 0;
+int gThfTakes = 0;
+int gThfComWait = 0;
+int gThfHandWait = 0;
+// Only a frame ends the wait, or an order taken and dropped would restart it each time. An order not begun holds the
+// rule back while it is young, or for as long after this rule sent a hand.
+const int THF_START = 90 * SECOND;
+int gThfTakeAt = -100000;
+bool gThfPending = false;
+bool gThfStale = false;   // an older order, manned and not begun, was passed over
+
+bool ThfHandDef(int d)
+{
+	if (int(gThfHandDef.length()) <= Catalog::gDefCount)
+		gThfHandDef.resize(uint(Catalog::gDefCount + 1));
+	if (gThfHandDef[d] == 0) {
+		bool yes = false;
+		if (Catalog::gMobile[d] && Catalog::gBuilder[d]) {
+			const array<int>@ b = Catalog::gBuildsList[d];
+			for (uint i = 0; (i < b.length()) && !yes; ++i)
+				yes = Catalog::gAvailable[b[i]] && IsLatheDef(b[i]) && !Catalog::gFloater[b[i]] && !Catalog::gSub[b[i]];
+		}
+		gThfHandDef[d] = yes ? 1 : 2;
+	}
+	return gThfHandDef[d] == 1;
+}
+
+bool ThfPlantDef(int d)
+{
+	if (int(gThfPlantDef.length()) <= Catalog::gDefCount)
+		gThfPlantDef.resize(uint(Catalog::gDefCount + 1));
+	if (gThfPlantDef[d] == 0) {
+		bool yes = false;
+		if (!Catalog::gMobile[d]) {
+			const array<int>@ b = Catalog::gBuildsList[d];
+			for (uint i = 0; (i < b.length()) && !yes; ++i)
+				yes = Catalog::gAvailable[b[i]] && ThfHandDef(b[i]);
+		}
+		gThfPlantDef[d] = yes ? 1 : 2;
+	}
+	return gThfPlantDef[d] == 1;
+}
+
+// Once a second: is the bank full while the turret builders are gone and nothing brings them back?
+void ThfCensus()
+{
+	if (ai.frame - gThfAt < SECOND)
+		return;
+	gThfAt = ai.frame;
+	gThfPending = false;
+	gThfStale = false;
+	bool on = (Eco::MStor() > 1.f) && (Eco::MCur() >= 0.9f * Eco::MStor());
+	if (on) {
+		gThfHands = 0;
+		for (int d = 1; (d <= Catalog::gDefCount) && (d < int(gOwnCount.length())); ++d) {
+			if ((gOwnCount[d] > 0) && ThfHandDef(d))
+				gThfHands += gOwnCount[d];
+		}
+		on = gThfHands <= 1;
+	}
+	for (uint i = 0; on && (i < Factory::gFacUnits.length()); ++i) {
+		CCircuitUnit@ f = Factory::gFacUnits[i];
+		if ((f !is null) && (f.circuitDef !is null) && ThfPlantDef(int(f.circuitDef.id)))
+			on = false;
+	}
+	for (uint i = 0; on && (i < Requests::gLive.length()); ++i) {
+		IUnitTask@ t = Requests::gLive[i];
+		if ((t is null) || t.IsDead() || (t.buildDef is null) || !ThfPlantDef(int(t.buildDef.id))
+			|| (Requests::Workers(t) == 0))
+			continue;
+		if (t.target !is null)
+			on = false;
+		else if ((i >= Requests::gLiveAt.length()) || (ai.frame - Requests::gLiveAt[i] <= THF_START)
+			|| (ai.frame - gThfTakeAt <= THF_START))
+			gThfPending = true;
+		else
+			gThfStale = true;
+	}
+	if (!on)
+		gThfSince = -1;
+	else if (gThfSince < 0)
+		gThfSince = ai.frame;
+}
+
+Want@ ThfHold(CCircuitUnit@ unit, const string& in why)
+{
+	if (ai.frame >= gThfLogAt) {
+		gThfLogAt = ai.frame + 15 * SECOND;
+		AiLog("apex: hands-first t=" + ai.teamId + " hold=" + why + " " + unit.circuitDef.GetName() + " #" + unit.id
+			+ " hands=" + gThfHands + " full=" + ((ai.frame - gThfSince) / SECOND) + "s bank=" + int(Eco::MCur()));
+	}
+	return null;
+}
+
+Want@ TurretHandsFirst(CCircuitUnit@ unit, array<Want@>@ ranked)
+{
+	// No ground plant at all is GroundPlantFirst's case.
+	if ((gGpfSeenAt != ai.frame) || !Base::gAnchorFinal || EcoOnly() || EcoQuiet() || LandLocked())
+		return null;
+	ThfCensus();
+	if ((gThfSince < 0) || (ai.frame - gThfSince < 20 * SECOND))
+		return null;
+	if (gThfPending)
+		return ThfHold(unit, "order");
+	// A hand already on such an order keeps it.
+	IUnitTask@ job = unit.task;
+	if ((job !is null) && !job.IsDead() && (job.buildDef !is null) && ThfPlantDef(int(job.buildDef.id)))
+		return null;
+	const bool isComm = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask);
+	if (ai.frame < (isComm ? gThfComWait : gThfHandWait))
+		return null;
+	const array<int>@ builds = Catalog::BuildsOf(int(unit.circuitDef.id));
+	int best = -1;
+	float bestS = 0.f;
+	bool can = false, far = false;
+	for (uint i = 0; i < builds.length(); ++i) {
+		const int d = builds[i];
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || Catalog::gSub[d] || Catalog::gFloater[d]
+			|| !ThfPlantDef(d) || (PlantTier(d) > 1) || StrikeHoldsPlant(d) || Builder::AbortBackoff(d))
+			continue;
+		if (AirPlant(d) && (ai.frame - gThfSince < 60 * SECOND))
+			continue;
+		// Scrapped by our own hand a moment ago: not raised again at once.
+		if ((d < int(gDefRetiredAt.length())) && (gDefRetiredAt[d] > 0) && (ai.frame - gDefRetiredAt[d] < 3 * MINUTE))
+			continue;
+		if (isComm && GpfComLiveFar(unit, d)) {
+			far = true;
+			continue;
+		}
+		can = true;
+		const float cost = Catalog::gCostM[d];
+		if ((cost < 1.f) || (Eco::MCur() < cost))
+			continue;
+		const float s = (AirPlant(d) ? 1.f : LineTerrainMul(d)) * Builder::PlantSiteOdds(d) / cost;
+		if (s > bestS) {
+			bestS = s;
+			best = d;
+		}
+	}
+	if (!can)
+		return far ? ThfHold(unit, "live-far") : null;
+	if (best < 0)
+		return ThfHold(unit, "bank");
+	CCircuitDef@ def = Catalog::Def(best);
+	Want w;
+	string no;
+	if (!GpfSite(unit, def, isComm, true, w, no)) {
+		if (isComm)
+			gThfComWait = ai.frame + 10 * SECOND;
+		else
+			gThfHandWait = ai.frame + 10 * SECOND;
+		return ThfHold(unit, "site:" + no);
+	}
+	const float walk = WalkSecTo(unit, w.pos);
+	if ((walk > 60.f) && (ai.frame - gThfSince < 80 * SECOND))
+		return ThfHold(unit, "walk");
+	GpfPrice(unit, def, walk, ranked, w);
+	// One ask at a time: the site search marks ground, and a hand kept on its job a moment longer asks again at once.
+	gThfComWait = ai.frame + 3 * SECOND;
+	gThfHandWait = ai.frame + 3 * SECOND;
+	gThfTakeAt = ai.frame;
+	++gThfTakes;
+	AiLog("apex: hands-first t=" + ai.teamId + " take=" + gThfTakes + " " + def.GetName() + " by " + unit.circuitDef.GetName()
+		+ " #" + unit.id + " at=" + int(w.pos.x) + "," + int(w.pos.z) + " walk=" + int(walk) + "s hands=" + gThfHands
+		+ " home=" + (Builder::gHomeSet ? int(w.pos.distance2D(Builder::gHomePos)) : -1)
+		+ " full=" + ((ai.frame - gThfSince) / SECOND) + "s bank=" + int(Eco::MCur()) + "/" + int(Eco::MStor())
+		+ " facs=" + Factory::gFacUnits.length() + (gThfStale ? " stale" : "")
+		+ ((no.length() > 0) ? (" skipped:" + no) : ""));
+	return w;
+}
+
 IUnitTask@ Decide(CCircuitUnit@ unit)
 {
 	if ((unit is null) || !unit.circuitDef.IsBuilder() || !unit.circuitDef.IsMobile())
@@ -3475,6 +3860,22 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			ranked.insertAt(0, aw);
 			if (rushCom) ++gComRushAssist; else ++gConRushAssist;
 			why = "rushlab";
+		}
+	}
+	// After every hoist, below the emergencies and the commander's own safety.
+	if (!aaPanic && !superPush && !convertPush && (why != "estall") && (why != "aa") && (why != "defpanic")
+		&& (why != "penned") && (why != "cover") && (why != "comself") && (why != "comstay"))
+	{
+		Want@ gpf = GroundPlantFirst(unit, ranked);
+		if (gpf !is null) {
+			ranked.insertAt(0, gpf);
+			why = "groundlab";
+		} else {
+			Want@ thf = TurretHandsFirst(unit, ranked);
+			if (thf !is null) {
+				ranked.insertAt(0, thf);
+				why = "handslab";
+			}
 		}
 	}
 	Want@ top = (ranked.length() > 0) ? ranked[0] : null;

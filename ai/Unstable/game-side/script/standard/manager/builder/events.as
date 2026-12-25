@@ -389,10 +389,12 @@ void UnitRemovedInner(CCircuitUnit@ unit, Unit::UseAs usage)
 
 void AiLoad(IStream& istream)
 {
+	Main::HomeLoad(istream);
 }
 
 void AiSave(OStream& ostream)
 {
+	Main::HomeSave(ostream);
 }
 
 }  // namespace Builder
