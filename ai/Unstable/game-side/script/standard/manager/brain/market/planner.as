@@ -1616,6 +1616,18 @@ int PnConsNeed()
 			genRaw += g;
 			genM += g * (OnMap(p.w.pos) ? StreamSurvival(p.w.pos) : 1.f);
 		}
+		// ...AND SO DOES AN UPGRADE AHEAD, by the yield it adds: left at today's income, the plan sized its hands as if no
+		// upgrade paid, and advanced constructors level at minute 12 stood at a sixth to a half of the opponents' by
+		// minute 24, the upgraded extractors with them (13-15 to 23-33, four 4v4 Comet games 12-25)
+		if (p.w.kind == WK_MEXUP) {
+			const int upLi = LedgerFind(p.w.spotId);
+			if ((upLi >= 0) && (Catalog::gExtractsM[d] > gLExtract[upLi])) {
+				const float g = gLIncome[upLi] * IncomeMult() * (Catalog::gExtractsM[d] - gLExtract[upLi]) * left
+						* (1.f - Brain::TargetShare(Brain::ARMY));
+				genRaw += g;
+				genM += g * (OnMap(p.w.pos) ? StreamSurvival(p.w.pos) : 1.f);
+			}
+		}
 		// ...AT THE CREW IT HOLDS: one hand's time on the plan's longest job stretched the whole list to 840-900 s while its
 		// metal came in 130-150 s, and 9-27 hands read as owed against 47-186 by the metal (Full Metal Plate 12-19)
 		const float lc = Catalog::gBuildTime[d] * left / ((p.crew > bpc) ? p.crew : bpc);
