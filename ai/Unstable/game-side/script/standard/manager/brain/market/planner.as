@@ -1452,8 +1452,14 @@ void PnScaleOne(PnProj@ p)
 			p.sv += PnRowMultFor(ge, gPnRowC[ge]) * (PnEtaRef(0.f) / p.eta);
 		}
 	} else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
+		// A GUN'S SITE RANKS WITHIN ITS ROW BY WHAT IT KEEPS: the ladder's time moves a few percent whatever a gun guards, so
+		// every site read the row's whole weight (2.8 and 0.5 both 1.32), the shortest walk won and each seat stood 5.4 guns
+		// at home by minute 5 while 27-42 extractors a game fell by minute 12 (five 4v4 Comet games, 12-25)
+		const int pk = PnCat(p.w);
+		const float bq = (pk >= 0) ? gPnBestK[pk] : gPnBest[g];
+		const float within = ((p.w.kind == WK_PROTECT) && (bq > 0.f)) ? (p.w.value / bq) : 1.f;
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
-				? PnUnlockSv(p, p.eta) : (p.rowM * (PnEtaRef(0.f) / p.eta) + p.svA);
+				? PnUnlockSv(p, p.eta) : (p.rowM * within * (PnEtaRef(0.f) / p.eta) + p.svA);
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
