@@ -244,6 +244,13 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 |---|---|---|---|---|---|---|
 | 2026-12-22 | [PR #15 131 defence pricing vs v0.5.28, 4v4](pr15-131/2026-12-22-pr-15-131-defence-pricing-vs-v0-5-28-4v4.md) | 12 | 0-0 | 8-4 | x1.31 | Mechanism works, no measured gain. Our defence metal at 12/20 min: REL 13.1k/24.9k, P1 11.3k/21.0k, P12 11.4k/24.1k; economy metal did not rise (REL 19.4k/50.6k, P1 18.4k/45.9k, P12 19.6k/50.9k). Income at 20 min ours/theirs REL 381/327, P1 404/302, P12 433/348, inside the seed noise. No crash or script error; all games hit the cap. |
 
+## pr15-air-def
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-23 | [PR #15 defence group (90 LRPC, 99 anti-nuke, 103 front shields) vs v0.5.28](pr15-air-def/2026-12-23-pr-15-defence-group-90-lrpc-99-anti-nuke-103-front-shields-v.md) | 36 | 5-2 | 17-12 | x1.44 | Isthmus 8v8 margin paired with main: +0 -50+-93, +50 -177+-451 (8 seeds each), +100 -389+-895 (4 seeds). Small maps 5W 2L 9D vs main 4W 3L 9D. Metal lost to nukes 127k vs 49k at +50, 730k vs 1190k at +100. Metal built matches main. No crash. Merged at apexearth's word 12-24. |
+| 2026-12-23 | [PR #15 air group (10 escorts, 20 scouts, 60 fighter defence) vs v0.5.28](pr15-air-def/2026-12-23-pr-15-air-group-10-escorts-20-scouts-60-fighter-defence-vs-v.md) | 36 | 2-0 | 23-11 | x1.18 | Isthmus 8v8 margin paired with main: +0 -4+-139, +50 +314+-355 (8 seeds each), +100 -1234+-245 (4 seeds, trade -368k). Small maps 2W 0L 14D vs main 4W 3L 9D. Raid defence fired 220 times at +100, rarely below. Metal built matches main. No crash. Merged at apexearth's word 12-24. |
+
 ## pr15-cpp
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
