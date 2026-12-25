@@ -155,6 +155,7 @@ bool gFrameHook = false;
 void AiUpdate()  // SlowUpdate, every 30 frames with initial offset of skirmishAIId
 {
 	Trial::Tick();
+	ReplayLoaded();
 	if (gFrameHook)
 		return;
 	for (int c = 0; c < UP_CHUNKS; ++c)
@@ -166,6 +167,7 @@ bool gCycleRun = true;
 void AiFrame()
 {
 	gFrameHook = true;
+	ReplayLoaded();
 	const int span = 30 / UP_CHUNKS;
 	int ph = (ai.frame - ai.skirmishAIId) % 30;
 	if (ph < 0)
@@ -383,6 +385,221 @@ void UnitFinishedInner(CCircuitUnit@ unit, bool produced = true)
 				Military::gBaseExtent = dEx;
 		}
 	}
+}
+
+// While a save loads (IsLoadSave) the DLL sends the script neither "unit added" nor "unit finished" for the units
+// that already stand, so the commander, the home, the plants and every own count would start from nothing. Both
+// are replayed once, on the first tick of a loaded game; a new game ticks first at frame 0 and switches it off.
+// Not replayed: Brain::NoteSpend, a ledger of recent spending, and the farm anchor, which the base plan sets.
+const float REPLAY_BASE_R = 1500.f;
+int gReplayStage = 0;        // 0 not looked yet, 1 home next, 2 units, 3 over
+int gReplayUntil = -1;
+uint gReplayAt = 0;
+array<int> gReplayIds;       // ids, not handles: a handle is not nulled on death
+bool gReplayFarm = false;    // the farm flag as it stood; held up meanwhile
+int gReplayPlants = 0;
+int gReplayTurrets = 0;
+int gReplayMexes = 0;
+int gReplayStatics = 0;
+
+// The DLL's own test for a plant: static, and builds something mobile.
+bool ReplayPlantDef(int d)
+{
+	if (Catalog::gMobile[d] || !Catalog::gBuilder[d])
+		return false;
+	for (uint i = 0; i < Catalog::gBuildsList[d].length(); ++i) {
+		if (Catalog::gMobile[Catalog::gBuildsList[d][i]])
+			return true;
+	}
+	return false;
+}
+
+void ReplayCollect()
+{
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		CCircuitDef@ cdef = Catalog::Def(d);
+		if ((cdef is null) || (cdef.count <= 0))
+			continue;
+		// finished units only: what is still being built reports itself later
+		array<CCircuitUnit@>@ us = ai.GetOwnUnitsOfDef(cdef, AIFloat3(0.f, 0.f, 0.f), 0.f);
+		for (uint i = 0; (us !is null) && (i < us.length()); ++i) {
+			if ((us[i] !is null) && !WasFinished(int(us[i].id)))
+				gReplayIds.insertLast(int(us[i].id));
+		}
+	}
+}
+
+// The home is the start position, or where RehomeUpdate moved it, and nothing in a loaded game tells it. It is
+// written at the end of the bot's part of the save; an older save ends there, the mark does not match, and
+// ReplayHome guesses.
+const int HOME_MARK = 1213156657;
+bool gHomeInSave = false;
+bool gHomeSavedPlant = false;   // Market::gRhHadPlant: without it a base lost before the save is never left
+AIFloat3 gHomeSaved;
+
+void HomeSave(OStream& ostream)
+{
+	const int isSet = Builder::gHomeSet ? 1 : 0;
+	const int hadPlant = Market::gRhHadPlant ? 1 : 0;
+	ostream << HOME_MARK << isSet << hadPlant << Builder::gHomePos.x << Builder::gHomePos.y << Builder::gHomePos.z;
+	AiLog(Factory::T() + "apex: home-save t=" + ai.teamId + " set=" + isSet + " plant=" + hadPlant
+		+ " home=" + int(Builder::gHomePos.x) + "," + int(Builder::gHomePos.z));
+}
+
+void HomeLoad(IStream& istream)
+{
+	int mark = 0;
+	istream >> mark;
+	if (mark != HOME_MARK)
+		return;
+	int isSet = 0;
+	int hadPlant = 0;
+	float x = -1.f;
+	float y = 0.f;
+	float z = -1.f;
+	istream >> isSet >> hadPlant >> x >> y >> z;
+	const AIFloat3 p(x, y, z);
+	if ((isSet != 1) || !OnMap(p))
+		return;
+	gHomeSaved = p;
+	gHomeSavedPlant = (hadPlant == 1);
+	gHomeInSave = true;
+}
+
+// After a load the commander may be anywhere, so he does not mark the home. Without one in the save it is the plant
+// or turret with the most build power around it.
+void ReplayHome()
+{
+	array<AIFloat3> at;
+	array<float> bp;
+	for (uint i = 0; i < gReplayIds.length(); ++i) {
+		CCircuitUnit@ u = ai.GetTeamUnit(Id(gReplayIds[i]));
+		if ((u is null) || (u.circuitDef is null))
+			continue;
+		const int d = int(u.circuitDef.id);
+		if (u.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+			Builder::UnitAddedInner(u, Unit::UseAs::BUILDER);   // the handle; NoteSpend skips a commander
+		if (Catalog::gMobile[d] || (Catalog::gBuildPower[d] <= 0.f))
+			continue;
+		at.insertLast(u.GetPos(ai.frame));
+		bp.insertLast(Catalog::gBuildPower[d]);
+	}
+	if (gHomeInSave) {
+		Builder::gHomePos = gHomeSaved;
+		Builder::gHomeSet = true;
+		if (gHomeSavedPlant)
+			Market::gRhHadPlant = true;
+		return;
+	}
+	int best = -1;
+	float bestM = 0.f;
+	for (uint i = 0; i < at.length(); ++i) {
+		float m = 0.f;
+		for (uint k = 0; k < at.length(); ++k) {
+			if (at[i].distance2D(at[k]) <= REPLAY_BASE_R)
+				m += bp[k];
+		}
+		if (m > bestM) {
+			bestM = m;
+			best = int(i);
+		}
+	}
+	if (best < 0)
+		return;   // nothing that builds stands: the commander's own spot, as in a new game
+	Builder::gHomePos = at[uint(best)];
+	Builder::gHomeSet = true;
+}
+
+void ReplayUnit(CCircuitUnit@ u)
+{
+	CCircuitDef@ cdef = Catalog::Def(int(u.circuitDef.id));
+	const int d = int(cdef.id);
+	// "added", module by module
+	if (ReplayPlantDef(d)) {
+		Factory::UnitAddedInner(u, Unit::UseAs::FACTORY);   // NoteSpend skips a plant
+		++gReplayPlants;
+	} else if (Catalog::gMobile[d]) {
+		if (!cdef.IsRoleAny(Unit::Role::COMM.mask))
+			Military::NotePenned(u);
+		if (!Catalog::gBuilder[d] && Catalog::gRezzer[d]
+			&& (uint(d) < Builder::gRezzerDefs.length()) && !Builder::gRezzerDefs[d])
+		{
+			Builder::gRezzerDefs[d] = true;
+			Builder::gRezzerIds.insertLast(d);
+		}
+	} else if (cdef.IsAttrAny(Unit::Attr::FENCE.mask) && !cdef.IsAttrAny(Unit::Attr::STOCK.mask)
+		&& !cdef.IsRoleAny(Unit::Role::SUPER.mask) && !cdef.IsStockSpawner())
+	{
+		Military::gFenceId.insertLast(u.id);
+		Military::gFencePos.insertLast(u.GetPos(ai.frame));
+		Military::gFenceDef.insertLast(u.circuitDef);
+	}
+	if (!Catalog::gMobile[d]) {
+		++gReplayStatics;
+		if (Market::IsLatheDef(d))
+			++gReplayTurrets;
+		if (Catalog::gExtractsM[d] > 0.f)
+			++gReplayMexes;
+	}
+	// "finished", all of it
+	UnitFinishedInner(u);
+	// ...but it is old: 1 is "long ago", 0 would be "never finished"
+	const int id = int(u.id);
+	if (!Catalog::gMobile[d] && (id >= 0) && (id < int(Market::gBuiltFrame.length())))
+		Market::gBuiltFrame[id] = 1;
+}
+
+void ReplayLoaded()
+{
+	if (gReplayStage == 3)
+		return;
+	if (gReplayStage == 0) {
+		if (gReplayUntil < 0)
+			gReplayUntil = ai.frame + 10 * SECOND;
+		if ((ai.frame < 10 * SECOND) || (ai.frame > gReplayUntil)) {
+			gReplayStage = 3;
+			return;
+		}
+		ReplayCollect();
+		if (gReplayIds.length() == 0)
+			return;   // the units are not registered yet: look again next tick
+		gReplayStage = 1;
+	}
+	// A script exception drops the rest of the call, so every step is ticked off
+	// before it runs: a throw costs one unit, and the next tick goes on.
+	if (gReplayStage == 1) {
+		gReplayStage = 2;
+		// an old turret must not anchor the farm: NoteFarm leaves a set one alone
+		gReplayFarm = Market::gFarmSet;
+		Market::gFarmSet = true;
+		ReplayHome();
+	}
+	while (gReplayAt < gReplayIds.length()) {
+		CCircuitUnit@ u = ai.GetTeamUnit(Id(gReplayIds[gReplayAt++]));
+		if ((u is null) || (u.circuitDef is null) || WasFinished(int(u.id)))
+			continue;
+		ReplayUnit(u);
+	}
+	gReplayStage = 3;
+	Market::gFarmSet = gReplayFarm;
+	// The base plan is anchored on the T1 lab: the one at home, not the last one listed.
+	float bestD = 1e30f;
+	for (uint i = 0; i < Factory::gFacUnits.length(); ++i) {
+		CCircuitUnit@ f = Factory::gFacUnits[i];
+		if ((f is null) || (f.circuitDef is null)
+			|| ((Factory::userData[f.circuitDef.id].attr & (Factory::Attr::T2 | Factory::Attr::T3)) != 0))
+			continue;
+		const float dd = f.GetPos(ai.frame).distance2D(Builder::gHomePos);
+		if (dd < bestD) {
+			bestD = dd;
+			@Factory::gT1FacUnit = f;
+		}
+	}
+	AiLog(Factory::T() + "apex: load-replay t=" + ai.teamId + " units=" + gReplayIds.length()
+		+ " statics=" + gReplayStatics + " plants=" + gReplayPlants + " turrets=" + gReplayTurrets
+		+ " mexes=" + gReplayMexes + " home=" + int(Builder::gHomePos.x) + "," + int(Builder::gHomePos.z)
+		+ " src=" + (gHomeInSave ? "save" : "guess")
+		+ " com=" + ((Builder::gComm !is null) ? 1 : 0));
 }
 
 // CInitScript::UnitDestroyed (InitScript.cpp:1224) looks this exact signature
