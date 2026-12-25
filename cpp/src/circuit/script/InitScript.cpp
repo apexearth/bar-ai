@@ -598,6 +598,13 @@ static void CCircuitUnit_SetMoveState(CCircuitUnit* unit, int state)
 	}
 }
 
+// The script reads a unit's task through here, not the raw field: a stale pointer (CCircuitUnit::IsTaskOwned) reads
+// as null instead of handing the script a freed or recycled task.
+static IUnitTask* CCircuitUnit_GetTask(CCircuitUnit* unit)
+{
+	return unit->IsTaskOwned() ? unit->GetTask() : nullptr;
+}
+
 static void CCircuitUnit_SelfDestruct(CCircuitUnit* unit, bool state)
 {
 	if (!StockDropUnit(unit, "selfd")) {
@@ -3742,7 +3749,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitUnit", "float GetHealthPercent()", asMETHOD(CCircuitUnit, GetHealthPercent), asCALL_THISCALL); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void SetMoveState(int)", asFUNCTION(CCircuitUnit_SetMoveState), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "void SelfDestruct(bool)", asFUNCTION(CCircuitUnit_SelfDestruct), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-	r = engine->RegisterObjectProperty("CCircuitUnit", "IUnitTask@ const task", asOFFSET(CCircuitUnit, task)); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitUnit", "IUnitTask@+ get_task() const property", asFUNCTION(CCircuitUnit_GetTask), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	// RulesParams accessor on Unit
 	r = engine->RegisterObjectMethod("CCircuitUnit", "float GetRulesParam(const string& in, float) const", asFUNCTION(CCircuitUnit_GetRulesParamFloat), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitUnit", "string GetRulesParam(const string& in, const string& in) const", asFUNCTION(CCircuitUnit_GetRulesParamString), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

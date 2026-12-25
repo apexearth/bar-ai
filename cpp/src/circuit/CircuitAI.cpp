@@ -25,6 +25,7 @@
 #include "terrain/path/QueryCostMap.h"
 #include "terrain/TerrainData.h"
 #include "task/PlayerTask.h"
+#include "task/IdleTask.h"
 #include "task/fighter/FighterTask.h"
 #include "task/fighter/SquadTask.h"
 #include "task/static/ReclaimTask.h"
@@ -1741,8 +1742,34 @@ int CCircuitAI::UnitFinished(CCircuitUnit* unit)
 	return 0;  // signaling: OK
 }
 
+#if CIRCUIT_TASK_REGISTRY
+// Every unit event passes here before any module. A task pointer that is not the live task the unit holds (the 12-22
+// and 12-24 segfaults) is forgotten, never Released, and the unit re-homed to its manager's idle task.
+static void RehomeStaleTask(CCircuitAI* circuit, CCircuitUnit* unit, const char* at)
+{
+	IUnitTask* task = unit->GetTask();
+	ITaskModule* mgr = unit->GetManager();
+	if ((task == nullptr) || (mgr == nullptr) || unit->IsTaskOwned()) {
+		return;
+	}
+	const IUnitTask::SLiveness live = IUnitTask::Probe(task);
+	static int hits = 0;
+	const int n = ++hits;
+	if ((n <= 20) || (n % 100 == 0)) {
+		circuit->LOG("apex STALETASK: at=ai-%s why=%s unit=%s id=%i task=%p lastType=%s known=%i hits=%i",
+				at, live.live ? "recycled" : "freed", unit->GetCircuitDef()->GetDef()->GetName(), unit->GetId(),
+				(const void*)task, IUnitTask::TypeName(live.type), int(live.known), n);
+	}
+	unit->ForgetTask();
+	mgr->GetIdleTask()->AssignTo(unit);
+}
+#else
+static void RehomeStaleTask(CCircuitAI*, CCircuitUnit*, const char*) {}
+#endif
+
 int CCircuitAI::UnitIdle(CCircuitUnit* unit)
 {
+	RehomeStaleTask(this, unit, "idle");
 	if (unit->IsStuck()) {
 		return 0;  // signaling: OK
 	}
@@ -1756,6 +1783,7 @@ int CCircuitAI::UnitIdle(CCircuitUnit* unit)
 
 int CCircuitAI::UnitMoveFailed(CCircuitUnit* unit)
 {
+	RehomeStaleTask(this, unit, "movefailed");
 	if (unit->IsStuck()) {
 		return 0;  // signaling: OK
 	}
@@ -1797,6 +1825,7 @@ int CCircuitAI::UnitMoveFailed(CCircuitUnit* unit)
 
 int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int weaponId, AIFloat3 dir)
 {
+	RehomeStaleTask(this, unit, "damaged");
 	unit->SetDamagedFrame(lastFrame);
 	unit->SetDamagedWeapon(weaponId);
 	unit->SetDamagedDir(dir);  // points toward the shooter (see CreateFakeEnemy)
@@ -1827,6 +1856,7 @@ int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int we
 
 int CCircuitAI::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
+	RehomeStaleTask(this, unit, "destroyed");
 	// insert().second: this is called repeatedly for a unit already dead
 	// (measured: one nano's id logged 2,350 times over three minutes, pos
 	// (1,1)) -- the set existed but nothing checked it. First call only.
@@ -1912,6 +1942,7 @@ int CCircuitAI::UnitCaptured(ICoreUnit::Id unitId, int oldTeamId, int newTeamId)
 	if (unit == nullptr) {
 		return ERROR_UNIT_CAPTURED;
 	}
+	RehomeStaleTask(this, unit, "captured");
 
 	for (auto& module : modules) {
 		module->UnitCaptured(unit, oldTeamId, newTeamId);

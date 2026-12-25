@@ -102,13 +102,21 @@ CCircuitUnit::CCircuitUnit(CCircuitAI* circuit, Id unitId, Unit* unit, CCircuitD
 
 CCircuitUnit::~CCircuitUnit()
 {
-	if (task != nullptr) {
+	if ((task != nullptr) && IsTaskOwned()) {
 		task->Release();  // the counted reference SetTask holds
 	}
 	delete command;
 	delete dgun;
 	delete weapon;
 	delete shield;
+}
+
+bool CCircuitUnit::IsTaskOwned() const
+{
+	if (task == nullptr) {
+		return true;
+	}
+	return IUnitTask::Probe(task).live && (task->GetSerial() == taskSerial);
 }
 
 void CCircuitUnit::SetTask(IUnitTask* task)
@@ -119,9 +127,21 @@ void CCircuitUnit::SetTask(IUnitTask* task)
 	// still pointed at it crashed live at 63 game-minutes (2026-08-15, AV in
 	// UnitMoveFailed -> GetTask()->GetType()). Same cure as buildTasks
 	// membership: a pointer somebody may dereference owns a reference.
-	if (this->task != task) {
+	// A pointer that is not the task this unit took its reference on (freed, or a new task at a recycled address,
+	// the 12-24 segfault) is not released: that would over-release whatever lives there now.
+	const bool owned = IsTaskOwned();
+	if ((this->task != task) || !owned) {
 		if (task != nullptr) {
 			task->AddRef();
+		}
+		if (!owned) {
+			static int staleHits = 0;
+			const int n = ++staleHits;
+			if ((manager != nullptr) && ((n <= 20) || (n % 100 == 0))) {
+				manager->GetCircuit()->LOG("apex STALETASK: at=settask unit=%s id=%i task=%p hits=%i",
+						circuitDef->GetDef()->GetName(), (int)GetId(), (const void*)this->task, n);
+			}
+			this->task = nullptr;
 		}
 		// CRASH DIAGNOSTIC (temporary): a nil/idle/player singleton about to
 		// be released with no other holder means THIS release is the refcount
@@ -150,6 +170,7 @@ void CCircuitUnit::SetTask(IUnitTask* task)
 			}
 		}
 		this->task = task;
+		taskSerial = (task != nullptr) ? task->GetSerial() : 0;
 	}
 	SetTaskFrame(manager->GetCircuit()->GetLastFrame());
 	taskState = ETaskState::NONE;
