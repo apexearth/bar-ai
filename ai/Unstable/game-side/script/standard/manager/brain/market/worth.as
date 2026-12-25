@@ -57,6 +57,17 @@ void BuildOurTree()
 			queue.insertLast(int(d));
 		}
 	}
+	// Units from before a loaded save never reach NoteFinished, so gOwnCount alone would latch the tree on
+	// whatever finishes first; the engine's count includes them.
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (gOurTree[d])
+			continue;
+		CCircuitDef@ cd = Catalog::Def(d);
+		if ((cd is null) || (cd.count <= 0))
+			continue;
+		gOurTree[d] = true;
+		queue.insertLast(d);
+	}
 	if (queue.length() == 0)
 		return;   // nothing owned yet: ask again next call
 	for (uint qi = 0; qi < queue.length(); ++qi) {
@@ -243,7 +254,9 @@ float OutrangeMul(int d)
 	const float oP = (outP > 1.f) ? 1.f : outP;
 	if (oP <= 0.05f)
 		return 1.f;
-	const float rNorm = ((ScoreReadOn() ? Catalog::gScoreLandR[d] : Catalog::gLandRange[d]) - gWMRng) / gWMRng;
+	// No mean yet reads as average reach.
+	const float rNorm = (gWMRng > 0.f)
+			? (((ScoreReadOn() ? Catalog::gScoreLandR[d] : Catalog::gLandRange[d]) - gWMRng) / gWMRng) : 0.f;
 	float rMul = 1.f + rNorm * oP * 1.2f;
 	if (rMul < 0.3f)
 		rMul = 0.3f;
@@ -1045,7 +1058,8 @@ float UnitPPC(int d)
 	// share of our line that can stand in front, so reach pays exactly as much
 	// as we have shield to buy it with.
 	const float tShield = ShieldShare();
-	const float tRange = 1.f + (WorthRange(d) / gWMRng)
+	// No mean yet pays nothing for reach.
+	const float tRange = 1.f + ((gWMRng > 0.f) ? (WorthRange(d) / gWMRng) : 0.f)
 			* ai.GetTunable("apex_range_worth", TUNE_RANGE_WORTH) * tShield;
 	v *= tRange;
 	float tHpDisc = 1.f, tSafe = 0.f;
