@@ -117,6 +117,7 @@ def load(match: Path) -> list[Seat]:
                     seats[int(b.group(1))].built.append((int(b.group(2)), b.group(3), b.group(4)))
                     if (pc := PROD_COST.search(raw)):
                         seats[int(b.group(1))].cost[b.group(3)] = float(pc.group(1))
+                        cost_of.setdefault(b.group(3), float(pc.group(1)))
                 continue
             if raw.startswith("[") and "[BARAI_POS]" in raw:
                 a = POS_LINE.search(raw)
@@ -2096,6 +2097,98 @@ def adv_plants_before_gantry(s: Seat):
     return float(sum(1 for f in a if not g or f < g[0]))
 
 
+OLD_GEN = re.compile(r"^(arm|cor|leg)(solar|advsol|wind|tide|makr)$")
+ADV_GROUND = re.compile(r"^(arm|cor|leg)(alab|avp)$")
+OLD_PLANT = re.compile(r"^(arm|cor|leg)(lab|vp|hp|fhp|ap|sy|alab|avp|aap|asy)$")
+SILO = re.compile(r"^(arm|cor|leg)silo$")
+
+
+def _inc_at(s: Seat, frame: int) -> float:
+    return min(s.stats, key=lambda r: abs(r["frame"] - frame)).get("mInc", 0.0) if s.stats else 0.0
+
+
+def _gantry_units(s: Seat):
+    return [(f, u, s.cost.get(u, 0.0)) for f, u, fac in s.built if GANTRY.match(fac)]
+
+
+def cheap_gantry_metal_share(s: Seat):
+    """12-25, a very long replay: a rich seat keeps making the cheapest gantry units when its income pays for the
+    heavy ones. Share of this seat's gantry-built metal in units costing under 30 seconds of its metal income at the
+    time; None when the gantry built nothing."""
+    g = [(f, c) for f, _u, c in _gantry_units(s) if c > 0]
+    tot = sum(c for _f, c in g)
+    if tot <= 0:
+        return None
+    return sum(c for f, c in g if c < 30.0 * _inc_at(s, f)) / tot
+
+
+def adv_lab_army_after_gantry_share(s: Seat):
+    """Same replay: advanced ground labs keep turning out army long after the economy has outgrown them. Share of
+    this seat's ground army metal built by advanced bot and vehicle labs, counted from 5 minutes after its first
+    gantry unit; None when no gantry unit was built or nothing followed."""
+    g = _gantry_units(s)
+    if not g:
+        return None
+    t0 = min(f for f, _u, _c in g) + 5 * 1800
+    rows = [(fac, s.cost.get(u, 0.0)) for f, u, fac in s.built
+            if f >= t0 and not CON_UNIT.match(u) and (ADV_GROUND.match(fac) or GANTRY.match(fac))]
+    tot = sum(c for _fac, c in rows)
+    if tot <= 0:
+        return None
+    return sum(c for fac, c in rows if ADV_GROUND.match(fac)) / tot
+
+
+def plant_copies_standing_late(s: Seat):
+    """Same replay: once a gantry stands, the older labs are outdated and one of each kind is enough. Basic and
+    advanced plants standing at the last snapshot beyond one of each kind, for seats with a gantry."""
+    if not s.bld_snaps or not _first_seen(s, GANTRY):
+        return None
+    n = collections.Counter(b for b, _x, _z in s.bld_snaps[max(s.bld_snaps)] if OLD_PLANT.match(b))
+    return float(sum(v - 1 for v in n.values()))
+
+
+def no_gantry_unit_in_long_game(s: Seat):
+    """Same replay: a seat that never fields a gantry unit in a long game (seen on a Cortex seat). 1 when this seat
+    built no gantry unit in a game of 30 minutes or more, else 0; None for shorter games."""
+    if not s.stats or s.stats[-1]["frame"] < 30 * 1800:
+        return None
+    return 0.0 if _gantry_units(s) else 1.0
+
+
+def gantry_metal_short_of_foe(s: Seat):
+    """Same replay: the opponent fielded far more gantry metal than we did. Share by which this seat's gantry-built
+    metal falls short of the mean opposing seat's; None when the opponents built none."""
+    theirs = [sum(c for _f, _u, c in _gantry_units(o)) for o in s.foes]
+    mean = sum(theirs) / len(theirs) if theirs else 0.0
+    if mean <= 0:
+        return None
+    ours = sum(c for _f, _u, c in _gantry_units(s))
+    return max(0.0, 1.0 - ours / mean)
+
+
+def old_generators_standing_late(s: Seat):
+    """Same replay, and 12-17: basic generators and basic converters still stand long after fusions run, holding
+    base ground. Solars, advanced solars, wind, tidal and basic converters standing at the last snapshot, for seats
+    whose first fusion stood 10 minutes or more before it."""
+    if not s.bld_snaps:
+        return None
+    fus = sorted(f for (n, _x, _z), f in _first_seen(s, re.compile(r".*fus")).items())
+    last = max(s.bld_snaps)
+    if not fus or last - fus[0] < 10 * 1800:
+        return None
+    return float(sum(1 for n, _x, _z in s.bld_snaps[last] if OLD_GEN.match(n)))
+
+
+def kills_by_silo_share(s: Seat):
+    """Same replay: the game was won by nuclear missiles while the army traded worse than theirs. Share of the enemy
+    metal this seat killed that its missile silos killed; None when it killed nothing priced."""
+    rows = [(k, s.cost.get(u, 0.0)) for _f, u, k in s.kills]
+    tot = sum(c for _k, c in rows)
+    if tot <= 0:
+        return None
+    return sum(c for k, c in rows if SILO.match(k)) / tot
+
+
 def no_constructor_minutes(s: Seat):
     """11-27, Battle Blitz: builders that can make units make none, and the seat runs short of build power (the
     commander and the lab both offer a constructor there; 0 standing for 14 minutes in the 11-26 Blitz games, 3 by
@@ -3724,6 +3817,13 @@ CHECKS = [
     ("share of started buildings dropped", frames_dropped_share, "mean", 0.03, 0.0),  # dropping a job should be rare
     ("minutes at 200+ metal income with no gantry", rich_no_gantry_minutes, "mean", 1.0, 0.0),  # a tendency, his 12-13
     ("advanced plants standing before the first gantry", adv_plants_before_gantry, "mean", 0.5, None),
+    ("gantry metal in units under 30 s of income", cheap_gantry_metal_share, "mean", 0.10, None),
+    ("ground army metal from advanced labs after the gantry", adv_lab_army_after_gantry_share, "mean", 0.10, None),
+    ("plant copies beyond one of each kind at the end, with a gantry", plant_copies_standing_late, "mean", 0.5, None),
+    ("seats with no gantry unit in a 30+ minute game", no_gantry_unit_in_long_game, "mean", 0.10, 0.0),
+    ("gantry metal short of the opponent's (share)", gantry_metal_short_of_foe, "mean", 0.10, None),
+    ("basic generators and converters standing 10+ min after the first fusion", old_generators_standing_late, "mean", 5.0, None),
+    ("enemy metal killed by missile silos (share)", kills_by_silo_share, "mean", 0.10, None),
     ("defence under half its target while buildings die", defence_short_minutes, "mean", 0.10, 0.0),
     ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
     ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"

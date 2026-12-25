@@ -24,6 +24,21 @@ Added the same evening, from his Supreme Isthmus 8v8 on lane beta (b9ef02ff's pa
 - Late game: too few air plants, and rarely a real fighter force against their air.
 - Far into the late game advanced solars and wind turbines still stand, never reclaimed: base ground is wasted.
 
+## The planner build in a very long game (12-25, a replay he watched)
+
+We won it on nuclear missiles; the army was worse than BARb's throughout. Each line has a contract check; all open.
+- A rich seat keeps making the cheapest gantry units (`cheap_gantry_metal_share`).
+- Advanced labs keep producing, and stand in several copies, after the economy has outgrown them; one of each kind
+  is enough by then (`adv_lab_army_after_gantry_share`, `plant_copies_standing_late`).
+- The Cortex seat fielded no gantry unit; it did build Dragon's Teeth, which he liked
+  (`no_gantry_unit_in_long_game`).
+- Far fewer and weaker gantry units than BARb (`gantry_metal_short_of_foe`).
+- Obsolete economy buildings are cleared slowly (`old_generators_standing_late`).
+- The win came from missiles, not the army (`kills_by_silo_share`).
+- Army control is weak; he would consider the BAR Learned model for the armed units and perhaps the rez bots only.
+  Not decided.
+- Main and v0.5.29 merged into the branch (df2a9fb5); DLL build and first game owed.
+
 ## Unresolved, his headline complaints
 
 - **The army model flies the aircraft badly** (12-09, a watch game, r1 at 60k with the zone model flying the air against the installed build, Flats and Forests 4v4): planes go in a few at a time, with no massing before a strike and no grouping into wings; they fly into known anti-air without weighing their own loss; they attack cheap small units over valuable ones; they die to fighters and anti-air having killed little. The fix is a design change, not tuning: the rules air is the guide. It keeps holding, the strike roster, recall, re-arm and each bomber's aim. A model scores the WAIT/GO and target choice it already makes (expected kill and expected loss per wing and target), and `--zone-air` is deleted. Contract checks: `air metal lost, share of air trade`, `air kills worth less than the plane`, `strike wing size at first contact`, `aircraft metal lost to fighters, none of ours near`, `strike metal lost in known anti-air, wing outweighed`. In that game the zone-air side was worse than the rules-air side on four of the five; the rules air also loses most of the metal it flies. Open.
