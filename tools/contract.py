@@ -2166,6 +2166,21 @@ def gantry_metal_short_of_foe(s: Seat):
     return max(0.0, 1.0 - ours / mean)
 
 
+HEAVY_GUN = re.compile(r"^(armanni|cordoom|legbastion)$")
+
+
+def foe_gantry_metal_per_heavy_gun(s: Seat):
+    """12-25, same replay: late on almost no heavy guns of the Pulsar class stood, so their gantry units were met by
+    our army alone. The mean opposing seat's gantry-built metal per heavy gun this seat stands at the last snapshot
+    (one gun counted when it stands none); None when the opponents built no gantry unit."""
+    theirs = [sum(c for _f, _u, c in _gantry_units(o)) for o in s.foes]
+    mean = sum(theirs) / len(theirs) if theirs else 0.0
+    if mean <= 0 or not s.bld_snaps:
+        return None
+    guns = sum(1 for n, _x, _z in s.bld_snaps[max(s.bld_snaps)] if HEAVY_GUN.match(n))
+    return mean / max(1, guns)
+
+
 def old_generators_standing_late(s: Seat):
     """Same replay, and 12-17: basic generators and basic converters still stand long after fusions run, holding
     base ground. Solars, advanced solars, wind, tidal and basic converters standing at the last snapshot, for seats
@@ -3824,6 +3839,7 @@ CHECKS = [
     ("gantry metal short of the opponent's (share)", gantry_metal_short_of_foe, "mean", 0.10, None),
     ("basic generators and converters standing 10+ min after the first fusion", old_generators_standing_late, "mean", 5.0, None),
     ("enemy metal killed by missile silos (share)", kills_by_silo_share, "mean", 0.10, None),
+    ("opposing gantry metal per heavy gun standing at the end", foe_gantry_metal_per_heavy_gun, "mean", 2000.0, None),
     ("defence under half its target while buildings die", defence_short_minutes, "mean", 0.10, 0.0),
     ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
     ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"

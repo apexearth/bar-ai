@@ -35,6 +35,8 @@ We won it on nuclear missiles; the army was worse than BARb's throughout. Each l
 - Far fewer and weaker gantry units than BARb (`gantry_metal_short_of_foe`).
 - Obsolete economy buildings are cleared slowly (`old_generators_standing_late`).
 - The win came from missiles, not the army (`kills_by_silo_share`).
+- Almost no heavy guns of the Pulsar class late on, so their gantry units meet only our army
+  (`foe_gantry_metal_per_heavy_gun`).
 - Army control is weak; he would consider the BAR Learned model for the armed units and perhaps the rez bots only.
   Not decided.
 - Main and v0.5.29 merged into the branch (df2a9fb5); DLL build and first game owed.
