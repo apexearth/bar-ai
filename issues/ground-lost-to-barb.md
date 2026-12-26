@@ -98,3 +98,37 @@ None merged. What the logs showed:
   and 0-4. They are offered in the defence row and booked to build power when they stand, so the defence row
   never sees them and build power reads 0.30-0.40 against a 0.16 target.
 - On the Mac our side starts at high x in odd seeds and low x in even ones: mirror x before reading bands.
+
+## 12-27: frames left to decay, hands bounced between extractors, and what a gun beside an extractor holds
+
+Merged (f9be23ed): a started frame was weighed on a row share that counted its own cost as spent. A heavy tower
+dropped the defence row from 3.64 to 0.63 the round it was framed, its hand left at 2%, the frame decayed and it
+was started again. Projects ended by being left, four games against BARb hard, before -> after: heavy towers
+19 -> 3, nano turrets 39 -> 21, advanced labs 7 -> 10 (those are left at 0-5% for an extractor that opened, a
+different cause). Ahead at minute 24: 2 of 4 both; gun counts unchanged (270 / 70 / 81 against 278 / 86 / 71).
+
+Not merged:
+- `brain-exp-resend` (brj46). A hand pulled off an extractor site and answered with another extractor has that
+  answer dropped by the DLL (IBuilderTask::Reevaluate keeps a new job only of another build type); two frames
+  later the planner read its own send as a let-go and struck the extractor off the hand's list (57-81 a game).
+  Giving the same job again fires 70-124 times a game; failed extractor jobs flat (519 against 515), extractors
+  at minute 12 26.3 against 30.5, hot-site pulls up. The cause under it is the pull itself: of 137 pulled sends
+  in one game, 68 were picked with under 300 elmos between the site and the enemy's reach and 28 inside it.
+- `brain-exp-gunrecord` (brj47), one map-wide factor from the record below: pairs owed 7 -> 90, mostly
+  tower-first on far forward spots, 51 of 81 light towers died in the fetched game, all four behind.
+- `brain-exp-gunband` (brj48): the same record read per band of the map. Result pending when this was written.
+
+The record (tools-free, from BARAI_BUILD / BARAI_DEATH; one of our guns within 450 of the extractor, counted from
+45 s after its frame). Deaths per 1,000 extractor-seconds, bare | guarded:
+
+| minutes | ours (5 games) | v0.5.28 (2 games) |
+|---|---|---|
+| 4-8 | 2.78 \| 0.24 | 6.64 \| 0.67 |
+| 8-12 | 5.09 \| 1.00 | 5.06 \| 0.55 |
+| 12-16 | 3.65 \| 0.64 | 9.20 \| 0.51 |
+| 16-20 | 4.68 \| 0.76 | 5.62 \| 0.47 |
+
+Bare share of extractor-minutes from minute 8: ours 24-40%, the release 5-10%. The planner credits a light tower
+with stopping 0.34 of the loss. Also measured and ruled out as the difference: extractor frames killed while being
+built (ours 54-76 a game, the release 107-108) and army metal lost per army metal killed (ours 2.0-2.3, the
+release 1.5-2.4 against the same BARb).
