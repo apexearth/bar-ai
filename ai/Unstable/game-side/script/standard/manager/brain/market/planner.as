@@ -2020,6 +2020,9 @@ void PnPairNote(int si, const AIFloat3& in pos, bool gunFirst)
 			return;
 		}
 	}
+	++gPairNoteNew;
+	if (gunFirst)
+		++gPairNoteGunFirst;
 	gPairSpot.insertLast(si);
 	gPairPos.insertLast(pos);
 	gPairGunFirst.insertLast(gunFirst);
@@ -2038,9 +2041,19 @@ bool PnSpotHasOurMex(int si, const AIFloat3& in pos)
 	}
 	return false;
 }
+int PnBareMexCount(float r)
+{
+	int n = 0;
+	const array<int>@ rows = MexRows();
+	for (uint q = 0; q < rows.length(); ++q)
+		if (!MexHasCover(gLPos[uint(rows[q])], r))
+			++n;
+	return n;
+}
 array<AIFloat3> gPairOwed;
 int gPairOwedFrame = -1;
 int gPairLogAt = 0;
+int gPairDropCov = 0, gPairDropStale = 0, gPairDropCovMex = 0, gPairNoteNew = 0, gPairNoteGunFirst = 0;
 bool PnPairOwed(const AIFloat3& in at)
 {
 	const float r = Brain::LightTowerRange();
@@ -2051,6 +2064,9 @@ bool PnPairOwed(const AIFloat3& in at)
 		int nMex = 0, nGun = 0, nDrop = 0;
 		for (uint i = 0; i < gPairSpot.length(); ) {
 			if (MexHasCover(gPairPos[i], r)) {
+				++gPairDropCov;
+				if (PnSpotHasOurMex(gPairSpot[i], gPairPos[i]))
+					++gPairDropCovMex;
 				gPairSpot.removeAt(i); gPairPos.removeAt(i); gPairGunFirst.removeAt(i); gPairAt.removeAt(i);
 				++nDrop;
 				continue;
@@ -2059,6 +2075,7 @@ bool PnPairOwed(const AIFloat3& in at)
 			// a note the pricer stopped renewing with no extractor of ours there: the spot went to someone else or
 			// stopped pricing as a pair
 			if (!mex && (ai.frame - gPairAt[i] > 30 * SECOND)) {
+				++gPairDropStale;
 				gPairSpot.removeAt(i); gPairPos.removeAt(i); gPairGunFirst.removeAt(i); gPairAt.removeAt(i);
 				++nDrop;
 				continue;
@@ -2075,7 +2092,10 @@ bool PnPairOwed(const AIFloat3& in at)
 		if (ai.frame >= gPairLogAt) {
 			gPairLogAt = ai.frame + 30 * SECOND;
 			AiLog("apex: pn-pairowed t=" + ai.teamId + " notes=" + gPairSpot.length() + " owed=" + gPairOwed.length()
-				+ " afterMex=" + nMex + " gunFirst=" + nGun + " dropped=" + nDrop);
+				+ " afterMex=" + nMex + " gunFirst=" + nGun + " dropped=" + nDrop
+				+ " new=" + gPairNoteNew + " newGunFirst=" + gPairNoteGunFirst + " dropCov=" + gPairDropCov
+				+ " dropCovMex=" + gPairDropCovMex + " dropStale=" + gPairDropStale + " ourMex=" + MexRows().length()
+				+ " bareMex=" + PnBareMexCount(r));
 		}
 	}
 	for (uint i = 0; i < gPairOwed.length(); ++i)
@@ -3736,7 +3756,9 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 					gPnPairLogAt = ai.frame + 20 * SECOND;
 					AiLog(Factory::T() + "apex: pn-mexpair t=" + ai.teamId + " spot=" + si + " keep=" + formatFloat(keep, "", 0, 2)
 						+ " bareV=" + formatFloat(cb.value * 1000.f, "", 0, 2) + " pairV=" + formatFloat(pairV * 1000.f, "", 0, 2)
-						+ " gm=" + int(cg.mCost) + " gt=" + int(cg.tCost) + " m=" + int(c.mCost) + " t=" + int(c.tCost) + " first=" + (gunFirst ? "gun" : "mex"));
+						+ " gm=" + int(cg.mCost) + " gt=" + int(cg.tCost) + " m=" + int(c.mCost) + " t=" + int(c.tCost) + " first=" + (gunFirst ? "gun" : "mex")
+						+ " stop=" + formatFloat(stopP, "", 0, 3) + " gunStop=" + formatFloat((gd >= 0) ? PnGunStop(gd) : 0.f, "", 0, 3)
+						+ " wave=" + int((gd >= 0) ? PnSpotWave(Catalog::gCostM[gd]) : 0.f) + " at=" + int(pos.x) + "," + int(pos.z));
 				}
 			}
 			if ((mexDefs.length() > 1) && (ai.frame >= gPnMexDefLogAt)) {
