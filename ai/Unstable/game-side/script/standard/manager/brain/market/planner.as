@@ -2181,40 +2181,6 @@ float PnFedShare(float cost, float sec, float feed, float bank)
 	const float have = ((feed > 0.f) ? feed : 0.f) * sec + ((bank > 0.f) ? bank : 0.f);
 	return (have >= cost) ? 1.f : (have / cost);
 }
-// THE ENGINE PAYS A BUILDER'S STEP WHENEVER THE POOL HOLDS IT, so a small draw is fed ahead of the larger ones, not after
-// every frame ranked above it: what a start can draw on is the income less the running draws no larger than its own.
-// Read on the feed the ranked frames leave, a converter's one metal was unfed (0.00) with 190 E/s spare and scored 0.33
-// under an extractor's 0.56; 14 converters stood by minute 10 where the same build with the planner off stood 53 and
-// led both opponents (4v4 Comet 12-25).
-array<float> gPnRunDrawM;
-array<float> gPnRunDrawE;
-float PnFedBySize(float cost, float sec, float income, const array<float>@ draws, float bank)
-{
-	if (cost <= 0.f)
-		return 1.f;
-	if (sec <= 0.f)
-		return 0.f;
-	const float r = cost / sec;
-	float left = income;
-	for (uint k = 0; k < draws.length(); ++k) {
-		if (draws[k] <= r)
-			left -= draws[k];
-	}
-	const float have = ((left > 0.f) ? left : 0.f) * sec + ((bank > 0.f) ? bank : 0.f);
-	return (have >= cost) ? 1.f : (have / cost);
-}
-float PnFedM(int d, float sec)
-{
-	const float a = PnFedShare(Catalog::gCostM[d], sec, gPnFeedLeftM, gPnBankLeftM);
-	const float s = PnFedBySize(Catalog::gCostM[d], sec, gPnBuildM, gPnRunDrawM, gPnBankLeftM);
-	return (a > s) ? a : s;
-}
-float PnFedE(int d, float sec)
-{
-	const float a = PnFedShare(Catalog::gCostE[d], sec, gPnFeedLeftE, gPnBankLeftE);
-	const float s = PnFedBySize(Catalog::gCostE[d], sec, gPnBuildE, gPnRunDrawE, gPnBankLeftE);
-	return (a > s) ? a : s;
-}
 // A start is fed by the share of its bill the left feed and bank cover over its build, metal and energy alike (an
 // extractor's 500 E opened beside another on one solar's income, and both stood a minute: his 12-16 BARb watch); the
 // rest is worth only what it adds over the running work it takes from, as a helper past the crew the feed carries is
@@ -2230,8 +2196,8 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 	const float sec = Catalog::BuildSecondsAt(d, myBP);
 	if (sec <= 0.1f)
 		return s;
-	const float fM = PnFedM(d, sec);
-	float fE = PnFedE(d, sec);
+	const float fM = PnFedShare(Catalog::gCostM[d], sec, gPnFeedLeftM, gPnBankLeftM);
+	float fE = PnFedShare(Catalog::gCostE[d], sec, gPnFeedLeftE, gPnBankLeftE);
 	// A GENERATOR REPAYS ITS OWN ENERGY BILL to the running work it draws from: what it makes over the horizon after
 	// it stands covers the bill the left feed does not, as the market prices a generator's bill at the conversion floor
 	// and never at the stall premium. Read as unfed, an advanced solar's 5,000 E never started while energy was short
@@ -2243,8 +2209,16 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 		const float back = mkE * ((h > sec) ? (h - sec) : 0.f) / Catalog::gCostE[d];
 		fE = (fE + back >= 1.f) ? 1.f : (fE + back);
 	}
-	const float f = (fM < fE) ? fM : fE;
-	const float over = (p.sv > 0.f) ? (1.f - PnDisplacedSv(myBP) / p.sv) : 0.f;
+	// THE ENGINE PAYS EACH BUILDER'S STEP WHEN THE POOL HOLDS IT, so what a start is not fed it takes from every
+	// running frame in proportion, not from the last-ranked one, and takes it by the size of the bill it is short on:
+	// a converter short of its one metal takes nothing (read wholly unfed, 14 stood by minute 10 to the planner-off
+	// build's 53). Charged the last-ranked frame alone, any start above the worst running job was worth taking, a
+	// hand whose own frame waited on metal scored nothing for staying, 430 hands left frames in one game, 130 of those
+	// frames were never finished and the seats drew 2-3x their income from minute 6 (4v4 Comet 12-25)
+	const float wM = Catalog::gCostM[d];
+	const float wE = Catalog::gCostE[d] * ConvRate();
+	const float f = (wM + wE > 0.f) ? ((fM * wM + fE * wE) / (wM + wE)) : 1.f;
+	const float over = (p.sv > 0.f) ? (1.f - gPnRunSv / p.sv) : 0.f;
 	return s * (f + (1.f - f) * ((over > 0.f) ? over : 0.f));
 }
 // WHAT AN UNFED START TAKES FROM IS THE WORK SERVED LAST: crews are fed in rank order, so a new frame's draw comes out
@@ -2293,18 +2267,11 @@ void PnCrews()
 	float sl = 0.f, l = 0.f;
 	gPnRunAscSv.resize(0);
 	gPnRunAscL.resize(0);
-	gPnRunDrawM.resize(0);
-	gPnRunDrawE.resize(0);
 	for (uint k = 0; k < run.length(); ++k) {
 		PnProj@ q = gPn[run[k]];
 		const float ql = PnCrewBP(q, null) + PnRingBP(q);
 		sl += q.sv * ql;
 		l += ql;
-		const int qd = int(q.w.def.id);
-		if ((ql > 0.f) && (Catalog::gBuildTime[qd] > 0.f)) {
-			gPnRunDrawM.insertLast(Catalog::gCostM[qd] * ql / Catalog::gBuildTime[qd]);
-			gPnRunDrawE.insertLast(Catalog::gCostE[qd] * ql / Catalog::gBuildTime[qd]);
-		}
 	}
 	for (int k = int(run.length()) - 1; k >= 0; --k) {
 		PnProj@ q = gPn[run[k]];
@@ -4721,7 +4688,8 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 				+ " best=" + ((best is null) ? "-" : (best.w.def.GetName() + ((best.t is null) ? "" : "+"))) + " sv=" + formatFloat(p.sv, "", 0, 2)
 				+ " rowM=" + formatFloat(p.rowM, "", 0, 2) + " v=" + formatFloat(p.w.value * 1000.f, "", 0, 1)
 				+ " d=" + int(at.distance2D(p.w.pos)) + " eta=" + int(p.eta) + " etaMin=" + int(gPnEtaMin) + " q=" + int(gPnQueueS)
-				+ " fM=" + formatFloat(PnFedM(dd, bsec), "", 0, 2) + " fE=" + formatFloat(PnFedE(dd, bsec), "", 0, 2)
+				+ " fM=" + formatFloat(PnFedShare(Catalog::gCostM[dd], bsec, gPnFeedLeftM, gPnBankLeftM), "", 0, 2)
+				+ " fE=" + formatFloat(PnFedShare(Catalog::gCostE[dd], bsec, gPnFeedLeftE, gPnBankLeftE), "", 0, 2)
 				+ " feedM=" + formatFloat(gPnFeedLeftM, "", 0, 1) + " bankM=" + int(gPnBankLeftM) + " feedE=" + formatFloat(gPnFeedLeftE, "", 0, 1)
 				+ " bankE=" + int(gPnBankLeftE) + " owedM=" + int(gPnOwedM) + " owedE=" + int(gPnOwedE) + " bM=" + formatFloat(gPnBuildM, "", 0, 1)
 				+ " bE=" + formatFloat(gPnBuildE, "", 0, 1) + " runSv=" + formatFloat(gPnRunSv, "", 0, 2) + " disp=" + formatFloat(PnDisplacedSv(myBP), "", 0, 2)
