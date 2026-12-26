@@ -275,7 +275,14 @@ CCircuitAI::~CCircuitAI()
 
 int CCircuitAI::HandleEvent(int topic, const void* data)
 {
-	return (this->*eventHandler)(topic, data);
+	if (topic != EVENT_INIT) {
+		LearnedArmyEvent(topic, data);
+	}
+	const int ret = (this->*eventHandler)(topic, data);
+	if ((topic == EVENT_INIT) && (ret == 0)) {
+		LearnedArmyInit(static_cast<const struct SInitEvent*>(data)->callback);
+	}
+	return ret;
 }
 
 void CCircuitAI::NotifyGameEnd()
@@ -1101,6 +1108,7 @@ int CCircuitAI::Update(int frame)
 	if (isArmyNet) {
 		ArmyNetUpdate(frame);
 	}
+	LearnedArmyHold(frame);
 
 	for (const CEnemyUnit* data : allyTeam->GetDyingEnemies()) {
 		CEnemyInfo* enemy = GetEnemyInfo(data->GetId());
@@ -4864,6 +4872,11 @@ std::string CCircuitAI::InitOptions()
 		armyNetMoveMode = (v == "reach") ? 1 : (v == "all") ? 2 : std::max(0, std::min(2, std::atoi(value)));
 	}
 
+	value = options->GetValueByKey("learned_army");
+	if (value != nullptr) {
+		isLearnedArmy = StringToBool(value);
+	}
+
 	value = options->GetValueByKey("armynet");
 	if (value != nullptr) {
 		const std::string v(value);
@@ -5050,3 +5063,5 @@ void CCircuitAI::PrepareAreaUpdate()
 
 // apex: the army model bridge (AI option "armynet")
 #include "ArmyNetBridge.inc"
+// apex: the learned army (AI option "learned_army")
+#include "LearnedArmy.inc"

@@ -1058,6 +1058,15 @@ private:
 	void ArmyNetEnemyDestroyed(CEnemyInfo* enemy, int frame);
 	void ArmyNetWriteEconomy(int frame, std::ostringstream& out);
 	void ArmyNetUpdate(int frame);
+	bool isLearnedArmy = false;
+	struct SSkirmishAICallback* learnedCb = nullptr;
+	std::string learnedModel, learnedOrt;
+	std::set<ICoreUnit::Id> learnedHeld;
+	std::map<int, bool> learnedDef;
+	int learnedSent = 0, learnedDropped = 0;
+	void LearnedArmyInit(const struct SSkirmishAICallback* sAICallback);
+	void LearnedArmyEvent(int topic, const void* data);
+	void LearnedArmyHold(int frame);
 	void ArmyNetLaunch(const std::string& verDir);
 	void ArmyNetWriteStatic();
 	void ArmyNetWriteDefs(std::ofstream& fh);
@@ -1077,6 +1086,11 @@ private:
 public:
 	void ArmyNetDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId);
 	bool IsArmyNet() const { return isArmyNet; }
+	// apex: the learned army (LearnedArmy.inc; AI option "learned_army")
+	bool LearnedArmyHolds(int unitId) const { return learnedHeld.find(unitId) != learnedHeld.end(); }
+	void LearnedArmySent() { ++learnedSent; }
+	void LearnedArmyDropped() { ++learnedDropped; }
+	const char* LearnedArmyOption(const char* key) const;
 private:
 	int skirmishAIId;
 	int teamId;
