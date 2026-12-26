@@ -31,6 +31,7 @@ final class PnProj {
 	float rowM = 1.f;   // its row's weight with it bought (PnRowMultFor)
 	float pickSlack = 0.f;   // instrument: the enemy's reach slack at the site when a hand was last sent
 	int pickAt = -1;
+	int pickU = -1;          // the hand that send went to, until its order is seen to hold
 	float eta = 1.0e9f; // the ladder's time to target with this project first (economy kinds)
 	int etaAt = 0;      // the frame it was priced
 	float etaN = 1.0e9f; // this round's price, published when the round's pricing ends
@@ -4189,7 +4190,7 @@ void PlannerWork()
 				gPnCur = 0;
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
-						+ " projects=" + gPn.length() + " src=" + PnSrcCount());
+						+ " projects=" + gPn.length() + " resend=" + gPnResend + " src=" + PnSrcCount());
 				PnLog();
 			}
 			Perf::Add("pn.release", _p);
@@ -5786,6 +5787,7 @@ void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 	gPnHP[k] = p.w.pos;
 	p.pickSlack = Builder::ReachSlack(p.framed ? p.framePos : p.w.pos);
 	p.pickAt = ai.frame;
+	p.pickU = int(unit.id);
 }
 
 void PnNoteHandDead(CCircuitUnit@ unit)
@@ -5825,6 +5827,7 @@ int PnHandOf(int uid)
 }
 
 int gPnAdvNoneAt = 0;
+int gPnResend = 0;
 IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 {
 	if (gPnRound == 0)
@@ -5835,8 +5838,20 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		const int h = p.hands.find(uid);
 		if (h < 0)
 			continue;
-		if ((p.t !is null) && !p.t.IsDead() && (unit.task is p.t))
+		if ((p.t !is null) && !p.t.IsDead() && (unit.task is p.t)) {
+			if (p.pickU == uid)
+				p.pickU = -1;
 			return p.t;
+		}
+		// THE ORDER JUST GIVEN WAS NOT TAKEN, IT IS GIVEN AGAIN: a hand pulled off one extractor and sent to another is
+		// answered inside its old job's update, which keeps a new job only of another build type (BuilderTask.cpp), so
+		// the hand stood idle, asked again two frames on, and that read as letting go: the extractor was struck off its
+		// list and it went to a third (57 and 81 sends a game, 4v4 Comet against BARb hard 12-27). Once per send.
+		if ((p.t !is null) && !p.t.IsDead() && (p.pickU == uid) && (ai.frame - p.pickAt < SECOND)) {
+			p.pickU = -1;
+			++gPnResend;
+			return p.t;
+		}
 		// let go of it (a hot site, a failed build): not handed straight back this frame
 		IUnitTask@ ct = unit.task;
 		const AIFloat3 upos = unit.GetPos(ai.frame);
