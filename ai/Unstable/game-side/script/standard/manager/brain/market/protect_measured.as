@@ -105,12 +105,20 @@ const int BM_SPOTS = 1024;
 array<int> gBmAt(BM_SPOTS, -1);        // per spot id: frame of the last sample
 array<bool> gBmBare(BM_SPOTS, false);  // per spot id: our standing extractor with no gun, at that sample
 int gBmBareN = 0;                       // how many of gBmBare are set
+// THE SAME RECORD FOR AN EXTRACTOR UNDER A GUN: the seconds ours stood with a finished gun in reach, by band, and
+// how many died there (GunStopMul)
+array<float> gBmExpG(BM_BINS, 0.f);
+float gBmDieG = 0.f;
+array<bool> gBmGuard(BM_SPOTS, false);
+float gGsMul = 1.f, gGsExp = 0.f, gGsDuel = 0.f;
+int gGsAt = -1;
 array<int> gBmBin(BM_SPOTS, 0);
 array<float> gBmX(BM_SPOTS, 0.f), gBmZ(BM_SPOTS, 0.f);
 array<int> gBmLive;                    // spot ids sampled bare, for the death match
 uint gBmIdx = 0;
 int gBmLast = 0;
 int gBmDeathN = 0;
+int gBmDeathGN = 0;
 int gBmNextLog = 0;
 bool gBmOnSet = false, gBmOn = false;
 bool BareMexOn()
@@ -142,7 +150,9 @@ void BmDecay()
 	for (int i = 0; i < BM_BINS; ++i) {
 		gBmExp[i] *= k;
 		gBmDie[i] *= k;
+		gBmExpG[i] *= k;
 	}
+	gBmDieG *= k;
 }
 
 void BareMexStep()
@@ -165,17 +175,24 @@ void BareMexStep()
 			continue;
 		if (gBmBare[sp] && (gBmAt[sp] >= 0))
 			gBmExp[gBmBin[sp]] += float(ai.frame - gBmAt[sp]) / 30.f;
+		else if (gBmGuard[sp] && (gBmAt[sp] >= 0)) {
+			// a spot not read for a minute had no extractor of ours for the gap (reclaimed, upgraded)
+			const float dt = float(ai.frame - gBmAt[sp]) / 30.f;
+			if (dt < 60.f)
+				gBmExpG[gBmBin[sp]] += dt;
+		}
 		gBmAt[sp] = ai.frame;
 		const bool was = gBmBare[sp];
 		// a gun only ordered stops nothing: counted as cover, 5 of 12 missed deaths had one (4v4 vs BARb hard, 12-19)
 		gBmBare[sp] = (gLExtract[i] > 0.f) && !MexHasCover(gLPos[i], r, true);
 		if (was != gBmBare[sp])
 			gBmBareN += gBmBare[sp] ? 1 : -1;
-		if (gBmBare[sp]) {
+		gBmGuard[sp] = (gLExtract[i] > 0.f) && !gBmBare[sp];
+		if (gBmBare[sp] || gBmGuard[sp]) {
 			gBmBin[sp] = BmBinOf(gLPos[i]);
 			gBmX[sp] = gLPos[i].x;
 			gBmZ[sp] = gLPos[i].z;
-			if (!was)
+			if (gBmBare[sp] && !was)
 				gBmLive.insertLast(sp);
 		}
 	}
@@ -185,7 +202,9 @@ void BareMexStep()
 			+ " hz(rear,mid,fwd)=" + formatFloat(BareMexHzF(0.f), "", 0, 5)
 			+ "," + formatFloat(BareMexHzF(0.3f), "", 0, 5)
 			+ "," + formatFloat(BareMexHzF(0.6f), "", 0, 5)
-			+ " prior=" + formatFloat(1.f / gDmH, "", 0, 5));
+			+ " prior=" + formatFloat(1.f / gDmH, "", 0, 5)
+			+ " gunDeaths=" + gBmDeathGN + " gunDie=" + formatFloat(gBmDieG, "", 0, 2) + " gunBareExp=" + formatFloat(gGsExp, "", 0, 2)
+			+ " duel=" + formatFloat(gGsDuel, "", 0, 2) + " stopMul=" + formatFloat(GunStopMul(), "", 0, 2));
 	}
 }
 
@@ -211,8 +230,21 @@ void BmNoteMexLoss(const AIFloat3& in at)
 		++q;
 	}
 	if (best < 0) {
+		// last read under a gun, it died under one: a gun the raid killed first did not hold it
+		bool wasG = false;
+		for (int sp = 0; sp < BM_SPOTS; ++sp) {
+			if (!gBmGuard[sp])
+				continue;
+			const float gx = gBmX[sp] - at.x, gz = gBmZ[sp] - at.z;
+			if (gx * gx + gz * gz < bestD2) {
+				if ((gBmAt[sp] >= 0) && (ai.frame - gBmAt[sp] < 60 * SECOND))
+					gBmExpG[gBmBin[sp]] += float(ai.frame - gBmAt[sp]) / 30.f;
+				gBmGuard[sp] = false;
+				wasG = true;
+			}
+		}
 		// one that died before its first sample, with no gun standing by it, was bare too
-		const bool guarded = MexHasCover(at, Brain::LightTowerRange(), true);
+		const bool guarded = wasG || MexHasCover(at, Brain::LightTowerRange(), true);
 		float coverM = 0.f;
 		for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t)
 			if (gProtPos[PROT_DEF][t].distance2D(at) < MexCoverR(Brain::LightTowerRange()))
@@ -220,10 +252,13 @@ void BmNoteMexLoss(const AIFloat3& in at)
 		AiLog(Factory::T() + "apex: bm-miss t=" + ai.teamId + " at=" + int(at.x) + "," + int(at.z) + " guarded=" + (guarded ? 1 : 0)
 			+ " coverM=" + int(coverM) + " foeM=" + int(ai.GetEnemyCostAt(at, 600.f)) + " wave=" + int(KnotWave((PnGuardDef() >= 0) ? Catalog::gCostM[PnGuardDef()] : 0.f))
 			+ " fwd=" + formatFloat(Military::ForwardFraction(at), "", 0, 2));
+		BmDecay();
 		if (!guarded) {
-			BmDecay();
 			gBmDie[BmBinOf(at)] += 1.f;
 			++gBmDeathN;
+		} else {
+			gBmDieG += 1.f;
+			++gBmDeathGN;
 		}
 		return;
 	}
@@ -266,6 +301,39 @@ float BareMexHzF(float f)
 float BareMexHzAt(const AIFloat3& in at)
 {
 	return BareMexHzF(Military::ForwardFraction(at));
+}
+
+// WHAT A GUN BESIDE AN EXTRACTOR HOLDS IS READ FROM THE RECORD, NOT FROM A DUEL: a tower was credited with the share
+// of the raid its fire would kill, 0.34 for a light one, while raiders left guarded extractors alone -- with a gun
+// in reach ours died at 0.6 to 1.0 per thousand seconds against 3.6 to 5.5 bare, the release's at 0.5 to 0.75
+// against 5 to 9 (seven 4v4 Comet games against BARb hard, 12-27), so the pair lost to the bare extractor and 24 to
+// 40% of our extractor-minutes stood bare to the release's 5 to 10. The factor on a gun's odds against the raid:
+// the deaths our guarded extractors had over those they would have had bare, the light tower's duel as the prior.
+float GunStopMul()
+{
+	if (gGsAt == ai.frame)
+		return gGsMul;
+	gGsAt = ai.frame;
+	gGsMul = 1.f;
+	const int lightD = PnGuardDef();
+	if (!BareMexOn() || (lightD < 0) || (Catalog::gCostM[lightD] <= 0.f))
+		return gGsMul;
+	const float costL = Catalog::gCostM[lightD];
+	const float waveM = PnSpotWave(costL);
+	if (waveM <= 0.f)
+		return gGsMul;
+	const float p0 = costL / (costL + waveM);
+	BmDecay();
+	float e = 0.f;
+	for (int b = 0; b < BM_BINS; ++b) {
+		if (gBmExpG[b] > 0.f)
+			e += gBmExpG[b] * BareMexHzF(BM_F0 + (float(b) + 0.5f) * BM_W);
+	}
+	gGsExp = e;
+	gGsDuel = p0;
+	const float held = e - gBmDieG + p0;
+	gGsMul = ((held > 0.f) ? held : 0.f) / (gBmDieG + 1.f - p0) * (waveM / costL);
+	return gGsMul;
 }
 
 void DmProbesRebuild()
