@@ -29,6 +29,7 @@ final class PnProj {
 	float sv = 0.f;     // the project's worth on the base's scale
 	float svA = 0.f;    // the part of it that is army: what its lathe lets the army share buy
 	float rowM = 1.f;   // its row's weight with it bought (PnRowMultFor)
+	int pickBand = -1;   // PnCloseBand when a hand was last sent to it
 	float eta = 1.0e9f; // the ladder's time to target with this project first (economy kinds)
 	int etaAt = 0;      // the frame it was priced
 	float etaN = 1.0e9f; // this round's price, published when the round's pricing ends
@@ -4187,7 +4188,9 @@ void PlannerWork()
 				gPnCur = 0;
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
-						+ " projects=" + gPn.length() + " src=" + PnSrcCount());
+						+ " projects=" + gPn.length() + " sent=" + gPnSentB[0] + "/" + gPnSentB[1] + "/" + gPnSentB[2] + "/" + gPnSentB[3] + "/" + gPnSentB[4]
+						+ " pulled=" + gPnPulledB[0] + "/" + gPnPulledB[1] + "/" + gPnPulledB[2] + "/" + gPnPulledB[3] + "/" + gPnPulledB[4]
+						+ " src=" + PnSrcCount());
 				PnLog();
 			}
 			Perf::Add("pn.release", _p);
@@ -5730,6 +5733,27 @@ float PnRingBP(PnProj@ p)
 	return p.ring;
 }
 
+// instrument: sends and call-backs by how fast the enemy would have to close on the site to be in reach of it before
+// the hand has walked there and built. Band 0 is a site already in reach; the edges are the quartiles of the closing
+// speed measured on 94 called-back sends (9, 22, 38 elmos a second; 4v4 Comet against BARb hard, 12-27).
+const int PN_CLOSE_BANDS = 5;
+array<int> gPnSentB(PN_CLOSE_BANDS, 0), gPnPulledB(PN_CLOSE_BANDS, 0);
+int PnCloseBand(CCircuitUnit@ unit, PnProj@ p)
+{
+	const AIFloat3 at = p.framed ? p.framePos : p.w.pos;
+	const float slack = Builder::ReachSlack(at);
+	if (slack < 0.f)
+		return 0;
+	const int ud = int(unit.circuitDef.id);
+	const float sp = Catalog::gSpeed[ud], bp = Catalog::gBuildPower[ud];
+	const float T = ((sp > 1.f) ? (unit.GetPos(ai.frame).distance2D(at) / sp) : 0.f)
+			+ ((bp > 0.f) ? (Catalog::gBuildTime[int(p.w.def.id)] / bp) : 0.f);
+	if (T <= 0.f)
+		return PN_CLOSE_BANDS - 1;
+	const float v = slack / T;
+	return (v < 10.f) ? 1 : ((v < 25.f) ? 2 : ((v < 50.f) ? 3 : 4));
+}
+
 // A WALKER ON A PLANNER JOB IS CALLED BACK BY THE PLANNER'S OWN PULL TEST: the market's extractor hold let it go on a
 // rate the planner never priced, and the planner handed the same spot to the next hand (241 call-backs in one 4v4, one
 // spot started 8 times). -1 when the task is not the planner's.
@@ -5738,8 +5762,15 @@ int PnTaskPulled(CCircuitUnit@ unit, IUnitTask@ t)
 	if ((t is null) || !PlannerOn())
 		return -1;
 	for (uint i = 0; i < gPn.length(); ++i) {
-		if (gPn[i].t is t)
-			return PnSitePulled(unit, gPn[i]) ? 1 : 0;
+		if (gPn[i].t is t) {
+			if (!PnSitePulled(unit, gPn[i]))
+				return 0;
+			if (gPn[i].pickBand >= 0) {
+				++gPnPulledB[gPn[i].pickBand];
+				gPn[i].pickBand = -1;
+			}
+			return 1;
+		}
 	}
 	return -1;
 }
@@ -5772,6 +5803,10 @@ void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 	gPnHK[k] = p.w.kind;
 	gPnHF[k] = ai.frame;
 	gPnHP[k] = p.w.pos;
+	if (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
+		p.pickBand = PnCloseBand(unit, p);
+		++gPnSentB[p.pickBand];
+	}
 }
 
 void PnNoteHandDead(CCircuitUnit@ unit)
