@@ -176,6 +176,9 @@ void ComDefendPick(CCircuitUnit@ u, const AIFloat3& in here, float hpMax)
 	float bestNet = 0.f, topLost = -1.f, topCost = 0.f, topD = 0.f;
 	int seen = 0, staked = 0, lose = 0;
 	const int nG = aiEnemyMgr.GetEnemyGroupCount();
+	array<AIFloat3> aP;
+	array<float> aDps, aHp, aRg;
+	array<int> aN, aTier;
 	for (int gi = 0; gi < nG; ++gi) {
 		const AIFloat3 gp = aiEnemyMgr.GetEnemyGroupPos(gi);
 		if (!OnMap(gp))
@@ -197,18 +200,43 @@ void ComDefendPick(CCircuitUnit@ u, const AIFloat3& in here, float hpMax)
 		}
 		if ((n == 0) || (dps <= 0.f))
 			continue;
-		const float stake = StakeAt(gp, GroupMobileReach(gi, false) + 64.f);
+		aP.insertLast(gp);
+		aDps.insertLast(dps);
+		aHp.insertLast(hpS);
+		aRg.insertLast(GroupMobileReach(gi, false) + 64.f);
+		aN.insertLast(n);
+		aTier.insertLast(tier);
+	}
+	// THE FIGHT AT THE PLACE HE WALKS TO IS EVERYTHING THAT REACHES IT: the other groups standing in reach of it and
+	// their guns there. Priced against the one group on our buildings, he walked 1,500 to five raiders, met their
+	// commander and two light towers beside them and died twelve seconds after arriving (4v4 Comet, 12-26).
+	for (uint i = 0; i < aP.length(); ++i) {
+		const AIFloat3 gp = aP[i];
+		const float stake = StakeAt(gp, aRg[i]);
+		float dps = 0.f, hpS = 0.f;
+		int n = 0, tier = 0;
+		for (uint j = 0; j < aP.length(); ++j) {
+			if ((j != i) && (aP[j].distance2D(gp) > aRg[j]))
+				continue;
+			dps += aDps[j];
+			hpS += aHp[j];
+			n += aN[j];
+			if (aTier[j] > tier)
+				tier = aTier[j];
+		}
 		++seen;
 		if (stake <= 0.f)
 			continue;
 		++staked;
 		float gd = 0.f, gh = 0.f;
 		ComGunAt(gp, gd, gh);
-		const float tGuns = (gd > 0.f) ? (hpS / gd) : 1e6f;
-		const float tFoe = (gh > 0.f) ? (gh / dps) : 0.f;
+		const float tGuns = (gd > 0.f) ? (aHp[i] / gd) : 1e6f;
+		const float tFoe = (gh > 0.f) ? (gh / aDps[i]) : 0.f;
 		const float lost = stake * tGuns / (tGuns + tFoe);
 		float secs = 0.f;
-		const float after = ComFightHpAfter(gCsHp, hpMax, gCsMyDps, gd, gh, dps, hpS, 0.f, n, secs);
+		float after = ComFightHpAfter(gCsHp, hpMax, gCsMyDps, gd, gh, dps, hpS, 0.f, n, secs);
+		if (hpMax > 0.f)
+			after -= ai.GetEnemyStaticDpsAt(gp, gComArmor) / hpMax * secs;
 		if ((after <= 0.f) || (after < ComBar(u, gCsHp, tier))) {
 			++lose;
 			continue;
