@@ -896,12 +896,13 @@ void PnPriceOne(PnProj@ p)
 void PnPriceIn(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
-	if ((g != int(Brain::ARMY)) && (p.w.value > gPnBestAllN))
+	const bool pairG = (p.askStep == PN_PAIR_STEP);
+	if ((g != int(Brain::ARMY)) && !pairG && (p.w.value > gPnBestAllN))
 		gPnBestAllN = p.w.value;
-	if (p.w.value > gPnBestN[g])
+	if (!pairG && (p.w.value > gPnBestN[g]))
 		gPnBestN[g] = p.w.value;
 	const int pc = PnCat(p.w);
-	if ((pc >= 0) && (p.w.value > gPnBestKN[pc]))
+	if ((pc >= 0) && !pairG && (p.w.value > gPnBestKN[pc]))
 		gPnBestKN[pc] = p.w.value;
 	p.etaN = ETA_BIG;
 	p.svAN = 0.f;
@@ -1442,7 +1443,7 @@ float PnContactShare(PnProj@ p, int g)
 void PnScaleOne(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
-	if (p.w.value > gPnBest[g])
+	if ((p.askStep != PN_PAIR_STEP) && (p.w.value > gPnBest[g]))
 		gPnBest[g] = p.w.value;
 	p.rowM = PnRowMultFor(g, gPnRowC[g]);
 	if (g == int(Brain::ARMY)) {
@@ -1457,7 +1458,7 @@ void PnScaleOne(PnProj@ p)
 		// at home by minute 5 while 27-42 extractors a game fell by minute 12 (five 4v4 Comet games, 12-25)
 		const int pk = PnCat(p.w);
 		const float bq = (pk >= 0) ? gPnBestK[pk] : gPnBest[g];
-		const float within = ((p.w.kind == WK_PROTECT) && (bq > 0.f)) ? (p.w.value / bq) : 1.f;
+		const float within = ((p.w.kind == WK_PROTECT) && (bq > 0.f) && !PnPairGun(p)) ? (p.w.value / bq) : 1.f;
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta) : (p.rowM * within * (PnEtaRef(0.f) / p.eta) + p.svA);
 	}
@@ -1471,7 +1472,7 @@ void PnScaleOne(PnProj@ p)
 		float bk = (pc >= 0) ? gPnBestK[pc] : gPnBest[g];
 		if (gPnBest[int(Brain::ECONOMY)] > bk)
 			bk = gPnBest[int(Brain::ECONOMY)];
-		const float fade = (((g == int(Brain::DEFENCE)) || (g == int(Brain::AIRDEF))) && (p.askStep != PN_GUARD_STEP))
+		const float fade = (((g == int(Brain::DEFENCE)) || (g == int(Brain::AIRDEF))) && (p.askStep != PN_GUARD_STEP) && (p.askStep != PN_PAIR_STEP))
 				? PnContactShare(p, g) : 1.f;
 		p.sv = ((bk > 0.f) ? (p.rowM * p.w.value / bk) * fade : 0.f) + p.svA;
 	}
@@ -2010,13 +2011,18 @@ array<int> gPairSpot;
 array<AIFloat3> gPairPos;
 array<bool> gPairGunFirst;
 array<int> gPairAt;
-void PnPairNote(int si, const AIFloat3& in pos, bool gunFirst)
+array<int> gPairGunD;
+array<float> gPairKept, gPairGain;
+void PnPairNote(int si, const AIFloat3& in pos, bool gunFirst, int gd, float keptM, float gain)
 {
 	for (uint i = 0; i < gPairSpot.length(); ++i) {
 		if (gPairSpot[i] == si) {
 			gPairPos[i] = pos;
 			gPairGunFirst[i] = gunFirst;
 			gPairAt[i] = ai.frame;
+			gPairGunD[i] = gd;
+			gPairKept[i] = keptM;
+			gPairGain[i] = gain;
 			return;
 		}
 	}
@@ -2027,6 +2033,9 @@ void PnPairNote(int si, const AIFloat3& in pos, bool gunFirst)
 	gPairPos.insertLast(pos);
 	gPairGunFirst.insertLast(gunFirst);
 	gPairAt.insertLast(ai.frame);
+	gPairGunD.insertLast(gd);
+	gPairKept.insertLast(keptM);
+	gPairGain.insertLast(gain);
 }
 bool PnSpotHasOurMex(int si, const AIFloat3& in pos)
 {
@@ -2068,6 +2077,7 @@ bool PnPairOwed(const AIFloat3& in at)
 				if (PnSpotHasOurMex(gPairSpot[i], gPairPos[i]))
 					++gPairDropCovMex;
 				gPairSpot.removeAt(i); gPairPos.removeAt(i); gPairGunFirst.removeAt(i); gPairAt.removeAt(i);
+				gPairGunD.removeAt(i); gPairKept.removeAt(i); gPairGain.removeAt(i);
 				++nDrop;
 				continue;
 			}
@@ -2077,6 +2087,7 @@ bool PnPairOwed(const AIFloat3& in at)
 			if (!mex && (ai.frame - gPairAt[i] > 30 * SECOND)) {
 				++gPairDropStale;
 				gPairSpot.removeAt(i); gPairPos.removeAt(i); gPairGunFirst.removeAt(i); gPairAt.removeAt(i);
+				gPairGunD.removeAt(i); gPairKept.removeAt(i); gPairGain.removeAt(i);
 				++nDrop;
 				continue;
 			}
@@ -2102,6 +2113,38 @@ bool PnPairOwed(const AIFloat3& in at)
 		if (gPairOwed[i].distance2D(at) < cr)
 			return true;
 	return false;
+}
+
+// THE PAIR IS ONE PURCHASE: its gun is on offer from the pricing that chose the pair until a gun covers the spot,
+// worth the pair's stream less the bare extractor's. Offered only while the spot was open, and at the plain yield
+// beside an extractor priced with its growth, no gun was on offer at 75-80% of extractors when their hand left and
+// 22% had one within 90 s to v0.5.28's 55% (4v4 Comet, 12-26)
+void PnPairGuns()
+{
+	if (gPnUd.length() == 0)
+		return;
+	const float bp = Catalog::gBuildPower[gPnUd[0]];
+	const float r = Brain::LightTowerRange();
+	for (uint i = 0; i < gPairSpot.length(); ++i) {
+		if ((gPairGunD[i] < 0) || (gPairGain[i] <= 0.f) || MexHasCover(gPairPos[i], r))
+			continue;
+		CCircuitDef@ gdef = ai.GetCircuitDef(Id(gPairGunD[i]));
+		if (gdef is null)
+			continue;
+		Want cgo;
+		cgo.kind = WK_PROTECT;
+		@cgo.def = gdef;
+		cgo.pos = gPairPos[i];
+		ValueOf(gPairGunD[i], gPairGain[i], 0.f, bp, cgo, false);
+		cgo.keptM = gPairKept[i];
+		if (cgo.value > 0.f)
+			PnOffer(cgo, PN_ASK, -1, PN_PAIR_STEP);
+	}
+}
+// the gun of a pair under way: the pair's pricing ranked it on the extractor's scale, above the extractor itself
+bool PnPairGun(PnProj@ p)
+{
+	return (p.askStep == PN_PAIR_STEP) && (p.w.kind == WK_PROTECT) && PnPairOwed(p.w.pos);
 }
 
 // THE DEFS THE PLAN STARTED, over the window a rebuy is discounted for: every generator stays on offer all game, and
@@ -2476,6 +2519,7 @@ int PnGuardDef()
 // Ticks with no tower built, Red Comet 12-14). The stream is priced as an extractor's is: growth premium included.
 // Its timing is in its gain, so the contact fade is not laid on it: a guard put off is a walk back to the extractor.
 const int PN_GUARD_STEP = 14;
+const int PN_PAIR_STEP = 15;
 float PnFoeDistAt(const AIFloat3& in at)
 {
 	float d = -1.f;
@@ -3740,23 +3784,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 					const float life = lifeBare;
 					const float rebuyM = Catalog::gCostM[d] + bSec * c.walkSlope;
 					gunFirst = (life <= 0.f) || (rebuyM / life > net);
-					PnPairNote(int(si), pos, gunFirst);
-				}
-				// THE PAIR IS ONE PURCHASE: its gun is offered with it, keeping the stream the extractor alone would lose.
-				// Offered only once an extractor stood, the gun lost every start to the extractor's rebuy (12-16 20-minute
-				// batch: 21 extractor starts to 3 guns a game in minutes 10-20)
-				if ((gd >= 0) && (pairV > cb.value)) {
-					CCircuitDef@ gdef = ai.GetCircuitDef(Id(gd));
-					if (gdef !is null) {
-						Want cgo;
-						cgo.kind = WK_PROTECT;
-						@cgo.def = gdef;
-						cgo.pos = pos;
-						ValueOf(gd, net * (1.f - keep) * stopP, 0.f, bp, cgo, false);
-						cgo.keptM = net * (1.f - keep) * stopP;
-						if (cgo.value > 0.f)
-							PnOffer(cgo, PN_ASK, -1, PN_GUARD_STEP);
-					}
+					PnPairNote(int(si), pos, gunFirst, gd, net * (1.f - keep) * stopP, gain * (1.f - keep) * stopP);
 				}
 				if ((gd >= 0) && (pairV > cb.value) && !gunFirst) {
 					c.mCost += cg.mCost;
@@ -4125,6 +4153,7 @@ void PlannerWork()
 			PnBuilders();
 			PnExtractors(gPnMexDefs);
 			PnMexGuards();
+			PnPairGuns();
 			PnGunNanos();
 			PnFrontLine();
 			RestStandUpdate();
