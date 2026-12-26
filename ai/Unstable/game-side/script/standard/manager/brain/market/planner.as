@@ -3299,7 +3299,12 @@ void PnFrontLine()
 	const float refKpm = (Catalog::gCostM[d] > 0.f) ? (refK / Catalog::gCostM[d]) : 0.f;
 	// their army as it stands: a floor of two towers' metal priced a wave before they had one, and the commander's first
 	// job was a tower 2,600 out at mid-map 6 s in (Tangerine 12-19, 3 extractors at minute 5 to v0.5.28's 11)
-	const float waveM = gRkHost;
+	// ...AND WHAT TAKES THE EXTRACTORS BEHIND IT IS THE PARTY THAT ARRIVES AT THEM, once one has (DmArriveMean, as the
+	// guard beside an extractor is priced): against their whole army a light tower closed 6% of a slot and 12-18 guns
+	// stood in the middle by minute 20 where v0.5.28 stood 41-47, and from minute 8 raiders took 17 extractors every
+	// four minutes in our own third to the release's 1-6 (4v4 Comet against BARb hard, 12-27)
+	const float partyM = DmArriveMean();
+	const float waveM = (partyM > 0.f) ? partyM : gRkHost;
 	const float waveK = waveM * refKpm;
 	const array<int>@ guns = PnLineGuns();
 	int n = 0;
@@ -3434,7 +3439,7 @@ void PnFrontLine()
 	if (ai.frame >= gPnFrontLogAt) {
 		gPnFrontLogAt = ai.frame + 30 * SECOND;
 		AiLog("apex: pn-front t=" + ai.teamId + " seats=" + seatX.length() + " slots=" + slots.length() + " mine=" + nMine + " offered=" + n + " our=" + nOur
-				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(waveM) + " waveK=" + int(waveK) + " guns=" + guns.length() + " gun=" + bestGun + " top=" + topGun + ":" + formatFloat(topV, "", 0, 3)
+				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(waveM) + " army=" + int(gRkHost) + " waveK=" + int(waveK) + " guns=" + guns.length() + " gun=" + bestGun + " top=" + topGun + ":" + formatFloat(topV, "", 0, 3)
 				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCovK=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
 	}
 }
