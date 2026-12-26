@@ -132,3 +132,43 @@ Bare share of extractor-minutes from minute 8: ours 24-40%, the release 5-10%. T
 with stopping 0.34 of the loss. Also measured and ruled out as the difference: extractor frames killed while being
 built (ours 54-76 a game, the release 107-108) and army metal lost per army metal killed (ours 2.0-2.3, the
 release 1.5-2.4 against the same BARb).
+
+## 12-27 later: what the release does differently against the same BARb, measured
+
+Two more tries, neither merged:
+- `brain-exp-gunband` at eb460e5d (brj48, the guarded record per band and per seat): 2 of 4 ahead as before; guns
+  started by minute 20 345 / 78 middle / 132 forward against 270 / 70 / 81; extractor deaths 242 against 247;
+  extractors at minute 12 28.0 against 30.5. One seat's record is 1-20 deaths and its factor read 0.00 in one band
+  and 99 in the next. The pooled version (4ff66a7f, brj50, eight games) was running when this was written.
+- `brain-exp-pullrate` (brj49): sends and call-backs counted by how fast the enemy must close on the site. Over 16
+  seats: sent 305 / 2303 / 1316 / 669 / 255, called back 41 / 368 / 21 / 1 / 1. Call-backs are 13-16% of sends in the
+  two nearest bands and nothing beyond. Pricing the road by that share: call-backs 612 against 637, extractor jobs
+  done 310 against 370. Call-backs are not the lever.
+
+Read from the fetched logs (two release games, five to six of ours, same Mac, same BARb, to minute 20 unless said):
+
+| | ours | v0.5.28 | BARb opposite |
+|---|---|---|---|
+| finished extractors lost | 45-67 | 50-58 | 37-51 |
+| share of extractor-minutes with no gun in 450 | 30-33% | 5-10% | |
+| guns placed that covered a bare extractor | 13-27% | 33-36% | |
+| guns placed with no extractor in 450 | 26-41% | 5-13% | |
+| metal in ground defence by minute 12 | 2.9-6.7k | 13.6-16.3k | 8.4-12.7k |
+| metal in labs by minute 12 | 10.2-16.0k | 6.4k | 4.8-7.9k |
+| all metal built by minute 24, ours : BARb | 1.13, 0.70, 1.82, 0.77 | 0.93, 1.55 | |
+| enemy metal killed per metal of army made | 0.24-0.46 | 0.32-0.40 | 0.60-1.14 |
+| enemy metal killed per metal of guns placed | 0.09-0.30 | 0.41-0.59 | 0.15-0.49 |
+| resurrection bots made / lost | 7.7-10.9k / 5.1-8.2k | 10.0-10.8k / 6.2-6.6k | 2.9-7.4k / 2.5-3.3k |
+| bombers made / lost | 2.7-8.6k / 2.6-6.2k | 8.9-18.0k / 7.1-16.7k | |
+| solar / advanced solar frames | 102-172 / 19-51 | 37-44 / 46-52 | 29-41 / 24-33 |
+
+What it says: the release loses as many extractors as we do and builds no more than we do by minute 24; guarding
+extractors is not what separates them. Both lose the army exchange to BARb by two to three times, with the same
+unit types (our Grunt returns 0.37 of its cost, BARb's 1.10; Thud 0.17 against 2.31). Guns do not return more than
+units per metal. The planner-side differences that remain are metal into labs before minute 12 (two to three times
+the release's), ground defence at a third to a half of it, and basic solars bought four to one over advanced ones
+while energy sits full (150 metal per 20 E against 370 per 80).
+
+Frame time on the Mac, brj48 seed 4: 0.84 ms per AI per frame at the worst minute, 2.0x over the 16-AI share; the
+planner's round is 69 s of 110 s (pn.mex 21 s, pn.scale 17 s, pn.ask 15 s, et.ladder 13 s, pn.prune 9 s with 204 ms
+worst call). A per-line profile game is queued (brj51).
