@@ -3009,18 +3009,18 @@ float PnGunKeptAt(int gd, const AIFloat3& in at)
 	const float rG = (Catalog::gLandRange[gd] > 0.f) ? Catalog::gLandRange[gd] : lightR;
 	const float sG = MexStreamM(at, rG) / MexWorthHorizon();
 	const float bldG = PnFrontBldStakeAt(at, rG) * BareMexHzAt(at) * held;
-	return (sG * lost + bldG) * PnGunStop(gd);
+	return (sG * lost + bldG) * PnGunStop(gd, at);
 }
 
 // the share of the raid wave a gun's fire stops, of the part of it the gun can fire back at
-float PnGunStop(int gd)
+float PnGunStop(int gd, const AIFloat3& in at)
 {
 	const int lightD = PnGuardDef();
 	if ((gd <= 0) || (lightD < 0) || (Catalog::gCostM[lightD] <= 0.f))
 		return 0.f;
 	const float kG = PfTowerKill(gd);
 	const float raidK = PnSpotWave(Catalog::gCostM[lightD]) * PfTowerKill(lightD) / Catalog::gCostM[lightD];
-	const float kR = kG * GunStopMul();
+	const float kR = kG * GunStopMul(at);
 	return (kR > 0.f) ? ((1.f - PnOutShare(gd)) * kR / (kR + raidK)) : 0.f;
 }
 
@@ -3110,7 +3110,7 @@ void PnMexGuards()
 			const float sG = ((rG > r) || ((gs % 2) == 1)) ? (MexStreamM(site, rG) / MexWorthHorizon()) : g;
 			const float bldG = PnFrontBldStakeAt(site, rG) * BareMexHzAt(at) * held;
 			const float kG = PfTowerKill(gd);
-			const float kR = kG * GunStopMul();
+			const float kR = kG * GunStopMul(at);
 			const float stopG = (kR > 0.f) ? ((1.f - PnOutShare(gd)) * kR / (kR + raidK)) : 0.f;
 			const float gainG = (sG * (1.f + growK * sG / ((P > sG) ? P : sG)) * lost + bldG) * stopG;
 			if (gainG <= 0.f)
@@ -3702,7 +3702,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 				// ...and the gun keeps only the share of the raid its fire stops, for as long as it stands there itself:
 				// credited the whole stream, a light tower was offered on spots 300 from their base and each commander
 				// walked his first minutes there (12-21)
-				float stopP = (gd >= 0) ? PnGunStop(gd) : 0.f;
+				float stopP = (gd >= 0) ? PnGunStop(gd, pos) : 0.f;
 				if (stopP > 0.f) {
 					const float bareLife = gPnBareLife;
 					stopP *= PnBareKeep(pos, gd, nowS, keepH, net * (1.f - keep) * stopP);

@@ -108,10 +108,11 @@ int gBmBareN = 0;                       // how many of gBmBare are set
 // THE SAME RECORD FOR AN EXTRACTOR UNDER A GUN: the seconds ours stood with a finished gun in reach, by band, and
 // how many died there (GunStopMul)
 array<float> gBmExpG(BM_BINS, 0.f);
-float gBmDieG = 0.f;
+array<float> gBmDieG(BM_BINS, 0.f);
 array<bool> gBmGuard(BM_SPOTS, false);
-float gGsMul = 1.f, gGsExp = 0.f, gGsDuel = 0.f;
-int gGsAt = -1;
+array<float> gGsMul(BM_BINS, 1.f);
+array<int> gGsAt(BM_BINS, -1);
+float gGsDuel = 0.f;
 array<int> gBmBin(BM_SPOTS, 0);
 array<float> gBmX(BM_SPOTS, 0.f), gBmZ(BM_SPOTS, 0.f);
 array<int> gBmLive;                    // spot ids sampled bare, for the death match
@@ -151,8 +152,8 @@ void BmDecay()
 		gBmExp[i] *= k;
 		gBmDie[i] *= k;
 		gBmExpG[i] *= k;
+		gBmDieG[i] *= k;
 	}
-	gBmDieG *= k;
 }
 
 void BareMexStep()
@@ -203,8 +204,9 @@ void BareMexStep()
 			+ "," + formatFloat(BareMexHzF(0.3f), "", 0, 5)
 			+ "," + formatFloat(BareMexHzF(0.6f), "", 0, 5)
 			+ " prior=" + formatFloat(1.f / gDmH, "", 0, 5)
-			+ " gunDeaths=" + gBmDeathGN + " gunDie=" + formatFloat(gBmDieG, "", 0, 2) + " gunBareExp=" + formatFloat(gGsExp, "", 0, 2)
-			+ " duel=" + formatFloat(gGsDuel, "", 0, 2) + " stopMul=" + formatFloat(GunStopMul(), "", 0, 2));
+			+ " gunDeaths=" + gBmDeathGN + " stopMul(rear,mid,fwd)=" + formatFloat(GunStopMulF(0.f), "", 0, 2)
+			+ "," + formatFloat(GunStopMulF(0.3f), "", 0, 2) + "," + formatFloat(GunStopMulF(0.6f), "", 0, 2)
+			+ " duel=" + formatFloat(gGsDuel, "", 0, 2));
 	}
 }
 
@@ -257,7 +259,7 @@ void BmNoteMexLoss(const AIFloat3& in at)
 			gBmDie[BmBinOf(at)] += 1.f;
 			++gBmDeathN;
 		} else {
-			gBmDieG += 1.f;
+			gBmDieG[BmBinOf(at)] += 1.f;
 			++gBmDeathGN;
 		}
 		return;
@@ -309,31 +311,44 @@ float BareMexHzAt(const AIFloat3& in at)
 // against 5 to 9 (seven 4v4 Comet games against BARb hard, 12-27), so the pair lost to the bare extractor and 24 to
 // 40% of our extractor-minutes stood bare to the release's 5 to 10. The factor on a gun's odds against the raid:
 // the deaths our guarded extractors had over those they would have had bare, the light tower's duel as the prior.
-float GunStopMul()
+// BY BAND OF THE MAP, ITS NEIGHBOURS AT HALF WEIGHT: one factor for the whole map carried the record of guns near
+// home to spots far forward where none of ours had stood, the tower went up before the extractor there and 51 of
+// 81 light towers died (4 games, all behind). A band with no guarded record reads the duel.
+float GunStopMulF(float f)
 {
-	if (gGsAt == ai.frame)
-		return gGsMul;
-	gGsAt = ai.frame;
-	gGsMul = 1.f;
+	int b = int((f - BM_F0) / BM_W);
+	if (b < 0) b = 0;
+	if (b >= BM_BINS) b = BM_BINS - 1;
+	if (gGsAt[b] == ai.frame)
+		return gGsMul[b];
+	gGsAt[b] = ai.frame;
+	gGsMul[b] = 1.f;
 	const int lightD = PnGuardDef();
 	if (!BareMexOn() || (lightD < 0) || (Catalog::gCostM[lightD] <= 0.f))
-		return gGsMul;
+		return 1.f;
 	const float costL = Catalog::gCostM[lightD];
 	const float waveM = PnSpotWave(costL);
 	if (waveM <= 0.f)
-		return gGsMul;
+		return 1.f;
 	const float p0 = costL / (costL + waveM);
 	BmDecay();
-	float e = 0.f;
-	for (int b = 0; b < BM_BINS; ++b) {
-		if (gBmExpG[b] > 0.f)
-			e += gBmExpG[b] * BareMexHzF(BM_F0 + (float(b) + 0.5f) * BM_W);
+	float e = 0.f, d = 0.f;
+	for (int k = b - 1; k <= b + 1; ++k) {
+		if ((k < 0) || (k >= BM_BINS) || (gBmExpG[k] <= 0.f))
+			continue;
+		const float w = (k == b) ? 1.f : 0.5f;
+		e += w * gBmExpG[k] * BareMexHzF(BM_F0 + (float(k) + 0.5f) * BM_W);
+		d += w * gBmDieG[k];
 	}
-	gGsExp = e;
 	gGsDuel = p0;
-	const float held = e - gBmDieG + p0;
-	gGsMul = ((held > 0.f) ? held : 0.f) / (gBmDieG + 1.f - p0) * (waveM / costL);
-	return gGsMul;
+	const float held = e - d + p0;
+	gGsMul[b] = ((held > 0.f) ? held : 0.f) / (d + 1.f - p0) * (waveM / costL);
+	return gGsMul[b];
+}
+
+float GunStopMul(const AIFloat3& in at)
+{
+	return GunStopMulF(Military::ForwardFraction(at));
 }
 
 void DmProbesRebuild()
