@@ -29,6 +29,8 @@ final class PnProj {
 	float sv = 0.f;     // the project's worth on the base's scale
 	float svA = 0.f;    // the part of it that is army: what its lathe lets the army share buy
 	float rowM = 1.f;   // its row's weight with it bought (PnRowMultFor)
+	float pickSlack = 0.f;   // instrument: the enemy's reach slack at the site when a hand was last sent
+	int pickAt = -1;
 	float eta = 1.0e9f; // the ladder's time to target with this project first (economy kinds)
 	int etaAt = 0;      // the frame it was priced
 	float etaN = 1.0e9f; // this round's price, published when the round's pricing ends
@@ -5738,8 +5740,18 @@ int PnTaskPulled(CCircuitUnit@ unit, IUnitTask@ t)
 	if ((t is null) || !PlannerOn())
 		return -1;
 	for (uint i = 0; i < gPn.length(); ++i) {
-		if (gPn[i].t is t)
-			return PnSitePulled(unit, gPn[i]) ? 1 : 0;
+		if (gPn[i].t is t) {
+			if (!PnSitePulled(unit, gPn[i]))
+				return 0;
+			PnProj@ p = gPn[i];
+			const AIFloat3 at = p.framed ? p.framePos : p.w.pos;
+			AiLog(Factory::T() + "apex: pn-pulled t=" + ai.teamId + " p=" + p.id + " u=" + unit.id + " " + p.w.def.GetName()
+				+ " hot=" + p.hot + " slack=" + int(Builder::ReachSlack(at)) + " pickSlack=" + int(p.pickSlack)
+				+ " since=" + formatFloat(float(ai.frame - p.pickAt) / float(SECOND), "", 0, 1)
+				+ " d=" + int(unit.GetPos(ai.frame).distance2D(at)) + " esc=" + (Market::HasEscort(unit.id) ? 1 : 0)
+				+ " fwd=" + formatFloat(Military::ForwardFraction(at), "", 0, 2));
+			return 1;
+		}
 	}
 	return -1;
 }
@@ -5772,6 +5784,8 @@ void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 	gPnHK[k] = p.w.kind;
 	gPnHF[k] = ai.frame;
 	gPnHP[k] = p.w.pos;
+	p.pickSlack = Builder::ReachSlack(p.framed ? p.framePos : p.w.pos);
+	p.pickAt = ai.frame;
 }
 
 void PnNoteHandDead(CCircuitUnit@ unit)
