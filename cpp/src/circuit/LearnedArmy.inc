@@ -3,7 +3,7 @@
  * this seat's id, every event and a copy of the engine's callback table; it reads the game for itself and draws
  * orders. Its option army_only keeps its draws to finished mobile armed units that do not build, and the same units
  * are taken off our own control here. The copied table lets through only unit orders for those units.
- * The folder <AI data dir>/learned (or BARAI_LEARNED_DIR) holds its SkirmishAI.dll, onnxruntime.dll and model/.
+ * The folder <AI data dir>/learned (or BARAI_LEARNED_DIR) holds its SkirmishAI.dll, onnxruntime.dll and model/ (libSkirmishAI.dylib, libonnxruntime.dylib on a Mac).
  */
 
 // included at the end of CircuitAI.cpp (a new .cpp is not picked up without a CMake reconfigure)
@@ -32,6 +32,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <dlfcn.h>
 #endif
 
 namespace {
@@ -79,6 +81,47 @@ const char* LaOption(int skirmishAIId, const char* key)
 	return it->second->LearnedArmyOption(key);
 }
 
+#ifdef _WIN32
+const char LA_SEP = '\\';
+const char* const LA_LIB = "SkirmishAI.dll";
+const char* const LA_ORT = "onnxruntime.dll";
+#elif defined(__APPLE__)
+const char LA_SEP = '/';
+const char* const LA_LIB = "libSkirmishAI.dylib";
+const char* const LA_ORT = "libonnxruntime.dylib";
+#else
+const char LA_SEP = '/';
+const char* const LA_LIB = "libSkirmishAI.so";
+const char* const LA_ORT = "libonnxruntime.so";
+#endif
+
+void* LaOpen(const std::string& path, std::string& err)
+{
+#ifdef _WIN32
+	HMODULE h = LoadLibraryExA(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+	if (h == nullptr) {
+		err = "error " + std::to_string((unsigned long)GetLastError());
+	}
+	return (void*)h;
+#else
+	void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+	if (h == nullptr) {
+		const char* e = dlerror();
+		err = (e != nullptr) ? e : "dlopen failed";
+	}
+	return h;
+#endif
+}
+
+void* LaSym(void* h, const char* name)
+{
+#ifdef _WIN32
+	return (void*)GetProcAddress((HMODULE)h, name);
+#else
+	return dlsym(h, name);
+#endif
+}
+
 } // namespace
 
 namespace circuit {
@@ -109,7 +152,6 @@ void CCircuitAI::LearnedArmyInit(const struct SSkirmishAICallback* sAICallback)
 	}
 	const bool hold = isLearnedArmy;
 	isLearnedArmy = false;
-#ifdef _WIN32
 	std::string dir;
 	if (const char* env = std::getenv("BARAI_LEARNED_DIR")) {
 		dir = env;
@@ -125,24 +167,25 @@ void CCircuitAI::LearnedArmyInit(const struct SSkirmishAICallback* sAICallback)
 		dir.pop_back();
 	}
 	for (char& ch : dir) {
-		if (ch == '/') {
-			ch = '\\';
+		if ((ch == '/') || (ch == '\\')) {
+			ch = LA_SEP;
 		}
 	}
-	learnedModel = dir + "\\model";
-	learnedOrt = dir + "\\onnxruntime.dll";
+	learnedModel = dir + LA_SEP + "model";
+	learnedOrt = dir + LA_SEP + LA_ORT;
 	if (!gLaLib.tried) {
 		gLaLib.tried = true;
-		const std::string path = dir + "\\SkirmishAI.dll";
-		HMODULE h = LoadLibraryExA(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+		const std::string path = dir + LA_SEP + LA_LIB;
+		std::string err;
+		void* h = LaOpen(path, err);
 		if (h == nullptr) {
-			LOG("apex: learned-army t=%i cannot load %s (error %lu)", teamId, path.c_str(), (unsigned long)GetLastError());
+			LOG("apex: learned-army t=%i cannot load %s (%s)", teamId, path.c_str(), err.c_str());
 		} else {
-			gLaLib.init = (LaInitFn)GetProcAddress(h, "init");
-			gLaLib.release = (LaReleaseFn)GetProcAddress(h, "release");
-			gLaLib.event = (LaEventFn)GetProcAddress(h, "handleEvent");
-			gLaLib.advise = (LaAdviseFn)GetProcAddress(h, "bl_advise");
-			gLaLib.advice = (LaAdviceFn)GetProcAddress(h, "bl_advice");
+			gLaLib.init = (LaInitFn)LaSym(h, "init");
+			gLaLib.release = (LaReleaseFn)LaSym(h, "release");
+			gLaLib.event = (LaEventFn)LaSym(h, "handleEvent");
+			gLaLib.advise = (LaAdviseFn)LaSym(h, "bl_advise");
+			gLaLib.advice = (LaAdviceFn)LaSym(h, "bl_advice");
 		}
 	}
 	if ((gLaLib.init == nullptr) || (gLaLib.release == nullptr) || (gLaLib.event == nullptr)) {
@@ -167,9 +210,6 @@ void CCircuitAI::LearnedArmyInit(const struct SSkirmishAICallback* sAICallback)
 		learnedBuild = 0;
 	}
 	LOG("apex: learned-army t=%i on: army=%i build=%i model=%s", teamId, hold ? 1 : 0, learnedBuild, learnedModel.c_str());
-#else
-	LOG("apex: learned-army t=%i off: this build loads the library on Windows only", teamId);
-#endif
 }
 
 void CCircuitAI::LearnedArmyEvent(int topic, const void* data)
