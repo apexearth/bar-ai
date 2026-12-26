@@ -2210,11 +2210,8 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 		fE = (fE + back >= 1.f) ? 1.f : (fE + back);
 	}
 	// THE ENGINE PAYS EACH BUILDER'S STEP WHEN THE POOL HOLDS IT, so what a start is not fed it takes from every
-	// running frame in proportion, not from the last-ranked one, and takes it by the size of the bill it is short on:
-	// a converter short of its one metal takes nothing (read wholly unfed, 14 stood by minute 10 to the planner-off
-	// build's 53). Charged the last-ranked frame alone, any start above the worst running job was worth taking, a
-	// hand whose own frame waited on metal scored nothing for staying, 430 hands left frames in one game, 130 of those
-	// frames were never finished and the seats drew 2-3x their income from minute 6 (4v4 Comet 12-25)
+	// running frame in proportion, not from the last-ranked one, and by the size of the bill it is short on: a
+	// converter short of its one metal takes nothing
 	const float wM = Catalog::gCostM[d];
 	const float wE = Catalog::gCostE[d] * ConvRate();
 	const float f = (wM + wE > 0.f) ? ((fM * wM + fE * wE) / (wM + wE)) : 1.f;
