@@ -37,6 +37,35 @@ float gXfPSum = 0.f, gXfRSum = 0.f;
 int gXfBuilt = 0, gXfLost = 0;
 int gXfLogAt = 1800;
 
+// WHAT OUR OWN TRIPS DID CORRECTS WHAT THE RACE PREDICTS: the race reads when their army could reach a spot, not the
+// seats racing us for it nor the raiders already on the road. It read the open ground at 0.5-0.7 a spot while 3 of
+// 55 extractor trips stood in minutes 8-12, so the ladder kept 18 claims a seat ahead of the advanced lab and the
+// first advanced extractor came at 13.5 min to v0.5.28's 12.8 and the planner-off build's 9.4 (4v4 Comet 12-25).
+// Per zone, over the stake horizon: trips that stood over the trips the race said would, one unmeasured trip as said.
+array<float> gXfStood(3, 0.f), gXfSaid(3, 0.f), gXfPz(3, 1.f);
+int gXfMeasAt = 0;
+void XfMeasNote(const AIFloat3& in p, bool stood)
+{
+	const float dt = float(ai.frame - gXfMeasAt) / float(SECOND);
+	const float hRaw = ai.GetTunable("apex_stake_horizon_s", TUNE_STAKE_HORIZON_S);
+	const float f = pow(0.5f, dt / ((hRaw > 1.f) ? hRaw : 300.f));
+	gXfMeasAt = ai.frame;
+	for (uint z = 0; z < 3; ++z) {
+		gXfStood[z] *= f;
+		gXfSaid[z] *= f;
+	}
+	if (!OnMap(p))
+		return;
+	const uint z = uint(XfZoneOf(p));
+	gXfSaid[z] += gXfPz[z];
+	if (stood)
+		gXfStood[z] += 1.f;
+}
+float XfStandRate(uint z)
+{
+	return (z < 3) ? ((gXfStood[z] + 1.f) / (gXfSaid[z] + 1.f)) : 1.f;
+}
+
 // 0 our side, 1 the middle, 2 their side: the share of the home-to-their-box walk.
 int XfZoneOf(const AIFloat3& in p)
 {
@@ -129,7 +158,9 @@ float XfPOpen(int s, float t)
 		return 1.f;
 	if (tF <= 0.f)
 		return 0.f;
-	return tF / (tF + ((t > 0.f) ? t : 0.f));
+	const float p = tF / (tF + ((t > 0.f) ? t : 0.f))
+			* ((uint(s) < gXfZone.length()) ? XfStandRate(uint(gXfZone[s])) : 1.f);
+	return (p < 1.f) ? p : 1.f;
 }
 
 float ExpandFarHeatAt(const AIFloat3& in p)
@@ -346,6 +377,7 @@ void ExpandFarTaskGone(IUnitTask@ task, bool done)
 	if (!ExpandFarOn())
 		return;
 	const AIFloat3 at = task.GetBuildPos();
+	XfMeasNote(at, false);
 	if (!OnMap(at))
 		return;
 	const int i = LedgerNearest(at);
@@ -361,7 +393,11 @@ void ExpandFarTaskGone(IUnitTask@ task, bool done)
 	++gXfReleased;
 }
 
-void ExpandFarNoteBuilt() { ++gXfBuilt; }
+void ExpandFarNoteBuilt(const AIFloat3& in p)
+{
+	++gXfBuilt;
+	XfMeasNote(p, true);
+}
 void ExpandFarNoteLost() { ++gXfLost; }
 
 void ExpandFarUpdate()
@@ -412,9 +448,12 @@ void ExpandFarUpdate()
 	const int ex = gXfExec[0] + gXfExec[1] + gXfExec[2];
 	string zs = "";
 	const array<string> zn = {"own", "mid", "far"};
-	for (uint z = 0; z < 3; ++z)
+	for (uint z = 0; z < 3; ++z) {
+		if (open[z] > 0)
+			gXfPz[z] = pz[z] / float(open[z]);
 		zs += " " + zn[z] + "=" + ours[z] + "/" + team[z] + "/" + foe[z] + "/" + open[z]
-			+ "@" + NnF((open[z] > 0) ? pz[z] / float(open[z]) : 0.f, 2);
+			+ "@" + NnF((open[z] > 0) ? pz[z] / float(open[z]) : 0.f, 2) + "x" + NnF(XfStandRate(z), 2);
+	}
 	AiLog(Factory::T() + "apex: expand-stat t=" + ai.teamId + " on=" + (ExpandFarOn() ? 1 : 0)
 		+ " spots(ours/ally/foe/open@P)" + zs
 		+ " rateF=" + NnF(gXfRate * 60.f, 1) + "/m"

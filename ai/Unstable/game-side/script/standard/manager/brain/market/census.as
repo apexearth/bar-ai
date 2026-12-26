@@ -506,7 +506,7 @@ void NoteFinished(CCircuitUnit@ unit)
 		gFieldMexInc.insertLast(ai.MetalFieldIncome() * IncomeMult() * Catalog::gExtractsM[defId]);
 	}
 	if ((i >= 0) && (gLExtract[i] <= 0.f))
-		ExpandFarNoteBuilt();
+		ExpandFarNoteBuilt(mp);
 	if (i >= 0)
 		gLExtract[i] = Catalog::gExtractsM[defId];
 	if (Catalog::gExtractsM[defId] >= BestExtract())
