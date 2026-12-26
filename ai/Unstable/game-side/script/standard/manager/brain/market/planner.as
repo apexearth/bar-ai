@@ -2010,7 +2010,6 @@ array<int> gPairSpot;
 array<AIFloat3> gPairPos;
 array<bool> gPairGunFirst;
 array<int> gPairAt;
-array<int> gPairPricedAt;
 void PnPairNote(int si, const AIFloat3& in pos, bool gunFirst)
 {
 	for (uint i = 0; i < gPairSpot.length(); ++i) {
@@ -2073,15 +2072,9 @@ bool PnPairOwed(const AIFloat3& in at)
 				continue;
 			}
 			const bool mex = PnSpotHasOurMex(gPairSpot[i], gPairPos[i]);
-			// a note the pricer did not renew when it next priced the spot, with no extractor of ours there: the spot
-			// went to someone else or stopped pricing as a pair. Read on a 30 s clock, shorter than the pricer's round of
-			// the spots, 2,934 of 4,041 notes were dropped before their extractor was framed and a gun was owed for 0-2
-			// extractors a seat (4v4 Comet vs v0.5.28, 12-26)
-			const uint ps = uint(gPairSpot[i]);
-			const bool repriced = (ps < gPairPricedAt.length()) && (gPairPricedAt[ps] > gPairAt[i]);
-			const bool shut = (ps < gPtState.length())
-					&& ((gPtState[ps] == PT_NONE) || (gPtState[ps] == PT_ALLY) || (gPtState[ps] == PT_BLOCKED));
-			if (!mex && (repriced || shut)) {
+			// a note the pricer stopped renewing with no extractor of ours there: the spot went to someone else or
+			// stopped pricing as a pair
+			if (!mex && (ai.frame - gPairAt[i] > 30 * SECOND)) {
 				++gPairDropStale;
 				gPairSpot.removeAt(i); gPairPos.removeAt(i); gPairGunFirst.removeAt(i); gPairAt.removeAt(i);
 				++nDrop;
@@ -3666,9 +3659,6 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 			continue;
 		if ((int(si) < lidxN) ? (lidx[si] >= 0) : (LedgerFind(int(si)) >= 0))
 			continue;
-		if (gPairPricedAt.length() < gAllSpots.length())
-			gPairPricedAt.resize(gAllSpots.length());
-		gPairPricedAt[si] = ai.frame;
 		const AIFloat3 pos = gAllSpots[si];
 		const float inc = gAllSpotInc[si] * incMul;
 		const bool gun = PnGunInReach(pos, guardR);
