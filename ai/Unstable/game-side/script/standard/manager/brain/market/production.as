@@ -1226,6 +1226,9 @@ float RezLifeGain(int d, float eatPs, float medicG, float hFill, float hRez)
 	float life = h;
 	if ((lostPs > 0.f) && (fleetM / lostPs < life))
 		life = fleetM / lostPs;
+	const float seenS = Military::RezLifeS();
+	if ((seenS > 0.f) && (seenS < life))
+		life = seenS;
 	const float wreck = eatPs * life - costM;
 	float medicK = (hFill > 1.f) ? (life / hFill) : 1.f;
 	if (medicK > 1.f)
