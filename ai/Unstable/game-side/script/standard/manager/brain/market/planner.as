@@ -568,9 +568,8 @@ void PnRowMults()
 	float fillS = ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
 	if (fillS <= 1.f)
 		fillS = 180.f;
-	gPnRowPrior = Eco::MInc() * fillS - gPnRowSpent - gPnRowOwedAll;
-	if (gPnRowPrior < 0.f)
-		gPnRowPrior = 0.f;
+	gPnRowPriorRaw = Eco::MInc() * fillS - gPnRowSpent - gPnRowOwedAll;
+	gPnRowPrior = (gPnRowPriorRaw > 0.f) ? gPnRowPriorRaw : 0.f;
 }
 
 // A ROW'S WEIGHT IS ITS SHARE WITH ITS NEXT STEP BOUGHT. Read before it, a row nobody has spent on stands at the cap
@@ -590,6 +589,7 @@ float gPnRowOwedAll = 0.f;
 // spent, the rest of it stands in each row at its target. Read on what was spent, a row nobody had touched stood at the
 // cap at minute 0.5 and the commander left a half-built solar for a radar, then that radar at 80% (his watch, 12-14).
 float gPnRowPrior = 0.f;
+float gPnRowPriorRaw = 0.f;
 void PnRowSteps()
 {
 	gPnRowOwedAll = 0.f;
@@ -642,6 +642,26 @@ float PnRowMultFor(int g, float costM)
 	const float re = PnRowLag(ge, gPnRowC[ge]);
 	const float m = (re > 0.f) ? (r / re) : r;
 	return (m < PN_MULT_MIN) ? PN_MULT_MIN : m;
+}
+
+// A FRAME IS NOT OVER ITS SHARE FOR STANDING: counted in what its row has started, a tower's own 1,300 metal dropped
+// its row from 3.64 to 0.63 the round it was framed, its hand left it at 2% for a solar, the frame decayed, the row
+// read 5.75 and it was started again -- 4 to 6 heavy towers, 2 to 4 advanced labs and 6 to 9 nano turrets a game
+// ended that way (three 4v4 Comet games against BARb hard, 12-27). Its own weight is its row's without it.
+float PnRowMultOwn(PnProj@ p, int g)
+{
+	if ((g == int(Brain::ARMY)) || (p.t is null) || p.t.IsDead())
+		return PnRowMultFor(g, gPnRowC[g]);
+	const float own = Catalog::gCostM[int(p.w.def.id)];
+	const float prior = gPnRowPrior;
+	gPnRowOwed[g] -= own;
+	gPnRowOwedAll -= own;
+	gPnRowPrior = (gPnRowPriorRaw + own > 0.f) ? (gPnRowPriorRaw + own) : 0.f;
+	const float m = PnRowMultFor(g, gPnRowC[g]);
+	gPnRowOwed[g] += own;
+	gPnRowOwedAll += own;
+	gPnRowPrior = prior;
+	return m;
 }
 
 array<float> gPnBest(PN_GROUPS, 0.f);
@@ -1444,7 +1464,7 @@ void PnScaleOne(PnProj@ p)
 	const int g = PnGroup(p.w.kind, p.w.spotId);
 	if (p.w.value > gPnBest[g])
 		gPnBest[g] = p.w.value;
-	p.rowM = PnRowMultFor(g, gPnRowC[g]);
+	p.rowM = PnRowMultOwn(p, g);
 	if (g == int(Brain::ARMY)) {
 		p.sv = (p.w.kind == WK_PLANT) ? (p.svA * PnContactShare(p, g)) : p.svA;
 		if ((p.w.kind == WK_PLANT) && (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
