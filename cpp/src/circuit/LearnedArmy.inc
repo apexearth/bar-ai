@@ -109,7 +109,11 @@ void CCircuitAI::LearnedArmyInit(const struct SSkirmishAICallback* sAICallback)
 		dir = env;
 	} else {
 		const char* cfg = sAICallback->DataDirs_getConfigDir(skirmishAIId);
-		dir = std::string((cfg != nullptr) ? cfg : "") + "learned";
+		dir = (cfg != nullptr) ? cfg : "";
+		if (!dir.empty() && (dir.back() != '/') && (dir.back() != '\\')) {
+			dir += '/';
+		}
+		dir += "learned";
 	}
 	while (!dir.empty() && ((dir.back() == '/') || (dir.back() == '\\'))) {
 		dir.pop_back();
