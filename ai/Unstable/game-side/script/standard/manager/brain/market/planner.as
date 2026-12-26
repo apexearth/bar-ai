@@ -3122,7 +3122,7 @@ void PnMexGuards()
 			const float sG = ((rG > r) || ((gs % 2) == 1)) ? (MexStreamM(site, rG) / MexWorthHorizon()) : g;
 			const float bldG = PnFrontBldStakeAt(site, rG) * BareMexHzAt(at) * held;
 			const float kG = PfTowerKill(gd);
-			const float stopG = (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
+			const float stopG = PnGunStop(gd);
 			const float gainG = (sG * (1.f + growK * sG / ((P > sG) ? P : sG)) * lost + bldG) * stopG;
 			if (gainG <= 0.f)
 				continue;
