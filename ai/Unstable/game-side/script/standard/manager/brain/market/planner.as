@@ -1564,6 +1564,7 @@ int PnConsNeed()
 	// metal and energy arrive, and no head finishes sooner than its longest single job.
 	float lathe = 0.f, latheN = 0.f, walk = 0.f, m = 0.f, e = 0.f, longest = 0.f;
 	float need = 0.f, needL = 0.f, needW = 0.f, rate = gPnBuildM, needAvg = 0.f, genE = 0.f, genM = 0.f, genRaw = 0.f;
+	array<AIFloat3> seen;
 	for (uint i = 0; i < gPnOrd.length(); ++i) {
 		if ((budget > 0.f) && (m >= budget))
 			break;
@@ -1581,7 +1582,18 @@ int PnConsNeed()
 			continue;
 		const float ours = ((p.w.kind == WK_MEX) && (p.w.spotId >= 0) && (p.t is null)) ? PnOweShare(p.w.spotId, p.w.pos) : 1.f;
 		const float li = Catalog::gBuildTime[d] * left * ours / bpc;
-		const float wi = ours * Builder::gHomePos.distance2D(p.w.pos) / spd;
+		// A HAND OUT AT ONE SITE WALKS TO THE NEXT FROM THERE, not from home again: each of 86 open jobs charged its own
+		// walk from the base, the walks read 8,500 hand-seconds against 2,500 of lathe, 31-35 walking hands were owed on
+		// 37 m/s, the lab gave 64% of its time to constructors and a second and third lab went up at minute 4 for the
+		// army it no longer made; from minute 6 the seats drew 2-3x their income (4v4 Comet 12-25, v0.5.28 at 13 a seat)
+		float wd = Builder::gHomePos.distance2D(p.w.pos);
+		for (uint si = 0; si < seen.length(); ++si) {
+			const float sd = seen[si].distance2D(p.w.pos);
+			if (sd < wd)
+				wd = sd;
+		}
+		seen.insertLast(p.w.pos);
+		const float wi = ours * wd / spd;
 		// A TURRET BUILDS ONLY WHAT STANDS IN ITS REACH: taken off the whole list, 35 hands of turrets at home covered the
 		// field extractors and generators across the plate and the plan asked 16 hands to v0.5.28's 60-100 (Full Metal
 		// Plate 12-19, minute 9)
