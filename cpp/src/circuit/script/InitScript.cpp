@@ -1018,6 +1018,11 @@ static float CCircuitAI_LearnedBuildBoost(CCircuitAI* circuit, CCircuitUnit* uni
 	return circuit->LearnedBuildBoost(unit, def);
 }
 
+static int CCircuitAI_LearnedBuildMode(CCircuitAI* circuit)
+{
+	return circuit->LearnedBuildMode();
+}
+
 static float CCircuitAI_LearnedBuildMax(CCircuitAI* circuit)
 {
 	return circuit->LearnedBuildMax();
@@ -3487,6 +3492,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool IsZoneAlly(const AIFloat3& in)", asFUNCTION(CCircuitAI_IsZoneAlly), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "void LearnedBuildAsk(CCircuitUnit@, CCircuitDef@)", asFUNCTION(CCircuitAI_LearnedBuildAsk), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "float LearnedBuildBoost(CCircuitUnit@, CCircuitDef@)", asFUNCTION(CCircuitAI_LearnedBuildBoost), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitAI", "int LearnedBuildMode()", asFUNCTION(CCircuitAI_LearnedBuildMode), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "float LearnedBuildMax()", asFUNCTION(CCircuitAI_LearnedBuildMax), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool MexAllyBlocked(CCircuitDef@, const AIFloat3& in)", asFUNCTION(CCircuitAI_MexAllyBlocked), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool SensorRedundantAt(CCircuitDef@, const AIFloat3& in)", asFUNCTION(CCircuitAI_SensorRedundantAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

@@ -207,6 +207,25 @@ as `squad.<kind>`, and `tools/squad_check.py` (in `check.py`) holds the rule sta
 the forming squad and hands each squad its target; `Squad` runs forming / moving / engaged / falling_back /
 regrouping on `SqAssess`, comfight's calibrated estimate over what reaches the walk to a place.
 
+## The learned army and the learned building lean (experimental, Windows only)
+
+`cpp/src/circuit/LearnedArmy.inc`. Our DLL loads a copy of the BAR Learned AI's library from `<AI folder>/learned`
+(its `SkirmishAI.dll`, `onnxruntime.dll`, `model/`; `deploy_ai.py` keeps that folder across deploys) and gives it
+this seat's id, every event and a copy of the engine's callback table. With the folder missing, or off Windows,
+everything below is off and the AI plays as before.
+
+- `learned_army` (AI option, on by default): finished mobile armed units that do not build are taken off our
+  control and ordered by the model (its `army_only` option draws among exactly those). The copied table passes
+  only unit orders for held units. Commander, constructors, unarmed scouts, radar units and transports stay ours.
+  Log `apex: learned-army t= held= sent= dropped=`.
+- `learned_build` (off by default): 1 logs, at each planner start, what the model would have that builder build
+  (`apex: learned-build`: the planner's choice, its rank and chance, the model's top five). 2 multiplies a start's
+  score in `PnBest` by 1 + `learned_boost`/100 x the model's chance of that building for that builder (the builder's
+  own answer under 30 s old, else its type's under 15 s). 3 does the same for towers, guns, anti-air and radar
+  only. `apex: pn-lean` names each changed pick; the planner line carries `lean=changed/picks`.
+- Measured so far (one watch game each, 12-25): the full lean at 50% starved energy (the model names the extractor
+  in about 80% of answers and almost never energy); 25% was milder. Nothing here has a batch behind it.
+
 ## The nets
 
 Every decision head goes through **one policy network** (`market/policy.as`). The live state (36

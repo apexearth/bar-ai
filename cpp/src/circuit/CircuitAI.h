@@ -1105,6 +1105,7 @@ public:
 	const char* LearnedArmyOption(const char* key) const;
 	void LearnedBuildAsk(CCircuitUnit* unit, CCircuitDef* planDef);
 	float LearnedBuildBoost(CCircuitUnit* unit, CCircuitDef* def);
+	int LearnedBuildMode() const { return isLearnedLib ? learnedBuild : 0; }
 	float LearnedBuildMax() const { return (isLearnedLib && (learnedBuild >= 2)) ? (1.f + learnedBoost) : 1.f; }
 private:
 	int skirmishAIId;

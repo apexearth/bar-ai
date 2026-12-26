@@ -4879,7 +4879,7 @@ std::string CCircuitAI::InitOptions()
 
 	value = options->GetValueByKey("learned_boost");
 	if (value != nullptr) {
-		learnedBoost = std::max(0.f, std::min(2.f, (float)std::atof(value) / 100.f));
+		learnedBoost = std::max(0.f, std::min(5.f, (float)std::atof(value) / 100.f));
 	}
 
 	value = options->GetValueByKey("learned_build");

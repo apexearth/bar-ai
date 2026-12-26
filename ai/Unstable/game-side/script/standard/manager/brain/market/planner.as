@@ -4730,6 +4730,7 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 	bestHelp = false;
 	// the learned lean (AI option learned_build=2): a start is worth more by the network's chance of it for this hand
 	const float leanMax = ai.LearnedBuildMax();
+	const bool leanDefOnly = (ai.LearnedBuildMode() == 3);
 	PnProj@ rawBest = null;
 	float rawS = 0.f;
 	for (uint i = 0; i < gPnOrd.length(); ++i) {
@@ -4756,7 +4757,9 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 		}
 		bool help = false;
 		const float s0 = PnScore(p, unit, at, speed, myBP, help);
-		const float s = ((leanMax > 1.f) && (p.t is null) && !help && (s0 > 0.f)) ? (s0 * ai.LearnedBuildBoost(unit, p.w.def)) : s0;
+		const bool leanIt = (leanMax > 1.f) && (p.t is null) && !help && (s0 > 0.f)
+			&& (!leanDefOnly || (p.w.kind == WK_PROTECT) || (p.w.kind == WK_AIRDEF) || (p.w.kind == WK_SENSE));
+		const float s = leanIt ? (s0 * ai.LearnedBuildBoost(unit, p.w.def)) : s0;
 		if (s0 > rawS) {
 			rawS = s0;
 			@rawBest = p;

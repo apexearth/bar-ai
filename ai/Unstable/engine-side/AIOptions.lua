@@ -38,6 +38,7 @@ local options = {
 			{ key = '0', name = 'Off', desc = 'The planner decides alone.' },
 			{ key = '1', name = 'Log', desc = 'The model\'s choice is logged; nothing changes.' },
 			{ key = '2', name = 'Lean', desc = 'The planner leans toward the model\'s choice.' },
+			{ key = '3', name = 'Lean, defences only', desc = 'Only towers, guns, anti-air and radar are leaned; economy choices are the planner\'s alone.' },
 		},
 	},
 	{ -- number
@@ -48,7 +49,7 @@ local options = {
 		section = 'play',
 		def     = 50,
 		min     = 0,
-		max     = 200,
+		max     = 500,
 		step    = 5,
 	},
 	{ -- list

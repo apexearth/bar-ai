@@ -342,6 +342,9 @@ def deploy(env: bar_env.BarEnv, variant: str, allow_running: bool = False,
     if target.exists():
         print(f"  engine-side  refreshing {target}" + ("  (loaded DLL kept, identical)" if keep_dll else ""))
         for child in target.iterdir():
+            if child.name == "learned":  # the BAR Learned library and model, copied in by hand; kept across deploys
+                print(f"  learned      kept {child}")
+                continue
             if keep_dll and child == live_dll:
                 continue
             if child.is_dir():

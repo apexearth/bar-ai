@@ -19,6 +19,7 @@
 
 #include "SSkirmishAICallback.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
