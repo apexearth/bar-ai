@@ -5739,6 +5739,34 @@ bool PnOwnsTask(IUnitTask@ t)
 // instrument: what a constructor of ours was doing when it died (its task, the last planner job it was sent on)
 array<int> gPnHU, gPnHK, gPnHF;
 array<AIFloat3> gPnHP;
+bool gPnNoteHelp = false;
+// instrument: the race for an extractor spot between our seats, at the send and when the hand leaves the job
+void PnRaceLog(CCircuitUnit@ unit, PnProj@ p, int k)
+{
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	if ((gPnHK[k] == WK_MEX) && (gPnHP[k].distance2D(p.w.pos) > 16.f)) {
+		bool ours = false;
+		const array<int>@ rows = MexRows();
+		for (uint q = 0; q < rows.length(); ++q)
+			if (gLPos[uint(rows[q])].distance2D(gPnHP[k]) < 64.f)
+				ours = true;
+		const int md = ClaimExtractDef(null);
+		AiLog(Factory::T() + "apex: pn-mexleft t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
+			+ " mex=" + int(gPnHP[k].x) + "," + int(gPnHP[k].z) + " ago=" + ((ai.frame - gPnHF[k]) / SECOND)
+			+ " ours=" + (ours ? 1 : 0) + " ally=" + (((md > 0) && ai.MexAllyBlocked(ai.GetCircuitDef(Id(md)), gPnHP[k])) ? 1 : 0)
+			+ " d=" + int(at.distance2D(gPnHP[k])) + " next=" + KindName(p.w.kind) + ":" + p.w.def.GetName());
+	}
+	if ((p.w.kind == WK_MEX) && ((gPnHK[k] != WK_MEX) || (gPnHP[k].distance2D(p.w.pos) > 16.f))) {
+		const int si = p.w.spotId;
+		const float who = (si >= 0) ? ai.GetTeamBoard(SC_BOARD + 2 * si, 0.f) : 0.f;
+		const float arr = (si >= 0) ? ai.GetTeamBoard(SC_BOARD + 2 * si + 1, 0.f) : 0.f;
+		const float sp = Catalog::gSpeed[int(unit.circuitDef.id)];
+		AiLog(Factory::T() + "apex: pn-mexsend t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
+			+ " mex=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " help=" + (gPnNoteHelp ? 1 : 0) + " spot=" + si
+			+ " walk=" + int((sp > 1.f) ? (at.distance2D(p.w.pos) / sp) : -1.f) + " claimBy=" + (int(who) - 1)
+			+ " claimIn=" + int((arr - float(ai.frame)) / float(SECOND)) + " v=" + formatFloat(p.w.value * 1000.f, "", 0, 2));
+	}
+}
 void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 {
 	int k = gPnHU.find(int(unit.id));
@@ -5749,6 +5777,7 @@ void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 		gPnHP.insertLast(p.w.pos);
 		k = int(gPnHU.length()) - 1;
 	}
+	PnRaceLog(unit, p, k);
 	gPnHK[k] = p.w.kind;
 	gPnHF[k] = ai.frame;
 	gPnHP[k] = p.w.pos;
@@ -5896,6 +5925,7 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
 {
 	if (!help && (p.w.def !is null))
 		PnStarted(int(p.w.def.id));
+	gPnNoteHelp = help;
 	PnNoteHand(unit, p);
 	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
 		Military::gComJobPos = p.w.pos;
