@@ -609,6 +609,10 @@ void ComAssess(CCircuitUnit@ u)
 	gCsHorizon = (gCsSafeS > gCsTowerS) ? gCsSafeS : gCsTowerS;
 	ComAirAssess(u, here, hpMax);
 	gCsStaticDps = OnMap(here) ? ai.GetEnemyStaticDpsAt(here, gComArmor) : 0.f;
+	// THEIR GUNS THAT REACH WHERE HE STANDS hurt him every second he stays, in a fight or at a job: the estimate
+	// counted mobile units only, so beside two light towers it read a fight won and he stood until a third of his
+	// health was left (sdps=241, foe=0, win=1).
+	const float gunRate = (hpMax > 0.f) ? (gCsStaticDps / hpMax) : 0.f;
 	gCsFoeHp = 0.f; gCsFoeM = 0.f; gCsFoeDps = 0.f; gCsFoeSpd = 0.f;
 	gCsTier = 0; gCsN = 0; gCsNearD = -1.f; gCsApp = 0.f; gCsArrive = -1.f;
 	int nClose = 0;
@@ -664,6 +668,8 @@ void ComAssess(CCircuitUnit@ u)
 	// longer would cost him the walk out above his bar. Any scratch sent him home before -- 3% at 2.4 min, nothing in
 	// sight, a forward commander walked back from the line he was building
 	gCsHurtUnseen = gCsHurtUnseen && ((gCsHp - gCsBar) <= gCsHurtRate * gCsSafeS);
+	if ((gunRate > 0.f) && ((gCsHp - gCsBar) <= gunRate * gCsSafeS))
+		gCsHurtUnseen = true;
 	ComDefendPick(u, here, hpMax);
 	if (!gCsThreat) {
 		// Losing health with nothing seen is an attacker under the fog.
@@ -701,6 +707,7 @@ void ComAssess(CCircuitUnit@ u)
 	gCsKills = ComDGunKills(u, t0, gCsFoeSpd, rSum / float(gCsN), nClose);
 	gCsHpAfter = ComFightHpAfter(gCsHp, hpMax, gCsMyDps, gCsGunDps + gCsArmyDps, gCsSupHp,
 			gCsFoeDps, gCsFoeHp, gCsKills, gCsN, gCsFightS);
+	gCsHpAfter -= gunRate * gCsFightS;
 	// Hurt, he takes no fight with T2 at all: the rules send him home there.
 	gCsWin = (gCsHpAfter > 0.f) && (gCsHpAfter >= gCsBar)
 		&& ((gCsTier <= 1) || (gCsHp >= COM_RETREAT_HEALTH));
@@ -724,6 +731,7 @@ void ComAssess(CCircuitUnit@ u)
 					gCsGunDps + gCsArmyDps + float(k) * Catalog::gSurfDps[ld],
 					gCsSupHp + float(k) * Catalog::gHealth[ld],
 					gCsFoeDps, gCsFoeHp, gCsKills, gCsN, s);
+			gCsHpTower -= gunRate * s;
 		}
 	}
 	// Home from T2 is where he works; T1 he beats that reaches him out there is
