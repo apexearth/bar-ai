@@ -2830,7 +2830,9 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				float unmet = rezStream - float(rezHave) * rezCap;
 				if (unmet > rezCap)
 					unmet = rezCap;
-				rezEat = (unmet > 0.f) ? unmet : 0.f;
+				// ...at the share of its elections the standing fleet finds work in: wrecks a trip is not worth still read
+				// as a stream, and 35 bots stood on one seat with 75 of 90 elections idle (brj37)
+				rezEat = ((unmet > 0.f) ? unmet : 0.f) * (1.f - Builder::RezIdleShare());
 				rezRestore = rezEat * roleMul;
 				continue;
 			}
