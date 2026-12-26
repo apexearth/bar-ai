@@ -5745,8 +5745,8 @@ float PnRingBP(PnProj@ p)
 }
 
 // instrument: sends and call-backs by how fast the enemy would have to close on the site to be in reach of it before
-// the hand has walked there and built. Band 0 is a site already in reach; the edges are the quartiles of the closing
-// speed measured on 94 called-back sends (9, 22, 38 elmos a second; 4v4 Comet against BARb hard, 12-27).
+// the hand has walked there and built. Band 0 is a site already in reach; the edges are near the quartiles of the
+// closing speed on called-back sends.
 const int PN_CLOSE_BANDS = 5;
 array<int> gPnSentB(PN_CLOSE_BANDS, 0), gPnPulledB(PN_CLOSE_BANDS, 0);
 int PnCloseBand(CCircuitUnit@ unit, PnProj@ p)
