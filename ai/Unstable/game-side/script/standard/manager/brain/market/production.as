@@ -1230,7 +1230,11 @@ float RezLifeGain(int d, float eatPs, float medicG, float hFill, float hRez)
 	float medicK = (hFill > 1.f) ? (life / hFill) : 1.f;
 	if (medicK > 1.f)
 		medicK = 1.f;
-	const float medic = medicG * medicK;
+	// THE BOT ITSELF IS SPENT WHEN IT DIES INSIDE THE WINDOW: the wreck half pays its cost, the medic half did not, and
+	// a bot read at 56 s of life was still worth 3,000 (four seats made 107 by minute 25, 104 died, mean life 135 s)
+	const float restoreM = eatPs * ((hFill > 1.f) ? hFill : 1.f);
+	const float spent = (restoreM > 0.f) ? (costM / restoreM * ((life < hFill) ? 1.f : (hFill / life))) : 1.f;
+	const float medic = medicG * (medicK - spent);
 	float g = (wreck > medic) ? wreck : medic;
 	if (g < 0.f)
 		g = 0.f;
