@@ -2188,6 +2188,26 @@ float PnFedShare(float cost, float sec, float feed, float bank)
 // led both opponents (4v4 Comet 12-25).
 array<float> gPnRunDrawM;
 array<float> gPnRunDrawE;
+// ...AND THE METAL IT IS FED AHEAD WITH COMES OUT OF THOSE LARGER FRAMES: each metal buys the power per metal of this
+// start and loses the power per metal of the frame it starves. Counted as free, a basic solar read fully fed beside
+// starved fusions that make 1.8x its energy per metal: 51 basic solars started in minutes 16-24 of one 4v4 with five
+// fusions under way and 82% of the pull unpaid (Comet vs BARb hard, 12-26).
+array<float> gPnRunPayM;
+float PnSizeFedWorth(float cost, float sec, float mine)
+{
+	if ((mine <= 0.f) || (sec <= 0.f))
+		return 1.f;
+	const float r = cost / sec;
+	float tot = 0.f, keep = 0.f;
+	for (uint k = 0; k < gPnRunDrawM.length(); ++k) {
+		if (gPnRunDrawM[k] <= r)
+			continue;
+		tot += gPnRunDrawM[k];
+		const float lose = gPnRunPayM[k] / mine;
+		keep += gPnRunDrawM[k] * ((lose < 1.f) ? (1.f - lose) : 0.f);
+	}
+	return (tot > 0.f) ? (keep / tot) : 1.f;
+}
 float PnFedBySize(float cost, float sec, float income, const array<float>@ draws, float bank)
 {
 	if (cost <= 0.f)
@@ -2214,12 +2234,12 @@ void PnLeftAt(float sv)
 		gLvFM = gPnLvFM[k]; gLvFE = gPnLvFE[k]; gLvBM = gPnLvBM[k]; gLvBE = gPnLvBE[k];
 	}
 }
-float PnFedM(int d, float sec, float sv)
+float PnFedM(int d, float sec, float sv, float payM = 0.f)
 {
 	PnLeftAt(sv);
 	const float a = PnFedShare(Catalog::gCostM[d], sec, gLvFM, gLvBM);
 	const float s = PnFedBySize(Catalog::gCostM[d], sec, gPnBuildM, gPnRunDrawM, gPnBankLeftM);
-	return (a > s) ? a : s;
+	return (a > s) ? a : (a + (s - a) * PnSizeFedWorth(Catalog::gCostM[d], sec, payM));
 }
 float PnFedE(int d, float sec, float sv)
 {
@@ -2243,7 +2263,8 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 	const float sec = Catalog::BuildSecondsAt(d, myBP);
 	if (sec <= 0.1f)
 		return s;
-	const float fM = PnFedM(d, sec, p.sv);
+	const float cM = Catalog::gCostM[d];
+	const float fM = PnFedM(d, sec, p.sv, (EtaRanks(p.w) && (cM > 0.f)) ? (PlanPowerOf(p.w, d) / cM) : 0.f);
 	float fE = PnFedE(d, sec, p.sv);
 	// A GENERATOR REPAYS ITS OWN ENERGY BILL to the running work it draws from: what it makes over the horizon after
 	// it stands covers the bill the left feed does not, as the market prices a generator's bill at the conversion floor
@@ -2313,6 +2334,7 @@ void PnCrews()
 	gPnRunAscL.resize(0);
 	gPnRunDrawM.resize(0);
 	gPnRunDrawE.resize(0);
+	gPnRunPayM.resize(0);
 	for (uint k = 0; k < run.length(); ++k) {
 		PnProj@ q = gPn[run[k]];
 		const float ql = PnCrewBP(q, null) + PnRingBP(q);
@@ -2322,6 +2344,7 @@ void PnCrews()
 		if ((ql > 0.f) && (Catalog::gBuildTime[qd] > 0.f)) {
 			gPnRunDrawM.insertLast(Catalog::gCostM[qd] * ql / Catalog::gBuildTime[qd]);
 			gPnRunDrawE.insertLast(Catalog::gCostE[qd] * ql / Catalog::gBuildTime[qd]);
+			gPnRunPayM.insertLast((EtaRanks(q.w) && (Catalog::gCostM[qd] > 0.f)) ? (PlanPowerOf(q.w, qd) / Catalog::gCostM[qd]) : 0.f);
 		}
 	}
 	for (int k = int(run.length()) - 1; k >= 0; --k) {
