@@ -311,9 +311,35 @@ float BareMexHzAt(const AIFloat3& in at)
 // against 5 to 9 (seven 4v4 Comet games against BARb hard, 12-27), so the pair lost to the bare extractor and 24 to
 // 40% of our extractor-minutes stood bare to the release's 5 to 10. The factor on a gun's odds against the raid:
 // the deaths our guarded extractors had over those they would have had bare, the light tower's duel as the prior.
-// BY BAND OF THE MAP, ITS NEIGHBOURS AT HALF WEIGHT: one factor for the whole map carried the record of guns near
-// home to spots far forward where none of ours had stood, the tower went up before the extractor there and 51 of
-// 81 light towers died (4 games, all behind). A band with no guarded record reads the duel.
+// BY BAND OF THE MAP, EACH BAND FURTHER OFF AT HALF THE WEIGHT: one factor for the whole map carried the record of
+// guns near home to spots far forward where none of ours had stood, the tower went up before the extractor there
+// and 51 of 81 light towers died (4 games, all behind). A band with no guarded record near it reads the duel.
+// OVER EVERY SEAT OF OURS ON THE TEAM: one seat's record is one to twenty deaths, and its factor read 0.00 in one
+// band and 99 in the next (16 seats, 4 games); each seat publishes its bands and all read the sum.
+array<float> gGsPoolE(BM_BINS, 0.f), gGsPoolD(BM_BINS, 0.f);
+int gGsPoolAt = -1000000;
+void GunStopPool()
+{
+	if (ai.frame - gGsPoolAt < 10 * SECOND)
+		return;
+	gGsPoolAt = ai.frame;
+	array<Id>@ mates = ai.GetTeamIds();
+	for (int k = 0; k < BM_BINS; ++k) {
+		const float eOwn = (gBmExpG[k] > 0.f) ? (gBmExpG[k] * BareMexHzF(BM_F0 + (float(k) + 0.5f) * BM_W)) : 0.f;
+		ai.PublishTeamValue("gsE" + k, eOwn);
+		ai.PublishTeamValue("gsD" + k, gBmDieG[k]);
+		gGsPoolE[k] = eOwn;
+		gGsPoolD[k] = gBmDieG[k];
+		for (uint i = 0; (mates !is null) && (i < mates.length()); ++i) {
+			const int t = int(mates[i]);
+			if (t == ai.teamId)
+				continue;
+			gGsPoolE[k] += ai.ReadTeamValue(t, "gsE" + k, 0.f);
+			gGsPoolD[k] += ai.ReadTeamValue(t, "gsD" + k, 0.f);
+		}
+	}
+}
+
 float GunStopMulF(float f)
 {
 	int b = int((f - BM_F0) / BM_W);
@@ -332,13 +358,18 @@ float GunStopMulF(float f)
 		return 1.f;
 	const float p0 = costL / (costL + waveM);
 	BmDecay();
-	float e = 0.f, d = 0.f;
-	for (int k = b - 1; k <= b + 1; ++k) {
-		if ((k < 0) || (k >= BM_BINS) || (gBmExpG[k] <= 0.f))
-			continue;
-		const float w = (k == b) ? 1.f : 0.5f;
-		e += w * gBmExpG[k] * BareMexHzF(BM_F0 + (float(k) + 0.5f) * BM_W);
-		d += w * gBmDieG[k];
+	GunStopPool();
+	float e = 0.f, d = 0.f, w = 1.f;
+	for (int k = b; k < BM_BINS; ++k) {
+		e += w * gGsPoolE[k];
+		d += w * gGsPoolD[k];
+		w *= 0.5f;
+	}
+	w = 0.5f;
+	for (int k = b - 1; k >= 0; --k) {
+		e += w * gGsPoolE[k];
+		d += w * gGsPoolD[k];
+		w *= 0.5f;
 	}
 	gGsDuel = p0;
 	const float held = e - d + p0;
