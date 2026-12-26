@@ -38,12 +38,16 @@ namespace {
 typedef int (*LaInitFn)(int, const struct SSkirmishAICallback*);
 typedef int (*LaReleaseFn)(int);
 typedef int (*LaEventFn)(int, int, const void*);
+typedef int (*LaAdviseFn)(int, int);
+typedef int (*LaAdviceFn)(int, int*, int*, float*, int*, float*, int, float*);
 
 struct LaLib {
 	bool tried = false;
 	LaInitFn init = nullptr;
 	LaReleaseFn release = nullptr;
 	LaEventFn event = nullptr;
+	LaAdviseFn advise = nullptr;
+	LaAdviceFn advice = nullptr;
 };
 LaLib gLaLib;
 std::map<int, circuit::CCircuitAI*> gLaSeats;
@@ -99,9 +103,10 @@ const char* CCircuitAI::LearnedArmyOption(const char* key) const
 
 void CCircuitAI::LearnedArmyInit(const struct SSkirmishAICallback* sAICallback)
 {
-	if (!isLearnedArmy) {
+	if (!isLearnedArmy && (learnedBuild <= 0)) {
 		return;
 	}
+	const bool hold = isLearnedArmy;
 	isLearnedArmy = false;
 #ifdef _WIN32
 	std::string dir;
@@ -135,6 +140,8 @@ void CCircuitAI::LearnedArmyInit(const struct SSkirmishAICallback* sAICallback)
 			gLaLib.init = (LaInitFn)GetProcAddress(h, "init");
 			gLaLib.release = (LaReleaseFn)GetProcAddress(h, "release");
 			gLaLib.event = (LaEventFn)GetProcAddress(h, "handleEvent");
+			gLaLib.advise = (LaAdviseFn)GetProcAddress(h, "bl_advise");
+			gLaLib.advice = (LaAdviceFn)GetProcAddress(h, "bl_advice");
 		}
 	}
 	if ((gLaLib.init == nullptr) || (gLaLib.release == nullptr) || (gLaLib.event == nullptr)) {
@@ -153,8 +160,12 @@ void CCircuitAI::LearnedArmyInit(const struct SSkirmishAICallback* sAICallback)
 		LOG("apex: learned-army t=%i off: its init returned %i; the rules army keeps the units", teamId, ret);
 		return;
 	}
-	isLearnedArmy = true;
-	LOG("apex: learned-army t=%i on: model=%s", teamId, learnedModel.c_str());
+	isLearnedLib = true;
+	isLearnedArmy = hold;
+	if ((gLaLib.advise == nullptr) || (gLaLib.advice == nullptr)) {
+		learnedBuild = 0;
+	}
+	LOG("apex: learned-army t=%i on: army=%i build=%i model=%s", teamId, hold ? 1 : 0, learnedBuild, learnedModel.c_str());
 #else
 	LOG("apex: learned-army t=%i off: this build loads the library on Windows only", teamId);
 #endif
@@ -162,7 +173,7 @@ void CCircuitAI::LearnedArmyInit(const struct SSkirmishAICallback* sAICallback)
 
 void CCircuitAI::LearnedArmyEvent(int topic, const void* data)
 {
-	if (!isLearnedArmy) {
+	if (!isLearnedLib) {
 		return;
 	}
 	gLaLib.event(skirmishAIId, topic, data);
@@ -170,7 +181,67 @@ void CCircuitAI::LearnedArmyEvent(int topic, const void* data)
 		gLaLib.release(skirmishAIId);
 		gLaSeats.erase(skirmishAIId);
 		isLearnedArmy = false;
+		isLearnedLib = false;
 	}
+}
+
+// The planner has just started planDef with this builder: ask what the network would have that builder build,
+// one ask at a time and a few seconds apart, and log the answer beside the planner's choice.
+void CCircuitAI::LearnedBuildAsk(CCircuitUnit* unit, CCircuitDef* planDef)
+{
+	if (!isLearnedLib || (learnedBuild <= 0) || (unit == nullptr) || (planDef == nullptr) || (learnedAskUnit >= 0)
+		|| (lastFrame < learnedAskNext))
+	{
+		return;
+	}
+	if (gLaLib.advise(skirmishAIId, unit->GetId()) != 1) {
+		return;
+	}
+	learnedAskUnit = unit->GetId();
+	learnedAskDef = planDef->GetId();
+	learnedAskFrame = lastFrame;
+	learnedAskNext = lastFrame + FRAMES_PER_SEC * 3;
+}
+
+void CCircuitAI::LearnedBuildPoll(int frame)
+{
+	if (!isLearnedLib || (learnedAskUnit < 0)) {
+		return;
+	}
+	if (frame - learnedAskFrame > FRAMES_PER_SEC * 20) {
+		learnedAskUnit = -1;
+		return;
+	}
+	int unit = -1, madeAt = -1;
+	float pBuild = 0.f;
+	int defs[8];
+	float chances[8];
+	float place[3] = {-1.f, -1.f, 0.f};
+	const int n = gLaLib.advice(skirmishAIId, &unit, &madeAt, &pBuild, defs, chances, 8, place);
+	if ((n < 0) || (unit != learnedAskUnit) || (madeAt < learnedAskFrame - FRAMES_PER_SEC)) {
+		return;
+	}
+	CCircuitUnit* u = GetTeamUnit(learnedAskUnit);
+	CCircuitDef* plan = GetCircuitDefSafe(learnedAskDef);
+	learnedAskUnit = -1;
+	std::string top;
+	int rank = -1;
+	float planP = 0.f;
+	for (int i = 0; i < std::min(n, 8); ++i) {
+		CCircuitDef* d = GetCircuitDefSafe(defs[i]);
+		if (defs[i] == learnedAskDef) {
+			rank = i + 1;
+			planP = chances[i];
+		}
+		if (i < 5) {
+			char buf[96];
+			std::snprintf(buf, sizeof(buf), "%s%s:%.2f", (i > 0) ? "," : "", (d != nullptr) ? d->GetDef()->GetName() : "?", chances[i]);
+			top += buf;
+		}
+	}
+	LOG("apex: learned-build t=%i f=%i asked=%i unit=%i %s planner=%s rank=%i planP=%.2f pBuild=%.2f n=%i top=%s place=%i,%i,%.2f",
+		teamId, madeAt, learnedAskFrame, unit, (u != nullptr) ? u->GetCircuitDef()->GetDef()->GetName() : "gone",
+		(plan != nullptr) ? plan->GetDef()->GetName() : "?", rank, planP, pBuild, n, top.c_str(), (int)place[0], (int)place[1], place[2]);
 }
 
 // the BAR Learned option army_only draws among exactly these, by the same engine calls
@@ -188,6 +259,7 @@ static bool LearnedArmyDef(CCircuitDef* d)
 
 void CCircuitAI::LearnedArmyHold(int frame)
 {
+	LearnedBuildPoll(frame);
 	if (!isLearnedArmy || (frame % FRAMES_PER_SEC != 7)) {
 		return;
 	}

@@ -4877,6 +4877,11 @@ std::string CCircuitAI::InitOptions()
 		isLearnedArmy = StringToBool(value);
 	}
 
+	value = options->GetValueByKey("learned_build");
+	if (value != nullptr) {
+		learnedBuild = std::max(0, std::atoi(value));
+	}
+
 	value = options->GetValueByKey("armynet");
 	if (value != nullptr) {
 		const std::string v(value);

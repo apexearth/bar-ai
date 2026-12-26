@@ -1067,6 +1067,10 @@ private:
 	void LearnedArmyInit(const struct SSkirmishAICallback* sAICallback);
 	void LearnedArmyEvent(int topic, const void* data);
 	void LearnedArmyHold(int frame);
+	bool isLearnedLib = false;
+	int learnedBuild = 0;  // AI option learned_build: 1 = log the network's building choice beside the planner's
+	int learnedAskUnit = -1, learnedAskDef = -1, learnedAskFrame = 0, learnedAskNext = 0;
+	void LearnedBuildPoll(int frame);
 	void ArmyNetLaunch(const std::string& verDir);
 	void ArmyNetWriteStatic();
 	void ArmyNetWriteDefs(std::ofstream& fh);
@@ -1091,6 +1095,7 @@ public:
 	void LearnedArmySent() { ++learnedSent; }
 	void LearnedArmyDropped() { ++learnedDropped; }
 	const char* LearnedArmyOption(const char* key) const;
+	void LearnedBuildAsk(CCircuitUnit* unit, CCircuitDef* planDef);
 private:
 	int skirmishAIId;
 	int teamId;

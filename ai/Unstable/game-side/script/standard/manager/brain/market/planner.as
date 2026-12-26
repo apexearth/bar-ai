@@ -4964,6 +4964,7 @@ IUnitTask@ PnGive(CCircuitUnit@ unit, PnProj@ p, bool help, float s)
 	if (OnMap(t.GetBuildPos()))
 		p.w.pos = t.GetBuildPos();
 	++gPnStart;
+	ai.LearnedBuildAsk(unit, p.w.def);
 	gPnOwedM += Catalog::gCostM[int(p.w.def.id)];
 	gPnOwedE += Catalog::gCostE[int(p.w.def.id)];
 	gPnOwedT += Catalog::gBuildTime[int(p.w.def.id)];
