@@ -340,6 +340,9 @@ void SafetyNetStat()
 	{
 		const int nE = aiEnemyMgr.GetEnemyUnitTotal();
 		array<float> bx, bz, bm;
+		// a gun there stops its own metal in units several times over (the trade our own towers are priced at): sized
+		// by building metal, 140 of bots went at a tower post of 290 and the post stood to minute 14 at 2,050
+		const float trade = ai.GetTunable("apex_def_trade", TUNE_DEF_TRADE);
 		for (int i = 0; i < nE; ++i) {
 			const int d = aiEnemyMgr.GetEnemyUnitDefAt(i);
 			if (!Catalog::ValidId(d) || Catalog::gMobile[d])
@@ -349,7 +352,7 @@ void SafetyNetStat()
 				continue;
 			bx.insertLast(p.x);
 			bz.insertLast(p.z);
-			bm.insertLast(Catalog::gCostM[d]);
+			bm.insertLast(Catalog::gCostM[d] * ((Catalog::gHitsLand[d] && (Catalog::gSurfDps[d] > 0.f)) ? trade : 1.f));
 		}
 		for (uint i = 0; i < bx.length(); ++i) {
 			float m = 0.f;
