@@ -2355,6 +2355,48 @@ void PnBuilders()
 		gPnBP.insertLast(Catalog::gBuildPower[ud]);
 		gPnHandsBP += float(gOwnCount[ud]) * Catalog::gBuildPower[ud];
 	}
+	gPnSoonUd.resize(0);
+	gPnSoonS.resize(0);
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null))
+			continue;
+		const int fd = int(f.circuitDef.id);
+		if (Catalog::gBuildPower[fd] <= 0.f)
+			continue;
+		const array<int>@ pr = Catalog::BuildsOf(fd);
+		for (uint q = 0; q < pr.length(); ++q) {
+			const int d = pr[q];
+			if ((d <= 0) || (d > Catalog::gDefCount) || (gOwnCount[d] > 0) || !Catalog::gMobile[d] || !Catalog::gBuilder[d]
+					|| (Catalog::gBuildPower[d] <= 0.f) || Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask) || (gPnSoonUd.find(d) >= 0))
+				continue;
+			gPnSoonUd.insertLast(d);
+			gPnSoonS.insertLast(Catalog::gBuildTime[d] / Catalog::gBuildPower[fd]);
+		}
+	}
+}
+
+// A BUILDING NO HAND OF OURS CAN START IS ONE CONSTRUCTOR AWAY, not out of reach: a lab that stands makes the hand
+// in waitS seconds for costM. Dropped from the list until that hand existed, the first advanced constructor came
+// out to an empty list (pn-advnone ups=0) and the first advanced extractor started two minutes after it.
+array<int> gPnSoonUd;
+array<float> gPnSoonS;
+float PnSoonBP(int d, float &out costM, float &out waitS)
+{
+	float bp = 0.f;
+	costM = 0.f;
+	waitS = 0.f;
+	CCircuitDef@ dd = Catalog::Def(d);
+	for (uint i = 0; i < gPnSoonUd.length(); ++i) {
+		if (!Catalog::Def(gPnSoonUd[i]).CanBuild(dd))
+			continue;
+		if ((bp <= 0.f) || (gPnSoonS[i] < waitS)) {
+			bp = Catalog::gBuildPower[gPnSoonUd[i]];
+			costM = Catalog::gCostM[gPnSoonUd[i]];
+			waitS = gPnSoonS[i];
+		}
+	}
+	return bp;
 }
 
 // The best build power among our builder types that can start d; 0 when none can.
@@ -3805,7 +3847,10 @@ void PnUp(const array<int>@ mexDefs, uint from, uint to)
 			if ((Catalog::gExtractsM[d] <= gLExtract[li]) || !Catalog::StandsAt(d, pos))
 				continue;
 			float conM = 0.f;
-			const float bp = PnStartBP(d, conM);
+			float soonS = 0.f;
+			float bp = PnStartBP(d, conM);
+			if (bp <= 0.f)
+				bp = PnSoonBP(d, conM, soonS);
 			if (bp <= 0.f)
 				continue;
 			const float raw = gLIncome[li] * incMul * (Catalog::gExtractsM[d] - gLExtract[li]);
@@ -3821,7 +3866,7 @@ void PnUp(const array<int>@ mexDefs, uint from, uint to)
 			const float accel = IncomeAccelM(raw) * real;
 			delta += accel;
 			Want c;
-			ValueOf(d, delta, 0.f, bp, c, true, 0.f, hzOn);
+			ValueOf(d, delta, soonS, bp, c, true, 0.f, hzOn);
 			c.accelM = accel;
 			if (c.value > best.value) {
 				best = c;
