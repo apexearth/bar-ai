@@ -23,3 +23,20 @@ The same contract table for v0.5.28 against BARb (six 25-minute games), brj32 cu
   bases to vehicles (43 extractors, 22 solars, two advanced lab frames, 19 resurrection bots). By minute 8 the four
   seats had started 32k: 20% solars, 11% constructors, 10% nano turrets, 8% an advanced lab, 7% resurrection bots,
   6% towers, about 16% army.
+
+## 12-27: constructors and resurrection bots fed to the enemy (his online games)
+
+Contract lines added (4e539ac9). 4 games each against BARb hard, ours (BARb):
+
+| | brj33 | brj36 | v0.5.28 |
+|---|---|---|---|
+| constructors and resurrection bots lost by 20, share of those made | 0.58 (0.38) | 0.58 (0.21) | 0.47 (0.30) |
+| resurrection bots lost by 20, share of those made | 0.77 (0.84) | 0.77 (0.60) | 0.67 (0.95) |
+| resurrection bots, share of plant metal by 20 | 0.16 (0.02) | 0.11 (0.04) | 0.14 (0.03) |
+
+- A bot lives 135-167 s and reclaims 113-154 metal for its 130 (two logs, 218 bots); none of the 218 logged a
+  repair. brj36 (merged) prices it at that and charges the medic half the bot; a third fewer are made.
+- The share that dies did not move: the fault left is where they are sent. The bot's life is read off a
+  180-second window of deaths, so a lull reads as 900 s again and the next batch is bought.
+- Constructors (two logs): of 21 and 35 lost by minute 20, 12 and 9 were on extractor or tower jobs in the middle
+  band or beyond, the rest at home under raids. Not changed yet.
