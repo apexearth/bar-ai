@@ -16,6 +16,18 @@ local options = {
 		type   = 'section',
 	},
 	{ -- list
+		key     = 'learned_army',
+		name    = 'Learned army (experimental)',
+		desc    = 'On: this bot\'s armed mobile units are commanded by the BAR Learned model; building, economy, the commander and constructors stay with the AI. Off: the AI\'s own army control. Windows hosts only; needs the learned folder beside the AI.',
+		type    = 'list',
+		section = 'play',
+		def     = '1',
+		items   = {
+			{ key = '1', name = 'On', desc = 'The model commands the army.' },
+			{ key = '0', name = 'Off', desc = 'The AI commands its own army.' },
+		},
+	},
+	{ -- list
 		key     = 'apex_persona',
 		name    = 'Personalities',
 		desc    = 'Off: the standard AI, its strongest play. On: each game the team secretly picks a style (balanced, artillery, snipers and stealth, air, T3, nukes or rush) and leans its building toward it, switching style if it keeps trading badly; each bot also gets its own random tastes. More varied games, measured somewhat weaker. Set it the same on every bot of a team.',

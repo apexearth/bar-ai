@@ -1058,7 +1058,7 @@ private:
 	void ArmyNetEnemyDestroyed(CEnemyInfo* enemy, int frame);
 	void ArmyNetWriteEconomy(int frame, std::ostringstream& out);
 	void ArmyNetUpdate(int frame);
-	bool isLearnedArmy = false;
+	bool isLearnedArmy = true;  // on unless the option says 0; without the learned folder the rules army keeps the units
 	struct SSkirmishAICallback* learnedCb = nullptr;
 	std::string learnedModel, learnedOrt;
 	std::set<ICoreUnit::Id> learnedHeld;
