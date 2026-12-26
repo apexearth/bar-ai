@@ -40,3 +40,24 @@ Contract lines added (4e539ac9). 4 games each against BARb hard, ours (BARb):
   180-second window of deaths, so a lull reads as 900 s again and the next batch is bought.
 - Constructors (two logs): of 21 and 35 lost by minute 20, 12 and 9 were on extractor or tower jobs in the middle
   band or beyond, the rest at home under raids. Not changed yet.
+
+## 12-27 later: trips priced, demand kept (brj39, merged)
+
+8 games each against BARb hard, seeds 1-8, brj39 | brj33 (brain before the resurrection bot changes):
+
+| | brj39 | brj33 |
+|---|---|---|
+| ahead on income at minute 24 | 3 of 8 | 2 of 8 |
+| mean income at minute 24 | 498 | 383 |
+| constructors and resurrection bots lost by 20, share of those made | 0.47 | 0.62 |
+| resurrection bots lost by 20 / share of plant metal | 0.70 / 0.12 | 0.82 / 0.16 |
+| their gun-minutes on our ground by 20 | 16 | 52.5 |
+| enemy buildings on our half, minutes 5-20 | 0.89 | 2.54 |
+| lost per killed | 3.3 | 5.8 |
+| commander lost, share of seats | 0.00 | 0.19 |
+
+- Kept: a wreck trip pays the bot at the odds the fleet's whole-game record gives it; a new bot is worth the share
+  of elections the standing fleet finds work in; the medic half pays for the bot.
+- Taken back: the bot's work rate at 0.10. With it (8 games) we were ahead in none; reclaimed metal was within
+  a few thousand either way, the extractor count was not (22.5-24.5 at minute 8 against 33.8). Cause not found.
+- Still short of v0.5.28: their basic towers killed 1.5 per 10 min (3.7), lost per killed 3.3 (2.2).
