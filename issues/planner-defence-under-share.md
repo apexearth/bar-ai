@@ -54,3 +54,16 @@ Two brj18 games against v0.5.28 (seeds 6 and 8), ours / theirs:
   by the standing-extractor guard pass at its own low value; being owed waives the bill check and nothing else. The
   pair's price meanwhile carries the gun's cost on the extractor. The next change has to offer the owed gun at the
   pair's value to the hand that built the extractor, and be judged on guns built beside new extractors, not on owed.
+
+## 12-26, last: the gun is not beside the extractor because the hand does not stay
+
+- brj26 (`brain-exp-gunworth` head 98a31812: the standing-extractor gun offer reads the same stop share). Extractors
+  started in minutes 0-12 that got a gun of the same team within 250 and 90 s (Mac `matches/brain/gunnear.py`):
+  ours 103 of 506 (20%), v0.5.28 280 of 512 (55%); against BARb ours 41 of 283 (14%), BARb 84 of 187 (45%).
+  brj18 read 19% and brj25 17%: no movement. Three of 12 lost. Not merged.
+- One brj26 game (v0.5.28 seed 3), each builder's next job after it starts an extractor, to minute 12 (58 cases):
+  another extractor 34%, a gun 21%, a solar 14%. The next job is over 900 from the extractor in 39 of 58 and within
+  300 in 7; of the 12 guns, one was at the extractor, the rest 1,250-2,450 away.
+- A sampled gun 3,348 from its hand kept s=0.743 of sv=0.95: the walk is added to the ladder's time (hundreds of
+  seconds), so distance takes a fifth off a job across the map and a few percent off one 900 away. v0.5.28's market
+  charges the walk as the builder's own time.
