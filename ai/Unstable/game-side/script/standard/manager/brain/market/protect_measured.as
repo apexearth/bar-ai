@@ -108,6 +108,21 @@ int gBmBareN = 0;                       // how many of gBmBare are set
 array<int> gBmBin(BM_SPOTS, 0);
 array<float> gBmX(BM_SPOTS, 0.f), gBmZ(BM_SPOTS, 0.f);
 array<int> gBmLive;                    // spot ids sampled bare, for the death match
+// per spot id: its own bare seconds and bare deaths, aged like the bins, and the frame they were last aged
+array<float> gBmSExp(BM_SPOTS, 0.f), gBmSDie(BM_SPOTS, 0.f);
+array<int> gBmSAt(BM_SPOTS, -1);
+array<int> gBmRec;                     // spot ids that hold a record
+void BmSpotAge(int sp)
+{
+	if (gBmSAt[sp] < 0) {
+		gBmRec.insertLast(sp);
+	} else if (ai.frame > gBmSAt[sp]) {
+		const float k = pow(2.718282f, -(float(ai.frame - gBmSAt[sp]) / 30.f) / (4.f * LossTau()));
+		gBmSExp[sp] *= k;
+		gBmSDie[sp] *= k;
+	}
+	gBmSAt[sp] = ai.frame;
+}
 uint gBmIdx = 0;
 int gBmLast = 0;
 int gBmDeathN = 0;
@@ -145,6 +160,33 @@ void BmDecay()
 	}
 }
 
+string BmSpotNote()
+{
+	int hit = 0, top = -1;
+	float topM = 0.f, lowM = 1.f;
+	for (uint q = 0; q < gBmRec.length(); ++q) {
+		const int sp = gBmRec[q];
+		AIFloat3 at;
+		at.x = gBmX[sp];
+		at.y = 0.f;
+		at.z = gBmZ[sp];
+		const float hz = BareMexHzF(Military::ForwardFraction(at));
+		BmSpotAge(sp);
+		const float m = (1.f + gBmSDie[sp]) / (1.f + gBmSExp[sp] * hz);
+		if (gBmSDie[sp] >= 0.5f)
+			++hit;
+		if (m > topM) {
+			topM = m;
+			top = sp;
+		}
+		if (m < lowM)
+			lowM = m;
+	}
+	return " spots=" + gBmRec.length() + " hit=" + hit + " topMul=" + formatFloat(topM, "", 0, 2)
+		+ ((top >= 0) ? ("@" + int(gBmX[top]) + "," + int(gBmZ[top]) + "/d" + formatFloat(gBmSDie[top], "", 0, 1) + "/e" + int(gBmSExp[top])) : "")
+		+ " lowMul=" + formatFloat(lowM, "", 0, 2);
+}
+
 void BareMexStep()
 {
 	if (!BareMexOn() || !Builder::gHomeSet)
@@ -163,8 +205,11 @@ void BareMexStep()
 		const int sp = gLSpot[i];
 		if ((sp < 0) || (sp >= BM_SPOTS))
 			continue;
-		if (gBmBare[sp] && (gBmAt[sp] >= 0))
+		if (gBmBare[sp] && (gBmAt[sp] >= 0)) {
 			gBmExp[gBmBin[sp]] += float(ai.frame - gBmAt[sp]) / 30.f;
+			BmSpotAge(sp);
+			gBmSExp[sp] += float(ai.frame - gBmAt[sp]) / 30.f;
+		}
 		gBmAt[sp] = ai.frame;
 		const bool was = gBmBare[sp];
 		// a gun only ordered stops nothing: counted as cover, 5 of 12 missed deaths had one (4v4 vs BARb hard, 12-19)
@@ -185,7 +230,7 @@ void BareMexStep()
 			+ " hz(rear,mid,fwd)=" + formatFloat(BareMexHzF(0.f), "", 0, 5)
 			+ "," + formatFloat(BareMexHzF(0.3f), "", 0, 5)
 			+ "," + formatFloat(BareMexHzF(0.6f), "", 0, 5)
-			+ " prior=" + formatFloat(1.f / gDmH, "", 0, 5));
+			+ " prior=" + formatFloat(1.f / gDmH, "", 0, 5) + BmSpotNote());
 	}
 }
 
@@ -224,12 +269,30 @@ void BmNoteMexLoss(const AIFloat3& in at)
 			BmDecay();
 			gBmDie[BmBinOf(at)] += 1.f;
 			++gBmDeathN;
+			int sp = -1;
+			float spD = 150.f;
+			for (uint s = 0; (s < gAllSpots.length()) && (s < uint(BM_SPOTS)); ++s) {
+				const float dd = gAllSpots[s].distance2D(at);
+				if (dd < spD) {
+					spD = dd;
+					sp = int(s);
+				}
+			}
+			if (sp >= 0) {
+				BmSpotAge(sp);
+				gBmSDie[sp] += 1.f;
+				gBmX[sp] = gAllSpots[sp].x;
+				gBmZ[sp] = gAllSpots[sp].z;
+			}
 		}
 		return;
 	}
 	BmDecay();
 	gBmExp[gBmBin[best]] += float(ai.frame - gBmAt[best]) / 30.f;
 	gBmDie[gBmBin[best]] += 1.f;
+	BmSpotAge(best);
+	gBmSExp[best] += float(ai.frame - gBmAt[best]) / 30.f;
+	gBmSDie[best] += 1.f;
 	gBmAt[best] = ai.frame;
 	gBmBare[best] = false;
 	--gBmBareN;
@@ -263,9 +326,34 @@ float BareMexHzF(float f)
 	return d / e * (CbPrior(0, f) / s1) * ThreatMul();
 }
 
+// A SPOT IS READ ON ITS OWN RECORD, its band's rate the prior at one death's weight. On the band alone a home spot
+// raided three times read as safe as the ten behind it that never were: its extractor was bought bare again each
+// time and no gun came (24 home extractors to raiders by minute 14 on eight spots, 22 with no gun in reach; the
+// release lost 5 there all game; 4v4 Comet against BARb hard, 12-27). A spot that has stood bare unharmed reads
+// safer than its band by the same rule.
+float BmSpotMul(const AIFloat3& in at, float hzBand)
+{
+	int best = -1;
+	float bestD2 = 150.f * 150.f;
+	for (uint q = 0; q < gBmRec.length(); ++q) {
+		const int sp = gBmRec[q];
+		const float dx = gBmX[sp] - at.x;
+		const float dz = gBmZ[sp] - at.z;
+		if (dx * dx + dz * dz < bestD2) {
+			bestD2 = dx * dx + dz * dz;
+			best = sp;
+		}
+	}
+	if (best < 0)
+		return 1.f;
+	BmSpotAge(best);
+	return (1.f + gBmSDie[best]) / (1.f + gBmSExp[best] * hzBand);
+}
+
 float BareMexHzAt(const AIFloat3& in at)
 {
-	return BareMexHzF(Military::ForwardFraction(at));
+	const float hz = BareMexHzF(Military::ForwardFraction(at));
+	return hz * BmSpotMul(at, hz);
 }
 
 void DmProbesRebuild()
