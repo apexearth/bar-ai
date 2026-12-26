@@ -263,6 +263,22 @@ float WreckWetShare()
 void NoteRezLoss(float costM)
 {
 	gRezLost += costM;
+	++gRezDeaths;
+}
+// The seconds a bot of ours has lived per bot lost, over the whole game: the window above forgets a batch that
+// died three minutes ago and the next batch is bought on a life of fifteen. -1 with none lost.
+int gRezDeaths = 0;
+float gRezBotS = 0.f;
+int gRezFleetAt = -1;
+void NoteRezFleet(int have)
+{
+	if (gRezFleetAt >= 0)
+		gRezBotS += float(have) * float(ai.frame - gRezFleetAt) / float(SECOND);
+	gRezFleetAt = ai.frame;
+}
+float RezLifeS()
+{
+	return (gRezDeaths > 0) ? (gRezBotS / float(gRezDeaths)) : -1.f;
 }
 float RezLostRateM()
 {

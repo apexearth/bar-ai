@@ -1226,6 +1226,9 @@ float RezLifeGain(int d, float eatPs, float medicG, float hFill, float hRez)
 	float life = h;
 	if ((lostPs > 0.f) && (fleetM / lostPs < life))
 		life = fleetM / lostPs;
+	const float seenS = Military::RezLifeS();
+	if ((seenS > 0.f) && (seenS < life))
+		life = seenS;
 	const float wreck = eatPs * life - costM;
 	float medicK = (hFill > 1.f) ? (life / hFill) : 1.f;
 	if (medicK > 1.f)
@@ -2827,7 +2830,9 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				float unmet = rezStream - float(rezHave) * rezCap;
 				if (unmet > rezCap)
 					unmet = rezCap;
-				rezEat = (unmet > 0.f) ? unmet : 0.f;
+				// ...at the share of its elections the standing fleet finds work in: wrecks a trip is not worth still read
+				// as a stream, and 35 bots stood on one seat with 75 of 90 elections idle (brj37)
+				rezEat = ((unmet > 0.f) ? unmet : 0.f) * (1.f - Builder::RezIdleShare());
 				rezRestore = rezEat * roleMul;
 				continue;
 			}

@@ -124,6 +124,24 @@ int gRzFldSite = 0;
 // refused field is skipped, not dropped: wrecks are born mid-fight, so the
 // first ask nearly always reads hot, and dropping it then lost the field for
 // good once the fight moved on.
+// A TRIP IS WORTH ITS WRECKS AT THE ODDS THE BOT COMES BACK, LESS THE BOT AT THE ODDS IT DOES NOT, read off what the
+// fleet has lived so far: sent wherever the threat read clear, 104 of 107 bots died at a mean 135 s for 113 metal each
+int gRzTripCut = 0;
+bool RezTripPays(CCircuitUnit@ unit, const AIFloat3 &in at, float m)
+{
+	const float life = Military::RezLifeS();
+	if (life <= 0.f)
+		return true;
+	const int d = int(unit.circuitDef.id);
+	const float sp = (Catalog::gSpeed[d] > 1.f) ? Catalog::gSpeed[d] : 1.f;
+	const float trip = 2.f * unit.GetPos(ai.frame).distance2D(at) / sp;
+	const float keep = life / (life + trip);
+	if (m * keep > Catalog::gCostM[d] * (1.f - keep))
+		return true;
+	++gRzTripCut;
+	return false;
+}
+
 IUnitTask@ RezzerWreckField(CCircuitUnit@ unit)
 {
 	if (gFieldPos.length() == 0)
@@ -159,6 +177,8 @@ IUnitTask@ RezzerWreckField(CCircuitUnit@ unit)
 			++gRzVetoGround;
 			continue;
 		}
+		if (!RezTripPays(unit, spoil, m))
+			continue;
 		++gRzOkGround;
 		IUnitTask@ harvest = aiBuilderMgr.Enqueue(TaskB::Reclaim(
 				Task::Priority::HIGH, spoil, 1000.f, WRECK_TIMEOUT, WRECK_RADIUS, true));
@@ -911,6 +931,8 @@ IUnitTask@ RezzerFrontSalvage(CCircuitUnit@ unit)
 					++gRzVetoGround;
 					continue;
 				}
+				if (!RezTripPays(unit, spoil, ai.GetWreckValueAt(spoil, WRECK_RADIUS)))
+					continue;
 				++gRzOkGround;
 				IUnitTask@ harvest = aiBuilderMgr.Enqueue(TaskB::Reclaim(
 						Task::Priority::HIGH, spoil, 1000.f, WRECK_TIMEOUT, WRECK_RADIUS, true));
@@ -928,7 +950,7 @@ IUnitTask@ RezzerFrontSalvage(CCircuitUnit@ unit)
 		AIFloat3 front;
 		if (Military::FrontLinePos(front)) {
 			const AIFloat3 spoil = BestWreckAt(front, WRECK_SEARCH, WRECK_MIN);
-			if ((spoil.x >= 0.f) && RezSiteOk(unit, spoil)) {
+			if ((spoil.x >= 0.f) && RezSiteOk(unit, spoil) && RezTripPays(unit, spoil, ai.GetWreckValueAt(spoil, WRECK_RADIUS))) {
 				IUnitTask@ harvest = aiBuilderMgr.Enqueue(TaskB::Reclaim(
 						Task::Priority::HIGH, spoil, 1000.f, WRECK_TIMEOUT, WRECK_RADIUS, true));
 				if (harvest !is null)

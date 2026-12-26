@@ -59,6 +59,12 @@ string HeldBtStr()
 	return s;
 }
 const int RZ_RULES = 9;
+// The share of the fleet's last hundred or so elections that found no work: the work a new bot would find.
+float gRzAskN = 0.f, gRzIdleN = 0.f;
+float RezIdleShare()
+{
+	return (gRzAskN > 5.f) ? (gRzIdleN / gRzAskN) : 0.f;
+}
 array<int> gRzRule(RZ_RULES, 0);   // rescue medic salvage eat rez repair idle none retire
 int gRzGate = 0;
 // Elections held while something could already shoot the bot where it stands:
@@ -105,6 +111,9 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 	if (t is null)
 		why = 7;
 	++gRzRule[why];
+	Military::NoteRezFleet(RezCount());
+	gRzAskN = gRzAskN * 0.99f + 1.f;
+	gRzIdleN = gRzIdleN * 0.99f + (((why == 6) || (why == 7)) ? 1.f : 0.f);
 	NoteRezJob(unit, t);
 	// A retreat is about the electing bot's own ground, not a job: shared, a
 	// patrol home lands on every bot already standing at home.
@@ -157,7 +166,7 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 			+ " rescue=" + gRzRule[0] + " medic=" + gRzRule[1] + " salvage=" + gRzRule[2]
 			+ " eat=" + gRzRule[3] + " rez=" + gRzRule[4] + " retire=" + gRzRule[8] + "+" + gRzBlindToRetire + " repair=" + gRzRule[5]
 			+ " idleRule=" + gRzRule[6] + " none=" + gRzRule[7]
-			+ " gate=" + gRzGate + " frontVeto=" + gRzFrontVeto + " blocked=" + gRzVetoBlocked + " handoff=" + gRzHandOff
+			+ " gate=" + gRzGate + " frontVeto=" + gRzFrontVeto + " tripCut=" + gRzTripCut + " idleSh=" + formatFloat(RezIdleShare(), "", 0, 2) + " lifeS=" + int(Military::RezLifeS()) + " blocked=" + gRzVetoBlocked + " handoff=" + gRzHandOff
 			+ " hurtOk=" + gRzOkHurt + "/" + (gRzOkHurt + gRzVetoHurt)
 			+ " groundOk=" + gRzOkGround + "/" + (gRzOkGround + gRzVetoGround)
 			// Whether the cover branch of RezSiteOk is deciding anything at all.
