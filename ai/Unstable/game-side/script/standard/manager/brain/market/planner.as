@@ -4398,10 +4398,6 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	}
 	// PAST THE CREW THE INCOME IS SPOKEN FOR: the engine shares it among the frames by their lathe, so the hand moves
 	// its share from the work already running to this one, worth what this project is worth over theirs.
-	if (crew >= p.crew) {
-		const float gain = p.sv - gPnRunSv;
-		return (gain > 0.f) ? (gain * there) : 0.f;
-	}
 	return p.sv * there;
 }
 
