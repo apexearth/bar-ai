@@ -3013,14 +3013,27 @@ float PnGunKeptAt(int gd, const AIFloat3& in at)
 }
 
 // the share of the raid wave a gun's fire stops, of the part of it the gun can fire back at
+// ...AS THE MEAN OVER THE PARTIES THAT ARRIVED, not the share against their mean: one commander among the
+// arrivals put the mean at 2,671 metal and a light tower's share at 0.02 for the rest of the game, where the
+// other seats' parties ran 41-109 and read 0.31-0.49 (4v4 Comet vs v0.5.28, 12-26).
 float PnGunStop(int gd)
 {
 	const int lightD = PnGuardDef();
 	if ((gd <= 0) || (lightD < 0) || (Catalog::gCostM[lightD] <= 0.f))
 		return 0.f;
 	const float kG = PfTowerKill(gd);
-	const float raidK = PnSpotWave(Catalog::gCostM[lightD]) * PfTowerKill(lightD) / Catalog::gCostM[lightD];
-	return (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
+	if (kG <= 0.f)
+		return 0.f;
+	const float per = PfTowerKill(lightD) / Catalog::gCostM[lightD];
+	float sw = 0.f, ss = 0.f;
+	if (DefMeasuredOn()) {
+		for (uint i = 0; i < gDmArrD.length(); ++i) {
+			sw += gDmArrW[i];
+			ss += gDmArrW[i] * kG / (kG + gDmArrD[i] * per);
+		}
+	}
+	const float stop = (sw > 0.f) ? (ss / sw) : (kG / (kG + PnSpotWave(Catalog::gCostM[lightD]) * per));
+	return (1.f - PnOutShare(gd)) * stop;
 }
 
 string gPnGuardTrace = "";
@@ -3701,9 +3714,13 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 				// credited the whole stream, a light tower was offered on spots 300 from their base and each commander
 				// walked his first minutes there (12-21)
 				float stopP = (gd >= 0) ? PnGunStop(gd) : 0.f;
+				// ...and a party it stops does not take it: it falls as a bare building does only to the share it does
+				// not stop. Charged a bare building's whole loss, the gun read 0 wherever the extractor did, and the
+				// spots raiders reach were bought bare or not at all (stop=0.000 beside gunStop=0.33-0.49)
 				if (stopP > 0.f) {
 					const float bareLife = gPnBareLife;
-					stopP *= PnBareKeep(pos, gd, nowS, keepH, net * (1.f - keep) * stopP);
+					const float falls = (1.f - PnBareKeep(pos, gd, nowS, keepH, net * (1.f - keep) * stopP)) * (1.f - stopP);
+					stopP *= 1.f - falls;
 					gPnBareLife = bareLife;
 				}
 				const float keepP = keep + (1.f - keep) * stopP;
