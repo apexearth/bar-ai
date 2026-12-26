@@ -3311,7 +3311,8 @@ void PnFrontLine()
 	float bestG = 0.f, bestCov = 0.f, minHold = -1.f;
 	string bestGun = "-", topGun = "-";
 	float topV = 0.f;
-	int nMine = 0;
+	int nMine = 0, nBack = 0;
+	const int backMax = int(mid.distance2D(base) * 0.5f / (0.5f * pitch)) - 1;
 	// EACH SEAT HOLDS ITS LANE (his 12-21): a slot belongs to the seat standing nearest it across the axis, so a seat
 	// fortifies straight ahead of its own start. Strips of equal width in seat order gave the second of two top seats the
 	// upper middle, and its commander walked down to the centre (his 12-21: toward the middle, both ways). By nearest
@@ -3320,7 +3321,7 @@ void PnFrontLine()
 	for (uint m = 0; m < seatX.length(); ++m)
 		seatA.insertLast((seatX[m] - mid.x) * across.x + (seatZ[m] - mid.z) * across.z);
 	for (uint s = 0; s < slots.length(); ++s) {
-		const AIFloat3 at = slots[s];
+		AIFloat3 at = slots[s];
 		const float a = (at.x - mid.x) * across.x + (at.z - mid.z) * across.z;
 		const float my = abs(a - seatA[0]);
 		bool mine = true;
@@ -3332,6 +3333,15 @@ void PnFrontLine()
 		if (!mine)
 			continue;
 		++nMine;
+		// AS FAR FORWARD AS IT CAN BE BUILT, OTHERWISE CLOSER (his 12-21): inside their reach the builder guard walks every
+		// hand out, so the slot's road read closed -- 35-38% of the line's sampled offers in minutes 4-20, two 4v4 Comet
+		// games against BARb hard (12-27) -- and nothing was offered behind it. It steps back toward our base, half a
+		// slot at a time, to the first ground out of their reach short of the next row.
+		for (int back = 0; (back < backMax) && Builder::InEnemyReach(at); ++back) {
+			at = at - ax * (0.5f * pitch);
+			++nBack;
+		}
+		slots[s] = at;
 		const float lost = 1.f - PnBareKeep(at, mexD, now, H, SpotM());
 		float standK = 0.f;
 		PfRebuild();
@@ -3438,7 +3448,7 @@ void PnFrontLine()
 	gPnFrontHold = hold;
 	if (ai.frame >= gPnFrontLogAt) {
 		gPnFrontLogAt = ai.frame + 30 * SECOND;
-		AiLog("apex: pn-front t=" + ai.teamId + " seats=" + seatX.length() + " slots=" + slots.length() + " mine=" + nMine + " offered=" + n + " our=" + nOur
+		AiLog("apex: pn-front t=" + ai.teamId + " seats=" + seatX.length() + " slots=" + slots.length() + " mine=" + nMine + " back=" + nBack + " offered=" + n + " our=" + nOur
 				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(waveM) + " army=" + int(gRkHost) + " waveK=" + int(waveK) + " guns=" + guns.length() + " gun=" + bestGun + " top=" + topGun + ":" + formatFloat(topV, "", 0, 3)
 				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCovK=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
 	}
