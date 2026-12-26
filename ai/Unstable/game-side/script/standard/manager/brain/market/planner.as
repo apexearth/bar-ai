@@ -4258,6 +4258,34 @@ float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed,
 	return s;
 }
 
+// THE SHARE OF WHAT THE BUILDS ASK FOR THAT IS NOT PAID, metal or energy, whichever is shorter: income plus the bank
+// over the lookahead, against the smoothed pull.
+int gPnShortAt = -1;
+float gPnShort = 0.f;
+float PnShortShare()
+{
+	if (gPnShortAt == ai.frame)
+		return gPnShort;
+	gPnShortAt = ai.frame;
+	const float lkRaw = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float lk = (lkRaw > 1.f) ? lkRaw : 30.f;
+	float u = 0.f;
+	const float mp = MPullSmooth();
+	if (mp > 1.f) {
+		const float pay = SustainedMInc() + Eco::MCur() / lk;
+		if (pay < mp)
+			u = 1.f - pay / mp;
+	}
+	const float ep = EPullSmooth();
+	if (ep > 1.f) {
+		const float pay = Eco::EInc() + Eco::ECur() / lk;
+		if ((pay < ep) && (1.f - pay / ep > u))
+			u = 1.f - pay / ep;
+	}
+	gPnShort = u;
+	return u;
+}
+
 float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart)
 {
 	Want@ w = p.w;
@@ -4378,8 +4406,15 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	// help on a fusion read 0.3 against a basic solar's start at 0.6 when a hand's minute on the fusion is twice
 	// the energy (12-14 Carrot: T1 constructors raised solars beside a one-hand fusion).
 	const float tWithout = work / lathe;
+	// SHORT OF METAL OR ENERGY, THE ENGINE PAYS A FRAME BY THE LATHE STANDING AT IT: a hand that joins saves no lathe
+	// time but brings the frame its share of what is paid, for as long as it is there. For the unpaid share of the
+	// pull the help is worth the frame, over the time the frame takes at the pay it gets (his 12-26: short of metal,
+	// the most valuable building generally comes first).
+	const float u = PnShortShare();
+	const float tPay = tWithout / ((u < 0.95f) ? (1.f - u) : 0.05f);
+	const float shortS = ((u > 0.f) && (tPay > walk)) ? (u * p.sv * (tPay - walk) / tPay) : 0.f;
 	if (walk >= tWithout)
-		return 0.f;
+		return shortS;
 	const float tThere = (work - lathe * walk) / (lathe + myBP);
 	float there = tThere / (walk + tThere);
 	// a hand saves only the time the energy lets it save: on a frame the energy cannot feed it saves none, and helps
@@ -4400,9 +4435,9 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	// its share from the work already running to this one, worth what this project is worth over theirs.
 	if (crew >= p.crew) {
 		const float gain = p.sv - gPnRunSv;
-		return (gain > 0.f) ? (gain * there) : 0.f;
+		return shortS + (1.f - u) * ((gain > 0.f) ? (gain * there) : 0.f);
 	}
-	return p.sv * there;
+	return shortS + (1.f - u) * p.sv * there;
 }
 
 // A hand the planner may (re)assign: idle, waiting, patrolling, or guarding a factory. A hand on one of the planner's
@@ -5575,7 +5610,8 @@ void PnReleaseOne(uint i)
 			const float altFull = alt;
 			gLvTStay = 0.f;
 			alt = PnLeaveGain(u, p, q, alt);
-			if (alt <= stay)
+			// staying keeps the frame the pay this hand's lathe draws to it, as joining it would
+			if ((alt <= stay) || (alt <= PnShortShare() * p.sv))
 				continue;
 			if ((gStayRelief > 0.f) && (gLvTStay > 0.f) && (gStayOffS > gStayHandS)) {
 				const float tLate = gLvTLeave + gStayRelief;
@@ -6005,7 +6041,7 @@ void PnLog()
 	for (uint i = 0; i < gPnUd.length(); ++i)
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
 	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
-		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " none=" + gPnNone
+		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " none=" + gPnNone
 		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
