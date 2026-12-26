@@ -1391,6 +1391,13 @@ def cons_peak(s: Seat):
     return math.log(cons / inc) if cons > 0 and inc > 0 else None
 
 
+def constructors_standing_late(s: Seat):
+    """12-26, a v0.5.29 online game: 150-200 constructors stood on three of five seats, where a player keeps about ten.
+    Mean constructors standing (rez bots not counted), from minute 20."""
+    late = [r["conT1"] + r["conT2"] for r in s.stats if r["frame"] >= 36000 and "conT1" in r and "conT2" in r]
+    return sum(late) / len(late) if late else None
+
+
 def _stalled_share(s: Seat, key: str):
     rows = [r for r in s.stats if r["frame"] >= 5 * 1800 and "resSamp" in r]
     if len(rows) < 2:
@@ -2102,6 +2109,7 @@ CHECKS = [
     ("strike metal lost in known anti-air, wing outweighed", air_into_known_aa, "mean", 0.05, 0.0),
     ("ground given up share", ground_given_up, "mean", 0.05, 0.0),   # "falling back ... tight into your base ... slow death"
     ("anomalous seats", anomalous_seat, "mean", 0.10, 0.0),          # "acts dramatically different"
+    ("constructors standing, minute 20 on", constructors_standing_late, "mean", 5.0, 10.0),
     ("log peak cons per income", cons_peak, "mean", 0.10, None),
     ("advanced lab copies before the gantry", adv_copies_before_gantry, "mean", 0.25, 0.0),  # central build brain
     ("first gantry order minute", gantry_order_minute, "median", 1.0, None),

@@ -75,6 +75,16 @@ as already doing its job.
 Silos may already stand edge to edge. Each one picks its own spot in the base without looking for a silo we have, so
 one seat's were scattered across thousands of units.
 
+### 10. Far too many constructors
+- [x] cause  - [x] check  - [x] fix  - [ ] measured
+
+Three of the five seats ended with 182-204 constructors, the other two with 66 and 16; about ten is typical for a player.
+Allies gave at most 8. Two causes. The minimum number of constructors is multiplied by about 6 by the trained
+constructor network, whatever build power already stands (one seat had 3x what its income could feed). And a new
+constructor was priced at an equal share of the open extractor spots, which never falls to nothing, instead of at what
+one more would add. Not touched yet: the spare constructors already standing, and the extractor-spot count that can
+still ask for 20-48 on a rich map.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.

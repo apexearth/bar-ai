@@ -722,6 +722,15 @@ int ConsNeedAny(bool walkers = false)
 	return ConsNeedAt(walkers, gConFloorMul);
 }
 
+// The share of our income's build power that nothing standing serves yet, turrets counted: 0 = one more hand has no
+// metal to spend.
+float HandFeedRoom()
+{
+	const float feed = Eco::MInc() * ai.GetTunable("apex_con_feed_headroom", TUNE_CON_FEED_HEADROOM);
+	const float have = BPCapacity();
+	return (feed > have) ? (1.f - have / feed) : 0.f;
+}
+
 // mul: the constructor net's floor size (econet.as nncon), 1 = the rule's
 int ConsNeedAt(bool walkers, float mul)
 {
@@ -754,7 +763,8 @@ int ConsNeedAt(bool walkers, float mul)
 	// ~5.5-6.7 where the rule is 2.5) scales only the base-and-income guess. Scaled, they asked 200-400 constructors
 	// a seat on a 2x-income map (11-14 Legion batch).
 	if (ai.GetTunable("apex_con_spot_count", 1.f) > 0.f) {
-		want *= mul;
+		// what the net asks past the rule is build power, worth only the feed left for it
+		want *= (mul > 1.f) ? (1.f + (mul - 1.f) * HandFeedRoom()) : mul;
 		if (!AnyAssistLab())
 			want += HandsShort();
 		if (float(spotK) > want) {
@@ -3625,9 +3635,9 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 						claimers += float(gOwnCount[cd2]);
 				}
 			}
-			float share = (open > 0.f) ? (open / (claimers + 1.f)) : 0.f;
-			if (share > 1.f)
-				share = 1.f;
+			// what ONE MORE claimer adds, not the average each gets: n hands cover open*(1-exp(-n/open)) spots. Shared
+			// evenly, every hand past the last spot still read as claiming, and the fleet had no size it stopped at.
+			const float share = (open > 0.f) ? pow(2.71828f, -claimers / open) : 0.f;
 			// Over the payback horizon every other economic buy is amortised
 			// on: a claimed spot streams for the game, not for one fill window.
 			const float hClaim = PayH();
