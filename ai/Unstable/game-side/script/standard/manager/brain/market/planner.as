@@ -1458,8 +1458,13 @@ void PnScaleOne(PnProj@ p)
 		const int pk = PnCat(p.w);
 		const float bq = (pk >= 0) ? gPnBestK[pk] : gPnBest[g];
 		const float within = ((p.w.kind == WK_PROTECT) && (bq > 0.f)) ? (p.w.value / bq) : 1.f;
+		// ...AND ITS ROW'S SHARE IS WHAT IT COSTS THE ECONOMY: the share already sets how much spend leaves the ladder, so
+		// a gun cut again by the ladder's time with it bought (0.6-0.75 of an economy step's) settles under its share for
+		// good. Defence stood at 9% of spend at minute 10 and 14% at minute 20 against its 21%, v0.5.28 fielded 3-4x our
+		// gun metal and half our extractors fell by minute 12 (4v4 Comet, 12-26).
+		const float onLadder = (p.w.kind == WK_PROTECT) ? 1.f : (PnEtaRef(0.f) / p.eta);
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
-				? PnUnlockSv(p, p.eta) : (p.rowM * within * (PnEtaRef(0.f) / p.eta) + p.svA);
+				? PnUnlockSv(p, p.eta) : (p.rowM * within * onLadder + p.svA);
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
