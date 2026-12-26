@@ -207,11 +207,11 @@ as `squad.<kind>`, and `tools/squad_check.py` (in `check.py`) holds the rule sta
 the forming squad and hands each squad its target; `Squad` runs forming / moving / engaged / falling_back /
 regrouping on `SqAssess`, comfight's calibrated estimate over what reaches the walk to a place.
 
-## The learned army and the learned building lean (experimental, Windows only)
+## The learned army and the learned building lean (experimental)
 
 `cpp/src/circuit/LearnedArmy.inc`. Our DLL loads a copy of the BAR Learned AI's library from `<AI folder>/learned`
 (its `SkirmishAI.dll`, `onnxruntime.dll`, `model/`; `deploy_ai.py` keeps that folder across deploys) and gives it
-this seat's id, every event and a copy of the engine's callback table. With the folder missing, or off Windows,
+this seat's id, every event and a copy of the engine's callback table. With the folder missing or the library unloadable,
 everything below is off and the AI plays as before.
 
 - `learned_army` (AI option, on by default): finished mobile armed units that do not build are taken off our
