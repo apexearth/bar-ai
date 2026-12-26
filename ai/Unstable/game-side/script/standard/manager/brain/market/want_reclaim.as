@@ -108,6 +108,48 @@ float ClaimedConvE()
 	return gClaimedConvE;
 }
 
+// Generation already condemned, as ClaimedConvE.
+float gClaimedGenE = 0.f;
+int gClaimedGenAt = -1;
+float ClaimedGenE()
+{
+	if (gClaimedGenAt == ai.frame)
+		return gClaimedGenE;
+	gClaimedGenAt = ai.frame;
+	gClaimedGenE = 0.f;
+	for (uint i = 0; i < gReclaimTgt.length(); ++i) {
+		if (ai.frame >= gReclaimUntil[i])
+			continue;
+		CCircuitUnit@ v = ai.GetTeamUnit(gReclaimTgt[i]);
+		if ((v !is null) && (v.circuitDef !is null) && !Catalog::gMobile[int(v.circuitDef.id)])
+			gClaimedGenE += GenOutE(int(v.circuitDef.id));
+	}
+	return gClaimedGenE;
+}
+
+float GenOutE(int d)
+{
+	const float mult = IncomeMult();
+	return Catalog::gMakeE[d] * ((mult > 0.f) ? mult : 1.f);
+}
+
+// Metal lost by retiring a generator whose energy the converters are eating: what they would have made of it until
+// our hands put the same output up again as the densest generator we run.
+float GenLostM(int d, float spare)
+{
+	RefreshBestCells();
+	if (gBestEcellD <= 0)
+		return 0.f;
+	float eaten = GenOutE(d) + ConvUseE() - spare;
+	if (eaten <= 0.f)
+		return 0.f;
+	if (eaten > GenOutE(d))
+		eaten = GenOutE(d);
+	const float swapS = Catalog::BuildSecondsAt(gBestEcellD, EffBP(0.f)) * Catalog::gMakeE[d]
+			/ Catalog::gMakeE[gBestEcellD];
+	return eaten * ConvRate() * swapS;
+}
+
 bool BuiltYoung(CCircuitUnit@ tgt)
 {
 	const int born = BuiltFrameOf(tgt);
@@ -257,7 +299,7 @@ void NanoReclaimAssist()
 			plotSent += ai.TurretsReclaim(po[i], int((30.f + Catalog::gBuildTime[int(po[i].circuitDef.id)] / 200.f)
 					* float(SECOND)), int(po.length()));
 	}
-	int obsSent = 0, obsTgt = 0;
+	int obsSent = 0, obsTgt = 0, obsGen = 0;
 	if (sent < NANO_SEND_MAX) {
 		float idle = ConvCapE() - ConvUseE() - ClaimedConvE();
 		const float ePM = EPrice();
@@ -289,6 +331,20 @@ void NanoReclaimAssist()
 			idle -= capD;
 			obs.insertLast(cv);
 		}
+		float spare = SpareE() - ClaimedGenE();
+		for (uint i = 0; (i < gOwnGen.length()) && (obs.length() < OBS_PASS_MAX); ++i) {
+			CCircuitUnit@ g = gOwnGen[i];
+			if ((g is null) || (g.circuitDef is null) || ReclaimClaimed(g.id, g.id))
+				continue;
+			const int d = int(g.circuitDef.id);
+			if ((Catalog::gExtractsM[d] > 0.f) || (spare < 1.1f * GenOutE(d))
+				|| !GenDwarfedByStanding(d) || BuiltYoung(g)
+				|| (RetireGain(g, d, ePM, hz, GenLostM(d, spare)) <= 0.f))
+				continue;
+			spare -= GenOutE(d);
+			obs.insertLast(g);
+			++obsGen;
+		}
 		for (uint i = 0; i < obs.length(); ++i) {
 			const int d = int(obs[i].circuitDef.id);
 			const int k = ai.TurretsReclaim(obs[i], int((30.f + Catalog::gBuildTime[d] / 200.f) * float(SECOND)),
@@ -299,8 +355,8 @@ void NanoReclaimAssist()
 			++obsTgt;
 		}
 	}
-	if ((sent > 0) || (plotSent > 0))
-		AiLog("apex: nano-assist reclaim x" + sent + " pen=" + penSent + " obsolete=" + obsTgt + "/" + obsSent + " plot=" + plotSent);
+	if ((sent > 0) || (plotSent > 0) || (obsSent > 0))
+		AiLog("apex: nano-assist reclaim x" + sent + " pen=" + penSent + " obsolete=" + obsTgt + "/" + obsSent + " gens=" + obsGen + " plot=" + plotSent);
 }
 
 // TURRETS HELP THE MEX UPGRADE (his 10-19: "nano turrets still prefer helping make another T2 con or army unit
@@ -506,14 +562,12 @@ float RetireBlastM(CCircuitUnit@ tgt, int d, const AIFloat3& in at)
 
 bool EconReplaced(int d)
 {
-	const float mult = IncomeMult();
 	if (Catalog::gConvCapacity[d] > 0.f) {
 		const float idle = ConvCapE() - ConvUseE() - ClaimedConvE();
 		return idle >= Catalog::gConvCapacity[d];
 	}
 	if (Catalog::gMakeE[d] > 0.f) {
-		const float spare = Eco::EInc() - Eco::EPull();
-		return spare >= Catalog::gMakeE[d] * ((mult > 0.f) ? mult : 1.f);
+		return SpareE() - ClaimedGenE() >= GenOutE(d);
 	}
 	return true;
 }
@@ -556,6 +610,7 @@ float RetireValue(CCircuitUnit@ unit, CCircuitUnit@ tgt, int d, float ePM,
 // eaten; the moment an AFUS stands, wind is unproposable by the same number
 // that makes wind edible.
 float gBestEcell = 0.f;
+int gBestEcellD = -1;
 float gBuildEcell = 0.f;
 array<float> gBuildGenEc;   // every generator a hand we own can raise: E per cell, metal
 array<int> gBuildGenD;
@@ -568,6 +623,7 @@ void RefreshBestCells()
 		return;
 	gBestCellAt = ai.frame;
 	gBestEcell = 0.f;
+	gBestEcellD = -1;
 	gBestMcell = 0.f;
 	for (uint i = 0; i < gOwnGen.length(); ++i) {
 		if (gOwnGen[i] is null)
@@ -575,8 +631,10 @@ void RefreshBestCells()
 		const int d = int(gOwnGen[i].circuitDef.id);
 		const float ec = Catalog::gMakeE[d]
 				/ float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1);
-		if (ec > gBestEcell)
+		if (ec > gBestEcell) {
 			gBestEcell = ec;
+			gBestEcellD = d;
+		}
 	}
 	// ...and, for NEW builds only, every generator a constructor we own can
 	// raise: owning no fusion kept the advanced solar current, so 66 were built
@@ -1425,17 +1483,8 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 	// deficit carries that ask so a generator ladder never rests, which read
 	// "short" in every healthy economy and retired nothing, ever.
 	const float ePM = EPrice();
-	// Converters are the elastic sink (see eFree below): they pull whatever
-	// is spare, so pull with them in reads ~income by construction.
-	const bool eShort = (Eco::EPull() - ConvUseE())
-			* ai.GetTunable("apex_e_headroom", TUNE_E_HEADROOM)
-			> Eco::EInc();
 	const float wageR = WageOf(unit);
-	// Converters are an elastic sink, not demand -- they are sized against
-	// income by construction, so counting their chew as pull makes a
-	// structural surplus read as fully spent while excess energy piles up.
-	const float eFree = Eco::EInc()
-			- (Eco::EPull() - ConvUseE());
+	const float eFree = SpareE() - ClaimedGenE();
 	CCircuitUnit@ best = null;
 	int bestDef = -1;
 	float bestValue = 0.f;
@@ -1450,7 +1499,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 		if (ec > ownBestEcell)
 			ownBestEcell = ec;
 	}
-	int nGen = 0, nGenDwarf = 0, nGenFree = 0, nGenPriced = 0;
+	int nGen = 0, nGenDwarf = 0, nGenFree = 0, nGenPriced = 0, nGenYoung = 0, nGenUnreach = 0;
 	int nConv = 0, nConvDwarf = 0, nConvDenser = 0, nConvPriced = 0;
 	int nConvSwap = 0, nConvYoung = 0, nConvUnreach = 0;
 	float bestLostM = 0.f;
@@ -1475,7 +1524,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 		// The margin is a share of the CANDIDATE'S own output, not of income:
 		// scaled to income it grew with the economy, so the bigger we got the
 		// less we could retire.
-		if (eShort || (eFree - Catalog::gMakeE[d] <= 0.1f * Catalog::gMakeE[d]))
+		if (eFree < 1.1f * GenOutE(d))
 			continue;
 		++nGenFree;
 		// PRICED, not ranked by E-per-cell. An argmin on that metric puts the
@@ -1483,7 +1532,11 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 		// an advanced solar 4.69, so while one T1 panel stands the advanced
 		// solar can never even be the candidate.
 		const float rchG = ReachVictimMul(unit, g.GetPos(ai.frame), d);
-		const float v = (rchG > 0.f) ? RetireValue(unit, g, d, ePM, wageR, hz) * rchG : 0.f;
+		if (rchG <= 0.f)
+			++nGenUnreach;
+		else if (BuiltYoung(g))
+			++nGenYoung;
+		const float v = (rchG > 0.f) ? RetireValue(unit, g, d, ePM, wageR, hz, GenLostM(d, eFree)) * rchG : 0.f;
 		if (v > 0.f)
 			++nGenPriced;
 		if (v > bestGenV) {
@@ -1628,7 +1681,8 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			+ " spareE=" + int(SpareConvE())
 			+ " best=" + ((bestConvDef >= 0) ? Catalog::Def(bestConvDef).GetName() : "-")
 			+ ":" + formatFloat(bestConvV * 1000.f, "", 0, 2)
-			+ " eFree=" + int(eFree) + " eShort=" + (eShort ? 1 : 0)
+			+ " genYoung=" + nGenYoung + " genUnreach=" + nGenUnreach
+			+ " eFree=" + int(eFree) + " pace=" + formatFloat(MetalPace(), "", 0, 2)
 			+ " ePM=" + formatFloat(ePM, "", 0, 4)
 			+ " crowd=" + formatFloat(PfCrowd(), "", 0, 2)
 			+ " mpc=" + formatFloat(PfMetalPerCell(), "", 0, 2)

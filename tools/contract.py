@@ -418,6 +418,37 @@ def no_converter_minutes(s: Seat):
     return _none_standing_minutes(s, CONVERTER)
 
 
+OLD_GENERATOR = re.compile(r"^(arm|cor|leg)(solar|win|advsol)$")
+REACTOR = re.compile(r"^(arm|cor|leg)\w*fus\w*$")
+
+
+def _standing(r: dict) -> dict[str, int]:
+    return {k: int(v) for k, _, v in (it.partition(":") for it in (r.get("unitCount") or "").split(",")) if v}
+
+
+def old_generators_standing(s: Seat):
+    """12-26, a v0.5.29 online game: solars, advanced solars and winds stay up long after a fusion makes them obsolete,
+    and hold the ground the next reactor needs. How many stand on average, from five minutes after the first reactor
+    stands."""
+    first, counts = None, []
+    for r in s.stats:
+        have = _standing(r)
+        if first is None and any(REACTOR.match(u) for u in have):
+            first = r["frame"]
+        if first is not None and r["frame"] >= first + 9000:
+            counts.append(sum(n for u, n in have.items() if OLD_GENERATOR.match(u)))
+    return sum(counts) / len(counts) if counts else None
+
+
+def energy_full_metal_short(s: Seat):
+    """The same game: energy fills its bank while metal is short, and no converter is built to turn one into the other.
+    Share of snapshots from minute 10 with the energy bank over 90% full and the metal bank under a quarter."""
+    late = [r for r in s.stats if r["frame"] >= 18000 and r.get("eStore", 0) > 0 and r.get("mStore", 0) > 0]
+    if not late:
+        return None
+    return sum(r["eNow"] >= 0.9 * r["eStore"] and r["mNow"] < 0.25 * r["mStore"] for r in late) / len(late)
+
+
 BASIC_MEX = re.compile(r"^(arm|cor|leg)mex$")
 
 
@@ -2019,6 +2050,8 @@ CHECKS = [
     ("own extractors reclaimed", own_extractors_reclaimed, "mean", 0.5, 0.0),  # a working extractor is not a generator to retire
     ("defence under half its target while buildings die", defence_short_minutes, "mean", 0.10, 0.0),
     ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
+    ("old generators beside a fusion", old_generators_standing, "mean", 3.0, 0.0),
+    ("energy bank full, metal short", energy_full_metal_short, "mean", 0.05, 0.0),
     ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
     ("wiped bomber runs", wing_wiped_runs, "mean", 0.15, 0.0),       # share; the release alone spans 0.40-0.57 on the same seeds
     ("runs turned back", runs_turned_back, "mean", 0.25, 0.0),       # "we turn around and we just run"

@@ -719,6 +719,37 @@ float EnergyDeficitNowE()
 // Same memo, same reason. Build progress and EffBP are both settled for the
 // frame, so the stamp is the only thing that can move under it.
 float gEDrainVal = 0.f;
+
+// A build draws energy only as fast as metal lets it go on, so the energy asked for is not the energy used while
+// metal is short. An energy shortage is not discounted here: it must stay visible as a deficit.
+float MetalPace()
+{
+	const float ask = Eco::MPull();
+	const float bank = (Eco::MCur() > 0.f) ? Eco::MCur() : 0.f;
+	const float have = Eco::MInc() + bank / 30.f;
+	return ((ask > have) && (ask > 0.f)) ? (((have > 0.f) ? have : 0.f) / ask) : 1.f;
+}
+
+// Income past what everything but the converters really uses. The one figure for spare energy.
+float SpareE()
+{
+	const float need = Eco::EPull() - ConvUseE();
+	return Eco::EInc() - ((need > 0.f) ? need : 0.f) * MetalPace();
+}
+
+// The builds under way already draw through the pull; only their drain past that is still to come.
+float EDrainAhead()
+{
+	float building = Eco::EPull() - ConvUseE();
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f !is null) && (f.circuitDef !is null) && LineWorking(f))
+			building -= ProductDrainE(int(f.circuitDef.id));
+	}
+	const float d = EDrainInFlight() - ((building > 0.f) ? building : 0.f);
+	return (d > 0.f) ? d * MetalPace() : 0.f;
+}
+
 int   gEDrainFrame = -1;
 int   gEDrainStamp = -1;
 
@@ -1551,7 +1582,7 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 	float eIdleConv = ConvCapE() - ConvUseE();
 	if (eIdleConv < 0.f)
 		eIdleConv = 0.f;
-	const float eAhead = Eco::EInc() + EMakeInFlight() - Eco::EPull() - EDrainInFlight() - ConvCapInFlight() - eIdleConv;
+	const float eAhead = SpareE() + EMakeInFlight() - EDrainAhead() - ConvUseE() - ConvCapInFlight() - eIdleConv;
 	// WHY THERE IS NO CONVERTER. Measured 2026-08-31 on Red Comet 1v1 +100%:
 	// 46-56% of all energy thrown away, the bank pinned at 87-99% of storage
 	// for the whole game, and `energy/convert` winning ZERO elections while
@@ -1728,7 +1759,8 @@ Want@ ProposeConvert(CCircuitUnit@ unit)
 		// one comes off the yield BEFORE the growth premium, realize share and acceleration, which scale the yield (a seat
 		// at 0-6 m/s of its own priced a basic at 41-87 m/s, and the charge taken after them changed nothing: crowd3,
 		// 537 basic against 171 advanced).
-		float cYield = chew * Catalog::gConvRatio[d];
+		// metal made into a full bank is thrown away
+		float cYield = chew * Catalog::gConvRatio[d] * (1.f - MFullW());
 		// ...BY THE SHARE OF OUR CONVERSION THE DENSER ONE ALREADY DOES. The full charge from the first T2 hand cost the
 		// economy against v0.4.09 (ng1, 8 1v1s: with it off 5-0-3 and 1.86x the metal earned, against the code-only
 		// arm's 3-1-4 and 0.77x): one hand at 20-40 m/s raises advanced converters far slower than the energy comes,
