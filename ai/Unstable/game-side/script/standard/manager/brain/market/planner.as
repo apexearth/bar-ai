@@ -4646,6 +4646,11 @@ bool PnSitePulled(CCircuitUnit@ unit, PnProj@ p)
 		const AIFloat3 at = p.framed ? p.framePos : p.w.pos;
 		p.hot = Builder::InEnemyReach(at) ? 2 : ((!(ExpandFarOn() && (p.w.kind == WK_MEX)) && Builder::SiteLiveHot(at)) ? 1 : 0);
 	}
+	// ...and a hot site lets go only the hand still walking to it (maketask.as): one already in lathe reach stays. Read
+	// as pulled there too, the gun beside an extractor was closed to the hand that had just built the extractor
+	if ((p.hot == 1) && (unit !is null)
+			&& (unit.GetPos(ai.frame).distance2D(p.framed ? p.framePos : p.w.pos) <= Catalog::gBuildDist[int(unit.circuitDef.id)] + 64.f))
+		return false;
 	return (p.hot > 0) && !Builder::EscortCovers(unit, p.framed ? p.framePos : p.w.pos);
 }
 
