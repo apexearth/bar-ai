@@ -781,6 +781,10 @@ int PnCat(const Want@ w)
 }
 array<float> gPnBestK(PN_KINDS, 0.f);
 array<float> gPnBestKN(PN_KINDS, 0.f);
+// A GUN UNDER WAY IS NO LONGER A CHOICE: its value stayed the scale every unstarted gun was divided by, so while
+// the row's best gun was lathed the rest read a fraction of the row's weight and guns were started one at a time
+// (7-9 standing a seat at minute 12 to v0.5.28's 16; 4v4 Comet, 12-26)
+float gPnBestGunOpen = 0.f, gPnBestGunOpenN = 0.f;
 // the advanced lab a plan may take later: the unstarted one that stands soonest, its head the lab and its first
 // constructor at the lab's lathe (eta.as gEtaDeferLab)
 void PnDeferLab()
@@ -830,6 +834,7 @@ void PnScaleBegin()
 		gPnBestN[g] = 0.f;
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestKN[k] = 0.f;
+	gPnBestGunOpenN = 0.f;
 	gPnBestAllN = 0.f;
 	gPnEtaD.resize(0);
 	gPnEtaG.resize(0);
@@ -904,6 +909,8 @@ void PnPriceIn(PnProj@ p)
 	const int pc = PnCat(p.w);
 	if ((pc >= 0) && !pairG && (p.w.value > gPnBestKN[pc]))
 		gPnBestKN[pc] = p.w.value;
+	if ((p.w.kind == WK_PROTECT) && !pairG && ((p.t is null) || p.t.IsDead()) && (p.w.value > gPnBestGunOpenN))
+		gPnBestGunOpenN = p.w.value;
 	p.etaN = ETA_BIG;
 	p.svAN = 0.f;
 	if ((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH) || ((p.w.kind == WK_NANO) && (p.w.spotId != NS_FORT)) || (PnGroup(p.w.kind, p.w.spotId) == int(Brain::ARMY))) {
@@ -998,6 +1005,7 @@ void PnScaleEnd()
 		gPnBest[g] = gPnBestN[g];
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestK[k] = gPnBestKN[k];
+	gPnBestGunOpen = gPnBestGunOpenN;
 	gPnBestAll = gPnBestAllN;
 	gPnEtaMin = gPnEtaMinN;
 	gPnEtaBase = gPnEtaBaseN;
@@ -1457,8 +1465,9 @@ void PnScaleOne(PnProj@ p)
 		// every site read the row's whole weight (2.8 and 0.5 both 1.32), the shortest walk won and each seat stood 5.4 guns
 		// at home by minute 5 while 27-42 extractors a game fell by minute 12 (five 4v4 Comet games, 12-25)
 		const int pk = PnCat(p.w);
-		const float bq = (pk >= 0) ? gPnBestK[pk] : gPnBest[g];
-		const float within = ((p.w.kind == WK_PROTECT) && (bq > 0.f) && !PnPairGun(p)) ? (p.w.value / bq) : 1.f;
+		const float bq = ((p.w.kind == WK_PROTECT) && (gPnBestGunOpen > 0.f)) ? gPnBestGunOpen : ((pk >= 0) ? gPnBestK[pk] : gPnBest[g]);
+		const float wr = ((p.w.kind == WK_PROTECT) && (bq > 0.f) && !PnPairGun(p)) ? (p.w.value / bq) : 1.f;
+		const float within = (wr < 1.f) ? wr : 1.f;
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta) : (p.rowM * within * (PnEtaRef(0.f) / p.eta) + p.svA);
 	}
@@ -5824,12 +5833,14 @@ void PnAfterMexLog(CCircuitUnit@ unit, PnProj@ p, const AIFloat3& in mexAt, int 
 	const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];
 	const float myBP = Catalog::gBuildPower[int(unit.circuitDef.id)];
 	PnProj@ g = null;
-	int nGun = 0;
+	int nGun = 0, nRun = 0;
 	for (uint i = 0; i < gPn.length(); ++i) {
 		PnProj@ q = gPn[i];
 		if (q.gone || (q.w.kind != WK_PROTECT))
 			continue;
 		++nGun;
+		if ((q.t !is null) && !q.t.IsDead())
+			++nRun;
 		if ((q.w.pos.distance2D(mexAt) <= 250.f) && ((g is null) || (q.sv > g.sv)))
 			@g = q;
 	}
@@ -5847,7 +5858,8 @@ void PnAfterMexLog(CCircuitUnit@ unit, PnProj@ p, const AIFloat3& in mexAt, int 
 		+ " gunRoad=" + formatFloat((g is null) ? 0.f : PnRoad(unit, g), "", 0, 2)
 		+ " owed=" + (PnPairOwed(mexAt) ? 1 : 0) + " cover=" + (MexHasCover(mexAt, r) ? 1 : 0) + " bare=" + (MexUnguardedInReach(mexAt, r) ? 1 : 0)
 		+ " guns=" + nGun + " note=" + ((PnPairNoteAt(mexAt) >= 0) ? 1 : 0) + " gunHot=" + ((g is null) ? -1 : g.hot)
-		+ " gunStep=" + ((g is null) ? -1 : g.askStep));
+		+ " gunStep=" + ((g is null) ? -1 : g.askStep) + " openBest=" + formatFloat(gPnBestGunOpen * 1000.f, "", 0, 2)
+		+ " kindBest=" + formatFloat(gPnBestK[CAT_DEFENCE] * 1000.f, "", 0, 2) + " gunsRun=" + nRun);
 }
 
 // instrument: what a constructor of ours was doing when it died (its task, the last planner job it was sent on)
