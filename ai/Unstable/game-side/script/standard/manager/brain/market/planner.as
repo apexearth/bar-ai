@@ -5775,6 +5775,38 @@ bool PnOwnsTask(IUnitTask@ t)
 	return false;
 }
 
+// instrument: the job a hand takes after an extractor, beside the gun on offer at that extractor
+void PnAfterMexLog(CCircuitUnit@ unit, PnProj@ p, const AIFloat3& in mexAt, int ago)
+{
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];
+	const float myBP = Catalog::gBuildPower[int(unit.circuitDef.id)];
+	PnProj@ g = null;
+	int nGun = 0;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ q = gPn[i];
+		if (q.gone || (q.w.kind != WK_PROTECT))
+			continue;
+		++nGun;
+		if ((q.w.pos.distance2D(mexAt) <= 250.f) && ((g is null) || (q.sv > g.sv)))
+			@g = q;
+	}
+	bool h = false, hg = false;
+	const float s = PnScore(p, unit, at, speed, myBP, h);
+	const float sg = (g is null) ? 0.f : PnScore(g, unit, at, speed, myBP, hg);
+	const float r = Brain::LightTowerRange();
+	AiLog(Factory::T() + "apex: pn-aftermex t=" + ai.teamId + " " + unit.circuitDef.GetName() + " mex=" + int(mexAt.x) + "," + int(mexAt.z)
+		+ " ago=" + ago + " took=" + KindName(p.w.kind) + ":" + p.w.def.GetName() + " tookS=" + formatFloat(s, "", 0, 3)
+		+ " tookSv=" + formatFloat(p.sv, "", 0, 2) + " tookD=" + int(at.distance2D(p.w.pos)) + " tookFromMex=" + int(mexAt.distance2D(p.w.pos))
+		+ " gun=" + ((g is null) ? "none" : g.w.def.GetName()) + " gunRun=" + (((g !is null) && (g.t !is null)) ? 1 : 0)
+		+ " gunS=" + formatFloat(sg, "", 0, 3) + " gunSv=" + formatFloat((g is null) ? 0.f : g.sv, "", 0, 2)
+		+ " gunRowM=" + formatFloat((g is null) ? 0.f : g.rowM, "", 0, 2) + " gunV=" + formatFloat((g is null) ? 0.f : (g.w.value * 1000.f), "", 0, 2)
+		+ " gunGain=" + formatFloat((g is null) ? 0.f : g.w.gain, "", 0, 2) + " gunD=" + int((g is null) ? -1.f : at.distance2D(g.w.pos))
+		+ " gunRoad=" + formatFloat((g is null) ? 0.f : PnRoad(unit, g), "", 0, 2)
+		+ " owed=" + (PnPairOwed(mexAt) ? 1 : 0) + " cover=" + (MexHasCover(mexAt, r) ? 1 : 0) + " bare=" + (MexUnguardedInReach(mexAt, r) ? 1 : 0)
+		+ " guns=" + nGun + " bestK=" + formatFloat(gPnBest[int(Brain::DEFENCE)] * 1000.f, "", 0, 2));
+}
+
 // instrument: what a constructor of ours was doing when it died (its task, the last planner job it was sent on)
 array<int> gPnHU, gPnHK, gPnHF;
 array<AIFloat3> gPnHP;
@@ -5788,6 +5820,8 @@ void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 		gPnHP.insertLast(p.w.pos);
 		k = int(gPnHU.length()) - 1;
 	}
+	if ((gPnHK[k] == WK_MEX) && (gPnHP[k].distance2D(p.w.pos) > 16.f))
+		PnAfterMexLog(unit, p, gPnHP[k], (ai.frame - gPnHF[k]) / SECOND);
 	gPnHK[k] = p.w.kind;
 	gPnHF[k] = ai.frame;
 	gPnHP[k] = p.w.pos;
