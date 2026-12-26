@@ -61,3 +61,17 @@ Contract lines added (4e539ac9). 4 games each against BARb hard, ours (BARb):
 - Taken back: the bot's work rate at 0.10. With it (8 games) we were ahead in none; reclaimed metal was within
   a few thousand either way, the extractor count was not (22.5-24.5 at minute 8 against 33.8). Cause not found.
 - Still short of v0.5.28: their basic towers killed 1.5 per 10 min (3.7), lost per killed 3.3 (2.2).
+
+## 12-27 evening: brain 2aba0a81 against both, and where the losses turn
+
+- 4 x 50 min against BARb hard (seeds 1-4): won 1 (35.9 min), ahead at the limit 1, lost 2 (33.4, 42.4 min).
+  The same setting on c10f5366 (brj32) lost 4 of 4 at 25-38 min.
+- 4 x 25 min against v0.5.28: ahead on income 2 of 4; the release holds more extractors from minute 12 in all
+  four (35-42 against 27-35).
+- Both 50-minute losses turned in minutes 8-12 on extractors (27 -> 17 and 23 -> 14 while BARb's rose).
+- Three logs (brj33 s4, brj39 s4, s8): 66-76 of our extractors lost a game; from minute 8 about 17 every four
+  minutes in our own third to light raiders (BARb 2-8); 44 of each game's losses had no gun of ours within 450.
+  After a death the spot stood empty 226-259 s in our own third, 251-637 s in the middle; half never retaken.
+  The price of an unguarded extractor assumed about 45 s. Branch `brain-exp-emptyspot` prices the measured wait.
+- Late game, still failing: no gantry unit on 0.81 of seats in a 30+ minute game, 5.1 minutes at 200+ income
+  with no gantry, commander lost on 0.44 of seats.
