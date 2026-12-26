@@ -4760,6 +4760,18 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 		const bool leanIt = (leanMax > 1.f) && (p.t is null) && !help && (s0 > 0.f)
 			&& (!leanDefOnly || (p.w.kind == WK_PROTECT) || (p.w.kind == WK_AIRDEF) || (p.w.kind == WK_SENSE));
 		const float s = leanIt ? (s0 * ai.LearnedBuildBoost(unit, p.w.def)) : s0;
+		if ((p.t is null) && (p.w.kind == WK_PROTECT) && (ai.frame >= gPnFrontFateAt) && PnFrontSlotAt(p.w.pos)) {
+			gPnFrontFateAt = ai.frame + 10 * SECOND;
+			AiLog(Factory::T() + "apex: pn-frontfate t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + unit.circuitDef.GetName()
+				+ " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " d=" + int(at.distance2D(p.w.pos)) + " i=" + i
+				+ " s=" + formatFloat(s0, "", 0, 3) + " bestS=" + formatFloat(bestS, "", 0, 3)
+				+ " best=" + ((best is null) ? "-" : (KindName(best.w.kind) + ":" + best.w.def.GetName()))
+				+ " sv=" + formatFloat(p.sv, "", 0, 2) + " rowM=" + formatFloat(p.rowM, "", 0, 2)
+				+ " road=" + formatFloat(PnRoad(unit, p), "", 0, 3) + " hotRoad=" + (unit.HotRoadTo(p.w.pos) ? 1 : 0)
+				+ " pulled=" + (PnSitePulled(unit, p) ? 1 : 0) + " hot=" + p.hot
+				+ " safe=" + (ai.BuildSiteSafe(unit, p.w.pos) ? 1 : 0) + " foeM=" + int(ai.GetEnemyCostAt(p.w.pos, 900.f))
+				+ " m=" + int(p.w.mCost) + " t=" + int(p.w.tCost));
+		}
 		if (s0 > rawS) {
 			rawS = s0;
 			@rawBest = p;
@@ -4862,6 +4874,7 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 	return best;
 }
 int gPnLeanPick = 0, gPnLeanFlip = 0, gPnLeanLogAt = 0;
+int gPnFrontFateAt = 0;
 int gPnUnreachN = 0;
 int gPnUnsafeN = 0;
 int gPnUnsafeLogAt = 0;
