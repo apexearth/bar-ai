@@ -75,3 +75,26 @@ Contract lines added (4e539ac9). 4 games each against BARb hard, ours (BARb):
   The price of an unguarded extractor assumed about 45 s. Branch `brain-exp-emptyspot` prices the measured wait.
 - Late game, still failing: no gantry unit on 0.81 of seats in a 30+ minute game, 5.1 minutes at 200+ income
   with no gantry, commander lost on 0.44 of seats.
+
+## 12-27 night: towers in the middle, three priced tries that did not move the count
+
+The release against BARb hard (REL-s1..s4) beside ours, guns started by minute 20 over four games, middle band /
+band in front of our base: v0.5.28 161 / 131; brj39 (brain) 86 / 71. The release loses 1-6 extractors per four
+minutes in its own third from minute 8; we lose 11-17. Gun share of metal at minute 12: release 17-22%, ours 5-10%.
+
+| branch | change | middle / forward guns | result (4 games vs BARb) |
+|---|---|---|---|
+| `brain-exp-emptyspot` (brj41) | a raided spot priced empty for the measured wait | gun metal fell 25.8k -> 20.0k a seat-sum | level, ahead, behind, behind |
+| `brain-exp-lineparty` (brj42) | a slot's tower priced against the party reaching our extractors | 57 / 79 | level, level, ahead, behind |
+| `brain-exp-slotback` (brj43) | + a slot inside their reach steps back | 57 / 55 | ahead, behind, behind, - |
+
+None merged. What the logs showed:
+- Sampled front-line tower offers, minutes 4-20 (238 and 284 samples): 35-38% road closed (the slot inside the
+  enemy's reach), 10-26% unfed and worth less than the running work, 14-19% outscored, 10-19% top of the list.
+  The party pricing moved top-of-list 10% -> 19% and the count of guns still did not rise.
+- A third of our gun starts die as frames (20-24 of 60 by minute 20); finished guns die to Banishers, Wolverines
+  and Levelers, not to the raiders.
+- Nano turrets beside towers: 41 started by minute 20 (8k metal, to 19k of guns), 10-26 lost; the release 22-24
+  and 0-4. They are offered in the defence row and booked to build power when they stand, so the defence row
+  never sees them and build power reads 0.30-0.40 against a 0.16 target.
+- On the Mac our side starts at high x in odd seeds and low x in even ones: mirror x before reading bands.
