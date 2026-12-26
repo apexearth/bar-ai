@@ -67,3 +67,18 @@ Two brj18 games against v0.5.28 (seeds 6 and 8), ours / theirs:
 - A sampled gun 3,348 from its hand kept s=0.743 of sv=0.95: the walk is added to the ladder's time (hundreds of
   seconds), so distance takes a fifth off a job across the map and a few percent off one 900 away. v0.5.28's market
   charges the walk as the builder's own time.
+
+## 12-26/27: what the hand does after an extractor (brj27-brj30, branch `brain-exp-gunworth`)
+
+- Instrument `pn-aftermex` / `pn-mexbuy` (each hand leaving an extractor job; each extractor purchase). One game
+  vs v0.5.28, to minute 12: 74% of extractors are bought with no gun planned (no pair note); the planner's life for
+  them is about right (290-590 s by depth against 300-725 real) and a death is priced as a rebuy.
+- Real rebuys (three games): of 31-36 extractors killed by minute 12, 24-42% were never replaced; the rest came back
+  in a median 72-100 s. v0.5.28 lost 14-26 and replaced every one (median 100-140 s).
+- brj28: the pair's gun kept on offer until covered, on the pair's own scale: guns beside extractors unchanged (20%).
+- brj29: a hot site closes the road only to a hand still walking to it (as maketask does). Kept.
+- brj30: guns ranked against the best gun still open to start, not one being built. Guns standing at minute 12 over
+  four games 143 -> 150 -> 178; defence share at minute 10 0.15-0.24 against a 0.18-0.20 target (brj18: 0.09/0.21),
+  at minute 20 0.13-0.18 against 0.15-0.19. Guns beside extractors still 21% (v0.5.28 54-60%).
+- v0.5.28's gun metal is still 2.5 times ours at minute 12 (16-19k against 6-7.5k) at a similar share: it spends
+  more by then, and from minute 12 twice as much (93k started in minutes 12-18 against 55k).
