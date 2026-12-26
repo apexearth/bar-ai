@@ -2203,15 +2203,28 @@ float PnFedBySize(float cost, float sec, float income, const array<float>@ draws
 	const float have = ((left > 0.f) ? left : 0.f) * sec + ((bank > 0.f) ? bank : 0.f);
 	return (have >= cost) ? 1.f : (have / cost);
 }
-float PnFedM(int d, float sec)
+// A START IS FED AS IT WILL BE SERVED ONCE IT STANDS: crews are served best first, so what an open project can draw
+// on is what the running frames ranked above it leave, not what all of them leave.
+array<float> gPnLvSv, gPnLvFM, gPnLvFE, gPnLvBM, gPnLvBE;
+float gLvFM = 0.f, gLvFE = 0.f, gLvBM = 0.f, gLvBE = 0.f;
+void PnLeftAt(float sv)
 {
-	const float a = PnFedShare(Catalog::gCostM[d], sec, gPnFeedLeftM, gPnBankLeftM);
+	gLvFM = gPnBuildM; gLvFE = gPnBuildE; gLvBM = Eco::MCur(); gLvBE = Eco::ECur();
+	for (uint k = 0; (k < gPnLvSv.length()) && (gPnLvSv[k] >= sv); ++k) {
+		gLvFM = gPnLvFM[k]; gLvFE = gPnLvFE[k]; gLvBM = gPnLvBM[k]; gLvBE = gPnLvBE[k];
+	}
+}
+float PnFedM(int d, float sec, float sv)
+{
+	PnLeftAt(sv);
+	const float a = PnFedShare(Catalog::gCostM[d], sec, gLvFM, gLvBM);
 	const float s = PnFedBySize(Catalog::gCostM[d], sec, gPnBuildM, gPnRunDrawM, gPnBankLeftM);
 	return (a > s) ? a : s;
 }
-float PnFedE(int d, float sec)
+float PnFedE(int d, float sec, float sv)
 {
-	const float a = PnFedShare(Catalog::gCostE[d], sec, gPnFeedLeftE, gPnBankLeftE);
+	PnLeftAt(sv);
+	const float a = PnFedShare(Catalog::gCostE[d], sec, gLvFE, gLvBE);
 	const float s = PnFedBySize(Catalog::gCostE[d], sec, gPnBuildE, gPnRunDrawE, gPnBankLeftE);
 	return (a > s) ? a : s;
 }
@@ -2230,8 +2243,8 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 	const float sec = Catalog::BuildSecondsAt(d, myBP);
 	if (sec <= 0.1f)
 		return s;
-	const float fM = PnFedM(d, sec);
-	float fE = PnFedE(d, sec);
+	const float fM = PnFedM(d, sec, p.sv);
+	float fE = PnFedE(d, sec, p.sv);
 	// A GENERATOR REPAYS ITS OWN ENERGY BILL to the running work it draws from: what it makes over the horizon after
 	// it stands covers the bill the left feed does not, as the market prices a generator's bill at the conversion floor
 	// and never at the stall premium. Read as unfed, an advanced solar's 5,000 E never started while energy was short
@@ -2287,8 +2300,13 @@ void PnCrews()
 	}
 	gCrBankM = bankM; gCrBankE = bankE; gCrFeedM = feedM; gCrFeedE = feedE;
 	gCrHandsLeft = gPnHandsBP;
-	for (uint k = 0; k < run.length(); ++k)
+	gPnLvSv.resize(0); gPnLvFM.resize(0); gPnLvFE.resize(0); gPnLvBM.resize(0); gPnLvBE.resize(0);
+	for (uint k = 0; k < run.length(); ++k) {
 		gPn[run[k]].crew = PnPlanBP(gPn[run[k]], true);
+		gPnLvSv.insertLast(gPn[run[k]].sv);
+		gPnLvFM.insertLast(gCrFeedM); gPnLvFE.insertLast(gCrFeedE);
+		gPnLvBM.insertLast((gCrBankM > 0.f) ? gCrBankM : 0.f); gPnLvBE.insertLast((gCrBankE > 0.f) ? gCrBankE : 0.f);
+	}
 	// the worth of the work running, by the lathe that draws the income
 	float sl = 0.f, l = 0.f;
 	gPnRunAscSv.resize(0);
@@ -4664,6 +4682,7 @@ int gPnSenseLogAt = 0;
 int gPnSuperLogAt = 0;
 int gPnProtLogAt = 0;
 int gPnEcoDbgAt = 0;
+int gPnTechDbgAt = 0;
 PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool startsOnly = false)
 {
 	const int ud = int(unit.circuitDef.id);
@@ -4711,8 +4730,12 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 				+ " owed=" + (PnPairOwed(p.w.pos) ? 1 : 0) + " runSv=" + formatFloat(gPnRunSv, "", 0, 2) + " eta=" + int(p.eta) + " etaMin=" + int(gPnEtaMin) + " dep=" + formatFloat(p.dep, "", 0, 2) + " kept=" + formatFloat(p.w.keptM, "", 0, 2) + " feedE=" + formatFloat(gPnFeedLeftE, "", 0, 1) + " bankE=" + int(gPnBankLeftE)
 				+ " owedE=" + int(gPnOwedE) + " eInc=" + int(Eco::EInc()) + " front=" + (PnFrontSlotAt(p.w.pos) ? 1 : 0));
 		}
-		if ((p.t is null) && ((p.w.kind == WK_CONVERT) || ((p.w.kind == WK_ENERGY) && (Catalog::gMakeE[int(p.w.def.id)] >= 50.f)))
-			&& (ai.frame >= gPnEcoDbgAt) && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
+		const bool techDbg = (p.t is null) && (p.w.kind == WK_TECH) && (ai.frame >= gPnTechDbgAt);
+		if (techDbg || ((p.t is null) && ((p.w.kind == WK_CONVERT) || ((p.w.kind == WK_ENERGY) && (Catalog::gMakeE[int(p.w.def.id)] >= 50.f)))
+			&& (ai.frame >= gPnEcoDbgAt) && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))) {
+			if (techDbg)
+				gPnTechDbgAt = ai.frame + 4 * SECOND;
+			else
 			gPnEcoDbgAt = ai.frame + 4 * SECOND;
 			const int dd = int(p.w.def.id);
 			const float bsec = Catalog::BuildSecondsAt(dd, myBP);
@@ -4721,7 +4744,7 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 				+ " best=" + ((best is null) ? "-" : (best.w.def.GetName() + ((best.t is null) ? "" : "+"))) + " sv=" + formatFloat(p.sv, "", 0, 2)
 				+ " rowM=" + formatFloat(p.rowM, "", 0, 2) + " v=" + formatFloat(p.w.value * 1000.f, "", 0, 1)
 				+ " d=" + int(at.distance2D(p.w.pos)) + " eta=" + int(p.eta) + " etaMin=" + int(gPnEtaMin) + " q=" + int(gPnQueueS)
-				+ " fM=" + formatFloat(PnFedM(dd, bsec), "", 0, 2) + " fE=" + formatFloat(PnFedE(dd, bsec), "", 0, 2)
+				+ " fM=" + formatFloat(PnFedM(dd, bsec, p.sv), "", 0, 2) + " fE=" + formatFloat(PnFedE(dd, bsec, p.sv), "", 0, 2)
 				+ " feedM=" + formatFloat(gPnFeedLeftM, "", 0, 1) + " bankM=" + int(gPnBankLeftM) + " feedE=" + formatFloat(gPnFeedLeftE, "", 0, 1)
 				+ " bankE=" + int(gPnBankLeftE) + " owedM=" + int(gPnOwedM) + " owedE=" + int(gPnOwedE) + " bM=" + formatFloat(gPnBuildM, "", 0, 1)
 				+ " bE=" + formatFloat(gPnBuildE, "", 0, 1) + " runSv=" + formatFloat(gPnRunSv, "", 0, 2) + " disp=" + formatFloat(PnDisplacedSv(myBP), "", 0, 2)
