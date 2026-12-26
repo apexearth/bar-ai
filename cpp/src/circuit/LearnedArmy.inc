@@ -203,6 +203,37 @@ void CCircuitAI::LearnedBuildAsk(CCircuitUnit* unit, CCircuitDef* planDef)
 	learnedAskNext = lastFrame + FRAMES_PER_SEC * 3;
 }
 
+// What the planner multiplies a start by: 1 + boost x the network's chance that this builder is given this building
+// (its chance of a build order at all times its chance of this type). The builder's own answer while it is under
+// 30 s old, else the last answer for a builder of its type under 15 s old, else no lean.
+float CCircuitAI::LearnedBuildBoost(CCircuitUnit* unit, CCircuitDef* def)
+{
+	if (!isLearnedLib || (learnedBuild < 2) || (unit == nullptr) || (def == nullptr)) {
+		return 1.f;
+	}
+	const LearnedAdvice* a = nullptr;
+	auto iu = learnedByUnit.find(unit->GetId());
+	if ((iu != learnedByUnit.end()) && (lastFrame - iu->second.frame < FRAMES_PER_SEC * 30)) {
+		a = &iu->second;
+	} else {
+		auto it = learnedByType.find(unit->GetCircuitDef()->GetId());
+		if ((it != learnedByType.end()) && (lastFrame - it->second.frame < FRAMES_PER_SEC * 15)) {
+			a = &it->second;
+		}
+	}
+	if (a == nullptr) {
+		++learnedLeanBlind;
+		return 1.f;
+	}
+	++learnedLeanSeen;
+	for (int i = 0; i < a->n; ++i) {
+		if (a->defs[i] == def->GetId()) {
+			return 1.f + learnedBoost * a->chances[i];
+		}
+	}
+	return 1.f;
+}
+
 void CCircuitAI::LearnedBuildPoll(int frame)
 {
 	if (!isLearnedLib || (learnedAskUnit < 0)) {
@@ -222,6 +253,20 @@ void CCircuitAI::LearnedBuildPoll(int frame)
 		return;
 	}
 	CCircuitUnit* u = GetTeamUnit(learnedAskUnit);
+	if (u != nullptr) {
+		LearnedAdvice a;
+		a.frame = frame;
+		a.n = std::min(n, 8);
+		for (int i = 0; i < a.n; ++i) {
+			a.defs[i] = defs[i];
+			a.chances[i] = chances[i] * pBuild;
+		}
+		if (learnedByUnit.size() > 400) {
+			learnedByUnit.clear();
+		}
+		learnedByUnit[learnedAskUnit] = a;
+		learnedByType[u->GetCircuitDef()->GetId()] = a;
+	}
 	CCircuitDef* plan = GetCircuitDefSafe(learnedAskDef);
 	learnedAskUnit = -1;
 	std::string top;
@@ -260,6 +305,10 @@ static bool LearnedArmyDef(CCircuitDef* d)
 void CCircuitAI::LearnedArmyHold(int frame)
 {
 	LearnedBuildPoll(frame);
+	if (isLearnedLib && !isLearnedArmy && (frame % (FRAMES_PER_SEC * 30) == 7)) {
+		LOG("apex: learned-army t=%i f=%i held=0 army=off lean=%i boost=%.2f leanSeen=%i leanBlind=%i", teamId, frame,
+			(learnedBuild >= 2) ? 1 : 0, learnedBoost, learnedLeanSeen, learnedLeanBlind);
+	}
 	if (!isLearnedArmy || (frame % FRAMES_PER_SEC != 7)) {
 		return;
 	}
@@ -288,8 +337,8 @@ void CCircuitAI::LearnedArmyHold(int frame)
 		learnedHeld.insert(kv.first);
 	}
 	if (frame % (FRAMES_PER_SEC * 30) == 7) {
-		LOG("apex: learned-army t=%i f=%i held=%i sent=%i dropped=%i", teamId, frame, (int)learnedHeld.size(),
-			learnedSent, learnedDropped);
+		LOG("apex: learned-army t=%i f=%i held=%i sent=%i dropped=%i lean=%i boost=%.2f leanSeen=%i leanBlind=%i", teamId, frame,
+			(int)learnedHeld.size(), learnedSent, learnedDropped, (learnedBuild >= 2) ? 1 : 0, learnedBoost, learnedLeanSeen, learnedLeanBlind);
 	}
 }
 

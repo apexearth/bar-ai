@@ -4728,9 +4728,13 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 	PnProj@ best = null;
 	bestS = 0.f;
 	bestHelp = false;
+	// the learned lean (AI option learned_build=2): a start is worth more by the network's chance of it for this hand
+	const float leanMax = ai.LearnedBuildMax();
+	PnProj@ rawBest = null;
+	float rawS = 0.f;
 	for (uint i = 0; i < gPnOrd.length(); ++i) {
 		PnProj@ p = gPnOrd[i];
-		if (p.sv <= bestS)
+		if (p.sv * leanMax <= bestS)
 			break;
 		if (p.gone || PnExcluded(p, uid))
 			continue;
@@ -4751,7 +4755,12 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 			continue;
 		}
 		bool help = false;
-		const float s = PnScore(p, unit, at, speed, myBP, help);
+		const float s0 = PnScore(p, unit, at, speed, myBP, help);
+		const float s = ((leanMax > 1.f) && (p.t is null) && !help && (s0 > 0.f)) ? (s0 * ai.LearnedBuildBoost(unit, p.w.def)) : s0;
+		if (s0 > rawS) {
+			rawS = s0;
+			@rawBest = p;
+		}
 		if ((p.w.kind == WK_PROTECT) && (ai.frame >= gPnProtLogAt) && (PnPairOwed(p.w.pos) || PnFrontSlotAt(p.w.pos))) {
 			gPnProtLogAt = ai.frame + 3 * SECOND;
 			AiLog(Factory::T() + "apex: pn-protdbg t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + unit.circuitDef.GetName()
@@ -4834,8 +4843,22 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 			bestHelp = help;
 		}
 	}
+	if ((leanMax > 1.f) && (best !is null)) {
+		++gPnLeanPick;
+		if ((rawBest !is null) && !(rawBest is best)) {
+			++gPnLeanFlip;
+			if (ai.frame >= gPnLeanLogAt) {
+				gPnLeanLogAt = ai.frame + 5 * SECOND;
+				AiLog(Factory::T() + "apex: pn-lean t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
+					+ " planner=" + rawBest.w.def.GetName() + (rawBest.t is null ? "" : "(help)") + " s=" + formatFloat(rawS, "", 0, 3)
+					+ " -> " + best.w.def.GetName() + " s=" + formatFloat(bestS, "", 0, 3)
+					+ " x" + formatFloat(ai.LearnedBuildBoost(unit, best.w.def), "", 0, 2));
+			}
+		}
+	}
 	return best;
 }
+int gPnLeanPick = 0, gPnLeanFlip = 0, gPnLeanLogAt = 0;
 int gPnUnreachN = 0;
 int gPnUnsafeN = 0;
 int gPnUnsafeLogAt = 0;
@@ -6042,7 +6065,7 @@ void PnLog()
 	for (uint i = 0; i < gPnUd.length(); ++i)
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
 	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
-		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " none=" + gPnNone
+		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " lean=" + gPnLeanFlip + "/" + gPnLeanPick + " none=" + gPnNone
 		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
@@ -6108,7 +6131,7 @@ void PnLog()
 			gLadderTraceS = "";
 		}
 	}
-	gPnStart = 0; gPnHelp = 0; gPnHand = 0; gPnNone = 0; gPnRefused = 0; gPnDone = 0; gPnFailed = 0; gPnOrphan = 0; gPnRoad = 0; gPnPushN = 0; gPnLeft = 0; gPnBare = 0;
+	gPnStart = 0; gPnHelp = 0; gPnHand = 0; gPnNone = 0; gPnRefused = 0; gPnDone = 0; gPnFailed = 0; gPnOrphan = 0; gPnRoad = 0; gPnPushN = 0; gPnLeft = 0; gPnBare = 0; gPnLeanFlip = 0; gPnLeanPick = 0;
 }
 int gPnEnTraceAt = 0;
 

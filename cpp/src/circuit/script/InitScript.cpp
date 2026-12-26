@@ -1013,6 +1013,16 @@ static void CCircuitAI_LearnedBuildAsk(CCircuitAI* circuit, CCircuitUnit* unit, 
 	circuit->LearnedBuildAsk(unit, def);
 }
 
+static float CCircuitAI_LearnedBuildBoost(CCircuitAI* circuit, CCircuitUnit* unit, CCircuitDef* def)
+{
+	return circuit->LearnedBuildBoost(unit, def);
+}
+
+static float CCircuitAI_LearnedBuildMax(CCircuitAI* circuit)
+{
+	return circuit->LearnedBuildMax();
+}
+
 static bool CCircuitAI_MexAllyBlocked(CCircuitAI* circuit, CCircuitDef* def, const AIFloat3& pos)
 {
 	if ((def == nullptr) || !circuit->IsAllyAware()) {
@@ -3476,6 +3486,8 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool CanDefReachAt(CCircuitDef@, const AIFloat3& in, const AIFloat3& in, float)", asFUNCTION(CCircuitAI_CanDefReachAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool IsZoneAlly(const AIFloat3& in)", asFUNCTION(CCircuitAI_IsZoneAlly), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "void LearnedBuildAsk(CCircuitUnit@, CCircuitDef@)", asFUNCTION(CCircuitAI_LearnedBuildAsk), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitAI", "float LearnedBuildBoost(CCircuitUnit@, CCircuitDef@)", asFUNCTION(CCircuitAI_LearnedBuildBoost), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+	r = engine->RegisterObjectMethod("CCircuitAI", "float LearnedBuildMax()", asFUNCTION(CCircuitAI_LearnedBuildMax), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool MexAllyBlocked(CCircuitDef@, const AIFloat3& in)", asFUNCTION(CCircuitAI_MexAllyBlocked), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool SensorRedundantAt(CCircuitDef@, const AIFloat3& in)", asFUNCTION(CCircuitAI_SensorRedundantAt), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 	r = engine->RegisterObjectMethod("CCircuitAI", "bool BuildSiteSafe(CCircuitUnit@, const AIFloat3& in)", asFUNCTION(CCircuitAI_BuildSiteSafe), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);

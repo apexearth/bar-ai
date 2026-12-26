@@ -1071,6 +1071,14 @@ private:
 	int learnedBuild = 0;  // AI option learned_build: 1 = log the network's building choice beside the planner's
 	int learnedAskUnit = -1, learnedAskDef = -1, learnedAskFrame = 0, learnedAskNext = 0;
 	void LearnedBuildPoll(int frame);
+	struct LearnedAdvice {
+		int frame = 0, n = 0;
+		int defs[8];
+		float chances[8];
+	};
+	std::map<int, LearnedAdvice> learnedByUnit, learnedByType;
+	float learnedBoost = 0.5f;  // AI option learned_boost, percent: the lean at a chance of 1
+	int learnedLeanSeen = 0, learnedLeanBlind = 0;
 	void ArmyNetLaunch(const std::string& verDir);
 	void ArmyNetWriteStatic();
 	void ArmyNetWriteDefs(std::ofstream& fh);
@@ -1096,6 +1104,8 @@ public:
 	void LearnedArmyDropped() { ++learnedDropped; }
 	const char* LearnedArmyOption(const char* key) const;
 	void LearnedBuildAsk(CCircuitUnit* unit, CCircuitDef* planDef);
+	float LearnedBuildBoost(CCircuitUnit* unit, CCircuitDef* def);
+	float LearnedBuildMax() const { return (isLearnedLib && (learnedBuild >= 2)) ? (1.f + learnedBoost) : 1.f; }
 private:
 	int skirmishAIId;
 	int teamId;
