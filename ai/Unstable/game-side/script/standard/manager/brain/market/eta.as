@@ -1304,19 +1304,6 @@ float gLadderLatS = 0.f;
 // THE PLAN IS LATHED BY THE FLEET'S OWN HANDS, not by the share of it that folds onto another's build (EffBP(0)): read
 // that way, one commander's 300 lathed every rung at 54, the lab read 95 s for his 16, and he built a solar, towers and an
 // extractor before it while v0.5.28's lab stood at 0.3 min (4v4 Comet 12-20)
-int gIdleLatheLogAt = 0;
-// The share of what the builds ask for in metal that neither the earned income nor the bank, spent over the
-// lookahead, pays.
-float MUnpaidShare()
-{
-	const float pull = MPullSmooth();
-	if (pull <= 1.f)
-		return 0.f;
-	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
-	const float pay = SustainedMInc() + Eco::MCur() / ((lk > 1.f) ? lk : 30.f);
-	return (pay >= pull) ? 0.f : (1.f - pay / pull);
-}
-
 float EtaFleetBP()
 {
 	return BPCapacity() * (80.f / 7.f);
@@ -1961,17 +1948,7 @@ float EtaOfWant(Want@ w, float crewBP = 0.f)
 		// a turret assists the builds in its reach as any other hand does: on EffBP's scale it adds its lathe times the
 		// assist share; whole, one turret read as tripling the fleet and was started at minute 2 (12-17)
 		PrTuneFill();
-		// LATHE THE METAL DOES NOT PAY IS BUILD POWER ALREADY BOUGHT: while the builds ask for more than arrives, that
-		// share of the standing lathe is idle, and a turret adds only what it brings past it.
-		const float idleBP = EtaFleetBP() * MUnpaidShare();
-		const float addBP = Catalog::gBuildPower[d] * gPrAssistShare - idleBP;
-		if ((idleBP > 0.f) && (ai.frame >= gIdleLatheLogAt)) {
-			gIdleLatheLogAt = ai.frame + 20 * SECOND;
-			AiLog("apex: idle-lathe t=" + ai.teamId + " fleet=" + int(EtaFleetBP()) + " unpaid=" + formatFloat(MUnpaidShare(), "", 0, 2)
-				+ " idle=" + int(idleBP) + " turret=" + int(Catalog::gBuildPower[d] * gPrAssistShare) + " add=" + int((addBP > 0.f) ? addBP : 0.f)
-				+ " mInc=" + formatFloat(SustainedMInc(), "", 0, 1) + " mPull=" + formatFloat(MPullSmooth(), "", 0, 1) + " bank=" + int(Eco::MCur()));
-		}
-		r = w.walkSec + EtaWith(d, 0.f, (addBP > 0.f) ? addBP : 0.f, false, crewBP);
+		r = w.walkSec + EtaWith(d, 0.f, Catalog::gBuildPower[d] * gPrAssistShare, false, crewBP);
 	} else if (w.kind == WK_TECH) {
 		// TUNE_TEAM_TECH: handouts already bring part of what the lab saves; it keeps the rest.
 		const float m = TeamTechMul(d, false);

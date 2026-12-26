@@ -161,10 +161,7 @@ float PnArmyRowMult()
 	// WHAT THE LINES TURNED OUT, NOT WHAT THEIR LATHE COULD: every nano in reach counted whole (and again on the frames
 	// beside it) and no energy stall, two plants read 183-238 m/s of army while we spent 99 m/s in all, 250 m/s spilled
 	// and a second plant was priced at nothing (Carrot 12-14: 2 plants against v0.5.28's 8)
-	// ...AT THE METAL THEY ASKED FOR: lines paid a part of their draw turn out that part, and more lathe turns out no
-	// more. What they would turn out paid in full is the lathe we hold.
-	const float paid = 1.f - MUnpaidShare();
-	const float flow = Brain::ArmyFlow() / ((paid > 0.05f) ? paid : 0.05f);
+	const float flow = Brain::ArmyFlow();
 	if ((flow > 0.f) && (flow < gPnArmyCap))
 		gPnArmyCap = flow;
 	// ...AND WHAT THE LINES BEING BUILT WILL TURN OUT: they stand before any plant not yet started, so the need a new
