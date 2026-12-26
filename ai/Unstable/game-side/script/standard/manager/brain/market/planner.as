@@ -2578,6 +2578,7 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 	if (now + stayS > arrive)
 		arrive = now + stayS;
 	const float hz = BareMexHzAt(pos);
+	const float emptyS = MxEmptySecAt(pos);
 	const float wait = (arrive > now) ? (arrive - now) : 0.f;
 	const float life = wait + ((hz > 0.f) ? (1.f / hz) : H);
 	gPnBareLife = life;
@@ -2601,10 +2602,13 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 			// the walking hand forgoes its lathe only for the share of the plan that waits on hands: charged the fleet's
 			// average earnings with more hands than metal, a spot living 124 s at 3.4 m/s (8x its cost) read keep 0, and
 			// seats held 30-45 open spots from minute 8 while 16 constructors built towers (4v4 Comet 12-24)
-			const float perDeath = downS + (bodyM + handM + downS * WalkRateWith(bpU, Wage()) * gVwWalk * EtaHandsShare()) / y;
+			// the spot yields nothing for as long as our emptied spots have stood empty this game (MxEmptySecAt), the
+			// hand's own trip at the least; the hand is still charged its trip alone
+			const float downE = (emptyS > downS) ? emptyS : downS;
+			const float perDeath = downE + (bodyM + handM + downS * WalkRateWith(bpU, Wage()) * gVwWalk * EtaHandsShare()) / y;
 			if ((lostBest < 0.f) || (perDeath < lostBest)) {
 				lostBest = perDeath;
-				downBest = downS;
+				downBest = downE;
 			}
 		}
 		if (lostBest < 0.f)
@@ -2617,7 +2621,7 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 		gPnKeepLogAt = ai.frame + 20 * SECOND;
 		AiLog("apex: pn-keep t=" + ai.teamId + " at=" + int(pos.x) + "," + int(pos.z) + " dM=" + int(dM) + " arrive=" + int(arrive)
 				+ " dps=" + formatFloat(dps, "", 0, 1) + " hp=" + int(Catalog::gHealth[mexDef]) + " cov=" + formatFloat(cov, "", 0, 2)
-				+ " life=" + int(life) + " handM=" + int(PnMexHandLossM()) + " y=" + formatFloat(y, "", 0, 2) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " hs=" + formatFloat(EtaHandsShare(), "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
+				+ " life=" + int(life) + " handM=" + int(PnMexHandLossM()) + " y=" + formatFloat(y, "", 0, 2) + " hz=" + formatFloat(hz * 1000.f, "", 0, 2) + " emptyS=" + int(emptyS) + " hs=" + formatFloat(EtaHandsShare(), "", 0, 2) + " keep=" + formatFloat(cov + (1.f - cov) * keep, "", 0, 2));
 	}
 	return cov + (1.f - cov) * keep;
 }

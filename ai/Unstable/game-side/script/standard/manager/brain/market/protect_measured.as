@@ -189,6 +189,56 @@ void BareMexStep()
 	}
 }
 
+// A SPOT A RAID EMPTIED STANDS EMPTY UNTIL A HAND IS FREE AND ITS ROAD IS OPEN, not for one walk and one lathe: three
+// 4v4 Comet games against BARb hard, 226-259 s a death in our own third and half the spots never retaken, priced at
+// about 45. Seconds our emptied spots stood empty over the times one was retaken, this game, by forward bin; a
+// spot is read on its own bin and its neighbours at half the weight a bin away.
+array<AIFloat3> gMxOpenPos;
+array<int> gMxOpenAt;
+array<int> gMxOpenBin;
+array<float> gMxEmptyS(BM_BINS, 0.f), gMxBack(BM_BINS, 0.f);
+void MxNoteEmpty(const AIFloat3& in at)
+{
+	for (uint i = 0; i < gMxOpenPos.length(); ++i)
+		if (gMxOpenPos[i].distance2D(at) < 150.f)
+			return;
+	gMxOpenPos.insertLast(at);
+	gMxOpenAt.insertLast(ai.frame);
+	gMxOpenBin.insertLast(BmBinOf(at));
+}
+void MxNoteStands(const AIFloat3& in at)
+{
+	for (uint i = 0; i < gMxOpenPos.length(); ++i) {
+		if (gMxOpenPos[i].distance2D(at) >= 150.f)
+			continue;
+		gMxEmptyS[gMxOpenBin[i]] += float(ai.frame - gMxOpenAt[i]) / float(SECOND);
+		gMxBack[gMxOpenBin[i]] += 1.f;
+		gMxOpenPos.removeAt(i); gMxOpenAt.removeAt(i); gMxOpenBin.removeAt(i);
+		return;
+	}
+}
+int gMxAt = -1;
+array<float> gMxSec(BM_BINS, 0.f);
+float MxEmptySecAt(const AIFloat3& in at)
+{
+	if (gMxAt != ai.frame) {
+		gMxAt = ai.frame;
+		array<float> e = gMxEmptyS;
+		for (uint i = 0; i < gMxOpenAt.length(); ++i)
+			e[gMxOpenBin[i]] += float(ai.frame - gMxOpenAt[i]) / float(SECOND);
+		for (int b = 0; b < BM_BINS; ++b) {
+			float se = 0.f, sn = 0.f;
+			for (int k = 0; k < BM_BINS; ++k) {
+				const float w = pow(0.5f, float((k > b) ? (k - b) : (b - k)));
+				se += w * e[k];
+				sn += w * gMxBack[k];
+			}
+			gMxSec[b] = se / ((sn > 1.f) ? sn : 1.f);
+		}
+	}
+	return gMxSec[BmBinOf(at)];
+}
+
 // One of our finished extractors died here (main.as): a bare death if its spot was last sampled bare.
 void BmNoteMexLoss(const AIFloat3& in at)
 {

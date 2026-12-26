@@ -537,6 +537,7 @@ void UnitDestroyedByInner(CCircuitUnit@ unit, CCircuitDef@ attackerDef)
 			&& ((attackerDef !is null) || (ai.frame - unit.GetDamagedFrame() < 3 * SECOND))) {
 		Market::NoteMexKilled();
 		Market::BmNoteMexLoss(unit.GetPos(ai.frame));
+		Market::MxNoteEmpty(unit.GetPos(ai.frame));
 	}
 	if (attackerDef is null)
 		return;

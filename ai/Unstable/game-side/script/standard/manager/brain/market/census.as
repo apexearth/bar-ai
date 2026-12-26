@@ -486,6 +486,7 @@ void NoteFinished(CCircuitUnit@ unit)
 	if (Catalog::gExtractsM[defId] <= 0.f)
 		return;
 	const AIFloat3 mp = unit.GetPos(ai.frame);
+	MxNoteStands(mp);
 	int i = LedgerNearest(mp);
 	// No row: the mex under this moho died first and took it (BAR's
 	// mex_upgrade_reclaimer; the death handler keeps the row only when the
