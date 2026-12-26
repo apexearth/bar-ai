@@ -4631,8 +4631,19 @@ float PnRoadRaw(CCircuitUnit@ unit, PnProj@ p)
 		return 0.f;
 	if (PnSitePulled(unit, p))
 		return 0.f;
+	// A SITE THE ENEMY REACHES BEFORE THE HAND IS DONE THERE IS A WALK FOR NOTHING AS OFTEN AS THE RECORD SAYS: priced
+	// open the moment it stood one elmo outside their reach, half the called-back sends had under 300 elmos of room
+	// when they were picked (68 of 137), and the hand went to the next such spot. The road keeps the share of this
+	// seat's sends at that closing speed that were not called back.
+	float keepP = 1.f;
+	if (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)) {
+		const int cb = PnCloseBand(unit, p);
+		keepP = 1.f - float(gPnPulledB[cb]) / float(gPnSentB[cb] + 1);
+		if (keepP <= 0.f)
+			return 0.f;
+	}
 	if (p.w.kind == WK_MEX) {
-		const float rm = PnMexRoad(unit, p);
+		const float rm = PnMexRoad(unit, p) * keepP;
 		const float cm = ComTripCharge(unit, p.w.pos, p.w.buildSec);
 		return ((cm > 0.f) && (p.w.gain > 0.f)) ? (rm * ((p.w.gain > cm) ? ((p.w.gain - cm) / p.w.gain) : 0.f)) : rm;
 	}
@@ -4653,7 +4664,7 @@ float PnRoadRaw(CCircuitUnit@ unit, PnProj@ p)
 			}
 		}
 	}
-	return c.value / v0;
+	return keepP * c.value / v0;
 }
 
 // An extractor is priced from the base, at its spot's risk and as if no one walked. This hand's claim is priced as
