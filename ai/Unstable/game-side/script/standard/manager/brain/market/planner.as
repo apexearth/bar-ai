@@ -1735,6 +1735,41 @@ CCircuitUnit@ PnAssistLab(CCircuitUnit@ unit, float &out ratio, float &out durS)
 	return best;
 }
 
+// SHORT OF METAL OR ENERGY THE ARMY'S LINES ARE PAID BY THEIR LATHE TOO: a lab's few hundred beside two dozen
+// constructors' two thousand draws a tenth of what is paid whatever the army's share says. A hand on a line making
+// army brings it that hand's part of the pay, worth the army row's weight for the unpaid share of the pull, over the
+// lookahead it is measured on, net of the walk.
+int gPnArmyAssistN = 0;
+CCircuitUnit@ PnArmyLab(CCircuitUnit@ unit, float &out worth, float &out durS)
+{
+	worth = 0.f;
+	durS = 0.f;
+	const float u = PnShortShare();
+	if ((u <= 0.f) || (unit is null))
+		return null;
+	const float spd = Catalog::gSpeed[int(unit.circuitDef.id)];
+	if ((Catalog::gBuildPower[int(unit.circuitDef.id)] <= 0.f) || (spd <= 1.f))
+		return null;
+	const float lkRaw = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float lk = (lkRaw > 1.f) ? lkRaw : 30.f;
+	const float w0 = u * Brain::BudgetMult(Brain::ARMY);
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	CCircuitUnit@ best = null;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null) || !LineWorkingArmy(f))
+			continue;
+		const float walk = at.distance2D(f.GetPos(ai.frame)) / spd;
+		const float w = w0 * lk / (lk + walk);
+		if (w > worth) {
+			worth = w;
+			@best = f;
+		}
+	}
+	durS = lk;
+	return best;
+}
+
 // ...AND ONLY AS FAR AS THE INCOME FEEDS IT: a hand on the lab draws the constructor's metal and energy at its own
 // power, and what the slack cannot pay makes nothing sooner, while the commander's own start was charged the same
 // shortage as a wait (PnScoreRaw's queue).
@@ -5815,6 +5850,17 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 				if (at !is null)
 					return at;
 			}
+			float gW = 0.f, gD = 0.f;
+			CCircuitUnit@ alab = unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) ? null : PnArmyLab(unit, gW, gD);
+			if ((alab !is null) && ((p is null) || (gW > s))) {
+				gPnAssistW = gW;
+				gPnAssistS = (p is null) ? -1.f : s;
+				IUnitTask@ at = PnGiveAssist(unit, alab, gW, gD);
+				if (at !is null) {
+					++gPnArmyAssistN;
+					return at;
+				}
+			}
 		}
 		if (p is null) {
 			++gPnNone;
@@ -6041,7 +6087,7 @@ void PnLog()
 	for (uint i = 0; i < gPnUd.length(); ++i)
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
 	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
-		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " none=" + gPnNone
+		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " armyAssist=" + gPnArmyAssistN + " none=" + gPnNone
 		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
@@ -6107,7 +6153,7 @@ void PnLog()
 			gLadderTraceS = "";
 		}
 	}
-	gPnStart = 0; gPnHelp = 0; gPnHand = 0; gPnNone = 0; gPnRefused = 0; gPnDone = 0; gPnFailed = 0; gPnOrphan = 0; gPnRoad = 0; gPnPushN = 0; gPnLeft = 0; gPnBare = 0;
+	gPnStart = 0; gPnHelp = 0; gPnHand = 0; gPnNone = 0; gPnRefused = 0; gPnDone = 0; gPnFailed = 0; gPnOrphan = 0; gPnRoad = 0; gPnPushN = 0; gPnLeft = 0; gPnBare = 0; gPnArmyAssistN = 0;
 }
 int gPnEnTraceAt = 0;
 
