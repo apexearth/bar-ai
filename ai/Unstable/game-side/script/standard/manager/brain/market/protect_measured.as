@@ -18,6 +18,21 @@ float gDmArrEN = 0.f, gDmArrEM = 0.f;   // arrivals and their metal, decayed lik
 float gDmTgtRaw = 0.f, gDmTgtK = 1.f;
 int gPfArrCapN = 0;   // sites whose sighted threat was capped at the mean arrival
 
+// the last arrivals one by one, for what must be read per party rather than on their mean
+array<float> gDmArrD, gDmArrW;
+uint gDmArrAt = 0;
+void DmArrKeep(float d, float w)
+{
+	if (gDmArrD.length() < uint(DM_MAX)) {
+		gDmArrD.insertLast(d);
+		gDmArrW.insertLast(w);
+		return;
+	}
+	gDmArrD[gDmArrAt % uint(DM_MAX)] = d;
+	gDmArrW[gDmArrAt % uint(DM_MAX)] = w;
+	++gDmArrAt;
+}
+
 // The recent mean arrival in metal; 0 before any has been measured.
 float DmArriveMean()
 {
@@ -340,6 +355,7 @@ void DefMeasuredStep()
 			gDmArrM += d;
 			gDmArrEN += w;
 			gDmArrEM += w * d;
+			DmArrKeep(d, w);
 		}
 		if ((gDmPPrev[i] < 0.f) || (m >= gDmPPrev[i])) {
 			gDmPPrev[i] = m;

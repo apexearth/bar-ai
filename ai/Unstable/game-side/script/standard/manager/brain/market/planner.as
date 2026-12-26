@@ -781,6 +781,10 @@ int PnCat(const Want@ w)
 }
 array<float> gPnBestK(PN_KINDS, 0.f);
 array<float> gPnBestKN(PN_KINDS, 0.f);
+// A GUN UNDER WAY IS NO LONGER A CHOICE: its value stayed the scale every unstarted gun was divided by, so while
+// the row's best gun was lathed the rest read a fraction of the row's weight and guns were started one at a time
+// (7-9 standing a seat at minute 12 to v0.5.28's 16; 4v4 Comet, 12-26)
+float gPnBestGunOpen = 0.f, gPnBestGunOpenN = 0.f;
 // the advanced lab a plan may take later: the unstarted one that stands soonest, its head the lab and its first
 // constructor at the lab's lathe (eta.as gEtaDeferLab)
 void PnDeferLab()
@@ -830,6 +834,7 @@ void PnScaleBegin()
 		gPnBestN[g] = 0.f;
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestKN[k] = 0.f;
+	gPnBestGunOpenN = 0.f;
 	gPnBestAllN = 0.f;
 	gPnEtaD.resize(0);
 	gPnEtaG.resize(0);
@@ -896,13 +901,16 @@ void PnPriceOne(PnProj@ p)
 void PnPriceIn(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
-	if ((g != int(Brain::ARMY)) && (p.w.value > gPnBestAllN))
+	const bool pairG = (p.askStep == PN_PAIR_STEP);
+	if ((g != int(Brain::ARMY)) && !pairG && (p.w.value > gPnBestAllN))
 		gPnBestAllN = p.w.value;
-	if (p.w.value > gPnBestN[g])
+	if (!pairG && (p.w.value > gPnBestN[g]))
 		gPnBestN[g] = p.w.value;
 	const int pc = PnCat(p.w);
-	if ((pc >= 0) && (p.w.value > gPnBestKN[pc]))
+	if ((pc >= 0) && !pairG && (p.w.value > gPnBestKN[pc]))
 		gPnBestKN[pc] = p.w.value;
+	if ((p.w.kind == WK_PROTECT) && !pairG && ((p.t is null) || p.t.IsDead()) && (p.w.value > gPnBestGunOpenN))
+		gPnBestGunOpenN = p.w.value;
 	p.etaN = ETA_BIG;
 	p.svAN = 0.f;
 	if ((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH) || ((p.w.kind == WK_NANO) && (p.w.spotId != NS_FORT)) || (PnGroup(p.w.kind, p.w.spotId) == int(Brain::ARMY))) {
@@ -997,6 +1005,7 @@ void PnScaleEnd()
 		gPnBest[g] = gPnBestN[g];
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestK[k] = gPnBestKN[k];
+	gPnBestGunOpen = gPnBestGunOpenN;
 	gPnBestAll = gPnBestAllN;
 	gPnEtaMin = gPnEtaMinN;
 	gPnEtaBase = gPnEtaBaseN;
@@ -1442,7 +1451,7 @@ float PnContactShare(PnProj@ p, int g)
 void PnScaleOne(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
-	if (p.w.value > gPnBest[g])
+	if ((p.askStep != PN_PAIR_STEP) && (p.w.value > gPnBest[g]))
 		gPnBest[g] = p.w.value;
 	p.rowM = PnRowMultFor(g, gPnRowC[g]);
 	if (g == int(Brain::ARMY)) {
@@ -1456,8 +1465,9 @@ void PnScaleOne(PnProj@ p)
 		// every site read the row's whole weight (2.8 and 0.5 both 1.32), the shortest walk won and each seat stood 5.4 guns
 		// at home by minute 5 while 27-42 extractors a game fell by minute 12 (five 4v4 Comet games, 12-25)
 		const int pk = PnCat(p.w);
-		const float bq = (pk >= 0) ? gPnBestK[pk] : gPnBest[g];
-		const float within = ((p.w.kind == WK_PROTECT) && (bq > 0.f)) ? (p.w.value / bq) : 1.f;
+		const float bq = ((p.w.kind == WK_PROTECT) && (gPnBestGunOpen > 0.f)) ? gPnBestGunOpen : ((pk >= 0) ? gPnBestK[pk] : gPnBest[g]);
+		const float wr = ((p.w.kind == WK_PROTECT) && (bq > 0.f) && !PnPairGun(p)) ? (p.w.value / bq) : 1.f;
+		const float within = (wr < 1.f) ? wr : 1.f;
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta) : (p.rowM * within * (PnEtaRef(0.f) / p.eta) + p.svA);
 	}
@@ -1471,7 +1481,7 @@ void PnScaleOne(PnProj@ p)
 		float bk = (pc >= 0) ? gPnBestK[pc] : gPnBest[g];
 		if (gPnBest[int(Brain::ECONOMY)] > bk)
 			bk = gPnBest[int(Brain::ECONOMY)];
-		const float fade = (((g == int(Brain::DEFENCE)) || (g == int(Brain::AIRDEF))) && (p.askStep != PN_GUARD_STEP))
+		const float fade = (((g == int(Brain::DEFENCE)) || (g == int(Brain::AIRDEF))) && (p.askStep != PN_GUARD_STEP) && (p.askStep != PN_PAIR_STEP))
 				? PnContactShare(p, g) : 1.f;
 		p.sv = ((bk > 0.f) ? (p.rowM * p.w.value / bk) * fade : 0.f) + p.svA;
 	}
@@ -2010,20 +2020,31 @@ array<int> gPairSpot;
 array<AIFloat3> gPairPos;
 array<bool> gPairGunFirst;
 array<int> gPairAt;
-void PnPairNote(int si, const AIFloat3& in pos, bool gunFirst)
+array<int> gPairGunD;
+array<float> gPairKept, gPairGain;
+void PnPairNote(int si, const AIFloat3& in pos, bool gunFirst, int gd, float keptM, float gain)
 {
 	for (uint i = 0; i < gPairSpot.length(); ++i) {
 		if (gPairSpot[i] == si) {
 			gPairPos[i] = pos;
 			gPairGunFirst[i] = gunFirst;
 			gPairAt[i] = ai.frame;
+			gPairGunD[i] = gd;
+			gPairKept[i] = keptM;
+			gPairGain[i] = gain;
 			return;
 		}
 	}
+	++gPairNoteNew;
+	if (gunFirst)
+		++gPairNoteGunFirst;
 	gPairSpot.insertLast(si);
 	gPairPos.insertLast(pos);
 	gPairGunFirst.insertLast(gunFirst);
 	gPairAt.insertLast(ai.frame);
+	gPairGunD.insertLast(gd);
+	gPairKept.insertLast(keptM);
+	gPairGain.insertLast(gain);
 }
 bool PnSpotHasOurMex(int si, const AIFloat3& in pos)
 {
@@ -2038,9 +2059,19 @@ bool PnSpotHasOurMex(int si, const AIFloat3& in pos)
 	}
 	return false;
 }
+int PnBareMexCount(float r)
+{
+	int n = 0;
+	const array<int>@ rows = MexRows();
+	for (uint q = 0; q < rows.length(); ++q)
+		if (!MexHasCover(gLPos[uint(rows[q])], r))
+			++n;
+	return n;
+}
 array<AIFloat3> gPairOwed;
 int gPairOwedFrame = -1;
 int gPairLogAt = 0;
+int gPairDropCov = 0, gPairDropStale = 0, gPairDropCovMex = 0, gPairNoteNew = 0, gPairNoteGunFirst = 0;
 bool PnPairOwed(const AIFloat3& in at)
 {
 	const float r = Brain::LightTowerRange();
@@ -2051,7 +2082,11 @@ bool PnPairOwed(const AIFloat3& in at)
 		int nMex = 0, nGun = 0, nDrop = 0;
 		for (uint i = 0; i < gPairSpot.length(); ) {
 			if (MexHasCover(gPairPos[i], r)) {
+				++gPairDropCov;
+				if (PnSpotHasOurMex(gPairSpot[i], gPairPos[i]))
+					++gPairDropCovMex;
 				gPairSpot.removeAt(i); gPairPos.removeAt(i); gPairGunFirst.removeAt(i); gPairAt.removeAt(i);
+				gPairGunD.removeAt(i); gPairKept.removeAt(i); gPairGain.removeAt(i);
 				++nDrop;
 				continue;
 			}
@@ -2059,7 +2094,9 @@ bool PnPairOwed(const AIFloat3& in at)
 			// a note the pricer stopped renewing with no extractor of ours there: the spot went to someone else or
 			// stopped pricing as a pair
 			if (!mex && (ai.frame - gPairAt[i] > 30 * SECOND)) {
+				++gPairDropStale;
 				gPairSpot.removeAt(i); gPairPos.removeAt(i); gPairGunFirst.removeAt(i); gPairAt.removeAt(i);
+				gPairGunD.removeAt(i); gPairKept.removeAt(i); gPairGain.removeAt(i);
 				++nDrop;
 				continue;
 			}
@@ -2075,13 +2112,48 @@ bool PnPairOwed(const AIFloat3& in at)
 		if (ai.frame >= gPairLogAt) {
 			gPairLogAt = ai.frame + 30 * SECOND;
 			AiLog("apex: pn-pairowed t=" + ai.teamId + " notes=" + gPairSpot.length() + " owed=" + gPairOwed.length()
-				+ " afterMex=" + nMex + " gunFirst=" + nGun + " dropped=" + nDrop);
+				+ " afterMex=" + nMex + " gunFirst=" + nGun + " dropped=" + nDrop
+				+ " new=" + gPairNoteNew + " newGunFirst=" + gPairNoteGunFirst + " dropCov=" + gPairDropCov
+				+ " dropCovMex=" + gPairDropCovMex + " dropStale=" + gPairDropStale + " ourMex=" + MexRows().length()
+				+ " bareMex=" + PnBareMexCount(r));
 		}
 	}
 	for (uint i = 0; i < gPairOwed.length(); ++i)
 		if (gPairOwed[i].distance2D(at) < cr)
 			return true;
 	return false;
+}
+
+// THE PAIR IS ONE PURCHASE: its gun is on offer from the pricing that chose the pair until a gun covers the spot,
+// worth the pair's stream less the bare extractor's. Offered only while the spot was open, and at the plain yield
+// beside an extractor priced with its growth, no gun was on offer at 75-80% of extractors when their hand left and
+// 22% had one within 90 s to v0.5.28's 55% (4v4 Comet, 12-26)
+void PnPairGuns()
+{
+	if (gPnUd.length() == 0)
+		return;
+	const float bp = Catalog::gBuildPower[gPnUd[0]];
+	const float r = Brain::LightTowerRange();
+	for (uint i = 0; i < gPairSpot.length(); ++i) {
+		if ((gPairGunD[i] < 0) || (gPairGain[i] <= 0.f) || MexHasCover(gPairPos[i], r))
+			continue;
+		CCircuitDef@ gdef = ai.GetCircuitDef(Id(gPairGunD[i]));
+		if (gdef is null)
+			continue;
+		Want cgo;
+		cgo.kind = WK_PROTECT;
+		@cgo.def = gdef;
+		cgo.pos = gPairPos[i];
+		ValueOf(gPairGunD[i], gPairGain[i], 0.f, bp, cgo, false);
+		cgo.keptM = gPairKept[i];
+		if (cgo.value > 0.f)
+			PnOffer(cgo, PN_ASK, -1, PN_PAIR_STEP);
+	}
+}
+// the gun of a pair under way: the pair's pricing ranked it on the extractor's scale, above the extractor itself
+bool PnPairGun(PnProj@ p)
+{
+	return (p.askStep == PN_PAIR_STEP) && (p.w.kind == WK_PROTECT) && PnPairOwed(p.w.pos);
 }
 
 // THE DEFS THE PLAN STARTED, over the window a rebuy is discounted for: every generator stays on offer all game, and
@@ -2456,6 +2528,7 @@ int PnGuardDef()
 // Ticks with no tower built, Red Comet 12-14). The stream is priced as an extractor's is: growth premium included.
 // Its timing is in its gain, so the contact fade is not laid on it: a guard put off is a walk back to the extractor.
 const int PN_GUARD_STEP = 14;
+const int PN_PAIR_STEP = 15;
 float PnFoeDistAt(const AIFloat3& in at)
 {
 	float d = -1.f;
@@ -2993,14 +3066,27 @@ float PnGunKeptAt(int gd, const AIFloat3& in at)
 }
 
 // the share of the raid wave a gun's fire stops, of the part of it the gun can fire back at
+// ...AS THE MEAN OVER THE PARTIES THAT ARRIVED, not the share against their mean: one commander among the
+// arrivals put the mean at 2,671 metal and a light tower's share at 0.02 for the rest of the game, where the
+// other seats' parties ran 41-109 and read 0.31-0.49 (4v4 Comet vs v0.5.28, 12-26).
 float PnGunStop(int gd)
 {
 	const int lightD = PnGuardDef();
 	if ((gd <= 0) || (lightD < 0) || (Catalog::gCostM[lightD] <= 0.f))
 		return 0.f;
 	const float kG = PfTowerKill(gd);
-	const float raidK = PnSpotWave(Catalog::gCostM[lightD]) * PfTowerKill(lightD) / Catalog::gCostM[lightD];
-	return (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
+	if (kG <= 0.f)
+		return 0.f;
+	const float per = PfTowerKill(lightD) / Catalog::gCostM[lightD];
+	float sw = 0.f, ss = 0.f;
+	if (DefMeasuredOn()) {
+		for (uint i = 0; i < gDmArrD.length(); ++i) {
+			sw += gDmArrW[i];
+			ss += gDmArrW[i] * kG / (kG + gDmArrD[i] * per);
+		}
+	}
+	const float stop = (sw > 0.f) ? (ss / sw) : (kG / (kG + PnSpotWave(Catalog::gCostM[lightD]) * per));
+	return (1.f - PnOutShare(gd)) * stop;
 }
 
 string gPnGuardTrace = "";
@@ -3089,7 +3175,7 @@ void PnMexGuards()
 			const float sG = ((rG > r) || ((gs % 2) == 1)) ? (MexStreamM(site, rG) / MexWorthHorizon()) : g;
 			const float bldG = PnFrontBldStakeAt(site, rG) * BareMexHzAt(at) * held;
 			const float kG = PfTowerKill(gd);
-			const float stopG = (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
+			const float stopG = PnGunStop(gd);
 			const float gainG = (sG * (1.f + growK * sG / ((P > sG) ? P : sG)) * lost + bldG) * stopG;
 			if (gainG <= 0.f)
 				continue;
@@ -3681,9 +3767,13 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 				// credited the whole stream, a light tower was offered on spots 300 from their base and each commander
 				// walked his first minutes there (12-21)
 				float stopP = (gd >= 0) ? PnGunStop(gd) : 0.f;
+				// ...and a party it stops does not take it: it falls as a bare building does only to the share it does
+				// not stop. Charged a bare building's whole loss, the gun read 0 wherever the extractor did, and the
+				// spots raiders reach were bought bare or not at all (stop=0.000 beside gunStop=0.33-0.49)
 				if (stopP > 0.f) {
 					const float bareLife = gPnBareLife;
-					stopP *= PnBareKeep(pos, gd, nowS, keepH, net * (1.f - keep) * stopP);
+					const float falls = (1.f - PnBareKeep(pos, gd, nowS, keepH, net * (1.f - keep) * stopP)) * (1.f - stopP);
+					stopP *= 1.f - falls;
 					gPnBareLife = bareLife;
 				}
 				const float keepP = keep + (1.f - keep) * stopP;
@@ -3703,23 +3793,7 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 					const float life = lifeBare;
 					const float rebuyM = Catalog::gCostM[d] + bSec * c.walkSlope;
 					gunFirst = (life <= 0.f) || (rebuyM / life > net);
-					PnPairNote(int(si), pos, gunFirst);
-				}
-				// THE PAIR IS ONE PURCHASE: its gun is offered with it, keeping the stream the extractor alone would lose.
-				// Offered only once an extractor stood, the gun lost every start to the extractor's rebuy (12-16 20-minute
-				// batch: 21 extractor starts to 3 guns a game in minutes 10-20)
-				if ((gd >= 0) && (pairV > cb.value)) {
-					CCircuitDef@ gdef = ai.GetCircuitDef(Id(gd));
-					if (gdef !is null) {
-						Want cgo;
-						cgo.kind = WK_PROTECT;
-						@cgo.def = gdef;
-						cgo.pos = pos;
-						ValueOf(gd, net * (1.f - keep) * stopP, 0.f, bp, cgo, false);
-						cgo.keptM = net * (1.f - keep) * stopP;
-						if (cgo.value > 0.f)
-							PnOffer(cgo, PN_ASK, -1, PN_GUARD_STEP);
-					}
+					PnPairNote(int(si), pos, gunFirst, gd, net * (1.f - keep) * stopP, gain * (1.f - keep) * stopP);
 				}
 				if ((gd >= 0) && (pairV > cb.value) && !gunFirst) {
 					c.mCost += cg.mCost;
@@ -3736,7 +3810,9 @@ void PnMex(const array<int>@ mexDefs, uint from, uint to)
 					gPnPairLogAt = ai.frame + 20 * SECOND;
 					AiLog(Factory::T() + "apex: pn-mexpair t=" + ai.teamId + " spot=" + si + " keep=" + formatFloat(keep, "", 0, 2)
 						+ " bareV=" + formatFloat(cb.value * 1000.f, "", 0, 2) + " pairV=" + formatFloat(pairV * 1000.f, "", 0, 2)
-						+ " gm=" + int(cg.mCost) + " gt=" + int(cg.tCost) + " m=" + int(c.mCost) + " t=" + int(c.tCost) + " first=" + (gunFirst ? "gun" : "mex"));
+						+ " gm=" + int(cg.mCost) + " gt=" + int(cg.tCost) + " m=" + int(c.mCost) + " t=" + int(c.tCost) + " first=" + (gunFirst ? "gun" : "mex")
+						+ " stop=" + formatFloat(stopP, "", 0, 3) + " gunStop=" + formatFloat((gd >= 0) ? PnGunStop(gd) : 0.f, "", 0, 3)
+						+ " wave=" + int((gd >= 0) ? PnSpotWave(Catalog::gCostM[gd]) : 0.f) + " at=" + int(pos.x) + "," + int(pos.z));
 				}
 			}
 			if ((mexDefs.length() > 1) && (ai.frame >= gPnMexDefLogAt)) {
@@ -4086,6 +4162,7 @@ void PlannerWork()
 			PnBuilders();
 			PnExtractors(gPnMexDefs);
 			PnMexGuards();
+			PnPairGuns();
 			PnGunNanos();
 			PnFrontLine();
 			RestStandUpdate();
@@ -4578,6 +4655,11 @@ bool PnSitePulled(CCircuitUnit@ unit, PnProj@ p)
 		const AIFloat3 at = p.framed ? p.framePos : p.w.pos;
 		p.hot = Builder::InEnemyReach(at) ? 2 : ((!(ExpandFarOn() && (p.w.kind == WK_MEX)) && Builder::SiteLiveHot(at)) ? 1 : 0);
 	}
+	// ...and a hot site lets go only the hand still walking to it (maketask.as): one already in lathe reach stays. Read
+	// as pulled there too, the gun beside an extractor was closed to the hand that had just built the extractor
+	if ((p.hot == 1) && (unit !is null)
+			&& (unit.GetPos(ai.frame).distance2D(p.framed ? p.framePos : p.w.pos) <= Catalog::gBuildDist[int(unit.circuitDef.id)] + 64.f))
+		return false;
 	return (p.hot > 0) && !Builder::EscortCovers(unit, p.framed ? p.framePos : p.w.pos);
 }
 
@@ -5736,6 +5818,50 @@ bool PnOwnsTask(IUnitTask@ t)
 	return false;
 }
 
+int PnPairNoteAt(const AIFloat3& in at)
+{
+	for (uint i = 0; i < gPairPos.length(); ++i)
+		if (gPairPos[i].distance2D(at) < 64.f)
+			return int(i);
+	return -1;
+}
+
+// instrument: the job a hand takes after an extractor, beside the gun on offer at that extractor
+void PnAfterMexLog(CCircuitUnit@ unit, PnProj@ p, const AIFloat3& in mexAt, int ago)
+{
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];
+	const float myBP = Catalog::gBuildPower[int(unit.circuitDef.id)];
+	PnProj@ g = null;
+	int nGun = 0, nRun = 0;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ q = gPn[i];
+		if (q.gone || (q.w.kind != WK_PROTECT))
+			continue;
+		++nGun;
+		if ((q.t !is null) && !q.t.IsDead())
+			++nRun;
+		if ((q.w.pos.distance2D(mexAt) <= 250.f) && ((g is null) || (q.sv > g.sv)))
+			@g = q;
+	}
+	bool h = false, hg = false;
+	const float s = PnScore(p, unit, at, speed, myBP, h);
+	const float sg = (g is null) ? 0.f : PnScore(g, unit, at, speed, myBP, hg);
+	const float r = Brain::LightTowerRange();
+	AiLog(Factory::T() + "apex: pn-aftermex t=" + ai.teamId + " " + unit.circuitDef.GetName() + " mex=" + int(mexAt.x) + "," + int(mexAt.z)
+		+ " ago=" + ago + " took=" + KindName(p.w.kind) + ":" + p.w.def.GetName() + " tookS=" + formatFloat(s, "", 0, 3)
+		+ " tookSv=" + formatFloat(p.sv, "", 0, 2) + " tookD=" + int(at.distance2D(p.w.pos)) + " tookFromMex=" + int(mexAt.distance2D(p.w.pos))
+		+ " gun=" + ((g is null) ? "none" : g.w.def.GetName()) + " gunRun=" + (((g !is null) && (g.t !is null)) ? 1 : 0)
+		+ " gunS=" + formatFloat(sg, "", 0, 3) + " gunSv=" + formatFloat((g is null) ? 0.f : g.sv, "", 0, 2)
+		+ " gunRowM=" + formatFloat((g is null) ? 0.f : g.rowM, "", 0, 2) + " gunV=" + formatFloat((g is null) ? 0.f : (g.w.value * 1000.f), "", 0, 2)
+		+ " gunGain=" + formatFloat((g is null) ? 0.f : g.w.gain, "", 0, 2) + " gunD=" + int((g is null) ? -1.f : at.distance2D(g.w.pos))
+		+ " gunRoad=" + formatFloat((g is null) ? 0.f : PnRoad(unit, g), "", 0, 2)
+		+ " owed=" + (PnPairOwed(mexAt) ? 1 : 0) + " cover=" + (MexHasCover(mexAt, r) ? 1 : 0) + " bare=" + (MexUnguardedInReach(mexAt, r) ? 1 : 0)
+		+ " guns=" + nGun + " note=" + ((PnPairNoteAt(mexAt) >= 0) ? 1 : 0) + " gunHot=" + ((g is null) ? -1 : g.hot)
+		+ " gunStep=" + ((g is null) ? -1 : g.askStep) + " openBest=" + formatFloat(gPnBestGunOpen * 1000.f, "", 0, 2)
+		+ " kindBest=" + formatFloat(gPnBestK[CAT_DEFENCE] * 1000.f, "", 0, 2) + " gunsRun=" + nRun);
+}
+
 // instrument: what a constructor of ours was doing when it died (its task, the last planner job it was sent on)
 array<int> gPnHU, gPnHK, gPnHF;
 array<AIFloat3> gPnHP;
@@ -5748,6 +5874,16 @@ void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 		gPnHF.insertLast(0);
 		gPnHP.insertLast(p.w.pos);
 		k = int(gPnHU.length()) - 1;
+	}
+	if ((gPnHK[k] == WK_MEX) && (gPnHP[k].distance2D(p.w.pos) > 16.f))
+		PnAfterMexLog(unit, p, gPnHP[k], (ai.frame - gPnHF[k]) / SECOND);
+	if ((p.w.kind == WK_MEX) && ((gPnHK[k] != WK_MEX) || (gPnHP[k].distance2D(p.w.pos) > 16.f))) {
+		const int ni = PnPairNoteAt(p.w.pos);
+		AiLog(Factory::T() + "apex: pn-mexbuy t=" + ai.teamId + " " + unit.circuitDef.GetName() + " mex=" + int(p.w.pos.x) + "," + int(p.w.pos.z)
+			+ " run=" + ((p.t is null) ? 0 : 1) + " v=" + formatFloat(p.w.value * 1000.f, "", 0, 2) + " gain=" + formatFloat(p.w.gain, "", 0, 2)
+			+ " m=" + int(p.w.mCost) + " t=" + int(p.w.tCost) + " bodyM=" + int(Catalog::gCostM[int(p.w.def.id)])
+			+ " note=" + ((ni >= 0) ? 1 : 0) + " noteAge=" + ((ni >= 0) ? ((ai.frame - gPairAt[uint(ni)]) / SECOND) : -1)
+			+ " gunFirst=" + (((ni >= 0) && gPairGunFirst[uint(ni)]) ? 1 : 0) + " d=" + int(unit.GetPos(ai.frame).distance2D(p.w.pos)));
 	}
 	gPnHK[k] = p.w.kind;
 	gPnHF[k] = ai.frame;
