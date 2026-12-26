@@ -449,6 +449,27 @@ def energy_full_metal_short(s: Seat):
     return sum(r["eNow"] >= 0.9 * r["eStore"] and r["mNow"] < 0.25 * r["mStore"] for r in late) / len(late)
 
 
+def turrets_idle_late(s: Seat):
+    """The same game: nano turrets stand with nothing to do while more are ordered. Mean share of the seat's turrets
+    not building, from minute 15, over snapshots with at least ten."""
+    late = [r for r in s.stats if r["frame"] >= 27000 and r.get("passive", 0) >= 10]
+    return sum(1 - r.get("passiveBusy", 0) / r["passive"] for r in late) / len(late) if late else None
+
+
+SILO = re.compile(r"^(arm|cor|leg)silo$")
+
+
+def silos_apart(s: Seat):
+    """The same game: nuke silos stand scattered over the base with open ground between them. Share of the seat's silos
+    with no other within one footprint and a half (168), in the last snapshot with two or more."""
+    for f in sorted(s.bld_snaps, reverse=True):
+        at = [(x, z) for u, x, z in s.bld_snaps[f] if SILO.match(u)]
+        if len(at) >= 2:
+            return sum(all(math.dist(a, b) > 168 for j, b in enumerate(at) if j != i)
+                       for i, a in enumerate(at)) / len(at)
+    return None
+
+
 BASIC_MEX = re.compile(r"^(arm|cor|leg)mex$")
 
 
@@ -2051,6 +2072,8 @@ CHECKS = [
     ("defence under half its target while buildings die", defence_short_minutes, "mean", 0.10, 0.0),
     ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
     ("old generators beside a fusion", old_generators_standing, "mean", 3.0, 0.0),
+    ("nano turrets idle, minute 15 on", turrets_idle_late, "mean", 0.05, 0.0),
+    ("silos standing apart", silos_apart, "mean", 0.10, 0.0),
     ("energy bank full, metal short", energy_full_metal_short, "mean", 0.05, 0.0),
     ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
     ("wiped bomber runs", wing_wiped_runs, "mean", 0.15, 0.0),       # share; the release alone spans 0.40-0.57 on the same seeds

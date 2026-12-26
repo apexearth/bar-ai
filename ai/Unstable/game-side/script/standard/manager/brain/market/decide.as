@@ -3294,8 +3294,16 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	// Not while energy is the bottleneck (his 11-02 watch game: the first constructor started a nano at 1:17 in an
 	// energy stall and every hand slowed with it); the priced draw buys the generator, and the floor returns after.
 	if (!defRole && !aaPanic && !superPush && !coverPush && !convertPush && !HardEStall()) {
+		float restV = 0.f;
+		for (uint ri = 0; ri < ranked.length(); ++ri) {
+			if (((ranked[ri].kind != WK_NANO) || (ranked[ri].spotId != NS_FLOOR)) && (ranked[ri].value > restV))
+				restV = ranked[ri].value;
+		}
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
 			if ((ranked[ri].kind != WK_NANO) || (ranked[ri].spotId != NS_FLOOR))
+				continue;
+			// a new turret displaces the best other work by the share of the standing ones with nothing to do
+			if (ranked[ri].value < gNanoIdleShare * restV)
 				continue;
 			if (ri > 0) {
 				Want@ fw = ranked[ri];

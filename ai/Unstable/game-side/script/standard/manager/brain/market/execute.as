@@ -947,7 +947,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 				: int(Task::BuildType::BIG_GUN);
 		return Requests::Take(unit, w.def, Task::BuildType(sbt),
 				Task::Priority::NORMAL, ClearOfSpots(w.pos, 120.f), 300.f,
-				SQUARE_SIZE * 16.f);
+				(w.spotId == SC_SILO) ? 0.f : SQUARE_SIZE * 16.f);
 	}
 	if (w.kind == WK_REPAIR) {
 		if ((w.target is null) || (w.target.GetHealthPercent() >= 0.99f))

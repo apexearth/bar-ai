@@ -29,7 +29,7 @@ int FactoryNanoShort(AIFloat3& out at)
 	gFloorFrame = 0;
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 		CCircuitUnit@ f = Factory::gFacUnits[fi];
-		if (f is null)
+		if ((f is null) || !LineWorking(f))   // nothing in its queue for a turret to speed up
 			continue;
 		const AIFloat3 fp = f.GetPos(ai.frame);
 		if (!OnMap(fp))

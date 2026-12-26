@@ -25,7 +25,7 @@ Same wrong reading of spare energy as issue 1. At minute 19.5 one seat had its e
 the 15.2k it made, but its spare energy read -2,300. About half of all converter requests were refused for no surplus.
 
 ### 3. Nano turrets stand idle while more are ordered
-- [x] cause  - [ ] check  - [ ] fix  - [ ] measured
+- [x] cause  - [x] check  - [x] fix  - [ ] measured
 
 At the last count 377 of 773 turrets (49%) had been idle for over a minute. Each factory is owed a set number of
 turrets whether or not it is working, and that order jumps the queue whatever it is worth: 491 decisions after
@@ -70,7 +70,7 @@ and never retired the plant. Likely cause: a hovercraft reaches more ground than
 as already doing its job.
 
 ### 9. Nuke silos are spread out
-- [x] cause  - [ ] check  - [ ] fix  - [ ] measured
+- [x] cause  - [x] check  - [x] fix  - [ ] measured
 
 Silos may already stand edge to edge. Each one picks its own spot in the base without looking for a silo we have, so
 one seat's were scattered across thousands of units.

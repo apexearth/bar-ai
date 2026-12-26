@@ -396,6 +396,43 @@ AIFloat3 HighGroundNear(CCircuitDef@ def, const AIFloat3& in site, float r)
 	return best;
 }
 
+// The next silo stands edge to edge with one we have, standing or ordered: the free side nearest `core`.
+AIFloat3 SiloSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in core)
+{
+	const int did = int(def.id);
+	const float pitch = Lattice::FootPitch(did);
+	array<AIFloat3> kin;
+	for (uint i = 0; i < ComLen(); ++i) {
+		if ((gComDef[i] == did) && OnMap(gComPos[i]))
+			kin.insertLast(gComPos[i]);
+	}
+	AIFloat3 best = core;
+	float bestD = -1.f;
+	for (uint k = 0; k < kin.length(); ++k) {
+		for (int s = 0; s < 4; ++s) {
+			const AIFloat3 at = kin[k] + AIFloat3((s == 0) ? pitch : ((s == 1) ? -pitch : 0.f), 0.f,
+					(s == 2) ? pitch : ((s == 3) ? -pitch : 0.f));
+			const float d = at.distance2D(core);
+			if (!OnMap(at) || ((bestD >= 0.f) && (d >= bestD)) || NearBlockedFor(at, did))
+				continue;
+			bool taken = false;
+			for (uint q = 0; (q < kin.length()) && !taken; ++q)
+				taken = kin[q].distance2D(at) < 0.9f * pitch;
+			if (taken || !ReachableBy(mover, at))
+				continue;
+			const AIFloat3 site = ai.FindBuildSiteNear(def, at, 0.5f * pitch);
+			if (!OnMap(site) || (site.distance2D(at) > 16.f))
+				continue;
+			best = site;
+			bestD = d;
+		}
+	}
+	if (kin.length() > 0)
+		AiLog("apex: silo-site t=" + ai.teamId + " " + def.GetName() + " kin=" + kin.length()
+			+ " beside=" + ((bestD >= 0.f) ? 1 : 0) + " at=" + int(best.x) + "," + int(best.z));
+	return best;
+}
+
 AIFloat3 SuperSite(CCircuitUnit@ unit, int sc, CCircuitDef@ def = null)
 {
 	const AIFloat3 here = unit.GetPos(ai.frame);
@@ -450,6 +487,8 @@ AIFloat3 SuperSite(CCircuitUnit@ unit, int sc, CCircuitDef@ def = null)
 	// A plant rises where the lathe already stands.
 	if ((def !is null) && ((sc == SC_GANTRY) || (sc == SC_AIRPLANT)))
 		return LatheSite(def, Catalog::Def(int(unit.circuitDef.id)), interior);
+	if ((def !is null) && (sc == SC_SILO))
+		return SiloSite(def, Catalog::Def(int(unit.circuitDef.id)), interior);
 	return interior;
 }
 
