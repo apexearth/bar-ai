@@ -5809,6 +5809,14 @@ bool PnOwnsTask(IUnitTask@ t)
 	return false;
 }
 
+int PnPairNoteAt(const AIFloat3& in at)
+{
+	for (uint i = 0; i < gPairPos.length(); ++i)
+		if (gPairPos[i].distance2D(at) < 64.f)
+			return int(i);
+	return -1;
+}
+
 // instrument: the job a hand takes after an extractor, beside the gun on offer at that extractor
 void PnAfterMexLog(CCircuitUnit@ unit, PnProj@ p, const AIFloat3& in mexAt, int ago)
 {
@@ -5838,7 +5846,8 @@ void PnAfterMexLog(CCircuitUnit@ unit, PnProj@ p, const AIFloat3& in mexAt, int 
 		+ " gunGain=" + formatFloat((g is null) ? 0.f : g.w.gain, "", 0, 2) + " gunD=" + int((g is null) ? -1.f : at.distance2D(g.w.pos))
 		+ " gunRoad=" + formatFloat((g is null) ? 0.f : PnRoad(unit, g), "", 0, 2)
 		+ " owed=" + (PnPairOwed(mexAt) ? 1 : 0) + " cover=" + (MexHasCover(mexAt, r) ? 1 : 0) + " bare=" + (MexUnguardedInReach(mexAt, r) ? 1 : 0)
-		+ " guns=" + nGun + " bestK=" + formatFloat(gPnBest[int(Brain::DEFENCE)] * 1000.f, "", 0, 2));
+		+ " guns=" + nGun + " note=" + ((PnPairNoteAt(mexAt) >= 0) ? 1 : 0) + " gunHot=" + ((g is null) ? -1 : g.hot)
+		+ " gunStep=" + ((g is null) ? -1 : g.askStep));
 }
 
 // instrument: what a constructor of ours was doing when it died (its task, the last planner job it was sent on)
@@ -5856,6 +5865,14 @@ void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 	}
 	if ((gPnHK[k] == WK_MEX) && (gPnHP[k].distance2D(p.w.pos) > 16.f))
 		PnAfterMexLog(unit, p, gPnHP[k], (ai.frame - gPnHF[k]) / SECOND);
+	if ((p.w.kind == WK_MEX) && ((gPnHK[k] != WK_MEX) || (gPnHP[k].distance2D(p.w.pos) > 16.f))) {
+		const int ni = PnPairNoteAt(p.w.pos);
+		AiLog(Factory::T() + "apex: pn-mexbuy t=" + ai.teamId + " " + unit.circuitDef.GetName() + " mex=" + int(p.w.pos.x) + "," + int(p.w.pos.z)
+			+ " run=" + ((p.t is null) ? 0 : 1) + " v=" + formatFloat(p.w.value * 1000.f, "", 0, 2) + " gain=" + formatFloat(p.w.gain, "", 0, 2)
+			+ " m=" + int(p.w.mCost) + " t=" + int(p.w.tCost) + " bodyM=" + int(Catalog::gCostM[int(p.w.def.id)])
+			+ " note=" + ((ni >= 0) ? 1 : 0) + " noteAge=" + ((ni >= 0) ? ((ai.frame - gPairAt[uint(ni)]) / SECOND) : -1)
+			+ " gunFirst=" + (((ni >= 0) && gPairGunFirst[uint(ni)]) ? 1 : 0) + " d=" + int(unit.GetPos(ai.frame).distance2D(p.w.pos)));
+	}
 	gPnHK[k] = p.w.kind;
 	gPnHF[k] = ai.frame;
 	gPnHP[k] = p.w.pos;
