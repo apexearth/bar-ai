@@ -4315,7 +4315,8 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 		if (onLadder)
 			return PnStartFed(p, myBP, p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + armyS + p.dep);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
-		const float late = baseS / (baseS + gPnQueueS + hold);
+		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
+		const float late = (baseS + gPnQueueS) / (baseS + gPnQueueS + hold);
 		const float sOut = ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv) * late;
 		if (!(sOut > 0.01f) && (p.sv > 0.5f) && (ai.frame >= gPnZeroDbgAt)) {
 			gPnZeroDbgAt = ai.frame + 10 * SECOND;
