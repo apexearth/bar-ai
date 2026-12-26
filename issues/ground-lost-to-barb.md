@@ -172,3 +172,29 @@ while energy sits full (150 metal per 20 E against 370 per 80).
 Frame time on the Mac, brj48 seed 4: 0.84 ms per AI per frame at the worst minute, 2.0x over the 16-AI share; the
 planner's round is 69 s of 110 s (pn.mex 21 s, pn.scale 17 s, pn.ask 15 s, et.ladder 13 s, pn.prune 9 s with 204 ms
 worst call). A per-line profile game is queued (brj51).
+
+## 12-27 evening: the release's bar, the pooled gun record failed, and where the losing games are lost
+
+The release on this Mac against this BARb (REL-s1..s6, same scripts): ahead at minute 24 in 6 of 6, income 634
+against 392, extractors standing 32.8 at minute 12 (31-34 in every game) and 39.5 at minute 24; contract:
+constructors and resurrection bots lost 0.49, lost per killed 2.20, their gun-minutes on our ground 5.7, enemy
+buildings on our half 0.40. Brain (brj39 over eight seeds): ahead 3 of 8, income 498, 16.0 gun-minutes, 0.89
+buildings. Brain is not at the release's level; most of the release's lead opens after minute 20.
+
+`brain-exp-gunband` pooled over the seats (4ff66a7f, brj50, eight games): not merged. Ahead 2 of 8, income 454,
+extractors at minute 12 25.0 against 30.5, light towers started 502 with 30% lost, their gun-minutes on our ground
+47, lost per killed 4.09. The factor read 7 to 130 in every band, so a light tower was credited with stopping
+nearly every raid. The record it was built on (guarded extractors die five to ten times slower than bare ones) is
+true and is not what a tower adds: guns stand where it is safer and where the army is. Twice now (brj47, brj50)
+more light towers by this route cost five extractors by minute 8 and the game. The four-game contract result of
+brj48 did not hold over eight.
+
+Seed 4, the release's game beside ours (brj48), by how far forward the extractor stood: in the home third (under
+0.35 of the way across) the release lost 5 finished extractors to raiders in 24 minutes; we lost 24 by minute 14
+(Grunt 12, Gator 12), 22 with no gun within 450, on eight spots hit two to four times each, the first at minute
+2.3. brj39 seed 4: 12 by minute 16, 14 of the home losses on one seat. By minute 12 the release had put 12.8k into
+ground defence there and we 2.9k; it built 72k to our 59k and from there the gap grew.
+
+Tried next: `brain-exp-spotrec` (6c6f4a83, brj52): each spot keeps its own bare seconds and bare deaths and its
+hazard is the band's times (1 + deaths) / (1 + bare seconds x band rate), so the raided spot stops reading as safe
+as the ten behind it.
