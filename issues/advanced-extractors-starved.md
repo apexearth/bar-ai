@@ -19,3 +19,19 @@ on fusions and the tally, not on upgrades. Next: judge on advanced extractors st
 
 Also seen in the same game: 35 of 83 constructor trips to an extractor spot ended with a teammate's extractor
 already on it.
+
+## Correction, same day: one game is not the rule
+
+Mac count over whole batches (advanced extractors finished by minute 16 / by minute 20, advanced constructors by 16,
+ours / theirs, against v0.5.28):
+
+| batch | seeds | by 16 | by 20 | constructors |
+|---|---|---|---|---|
+| brj18 (brain at 6d31a57f) | 1-8 | 54 / 38 | 91 / 102 | 82 / 76 |
+| brj18 | 1-4 | 43 / 17 | 73 / 47 | 52 / 38 |
+| brj20 (`brain-exp-paym`) | 1-4 | 15 / 25 | 42 / 61 | 33 / 38 |
+| brj30 (`brain-exp-gunworth`) | 1-4 | 18 / 20 | 36 / 76 | 37 / 41 |
+
+A game runs from 0 to 27 of ours by minute 20. Over eight seeds brj18 was level with v0.5.28; the traced game was a
+poor one. Both later variants read about half brj18 on the same four seeds, so the starts they add or remove may
+cost upgrades: any change is now also judged on this count.
