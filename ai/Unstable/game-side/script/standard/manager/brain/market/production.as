@@ -731,6 +731,13 @@ float HandFeedRoom()
 	return (feed > have) ? (1.f - have / feed) : 0.f;
 }
 
+// What one more hand adds to the open spots, n hands covering open*(1-exp(-n/open)) of them.
+float ClaimRoom()
+{
+	const float open = float(ClaimableSpots());
+	return (open > 0.f) ? pow(2.71828f, -float(ConsOwnedAny()) / open) : 0.f;
+}
+
 // mul: the constructor net's floor size (econet.as nncon), 1 = the rule's
 int ConsNeedAt(bool walkers, float mul)
 {
@@ -763,8 +770,10 @@ int ConsNeedAt(bool walkers, float mul)
 	// ~5.5-6.7 where the rule is 2.5) scales only the base-and-income guess. Scaled, they asked 200-400 constructors
 	// a seat on a 2x-income map (11-14 Legion batch).
 	if (ai.GetTunable("apex_con_spot_count", 1.f) > 0.f) {
-		// what the net asks past the rule is build power, worth only the feed left for it
-		want *= (mul > 1.f) ? (1.f + (mul - 1.f) * HandFeedRoom()) : mul;
+		// what the net asks past the rule is worth the feed left for it or the ground left to claim, the larger
+		const float feedR = HandFeedRoom();
+		const float claimR = ClaimRoom();
+		want *= (mul > 1.f) ? (1.f + (mul - 1.f) * ((feedR > claimR) ? feedR : claimR)) : mul;
 		if (!AnyAssistLab())
 			want += HandsShort();
 		if (float(spotK) > want) {
@@ -3678,6 +3687,9 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// basic fleet that fills the room cannot moho anything (apexearth
 		// 2026-10-02: "we don't have enough constructors").
 		gain += upOnly * bpProt;
+		// ITS OWN BILL COMES OFF WHAT IT BRINGS: gains here are metal a minute-share of the horizon (/60), and once the
+		// army is met a constructor is the only unit a basic lab is offered, so one worth less than it costs was built
+		gain -= (Catalog::gCostM[d] + Catalog::gCostE[d] * ConvRate()) / 60.f;
 		if (gain <= 0.5f) {
 			// A cut candidate leaves no trace otherwise -- it is absent from
 			// prodrank, so "we stopped making pawns" reads as a lost election
