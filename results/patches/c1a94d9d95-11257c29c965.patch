@@ -1,0 +1,128 @@
+diff --git a/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as b/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as
+index b0b820d2..45248b21 100644
+--- a/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as
++++ b/ai/Unstable/game-side/script/standard/manager/brain/market/want_plant.as
+@@ -1830,6 +1830,35 @@ void PlantSkipNote(CCircuitUnit@ unit, int d, const string& in why)
+ }
+ 
+ 
++// Our ground army lines: 2 one stands, 1 one is ordered with hands on it, 0 none.
++int GroundLineState()
++{
++	int st = 0;
++	for (uint ci = 0; ci < ComLen(); ++ci) {
++		const int cd = gComDef[ci];
++		if ((Catalog::gBuildsList[cd].length() == 0) || !GroundArmyPlant(cd))
++			continue;
++		if (gComState[ci] == CS_FINISHED)
++			return 2;
++		if ((gComTask[ci] !is null) && (Requests::Workers(gComTask[ci]) > 0))
++			st = 1;
++	}
++	return st;
++}
++int gNextGroundLineLog = 0;
++// Metal a second the first ground line keeps standing: their strength that can reach us inside the army's fill time takes
++// its share of what we own, and the army this line makes in that time (half of it standing on average) shrinks that share.
++float GroundLineSaves(float armyMps)
++{
++	const float h = Military::DangerHorizonS();
++	const float foe = Military::DangerArriveS(h);
++	if ((foe <= 0.f) || (armyMps <= 0.f))
++		return 0.f;
++	const float home = Military::HomeStrengthS(h);
++	const float adds = 0.5f * armyMps * h * OurQualityM();
++	return EconAssetsM() * (foe / (foe + home) - foe / (foe + home + adds)) / h;
++}
++
+ Want@ ProposePlant(CCircuitUnit@ unit)
+ {
+ 	Want w;
+@@ -1898,6 +1927,19 @@ Want@ ProposePlant(CCircuitUnit@ unit)
+ 	// what the line can put on the field whatever tier it is.
+ 	const float pipeTerm = BPGap() * pipe;
+ 	const float prodHalf = prodTerm * pipe;
++	// An air plant puts no army on the ground: while no ground line stands, the army's whole share of income is what the
++	// first one would turn into army, shared with the mates who field ground already.
++	const int groundLine = (lines0 > 0) ? GroundLineState() : 2;
++	float prodGround = prodHalf;
++	float groundSaves = 0.f;
++	if ((groundLine < 2) && Base::gAnchorFinal) {
++		TeamPlantRefresh();
++		const float armyMps = ArmySpendFlow() / float(1 + gMatesGround);
++		groundSaves = GroundLineSaves(armyMps);
++		const float due = (armyMps + groundSaves) * pipe;
++		if (due > prodGround)
++			prodGround = due;
++	}
+ 	// A copy of a line we run is asked what its pad would add: bounded by the metal nothing spends and by the fill
+ 	// rate the gap still asks beyond what the lines deliver.
+ 	const float spareFeed = SpareMetalRate();
+@@ -1908,7 +1950,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
+ 	}
+ 	if (gapLeft < 0.f)
+ 		gapLeft = 0.f;
+-	if ((stream + pipeTerm + prodHalf <= 0.05f) && !evOn) {
++	if ((stream + pipeTerm + prodGround <= 0.05f) && !evOn) {
+ 		{ PlantSkipNote(unit, -1, "noterm"); return w; }
+ 	}
+ 	// None of these varies with the candidate plant; the two flags and the
+@@ -1952,7 +1994,9 @@ Want@ ProposePlant(CCircuitUnit@ unit)
+ 		const float cThr = evAir ? -1.f : CopyLineMps(d, cBp);
+ 		const bool padCopy = cThr >= 0.f;
+ 		const bool overD = waterOnly && !evAir && ((dClass != PC_WATER) || !navalEx);
+-		if (overD && !padCopy)
++		// The line count is a feed question for a further line; the first ground line keeps its production half.
++		const bool noGround = (groundLine < 2) && GroundArmyPlant(d);
++		if (overD && !padCopy && !(noGround && (groundLine == 0)))
+ 			{ PlantSkipNote(unit, d, "overline"); continue; }
+ 		// A naval lead with no hand that can reach its water buys the plant
+ 		// that makes one before any other land plant.
+@@ -2105,7 +2149,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
+ 		// constructor half buys mohos and build power, which their tier does
+ 		// not devalue -- so a T2 lab is still bought for its cons.
+ 		float prodOwn = evAir ? Air::EvPlantProdYield(d, fillS0)
+-				: (padCopy ? cFeed * pipe : prodHalf)
++				: (padCopy ? cFeed * pipe : (noGround ? prodGround : prodHalf))
+ 					* FoeTierPlantMul(d) * LineTerrainMul(d) * TeamLineMul(d) * RecordLineMul(d) * TeamFrontMul(d);
+ 		// A LINE WE CANNOT FEED ADDS NO THROUGHPUT, air too (his 10-19: "we still build the second T2 plant too
+ 		// early... I'd never do that until I have multiple fusion alive with energy converters"). The ground
+@@ -2411,6 +2455,17 @@ Want@ ProposePlant(CCircuitUnit@ unit)
+ 		}
+ 		if (evAir)
+ 			Air::EvNotePlant(d, c.value, evCaution);
++		if (noGround && (ai.frame >= gNextGroundLineLog)) {
++			gNextGroundLineLog = ai.frame + 10 * SECOND;
++			AiLog(Factory::T() + "apex: ground-line t=" + ai.teamId + " " + Catalog::Def(d).GetName()
++				+ " by=" + unit.circuitDef.GetName() + " coming=" + groundLine + " v=" + NnF(c.value * 1000.f, 2)
++				+ " prod=" + NnF(prodOwn, 2) + " due=" + NnF(prodGround, 2) + " saves=" + NnF(groundSaves, 2)
++				+ " foe=" + NnF(Military::DangerArriveS(Military::DangerHorizonS()), 2)
++				+ " home=" + NnF(Military::HomeStrengthS(Military::DangerHorizonS()), 2)
++				+ " own=" + int(EconAssetsM()) + " was=" + NnF(prodHalf, 2)
++				+ " con=" + NnF(conHalf, 2) + " over=" + (overD ? 1 : 0) + " mates=" + gMatesGround
++				+ " lines=" + lines0 + " bank=" + int(Eco::MCur()) + " inc=" + NnF(Eco::MInc(), 1));
++		}
+ 		if (candLog) {
+ 			cand += " " + Catalog::Def(d).GetName()
+ 				+ "=" + formatFloat(c.value, "", 0, 2)
+diff --git a/tools/scenarios/air_only_lab.json b/tools/scenarios/air_only_lab.json
+new file mode 100644
+index 00000000..9e9ab797
+--- /dev/null
++++ b/tools/scenarios/air_only_lab.json
+@@ -0,0 +1,15 @@
++{
++  "about": "A 1v1 seat whose last ground lab is gone and whose air plant still stands: 12 extractors' worth of economy, two T1 constructors, a commander. An air plant fields no ground army, so the next ground lab should be the first thing bought. Read ground-line (v, due against was, over) and the first T1 lab on field line.",
++  "passes": "a ground army plant is ordered within about a minute; read from the log",
++  "map": "Comet Catcher Remake 1.8",
++  "seconds": 420,
++  "commanders": "keep",
++  "units": [
++    {"side": 0, "def": "armap", "n": 1, "at": ["s0", 0, 0], "order": "ai"},
++    {"side": 0, "def": "armmex", "n": 6, "at": ["s0", -300, 300], "spacing": 120, "order": "ai"},
++    {"side": 0, "def": "armadvsol", "n": 8, "at": ["s0", -300, -300], "spacing": 100, "order": "ai"},
++    {"side": 0, "def": "armck", "n": 2, "at": ["s0", 100, 250], "spacing": 80, "order": "ai"},
++    {"side": 0, "def": "armca", "n": 1, "at": ["s0", 150, 0], "order": "ai"}
++  ],
++  "expect": []
++}

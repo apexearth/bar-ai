@@ -219,6 +219,12 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 | 2026-11-16 | [lrpc_melee + lrpc_army after review 2: director holds guns, own-fire guard](lrpc/2026-11-16-lrpc-melee-lrpc-army-after-review-2-director-holds-guns-own-.md) | 6 | 0-0 | 0-0 | - | lrpc_army (on): 4 and 12 Hammers killed (was 10/6/12/15). lrpc_melee: Warriors lost 12 and 7 with the battery on, 12 and 12 off; Hammers all dead in 62/45 s on, 82/70 s off. No sign of own fire. 2+2 runs: direction. |
 | 2026-11-16 | [lrpc_army: the battery on an encroaching army (focus on vs off)](lrpc/2026-11-16-lrpc-army-the-battery-on-an-encroaching-army-focus-on-vs-off.md) | 4 | 0-0 | 0-0 | - | After the fix: focus on killed 5 and 12 of 16 Hammers, focus off 0 and 0 (fusions 8/8 both). The cannons still die: 16 Hammers vs 4 unescorted guns. 2+2 runs: direction, needs a long game. |
 
+## opening
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-26 | [First ground lab when only an air plant stands](opening/2026-12-26-first-ground-lab-when-only-an-air-plant-stands.md) | 13 | 0-0 | 9-4 | x1.25 | Ground lab ordered in 7 of 7 games (2.9-9.8 min) against 0 of 6 by minute 10 before; not stronger by minute 18; af4 games ran before the double-lab fix |
+
 ## perf
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
