@@ -200,9 +200,10 @@ bool ExpandFarAdoptOrphan(CCircuitUnit@ unit, Want@ w, IUnitTask@ orph)
 	return false;
 }
 
-// The walker's hold asks the price that sent it: a claim is let go when its road reads
-// riskier than the risk it was taken at, not when a reach envelope touches the site.
+// A walker's job is asked again at the price that sent it: the walk already made is off the
+// bill, the danger the road has gained since is on it.
 array<float> gXfHoldR(32001, -1.f);
+array<float> gXfHoldD(32001, 0.f);   // the walk's length when the job was taken
 array<int> gXfHoldX(32001, -1);
 array<int> gXfHoldZ(32001, -1);
 int gXfKeep = 0, gXfKeepHot = 0, gXfLetGo = 0;
@@ -210,38 +211,48 @@ int gXfKeep = 0, gXfKeepHot = 0, gXfLetGo = 0;
 void ExpandFarHoldNote(CCircuitUnit@ unit, const AIFloat3& in at)
 {
 	const int u = int(unit.id);
-	if (!ExpandFarOn() || (u < 0) || (u >= int(gXfHoldR.length())) || !OnMap(at))
+	if ((u < 0) || (u >= int(gXfHoldR.length())) || !OnMap(at))
 		return;
 	gXfHoldX[u] = int(at.x);
 	gXfHoldZ[u] = int(at.z);
 	gXfHoldR[u] = XfClaimRisk(unit.GetPos(ai.frame), at);
+	gXfHoldD[u] = unit.GetPos(ai.frame).distance2D(at);
 }
 
-// -1 not this switch's call, 0 keep, 1 let go.
-int ExpandFarHold(CCircuitUnit@ unit, IUnitTask@ held, bool liveHot)
+// True when the job from here is worth less than it was when it won its election.
+bool WalkLetGo(CCircuitUnit@ unit, IUnitTask@ held)
 {
-	if (!ExpandFarOn() || (held.GetBuildType() != Task::BuildType::MEX))
-		return -1;
 	const int u = int(unit.id);
-	if ((u < 0) || (u >= int(gXfHoldR.length())))
-		return -1;
 	const AIFloat3 at = held.GetBuildPos();
+	if ((u < 0) || (u >= int(gXfHoldR.length())) || !OnMap(at))
+		return false;
+	++gXfKeep;
 	if ((gXfHoldX[u] != int(at.x)) || (gXfHoldZ[u] != int(at.z)) || (gXfHoldR[u] < 0.f)) {
 		ExpandFarHoldNote(unit, at);
-		++gXfKeep;
-		if (liveHot)
-			++gXfKeepHot;
-		return 0;
+		return false;
 	}
-	if (XfClaimRisk(unit.GetPos(ai.frame), at) > gXfHoldR[u]) {
-		gXfHoldR[u] = -1.f;
-		++gXfLetGo;
-		return 1;
-	}
-	++gXfKeep;
-	if (liveHot)
+	const AIFloat3 here = unit.GetPos(ai.frame);
+	const float r0 = gXfHoldR[u];
+	const float r1 = XfClaimRisk(here, at);
+	if ((r1 <= r0) || Builder::EscortCovers(unit, at))
+		return false;
+	const int ud = int(unit.circuitDef.id);
+	const float speed = (Catalog::gSpeed[ud] > 1.f) ? Catalog::gSpeed[ud] : 1.f;
+	const float walkM = WalkRate(Catalog::gBuildPower[ud]) / speed;
+	const float unitM = Catalog::gCostM[ud];
+	float cost0 = ((held.buildDef !is null) ? Catalog::gCostM[int(held.buildDef.id)] : 0.f)
+			+ gXfHoldD[u] * walkM + r0 * unitM;
+	if ((gIncTask[u] is held) && (gIncVal[u] > 0.f) && (gIncGain[u] / gIncVal[u] > cost0))
+		cost0 = gIncGain[u] / gIncVal[u];
+	const float cost1 = cost0 + (r1 - r0) * unitM - (gXfHoldD[u] - here.distance2D(at)) * walkM;
+	if ((1.f - r1) * cost0 >= (1.f - r0) * cost1) {
 		++gXfKeepHot;
-	return 0;
+		return false;
+	}
+	gXfHoldR[u] = -1.f;
+	--gXfKeep;
+	++gXfLetGo;
+	return true;
 }
 
 // Constructor job mix, sampled every 5 s: what each non-commander hand's task is, and how

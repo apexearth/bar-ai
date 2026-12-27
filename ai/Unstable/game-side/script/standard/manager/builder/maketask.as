@@ -386,13 +386,9 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 	// Hold work already in progress: a task the unit is on stays its task.
 	// Safety, not spending -- nothing here creates work.
 	//
-	// ...UNLESS THE GROUND IT IS WALKING TO HAS TURNED HOT. apexearth
-	// 2026-09-02: "They're trying to walk straight into the fight to make the
-	// defensive turrets... If it's too dangerous then they should pull back
-	// or build further away." A constructor still on its way to a build
-	// whose site the enemy now holds (Builder::SiteHot) lets the task go and
-	// re-elects; the site election offers the same slot stepped back to quiet
-	// ground, so "build further away" is what the re-election returns. One
+	// ...unless the danger its road has gained costs more than the walk already
+	// made (Market::WalkLetGo): then it re-elects, and the site election offers
+	// the same slot stepped back to quiet ground. One
 	// already in build range stays -- a frame half up is worth finishing or
 	// is the C++ retreat's business. The commander keeps his own rules.
 	IUnitTask@ held = unit.task;
@@ -412,13 +408,7 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			gHotCheckAt[uidx] = ai.frame;
 			const AIFloat3 at = held.GetBuildPos();
 			const float reach = Catalog::gBuildDist[int(unit.circuitDef.id)] + 64.f;
-			bool letGo = false;
-			if (OnMap(at) && (unit.GetPos(ai.frame).distance2D(at) > reach)) {
-				const bool live = SiteLiveHot(at);
-				const int xh = Market::ExpandFarHold(unit, held, live);
-				letGo = (xh >= 0) ? (xh > 0) : (live && !EscortCovers(unit, at));
-			}
-			if (letGo) {
+			if (OnMap(at) && (unit.GetPos(ai.frame).distance2D(at) > reach) && Market::WalkLetGo(unit, held)) {
 				held.RemoveUnit(unit);
 				++gLetGo;
 				if (ai.frame >= gNextLetGoLog) {

@@ -120,6 +120,13 @@ batch that is x0.76 (0.64-0.91). By minute 38 it is 1.11 (0.85-1.47), so not tol
 unspent at minute 24. Turrets, factories and extractors differ far less than constructors, which points at the crew, but
 the three changes were not tested apart. Not proven, not to be released as it stands: the walking comes first.
 
+Why they walk: 29-34% of all constructor time in three games went on jobs the constructor never reached. In the latest,
+137 of 746 extractor jobs got a constructor to the spot. Walks were called off for danger 1,394, 1,443 and 1,621 times
+in those games; the rest end when the job dies on the way or another job is taken. The danger test was yes or no: any
+rise in an extractor road's risk, or live danger at any other site, dropped the job however much of the walk was done.
+Now a walk is dropped only when the danger its road has gained costs more than the walk already made (`WalkLetGo`,
+`expandfar.as`). Check: "constructor time lost on walks never finished". Not yet played.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.

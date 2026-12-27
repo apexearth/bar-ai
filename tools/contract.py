@@ -49,6 +49,7 @@ class Seat:
         self.army_def: dict[int, str] = {}              # army snapshot uid -> unit name
         self.bld_snaps: dict[int, list[tuple[str, float, float]]] = collections.defaultdict(list)  # frame -> buildings
         self.con_snaps: dict[int, list[str]] = collections.defaultdict(list)  # frame -> unarmed builders standing
+        self.con_path: dict[int, list[tuple[int, int, int]]] = collections.defaultdict(list)  # constructor -> (frame, x, z)
         self.mob_deaths: list[tuple[int, float, float, float, int]] = []  # (frame, x, z, cost, uid), finished mobiles
         self.mob_killed: list[tuple[int, str, str, float]] = []  # (frame, unit, killer, cost), finished mobiles an enemy killed
         self.foes: list["Seat"] = []                    # the other side's seats in this game
@@ -105,7 +106,11 @@ def load(match: Path) -> list[Seat]:
             if raw.startswith("[") and "[BARAI_CONS]" in raw:
                 a = CONS_LINE.search(raw)
                 if a and int(a.group(2)) in seats:
-                    seats[int(a.group(2))].con_snaps[int(a.group(1))] += re.findall(r"\d+:([a-z]\w*):", a.group(3))
+                    seat = seats[int(a.group(2))]
+                    for uid, name, x, z in re.findall(r"(\d+):([a-z]\w*):(-?\d+):(-?\d+)", a.group(3)):
+                        seat.con_snaps[int(a.group(1))].append(name)
+                        if not REZ_BOT.match(name):
+                            seat.con_path[int(uid)].append((int(a.group(1)), int(x), int(z)))
                 continue
             if raw.startswith("[") and "[BARAI_POS]" in raw:
                 a = POS_LINE.search(raw)
@@ -1406,6 +1411,29 @@ def constructors_standing_late(s: Seat):
     return sum(late) / len(late) if late else None
 
 
+JOB_GIVEN = re.compile(r"exec t=\d+ \w+ #(\d+) \S+ pick=\d+ at=(?:-?\d+,-?\d+ task=)?(-?\d+),(-?\d+)")
+
+
+def constructor_walks_lost(s: Seat):
+    """12-26, asked how busy constructors really are: they use a quarter to a third of their build power and walk most of
+    the rest. Share of all constructor time spent on jobs whose site the constructor never came within 350 of before it
+    was given the next one (fx30, fx31, fx32, one game each: 0.29, 0.30, 0.34)."""
+    jobs = collections.defaultdict(list)
+    for f, b in s.lines["exec t="]:
+        if m := JOB_GIVEN.match(b):
+            jobs[int(m[1])].append((f, int(m[2]), int(m[3])))
+    alive = sum(300 * len(p) for p in s.con_path.values())
+    if not alive or not jobs:
+        return None
+    lost = 0
+    for uid, path in s.con_path.items():
+        given = jobs.get(uid, [])
+        for (f0, x, z), (f1, _x, _z) in zip(given, given[1:]):
+            if not any(f0 - 300 <= f <= f1 + 300 and math.hypot(px - x, pz - z) < 350.0 for f, px, pz in path):
+                lost += f1 - f0
+    return lost / alive
+
+
 def _stalled_share(s: Seat, key: str):
     rows = [r for r in s.stats if r["frame"] >= 5 * 1800 and "resSamp" in r]
     if len(rows) < 2:
@@ -2118,6 +2146,7 @@ CHECKS = [
     ("ground given up share", ground_given_up, "mean", 0.05, 0.0),   # "falling back ... tight into your base ... slow death"
     ("anomalous seats", anomalous_seat, "mean", 0.10, 0.0),          # "acts dramatically different"
     ("constructors standing, minute 20 on", constructors_standing_late, "mean", 5.0, 10.0),
+    ("constructor time lost on walks never finished", constructor_walks_lost, "mean", 0.05, 0.10),
     ("log peak cons per income", cons_peak, "mean", 0.10, None),
     ("advanced lab copies before the gantry", adv_copies_before_gantry, "mean", 0.25, 0.0),  # central build brain
     ("first gantry order minute", gantry_order_minute, "median", 1.0, None),
