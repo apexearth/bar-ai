@@ -817,8 +817,17 @@ float PnEtaRef(float wait)
 // weight is 1, where this is ref over the time as before.
 float PnRowTime(float rowM, float ref, float base, float time)
 {
-	if ((rowM == 1.f) || !(base < ETA_BIG) || (base <= 0.f))
+	if (!(base < ETA_BIG) || (base <= 0.f))
 		return rowM * ref / time;
+	if (rowM == 1.f) {
+		// THE ECONOMY'S WORTH IS THE SECONDS IT SAVES over starting nothing, against the best start's: as whole time
+		// over whole time, with the target 1,300 s off, 62-86% of economy starts read 0.9 or more, a converter priced
+		// at nothing 0.98, and the nearer walk decided (Mac economy games, 12-27)
+		if (base - ref <= 1.f)
+			return ref / time;
+		const float sv = (base - time) / (base - ref);
+		return (sv > 0.f) ? sv : 0.f;
+	}
 	// ...and on the time it costs: read at weight 1, a tower that put the target 54 s later still scored 0.83 and was
 	// built while energy was short, 59 guns by minute 10 to v0.5.29's 30 with nothing attacking (NullAI, 12-27)
 	const float s = 1.f + rowM * (base / time - 1.f);
