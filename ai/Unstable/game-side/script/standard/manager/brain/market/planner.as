@@ -1206,7 +1206,10 @@ void PnQueue()
 	// THE ARMY'S SHARE IS NOT THE CONSTRUCTORS' TO SPEND: the factory draws from the same income, and with 3,000 metal
 	// of frames open it built 380 metal of army against a 1,500 target while raiders killed the hands.
 	const float keep = 1.f - Brain::TargetShare(Brain::ARMY);
-	gPnBuildM = Eco::MInc() * keep;
+	// ...NOR IS THE SHARE OWED TO THE TEAM'S TECH SEAT: it is paid out of the bank, and a seat that hands every
+	// unit of income to its own frames has none. Our seats had paid 40-356 metal by minute 15 where v0.5.29's had
+	// paid 1,100-4,600, and its tech seat built on 30 a second more than its own income (4v4 Comet, 12-28)
+	gPnBuildM = Eco::MInc() * keep - TeamTechPayRate();
 	if (gPnBuildM < 0.5f)
 		gPnBuildM = 0.5f;
 	// THE ENERGY THE LINES DRAW IS NOT THE CONSTRUCTORS' TO SPEND: read as income times their metal share, a start's
