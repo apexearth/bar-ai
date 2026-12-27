@@ -433,4 +433,15 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   1,801 against ~3,300, and the gap after minute 12 is not extractor jobs: we lose 130-155k of buildings in
   minutes 12-24 to their 5-22k, and in brj83 s3 15 constructors in minutes 8-12 to their 5, 12 of ours on
   extractor claims between a fifth and three fifths of the way across, to raiders and infantry.
-  Queued: brj83 with the learned army off, to split army control from what the planner builds.
+  The learned army was never on in any Mac trial (that build loads its library on Windows only), so every result
+  here is the scripted army on both sides.
+- **Where brj83 falls behind** (four games summed, ours / theirs): income level to minute 16 (1,354 / 1,429), then
+  1,801 / 3,291 by minute 24. Army built in minutes 8-16 97k / 136k, standing 57k / 83k at minute 16 and 77k /
+  129k at minute 20; guns standing level (63k / 61k at minute 16). Buildings lost in minutes 16-24 181k / 38k,
+  their bombers and heavy rocket bots the top two killers. s3: spending shares level with theirs by minute 12
+  except plants (11-15% to 7-8%); advanced extractors standing 1 / 6 at minute 16; metal stall time 3,816 / 2,084.
+- **Too many frames open at once**: each seat ran 13-21 projects through minutes 12-16 with 3,000-5,000 metal owed
+  on 40 a second, and a new start still read fully fed (`PnFedBySize` gave it everything the smaller draws left).
+  Starts in those four minutes: 89 converters, 55 advanced solars, 22 solars, 3 advanced extractors, 3 fusions.
+- `brain-exp-fedshare` (64d2f74c, brj85 queued, on brj83): a start shares what the smaller draws leave with the
+  running draws larger than its own.
