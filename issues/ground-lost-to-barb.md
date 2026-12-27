@@ -390,4 +390,14 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   standing at minute 8 are 24 to 35: in minutes 2-10 we finish 41 and lose 27, 22 of them with no gun of ours
   within 500; they finish 33 and lose 7. With brj75's guns the same window is 16 lost to their 19, but 43 finished
   to their 52. From minute 12 their T1 constructors go 86, 149, 202 (minutes 12, 16, 20) and ours stay at 69-82.
-- `brain-exp-combo2` (78859437, brj80 queued): brj75's and brj79's commits together.
+- `brain-exp-combo2` (78859437, brj80): brj75's and brj79's commits together. NullAI: 73 extractors, 5 guns and
+  320 m/s at minute 10 (brj70 64, 28, 271; v0.5.29 59, 30, 267). Against v0.5.29: none lost outright, ahead 0 of
+  4, minute-24 income 1,279 to 3,271. Defence at minute 12 9.4-13.6k to their 8.1-14.9k; extractors lost in
+  minutes 2-10 46 to their 51 over four games (brj70 86 to 34). What is left: extractors finished in minutes
+  10-24, 34 to their 138 (brj70 85 to 135), and T1 constructors at minute 20 49-99 to their 117-201.
+- **Extractor projects fail after minute 8** (brj70 s3, our four seats, done / failed per four minutes): 27/2,
+  20/10, 16/23, 5/40, 11/29, 4/47. A failed one ends about 30 s after its start. Traced: the planner gives a hand
+  an extractor 2,600 away and in the same frame the job maker's hot-site let-go takes the hand off it (242 such
+  removals in the game), the project is offered to the next hand, and with no hand left it ends failed and its
+  site is marked failed. The pick's own test of the same site had passed. `brain-exp-hotinst` (0b9514c4, brj81,
+  one game) logs which test lets go.
