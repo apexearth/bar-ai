@@ -337,6 +337,11 @@ Trials queued on the Mac, each 4 games against v0.5.29, 25 minutes:
 
 - `brain-exp-intothreat` (73da6d4f, brj73): guns, anti-air and extractor/geo projects are tested for reach alone.
   Watch constructors lost beside brj70.
+  Result: lost 3 of 4 outright (minutes 17.4, 21.5, 23.7), the fourth behind. Constructors lost by minute 12 match
+  brj70's (31-34 a game); extractors finished in minutes 12-24 fell to 44 over four games from 143, guns standing at
+  minute 18 to 0-31 from 30-57. The refusal was keeping hands on work they could finish: with it lifted the best
+  score went to sites on raided ground (4,292 such picks on one seat by minute 22) and little there was completed.
+  Not merged; the refusals are not the cause of the missing guns.
 - `brain-exp-bldlost` (7074d42c, brj72): the buildings a gun keeps are at least the share of them their units
   killed around its site over the loss window (zero until something of ours is killed).
   Result: ahead 0 of 4, minute-24 income 1,159 to 3,260 (brj70 1,559 to 2,828). Its counter read under 1 m/s until

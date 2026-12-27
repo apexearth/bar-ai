@@ -104,3 +104,11 @@ only; it has not run inside Apex, and none of the Mac figures above include the 
 frame the last one ended, so the planner took its whole 3 ms slice of every tenth frame all game (51 s of
 plannerpush in brj71, 0.29 of the 0.49 ms). The next round now starts no sooner than twice the last round's length
 after that round began. Prices are published half as often late in the game: strength is checked after frame time.
+
+**Like for like against the release (12-28, Mac, alone, seed 4 against BARb hard, 25 minutes):** v0.5.29 0.306 ms
+per AI per frame at its worst minute, PASS; brain 35be8af4 0.494 (brj71); `brain-exp-perf6` 0.508 (brj74). All AIs'
+milliseconds per game-minute: v0.5.29 1,080 at minute 10 rising to 2,205 at minute 24; the planner build is flat at
+3,000-3,500 from minute 10, the planner's always-full slice. Off the planner the beta is cheaper than the release
+(builder elections 5.4 s to its 13.7 s, `bld.decide` 4.2 s to 10.9 s), so the whole gap is `up.plannerpush`, 53 s:
+to match the release the planner has to fall from about 0.30 to about 0.10 ms a frame. perf6's skip fires on
+61-76% of the starts asked and saved about 1 s of 100: not merged on its own.
