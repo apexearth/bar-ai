@@ -1206,10 +1206,18 @@ void PnQueue()
 	// THE ARMY'S SHARE IS NOT THE CONSTRUCTORS' TO SPEND: the factory draws from the same income, and with 3,000 metal
 	// of frames open it built 380 metal of army against a 1,500 target while raiders killed the hands.
 	const float keep = 1.f - Brain::TargetShare(Brain::ARMY);
-	// ...NOR IS THE SHARE OWED TO THE TEAM'S TECH SEAT: it is paid out of the bank, and a seat that hands every
-	// unit of income to its own frames has none. Our seats had paid 40-356 metal by minute 15 where v0.5.29's had
-	// paid 1,100-4,600, and its tech seat built on 30 a second more than its own income (4v4 Comet, 12-28)
-	gPnBuildM = Eco::MInc() * keep - TeamTechPayRate();
+	gPnBuildM = Eco::MInc() * keep;
+	// THE SHARE OWED TO THE TEAM'S TECH SEAT IS PAID AHEAD OF THE WORK WORTH LESS THAN IT: it is sent out of the bank,
+	// and a seat that hands every unit of income to its own frames has none (our seats had paid 40-356 metal by
+	// minute 15, v0.5.29's 1,100-4,600). What it buys is what this seat's own advanced lab would, so it ranks where
+	// that lab stands in the list and only the starts under it are priced on the feed it leaves. Taken off every
+	// start, a seat on 23 metal a second priced its extractors on none and built 2,900 in four minutes (12-28)
+	gPnPayRate = TeamTechPayRate();
+	gPnPaySv = 0.f;
+	for (uint i = 0; (gPnPayRate > 0.f) && (i < gPn.length()); ++i) {
+		if ((gPn[i].w.kind == WK_TECH) && (gPn[i].t is null) && (gPn[i].sv > gPnPaySv))
+			gPnPaySv = gPn[i].sv;
+	}
 	if (gPnBuildM < 0.5f)
 		gPnBuildM = 0.5f;
 	// THE ENERGY THE LINES DRAW IS NOT THE CONSTRUCTORS' TO SPEND: read as income times their metal share, a start's
@@ -2309,11 +2317,13 @@ void PnLeftAt(float sv)
 		gLvFM = gPnLvFM[k]; gLvFE = gPnLvFE[k]; gLvBM = gPnLvBM[k]; gLvBE = gPnLvBE[k];
 	}
 }
+float gPnPayRate = 0.f, gPnPaySv = 0.f;
 float PnFedM(int d, float sec, float sv)
 {
 	PnLeftAt(sv);
-	const float a = PnFedShare(Catalog::gCostM[d], sec, gLvFM, gLvBM);
-	const float s = PnFedBySize(Catalog::gCostM[d], sec, gPnBuildM, gPnRunDrawM, gPnBankLeftM);
+	const float pay = (sv < gPnPaySv) ? gPnPayRate : 0.f;
+	const float a = PnFedShare(Catalog::gCostM[d], sec, gLvFM - pay, gLvBM);
+	const float s = PnFedBySize(Catalog::gCostM[d], sec, gPnBuildM - pay, gPnRunDrawM, gPnBankLeftM);
 	return (a > s) ? a : s;
 }
 float PnFedE(int d, float sec, float sv)
@@ -6288,7 +6298,7 @@ void PnLog()
 	for (uint i = 0; i < gPnUd.length(); ++i)
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
 	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
-		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " lean=" + gPnLeanFlip + "/" + gPnLeanPick + " none=" + gPnNone
+		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " pay=" + formatFloat(gPnPayRate, "", 0, 1) + "<" + formatFloat(gPnPaySv, "", 0, 2) + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " lean=" + gPnLeanFlip + "/" + gPnLeanPick + " none=" + gPnNone
 		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " use=" + formatFloat(gPnArmyUse, "", 0, 2) + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
