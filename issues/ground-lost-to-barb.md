@@ -409,3 +409,11 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   after minute 6 (ours / theirs): under a fifth 13 / 10, past it 10 / 51, 21 of theirs on our half after minute 18.
 - `brain-exp-xfclaim` (a6976acb, brj82 queued, on brj80's build): an extractor claim under far expansion is never
   refused or dropped for reach; its hold is `ExpandFarHold`. Constructors lost is the figure to watch.
+  Result (brj82): none lost outright, ahead 0 of 4, minute-24 income 1,692 to 3,317 (brj80 1,279 to 3,271);
+  extractors finished in minutes 10-24 56 to their 122 (brj80 34); constructors lost by minute 24 533 (brj80 543).
+  The claims were dropped all the same: 751 removals of extractor hands in four games, every one `ExpandFarHold`
+  returning 1 (the claim's rate reads under the rate it was given at), 460 on spots neither hot nor in reach;
+  projects 50 done to 360 failed after minute 12. In v0.5.29 a dropped claim is re-elected at the same price and
+  usually taken again; in the planner the hand is barred for the frame and the project ends failed.
+- `brain-exp-xfhold` (0412ce15, brj83 queued): the job maker keeps a planner hand on its extractor claim; the
+  planner's leave test is what moves it.
