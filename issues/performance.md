@@ -128,3 +128,11 @@ extractor guards 2.9.
 extractor spots 6.9, asking the proposers 6.3, pricing 5.8, the leave test 3.3, extractor guards 2.1. No single
 function holds the time; it is the number of script lines a round runs. Halving it needs a round that reprices only
 what changed, which is a redesign of the round, not a cut.
+
+**After the 12-28 merge (brj90 = brain 4115d24c, same lone game):** 0.588 ms at the worst minute (minute 24; the
+time climbs steadily from 0.435 at minute 9, no spike), plannerpush 55.6 s. Sections, totalMs, brj71 / brj74 /
+brj90: ladder 11,116 / 13,304 / 13,211; pricing 14,420 / 16,574 / 16,627; extractor spots 16,474 / 17,749 /
+14,498; asking 10,368 / 10,710 / 11,499; prune 4,453 / 4,808 / 6,275. brj74 was one commit off brj71, so two lone
+games of near-identical builds differ by as much as brj90 does from brj71 in every section but prune.
+`brain-exp-allyrung` (9d7fd9f4, brj91 running) groups the tech pool's team rungs by yield. Against BARb hard x4 the
+merged build is ahead 2 of 4, minute-24 income 2,333 to 1,858 (brj70 2 of 4, 2,494 to 2,191).
