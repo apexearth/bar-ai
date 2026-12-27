@@ -1018,7 +1018,14 @@ void PnPriceIn(PnProj@ p)
 	if (!EtaOn() || (!EtaRanks(p.w) && (p.w.kind != WK_PLANT)))
 		return;
 	gEtaSnapOn = true;
+	// A GUN KEEPS NOTHING BEFORE THEY CAN BE THERE: the stream it keeps is lost only once their first units reach its
+	// site, and a gun that would stand long before that is as well started later. Credited from the start, a light
+	// tower at minute 1.3 read 2-8 m/s kept on a seat earning 4 with no enemy on the map, was the plan's best start,
+	// and four seats stood 25 guns by minute 5 to v0.5.29's 5 (NullAI, 12-27)
+	if ((p.w.kind == WK_PROTECT) && (p.w.keptM > 0.f))
+		gEtaKeptK = PnContactShareAt(p, int(Brain::DEFENCE), PnFoeDistAt(p.w.pos));
 	p.etaN = PnEta(p);
+	gEtaKeptK = 1.f;
 	gEtaSnapOn = false;
 	p.etaAt = ai.frame;
 	if (p.etaN < gPnEtaMinN)
@@ -1446,7 +1453,10 @@ int gPnHeavyLogAt = 0;
 
 float PnContactShare(PnProj@ p, int g)
 {
-	const float dist = PnFoeDist();
+	return PnContactShareAt(p, g, PnFoeDist());
+}
+float PnContactShareAt(PnProj@ p, int g, const float dist)
+{
 	if (dist < 0.f)
 		return 1.f;
 	PnArmFill();
