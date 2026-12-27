@@ -1478,8 +1478,12 @@ void PnScaleOne(PnProj@ p)
 		const int pk = PnCat(p.w);
 		const float bq = (pk >= 0) ? gPnBestK[pk] : gPnBest[g];
 		const float within = ((p.w.kind == WK_PROTECT) && (bq > 0.f)) ? (p.w.value / bq) : 1.f;
+		// A LAB THE TEAM'S LAB ALREADY COVERS BRINGS THE ECONOMY NOTHING: its plan is then the plan with no start, and read
+		// as a ratio of arrival times that scored most of the best start's worth. Its score keeps the share of its saving
+		// the handouts do not bring (TeamTechMul); the army it would field is svA.
+		const float kept = (p.w.kind == WK_TECH) ? TeamTechMul(int(p.w.def.id), false) : 1.f;
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
-				? PnUnlockSv(p, p.eta) : (p.rowM * within * (PnEtaRef(0.f) / p.eta) + p.svA);
+				? PnUnlockSv(p, p.eta) : (p.rowM * within * kept * (PnEtaRef(0.f) / p.eta) + p.svA);
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
