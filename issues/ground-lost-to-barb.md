@@ -198,3 +198,24 @@ ground defence there and we 2.9k; it built 72k to our 59k and from there the gap
 Tried next: `brain-exp-spotrec` (6c6f4a83, brj52): each spot keeps its own bare seconds and bare deaths and its
 hazard is the band's times (1 + deaths) / (1 + bare seconds x band rate), so the raided spot stops reading as safe
 as the ten behind it.
+
+## 12-27 night: where the metal goes between minute 6 and 12, and the advanced labs
+
+Read from the fetched Mac games (release REL-s1, s4; ours brj39-s4, brj48-s2, s4), our four seats summed, commanders
+taken out of the army figure:
+
+- The opening is level: metal built and extractors at minutes 2, 4 and 6 are the same as the release's (25-27k built
+  and 30-39 extractors at minute 6, both builds). Our first lab finishes at 0.5-0.9 min to its 0.3, with no visible cost.
+- By minute 12 the release has 12.8-16.3k in defence (19-25% of what is not labs) and 6.4k in labs; we have 2.9-6.7k
+  in defence (6-12%) and 10.2-13.4k in labs. The defence row reads 0.06-0.13 against its own 0.15-0.21 target on every
+  seat at minute 12, with tower offers scoring 2-3 on a row weight of 3-4.7, and still loses hands.
+- Towers that are started mostly finish (27 done, 5 failed by minute 14 in brj48-s4): few are started. By minute 10
+  the release has 48-57 guns, 26 of them covering an extractor with no gun; we have 28-38 and 10-13.
+- Advanced labs: the team-lab discount is active in both builds (one tech seat, the others read their own lab's
+  economy saving as zero). The release's other seats then wait until minute 14-18; ours start their own at minute
+  4.6-10, two or three a team by minute 12. Cause: the plan scores a start by the ratio of arrival times, so a lab
+  that brings the economy nothing still scored 0.83-1.0 of the best start, and its army worth on top put it first.
+  Fix on `brain-exp-teamlab` (cffdfbc1): that term is multiplied by the uncovered share. Queued as brj55.
+- Extractor projects still end failed more often than done (72-105 failed to 62-71 done by minute 14), 21-26 s each.
+- The same ratio gives any economy start that brings nothing most of the best start's score; only the lab case is
+  changed so far.
