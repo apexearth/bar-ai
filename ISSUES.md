@@ -264,6 +264,20 @@ blocked for everyone. Over the game 23 orders ended that way for us (8 with othe
   249 of the game's 254 failed walks (both sides) were one or two cells long. A short road now counts as one.
 - [ ] Measured: `shared_builds_dropped`.
 
+## From the code review of the v0.5.30 candidate (b5387175; read, not seen in a game)
+
+None blocks the release. The code stays frozen for its batch; these are for the version after.
+
+- [ ] A failed walk to something we are reclaiming no longer marks the ground, so a builder may pick it again for a minute.
+- [ ] An idle gantry can be the best thing to sell and is then refused, so constructors are offered no other sale.
+- [ ] The idle sale can take the last ground lab, or one just built. Count `plant-idle-sale` and labs bought back.
+- [ ] A lab takes its single best option, so "order nothing" also stops its constructors.
+- [ ] A shut-in plant is freed only if all its blockers together are worth less than it; one cheap blocker may be enough.
+- [ ] The turret saving of a reactor is held 5 s and applied to another builder's time. Hold the turret count instead.
+- [ ] A failed walk marks the ground for every builder of that kind, so others still walking there leave too.
+- [ ] `JoinAny` does not ask whether this builder's walk there just failed.
+- [ ] Spare energy may read high in a metal shortage, and old generators look disposable.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.
