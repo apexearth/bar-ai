@@ -283,3 +283,36 @@ Both sides in one log (brj53 s1, s4), our four seats against v0.5.29's four:
   an extractor takes from them (their metal per health), which needs health in the stake grid.
 - The beta's first building is a solar (0.2 min), its lab 0.5-1.1 and first extractor 0.4-1.4; v0.5.29's lab 0.3,
   extractor 0.5, solar 0.7.
+
+### 12-27 late: the tower stack merged (brj70, brain 35be8af4), and where the head-to-head is lost now
+
+Merged: the row weight on the time a project saves or costs, a gun's kept stream counted only once their first units
+can reach its site, a tower's kept buildings by a raid's damage. Measured on the Mac:
+
+- Against NullAI (four seats, by minute 3/5/8/10): extractors 25/43/49/64 (v0.5.29 23/44/54/59, brain before
+  17/31/43/53), guns 5/8/16/28 (0/5/20/30; 7/22/46/65), income at minute 10 271 (267; 224).
+- x4 against BARb hard, 25 min: ahead 2 of 4, income at minute 24 2,494 to their 2,191 (before 2,157 to 2,314),
+  economy metal at minute 20 260.6k (191.8k), extractors by minute 20 370 (328), extractor deaths 260 (222).
+- x4 against v0.5.29, 25 min: ahead 0 of 4, income at minute 24 1,559 to 2,828 (brj56 1,246 to 2,952). Level to
+  minute 12 (820 to 932), then our extractors standing fall from 30-32 a game to 15-18 while theirs rise to 46-52.
+
+What the head-to-head logs show (brj70 s1, s3):
+
+- Both sides lose extractors at the same rate after minute 12 (52-54 to 43-51); they rebuild (60-61 finished) and
+  we do not (35-39; 27-37% of our lost spots rebuilt within 6 minutes). Our seats hold 47-96 open extractor projects
+  each and refuse sites as unsafe thousands of times (unsafe= 259 at minute 15 to 4,501 at minute 22 on one seat).
+- Their guns standing go 50 -> 119 between minute 12 and 24; ours stay at 26-39. Army metal alive is level until
+  minute 20. Our armed units die at forward fraction 0.46-0.50 at minute 12 and 0.09-0.16 by minute 24.
+- Under attack early we stand 19 guns to their 62 by minute 4: the release reacts to what it sees, our tower price
+  to extractors already lost.
+- Metal of buildings finished, minutes 0-10 (ours / theirs, share of the side's building metal): energy 45.5% in 81
+  buildings / 32.9% in 48; plants 24.3% (11) / 14.3% (6); guns 11.6% / 25.8%; nano turrets 8.5% (12) / 17.0% (26);
+  extractors 8.2% / 7.6%. Minutes 10-24: they finish 176.5k to our 97.6k; energy 136 buildings at 305 each / 56 at
+  1,073 each; guns 13.0% / 20.9%.
+- Plants: every seat of ours has a second basic plant by minute 4.6-8 and its own advanced lab by minute 8-11.8;
+  theirs have one advanced lab at 7.5 and the others at 12.7-18.2, one seat with a second basic plant by minute 10.
+  The handouts work on both sides from about minute 12-15.
+
+Next, in this order: the second basic plant against nano turrets on the first (the army term pays the best plant the
+whole army weight); a tower's kept stream read from the enemy seen near our ground, not only from what we lost;
+energy in fewer, larger generators.
