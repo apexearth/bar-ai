@@ -55,6 +55,15 @@ first (11 metal a second at minute 4).
   stood at 9.6 (150 s for a 22 s job at its planned crew); a second advanced lab started at 11.6. 304-390 leaves a
   game, 236 of them in seed 1 for an advanced converter. Each hand prices its own leave as a small delay to the
   frame because the others are counted as staying.
+- [ ] **The plan's worth scale does not tell a useful build from a useless one.** An economy project's worth is the
+  best plan's time over its own plan's time (`PnRowTime`, `PnScaleOne`). One build moves a plan of 500-1,500 s by a
+  few seconds, so nearly everything reads 0.9-1.0: in plansync6 seed 2, 62-86% of economy starts stood at 0.9 or
+  more; basic converters the market priced at 0.00-0.02 (metal bank full) had a median of 0.98, basic solars 0.97.
+  With worth that flat, the walk decides, and hands leave a lab for whatever is nearer. A build that does not bring
+  the target nearer than standing idle for the same seconds is worth nothing; the scale should read the seconds a
+  build saves against that, relative to the best. Not changed: it reprices every economy decision, and an earlier
+  attempt to gate on beating the no-start plan (12-12) starved the base because that plan pays no walk. Needs his
+  go-ahead and a full Mac check. 65a19702 only stops crediting a converter with metal the bank cannot hold.
 - [ ] A plan round takes 9-17 s late in these games (2.5-3 s in a 4v4).
 - [ ] The opening flips between extractors first and lab first on the same code; lab first leaves the commander with
   no order from 0:24 to 3:06 and no extractor income. Needs its contract check and the missing cost (the lab's
