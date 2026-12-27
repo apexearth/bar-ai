@@ -27,6 +27,8 @@ namespace Market {
 array<AIFloat3> gPfPos;     // every standing asset of ours worth defending
 array<float>    gPfWorth;   // ...and what losing it costs, in metal
 array<bool>     gPfIsMex;   // ledger extractors: stream worth, not a building
+array<float>    gPfHp;      // a building's health (0 for an extractor row)
+float           gPfBldHpLast = 0.f;   // the health behind the last PfBldStakeAt's metal
 float           gPfTotal = 0.f;
 // Build cells our own structures stand on, every class of them. The rim below
 // gives the base's AREA; this gives how much of it is used, and the ratio is
@@ -783,6 +785,7 @@ int PfKeyGet(int key)
 array<AIFloat3> gPfNPos;
 array<float>    gPfNWorth;
 array<bool>     gPfNIsMex;
+array<float>    gPfNHp;
 array<int>      gPfNKey;
 
 // LAND THE PASS WITHOUT SHUFFLING THE ASSETS THAT DID NOT MOVE.
@@ -808,12 +811,14 @@ void PfCommit()
 		gPfPos = gPfNPos;
 		gPfWorth = gPfNWorth;
 		gPfIsMex = gPfNIsMex;
+		gPfHp = gPfNHp;
 		return;
 	}
 	array<bool> taken(nN, false);
 	array<AIFloat3> oPos;
 	array<float> oWorth;
 	array<bool> oIsMex;
+	array<float> oHp;
 	array<int> oKey;
 	for (uint i = 0; i < gPfKey.length(); ++i) {
 		const int j = PfKeyGet(gPfKey[i]);
@@ -823,6 +828,7 @@ void PfCommit()
 		oPos.insertLast(gPfNPos[uint(j)]);
 		oWorth.insertLast(gPfNWorth[uint(j)]);
 		oIsMex.insertLast(gPfNIsMex[uint(j)]);
+		oHp.insertLast(gPfNHp[uint(j)]);
 		oKey.insertLast(gPfNKey[uint(j)]);
 	}
 	for (uint j = 0; j < nN; ++j) {
@@ -831,11 +837,13 @@ void PfCommit()
 		oPos.insertLast(gPfNPos[j]);
 		oWorth.insertLast(gPfNWorth[j]);
 		oIsMex.insertLast(gPfNIsMex[j]);
+		oHp.insertLast(gPfNHp[j]);
 		oKey.insertLast(gPfNKey[j]);
 	}
 	gPfPos = oPos;
 	gPfWorth = oWorth;
 	gPfIsMex = oIsMex;
+	gPfHp = oHp;
 	gPfKey = oKey;
 	++gPfStamp;
 }
@@ -948,6 +956,7 @@ void PfRebuild()
 	gPfNPos.resize(0);
 	gPfNWorth.resize(0);
 	gPfNIsMex.resize(0);
+	gPfNHp.resize(0);
 	gPfNKey.resize(0);
 	gPfTotal = 0.f;
 	gPfCells = 0.f;
@@ -982,6 +991,7 @@ void PfRebuild()
 			gPfNPos.insertLast(p);
 			gPfNWorth.insertLast(worth);
 			gPfNIsMex.insertLast(false);
+			gPfNHp.insertLast(Catalog::gHealth[d]);
 			gPfNKey.insertLast(int(u.id));
 			gPfTotal += worth;
 		}
@@ -993,6 +1003,7 @@ void PfRebuild()
 		gPfNPos.insertLast(gLPos[i]);
 		gPfNWorth.insertLast(w);
 		gPfNIsMex.insertLast(true);
+		gPfNHp.insertLast(0.f);
 		gPfNKey.insertLast(-int(i) - 1);
 		gPfTotal += w;
 	}
@@ -1271,6 +1282,7 @@ float PfBldStakeAt(const AIFloat3& in pos, float r)
 {
 	PfRebuild();
 	float m = 0.f;
+	gPfBldHpLast = 0.f;
 	if (gPfGNX <= 0)
 		return m;
 	const int cx0 = PfCellLo(pos.x, r, gPfGX0, gPfGCell, gPfGNX);
@@ -1282,8 +1294,10 @@ float PfBldStakeAt(const AIFloat3& in pos, float r)
 		const int e = gPfGStart[uint(row + cx1 + 1)];
 		for (int k = gPfGStart[uint(row + cx0)]; k < e; ++k) {
 			const uint i = uint(gPfGItem[uint(k)]);
-			if (!gPfIsMex[i] && (gPfPos[i].distance2D(pos) < r))
+			if (!gPfIsMex[i] && (gPfPos[i].distance2D(pos) < r)) {
 				m += gPfWorth[i];
+				gPfBldHpLast += (i < gPfHp.length()) ? gPfHp[i] : 0.f;
+			}
 		}
 	}
 	return m;

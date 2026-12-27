@@ -1870,6 +1870,7 @@ bool EtaRanks(Want@ w)
 // and feeding those into the ladder inflates the economy with income that will
 // never arrive (measured on the first probe -- a vehicle plant's capability gain
 // entered as metal/s and reached the target in 83s against a mex's 280).
+float gEtaKeptK = 1.f;
 float DPowerOf(Want@ w, int d)
 {
 	// A GUARD ADDS THE STREAM IT KEEPS: the plan reads every extractor as standing for good, so the share raiders
@@ -1877,7 +1878,7 @@ float DPowerOf(Want@ w, int d)
 	// value while open economy rows read above it, and no hand started one while energy was owed (12-16: 5.8 extractors
 	// lost a game by minute 10, 85% with no tower near)
 	if (w.kind == WK_PROTECT)
-		return (w.keptM > 0.f) ? w.keptM : 0.f;
+		return (w.keptM > 0.f) ? (w.keptM * gEtaKeptK) : 0.f;
 	if (w.kind == WK_MEX)
 		return (w.gain > 0.f) ? w.gain : SpotM();
 	if (w.kind == WK_MEXUP) {
