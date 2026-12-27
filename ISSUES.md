@@ -217,6 +217,17 @@ second estimate overruled the price 3 times in 67. One game.
   Log line `apex: site-underfoot`. Needs the new DLL.
 - [ ] Seen in a game.
 
+### 16. An advanced lab with nothing to build is not sold
+
+Seen on the economy player: the T2 bot lab finished its constructors and stood idle, while its 2,600 metal would nearly
+pay for the advanced air plant. Only plants in a lane, walled in with a twin, or in a gantry's way were ever sold.
+
+- [x] An idle plant is priced: its metal, against the energy and build work to raise it again, weighed by the chance it is
+  needed again, which falls as its idle time grows. A T2 lab becomes worth selling after about five idle minutes. A plant
+  that is our only way to one we do not have yet (the basic air plant, before the advanced one) is kept.
+  Log line `apex: plant-idle-sale`. Check: `idle_adv_lab_share`.
+- [ ] Measured, and not bought back.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.

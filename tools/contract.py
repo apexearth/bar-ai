@@ -1461,6 +1461,27 @@ def flying_con_share_neg(s: Seat):
     return -air / every if every else None
 
 
+ADV_LAB = re.compile(r"^(arm|cor|leg)(alab|avp|aap|asy|amsub)$")
+
+
+def idle_adv_lab_share(s: Seat):
+    """12-26: an advanced lab with nothing to build should be sold, its metal pays for the next plant. Share of advanced
+    lab kinds standing, after minute 12, whose kind stood five minutes earlier too and made nothing in between."""
+    idle = every = 0
+    snaps = {f: {u for u, _, _ in b if ADV_LAB.match(u)} for f, b in s.bld_snaps.items()}
+    frames = sorted(snaps)
+    for f in frames:
+        if f < 12 * 1800:
+            continue
+        before = [g for g in frames if g <= f - 9000]
+        if not before:
+            continue
+        for lab in snaps[f] & snaps[before[-1]]:
+            every += 1
+            idle += not any(plant == lab and f - 9000 <= g <= f for g, _, plant in s.built)
+    return idle / every if every else None
+
+
 def opening_bodies_neg(s: Seat):
     """12-26: the opening army is a few heavy bots where the same metal buys three times as many light ones, which guard
     more of the base. Armed ground units ever built by minute 6 per 1,000 metal of them, negated (a basic fast bot
@@ -2212,6 +2233,7 @@ CHECKS = [
     ("opening army bodies per 1000 metal (neg)", opening_bodies_neg, "mean", 1.0, None),
     ("fusions standing before the first advanced one", fusions_before_advanced, "mean", 0.5, 2.0),
     ("anti-nukes and new reactors we took down ourselves", working_buildings_eaten, "mean", 0.1, 0.0),
+    ("advanced labs standing with nothing to build", idle_adv_lab_share, "mean", 0.05, None),
     ("late constructors that fly (neg)", flying_con_share_neg, "mean", 0.05, None),
     ("log peak cons per income", cons_peak, "mean", 0.10, None),
     ("advanced lab copies before the gantry", adv_copies_before_gantry, "mean", 0.25, 0.0),  # central build brain

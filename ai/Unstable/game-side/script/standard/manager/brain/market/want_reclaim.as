@@ -1346,6 +1346,82 @@ float PlantEnclosure(CCircuitUnit@ f)
 	return enc;
 }
 
+int gNextIdlePlantLog = 0;
+array<int> gOnlyWayAt(32001, -1);
+array<bool> gOnlyWay(32001, false);
+// A plant not standing yet that only f's constructors could start: f is certain to be needed again.
+bool OnlyWayToPlant(CCircuitUnit@ f)
+{
+	array<bool> ours(uint(Catalog::gDefCount + 1), false);
+	array<int> hands;
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		if ((gWorkers[i] is null) || (gWorkers[i].circuitDef is null))
+			continue;
+		const int wd = int(gWorkers[i].circuitDef.id);
+		if ((wd > 0) && (wd <= Catalog::gDefCount) && !ours[wd]) {
+			ours[wd] = true;
+			hands.insertLast(wd);
+		}
+	}
+	for (uint i = 0; i < Factory::gFacUnits.length(); ++i) {
+		CCircuitUnit@ g = Factory::gFacUnits[i];
+		if ((g is null) || (g is f) || (g.circuitDef is null))
+			continue;
+		const array<int>@ gb = Catalog::BuildsOf(int(g.circuitDef.id));
+		for (uint q = 0; q < gb.length(); ++q) {
+			const int wd = gb[q];
+			if ((wd > 0) && (wd <= Catalog::gDefCount) && Catalog::gBuilder[wd] && !ours[wd]) {
+				ours[wd] = true;
+				hands.insertLast(wd);
+			}
+		}
+	}
+	array<bool> reach(uint(Catalog::gDefCount + 1), false);
+	for (uint i = 0; i < hands.length(); ++i) {
+		const array<int>@ hb = Catalog::BuildsOf(hands[i]);
+		for (uint q = 0; q < hb.length(); ++q) {
+			if ((hb[q] > 0) && (hb[q] <= Catalog::gDefCount))
+				reach[hb[q]] = true;
+		}
+	}
+	const int fd = int(f.circuitDef.id);
+	const array<int>@ fb = Catalog::BuildsOf(fd);
+	for (uint i = 0; i < fb.length(); ++i) {
+		const int wd = fb[i];
+		if ((wd <= 0) || (wd > Catalog::gDefCount) || !Catalog::gBuilder[wd] || ours[wd])
+			continue;
+		const array<int>@ wb = Catalog::BuildsOf(wd);
+		for (uint q = 0; q < wb.length(); ++q) {
+			const int p = wb[q];
+			if ((p > 0) && (p <= Catalog::gDefCount) && (p != fd) && Catalog::gAvailable[p] && !Catalog::gMobile[p]
+				&& (Catalog::gBuildsList[p].length() > 0) && !reach[p] && (gOwnCount[p] == 0) && LineReaches(p))
+				return true;
+		}
+	}
+	return false;
+}
+
+// A PLANT WITH NOTHING TO BUILD IS METAL STANDING STILL. Selling it brings its metal; needed again, it costs the energy
+// and the build work to raise it once more. The chance it is needed within the horizon falls as its idle time grows.
+float IdlePlantGain(CCircuitUnit@ f, float ePM, float hz)
+{
+	const float idleS = float(Brain::PlantIdleS(f.id));
+	if (idleS <= 0.f)
+		return 0.f;
+	const int d = int(f.circuitDef.id);
+	const float again = Catalog::gCostE[d] * ePM + Catalog::gBuildTime[d] * (7.f / 80.f);
+	const float stays = idleS / (idleS + hz);
+	const float net = Catalog::gCostM[d] * stays - again * (1.f - stays);
+	const int id = int(f.id);
+	if ((net <= 0.f) || (id < 0) || (id >= int(gOnlyWayAt.length())))
+		return 0.f;
+	if ((gOnlyWayAt[id] < 0) || (ai.frame - gOnlyWayAt[id] > 10 * SECOND)) {
+		gOnlyWayAt[id] = ai.frame;
+		gOnlyWay[id] = OnlyWayToPlant(f);
+	}
+	return gOnlyWay[id] ? 0.f : (net / hz);
+}
+
 Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 {
 	Want w;
@@ -1841,6 +1917,8 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 	// want at the rim priced by that room; once a freer twin stands, the
 	// walled one is the reclaim. Neither retires the def.
 	bool moving = false;
+	CCircuitUnit@ idlePlant = null;
+	float idleGain = 0.f;
 	if (!EcoDangerNear()) {
 		for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 			CCircuitUnit@ f = Factory::gFacUnits[fi];
@@ -1884,6 +1962,30 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 						moving = false;
 					}
 					continue;
+				}
+			}
+			if (!LineWorking(f) && !ReclaimClaimed(f.id, unit.id)) {
+				const AIFloat3 ip = f.GetPos(ai.frame);
+				const float ig = IdlePlantGain(f, ePM, hz) * ReachVictimMul(unit, ip, fd);
+				if (ig > 0.f) {
+					const float ispeed = Catalog::gSpeed[int(unit.circuitDef.id)];
+					const float iwalk = (ispeed > 1.f) ? (unit.GetPos(ai.frame).distance2D(ip) / ispeed) : 60.f;
+					const float iv = ig / (1.f + (iwalk + Catalog::gCostM[fd] / 90.f) * wageR);
+					if (ai.frame >= gNextIdlePlantLog) {
+						gNextIdlePlantLog = ai.frame + 30 * SECOND;
+						AiLog(Factory::T() + "apex: plant-idle-sale t=" + ai.teamId + " " + f.circuitDef.GetName()
+							+ " #" + f.id + " idle=" + Brain::PlantIdleS(f.id) + " gain=" + formatFloat(ig, "", 0, 2)
+							+ " v=" + formatFloat(iv, "", 0, 3) + " best=" + formatFloat(bestValue, "", 0, 3));
+					}
+					if (iv > bestValue) {
+						bestValue = iv;
+						@best = f;
+						bestDef = fd;
+						moving = false;
+						@idlePlant = f;
+						idleGain = ig;
+						continue;
+					}
 				}
 			}
 			if (AirPlant(fd) || (Catalog::gBuildsList[fd].length() == 0))
@@ -1999,7 +2101,8 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 	@w.def = Catalog::Def(bestDef);
 	w.pos = gp;
 	w.spotId = int(best.id);
-	w.gain = RetireGain(best, bestDef, ePM, hz, (best is bestLostFor) ? bestLostM : 0.f);
+	w.gain = (best is idlePlant) ? idleGain
+			: RetireGain(best, bestDef, ePM, hz, (best is bestLostFor) ? bestLostM : 0.f);
 	w.mCost = 1.f;
 	w.tCost = (walkSec + Catalog::gCostM[bestDef] / 90.f) * wageR;
 	w.value = bestValue;
