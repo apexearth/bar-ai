@@ -219,3 +219,11 @@ taken out of the army figure:
 - Extractor projects still end failed more often than done (72-105 failed to 62-71 done by minute 14), 21-26 s each.
 - The same ratio gives any economy start that brings nothing most of the best start's score; only the lab case is
   changed so far.
+
+### brj52: a per-spot raid record (`brain-exp-spotrec`, 6c6f4a83), not merged
+
+Four seeds: ahead 3 of 4 at minute 24 (income 480 to 523, one seed collapsed), extractors at minute 12 29.3 against
+the 30.5 bar, guns started by minute 20 247 (brj44 270), finished extractor deaths 224/149 (brj44 247/200), their
+gun-minutes on our ground 35.5. The record works as built (9-20 spots a seat, factors 0.39-2.03) and moves nothing
+that was aimed at: on seed 4 raiders took 18 home-third extractors by minute 16 (brj48 26, brj39 12, release 5),
+defence was 4.2k at minute 12, and the seats still started ten advanced labs.
