@@ -961,6 +961,58 @@ def no_converter_minutes(s: Seat):
     return _none_standing_minutes(s, CONVERTER)
 
 
+OLD_GENERATOR = re.compile(r"^(arm|cor|leg)(solar|win|advsol)$")
+REACTOR = re.compile(r"^(arm|cor|leg)\w*fus\w*$")
+
+
+def _standing(r: dict) -> dict[str, int]:
+    return {k: int(v) for k, _, v in (it.partition(":") for it in (r.get("unitCount") or "").split(",")) if v}
+
+
+def old_generators_standing(s: Seat):
+    """12-26, a v0.5.29 online game: solars, advanced solars and winds stay up long after a fusion makes them obsolete,
+    and hold the ground the next reactor needs. How many stand on average, from five minutes after the first reactor
+    stands."""
+    first, counts = None, []
+    for r in s.stats:
+        have = _standing(r)
+        if first is None and any(REACTOR.match(u) for u in have):
+            first = r["frame"]
+        if first is not None and r["frame"] >= first + 9000:
+            counts.append(sum(n for u, n in have.items() if OLD_GENERATOR.match(u)))
+    return sum(counts) / len(counts) if counts else None
+
+
+def energy_full_metal_short(s: Seat):
+    """The same game: energy fills its bank while metal is short, and no converter is built to turn one into the other.
+    Share of snapshots from minute 10 with the energy bank over 90% full and the metal bank under a quarter."""
+    late = [r for r in s.stats if r["frame"] >= 18000 and r.get("eStore", 0) > 0 and r.get("mStore", 0) > 0]
+    if not late:
+        return None
+    return sum(r["eNow"] >= 0.9 * r["eStore"] and r["mNow"] < 0.25 * r["mStore"] for r in late) / len(late)
+
+
+def turrets_idle_late(s: Seat):
+    """The same game: nano turrets stand with nothing to do while more are ordered. Mean share of the seat's turrets
+    not building, from minute 15, over snapshots with at least ten."""
+    late = [r for r in s.stats if r["frame"] >= 27000 and r.get("passive", 0) >= 10]
+    return sum(1 - r.get("passiveBusy", 0) / r["passive"] for r in late) / len(late) if late else None
+
+
+SILO = re.compile(r"^(arm|cor|leg)silo$")
+
+
+def silos_apart(s: Seat):
+    """The same game: nuke silos stand scattered over the base with open ground between them. Share of the seat's silos
+    with no other within one footprint and a half (168), in the last snapshot with two or more."""
+    for f in sorted(s.bld_snaps, reverse=True):
+        at = [(x, z) for u, x, z in s.bld_snaps[f] if SILO.match(u)]
+        if len(at) >= 2:
+            return sum(all(math.dist(a, b) > 168 for j, b in enumerate(at) if j != i)
+                       for i, a in enumerate(at)) / len(at)
+    return None
+
+
 BASIC_MEX = re.compile(r"^(arm|cor|leg)mex$")
 
 
@@ -2927,6 +2979,13 @@ def cons_peak(s: Seat):
     return math.log(cons / inc) if cons > 0 and inc > 0 else None
 
 
+def constructors_standing_late(s: Seat):
+    """12-26, a v0.5.29 online game: 150-200 constructors stood on three of five seats, where a player keeps about ten.
+    Mean constructors standing (rez bots not counted), from minute 20."""
+    late = [r["conT1"] + r["conT2"] for r in s.stats if r["frame"] >= 36000 and "conT1" in r and "conT2" in r]
+    return sum(late) / len(late) if late else None
+
+
 def _stalled_share(s: Seat, key: str):
     rows = [r for r in s.stats if r["frame"] >= 5 * 1800 and "resSamp" in r]
     if len(rows) < 2:
@@ -3876,6 +3935,10 @@ CHECKS = [
     ("opposing gantry metal per heavy gun standing at the end", foe_gantry_metal_per_heavy_gun, "mean", 2000.0, None),
     ("defence under half its target while buildings die", defence_short_minutes, "mean", 0.10, 0.0),
     ("minutes 2-10 without a constructor", no_constructor_minutes, "mean", 0.5, 0.0),  # builders that can make units make none
+    ("old generators beside a fusion", old_generators_standing, "mean", 3.0, 0.0),
+    ("nano turrets idle, minute 15 on", turrets_idle_late, "mean", 0.05, 0.0),
+    ("silos standing apart", silos_apart, "mean", 0.10, 0.0),
+    ("energy bank full, metal short", energy_full_metal_short, "mean", 0.05, 0.0),
     ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
     ("wiped bomber runs", wing_wiped_runs, "mean", 0.15, 0.0),       # share; the release alone spans 0.40-0.57 on the same seeds
     ("runs turned back", runs_turned_back, "mean", 0.25, 0.0),       # "we turn around and we just run"
@@ -3904,6 +3967,7 @@ CHECKS = [
     ("strike metal lost in known anti-air, wing outweighed", air_into_known_aa, "mean", 0.05, 0.0),
     ("ground given up share", ground_given_up, "mean", 0.05, 0.0),   # "falling back ... tight into your base ... slow death"
     ("anomalous seats", anomalous_seat, "mean", 0.10, 0.0),          # "acts dramatically different"
+    ("constructors standing, minute 20 on", constructors_standing_late, "mean", 5.0, 10.0),
     ("log peak cons per income", cons_peak, "mean", 0.10, None),
     ("advanced lab copies before the gantry", adv_copies_before_gantry, "mean", 0.25, 0.0),  # central build brain
     ("first gantry order minute", gantry_order_minute, "median", 1.0, None),

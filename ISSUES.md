@@ -10,6 +10,7 @@ unproven. `python tools/trial_report.py` after his games.
 
 | Issue | Since | In one line |
 |---|---|---|
+| [beta-carries-release-issues](issues/beta-carries-release-issues.md) | 12-27 | six of the release's late-game issues read present on the beta (old generators standing, energy full with metal short, no advanced fusion, T1 bombers, hover plants on Comet, constructors late); the planner-side fixes are to do |
 | [zone-memory-forgets-buildings-off-grid](issues/zone-memory-forgets-buildings-off-grid.md) | 12-09 | the installed zone helper forgets an enemy building seen between 10-s building samples once it leaves sight (16% of known buildings by min 15 in his Seven Rivers); fix is the `--absent-grid` flag for grid-trained models, 192 keeps the old rule |
 | [chat-replies-stop-when-lowest-seat-dies](issues/chat-replies-stop-when-lowest-seat-dies.md) | 12-08 | in v0.5.25 the !apex commands still act but nobody answers once the lowest-numbered Apex seat is dead; fixed in the next build |
 | [armed-units-stand-without-orders](issues/armed-units-stand-without-orders.md) | 12-08 | armed units under the army model sit with no command for long stretches (47-67% of armed unit-seconds in a Flats 4v4, both layers), some in enemy range; in what he hosts |
