@@ -424,3 +424,13 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
 - **What still fails them** (brj83 s3, extractor task deaths in the DLL, whole game): 39 the frame was killed, 37
   with no reason noted (one caller, offset 11a994; 10 on spots that never held an extractor, 15 where a team-mate's
   once stood), 26 aborted by script, 6 the hand retreated hurt. Not one cause; the unnoted caller is being named.
+  Named: `CBMexTask::Reevaluate` closing a claim whose spot lies in a team-mate's building zone. The spot table
+  already leaves such spots out (`MexAllyBlocked`), so these are spots that became a team-mate's during the walk.
+- `brain-exp-zoneally` (ec3570c5, brj84, C++): the zone close removed. Dropped: ahead 0 of 4, minute-24 income
+  1,643 to 3,235, extractors finished in minutes 10-24 57 to their 119, and the same claims close one test later
+  on a team-mate's extractor or frame in range (141 in four games; 155 zone closes in brj83).
+- Standing after four extractor trials: brj83 (`brain-exp-xfhold`) is the best build, minute-24 income 1,279 ->
+  1,801 against ~3,300, and the gap after minute 12 is not extractor jobs: we lose 130-155k of buildings in
+  minutes 12-24 to their 5-22k, and in brj83 s3 15 constructors in minutes 8-12 to their 5, 12 of ours on
+  extractor claims between a fifth and three fifths of the way across, to raiders and infantry.
+  Queued: brj83 with the learned army off, to split army control from what the planner builds.
