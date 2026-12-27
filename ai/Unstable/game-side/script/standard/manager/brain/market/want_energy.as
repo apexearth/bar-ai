@@ -94,7 +94,7 @@ float RingSave(int d, float gM, int batchN, float crewBP, float bareS)
 	const float eA = EtaEnergyAvail();
 	const float P = EcoPowerM();
 	const float fleet = EffBP(0.f);
-	for (int k = 4; ; k *= 2) {
+	for (int k = 4; k < 1024; k *= 2) {
 		const float n = float(k);
 		const float ringS = n * StepSec(nd, costM, P, Eco::MCur() / n, fleet, eA);
 		const float s = EtaWithN(d, gM, 0.f, false, batchN, crewBP, n * Catalog::gBuildPower[nd], ringS, n * costM);
@@ -115,6 +115,7 @@ float RingShortBP(int d, const AIFloat3& in at)
 }
 array<float> gGenPlanS(ai.GetDefCount() + 1, 0.f);     // this election's seconds and latency per generator
 array<float> gGenPlanLat(ai.GetDefCount() + 1, 0.f);
+array<int> gGenPlanAt(ai.GetDefCount() + 1, -1);
 
 int gGenHeldLogAt = 0;
 // The crew a generator's site would get, and the turrets reaching it, in build power.
@@ -475,6 +476,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			gGenPlanLat[d] = gLadderLatS;
 			const float s = walkSec + bareS - (BigEcoDef(d) ? RingSave(d, gM, batchN, crewBP, bareS) : 0.f);
 			gGenPlanS[d] = s;
+			gGenPlanAt[d] = ai.frame;
 			Perf::Add("en.eta", _tEt);
 			if ((etaD < 0) || (s < etaS)) {
 				etaS = s;
@@ -511,7 +513,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 		@w.def = Catalog::Def(etaD);
 		w.pos = etaSite;
 	} else if (etaOn && (etaD > 0) && (w.def !is null) && (int(w.def.id) != etaD)) {
-		const float mktS = gGenPlanS[int(w.def.id)];
+		const float mktS = (gGenPlanAt[int(w.def.id)] == ai.frame) ? gGenPlanS[int(w.def.id)] : ETA_BIG;
 		// A TIE GOES TO THE MARKET. The ladder's seconds carry a per-order
 		// latency guess on every rung of the plan; a reactor it calls sooner
 		// by less than that guess is not sooner (measured: fusion 7800 s

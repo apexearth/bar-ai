@@ -570,6 +570,21 @@ float AntiPreventsM(const AIFloat3 &in at)
 	return m;
 }
 
+// ...and what only the one at `at` covers.
+float AntiHoldsM(const AIFloat3& in at)
+{
+	const float r = ai.GetTunable("apex_antinuke_r", TUNE_ANTINUKE_R);
+	float m = 0.f;
+	for (uint i = 0; i < gOwnBig.length(); ++i) {
+		if ((gOwnBig[i] is null) || (gOwnBig[i].circuitDef is null))
+			continue;
+		const AIFloat3 p = gOwnBig[i].GetPos(ai.frame);
+		if (OnMap(p) && (p.distance2D(at) < r) && (ProtCoverCount(PROT_ANTINUKE, p, r) <= 1))
+			m += Catalog::gCostM[int(gOwnBig[i].circuitDef.id)];
+	}
+	return m;
+}
+
 // A second anti-nuke belongs over ground the first one does not reach.
 int gDeepAt = -1;
 float gDeepM = 0.f;

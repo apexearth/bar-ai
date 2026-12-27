@@ -516,16 +516,38 @@ void FacExitWatch()
 // 5 plants per game stayed penned ~10 minutes). A plant's path is reserved as it rises, but laid over what already
 // stands -- turret rings above all -- so those are eaten (ours) or asked for (one per teammate per pass: crowd9, a
 // gantry waited 4 minutes behind asks to other seats), and the
-// reservation then refuses them being rebuilt. Never a plant or an extractor, and never a building dearer than the
-// dearest ground plant it frees.
+// reservation then refuses them being rebuilt. Never a plant or an extractor, and nothing that costs us more to lose
+// than the production its lane is expected to hold up.
 const int XP_STEP = 5 * SECOND;   // one ask per teammate per pass bounds how fast a teammate's ring is cleared
 int gXpNextAt = 0;
 int gXpOwn = 0, gXpAsked = 0, gXpSkipped = 0, gXpAllyEat = 0;
 
-bool XpEatable(int bd, float plantCost)
+// A building on a lane shuts it only sometimes: 7% of 180 door checks over four seats (12-26, 32 minutes).
+const float XP_SHUT_SHARE = 0.07f;
+
+// Metal of production a plant's way out is worth keeping open.
+float ExitHeldM(float flow, bool jammed)
+{
+	const float h = ai.GetTunable("apex_reclaim_amort", TUNE_RECLAIM_AMORT);
+	return flow * ((h > 1.f) ? h : 300.f) * (jammed ? 1.f : XP_SHUT_SHARE);
+}
+
+// Metal lost with a building: itself, what it makes until it stands again, and for an anti-nuke facing a silo, all that
+// it alone covers.
+float ExitLossM(int bd, const AIFloat3& in at)
+{
+	const float downS = Catalog::BuildSecondsAt(bd, Market::EffBP(0.f));
+	float m = Catalog::gCostM[bd] + downS * (Catalog::gMakeE[bd] * Market::EPrice()
+			+ Catalog::gConvCapacity[bd] * Catalog::gConvRatio[bd]);
+	if (Catalog::gAntiNuke[bd] && (EnemyNukeSilos() > 0))
+		m += Market::AntiHoldsM(at);
+	return m;
+}
+
+bool XpEatable(int bd, const AIFloat3& in at, float heldM)
 {
 	return Catalog::ValidId(bd) && (Catalog::gBuildsList[bd].length() == 0) && (Catalog::gExtractsM[bd] <= 0.f)
-		&& !Catalog::gNeedGeo[bd] && (Catalog::gCostM[bd] <= plantCost);
+		&& !Catalog::gNeedGeo[bd] && (ExitLossM(bd, at) <= heldM);
 }
 
 void ExitPathClear()
@@ -549,6 +571,7 @@ void ExitPathClear()
 			plantId = f.id;
 		}
 	}
+	const float heldM = ExitHeldM(flow, gYpPlant.find(plantId) >= 0);
 	string ate;
 	array<int> askedTeams;   // one ask per teammate per pass: its board holds one
 	int own = 0, ally = 0, skip = 0;
@@ -557,12 +580,12 @@ void ExitPathClear()
 	// share, the next 1/(N-1) of what is left -- instead of the whole ring on the first and the rest waiting a pass.
 	int left = 0;
 	for (uint i = 0; i + 4 < b.length(); i += 5)
-		if (XpEatable(int(b[i + 2]), plantCost))
+		if (XpEatable(int(b[i + 2]), AIFloat3(b[i], 0.f, b[i + 1]), heldM))
 			++left;
 	for (uint i = 0; i + 4 < b.length(); i += 5) {
 		const int bd = int(b[i + 2]);
 		const int team = int(b[i + 4]);
-		if (!XpEatable(bd, plantCost)) {
+		if (!XpEatable(bd, AIFloat3(b[i], 0.f, b[i + 1]), heldM)) {
 			++skip;
 			continue;
 		}
@@ -599,7 +622,7 @@ void ExitPathClear()
 	gXpAsked += ally;
 	gXpSkipped += skip;
 	AiLog("apex: exitpath-clear t=" + ai.teamId + " on=" + (b.length() / 5) + " own=" + own + " asked=" + ally
-		+ " kept=" + skip + " ate=" + (ate.isEmpty() ? " none" : ate));
+		+ " kept=" + skip + " held=" + int(heldM) + " ate=" + (ate.isEmpty() ? " none" : ate));
 }
 
 array<int> gFxPenPlant;    // a plant found penned
@@ -640,12 +663,22 @@ void FacExitCure(CCircuitUnit@ f, const AIFloat3& in stop, const AIFloat3& in do
 	array<float>@ al = ai.GetAllyStructsNear(stop, 160.f);
 	// the turrets split over every blocker at the stop, ours and a teammate's (see ExitPathClear)
 	int left = 0;
+	float lossM = 0.f;
 	for (uint i = 0; (own !is null) && (i < own.length()); ++i)
-		if ((own[i] !is null) && (own[i].circuitDef !is null) && !(own[i] is f) && CureEatable(int(own[i].circuitDef.id)))
+		if ((own[i] !is null) && (own[i].circuitDef !is null) && !(own[i] is f) && CureEatable(int(own[i].circuitDef.id))) {
 			++left;
+			lossM += ExitLossM(int(own[i].circuitDef.id), own[i].GetPos(ai.frame));
+		}
 	for (uint i = 0; (al !is null) && (i + 4 < al.length()); i += 5)
-		if (CureEatable(int(al[i + 2])))
+		if (CureEatable(int(al[i + 2]))) {
 			++left;
+			lossM += ExitLossM(int(al[i + 2]), AIFloat3(al[i], 0.f, al[i + 1]));
+		}
+	if (lossM > ExitHeldM(flow, true)) {
+		AiLog("apex: fac-exit-cure t=" + ai.teamId + " " + f.circuitDef.GetName() + "#" + f.id + " kept loss="
+			+ int(lossM) + " held=" + int(ExitHeldM(flow, true)));
+		return;
+	}
 	for (uint i = 0; (own !is null) && (i < own.length()); ++i) {
 		CCircuitUnit@ b = own[i];
 		if ((b is null) || (b.circuitDef is null) || (b is f) || !CureEatable(int(b.circuitDef.id)))

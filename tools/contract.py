@@ -56,6 +56,7 @@ class Seat:
         self.cost: dict[str, float] = {}                # unit name -> metal, from this game's death lines
         self.start: tuple[float, float] | None = None   # the commander's first army snapshot
         self.built: list[tuple[int, str, str]] = []      # (frame, unit, plant) from [BARAI_PROD]
+        self.unhurt_gone: list[tuple[str, int]] = []     # (unit, frames it stood), finished, gone with no damage taken
 
 
 KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
@@ -86,6 +87,12 @@ def load(match: Path) -> list[Seat]:
     cost_of: dict[str, float] = {}
     with open(match / "infolog.txt", errors="replace") as fh:
         for raw in fh:
+            if "[BARAI_LIFE]" in raw:
+                r = dict(re.findall(r"(\w+)=(\S+)", raw.split("[BARAI_LIFE]")[1]))
+                if (r.get("end") == "died" and int(r["team"]) in seats and int(r["finished"]) > 0
+                        and float(r["takenM"]) <= 0.0):
+                    seats[int(r["team"])].unhurt_gone.append((r["unit"], int(r["frame"]) - int(r["finished"])))
+                continue
             if raw.startswith("[") and "[BARAI_ARMY]" in raw:
                 a = ARMY_LINE.search(raw)
                 if a and int(a.group(2)) in seats:
@@ -1427,6 +1434,16 @@ def fusions_before_advanced(s: Seat):
     return float(most) if most >= 2 else None
 
 
+ANTINUKE = re.compile(r"^(armamd|corfmd|legabm)$")
+
+
+def working_buildings_eaten(s: Seat):
+    """12-26: our own hands take down an anti-nuke with nothing in its place, or a reactor within two minutes of finishing.
+    Counts both, gone without a scratch."""
+    return float(sum(1 for u, stood in s.unhurt_gone if ANTINUKE.match(u)
+                     or (stood < 3600 and (FUSION.match(u) or ADV_FUSION.match(u)))))
+
+
 def opening_bodies_neg(s: Seat):
     """12-26: the opening army is a few heavy bots where the same metal buys three times as many light ones, which guard
     more of the base. Armed ground units ever built by minute 6 per 1,000 metal of them, negated (a basic fast bot
@@ -2177,6 +2194,7 @@ CHECKS = [
     ("constructor time lost on walks never finished", constructor_walks_lost, "mean", 0.05, 0.10),
     ("opening army bodies per 1000 metal (neg)", opening_bodies_neg, "mean", 1.0, None),
     ("fusions standing before the first advanced one", fusions_before_advanced, "mean", 0.5, 2.0),
+    ("anti-nukes and new reactors we took down ourselves", working_buildings_eaten, "mean", 0.1, 0.0),
     ("log peak cons per income", cons_peak, "mean", 0.10, None),
     ("advanced lab copies before the gantry", adv_copies_before_gantry, "mean", 0.25, 0.0),  # central build brain
     ("first gantry order minute", gantry_order_minute, "median", 1.0, None),

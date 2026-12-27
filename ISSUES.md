@@ -166,6 +166,45 @@ block that grows in one direction with converters on one side and advanced fusio
 For comparison, 60 player games on Supreme Isthmus: by minute 5 players who open with bots spend 20% of bot metal on
 fast bots (median 8%), half on Thugs and rocket bots, 12% on Centurions. Ours: 33% and 24%. BARb hard: 41% and 15%.
 
+## From the watch game of 12-26 (efb2169f vs v0.5.29, Isthmus 4v4, both +50, Armada; read at minute 30)
+
+Advanced fusions at minute 30: ours 2, 3, 1, 2 a seat, the release none; ours stood 0-1 plain fusions before the first. The
+second estimate overruled the price 3 times in 67. One game.
+
+### 12. Our own hands take down working anti-nukes and reactors
+
+- [x] Cause. The rule that clears a ground plant's way out took anything on the lane cheaper than the plant, whether or
+  not a unit was held up. It took a seat's only anti-nuke at minute 28, and a teammate's fusion 15 seconds after it was
+  finished. It is in v0.5.29.
+- [x] Check: "anti-nukes and new reactors we took down ourselves".
+- [x] Fix. A building goes only when what is lost (its metal, its output until rebuilt, and for an anti-nuke facing a
+  silo all that it alone covers) is under the production the lane is expected to hold up: all of it when the plant is
+  jammed, 7% otherwise (13 of 180 door checks found a plant shut).
+- [ ] Measured.
+
+### 13. Constructors walk when they should fly
+
+- [ ] At minute 30: 60, 96, 46 and 58 ground constructors a seat, 3 flying ones in all, though every seat has an air
+  plant. The need is one count for both kinds and the ground labs fill it first; nothing charges a walker for the time
+  it takes to arrive or for the traffic it makes. Same root as issue 10.
+- [ ] With enough flying ones, ground ones are worth more as metal. Follows from the same price.
+
+### 14. The advanced air plant comes late, and second advanced ground labs come first
+
+- [ ] One of four seats had one by minute 30. Second advanced bot and vehicle labs were bought for the constructor or
+  tank they would make next; the air plant is not credited with constructors that arrive sooner. Perhaps also: once a
+  gantry stands, an advanced ground lab is worth more as metal.
+
+### 15. Too few fighters
+
+- [ ] 9-33 basic fighters a seat in 31 minutes, no advanced ones. The fighter want reads their air seen now, which was
+  none, so it asked for none.
+
+### 9, again. Silos still stand apart
+
+- [ ] The constructor that finished one silo stands on the next one's ground, and the library moves the silo (asked
+  edge to edge, placed 80 off) where the constructor could step aside. Needs a library build.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.
