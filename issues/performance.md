@@ -159,3 +159,7 @@ brj78), of it scoring every project per hand 4.5 over 197k scores. Lines with re
 the factory exit path check 0.85 s over 1,396 calls (0.6 ms each), the enemy anchor read 0.29, the reclaim scan
 0.21, reach slack 0.20, the team army sum 0.25. No script line is worth a tenth of the gap; the ladder walk is
 the largest single piece of a round.
+**brj97 (the walk reads each rung's lathe record and buildability once, merged):** ladder 100 to 71 us a call,
+pricing 88 to 66, plannerpush 52.0 s (55.1), the first game under the slice's 54-56: a round is 1.22 s in minutes
+0-5 and 1.92 in 5-10, inside the tick, then 2.5-3.1. Rounds per seat 721/571/451/556. Worst minute 0.570 at
+1,280 units (brj95 0.666 at 1,206).
