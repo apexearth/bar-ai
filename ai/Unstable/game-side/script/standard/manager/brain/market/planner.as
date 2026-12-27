@@ -516,6 +516,7 @@ float PnArmyGainAt(int d, float rate)
 }
 
 const float PN_MULT_MIN = 0.35f, PN_MULT_MAX = 2.f;   // the budget's own bounds (budget.as)
+float gPnDefK = 1.f;
 array<float> gPnShare(PN_GROUPS, 0.f);
 array<float> gPnTarget(PN_GROUPS, 0.f);
 // TOWERS, SENSORS AND ANTI-AIR ARE WORTH THE LOSS THEY PREVENT, which their own value already prices: pushed again for
@@ -535,6 +536,14 @@ void PnRowMults()
 			continue;
 		gPnShare[g] = Brain::ShareOf(Brain::Cat(g));
 		gPnTarget[g] = Brain::TargetShare(Brain::Cat(g));
+		// THE DEFENCE SHARE IS OWED AT THE ATTACK RATE MEASURED, as the holding the election buys toward is sized
+		// (DefenceTarget): the table's share assumes the prior's rate. Read at the prior, four seats stood 65 guns by
+		// minute 10 with nothing attacking (v0.5.29 30); with the weight on time saved alone they stood 19 by minute 4
+		// under attack to its 62, and lost 54k of buildings in minutes 12-24 to its 17k (4v4 Comet, 12-27)
+		if (g == int(Brain::DEFENCE)) {
+			gPnDefK = DefMeasuredOn() ? DefMeasuredPressure(DefMeasuredMean()) : 1.f;
+			gPnTarget[g] *= gPnDefK;
+		}
 		sh += gPnShare[g];
 		tg += gPnTarget[g];
 	}
@@ -1521,7 +1530,9 @@ void PnScaleOne(PnProj@ p)
 	} else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
 		// a gun's site ranks by the stream it keeps, which is the time its plan saves (DPowerOf)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
-				? PnUnlockSv(p, p.eta) : (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) + p.svA);
+				? PnUnlockSv(p, p.eta)
+				: ((g == int(Brain::DEFENCE)) ? (p.rowM * PnEtaRef(0.f) / p.eta)
+					: (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) + p.svA));
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
@@ -4454,7 +4465,9 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	// an economy project's walk is seconds added to the ladder's time to target, as the election's ETA pick read it
 	const bool onLadder = (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f);
 	// a plant's weight is the army row's, on its whole time as before: on the time saved its lab came at 1.5 min for 0.55
-	const bool armyG = PnGroup(w.kind, w.spotId) == int(Brain::ARMY);
+	// ...and a gun's is the defence row's: both are holdings owed against the economy, not time the plan saves
+	const int gW = PnGroup(w.kind, w.spotId);
+	const bool armyG = (gW == int(Brain::ARMY)) || (gW == int(Brain::DEFENCE));
 	const float armyS = armyG ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
 	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS))
@@ -6215,7 +6228,7 @@ void PnLog()
 			if ((PnCat(gPn[k].w) == CAT_DEFENCE) && ((bqI < 0) || (gPn[k].w.value > gPn[bqI].w.value)))
 				bqI = int(k);
 		}
-		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + " bq=" + formatFloat(gPnBestK[CAT_DEFENCE] * 1000.f, "", 0, 2)
+		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + " dk=" + formatFloat(gPnDefK, "", 0, 2) + " bq=" + formatFloat(gPnBestK[CAT_DEFENCE] * 1000.f, "", 0, 2)
 			+ " ref=" + int(PnEtaRef(0.f)) + " base=" + int(gPnEtaBase) + " rowB=" + formatFloat(gPnBest[int(Brain::DEFENCE)] * 1000.f, "", 0, 1)
 			+ " top=" + ((bqI < 0) ? "-" : (KindName(gPn[bqI].w.kind) + ":" + gPn[bqI].w.def.GetName() + ((gPn[bqI].t !is null) ? "*" : "")
 				+ "/v" + formatFloat(gPn[bqI].w.value * 1000.f, "", 0, 2) + "/d" + int(Builder::gHomeSet ? gPn[bqI].w.pos.distance2D(Builder::gHomePos) : -1.f)))
