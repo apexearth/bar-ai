@@ -1185,8 +1185,11 @@ float PnQueueSec()
 	return (over > 0.f) ? (over / gPnBuildM) : 0.f;
 }
 
+int gPnOwedLogAt = 0;
 void PnQueue()
 {
+	int liveN = 0, bareN = 0, oldF = 0, oldD = -1;
+	float bareM = 0.f, bareE = 0.f;
 	gPnOwedM = 0.f;
 	gPnOwedE = 0.f;
 	gPnOwedT = 0.f;
@@ -1201,7 +1204,23 @@ void PnQueue()
 			gPnOwedE += Catalog::gCostE[int(p.w.def.id)] * left;
 			gPnOwedT += Catalog::gBuildTime[int(p.w.def.id)] * left;
 			gPnOwedHands += float(p.hands.length());
+			if (left >= 0.999f) {
+				++bareN;
+				bareE += Catalog::gCostE[int(p.w.def.id)];
+				bareM += Catalog::gCostM[int(p.w.def.id)];
+				if (ai.frame - p.started > oldF) {
+					oldF = ai.frame - p.started;
+					oldD = int(p.w.def.id);
+				}
+			}
+			++liveN;
 		}
+	}
+	if (ai.frame >= gPnOwedLogAt) {
+		gPnOwedLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: pn-owed t=" + ai.teamId + " live=" + liveN + " bare=" + bareN + " owedM=" + int(gPnOwedM)
+			+ " owedE=" + int(gPnOwedE) + " bareM=" + int(bareM) + " bareE=" + int(bareE)
+			+ " oldestBare=" + ((oldD > 0) ? Catalog::Def(oldD).GetName() : "-") + ":" + (oldF / SECOND) + "s");
 	}
 	// THE ARMY'S SHARE IS NOT THE CONSTRUCTORS' TO SPEND: the factory draws from the same income, and with 3,000 metal
 	// of frames open it built 380 metal of army against a 1,500 target while raiders killed the hands.

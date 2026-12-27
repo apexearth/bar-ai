@@ -528,11 +528,6 @@ bool EconReplaced(int d)
 float RetireValue(CCircuitUnit@ unit, CCircuitUnit@ tgt, int d, float ePM,
 		float wage, float hz, float lostM = 0.f)
 {
-	// A JUST-BUILT STRUCTURE IS NEVER OBSOLETE -- same law the con path
-	// already applies via apex_reclaim_age_s, at the window the rebuy
-	// discount runs for. Without it the market eats the plant it just built.
-	if (BuiltYoung(tgt))
-		return 0.f;
 	// An extractor is not a generator to retire, whatever energy a game gives it (Battle Blitz: a mex makes energy
 	// and levels up by itself; 58 levelled extractors were reclaimed in one game as weak generators once a fusion
 	// stood). Its metal is not in this value; replacing an extractor is the upgrade want's business.
