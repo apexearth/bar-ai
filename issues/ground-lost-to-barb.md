@@ -417,3 +417,10 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   usually taken again; in the planner the hand is barred for the frame and the project ends failed.
 - `brain-exp-xfhold` (0412ce15, brj83 queued): the job maker keeps a planner hand on its extractor claim; the
   planner's leave test is what moves it.
+  Result (brj83): none lost outright, ahead 0 of 4, minute-24 income 1,801 to 3,291 (brj82 1,692, brj80 1,279);
+  extractors finished in minutes 10-24 67 to their 126 (brj82 56, brj80 34); hot-site removals of extractor hands
+  0 (brj82 751); projects from minute 12 65 done, 222 failed (brj82 50, 360). Constructors lost by minute 12 130
+  to their 85 (brj82 110 to 73), by minute 24 584 to their 713.
+- **What still fails them** (brj83 s3, extractor task deaths in the DLL, whole game): 39 the frame was killed, 37
+  with no reason noted (one caller, offset 11a994; 10 on spots that never held an extractor, 15 where a team-mate's
+  once stood), 26 aborted by script, 6 the hand retreated hurt. Not one cause; the unnoted caller is being named.
