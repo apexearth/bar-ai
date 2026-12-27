@@ -792,6 +792,18 @@ float PnEtaRef(float wait)
 	const float b = gPnEtaBase + wait;
 	return ((gPnEtaBase < ETA_BIG) && (b < gPnEtaMin)) ? b : gPnEtaMin;
 }
+// A ROW'S WEIGHT IS ON THE TIME ITS PROJECT SAVES against the plan with no start (base), not on its whole time to
+// target: on the whole, a light tower or nano turret that brought the target no nearer scored its row's 1.2-4.7 against
+// the best extractor's 1.0 from minute 1, and with nothing attacking four seats stood 17 towers and 7 nano turrets by
+// minute 5 to v0.5.29's 4 and 2, on 34 extractors to its 44 (eco pair against NullAI, 12-27). The economy's own
+// weight is 1, where this is ref over the time as before.
+float PnRowTime(float rowM, float ref, float base, float time)
+{
+	if ((rowM == 1.f) || !(base < ETA_BIG) || (base <= 0.f))
+		return rowM * ref / time;
+	const float gain = base / time - 1.f;
+	return (ref / base) * (1.f + ((gain > 0.f) ? (rowM * gain) : gain));
+}
 const uint PN_KINDS = uint(CAT_N);
 // A shield stops shells, so it is read on the guns' scale, not on the sensors' it is filed with: a radar at 3,516 per metal set it
 // at 0.07 while long-range guns shelled the base (his Cortex game, 12-17).
@@ -801,8 +813,6 @@ int PnCat(const Want@ w)
 }
 array<float> gPnBestK(PN_KINDS, 0.f);
 array<float> gPnBestKN(PN_KINDS, 0.f);
-// the best value among the towers the plan ranks (those that keep a stream): the scale they are ranked on
-float gPnBestKept = 0.f, gPnBestKeptN = 0.f;
 // the advanced lab a plan may take later: the unstarted one that stands soonest, its head the lab and its first
 // constructor at the lab's lathe (eta.as gEtaDeferLab)
 void PnDeferLab()
@@ -852,7 +862,6 @@ void PnScaleBegin()
 		gPnBestN[g] = 0.f;
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestKN[k] = 0.f;
-	gPnBestKeptN = 0.f;
 	gPnBestAllN = 0.f;
 	gPnEtaD.resize(0);
 	gPnEtaG.resize(0);
@@ -926,8 +935,6 @@ void PnPriceIn(PnProj@ p)
 	const int pc = PnCat(p.w);
 	if ((pc >= 0) && (p.w.value > gPnBestKN[pc]))
 		gPnBestKN[pc] = p.w.value;
-	if ((p.w.kind == WK_PROTECT) && (p.w.keptM > 0.f) && (p.t is null) && (p.w.value > gPnBestKeptN))
-		gPnBestKeptN = p.w.value;
 	p.etaN = ETA_BIG;
 	p.svAN = 0.f;
 	if ((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH) || ((p.w.kind == WK_NANO) && (p.w.spotId != NS_FORT)) || (PnGroup(p.w.kind, p.w.spotId) == int(Brain::ARMY))) {
@@ -1022,7 +1029,6 @@ void PnScaleEnd()
 		gPnBest[g] = gPnBestN[g];
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestK[k] = gPnBestKN[k];
-	gPnBestKept = gPnBestKeptN;
 	gPnBestAll = gPnBestAllN;
 	gPnEtaMin = gPnEtaMinN;
 	gPnEtaBase = gPnEtaBaseN;
@@ -1478,19 +1484,9 @@ void PnScaleOne(PnProj@ p)
 			p.sv += PnRowMultFor(ge, gPnRowC[ge]) * (PnEtaRef(0.f) / p.eta);
 		}
 	} else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
-		// A GUN'S SITE RANKS WITHIN ITS ROW BY WHAT IT KEEPS: the ladder's time moves a few percent whatever a gun guards, so
-		// every site read the row's whole weight (2.8 and 0.5 both 1.32), the shortest walk won and each seat stood 5.4 guns
-		// at home by minute 5 while 27-42 extractors a game fell by minute 12 (five 4v4 Comet games, 12-25)
-		// ...AGAINST THE BEST OF THE GUNS RANKED THIS WAY: a wall or front slot keeps no stream, is priced on the gap it
-		// closes and scored below on its own scale, yet its value was the scale here; a wall tower 5,000 from home that
-		// scored 0.03 itself held every gun a hand could build at a fifth to a half of the row (4v4 Comet vs v0.5.29)
-		// ...STILL FOR SALE: a tower under construction is no longer what the next hand can buy for the row, and while
-		// it set the scale the next tower read a tenth of the row for the minutes the first took to build (a corpun at
-		// 10.6 held the rest at 0.05-0.09 through minutes 7-8 with the row 1.2x behind; guns finished did not move)
-		const float withinRaw = ((p.w.kind == WK_PROTECT) && (gPnBestKept > 0.f)) ? (p.w.value / gPnBestKept) : 1.f;
-		const float within = (withinRaw < 1.f) ? withinRaw : 1.f;
+		// a gun's site ranks by the stream it keeps, which is the time its plan saves (DPowerOf)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
-				? PnUnlockSv(p, p.eta) : (p.rowM * within * (PnEtaRef(0.f) / p.eta) + p.svA);
+				? PnUnlockSv(p, p.eta) : (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) + p.svA);
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
@@ -4406,7 +4402,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	const bool onLadder = (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f);
 	const float armyS = (PnGroup(w.kind, w.spotId) == int(Brain::ARMY)) ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
-	const float s0 = onLadder ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS) + armyS + p.dep)
+	const float s0 = onLadder ? (PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
 	if (!help) {
 		// A START SLOWS THE WORK ALREADY OPEN by the part of its bill the bank does not cover, over what the
@@ -4465,7 +4461,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 			}
 		}
 		if (onLadder)
-			return PnStartFed(p, myBP, p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + armyS + p.dep);
+			return PnStartFed(p, myBP, PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS) + armyS + p.dep);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
 		const float late = (baseS + gPnQueueS) / (baseS + gPnQueueS + hold);
@@ -6074,7 +6070,7 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
 			bool hq = false;
 			const float sq = PnScore(q, unit, at, speed, myBP, hq);
 			const float wq = ((speed > 1.f) ? (at.distance2D(q.w.pos) / speed) : 60.f) + gPnQueueS;
-			const float s0q = q.rowM * PnEtaRef(wq) / (q.eta + wq);
+			const float s0q = PnRowTime(q.rowM, PnEtaRef(wq), gPnEtaBase + wq, q.eta + wq);
 			mx += " [" + int(q.w.pos.x) + "," + int(q.w.pos.z) + " s=" + formatFloat(sq, "", 0, 3) + " s0=" + formatFloat(s0q, "", 0, 3)
 				+ " wait=" + int(wq) + " q=" + int(gPnQueueS) + " d=" + int(at.distance2D(q.w.pos))
 				+ " eta=" + int(q.eta) + " rowM=" + formatFloat(q.rowM, "", 0, 2) + " sv=" + formatFloat(q.sv, "", 0, 2)
@@ -6163,8 +6159,7 @@ void PnLog()
 				bqI = int(k);
 		}
 		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + " bq=" + formatFloat(gPnBestK[CAT_DEFENCE] * 1000.f, "", 0, 2)
-			+ " kept=" + formatFloat(gPnBestKept * 1000.f, "", 0, 2)
-			+ " ref=" + int(PnEtaRef(0.f)) + " rowB=" + formatFloat(gPnBest[int(Brain::DEFENCE)] * 1000.f, "", 0, 1)
+			+ " ref=" + int(PnEtaRef(0.f)) + " base=" + int(gPnEtaBase) + " rowB=" + formatFloat(gPnBest[int(Brain::DEFENCE)] * 1000.f, "", 0, 1)
 			+ " top=" + ((bqI < 0) ? "-" : (KindName(gPn[bqI].w.kind) + ":" + gPn[bqI].w.def.GetName() + ((gPn[bqI].t !is null) ? "*" : "")
 				+ "/v" + formatFloat(gPn[bqI].w.value * 1000.f, "", 0, 2) + "/d" + int(Builder::gHomeSet ? gPn[bqI].w.pos.distance2D(Builder::gHomePos) : -1.f)))
 			+ prot);
