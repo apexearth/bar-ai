@@ -1369,6 +1369,11 @@ bool LabBestOn()
 		gLabBest = (ai.GetTunable("apex_lab_best", TUNE_LAB_BEST) > 0.f) ? 1 : 0;
 	return (gLabBest > 0) || ProduceFocus();
 }
+// The best pick needs prices that fall as a kind comes. A bomber's does not: one air plant built 126 in a row.
+bool LabBestFor(int plant)
+{
+	return LabBestOn() && !AirPlant(plant);
+}
 
 int gAocOn = -1;
 bool ArmyOneCurrencyOn()
@@ -1396,7 +1401,7 @@ CCircuitDef@ RedrawFor(CCircuitUnit@ fac, int slot)
 	float roll = float(h % 10000) / 10000.f * gRedrawSum;
 	uint pick = 0;
 	bool hit = false;
-	if (LabBestOn()) {
+	if (LabBestFor(int(fac.circuitDef.id))) {
 		float sum = 0.f;
 		for (uint ci = 0; ci < gRedrawV.length(); ++ci) {
 			sum += gRedrawV[ci];
@@ -1425,7 +1430,7 @@ CCircuitDef@ RedrawFor(CCircuitUnit@ fac, int slot)
 	}
 	const int pd = gRedrawDef[pick];
 	float pv = gRedrawV[pick];
-	if (LabBestOn())
+	if (LabBestFor(int(fac.circuitDef.id)))
 		RedrawTaken(pick);
 	float pg = (pick < gRedrawGain.length()) ? gRedrawGain[pick] : 0.f;
 	if (Air::IsLookDef(pd) && (pg > 0.f)
@@ -2576,7 +2581,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		if (!Catalog::gBuilder[d] && IsLiftDef(d)) {
 			const float gainT = LiftGainFor(d, fillS) * roleMul;
 			if (gainT > 0.f) {
-				const float vT = gainT / Catalog::gCostM[d];
+				const float vT = gainT;   // a rate, as every other bid of an air plant
 				candDef.insertLast(d);
 				candV.insertLast(vT);
 				candGain.insertLast(gainT);
@@ -3704,7 +3709,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 						+ " upD=" + formatFloat(upD, "", 0, 1)) : "") + ")";
 			continue;
 		}
-		const float v = gain / Catalog::gCostM[d] * bdhKeep;
+		// An air plant's bids are rates (metal a second): per metal, a constructor read a hundredth of a bomber.
+		const float v = gain / (Catalog::gFlyer[d] ? 1.f : Catalog::gCostM[d]) * bdhKeep;
 		if (bdhKeep < 1.f)
 			Brain::BudgetHoldNoteFac(bdhKeep);
 		if (prankNow)
@@ -4049,7 +4055,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	float roll = rollF * sumV;
 	uint pick = 0;
 	bool hit = false;
-	if (LabBestOn()) {
+	if (LabBestFor(int(fac.circuitDef.id))) {
 		// THE BEST-PRICED UNIT (his 10-19: a new T2 lab's first unit was an Incinerator at 784 over the T2 con at
 		// 2,494, drawn at one in ten). Each slot is priced again with the last one pending, so a unit's price
 		// falls as its kind comes; the no-order tickets win when they outweigh every candidate together.
@@ -4087,7 +4093,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	bestGain = candGain[pick];
 	gRedrawDef = candDef;
 	gRedrawV = candV;
-	if (LabBestOn())
+	if (LabBestFor(int(fac.circuitDef.id)))
 		RedrawTaken(pick);
 	gRedrawGain = candGain;
 	gRedrawEb = ebOn;

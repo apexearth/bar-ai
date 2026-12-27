@@ -189,6 +189,13 @@ second estimate overruled the price 3 times in 67. One game.
   it takes to arrive or for the traffic it makes. Same root as issue 10.
 - [ ] With enough flying ones, ground ones are worth more as metal. Follows from the same price.
 
+- [x] A cause for 13, 14 and too few transports. In an air plant bombers, fighters and gunships bid in metal a second;
+  constructors and transports bid that divided by their own cost, a hundredth and less (a transport 0.02 against a
+  bomber's 43). v0.5.29's four seats built 132 bombers, 12 air constructors and no transport. Only an air constructor can
+  build the advanced air plant. The best-pick rule of issue 11 made it worse (289 bombers), so it now holds for ground
+  plants only. All bids of an air plant are rates now.
+- [ ] Measured.
+
 ### 14. The advanced air plant comes late, and second advanced ground labs come first
 
 - [ ] One of four seats had one by minute 30. Second advanced bot and vehicle labs were bought for the constructor or

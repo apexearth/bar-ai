@@ -1444,6 +1444,23 @@ def working_buildings_eaten(s: Seat):
                      or (stood < 3600 and (FUSION.match(u) or ADV_FUSION.match(u)))))
 
 
+FLYING_CON = re.compile(r"^(arm|cor|leg)(ca|aca|csa)$|^legspcon$")
+REZ_BOT = re.compile(r"^(armrectr|cornecro|legrezbot)$")
+
+
+def flying_con_share_neg(s: Seat):
+    """12-26: late constructors should mostly fly; ground ones arrive slowly and block the base. Share of standing
+    constructors that fly after minute 25 (negated), resurrection bots apart."""
+    air = every = 0
+    for f, names in s.con_snaps.items():
+        if f < 25 * 1800:
+            continue
+        n = [u for u in names if not REZ_BOT.match(u)]
+        every += len(n)
+        air += sum(bool(FLYING_CON.match(u)) for u in n)
+    return -air / every if every else None
+
+
 def opening_bodies_neg(s: Seat):
     """12-26: the opening army is a few heavy bots where the same metal buys three times as many light ones, which guard
     more of the base. Armed ground units ever built by minute 6 per 1,000 metal of them, negated (a basic fast bot
@@ -2195,6 +2212,7 @@ CHECKS = [
     ("opening army bodies per 1000 metal (neg)", opening_bodies_neg, "mean", 1.0, None),
     ("fusions standing before the first advanced one", fusions_before_advanced, "mean", 0.5, 2.0),
     ("anti-nukes and new reactors we took down ourselves", working_buildings_eaten, "mean", 0.1, 0.0),
+    ("late constructors that fly (neg)", flying_con_share_neg, "mean", 0.05, None),
     ("log peak cons per income", cons_peak, "mean", 0.10, None),
     ("advanced lab copies before the gantry", adv_copies_before_gantry, "mean", 0.25, 0.0),  # central build brain
     ("first gantry order minute", gantry_order_minute, "median", 1.0, None),
