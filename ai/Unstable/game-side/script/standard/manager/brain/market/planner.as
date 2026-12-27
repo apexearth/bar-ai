@@ -4099,7 +4099,7 @@ void PnPrune()
 // from the plan as it stands (PlannerAssign); the first round runs whole so the opening has a plan.
 // a slice every PN_SLICE_EVERY frames: the economy's per-frame totals a price reads are taken once per slice and shared by
 // the spots priced in it (one spot a frame paid them for every spot, 0.3 ms each)
-const double PN_SLICE_US = 3000.0;
+const double PN_SLICE_US = 1000.0;
 const int PN_SLICE_EVERY = 10;
 int gPnRound = 0;
 int gPnRoundAt = -100000;
@@ -4122,7 +4122,8 @@ void PlannerWork()
 {
 	if ((gPnRound > 0) && ((ai.frame + ai.skirmishAIId) % PN_SLICE_EVERY != 0))
 		return;
-	const double end = ai.ClockUs() + PN_SLICE_US;
+	// a host behind its speed gets the plan later, not the frame longer: the slice thins with the lag ladder
+	const double end = ai.ClockUs() + PN_SLICE_US / (1.0 + double(Perf::gLagSev));
 	while (true) {
 		if (((gPnPhase != 0) || (gPnSub != 0)) && (gPnRound > 1) && (ai.ClockUs() > end))
 			return;
