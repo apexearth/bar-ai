@@ -2278,11 +2278,21 @@ float PnFedBySize(float cost, float sec, float income, const array<float>@ draws
 		return 0.f;
 	const float r = cost / sec;
 	float left = income;
+	int big = 0;
 	for (uint k = 0; k < draws.length(); ++k) {
 		if (draws[k] <= r)
 			left -= draws[k];
+		else
+			++big;
 	}
-	const float have = ((left > 0.f) ? left : 0.f) * sec + ((bank > 0.f) ? bank : 0.f);
+	// ...AND THE LARGER DRAWS ARE FED BESIDE IT, NOT AFTER IT: what the smaller ones leave is shared with every running
+	// draw larger than its own. Read as all its own, an advanced solar was fully fed with 19 frames open on 40 metal a
+	// second and 3,000-5,000 owed; each seat ran 13-21 frames through minutes 12-16 and stalled on metal for twice
+	// v0.5.29's time, 3 advanced extractors started to 77 solars (4v4 Comet, 12-28)
+	float mine = ((left > 0.f) ? left : 0.f) / float(big + 1);
+	if (mine > r)
+		mine = r;
+	const float have = mine * sec + ((bank > 0.f) ? bank : 0.f);
 	return (have >= cost) ? 1.f : (have / cost);
 }
 // A START IS FED AS IT WILL BE SERVED ONCE IT STANDS: crews are served best first, so what an open project can draw
