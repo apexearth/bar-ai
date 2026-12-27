@@ -257,3 +257,15 @@ Both sides in one log (brj53 s1, s4), our four seats against v0.5.29's four:
 - His reading (12-28): the beta loses because its balance is not the release's. Direction from here: judge the
   planner by each row's spend share against the release's (the `budgethold-stat` share/target per row, defence
   first), not by one tower's worth.
+- Commander fight point (7b3b535f, merged): against v0.5.29, four seeds, 25 minutes, our commanders lost 10 -> 3
+  and none by minute 6; income summed at minute 24 470 -> 1,246, extractors 28 -> 55. Still 0 of 4 ahead
+  (v0.5.29 at minute 24: 517-1,040 against our 119-434). The three deaths in the 12-minute games all came while
+  retreating, 1,580-2,795 from home, with the enemy guns priced the same at his position and at the meeting point.
+- Nothing attacking (each build's four seats against a do-nothing side, one seed, 20 minutes): the beta opens
+  slower (metal income at minute 5 95 against 129, 23 extractors against 34), is level at minute 10 and ahead by
+  minute 20 (1,004 against 699, 54 advanced extractors against 24) with about half the constructors. So the loss
+  to v0.5.29 is made in the first minutes and in what the fighting takes, not in how the economy scales.
+- Why towers score low (read from the tower list, minutes 6-11): a tower that keeps a stream was ranked against
+  the best value of ANY tower offered, and that was a wall slot 4,400-5,240 from home, priced by another rule and
+  scoring 0.03-0.58 itself. The towers a hand could build read a fifth to a half of their row. Trial
+  `brain-exp-keptscale` (8903f62c) ranks them against the best of their own kind; not yet measured.

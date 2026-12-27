@@ -59,5 +59,27 @@ Inside it: pricing each project by a ladder walk (PnPriceOne -> PnEta -> EtaWith
 ProposeStep) 10%; ValueOf 9% over 250k calls; PnPick and PnBest 7% each; PnMexGuards 7% at ~4 ms a call;
 PlannerAssign 7%. No single line is over 1.3%.
 
-Not yet done: a clean single-game frametime as the baseline (the batch numbers are under load), then the phase-0
-block (PnPrune .. SpotTableFill) cut into steps, and PnMexGuards.
+One game alone on the Mac, seed 4, per AI per frame at the worst minute (budget 0.417):
+
+| build | ms | planner ms over the game | round |
+|---|---|---|---|
+| before (brj44) | 0.712 | | 2.7 s |
+| phase-0 block in steps, the extractor-guard pass one extractor a step (fb7ae549, merged) | 0.587 | 56,366 | 3.2 s |
+| + slice 1 ms for 3 ms (9a37b7ad, `brain-exp-slice1k`) | 0.474 | 22,832 | 9.8 s |
+
+**The slice cannot be the lever.** With rounds at ~10 s the same build went 0 of 4 against BARb hard (extractors at
+minute 12 20.3 against 30.5, income at minute 24 143): four games at once stretch a wall-clock slice further, and a
+plan that old over-starts and leaves hands idle. Not merged; the lag-ladder thinning in the same commit would do the
+same to a lagging host. The round has to stay near 3 s, so the cost has to come out of the work a round does: about
+30 ms a seat (extractor spots 8.5, pricing by ladder 8.3, asks 6.1, prune 4.3, release 2.2).
+
+Tried and inert: the ladder's tail memo in two stores (`brain-exp-perf2`), et.ladder 4,471 ms against 4,397.
+
+After the planner the next block is a builder going idle: PlannerAssign 1.2-1.6 ms a call, then the old election
+for a hand the plan gave nothing (job:bldIdle 5-8 s a game, growing 7-9x with constructors).
+
+**The learned army is a separate cost and the larger one in his games** (BAR Learned session, 12-28): each look
+reads the whole 45 MB network, and seats thinking at once push the game's data out of the processor's cache: 2
+threads 1.1x slower, 4 about 1.35x, 6 about 1.8x, 10 up to 12.6x. The library in the beta lane has no limit on seats
+thinking at once. A library with the limit (3 at once on the PC) and a split network is staged in lane `unlock`
+only; it has not run inside Apex, and none of the Mac figures above include the learned army (it does not run there).
