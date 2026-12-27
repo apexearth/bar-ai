@@ -6132,10 +6132,20 @@ void PnLog()
 			continue;
 		prot += " " + p.w.def.GetName() + ((p.t !is null) ? "*" : "") + "@" + DefFamAt(p.w.pos) + ":d"
 			+ int(Builder::gHomeSet ? p.w.pos.distance2D(Builder::gHomePos) : -1.f) + "=sv" + formatFloat(p.sv, "", 0, 2)
-			+ "/v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/r" + formatFloat(p.rowM, "", 0, 2) + "/b" + formatFloat(gPnBest[PnGroup(p.w.kind, p.w.spotId)] * 1000.f, "", 0, 1);
+			+ "/v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/r" + formatFloat(p.rowM, "", 0, 2) + "/e" + int(p.eta);
 	}
-	if (prot.length() > 0)
-		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + prot);
+	if (prot.length() > 0) {
+		int bqI = -1;
+		for (uint k = 0; k < gPn.length(); ++k) {
+			if ((PnCat(gPn[k].w) == CAT_DEFENCE) && ((bqI < 0) || (gPn[k].w.value > gPn[bqI].w.value)))
+				bqI = int(k);
+		}
+		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + " bq=" + formatFloat(gPnBestK[CAT_DEFENCE] * 1000.f, "", 0, 2)
+			+ " ref=" + int(PnEtaRef(0.f)) + " rowB=" + formatFloat(gPnBest[int(Brain::DEFENCE)] * 1000.f, "", 0, 1)
+			+ " top=" + ((bqI < 0) ? "-" : (KindName(gPn[bqI].w.kind) + ":" + gPn[bqI].w.def.GetName() + ((gPn[bqI].t !is null) ? "*" : "")
+				+ "/v" + formatFloat(gPn[bqI].w.value * 1000.f, "", 0, 2) + "/d" + int(Builder::gHomeSet ? gPn[bqI].w.pos.distance2D(Builder::gHomePos) : -1.f)))
+			+ prot);
+	}
 	string types = "";
 	for (uint i = 0; i < gPnUd.length(); ++i)
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
