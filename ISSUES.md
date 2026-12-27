@@ -113,6 +113,13 @@ Next: the price takes a constructor to deliver 60% of its build power, about twi
 for the traffic a ground one adds. Then why ours walk so much. Flying ones: in the one game with many of them they built
 64 metal a minute each against 161 for ground ones, so what they are sent to do needs looking at too.
 
+Measured, 12 games of c2d8fbf2 against v0.5.29 (same map, 40 minutes): the smaller crew costs economy. Constructors ever
+built (resurrection bots included) are 37 a seat at minute 20 against 53, and income there is 0.92 of v0.5.29's (90%
+range 0.84-1.00), where 812c33f9, the build before the turret, silo and constructor changes, had 1.21. Batch against
+batch that is x0.76 (0.64-0.91). By minute 38 it is 1.11 (0.85-1.47), so not told apart from even. More metal lies
+unspent at minute 24. Turrets, factories and extractors differ far less than constructors, which points at the crew, but
+the three changes were not tested apart. Not proven, not to be released as it stands: the walking comes first.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.
