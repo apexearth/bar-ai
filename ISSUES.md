@@ -327,6 +327,17 @@ Run: `matches/eco/watch-v0530-b50-20261227-141126` (+50: 1,151 metal/s and 62,57
 - [ ] Behind both: metal was not spent (664 of 1,151 metal/s at minute 20, 45,600 banked). The test builds no army, so a
   real game may fill the bank less. Check there too.
 
+### 25. Fusions ahead of extractor upgrades in team games (v0.5.30 withdrawn for it)
+
+- [ ] The energy emergency choice (`decide.as`, `why=estall`) skips the prices and takes the generator with the most gain per
+  second of walking and building. Gain is in the numerator, so a large slow reactor can beat a quick solar, and the metal
+  the build waits for is not in its seconds. It made 97 of the candidates' 210 fusion orders before minute 15 and 71 of
+  v0.5.29's 177 (Mac Comet 4v4, `tools/fusfirst.py`). The rest come from ordinary pricing: find those too.
+- Ruled out: the turret saving of efb2169f (`RingSave`). Switched off (`trial-noring`, 91380c61), Comet 4v4 +50, 16 games:
+  1-4 and 3 at the cap vs v0.5.29, 2-4 and 2 at the cap vs v0.5.30; first fusion about 2 minutes earlier, not later.
+- Not explained yet: income at minute 20 is about level with v0.5.29 in these games. The map and team size of the game
+  that showed the regression are unknown.
+
 ### 23. Repeat this economy test on Beta Lane
 
 - [ ] Once Beta Lane holds all the fixes from this list, run the same test there (+0 and +50) and compare: its planner may
