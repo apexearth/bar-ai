@@ -467,7 +467,8 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
 		// seats that stay T1, as the market's lab want counts (AllyUpgradeSpots). Priced on its own spots, the lab
 		// never shortened the tech seat's plan (679 s without it, 685 with) and stood at minute 10 with 0-2 advanced
 		// constructors by minute 12; v0.5.29's tech seat had its lab at 7.0-7.9 and 4-6 (4v4 Comet, 12-28)
-		gEtaAllyUp = 0;
+		if (lab != 0)
+			gEtaAllyUp = 0;
 		if ((lab != 0) && TeamTechActive() && TeamTechIsSeat()) {
 			const int nowDef = BestExtractDef(null);
 			if ((nowDef <= 0) || (Catalog::gExtractsM[upDef] > Catalog::gExtractsM[nowDef])) {
