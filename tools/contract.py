@@ -1411,6 +1411,18 @@ def constructors_standing_late(s: Seat):
     return sum(late) / len(late) if late else None
 
 
+def opening_bodies_neg(s: Seat):
+    """12-26: the opening army is a few heavy bots where the same metal buys three times as many light ones, which guard
+    more of the base. Armed ground units ever built by minute 6 per 1,000 metal of them, negated (a basic fast bot
+    alone reads 18-33, a mix of rocket bots and riot bots 7-9; 24 games of 12-26 read 7.4-7.8)."""
+    row = max((r for r in s.stats if r["frame"] <= 6 * 1800 and r.get("unitCount")), key=lambda r: r["frame"], default=None)
+    if row is None:
+        return None
+    n = {u: k for u, k in _built(row).items() if _unit_army(u) and not unit_kind(u)[1]}
+    metal = sum(k * _unit_metal(u) for u, k in n.items())
+    return -1000.0 * sum(n.values()) / metal if metal >= 200 else None
+
+
 JOB_GIVEN = re.compile(r"exec t=\d+ \w+ #(\d+) \S+ pick=\d+ at=(?:-?\d+,-?\d+ task=)?(-?\d+),(-?\d+)")
 
 
@@ -2147,6 +2159,7 @@ CHECKS = [
     ("anomalous seats", anomalous_seat, "mean", 0.10, 0.0),          # "acts dramatically different"
     ("constructors standing, minute 20 on", constructors_standing_late, "mean", 5.0, 10.0),
     ("constructor time lost on walks never finished", constructor_walks_lost, "mean", 0.05, 0.10),
+    ("opening army bodies per 1000 metal (neg)", opening_bodies_neg, "mean", 1.0, None),
     ("log peak cons per income", cons_peak, "mean", 0.10, None),
     ("advanced lab copies before the gantry", adv_copies_before_gantry, "mean", 0.25, 0.0),  # central build brain
     ("first gantry order minute", gantry_order_minute, "median", 1.0, None),

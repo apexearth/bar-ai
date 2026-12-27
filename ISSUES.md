@@ -133,6 +133,20 @@ elsewhere. Extractors at minute 10 are 37 a side where the batch before had 43. 
 v0.5.29's again. The smaller crew and this walk rule are both off this branch, kept on `crew-walk-1226`. Open: the
 constructor count is as v0.5.29's again until what ends the walks is found.
 
+## 11. The opening army is a few heavy bots instead of many light ones
+
+- [x] Cause. The lab does not build the unit it values most: it draws by value, one ticket a unit whatever the unit
+  costs, so a riot bot's ticket spends five fast bots' metal. In 35 opening auctions (minutes 2.5-9, three games) the
+  fast bot averages 0.94 of the best value, wins 18, and holds 31% of the tickets. Second: the unit-mix shares pay up to
+  2.5 times for the first tank while the few units we have are still spread over separate extractors.
+- [x] Check: "opening army bodies per 1000 metal" (24 games before the fix: 7.4-7.8; nine fast bots for 486 is 18.5).
+- [x] Fix: the lab builds its best-valued unit (`TUNE_LAB_BEST`); the mix bonus is paid only on the share of the fleet
+  not still owed to unguarded sites.
+- [ ] Measured.
+
+For comparison, 60 player games on Supreme Isthmus: by minute 5 players who open with bots spend 20% of bot metal on
+fast bots (median 8%), half on Thugs and rocket bots, 12% on Centurions. Ours: 33% and 24%. BARb hard: 41% and 15%.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.

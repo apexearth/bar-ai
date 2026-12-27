@@ -1378,11 +1378,17 @@ bool ArmyOneCurrencyOn()
 	return gAocOn > 0;
 }
 
+// One more of this kind is coming: the election's own 1 / (1 + 0.05 x owned), moved one unit on.
+void RedrawTaken(uint pick)
+{
+	const float own = 20.f + float(gOwnCount[uint(gRedrawDef[pick])]);
+	gRedrawV[pick] *= own / (own + 1.f);
+}
+
 CCircuitDef@ RedrawFor(CCircuitUnit@ fac, int slot)
 {
-	// A redraw reuses this election's prices; under the best-priced pick it would only repeat the first unit.
 	if ((fac is null) || (gRedrawAt != ai.frame) || (gRedrawFac != int(fac.id))
-		|| (gRedrawSum <= 0.f) || LabBestOn())
+		|| (gRedrawSum <= 0.f))
 		return null;
 	uint h = uint(ai.frame) * 2654435761 + uint(fac.id) * 40503
 			+ uint(slot) * 2246822519;
@@ -1390,12 +1396,24 @@ CCircuitDef@ RedrawFor(CCircuitUnit@ fac, int slot)
 	float roll = float(h % 10000) / 10000.f * gRedrawSum;
 	uint pick = 0;
 	bool hit = false;
-	for (uint ci = 0; ci < gRedrawV.length(); ++ci) {
-		roll -= gRedrawV[ci];
-		if (roll <= 0.f) {
-			pick = ci;
-			hit = true;
-			break;
+	if (LabBestOn()) {
+		float sum = 0.f;
+		for (uint ci = 0; ci < gRedrawV.length(); ++ci) {
+			sum += gRedrawV[ci];
+			if (gRedrawV[ci] > gRedrawV[pick])
+				pick = ci;
+		}
+		hit = (gRedrawV.length() > 0) && (gRedrawV[pick] > 0.f) && (sum >= gRedrawObsM + gRedrawUpM);
+		if (!hit)
+			return null;
+	} else {
+		for (uint ci = 0; ci < gRedrawV.length(); ++ci) {
+			roll -= gRedrawV[ci];
+			if (roll <= 0.f) {
+				pick = ci;
+				hit = true;
+				break;
+			}
 		}
 	}
 	if (!hit && (gRedrawObsM + gRedrawUpM > 0.f)) {
@@ -1407,6 +1425,8 @@ CCircuitDef@ RedrawFor(CCircuitUnit@ fac, int slot)
 	}
 	const int pd = gRedrawDef[pick];
 	float pv = gRedrawV[pick];
+	if (LabBestOn())
+		RedrawTaken(pick);
 	float pg = (pick < gRedrawGain.length()) ? gRedrawGain[pick] : 0.f;
 	if (Air::IsLookDef(pd) && (pg > 0.f)
 		&& (ai.GetTunable("apex_flow_e_bill", TUNE_FLOW_E_BILL) > 0.f)) {
@@ -3004,8 +3024,9 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			// further below its share it is. Proportional, never a veto.
 			// The ground line's shares price ground units only: a bomber is not the ground line's reach (his 11-11,
 			// "completely separate air from ground"; the air line prices its own).
+			// The shares pay for a line that fights together: the part of the fleet still owed to separate sites is not one.
 			if (!Catalog::gFlyer[d])
-				ppc *= (1.f + tLineBite * LineShortfall(LineClassOf(d))) * PersClassMul(LineClassOf(d));
+				ppc *= (1.f + tLineBite * LineShortfall(LineClassOf(d)) * (1.f - tPatrolMiss)) * PersClassMul(LineClassOf(d));
 			if (ebLogNow)
 				ebS += EbF("ls", ppc);
 			float aoeH = 0.f;
@@ -4066,6 +4087,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	bestGain = candGain[pick];
 	gRedrawDef = candDef;
 	gRedrawV = candV;
+	if (LabBestOn())
+		RedrawTaken(pick);
 	gRedrawGain = candGain;
 	gRedrawEb = ebOn;
 	gRedrawSum = sumV;
