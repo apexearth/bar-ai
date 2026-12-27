@@ -492,3 +492,7 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   already 0.50 at minute 16. Tech seat lab finished 8.2-11.8 (v0.5.29 7.1-8.6). No seat starved before minute
   12. The rank applied on 9-29 of ~48 planner lines a seat, at a rate of 4-55 m/s, through minutes 19-24: the
   held worth kept the payment ranked long after the lab stood. Why income halves by minute 16 is not read yet.
+  brj98 s3 (`matches/mac-brj98-0529-s3/` on the PC): the elected seat t2 had no lab for its first samples, t0
+  and t1 built their own and the seat passed t2 -> t0 -> t1 -> t2; the seat owed 17-21 constructors and had made
+  3 by minute 15 (brj88 s8, one steady seat: 7 by then, 14 at the end); inflow 0.1-12 m/s against a shortfall of
+  6-17. Extractors standing 31 at minute 12, 16 at minute 20, 3 at minute 24: the game was lost on the ground.
