@@ -97,19 +97,64 @@ float CoverWith(const AIFloat3& in pos, const AIFloat3& in extraAt,
 			* ai.GetTunable("apex_unit_cover", TUNE_UNIT_COVER);
 	if ((gProtPos[PROT_DEF].length() == 0) && (extraReach <= 0.f))
 		return unitCover;
+	return CoverGuns(pos, extraAt, extraReach, extraM) + unitCover;
+}
+
+float CoverGuns(const AIFloat3& in pos, const AIFloat3& in extraAt,
+		float extraReach, float extraM)
+{
 	CwTuneFill();
 	const float trade = gCwTradeV;
 	const float standoff = gCwStandoffOn ? Military::FoeReach() : 0.f;
 	if (standoff <= 1.f)
-		return CoverPointM(pos, trade, extraAt, extraReach, extraM) + unitCover;
+		return CoverPointM(pos, trade, extraAt, extraReach, extraM);
 	CoverRaysPrep();
 	float worst = -1.f;
 	// One traversal over the union of the ring, not one per bearing; a ring
 	// entirely off the map falls back to the point, as it always did.
 	if (PfCoverRing(pos, standoff, gCrCos, gCrSin,
 			extraAt, extraReach, extraM, worst))
-		return worst + unitCover;
-	return CoverPointM(pos, trade, extraAt, extraReach, extraM) + unitCover;
+		return worst;
+	return CoverPointM(pos, trade, extraAt, extraReach, extraM);
+}
+
+// THE GUNS' SHARE OF A SITE'S COVER STANDS UNTIL THE GUN FIELD IS REBUILT (every 2 s) or a gun joins or leaves: the same
+// extractor spots and sites are asked every planner round, each a ring sweep of the gun grid. The posted guards' share
+// moves with the units and is read live.
+const uint COVER_GUN_N = 512;
+array<int> gCovGAt(COVER_GUN_N, -1);
+array<int> gCovGStamp(COVER_GUN_N, -1);
+array<float> gCovGX(COVER_GUN_N, 0.f);
+array<float> gCovGZ(COVER_GUN_N, 0.f);
+array<float> gCovGS(COVER_GUN_N, 0.f);
+array<float> gCovGV(COVER_GUN_N, 0.f);
+int gCovGHit = 0, gCovGMiss = 0;
+float CoverAtRaw(const AIFloat3& in pos)
+{
+	const float unitCover = Military::UnitCoverAt(pos)
+			* ai.GetTunable("apex_unit_cover", TUNE_UNIT_COVER);
+	if (gProtPos[PROT_DEF].length() == 0)
+		return unitCover;
+	CwTuneFill();
+	const float standoff = gCwStandoffOn ? Military::FoeReach() : 0.f;
+	if (standoff <= 1.f)
+		return CoverGuns(pos, pos, -1.f, 0.f) + unitCover;
+	PfRebuild();
+	const uint h = uint((int(pos.x) * 73856093) ^ (int(pos.z) * 19349663)) % COVER_GUN_N;
+	if ((gCovGAt[h] == gPfAt) && (gCovGStamp[h] == gProtDefStamp) && (gCovGS[h] == standoff)
+			&& (gCovGX[h] == pos.x) && (gCovGZ[h] == pos.z)) {
+		++gCovGHit;
+		return gCovGV[h] + unitCover;
+	}
+	++gCovGMiss;
+	const float g = CoverGuns(pos, pos, -1.f, 0.f);
+	gCovGAt[h] = gPfAt;
+	gCovGStamp[h] = gProtDefStamp;
+	gCovGS[h] = standoff;
+	gCovGX[h] = pos.x;
+	gCovGZ[h] = pos.z;
+	gCovGV[h] = g;
+	return g + unitCover;
 }
 
 // WHAT ONE MORE TURRET AT `pos` WOULD ADD TO THE COVER READ AT `pos`.
@@ -149,7 +194,7 @@ float CoverAt(const AIFloat3& in pos)
 	const uint h = uint((int(pos.x) * 73856093) ^ (int(pos.z) * 19349663)) % COVER_MEMO_N;
 	if ((gCovMAt[h] == ai.frame) && (gCovMStamp[h] == gProtDefStamp) && (gCovMX[h] == pos.x) && (gCovMZ[h] == pos.z))
 		return gCovMV[h];
-	const float v = CoverWith(pos, pos, -1.f, 0.f);
+	const float v = CoverAtRaw(pos);
 	gCovMAt[h] = ai.frame;
 	gCovMStamp[h] = gProtDefStamp;
 	gCovMX[h] = pos.x;
