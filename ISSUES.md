@@ -209,15 +209,15 @@ second estimate overruled the price 3 times in 67. One game.
 
 ### 9, again. Silos still stand apart
 
-- [ ] The constructor that finished one silo stands on the next one's ground, and the library moves the silo (asked
+- [x] The constructor that finished one silo stands on the next one's ground, and the library moves the silo (asked
   edge to edge, placed 80 off) where the constructor could step aside. Needs a library build.
-
-## Fixes waiting for proof
-
-[`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.
-`python tools/trial_report.py` reads the online games for the trials.
 - [x] The library compares the step aside (its share of the build time) with the strip that moving would leave beside a
   neighbour (its share of the footprint), and stays when the step is cheaper. A step is about a second and a silo takes
   minutes. A move of whole slots leaves no strip, so a commander's row of small buildings still goes around it.
   Log line `apex: site-underfoot`. Needs the new DLL.
 - [ ] Seen in a game.
+
+## Fixes waiting for proof
+
+[`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.
+`python tools/trial_report.py` reads the online games for the trials.
