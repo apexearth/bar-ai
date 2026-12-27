@@ -65,9 +65,14 @@ first (11 metal a second at minute 4).
   attempt to gate on beating the no-start plan (12-12) starved the base because that plan pays no walk. Needs his
   go-ahead and a full Mac check. 65a19702 only stops crediting a converter with metal the bank cannot hold.
 - [ ] A plan round takes 9-17 s late in these games (2.5-3 s in a 4v4).
-- [ ] The opening flips between extractors first and lab first on the same code; lab first leaves the commander with
-  no order from 0:24 to 3:06 and no extractor income. Needs its contract check and the missing cost (the lab's
-  constructors draw metal and energy before anything earns).
+- [ ] The opening is decided on unsettled readings. Game 6, first nine seconds: the commander is sent to a solar 796
+  elmos away (frame 80), an extractor 654 away (140), another solar 819 away (181), then the lab 153 away (260),
+  leaving a solar 18% built. In those rounds income read 0.4 metal and 0-30 energy a second and the lab's plan time
+  read 135, 255, 1,342 and 800 s (best 112, 97, 1,278, 800); the lab won when every plan read ~1,300 s and the ratio
+  scale put it at 0.95. Lab first then left him without an order from 0:24 to 3:06 (11-18 metal a second at minute
+  4-6 against 30-38). Seed 1 opens this way on the PC and the Mac. Needs its contract check; candidates for the
+  missing cost: the plan's first rounds should read the income the starting units are known to make, and the worth
+  scale above.
 - [ ] The lab's energy floor still compares against an average of the old auction's prices; under the plan that
   average is of reclaim and assist prices.
 - [ ] Ground has no price when the plan places a building, only when the reclaim removes one. His ruling: turrets
