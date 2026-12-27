@@ -926,7 +926,7 @@ void PnPriceIn(PnProj@ p)
 	const int pc = PnCat(p.w);
 	if ((pc >= 0) && (p.w.value > gPnBestKN[pc]))
 		gPnBestKN[pc] = p.w.value;
-	if ((p.w.kind == WK_PROTECT) && (p.w.keptM > 0.f) && (p.w.value > gPnBestKeptN))
+	if ((p.w.kind == WK_PROTECT) && (p.w.keptM > 0.f) && (p.t is null) && (p.w.value > gPnBestKeptN))
 		gPnBestKeptN = p.w.value;
 	p.etaN = ETA_BIG;
 	p.svAN = 0.f;
@@ -1484,7 +1484,11 @@ void PnScaleOne(PnProj@ p)
 		// ...AGAINST THE BEST OF THE GUNS RANKED THIS WAY: a wall or front slot keeps no stream, is priced on the gap it
 		// closes and scored below on its own scale, yet its value was the scale here; a wall tower 5,000 from home that
 		// scored 0.03 itself held every gun a hand could build at a fifth to a half of the row (4v4 Comet vs v0.5.29)
-		const float within = ((p.w.kind == WK_PROTECT) && (gPnBestKept > 0.f)) ? (p.w.value / gPnBestKept) : 1.f;
+		// ...STILL FOR SALE: a tower under construction is no longer what the next hand can buy for the row, and while
+		// it set the scale the next tower read a tenth of the row for the minutes the first took to build (a corpun at
+		// 10.6 held the rest at 0.05-0.09 through minutes 7-8 with the row 1.2x behind; guns finished did not move)
+		const float withinRaw = ((p.w.kind == WK_PROTECT) && (gPnBestKept > 0.f)) ? (p.w.value / gPnBestKept) : 1.f;
+		const float within = (withinRaw < 1.f) ? withinRaw : 1.f;
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta) : (p.rowM * within * (PnEtaRef(0.f) / p.eta) + p.svA);
 	}
