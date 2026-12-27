@@ -332,6 +332,7 @@ float gCsFoeHp = 0.f;
 float gCsFoeM = 0.f;
 float gCsFoeDps = 0.f;
 float gCsStaticDps = 0.f;
+float gCsMeetDps = 0.f;
 float gCsFoeSpd = 0.f;
 float gCsNearD = -1.f;
 float gCsApp = 0.f;
@@ -637,6 +638,7 @@ void ComAssess(CCircuitUnit@ u)
 	gCsHorizon = (gCsSafeS > gCsTowerS) ? gCsSafeS : gCsTowerS;
 	ComAirAssess(u, here, hpMax);
 	gCsStaticDps = OnMap(here) ? ai.GetEnemyStaticDpsAt(here, gComArmor) : 0.f;
+	gCsMeetDps = gCsStaticDps;
 	// THEIR GUNS THAT REACH WHERE HE STANDS hurt him every second he stays, in a fight or at a job: the estimate
 	// counted mobile units only, so beside two light towers it read a fight won and he stood until a third of his
 	// health was left (sdps=241, foe=0, win=1).
@@ -735,7 +737,19 @@ void ComAssess(CCircuitUnit@ u)
 	gCsKills = ComDGunKills(u, t0, gCsFoeSpd, rSum / float(gCsN), nClose);
 	gCsHpAfter = ComFightHpAfter(gCsHp, hpMax, gCsMyDps, gCsGunDps + gCsArmyDps, gCsSupHp,
 			gCsFoeDps, gCsFoeHp, gCsKills, gCsN, gCsFightS);
-	gCsHpAfter -= gunRate * gCsFightS;
+	// THE FIGHT IS HAD WHERE THE TWO MEET, he walking at his speed and they at theirs, under the guns that reach that
+	// place: priced with the guns where he stood when he chose, raiders that stayed beside their light towers on our
+	// ground read as a fight won from home, and he walked out under the towers and died.
+	if (gCsNearD > 0.f) {
+		const float app = (gCsApp > 0.f) ? gCsApp : 0.f;
+		AIFloat3 meet = here;
+		meet.x += (gCsFoeAt.x - here.x) * spd / (spd + app);
+		meet.z += (gCsFoeAt.z - here.z) * spd / (spd + app);
+		const float md = OnMap(meet) ? ai.GetEnemyStaticDpsAt(meet, gComArmor) : 0.f;
+		if (md > gCsMeetDps)
+			gCsMeetDps = md;
+	}
+	gCsHpAfter -= ((hpMax > 0.f) ? (gCsMeetDps / hpMax) : 0.f) * gCsFightS;
 	// Hurt, he takes no fight with T2 at all: the rules send him home there.
 	gCsWin = (gCsHpAfter > 0.f) && (gCsHpAfter >= gCsBar)
 		&& ((gCsTier <= 1) || (gCsHp >= COM_RETREAT_HEALTH));
@@ -889,7 +903,8 @@ string ComSitText()
 		+ " fwd=" + formatFloat(gCsFwd, "", 0, 2) + " t2=" + (gCsT2 ? 1 : 0)
 		+ " unseen=" + (gCsHurtUnseen ? 1 : 0)
 		+ " win=" + (gCsWin ? 1 : 0) + " bar=" + int(gCsBar * 100.f) + " air=" + ComOptName(gCaVerdict)
-		+ " towersK=" + gCsTowersK + " hpTower=" + int(gCsHpTower * 100.f) + " sdps=" + int(gCsStaticDps);
+		+ " towersK=" + gCsTowersK + " hpTower=" + int(gCsHpTower * 100.f) + " sdps=" + int(gCsStaticDps)
+		+ " mdps=" + int(gCsMeetDps);
 }
 
 void ComDecide(CCircuitUnit@ u, const string& in why)
