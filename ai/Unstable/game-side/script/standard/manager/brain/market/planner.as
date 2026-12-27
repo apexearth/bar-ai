@@ -6121,7 +6121,7 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
 			gLadderTrace = true;
 			gLadderTraceS = "";
 			const float et = PnEta(p);
-			AiLog("apex: pn-techpath t=" + ai.teamId + " " + p.w.def.GetName() + " eta=" + int(et) + " |" + gLadderTraceS);
+			AiLog("apex: pn-techpath t=" + ai.teamId + " " + p.w.def.GetName() + " eta=" + int(et) + " allyUp=" + gEtaAllyUp + " |" + gLadderTraceS);
 			gLadderTraceS = "";
 			const float eb = EtaWith(0, 0.f, 0.f, false);
 			AiLog("apex: pn-techpath t=" + ai.teamId + " base eta=" + int(eb) + " |" + gLadderTraceS);
