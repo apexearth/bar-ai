@@ -424,7 +424,7 @@ Want@ ProposeAssist(CCircuitUnit@ unit)
 	const AIFloat3 bp = boss.GetPos(ai.frame);
 	const float speed = Catalog::gSpeed[uid];
 	const float walkSec = (speed > 1.f)
-			? (unit.GetPos(ai.frame).distance2D(bp) / speed) : 60.f;
+			? (unit.GetPos(ai.frame).distance2D(bp) / speed + PnTripOff(unit, unit.GetPos(ai.frame).distance2D(bp))) : 60.f;
 	// THE RETURN ON AN ASSIST IS THE ACCELERATION, NOT THE TRANSFER
 	// (apexearth 2026-08-26). Metal moved into a site is metal the market
 	// already committed -- pricing the drain itself made every assist worth

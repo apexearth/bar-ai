@@ -4520,7 +4520,7 @@ float PnShortShare()
 float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart)
 {
 	Want@ w = p.w;
-	const float walk = (speed > 1.f) ? (at.distance2D(w.pos) / speed) : 60.f;
+	const float walk = ((speed > 1.f) ? (at.distance2D(w.pos) / speed) : 60.f) + PnTripOff(unit, at.distance2D(w.pos));
 	const float before = w.mCost + w.tCost;
 	help = (p.t !is null) && !asStart;
 	// A NEW START WAITS BEHIND THE METAL THE RUNNING FRAMES STILL OWE: they share one income, so a start that finds it
@@ -5685,6 +5685,17 @@ float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
 	return pArr * late + (1.f - pArr) * whole;
 }
 int gPnTripArr = 0, gPnTripOff = 0;
+// WHAT A TRIP TAKES PAST DISTANCE OVER TOP SPEED, per constructor type, from the trips that arrived: a flier lifts, turns
+// and settles, and its 4-6 s hops took 11-13 while a ground hand's 18 took 18. Priced at top speed, a quarter of the
+// fliers sent to help found the frame already standing (his 12-27 economy watch)
+array<float> gTrOff;
+float PnTripOff(CCircuitUnit@ u, float dist)
+{
+	const int ud = int(u.circuitDef.id);
+	if ((ud >= int(gTrOff.length())) || (gTrOff[ud] <= 0.f) || (dist <= Catalog::gBuildDist[ud]))
+		return 0.f;
+	return gTrOff[ud];
+}
 
 // EXPECTED AGAINST REAL: every order logs the walk, the metal wait and the lathe the planner priced; the hand's
 // arrival, the project's end and a left frame's end log what came of it (matches/pn_expect.py compares them).
@@ -5824,8 +5835,13 @@ void PnTrips()
 		}
 		AiLog(Factory::T() + "apex: pn-real t=" + ai.teamId + " p=" + p.id + " u=" + gTrUid[i] + " " + how
 			+ " after=" + int(s) + " expWalk=" + int(gTrWalk[i]));
-		if (how == "arrived")
+		if (how == "arrived") {
 			++gPnTripArr;
+			const int ud = int(u.circuitDef.id);
+			if (int(gTrOff.length()) <= ud)
+				gTrOff.resize(uint(ud + 1));
+			gTrOff[ud] += 0.1f * (s - gTrWalk[i] - gTrOff[ud]);
+		}
 		else if ((how == "dead") || (how.findFirst("diverted") == 0))
 			++gPnTripOff;
 		gTrUid.removeAt(i);
