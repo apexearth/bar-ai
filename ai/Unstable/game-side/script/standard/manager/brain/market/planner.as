@@ -4976,7 +4976,20 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 		}
 		// ...nor one the executor refuses it on arrival (its reach-and-threat test, BuilderTask "unreach-safe"): the
 		// same ships' extractors that passed the reach test still died the frame they were made, 192 of 202 (12-18)
+		// ...AS THE EXECUTOR TESTS IT: a gun or a fixed spot for reach alone (BuilderTask: a defence is built into the
+		// threat it answers), the rest for reach and threat. Tested for threat here, the guns that scored best and the
+		// extractors to rebuild were refused on the ground being raided, the hand's risk there already in its score:
+		// 259-4,501 refusals a seat, 27-37% of lost spots rebuilt within 6 minutes, 26 guns standing to v0.5.29's 119
+		// (4v4 Comet, 12-27)
+		const bool into = PnIntoThreat(p.w);
+		if ((s > bestS) && (p.t is null) && OnMap(p.w.pos) && into && !PnReachExact(unit, p.w.pos)) {
+			++gPnUnreachN;
+			continue;
+		}
 		if ((s > bestS) && (p.t is null) && OnMap(p.w.pos) && !ai.BuildSiteSafe(unit, p.w.pos)) {
+			if (into) {
+				++gPnIntoN;
+			} else {
 			++gPnUnsafeN;
 			if (ai.frame >= gPnUnsafeLogAt) {
 				gPnUnsafeLogAt = ai.frame + 10 * SECOND;
@@ -4986,6 +4999,7 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 					+ " thr=" + formatFloat(Builder::ThreatFor(unit, p.w.pos), "", 0, 2));
 			}
 			continue;
+			}
 		}
 		if (s > bestS) {
 			bestS = s;
@@ -5011,6 +5025,19 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 int gPnLeanPick = 0, gPnLeanFlip = 0, gPnLeanLogAt = 0;
 int gPnUnreachN = 0;
 int gPnUnsafeN = 0;
+int gPnIntoN = 0;
+bool PnIntoThreat(const Want@ w)
+{
+	return (w.kind == WK_MEX) || (w.kind == WK_MEXUP) || (w.kind == WK_GEO) || (w.kind == WK_AIRDEF)
+			|| ((w.kind == WK_PROTECT) && (w.spotId != PROT_RADAR));
+}
+bool PnReachExact(CCircuitUnit@ unit, const AIFloat3& in at)
+{
+	const int uid = int(unit.circuitDef.id);
+	const AIFloat3 up = unit.GetPos(ai.frame);
+	const float r = Catalog::gBuildDist[uid];
+	return !ai.CanDefReachAt(Catalog::Def(uid), up, up, r) || ai.CanDefReachAt(Catalog::Def(uid), up, at, r);
+}
 int gPnUnsafeLogAt = 0;
 
 // The best project after the road: a closed road drops that pair for this frame and the next best is taken.
@@ -6226,7 +6253,7 @@ void PnLog()
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
 	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
 		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " lean=" + gPnLeanFlip + "/" + gPnLeanPick + " none=" + gPnNone
-		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
+		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " into=" + gPnIntoN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
 	if ((techD > 0) && (ai.frame >= gPnTraceAt)) {
