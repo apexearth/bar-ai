@@ -486,3 +486,9 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   starving seat was fixed (+5,120 built in minutes 8-12). Tech seat lab started / finished 4.1-8.0 / 6.1-10.2.
 - Four-game batches of one build have read 0.67 and 0.70 (brj88); a 0.1 difference between two builds is inside
   what one batch can show.
+- `brain-exp-paysv` (901b3d8e, brj98): the payment ranked at a worth the tech seat publishes (best of its lab and
+  extractor-upgrade projects, held at the last seen). Not merged, clearly worse on eight games, seeds 1-8: one
+  lost outright (s8, minute 23), ahead 0 of 7, minute-24 income 1,782 to 5,402 (0.33; brj88 same seeds 0.68),
+  already 0.50 at minute 16. Tech seat lab finished 8.2-11.8 (v0.5.29 7.1-8.6). No seat starved before minute
+  12. The rank applied on 9-29 of ~48 planner lines a seat, at a rate of 4-55 m/s, through minutes 19-24: the
+  held worth kept the payment ranked long after the lab stood. Why income halves by minute 16 is not read yet.
