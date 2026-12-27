@@ -2558,6 +2558,7 @@ float PnFrontBldStakeAt(const AIFloat3& in pos, float r)
 	const float lead = r - PnFoeReach();
 	PfRebuild();
 	float m = 0.f;
+	gPfBldHpLast = 0.f;
 	if (gPfGNX <= 0)
 		return m;
 	const int cx0 = PfCellLo(pos.x, r, gPfGX0, gPfGCell, gPfGNX);
@@ -2571,11 +2572,28 @@ float PnFrontBldStakeAt(const AIFloat3& in pos, float r)
 			const uint i = uint(gPfGItem[uint(k)]);
 			if (gPfIsMex[i] || (gPfPos[i].distance2D(pos) >= r))
 				continue;
-			if ((gPfPos[i].x - pos.x) * ux + (gPfPos[i].z - pos.z) * uz <= lead)
+			if ((gPfPos[i].x - pos.x) * ux + (gPfPos[i].z - pos.z) * uz <= lead) {
 				m += gPfWorth[i];
+				gPfBldHpLast += (i < gPfHp.length()) ? gPfHp[i] : 0.f;
+			}
 		}
 	}
 	return m;
+}
+
+// WHAT A RAID TAKES FROM THE BUILDINGS IN REACH IS WHAT ITS DAMAGE BUYS: the rate these are lost at is the rate a bare
+// extractor dies, and the raid that kills one has dealt that extractor's health. On the buildings beside it the same
+// damage takes their metal per health, not all of them. Read as all of them, one light tower at minute 1 kept 6-7
+// metal a second on an income of 10 against an enemy that never came, and four seats stood 17 towers by minute 5 to
+// v0.5.29's 4, with 34 extractors to its 44 (4v4 Comet, nothing attacking)
+float PnBldRaidM(const AIFloat3& in pos, float r, int mexDef)
+{
+	const float m = PnFrontBldStakeAt(pos, r);
+	const float hp = gPfBldHpLast;
+	if ((m <= 0.f) || (hp <= 0.f) || (mexDef < 0))
+		return m;
+	const float take = Catalog::gHealth[mexDef] * m / hp;
+	return (take < m) ? take : m;
 }
 
 // THE SHARE OF ITS STREAM A BARE EXTRACTOR KEEPS over the horizon: until their first raider can reach it, then its
@@ -2979,7 +2997,7 @@ void PnGunNanos()
 		const float held = PnLineLets(g0);
 		const float lost = (1.f - PnBareKeep(g0, mexDefs[0], now, H, SpotM())) * held;
 		const float sG = MexStreamM(g0, rK) / MexWorthHorizon();
-		const float bldG = PnFrontBldStakeAt(g0, rK) * BareMexHzAt(g0) * held;
+		const float bldG = PnBldRaidM(g0, rK, mexDefs[0]) * BareMexHzAt(g0) * held;
 		const float kept = (sG * lost + bldG) * (1.f - outS) * (s1 - s0);
 		if (kept <= 0.f)
 			continue;
@@ -3030,7 +3048,7 @@ float PnGunKeptAt(int gd, const AIFloat3& in at)
 	const float lost = (1.f - PnBareKeep(at, mexDefs[0], float(ai.frame) / float(SECOND), H, SpotM())) * held;
 	const float rG = (Catalog::gLandRange[gd] > 0.f) ? Catalog::gLandRange[gd] : lightR;
 	const float sG = MexStreamM(at, rG) / MexWorthHorizon();
-	const float bldG = PnFrontBldStakeAt(at, rG) * BareMexHzAt(at) * held;
+	const float bldG = PnBldRaidM(at, rG, mexDefs[0]) * BareMexHzAt(at) * held;
 	return (sG * lost + bldG) * PnGunStop(gd);
 }
 
@@ -3153,7 +3171,7 @@ void PnMexGuardRow(const uint q0)
 				site.z += (foeG.z - at.z) * step / foeD;
 			}
 			const float sG = ((rG > r) || ((gs % 2) == 1)) ? (MexStreamM(site, rG) / MexWorthHorizon()) : g;
-			const float bldG = PnFrontBldStakeAt(site, rG) * BareMexHzAt(at) * held;
+			const float bldG = PnBldRaidM(site, rG, mexD) * BareMexHzAt(at) * held;
 			const float kG = PfTowerKill(gd);
 			const float stopG = (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
 			const float gainG = (sG * (1.f + growK * sG / ((P > sG) ? P : sG)) * lost + bldG) * stopG;
