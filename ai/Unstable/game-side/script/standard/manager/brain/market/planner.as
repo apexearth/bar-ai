@@ -774,8 +774,28 @@ float PnEta(PnProj@ p)
 		gPnEtaE.insertLast(e);
 		return e;
 	}
-	return EtaOfWant(p.w, p.crewP);
+	const float e = EtaOfWant(p.w, p.crewP);
+	// A LAB THE TEAM'S LAB COVERS SAVES ONLY THE UNCOVERED SHARE OF ITS UNLOCK: the handouts bring the rest whether it
+	// is built or not (TeamTechMul), so its plan lies between the unlock's and its bill paid for no gain. Read as the
+	// whole unlock, each other seat finished its own advanced lab at minute 10.9-11.8 where v0.5.29's wait until
+	// 12.7-18.2: plants 15.7k of the team's metal by minute 12 to its 5.6k, army 28.9k to 34.3k (4v4 Comet, 12-27)
+	if ((p.w.kind == WK_TECH) && (e < ETA_BIG)) {
+		const float kept = TeamTechMul(int(p.w.def.id), false);
+		if (kept < 1.f) {
+			const float bought = PnEtaUnlockBought(p);
+			if ((bought < ETA_BIG) && (bought > e)) {
+				++gPnTtLabN;
+				gPnTtLabKept = kept;
+				gPnTtLabE = e;
+				gPnTtLabB = bought;
+				return bought - kept * (bought - e);
+			}
+		}
+	}
+	return e;
 }
+int gPnTtLabN = 0;
+float gPnTtLabKept = 1.f, gPnTtLabE = 0.f, gPnTtLabB = 0.f;
 
 // A ROUND'S PRICES ARE STAGED and published together, so a hand that asks mid-round reads one consistent plan.
 array<float> gPnBestN(PN_GROUPS, 0.f);
@@ -4310,7 +4330,8 @@ void PlannerWork()
 				gPnCur = 0;
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
-						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + PnWalkLog());
+						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + PnWalkLog()
+						+ " ttlab=" + gPnTtLabN + "/" + formatFloat(gPnTtLabKept, "", 0, 2) + "/" + int(gPnTtLabE) + ">" + int(gPnTtLabB));
 				PnLog();
 			}
 			Perf::Add("pn.release", _p);
