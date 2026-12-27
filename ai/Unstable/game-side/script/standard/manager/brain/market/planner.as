@@ -86,6 +86,7 @@ int PnGroup(int kind, int sc = -1)
 float gPnArmyCap = 0.f;
 float gPnArmyNeed = 0.f;
 float gPnArmyLathe = 0.f;
+float gPnArmyUse = 1.f;
 array<int> gPnPlantLateAt(2, 0);
 float gPnArmySpare = 0.f;
 float gPnArmyConShare = 0.f;
@@ -162,6 +163,7 @@ float PnArmyRowMult()
 	// beside it) and no energy stall, two plants read 183-238 m/s of army while we spent 99 m/s in all, 250 m/s spilled
 	// and a second plant was priced at nothing (Carrot 12-14: 2 plants against v0.5.28's 8)
 	const float flow = Brain::ArmyFlow();
+	gPnArmyUse = ((flow > 0.f) && (flow < gPnArmyCap)) ? (flow / gPnArmyCap) : 1.f;
 	if ((flow > 0.f) && (flow < gPnArmyCap))
 		gPnArmyCap = flow;
 	// ...AND WHAT THE LINES BEING BUILT WILL TURN OUT: they stand before any plant not yet started, so the need a new
@@ -482,8 +484,15 @@ array<float> gPnRunRate;
 array<bool> gPnRunFtr;
 int gPnSelfId = -1;
 
-float PnArmyGainAt(int d, float rate)
+float PnArmyGainAt(int d, float rateFull)
 {
+	// A NEW LINE IS FED AS THE STANDING ONES ARE: they turn out a share of their lathe for want of metal and energy, and
+	// so will it, beyond the metal now spilling. Credited its whole lathe, an advanced lab scored 0.38 of army worth on
+	// a seat whose lines ran short of metal, stood at minute 9-11 on three seats of four and then made 5-29 units in
+	// 14-16 minutes: plants 15.7k of the team's metal by minute 12 to v0.5.29's 5.6k, army 28.9k to 34.3k (12-27)
+	float rate = rateFull * gPnArmyUse + gPnArmySpare;
+	if (rate > rateFull)
+		rate = rateFull;
 	const float q = PnLineQ(d);
 	float unmet = gPnArmyNeed - gPnArmyCap;
 	if (unmet < 0.f)
@@ -6226,7 +6235,7 @@ void PnLog()
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
 	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
 		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " lean=" + gPnLeanFlip + "/" + gPnLeanPick + " none=" + gPnNone
-		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
+		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " use=" + formatFloat(gPnArmyUse, "", 0, 2) + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
 	if ((techD > 0) && (ai.frame >= gPnTraceAt)) {
