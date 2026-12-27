@@ -4742,10 +4742,17 @@ bool PnSitePulled(CCircuitUnit@ unit, PnProj@ p)
 	// minute 1.8 sent him 2,300 elmos off to a water plant, no land lab ever stood and he died at 6.6 (12-18)
 	if ((unit !is null) && unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 		return false;
+	// AN EXTRACTOR CLAIM IS PRICED, NOT REFUSED (expandfar.as): its road already carries the heat on the walk and the
+	// chance the spot is still open, and the walker's hold asks that price again. Refused whenever any enemy could
+	// reach the spot that instant, a hand was sent the moment the reach lapsed and taken off it 9 s later, 13% of the
+	// walk done: 123 times in a game, extractor projects 11 done to 92 failed in minutes 12-25, and 10 finished past
+	// a fifth of the way across after minute 6 to v0.5.29's 51 (4v4 Comet, 12-28)
+	if (ExpandFarOn() && (p.w.kind == WK_MEX))
+		return false;
 	if (p.hotAt != ai.frame) {
 		p.hotAt = ai.frame;
 		const AIFloat3 at = p.framed ? p.framePos : p.w.pos;
-		p.hot = Builder::InEnemyReach(at) ? 2 : ((!(ExpandFarOn() && (p.w.kind == WK_MEX)) && Builder::SiteLiveHot(at)) ? 1 : 0);
+		p.hot = Builder::InEnemyReach(at) ? 2 : (Builder::SiteLiveHot(at) ? 1 : 0);
 	}
 	return (p.hot > 0) && !Builder::EscortCovers(unit, p.framed ? p.framePos : p.w.pos);
 }
@@ -5887,8 +5894,11 @@ int PnTaskPulled(CCircuitUnit@ unit, IUnitTask@ t)
 	if ((t is null) || !PlannerOn())
 		return -1;
 	for (uint i = 0; i < gPn.length(); ++i) {
-		if (gPn[i].t is t)
+		if (gPn[i].t is t) {
+			if (ExpandFarOn() && (gPn[i].w.kind == WK_MEX))
+				return -1;
 			return PnSitePulled(unit, gPn[i]) ? 1 : 0;
+		}
 	}
 	return -1;
 }
