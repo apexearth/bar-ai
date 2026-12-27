@@ -340,12 +340,15 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 		// already answers "full": a saturated site returns null here and
 		// falls through to the parallel Create below, which is the one case
 		// parallel was ever for.
+		// ...and a start the plan chose is not folded: its help row already priced joining that frame, crew and work left
+		// counted, and lost. Folded here, a batch of advanced fusions became one frame under twelve hands and the next
+		// was not started until it stood (his 12-27 economy watch: 300 of 850 metal a second spent)
 		// A BATCH ASK NAMES ITS OWN CELL. The nano batch has already chosen a
 		// distinct free cell; folding it onto the pending request next door
 		// (JoinFor's reach, not the cover radius) made every batch pass
 		// "+0 ... fold7/fold15" on the eco seat -- 345 nano executions, 66
 		// grounds -- so a batch ask (no unit) opens its cell.
-		if (unit !is null) {
+		if ((unit !is null) && !Market::gPnExecuting) {
 			IUnitTask@ near = JoinFor(unit, want, at);
 			if (Gate(G_JOINNEAR, near !is null)) {
 				++gJoined;
