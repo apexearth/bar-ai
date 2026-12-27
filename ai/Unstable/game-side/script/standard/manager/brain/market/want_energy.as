@@ -175,7 +175,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 		// portion"): obsolete only bars the market's pick; the ETA ladder still prices the rung on its real time
 		// to the target. With the pack, minute-20 metal 503 -> 709 over ETA reach alone.
 		const bool obsolete = GenObsoleteOnArrival(d) && !stalled;
-		if (obsolete && !etaOn)
+		if (obsolete && (!etaOn || GenDwarfedByStanding(d)))
 			continue;
 		// A PREFERENCE THAT STILL LEAVES AN ANSWER. The zero-E rung cannot win
 		// ground it has none of -- on a water base solar has nowhere to stand --
