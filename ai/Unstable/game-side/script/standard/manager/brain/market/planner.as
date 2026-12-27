@@ -4412,9 +4412,12 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	const float baseS = (gPnEtaMin < ETA_BIG) ? gPnEtaMin : 600.f;
 	// an economy project's walk is seconds added to the ladder's time to target, as the election's ETA pick read it
 	const bool onLadder = (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f);
-	const float armyS = (PnGroup(w.kind, w.spotId) == int(Brain::ARMY)) ? 0.f
+	// a plant's weight is the army row's, on its whole time as before: on the time saved its lab came at 1.5 min for 0.55
+	const bool armyG = PnGroup(w.kind, w.spotId) == int(Brain::ARMY);
+	const float armyS = armyG ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
-	const float s0 = onLadder ? (PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS) + armyS + p.dep)
+	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS))
+			: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS)) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
 	if (!help) {
 		// A START SLOWS THE WORK ALREADY OPEN by the part of its bill the bank does not cover, over what the
@@ -4473,7 +4476,8 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 			}
 		}
 		if (onLadder)
-			return PnStartFed(p, myBP, PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS) + armyS + p.dep);
+			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS))
+					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
 		const float late = (baseS + gPnQueueS) / (baseS + gPnQueueS + hold);
