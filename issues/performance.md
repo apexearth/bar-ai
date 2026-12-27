@@ -115,4 +115,10 @@ to match the release the planner has to fall from about 0.30 to about 0.10 ms a 
 
 **brj76 (`brain-exp-perf7`, 3c65d9e2):** 0.451 at the worst minute (25), FAIL 1.1x. `up.plannerpush` 30.4 s from
 53.4 s, every planner section about halved; all AIs' milliseconds per game-minute 2,226 at minute 10 and 3,168 at
-minute 24 (v0.5.29 1,080 and 2,205). Strength check against BARb hard running; merged only if it holds.
+minute 24 (v0.5.29 1,080 and 2,205). Strength check against BARb hard, 25 minutes, four seeds: ahead 1 of 4,
+minute-24 income 1,518 to 2,185 (brj70 2 of 4, 2,494 to 2,191; one seat-set fell to 59). Four games do not settle
+it on this machine's spread, but with the 1 ms slice's losses it is the second reading that prices published less
+often cost strength. Not merged: the planner's time has to come out of the work a round does, not its rate.
+What a round's 30 s is made of (brj62 profile, inclusive): asking the proposers 6.5, pricing projects 6.3 (nearly
+all ladder walks, already kept per round), extractor spots 5.6, the leave test's election per working hand 4.6,
+extractor guards 2.9.
