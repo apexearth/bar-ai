@@ -401,3 +401,11 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   removals in the game), the project is offered to the next hand, and with no hand left it ends failed and its
   site is marked failed. The pick's own test of the same site had passed. `brain-exp-hotinst` (0b9514c4, brj81,
   one game) logs which test lets go.
+  Result (brj81 s3): every one of the 123 extractor removals is the planner's own test (`PnSitePulled`: any enemy
+  can reach the spot now), at the median 9 s after the claim is given with 13-24% of a 1,900-2,600 walk done. The
+  reach comes and goes as their units move, so the claim is given when it lapses and taken back when it returns.
+  v0.5.29 has no such test for extractors: far expansion prices the heat on the road and the chance the spot is
+  still open, and the walker's hold asks that price again. Extractors finished by depth from our own base line
+  after minute 6 (ours / theirs): under a fifth 13 / 10, past it 10 / 51, 21 of theirs on our half after minute 18.
+- `brain-exp-xfclaim` (a6976acb, brj82 queued, on brj80's build): an extractor claim under far expansion is never
+  refused or dropped for reach; its hold is `ExpandFarHold`. Constructors lost is the figure to watch.
