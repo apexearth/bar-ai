@@ -2627,6 +2627,30 @@ float PnBldRaidM(const AIFloat3& in pos, float r, int mexDef)
 	return (take < m) ? take : m;
 }
 
+// ...AND NEVER LESS THAN WHAT IS DYING THERE: the buildings in reach lost a second are the share of them their units
+// killed around the site over the loss window, where that is more than one raid's damage at the bare-extractor rate.
+// On the damage alone a base an army was walking through read a few hundred metal at stake: 54k of our buildings
+// died to their units in minutes 12-24 against v0.5.29's 17k, on 26 guns standing to its 119 (4v4 Comet, 12-27)
+int gPnBldSeenN = 0;
+float gPnBldSeenMax = 0.f;
+float PnBldLossM(const AIFloat3& in site, float r, int mexDef, const AIFloat3& in hzAt)
+{
+	const float raid = PnBldRaidM(site, r, mexDef) * BareMexHzAt(hzAt);
+	if (gLossX.length() == 0)
+		return raid;
+	const float m = PnFrontBldStakeAt(site, r);
+	if (m <= 0.f)
+		return raid;
+	const float lostM = LossNearM(site, (r > LOSS_MERGE_R) ? r : LOSS_MERGE_R);
+	const float seen = m * lostM / (m + lostM) / LossTau() * ThreatMul();
+	if (seen <= raid)
+		return raid;
+	++gPnBldSeenN;
+	if (seen > gPnBldSeenMax)
+		gPnBldSeenMax = seen;
+	return seen;
+}
+
 // THE SHARE OF ITS STREAM A BARE EXTRACTOR KEEPS over the horizon: until their first raider can reach it, then its
 // measured life exposed (prior: one loss per the exposure the measure starts from). A DEATH COSTS A REBUY, not the
 // rest of the horizon: its metal and energy and the yield missed while a hand walks out and lathes it again. Read as
@@ -3028,7 +3052,7 @@ void PnGunNanos()
 		const float held = PnLineLets(g0);
 		const float lost = (1.f - PnBareKeep(g0, mexDefs[0], now, H, SpotM())) * held;
 		const float sG = MexStreamM(g0, rK) / MexWorthHorizon();
-		const float bldG = PnBldRaidM(g0, rK, mexDefs[0]) * BareMexHzAt(g0) * held;
+		const float bldG = PnBldLossM(g0, rK, mexDefs[0], g0) * held;
 		const float kept = (sG * lost + bldG) * (1.f - outS) * (s1 - s0);
 		if (kept <= 0.f)
 			continue;
@@ -3079,7 +3103,7 @@ float PnGunKeptAt(int gd, const AIFloat3& in at)
 	const float lost = (1.f - PnBareKeep(at, mexDefs[0], float(ai.frame) / float(SECOND), H, SpotM())) * held;
 	const float rG = (Catalog::gLandRange[gd] > 0.f) ? Catalog::gLandRange[gd] : lightR;
 	const float sG = MexStreamM(at, rG) / MexWorthHorizon();
-	const float bldG = PnBldRaidM(at, rG, mexDefs[0]) * BareMexHzAt(at) * held;
+	const float bldG = PnBldLossM(at, rG, mexDefs[0], at) * held;
 	return (sG * lost + bldG) * PnGunStop(gd);
 }
 
@@ -3202,7 +3226,7 @@ void PnMexGuardRow(const uint q0)
 				site.z += (foeG.z - at.z) * step / foeD;
 			}
 			const float sG = ((rG > r) || ((gs % 2) == 1)) ? (MexStreamM(site, rG) / MexWorthHorizon()) : g;
-			const float bldG = PnBldRaidM(site, rG, mexD) * BareMexHzAt(at) * held;
+			const float bldG = PnBldLossM(site, rG, mexD, at) * held;
 			const float kG = PfTowerKill(gd);
 			const float stopG = (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
 			const float gainG = (sG * (1.f + growK * sG / ((P > sG) ? P : sG)) * lost + bldG) * stopG;
@@ -4310,7 +4334,12 @@ void PlannerWork()
 				gPnCur = 0;
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
-						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + PnWalkLog());
+						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + PnWalkLog()
+						+ " bldSeen=" + gPnBldSeenN + "/" + formatFloat(gPnBldSeenMax, "", 0, 2) + " bleed=" + formatFloat(BleedM(), "", 0, 2));
+					if (gPnRound % 15 == 1) {
+						gPnBldSeenN = 0;
+						gPnBldSeenMax = 0.f;
+					}
 				PnLog();
 			}
 			Perf::Add("pn.release", _p);
