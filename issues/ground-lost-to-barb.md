@@ -240,3 +240,20 @@ defence was 4.2k at minute 12, and the seats still started ten advanced labs.
   any game (given 0), and the metal saved reached nothing: factories, defence, economy and army all fell by
   minute 16. The release's seats wait on the same discount and do not collapse, so what carries them through that
   wait is not the lab score; not found yet.
+
+### 12-28: the head-to-head read, and the direction after it
+
+Both sides in one log (brj53 s1, s4), our four seats against v0.5.29's four:
+
+- Guns finished by minute 6 / 10: ours 16-17 / 28-31, theirs 30-32 / 50-51. Extractors finished are level (42-50 to
+  48-51 by minute 10). Defence metal at minute 8 2.6k to 5.7-7.6k; factory metal at minute 6 3.6-4.4k to 1.9-2.4k.
+  v0.5.29 builds about one gun an extractor, walking them forward into the middle from minute 2.
+- One of our commanders dies at minute 3.7 / 5.4 in both games: from home his fight test reads a few raiders as a
+  fight won, he walks 1,300 elmos out and stands under 482 dps of their light towers. Fix on `brain-exp-commeet`
+  (0ba5ef76): the guns at the meeting point are in the fight. Queued as brj56 (12-minute games), then brj57.
+- A lost extractor is priced as back after one build time. Measured, after minute 10 only 20-45% stand again within
+  six minutes (against BARb, against v0.5.29, and for v0.5.28 alike); before minute 6, 80-100%. Not built: a
+  measured time-to-restore in `PnBareKeep` (it can feed on itself: a spot valued less is rebuilt later).
+- His reading (12-28): the beta loses because its balance is not the release's. Direction from here: judge the
+  planner by each row's spend share against the release's (the `budgethold-stat` share/target per row, defence
+  first), not by one tower's worth.
