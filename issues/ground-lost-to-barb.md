@@ -381,3 +381,13 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   1.48, radars 1.11, solars 0.95). The army worth (`PnArmyGainAt`) moves the whole army share onto the new line at
   its quality over ours; that seat's lab then made five units in its 13.5 minutes (two of them constructors), the
   other two labs 23 and 29 in 15-16 minutes. Next: the share of the army's metal a new line really draws.
+- `brain-exp-armyuse` (101a7366, brj79): a new line's army rate is its lathe times what the standing lines turn out
+  per lathe, plus the metal spilling. Result: other seats' labs at minute 12.5-23 or never (s1, s3), plants at
+  minute 12 9.7k (brj70 11.9k, v0.5.29 5.5k), buildings lost in minutes 12-24 109k (146k), none lost outright,
+  NullAI income at minute 10 291 (271); ahead 0 of 4, minute-24 income 1,547 to 2,973. Held as a candidate.
+- The income samples hid when the gap opens. Metal produced, four seats (brj70 s3, ours / theirs): minutes 0-8
+  41.8k / 40.8k, 8-12 38.3k / 45.0k, 12-16 59.6k / 71.2k, 16-20 72.8k / 103.5k, 20-24 68.0k / 168.0k. Extractors
+  standing at minute 8 are 24 to 35: in minutes 2-10 we finish 41 and lose 27, 22 of them with no gun of ours
+  within 500; they finish 33 and lose 7. With brj75's guns the same window is 16 lost to their 19, but 43 finished
+  to their 52. From minute 12 their T1 constructors go 86, 149, 202 (minutes 12, 16, 20) and ours stay at 69-82.
+- `brain-exp-combo2` (78859437, brj80 queued): brj75's and brj79's commits together.
