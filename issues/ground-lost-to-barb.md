@@ -269,3 +269,17 @@ Both sides in one log (brj53 s1, s4), our four seats against v0.5.29's four:
   the best value of ANY tower offered, and that was a wall slot 4,400-5,240 from home, priced by another rule and
   scoring 0.03-0.58 itself. The towers a hand could build read a fifth to a half of their row. Trial
   `brain-exp-keptscale` (8903f62c) ranks them against the best of their own kind; not yet measured.
+- Tower scale, second step (a90de251, merged): ranked against the best tower not yet started. Against v0.5.29,
+  guns finished by minute 10 132 -> 180 (theirs 209), defence metal 19.2k -> 22.1k (theirs 33.4k); against BARb
+  hard level (2 of 4 ahead as before).
+- Towers do not follow the enemy (open). With nothing attacking the beta finished 17 light towers and 7 nano
+  turrets by minute 5 and 34 extractors; v0.5.29 finished 4 guns, 2 nano turrets and 44 extractors. Attacked,
+  v0.5.29 has 12-18 guns by minute 4 and the beta 9-11: the release's count moves four-fold with the enemy and the
+  beta's does not move. Two causes read from the unopposed log: (1) the defence row is weighed 1.2-4.7 from minute
+  1 for standing under its share of spend, and the weight multiplies the whole time-to-target, which a tower that
+  saves nothing shares; (2) a front or guard tower is credited with every building in its reach lost at the
+  extractor's death rate (`bldG` in planner.as), which read one light tower as keeping 5.7-6.7 metal a second at
+  minute 1-2 on an income of about 10. Not fixed: the buildings' loss per raid should be what the damage that takes
+  an extractor takes from them (their metal per health), which needs health in the stake grid.
+- The beta's first building is a solar (0.2 min), its lab 0.5-1.1 and first extractor 0.4-1.4; v0.5.29's lab 0.3,
+  extractor 0.5, solar 0.7.
