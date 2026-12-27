@@ -54,11 +54,73 @@ bool EnergyWasting()
 	return EnergyUnconverted() >= ConverterUnitE();
 }
 
-int gGenHeldLogAt = 0;
-// The crew a generator's site would get.
-float GenCrewBP(int uid, int d, float nanoLathe)
+// A BIG GENERATOR IS PRICED WITH THE TURRETS THAT BUILD IT. Hands walk to a reactor and few fit; turrets pack beside it,
+// and build the next one too. Seconds saved by the best count, doubled while that arrives sooner; held 5 s a def.
+array<float> gRingSave;
+array<int> gRingK;
+array<int> gRingAt;
+int gRingDef = -1;
+int gRingDefAt = -999999;
+int RingTurretDef()
 {
-	return Catalog::gBuildPower[uid] * float(Requests::SiteWorkerCap(Catalog::Def(d))) + nanoLathe;
+	if (ai.frame - gRingDefAt < 30 * SECOND)
+		return gRingDef;
+	gRingDefAt = ai.frame;
+	gRingDef = -1;
+	for (int d = 1; d <= Catalog::gDefCount; ++d)
+		if (Catalog::gAvailable[d] && IsLatheDef(d) && !Catalog::gFloater[d] && CanBuildEver(d)
+			&& ((gRingDef < 0) || (Catalog::gCostM[d] < Catalog::gCostM[gRingDef])))
+			gRingDef = d;
+	return gRingDef;
+}
+float RingSave(int d, float gM, int batchN, float crewBP, float bareS)
+{
+	if (gRingAt.length() == 0) {
+		gRingSave.resize(Catalog::gDefCount + 1);
+		gRingK.resize(Catalog::gDefCount + 1);
+		gRingAt.resize(Catalog::gDefCount + 1);
+		for (uint i = 0; i < gRingAt.length(); ++i)
+			gRingAt[i] = -999999;
+	}
+	if (ai.frame - gRingAt[d] < 5 * SECOND)
+		return gRingSave[d];
+	gRingAt[d] = ai.frame;
+	gRingSave[d] = 0.f;
+	gRingK[d] = 0;
+	const int nd = RingTurretDef();
+	if (nd <= 0)
+		return 0.f;
+	const float costM = Catalog::gCostM[nd];
+	const float eA = EtaEnergyAvail();
+	const float P = EcoPowerM();
+	const float fleet = EffBP(0.f);
+	for (int k = 4; ; k *= 2) {
+		const float n = float(k);
+		const float ringS = n * StepSec(nd, costM, P, Eco::MCur() / n, fleet, eA);
+		const float s = EtaWithN(d, gM, 0.f, false, batchN, crewBP, n * Catalog::gBuildPower[nd], ringS, n * costM);
+		if (bareS - s <= gRingSave[d])
+			break;
+		gRingSave[d] = bareS - s;
+		gRingK[d] = k;
+	}
+	return gRingSave[d];
+}
+// Build power the plan for def d still waits for at a site.
+float RingShortBP(int d, const AIFloat3& in at)
+{
+	if ((gRingDef <= 0) || (uint(d) >= gRingK.length()) || (gRingK[d] <= 0))
+		return 0.f;
+	const float s = float(gRingK[d]) * Catalog::gBuildPower[gRingDef] - RingBPAt(at);
+	return (s > 0.f) ? s : 0.f;
+}
+array<float> gGenPlanS(ai.GetDefCount() + 1, 0.f);     // this election's seconds and latency per generator
+array<float> gGenPlanLat(ai.GetDefCount() + 1, 0.f);
+
+int gGenHeldLogAt = 0;
+// The crew a generator's site would get, and the turrets reaching it, in build power.
+float GenCrewBP(int uid, int d, float ringBP)
+{
+	return Catalog::gBuildPower[uid] * float(Requests::SiteWorkerCap(Catalog::Def(d))) + ringBP;
 }
 
 Want@ ProposeEnergy(CCircuitUnit@ unit)
@@ -126,7 +188,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			TUNE_ENERGY_GROWTH_ARRIVE) > 0.f;
 	// One number for every rung; the ETA arm below asked the turret grid for it
 	// once per generator.
-	const float genNanoBP = (genArriveOn || etaOn) ? NanoLatheReaching(eSite) : 0.f;
+	const float genNanoBP = (genArriveOn || etaOn) ? RingBPAt(eSite) : 0.f;
 	// Seconds to the target following the ladder AS IT STANDS: the window new
 	// income has to compound in before the plan is over.
 	const float genHorizonS = genArriveOn ? EtaWith(0, 0.f, 0.f, false) : 0.f;
@@ -408,7 +470,11 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			const float gM = Catalog::gMakeE[d] * ConvRate();
 			if (crewBP <= 0.f)
 				crewBP = GenCrewBP(uid, d, genNanoBP);
-			const float s = walkSec + EtaWithN(d, gM, 0.f, false, EtaBatchN(gM, etaP), crewBP);
+			const int batchN = EtaBatchN(gM, etaP);
+			const float bareS = EtaWithN(d, gM, 0.f, false, batchN, crewBP);
+			gGenPlanLat[d] = gLadderLatS;
+			const float s = walkSec + bareS - (BigEcoDef(d) ? RingSave(d, gM, batchN, crewBP, bareS) : 0.f);
+			gGenPlanS[d] = s;
 			Perf::Add("en.eta", _tEt);
 			if ((etaD < 0) || (s < etaS)) {
 				etaS = s;
@@ -417,7 +483,8 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 				etaSite = site;
 			}
 			if (Catalog::gCostM[d] > 3000.f)
-				bigLine += " " + Catalog::Def(d).GetName() + "=" + int(s);
+				bigLine += " " + Catalog::Def(d).GetName() + "=" + int(s) + "(bare" + int(walkSec + bareS)
+					+ " k" + ((uint(d) < gRingK.length()) ? gRingK[d] : 0) + ")";
 		}
 	}
 	// A reactor-class election is logged whether or not the two agree: the
@@ -444,9 +511,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 		@w.def = Catalog::Def(etaD);
 		w.pos = etaSite;
 	} else if (etaOn && (etaD > 0) && (w.def !is null) && (int(w.def.id) != etaD)) {
-		const float mktS = w.walkSec + EtaWithN(int(w.def.id),
-				Catalog::gMakeE[int(w.def.id)] * ConvRate(), 0.f, false,
-				EtaBatchN(Catalog::gMakeE[int(w.def.id)] * ConvRate(), etaP), 0.f);
+		const float mktS = gGenPlanS[int(w.def.id)];
 		// A TIE GOES TO THE MARKET. The ladder's seconds carry a per-order
 		// latency guess on every rung of the plan; a reactor it calls sooner
 		// by less than that guess is not sooner (measured: fusion 7800 s
@@ -461,7 +526,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 		// fusion costs its build; being wrong about an epic fusion freezes the
 		// whole fleet for the length of one. Charge the difference: the market
 		// must beat the ladder by a share of the extra fleet-time it locks up.
-		float latBar = gLadderLatS;
+		float latBar = gGenPlanLat[int(w.def.id)];
 		{
 			const float cb = ai.GetTunable("apex_eta_commit_bonus", TUNE_ETA_COMMIT_BONUS);
 			if (cb > 0.f) {

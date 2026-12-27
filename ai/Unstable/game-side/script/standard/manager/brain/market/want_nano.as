@@ -237,6 +237,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 	bool haveLine = (lineNeed > 0.f) && OnMap(linePos);
 	AIFloat3 sinkPos = AIFloat3(-1.f, 0.f, -1.f);
 	float sinkNeed = 0.f;
+	float sinkRing = 0.f;   // build power the reactor there was priced with and still lacks
 	// The free flow and the two shares are the same question for every site --
 	// they were re-asked once per live request.
 	const float snFree = FreeMetalFlow()
@@ -308,6 +309,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 		if (need > sinkNeed) {
 			sinkNeed = need;
 			sinkPos = sp3;
+			sinkRing = RingShortBP(bd, sp3);
 		}
 	}
 	// AN ARMY SHORTFALL IS NANO DEMAND (apexearth: "if we have need for more
@@ -590,7 +592,8 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 			// nano turrets... are stalling because we lack energy").
 			{
 				const float askE = Catalog::gBuildPower[d] * LineEnergyDensity() * gainN / drain;
-				if (askE > 1.f) {
+				// the reactor's plan charged its turrets' energy and metal already
+				if ((askE > 1.f) && !((src == NS_SINK) && (sinkRing > 0.f))) {
 					const float full = gainN;
 					gainN *= (nanoSpareE <= 0.f) ? 0.f : ((nanoSpareE < askE) ? (nanoSpareE / askE) : 1.f);
 					// Metal spilling for minutes (his 11-10 Full Metal Plate: energy won 142 of 155 elections and
@@ -612,7 +615,8 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 			}
 		}
 		// what the turrets we stand deliver: a seat whose nanos sit idle does not get the full absorb from the next one
-		if (ai.GetTunable("apex_nano_payback", TUNE_NANO_PAYBACK) > 0.f)
+		// -- except the turrets a reactor was priced with: idle ones standing out of its reach cannot build it
+		if ((ai.GetTunable("apex_nano_payback", TUNE_NANO_PAYBACK) > 0.f) && !((src == NS_SINK) && (sinkRing > 0.f)))
 			gainN *= 1.f - gNanoIdleShare;
 		Want c;
 		ValueOf(d, gainN, WalkSecTo(unit, dSite),

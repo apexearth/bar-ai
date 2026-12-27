@@ -142,6 +142,16 @@ quicker. Now the time is gathering plus work, both learned from the reactors the
 games it calls the advanced one quicker in about two cases of three. Check: "fusions standing before the first advanced
 one". Not yet played.
 
+Second half of issue 5, 12-26: build power is not a fact of the site, it can be bought beside it. Turrets pack tightly,
+build the reactor and stay for the next; fusions spread out for less. The estimate never priced an advanced fusion with
+the turrets that would build it. In three games a reactor is ordered with a median of 3-10 turrets in reach while the
+seat owns 14-31. Tried 10-22 and dropped because fusion still won 51 of 51, but that build capped the reactor at the
+learned pace of past fusions after adding the turrets, so they counted for nothing. Turrets near the site were also
+added in metal a second (17.5) to build power (200 each). Now each big reactor is priced with the turret count that
+finishes it soonest, on top of the learned pace, and turrets a reactor was priced with are not charged twice when
+ordered. Log: `apex: ebig` shows seconds, bare seconds and the count (k). Not yet played. Layout still open: a turret
+block that grows in one direction with converters on one side and advanced fusions on the other is one good shape.
+
 ## 11. The opening army is a few heavy bots instead of many light ones
 
 - [x] Cause. The lab does not build the unit it values most: it draws by value, one ticket a unit whatever the unit

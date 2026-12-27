@@ -578,7 +578,9 @@ float EtaWith(int d, float gainM, float addBP, bool tech)
 // request layer will admit plus the nano turrets in reach -- when the caller
 // knows it. The fleet's whole build power put an advanced fusion up in 104 s in
 // the simulator; two T2 constructors took 15 minutes over it in the game.
-float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
+// ringBP: turrets raised beside it first (ringS seconds, ringM metal), which build it and every later rung.
+float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP,
+		float ringBP = 0.f, float ringS = 0.f, float ringM = 0.f)
 {
 	double _tE = Perf::T0();
 	PoolRefresh();
@@ -599,6 +601,14 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	float t = 0.f;
 	gLadderAddBP = 0.f;
 	gLadderLatS = 0.f;
+	if (ringBP > 0.f) {
+		t = ringS;
+		bank = (bank > ringM) ? (bank - ringM) : 0.f;
+		bp += ringBP;
+		if (firstBP > 1.f)
+			firstBP += ringBP;
+		gLadderAddBP = ringBP;   // on top of the learned pace, which would otherwise cap it away
+	}
 	if (d > 0) {
 		if (k < 1)
 			k = 1;
