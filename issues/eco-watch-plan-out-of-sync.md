@@ -28,28 +28,38 @@ the advanced lab 3-4 minutes later than v0.5.29's.
 - [x] Nothing was reclaimed in its first ten minutes. Removed on his ruling; reclaims moved from minute 17 to 9-12.
 - [x] One build was billed once per plan entry pointing at it: 8 and 12 entries for one advanced fusion, owed energy
   1.06M. Billed once now (`pn-owed`, `shared=`).
+- [x] Converter energy whose metal overflows counts as spendable (`ConvKeptE`): the plan read 3,016 energy a second
+  free of 22,027 and held advanced fusions to two at a time. A lab order with no energy bill is no longer held.
+- [x] The request layer folded a start the plan chose onto a nearby open frame (`join-near`: 9 of 23 fusion starts,
+  13 of 18 turret starts), so the ladder's batch became one frame under twelve hands. Not folded now. Unplayed.
+- [x] A trip is priced at what trips of that constructor type have taken (`gTrOff`): air hands arrived in 11-13 s
+  where 4-6 was expected, ground 18 for 18; 55 of 211 air helps found the project ended. Unplayed.
+- [x] The ban on generator reclaim while energy is tight is replaced by the lost energy priced by how short we are
+  (`RetireEShort`): 41 dwarfed generators stood from minute 10 to 21 under it. Unplayed.
 - [x] contract.py: buildings reclaimed and started again, basic ground constructors beside advanced air ones, basic
   solars after a fusion, metal overflowed by minute 20.
 
 ## Open
 
-- [ ] Metal still overflows from minute 12, and by minute 22 over half of it. Only 8-13 frames are open at once and
-  they finish in seconds (turret 3-4 s, fusion 25 s, advanced fusion 56 s). About 22 starts a minute for 115
-  constructors at minute 22; most elections fall through to helping. What limits the starts is not found yet.
-- [ ] A plan round takes 9-17 s late in these games (2.5-3 s in a 4v4): the ladder walk reads 258 us a call with 78
-  extractors held, against 71.
-- [ ] The opening flips between extractors first and lab first on the same code; lab first stalled metal and energy
-  for a minute or more (lab done 0:27, first solar 1:53, first extractor 2:47).
-- [ ] The advanced air plant waited a minute for its first constructor: the order was held by the energy floor, which
-  compares against an average of the old auction's prices (inflated by one 2,436 reading).
+Game 6 (`watch-plansync5-b0`, converter energy change in) opened lab first: 18 metal a second at minute 6, 492 at
+minute 20; 295-327 of 850 spent at minutes 22-24, 724 constructor elections with no project in one stretch, whole
+plan rounds with no new ask. The Mac runs seeds 1-3 of the build with the fold change (plansync6).
+
+- [ ] Metal overflow: confirm on the Mac games that starts now open side by side; if not, the next suspect is the
+  plan asking one site per builder type per kind per round for everything but generators.
+- [ ] A plan round takes 9-17 s late in these games (2.5-3 s in a 4v4).
+- [ ] The opening flips between extractors first and lab first on the same code; lab first leaves the commander with
+  no order from 0:24 to 3:06 and no extractor income. Needs its contract check and the missing cost (the lab's
+  constructors draw metal and energy before anything earns).
+- [ ] The lab's energy floor still compares against an average of the old auction's prices; under the plan that
+  average is of reclaim and assist prices.
 - [ ] Ground has no price when the plan places a building, only when the reclaim removes one. His ruling: turrets
   belong where the basic solars stand; when something else on the same ground is worth more, the solar goes.
-- [ ] The energy-tight rule still stops every generator reclaim while pull exceeds income (minute 4 to 16).
-- [ ] Converters stop when the metal bank is full (none in minutes 22-24 with 25,000 energy a second and 82,000
-  banked).
-- [ ] Two advanced bot labs, the second bought while the first had spare time.
-- [ ] Ground labs and ground constructors are kept once air constructors carry the building. His ruling: reclaim
-  them, they stand in the way.
-- [ ] Air constructors guard ground constructors; ground constructors start jobs an air constructor would reach
-  sooner at no risk.
-- [ ] Basic converters still started after the advanced one is buildable (60 failed starts in one game).
+- [ ] Converters are priced at nothing while the metal bank is full, which is right only while nothing can spend it.
+- [ ] An advanced ground lab and an advanced air plant started together, the ground one idle for minutes; two
+  advanced bot labs in an earlier game. His ruling: ground constructors to start with (cheaper, more build power),
+  then air; the ground labs and ground constructors are reclaimed once air carries the building.
+- [ ] Air constructors with no project fall to the old auction's assist (255 of 356 air decisions in game 5) and
+  guard whoever is working; ground constructors take starts a flier would reach sooner (94 starts for ~15 ground
+  hands against 43 for ~110 fliers in game 5).
+- [ ] Basic converters still started after the advanced one is buildable (60 failed starts in game 3).
