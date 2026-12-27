@@ -1374,8 +1374,9 @@ float EtaWith(int d, float gainM, float addBP, bool tech, float crewBP = 0.f)
 float gEtaHeadLeft = 1.f;
 // THE PLAN AFTER THE FIRST MOVE is a function of the state the move leaves: twenty solar sites and every running frame
 // of one def replayed the same ladder, ~150 runs every 2 s and 600 ms passes in his watch game (12-13). Kept for one
-// frame, keyed on every input the walk reads.
-int gTailAt = -1;
+// frame, keyed on every input the walk reads. Two stores, the planner round's snapshot and the live frame: in one, an
+// election between two slices of a round emptied what the round had walked.
+array<int> gTailAt = {-1, -1};
 // ONE SNAPSHOT OF THE ECONOMY PRICES A WHOLE PLANNER ROUND: its projects are priced over several frames, and read live
 // each would see a slightly different bank and miss the plan the one before it already walked.
 bool gEtaSnapOn = false;
@@ -1437,8 +1438,8 @@ void EtaSnapTake()
 	gSnBp = EtaFleetBP();
 	gSnMob = MobileBPShare();
 }
-array<float> gTailK;
-array<float> gTailV;
+array<array<float>> gTailK = {array<float>(), array<float>()};
+array<array<float>> gTailV = {array<float>(), array<float>()};
 float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 {
 	double _tE = Perf::T0();
@@ -1661,18 +1662,19 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, gEbB, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f};
 	float tail = -1.f;
 	const int stamp = gEtaSnapOn ? -gSnId : ai.frame;
-	if (gTailAt != stamp) {
-		gTailAt = stamp;
-		gTailK.resize(0);
-		gTailV.resize(0);
+	const uint ts = gEtaSnapOn ? 0 : 1;
+	if (gTailAt[ts] != stamp) {
+		gTailAt[ts] = stamp;
+		gTailK[ts].resize(0);
+		gTailV[ts].resize(0);
 	}
 	if (!gLadderTrace) {
-		for (uint ci = 0; (ci < gTailV.length()) && (tail < 0.f); ++ci) {
+		for (uint ci = 0; (ci < gTailV[ts].length()) && (tail < 0.f); ++ci) {
 			bool same = true;
 			for (uint ki = 0; same && (ki < key.length()); ++ki)
-				same = gTailK[ci * key.length() + ki] == key[ki];
+				same = gTailK[ts][ci * key.length() + ki] == key[ki];
 			if (same)
-				tail = gTailV[ci];
+				tail = gTailV[ts][ci];
 		}
 	}
 	if (tail < 0.f) {
@@ -1681,8 +1683,8 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 		else
 			tail = LadderRun((tech && (d > 0)) ? TechPool(d) : gPoolNow, P, bank, bp, bpMob, eAvail, target, d, mL, eL, rS);
 		for (uint ki = 0; ki < key.length(); ++ki)
-			gTailK.insertLast(key[ki]);
-		gTailV.insertLast(tail);
+			gTailK[ts].insertLast(key[ki]);
+		gTailV[ts].insertLast(tail);
 	}
 	const float eta = t + tail;
 	Perf::Add("et.ladder", _tE);
