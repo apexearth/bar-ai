@@ -99,3 +99,8 @@ reads the whole 45 MB network, and seats thinking at once push the game's data o
 threads 1.1x slower, 4 about 1.35x, 6 about 1.8x, 10 up to 12.6x. The library in the beta lane has no limit on seats
 thinking at once. A library with the limit (3 at once on the PC) and a split network is staged in lane `unlock`
 only; it has not run inside Apex, and none of the Mac figures above include the learned army (it does not run there).
+
+**Trial `brain-exp-perf7` (3c65d9e2, on perf6, brj76 queued):** a planner round longer than its 2 s tick started the
+frame the last one ended, so the planner took its whole 3 ms slice of every tenth frame all game (51 s of
+plannerpush in brj71, 0.29 of the 0.49 ms). The next round now starts no sooner than twice the last round's length
+after that round began. Prices are published half as often late in the game: strength is checked after frame time.

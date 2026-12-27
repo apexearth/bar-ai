@@ -339,3 +339,22 @@ Trials queued on the Mac, each 4 games against v0.5.29, 25 minutes:
   Watch constructors lost beside brj70.
 - `brain-exp-bldlost` (7074d42c, brj72): the buildings a gun keeps are at least the share of them their units
   killed around its site over the loss window (zero until something of ours is killed).
+  Result: ahead 0 of 4, minute-24 income 1,159 to 3,260 (brj70 1,559 to 2,828). Its counter read under 1 m/s until
+  minute 15 and 15-27 m/s after minute 18: the buildings are already dying when it speaks. Not merged.
+- `brain-exp-defshare` (836c5a8d, brj75): the defence row's target share is scaled by the attack rate measured (the
+  factor `DefenceTarget` already uses), and a gun on the ladder carries its row's weight on its whole time, as an
+  army plant does. Aim is the row shares below.
+
+Metal built by row, four seats summed, brj70 s3 (ours | v0.5.29), share of all metal built:
+
+| minute | plants | defence | economy | army | build power |
+|---|---|---|---|---|---|
+| 6 | 9.3 / 7.3 | 8.0 / 16.3 | 30.2 / 27.1 | 54.8 / 58.6 | 20.7 / 17.3 |
+| 12 | 20.7 / 7.3 | 5.8 / 14.8 | 29.3 / 27.4 | 38.2 / 44.5 | 24.0 / 26.8 |
+| 20 | 10.7 / 6.5 | 6.5 / 9.2 | 31.9 / 25.9 | 40.6 / 37.0 | 23.7 / 30.2 |
+
+Total built is level to minute 12 (75.7k to 76.9k), then 230k to 367k by minute 24. Two rows are out: defence at
+under half its share from minute 6, and plants at 15.7k to 5.6k by minute 12 (each of our other seats finishes its
+own advanced lab at minute 10.9-11.8; the release's wait until 12.7-18.2). On both sides the tech seat's lab stands
+from minute 8 and hands over its first constructor at minute 13-15. Discounting the lab by the handouts was tried
+(brj55) and collapsed three games, so the plant row is not touched again until the handout itself is faster.
