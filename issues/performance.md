@@ -147,3 +147,8 @@ plannerpush 30.9 s, worst minute 0.511, rounds per seat 226-376 against 451-616,
 5-10 and 8.2 s at minute 20-25. Against v0.5.29 x4, seeds 1-8: ahead 3 of 8, minute-24 income 3,054 to 5,850
 (0.52; brj88 on the same seeds 3,816 to 5,584, 0.68), two games collapsing to 116 and 73. Fewer rounds cost
 strength on eight games as they did on four; the time has to come out of what a round does.
+**brj95 (guard stop share once a frame, merged):** extractor spots 72 to 56 us a call (88 before the arrival
+cache), plannerpush level at 55.1 s. Worst minute 0.666, and not from the planner: the game ran bigger (1,206
+units at minute 22 against 1,129) and the builder side grew with it, job:bldIdle 6.6 s (4.4), hk.maketask.builder
+6.3 (4.4), bld.decide 4.7 (3.1). A lone seed-4 game does not resolve 0.05 ms between builds; judge a trim by its
+section's time per call, and the verdict by ms per AI per unit. The builder sections are the other half of the gap.
