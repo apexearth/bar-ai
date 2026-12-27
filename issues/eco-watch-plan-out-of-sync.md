@@ -61,9 +61,9 @@ first (11 metal a second at minute 4).
   more; basic converters the market priced at 0.00-0.02 (metal bank full) had a median of 0.98, basic solars 0.97.
   With worth that flat, the walk decides, and hands leave a lab for whatever is nearer. A build that does not bring
   the target nearer than standing idle for the same seconds is worth nothing; the scale should read the seconds a
-  build saves against that, relative to the best. Not changed: it reprices every economy decision, and an earlier
+  build saves against that, relative to the best. Trial 8eabf336 does this (plansync8, not played); an earlier
   attempt to gate on beating the no-start plan (12-12) starved the base because that plan pays no walk. Needs his
-  go-ahead and a full Mac check. 65a19702 only stops crediting a converter with metal the bank cannot hold.
+  Needs a full Mac check before brain. 65a19702 stops crediting a converter with metal the bank cannot hold.
 - [ ] A plan round takes 9-17 s late in these games (2.5-3 s in a 4v4).
 - [ ] The opening is decided on unsettled readings. Game 6, first nine seconds: the commander is sent to a solar 796
   elmos away (frame 80), an extractor 654 away (140), another solar 819 away (181), then the lab 153 away (260),
