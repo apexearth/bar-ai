@@ -1480,7 +1480,7 @@ void EtaSnapTake()
 	gSnP = SnEma(gSnP, EcoPowerM(), w);
 	gSnRS = SpendRatioE();
 	gSnMInc = SnEma(gSnMInc, SustainedMInc(), w);
-	gSnEL = SnEma(gSnEL, Eco::EInc() - ConvUseE() - UpkeepDrainE(), w);
+	gSnEL = SnEma(gSnEL, Eco::EInc() - ConvKeptE() - UpkeepDrainE(), w);
 	gSnEI = SnEma(gSnEI, Eco::EInc(), w);
 	gSnEA = SnEma(gSnEA, EtaEnergyNet(), w);
 	gSnAt = ai.frame;
@@ -1507,7 +1507,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 	// as held back and a solar was worth 0.2 power where it unlocked 4 (Carrot 12-13)
 	const float armyK = 1.f - Brain::TargetShare(Brain::ARMY);
 	float mL = (gEtaSnapOn ? gSnMInc : SustainedMInc()) * armyK;
-	float eL = gEtaSnapOn ? gSnEL : (Eco::EInc() - ConvUseE() - UpkeepDrainE());
+	float eL = gEtaSnapOn ? gSnEL : (Eco::EInc() - ConvKeptE() - UpkeepDrainE());
 	{
 		const float ef = gEtaSnapOn ? ((gSnEA > 1.f) ? gSnEA : 1.f) : EtaEnergyAvail();
 		if (ef < eL)

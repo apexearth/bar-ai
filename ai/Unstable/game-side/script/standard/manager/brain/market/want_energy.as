@@ -563,6 +563,11 @@ float ConvCapE()
 	return (cap >= 0.f) ? cap : StandingConvCap();
 }
 
+// THE ENERGY CONVERTERS BURN FOR METAL WE KEEP: they yield to any build that draws the bank down, so a build takes from
+// them only the metal that would have been banked, and at a full bank that is none. Counted whole, 19,000 of 22,000
+// energy a second read as spent and one advanced fusion was started at a time while 490 metal a second overflowed
+float ConvKeptE() { return ConvUseE() * (1.f - MFullW()); }
+
 float ConvUseE()
 {
 	if (Eco::gOn && (Eco::gConvUse >= 0.f))

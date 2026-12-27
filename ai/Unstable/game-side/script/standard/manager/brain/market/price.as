@@ -585,7 +585,7 @@ float EPriceCostAt(float buildSec, float costE)
 	const float bankFree = Eco::ECur() - gPnOwedE;
 	if (eBill && !HardEStall()) {
 		const float drain = costE / buildSec;
-		const float over = (Eco::EPull() + EDrainAhead() + drain)
+		const float over = (Eco::EPull() - ConvUseE() + ConvKeptE() + EDrainAhead() + drain)
 				- Eco::EInc() - EMakeInFlight();
 		eBill = (over > 0.f) && (over * buildSec > bankFree);
 	}
@@ -599,7 +599,7 @@ float EPriceCostAt(float buildSec, float costE)
 	// Energy neither stored nor used has no price.
 	if (!eBill) {
 		const float spare = Eco::EInc() + EMakeInFlight()
-				- Eco::EPull() - LineDrainE();
+				- Eco::EPull() + ConvUseE() - ConvKeptE() - LineDrainE();
 		const float drain = (buildSec > 1.f) ? (costE / buildSec) : costE;
 		if ((aiEconomyMgr.isEnergyFull && (spare > 0.f) && (bankFree >= costE)) || (spare >= drain))
 			return 0.f;

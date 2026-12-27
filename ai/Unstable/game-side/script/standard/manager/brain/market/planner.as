@@ -360,7 +360,7 @@ float PnNanoRate(const Want@ w, int &out fd)
 // Energy income less what the standing lines draw for good (a frame's draw ends when it stands).
 float PnLinesLeaveE()
 {
-	float e = Eco::EInc() - ConvUseE() - UpkeepDrainE();
+	float e = Eco::EInc() - ConvKeptE() - UpkeepDrainE();
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 		CCircuitUnit@ f = Factory::gFacUnits[fi];
 		if ((f !is null) && (f.circuitDef !is null))
@@ -376,7 +376,7 @@ float PnLinesLeaveE()
 // alone, the constructors took the army's energy and army at minute 10 fell 1,390 -> 970 metal (12 games, Comet 12-15)
 float PnBuildFeedE()
 {
-	const float inc = Eco::EInc() - ConvUseE() - UpkeepDrainE();
+	const float inc = Eco::EInc() - ConvKeptE() - UpkeepDrainE();
 	float lines = 0.f;
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 		CCircuitUnit@ f = Factory::gFacUnits[fi];
@@ -1153,7 +1153,7 @@ float PnBPFedShare(int d)
 	const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
 	const float lk = (look > 1.f) ? look : 30.f;
 	const float slackM = Eco::MInc() + (Eco::MCur() - Catalog::gCostM[d]) / lk - MPullSmooth();
-	const float slackE = Eco::EInc() - ConvUseE() + (Eco::ECur() - Catalog::gCostE[d]) / lk - EPullSmooth();
+	const float slackE = Eco::EInc() - ConvKeptE() + (Eco::ECur() - Catalog::gCostE[d]) / lk - EPullSmooth();
 	float f = 1.f;
 	if (gPnOwedM > 1.f) {
 		const float fm = slackM / (add * gPnOwedM / gPnOwedT);
@@ -1677,7 +1677,7 @@ int PnConsNeed()
 	// line's leftover the lab making army read every hand unneeded and made army for three minutes after its
 	// first constructor (Carrot 12-14: 3-6 extractors at minute 5 to the release's 8-13). Their share, as metal.
 	float eB = gPnBuildE;
-	const float eShare = (Eco::EInc() - ConvUseE() - UpkeepDrainE()) * (1.f - Brain::TargetShare(Brain::ARMY));
+	const float eShare = (Eco::EInc() - ConvKeptE() - UpkeepDrainE()) * (1.f - Brain::TargetShare(Brain::ARMY));
 	if (eShare > eB)
 		eB = eShare;
 	// EACH HEAD OF THE PLAN IS DUE WHEN ITS METAL IS: averaged over the whole window, the extractors at its head were
@@ -1872,7 +1872,7 @@ float PnLabFedShare(int con, float myBP)
 	const float dM = myBP * Catalog::gCostM[con] / bt;
 	const float dE = myBP * Catalog::gCostE[con] / bt;
 	const float slackM = Eco::MInc() + Eco::MCur() / lk - MPullSmooth();
-	const float slackE = Eco::EInc() - ConvUseE() + Eco::ECur() / lk - EPullSmooth();
+	const float slackE = Eco::EInc() - ConvKeptE() + Eco::ECur() / lk - EPullSmooth();
 	if ((dM > 0.f) && (slackM / dM < f))
 		f = slackM / dM;
 	if ((dE > 0.f) && (slackE / dE < f))

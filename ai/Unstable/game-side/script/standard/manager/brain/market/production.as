@@ -49,7 +49,7 @@ bool FlowEHeld(CCircuitUnit@ fac, int d, float gain, float v, float &out vE)
 	const float eBill = Catalog::gCostE[d] * EPriceCostAt(bSec, Catalog::gCostE[d]);
 	if (eBill > 0.f)
 		vE = gain / eBill;
-	const bool held = vE < gWantEmaV * ai.GetTunable("apex_line_floor", TUNE_LINE_FLOOR);
+	const bool held = (eBill > 0.f) && vE < gWantEmaV * ai.GetTunable("apex_line_floor", TUNE_LINE_FLOOR);
 	FlowENote(d, held);
 	return held;
 }
