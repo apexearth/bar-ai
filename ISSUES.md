@@ -18,9 +18,10 @@ obsolete generators at minute 24 and could take none. When energy does not read 
 converters' draw as need, so spare energy reads about zero. One seat also ordered 87 more advanced solars from minute
 16 to 24 with a fusion standing and the energy bank full.
 
-Measured 12-26, 12 games on Supreme Isthmus against v0.5.29: 29 stand per seat after a fusion against 33, so most are
-still there. Metal income at minute 20 was 568 against 459, and ours was ahead at minute 28 in 10 of 12. Next: the ten
-minutes a new generator is safe from reclaim.
+12-26, 12 games on Supreme Isthmus against v0.5.29: metal income at minute 20 was 568 against 459, and ours was ahead
+at minute 28 in 10 of 12. The check read what was ever built, not what stands, so its 29 against 33 is void; it now
+reads building positions and the 12 games are to be read again. In the three single games with the fix, 1.5-10 stand
+per seat after a fusion, and 0-3 from minute 30.
 
 ### 2. Too few energy converters when energy is spare
 - [x] cause  - [x] check  - [x] fix  - [ ] measured
@@ -89,10 +90,12 @@ constructor was priced at an equal share of the open extractor spots, which neve
 one more would add.
 
 The first fix, one 40-minute game: fewer from minute 10 to 20, but extractors at minute 10 fell from 43 to 36 for the
-side, and seats still ended with 28-173. Once the army target is met a basic lab is offered nothing but a constructor,
+side, and seats still ended with 27-143. Once the army target is met a basic lab is offered nothing but a constructor,
 and it was built whatever it was worth: 52 from one lab in five minutes, 16 of the 37 orders logged across the team then
-returning less than they cost. Second fix, not measured: a constructor pays its own cost, claims spots at the rate our
-constructors really do, and the minimum counts unclaimed ground as well as build power. Not touched yet: the spare
+returning less than they cost. Second fix: a constructor pays its own cost, claims spots at the rate our constructors
+really do, and the minimum counts unclaimed ground as well as build power. One 40-minute game: 44 extractors at minute
+10, and 39-69 constructors a seat at the end (192 for the side against 316), still well over ten. Resurrection bots are
+not in these counts; the side had 136 at minute 30 against 91. Not touched yet: the spare
 constructors already standing, the extractor-spot count that can still ask for 20-48 on a rich map, and the minimum of
 advanced constructors, which asked for up to 22.
 

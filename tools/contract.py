@@ -48,6 +48,7 @@ class Seat:
         self.foe_bld_dead: list[tuple[int, float, float]] = []  # (frame, x, z) of enemy buildings that died
         self.army_def: dict[int, str] = {}              # army snapshot uid -> unit name
         self.bld_snaps: dict[int, list[tuple[str, float, float]]] = collections.defaultdict(list)  # frame -> buildings
+        self.con_snaps: dict[int, list[str]] = collections.defaultdict(list)  # frame -> unarmed builders standing
         self.mob_deaths: list[tuple[int, float, float, float, int]] = []  # (frame, x, z, cost, uid), finished mobiles
         self.mob_killed: list[tuple[int, str, str, float]] = []  # (frame, unit, killer, cost), finished mobiles an enemy killed
         self.foes: list["Seat"] = []                    # the other side's seats in this game
@@ -61,6 +62,9 @@ KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ")
+
+
+CONS_LINE = re.compile(r"\[BARAI_CONS\] frame=(\d+) team=(\d+) n=\d+ part=\S+ (.*)")
 
 
 def load(match: Path) -> list[Seat]:
@@ -97,6 +101,11 @@ def load(match: Path) -> list[Seat]:
                 b = PROD_LINE.search(raw)
                 if b and int(b.group(1)) in seats:
                     seats[int(b.group(1))].built.append((int(b.group(2)), b.group(3), b.group(4)))
+                continue
+            if raw.startswith("[") and "[BARAI_CONS]" in raw:
+                a = CONS_LINE.search(raw)
+                if a and int(a.group(2)) in seats:
+                    seats[int(a.group(2))].con_snaps[int(a.group(1))] += re.findall(r"\d+:([a-z]\w*):", a.group(3))
                 continue
             if raw.startswith("[") and "[BARAI_POS]" in raw:
                 a = POS_LINE.search(raw)
@@ -422,21 +431,17 @@ OLD_GENERATOR = re.compile(r"^(arm|cor|leg)(solar|win|advsol)$")
 REACTOR = re.compile(r"^(arm|cor|leg)\w*fus\w*$")
 
 
-def _standing(r: dict) -> dict[str, int]:
-    return {k: int(v) for k, _, v in (it.partition(":") for it in (r.get("unitCount") or "").split(",")) if v}
-
-
 def old_generators_standing(s: Seat):
     """12-26, a v0.5.29 online game: solars, advanced solars and winds stay up long after a fusion makes them obsolete,
     and hold the ground the next reactor needs. How many stand on average, from five minutes after the first reactor
-    stands."""
+    stands. Read from the building positions: the stats line's unitCount is what was ever built, never taken down."""
     first, counts = None, []
-    for r in s.stats:
-        have = _standing(r)
+    for f in sorted(s.bld_snaps):
+        have = [u for u, _, _ in s.bld_snaps[f]]
         if first is None and any(REACTOR.match(u) for u in have):
-            first = r["frame"]
-        if first is not None and r["frame"] >= first + 9000:
-            counts.append(sum(n for u, n in have.items() if OLD_GENERATOR.match(u)))
+            first = f
+        if first is not None and f >= first + 9000:
+            counts.append(sum(bool(OLD_GENERATOR.match(u)) for u in have))
     return sum(counts) / len(counts) if counts else None
 
 
@@ -1391,10 +1396,13 @@ def cons_peak(s: Seat):
     return math.log(cons / inc) if cons > 0 and inc > 0 else None
 
 
+REZ_BOT = re.compile(r"^(armrectr|cornecro|legrezbot|armrecl|correcl|legrezsub|legnavyrezsub)$")
+
+
 def constructors_standing_late(s: Seat):
     """12-26, a v0.5.29 online game: 150-200 constructors stood on three of five seats, where a player keeps about ten.
-    Mean constructors standing (rez bots not counted), from minute 20."""
-    late = [r["conT1"] + r["conT2"] for r in s.stats if r["frame"] >= 36000 and "conT1" in r and "conT2" in r]
+    Mean constructors standing from minute 20, resurrection bots not counted (conT1 on the stats line counts them)."""
+    late = [sum(not REZ_BOT.match(u) for u in us) for f, us in s.con_snaps.items() if f >= 36000]
     return sum(late) / len(late) if late else None
 
 
