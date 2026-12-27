@@ -1000,6 +1000,14 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 	if (p is null)
 		return ETA_BIG;
 	array<int> n = p.n;   // the ladder eats this copy, not the cached pool
+	// a rung's lathe record and whether we can build it do not change during a walk; read at every step for every rung
+	// they were most of the walk's calls
+	array<float> rEff(n.length());
+	array<bool> rCan(n.length());
+	for (uint c = 0; c < n.length(); ++c) {
+		rEff[c] = Requests::EffBPFor(p.def[c]) + gLadderAddBP;
+		rCan[c] = CanBuildEver(p.def[c]);
+	}
 	// the deferred lab is shared by every upgrade it unlocks: a rung weighing whether to take it carries its share, the
 	// whole head is paid when it is taken. Charged whole to the first upgrade, the plan never took the lab and filled
 	// with ten advanced solars instead (pn-techpath, 12-16)
@@ -1007,7 +1015,7 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 	if (deferHead > 0.f) {
 		int nt = 0;
 		for (uint c = 0; c < n.length(); ++c)
-			if ((n[c] > 0) && (n[c] < ETA_INF_N) && !CanBuildEver(p.def[c]))
+			if ((n[c] > 0) && (n[c] < ETA_INF_N) && !rCan[c])
 				nt += n[c];
 		deferKey = deferHead / float((nt > 1) ? nt : 1);
 	}
@@ -1067,8 +1075,9 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 				for (uint j = i; j < n.length(); ++j) {
 					if ((n[j] <= 0) || (p.makeE[j] <= 0.f) || (p.army[j] > 0.f))
 						continue;
-					const float sj = StepSec(p.def[j], p.cost[j], P, bank, RungBP(p.def[j], p.mob[j] ? bpMob : bp), eAvail)
-							+ (((deferHead > 0.f) && !CanBuildEver(p.def[j])) ? deferKey : 0.f);
+					const float rb0 = p.mob[j] ? bpMob : bp;
+					const float sj = StepSec(p.def[j], p.cost[j], P, bank, ((rEff[j] > 1.f) && (rEff[j] < rb0)) ? rEff[j] : rb0, eAvail)
+							+ (((deferHead > 0.f) && !rCan[j]) ? deferKey : 0.f);
 					if (sj / p.makeE[j] < best) {
 						best = sj / p.makeE[j];
 						gd = int(j);
@@ -1089,8 +1098,8 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 				const float raw = (p.army[j] > 0.f) ? (P * p.army[j]) : p.gain[j];
 				const float gj = (rS > 0.f) ? RungEff(p, int(j), P, mL, eL, rS, lk) : raw;
 				const float rb = p.mob[j] ? bpMob : bp;
-				const float sj = StepSec(p.def[j], p.cost[j], P, bank, RungBP(p.def[j], rb), eAvail)
-						+ (((deferHead > 0.f) && !CanBuildEver(p.def[j])) ? deferKey : 0.f);
+				const float sj = StepSec(p.def[j], p.cost[j], P, bank, ((rEff[j] > 1.f) && (rEff[j] < rb)) ? rEff[j] : rb, eAvail)
+						+ (((deferHead > 0.f) && !rCan[j]) ? deferKey : 0.f);
 				float kj = (gj > 0.0001f) ? (sj / gj) : ETA_BIG;
 				float gUse = gj;
 				if ((gd >= 0) && (int(j) != gd) && (gj < raw * 0.999f)) {
@@ -1137,7 +1146,7 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		// it, paying its head then. Without that a plan read the tier as never, and the lab now beat a path that
 		// would have taken the same moves with the lab after them (his 12-16 BARb watch: the lab at 6-10 minutes on 20 m/s,
 		// its first advanced rung ten steps behind the basic ones)
-		if ((deferHead > 0.f) && !CanBuildEver(p.def[c])) {
+		if ((deferHead > 0.f) && !rCan[c]) {
 			// ...priced as the tech first move prices its own head, at the income the plan has reached by then
 			const int dl = gEtaDeferLab;
 			const float lS = StepSec(dl, Catalog::gCostM[dl], P, bank, gEtaDeferBP1, eAvail);
@@ -1165,7 +1174,7 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		// A rung nothing we own can build yet is the new tier's: its hands
 		// are the lab's first constructor and the ceiling hands we hold, not
 		// the fleet (gLadderTierBP, set by the tech first move).
-		const bool tierRung = p.mob[c] && !CanBuildEver(p.def[c]) && (gLadderTierBP > 0.f);
+		const bool tierRung = p.mob[c] && !rCan[c] && (gLadderTierBP > 0.f);
 		const float tierMade = gLadderTierRate * ((t > gLadderTierT0) ? (t - gLadderTierT0) : 0.f);
 		const float conMade = (conFrozen >= 0.f) ? conFrozen : (gLadderConRate * t);
 		const float rbp = p.mob[c]
@@ -1184,7 +1193,7 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		// ...SIDE BY SIDE THEY SHARE ONE FLEET: each unit lathed at the crew one build has measured (a home solar
 		// crowded by nanos, 700-1,500 BP) times every hand building one read the fleet's lathe many times over -- 16
 		// solars in 2 s, so a plain solar beat every advanced solar and reactor (104 solars to 19, Carrot 12-14)
-		float bpEach = RungBP(p.def[c], rbp);
+		float bpEach = ((rEff[c] > 1.f) && (rEff[c] < rbp)) ? rEff[c] : rbp;
 		if ((wide > 1) && (bpEach * float(wide) > rbp))
 			bpEach = rbp / float(wide);
 		const float stepS = StepSecWide(p.def[c], p.cost[c], P, bank, bpEach, eAvail, k, (wide > 0) ? wide : 1);
