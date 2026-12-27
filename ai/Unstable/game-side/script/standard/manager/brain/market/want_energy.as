@@ -75,6 +75,7 @@ int RingTurretDef()
 }
 float RingSave(int d, float gM, int batchN, float crewBP, float bareS)
 {
+	return 0.f;   // trial: no turret saving
 	if (gRingAt.length() == 0) {
 		gRingSave.resize(Catalog::gDefCount + 1);
 		gRingK.resize(Catalog::gDefCount + 1);
