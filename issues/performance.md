@@ -136,3 +136,14 @@ brj90: ladder 11,116 / 13,304 / 13,211; pricing 14,420 / 16,574 / 16,627; extrac
 games of near-identical builds differ by as much as brj90 does from brj71 in every section but prune.
 `brain-exp-allyrung` (9d7fd9f4, brj91 running) groups the tech pool's team rungs by yield. Against BARb hard x4 the
 merged build is ahead 2 of 4, minute-24 income 2,333 to 1,858 (brj70 2 of 4, 2,494 to 2,191).
+
+**The planner fills its slice (brj90-93):** plannerpush is 54-56 s over 174,687 calls in every lone game, which is
+3 ms every tenth frame per AI. A round takes 2.4-3.1 s from minute 5 against the 2 s tick, so a cheaper section
+buys more rounds, not less time, until a round fits the tick. Merged, no decision change: the tail memo's one-sum
+compare (brj92, ladder 102 to 98 us a call) and the per-spot arrival cache (brj93, extractor spots 88 to 72 us a
+call, 5-15% more rounds a seat). Not merged: team rungs grouped by yield (brj91, no section moved).
+**A round resting as long as it worked, on eight games (brj94, `brain-exp-rest` 8b06acee): not merged.**
+plannerpush 30.9 s, worst minute 0.511, rounds per seat 226-376 against 451-616, a round every 4.6 s at minute
+5-10 and 8.2 s at minute 20-25. Against v0.5.29 x4, seeds 1-8: ahead 3 of 8, minute-24 income 3,054 to 5,850
+(0.52; brj88 on the same seeds 3,816 to 5,584, 0.68), two games collapsing to 116 and 73. Fewer rounds cost
+strength on eight games as they did on four; the time has to come out of what a round does.
