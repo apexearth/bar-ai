@@ -227,3 +227,16 @@ the 30.5 bar, guns started by minute 20 247 (brj44 270), finished extractor deat
 gun-minutes on our ground 35.5. The record works as built (9-20 spots a seat, factors 0.39-2.03) and moves nothing
 that was aimed at: on seed 4 raiders took 18 home-third extractors by minute 16 (brj48 26, brj39 12, release 5),
 defence was 4.2k at minute 12, and the seats still started ten advanced labs.
+
+### brj53: the beta against v0.5.29 directly, and brj55: the team-lab score (not merged)
+
+- brj53, origin/brain x4 against v0.5.29 x4, Comet, both +50, four seeds: v0.5.29 ahead in 4 of 4 and won one
+  outright at minute 24. Income at minute 24 118 to 901; extractors at minute 12 29.8 to 38.5, at minute 24 2-15 to
+  53-69. Our commander lost 0.56 a seat, their gun-minutes on our ground 65 (ours on theirs 6), lost per killed 3.07
+  to 0.73. Against v0.5.28 the same build was ahead in 2 of 4: v0.5.29 is far stronger than v0.5.28 here, and the
+  beta is not near it.
+- brj55 (`brain-exp-teamlab`, cffdfbc1): ahead 0 of 4, three games collapsed; extractors at minute 12 21.8 (brj44
+  30.5). The other seats' labs came 1-3 minutes later or not at all, the tech seat gave no advanced constructors in
+  any game (given 0), and the metal saved reached nothing: factories, defence, economy and army all fell by
+  minute 16. The release's seats wait on the same discount and do not collapse, so what carries them through that
+  wait is not the lab score; not found yet.
