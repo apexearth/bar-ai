@@ -73,7 +73,7 @@ KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air ru
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
         "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
-        "stockarmy-stat ", "elect ", "pn-expect t=", "spots t=")
+        "stockarmy-stat ", "elect ", "pn-expect t=", "spots t=", "pn-real t=")
 
 
 CONS_LINE = re.compile(r"\[BARAI_CONS\] frame=(\d+) team=(\d+) n=\d+ part=\S+ (.*)")
@@ -692,6 +692,31 @@ def nanos_short_while_metal_banked(s: Seat):
     if not rows:
         return None
     return rows[-1].get("metalExcess", 0.0) / rows[-1]["metalProduced"]
+
+
+PN_REAL = re.compile(r"pn-real t=\d+ p=\d+ u=\d+ (\w+)")
+
+
+def hands_sent_to_work_already_done(s: Seat):
+    """His 12-27 economy watch: constructors fly across the map to help a build that is finished before they get
+    there. Share of the hands the plan sent whose project ended before they reached it."""
+    how = [m.group(1) for _, b in s.lines["pn-real t="] if (m := PN_REAL.search(b))]
+    n = sum(1 for h in how if h in ("arrived", "ended"))
+    return (sum(1 for h in how if h == "ended") / n) if n >= 20 else None
+
+
+def adv_ground_and_air_lab_together(s: Seat):
+    """His 12-27 economy watch: an advanced ground lab and an advanced air plant started at the same time, with no
+    need for both. 1 when the seat's first two advanced plants of different kinds start within two minutes."""
+    raw = _raw(s)
+    if raw is None:
+        return None
+    first = {}
+    for team, f, name, _x, _z in raw[0]:
+        if team == s.team and re.match(r"^(arm|cor|leg)(alab|avp|aap)$", name) and name not in first:
+            first[name] = f
+    t = sorted(first.values())
+    return None if len(t) < 2 else (1.0 if t[1] - t[0] <= 2 * 1800 else 0.0)
 
 
 ESC_DIAG = re.compile(r"escort-diag t=\d+ workers=\d+ short=(\d+) paired=(\d+)")
@@ -3925,6 +3950,8 @@ CHECKS = [
     ("basic ground constructors at minute 20 beside 5+ advanced air ones", basic_ground_cons_beside_adv_air_at_20, "mean", 5.0, None),
     ("basic solars started after our first fusion", basic_solars_added_beside_fusion, "mean", 3.0, None),
     ("metal overflowed by minute 20, share of metal made", nanos_short_while_metal_banked, "mean", 0.03, None),
+    ("hands sent to a build that ended before they arrived, share", hands_sent_to_work_already_done, "mean", 0.10, None),
+    ("first two advanced plants started within two minutes", adv_ground_and_air_lab_together, "mean", 0.25, None),
     ("constructor metal the enemy killed on their half by minute 20", con_metal_lost_their_half_by_20, "mean", 60.0, None),
     ("constructors and resurrection bots lost by minute 20, share of those made", walkers_lost_share_by_20, "mean", 0.10, None),
     ("resurrection bots lost by minute 20, share of those made", rez_bots_lost_share_by_20, "mean", 0.10, None),
