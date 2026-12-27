@@ -132,9 +132,9 @@ bool CBMexTask::Reevaluate(CCircuitUnit* unit)
 			manager->AbortTask(this);
 			return false;
 		};
-		if (circuit->GetTerrainManager()->IsZoneAlly(buildPos)) {
-			return closeTask();
-		}
+		// apex: an open spot beside a team-mate's buildings is still ours to race for; only their extractor on it
+		// closes the claim. The planner hands these spots out, and closed here mid-walk they were 36 of one game's
+		// 108 extractor task deaths (4v4 Comet, 12-28).
 		auto& ids = circuit->GetCallback()->GetFriendlyUnitIdsIn(buildPos, buildDef->GetExtrRangeM(), false);
 		for (ICoreUnit::Id id : ids) {
 			CAllyUnit* au = circuit->GetFriendlyUnit(id);
