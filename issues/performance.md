@@ -83,9 +83,13 @@ near 3 s. A round is about 26 ms a seat: extractor spots 7.3 (72 visits at 101 u
 runs at 103 us), asks 5.3, the census block 3.7, release 1.9. Outside the planner the next block is a hand going
 idle (PlannerAssign 1.2 ms a call, PnBest scoring nearly every project for it).
 
-Target (his 12-27): the planner build beats the non-planner release on frame time. In trial, not measured:
-`brain-exp-perf5` (the guns' share of a site's cover kept until the gun field is rebuilt, a factory's product drain
-read once, ladder runs by kind on the pn-round line to show what the pricing walks).
+Target (his 12-27): the planner build beats the non-planner release on frame time. `brain-exp-perf5` (the guns'
+share of a site's cover kept until the gun field is rebuilt, a factory's product drain read once, ladder runs by
+kind on the pn-round line) is merged: the lone game read 0.573 (brj65) and 0.494 on brain 35be8af4 (brj71, worst
+minute 20; plannerpush 51,407 ms, pn.mex 16,474, pn.scale 14,420, pn.ask 10,368, et.ladder 11,116, pn.prune 4,453).
+The release's only figure is 0.533 from a 37-minute game on another seed; the same lone game for v0.5.29 is queued.
+In trial, not measured: `brain-exp-perf6` (0046020e), an election skips a start whose score with nothing held back
+cannot beat the best found (PnScoreRaw was 296k calls and a tenth of script time in the brj62 profile).
 
 After the planner the next block is a builder going idle: PlannerAssign 1.2-1.6 ms a call, then the old election
 for a hand the plan gave nothing (job:bldIdle 5-8 s a game, growing 7-9x with constructors).

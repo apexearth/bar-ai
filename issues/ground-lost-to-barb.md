@@ -316,3 +316,26 @@ What the head-to-head logs show (brj70 s1, s3):
 Next, in this order: the second basic plant against nano turrets on the first (the army term pays the best plant the
 whole army weight); a tower's kept stream read from the enemy seen near our ground, not only from what we lost;
 energy in fewer, larger generators.
+
+### 12-27 night: what kills us after minute 12, and two trials from it
+
+brj70 against v0.5.29, seed 3, finished units lost by what killed them (ours / theirs):
+
+- Minutes 0-12: army lost to guns 5.7k / 1.4k, army lost to units 3.8k / 7.7k, buildings lost to units 8.9k / 4.8k.
+  Their 9.1k of guns killed 6.9k of ours; our 3.8k of guns killed 1.8k.
+- Minutes 12-24: buildings lost to units 54.1k (269 buildings) / 17.3k; army lost to units 41.2k / 27.9k; army lost
+  to guns 6.2k / 10.3k. We lost 114k in all to their 72k, and the gap is our buildings.
+- Plants and nano turrets together are level (10.7k to 11.0k by minute 10: ours in 11 plants and 12 turrets, theirs
+  in 6 and 26), so the second plant is not where the metal goes.
+- The planner dropped any unstarted project whose site failed the executor's safe-reach test: 259 refusals on one
+  seat by minute 15 and 4,501 by minute 22, towers that scored best among them (corllt sv 1.02-1.12 at minute
+  1.5-2 with 0-1 enemy units within 900). The executor itself tests a defence or an extractor for reach alone.
+- The release's early guns come from its sentry-per-extractor push, which fires on the measured arrival rate; our
+  measured arrival rate at minutes 2-4 was no higher than the extractor death rate the planner already reads.
+
+Trials queued on the Mac, each 4 games against v0.5.29, 25 minutes:
+
+- `brain-exp-intothreat` (73da6d4f, brj73): guns, anti-air and extractor/geo projects are tested for reach alone.
+  Watch constructors lost beside brj70.
+- `brain-exp-bldlost` (7074d42c, brj72): the buildings a gun keeps are at least the share of them their units
+  killed around its site over the loss window (zero until something of ours is killed).
