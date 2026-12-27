@@ -20,7 +20,7 @@ converters' draw as need, so spare energy reads about zero. One seat also ordere
 
 12-26, 12 games on Supreme Isthmus against v0.5.29: metal income at minute 20 was 568 against 459, and ours was ahead
 at minute 28 in 10 of 12. 9.1 old generators stand per seat after a fusion against 14.8. In the two 40-minute games
-with the fix, 0-3 stand from minute 30.
+with the fix, 0-11 stood at minute 30 and 0-2 at minute 38.
 
 ### 2. Too few energy converters when energy is spare
 - [x] cause  - [x] check  - [x] fix  - [ ] measured
