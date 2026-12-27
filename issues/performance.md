@@ -75,6 +75,18 @@ same to a lagging host. The round has to stay near 3 s, so the cost has to come 
 
 Tried and inert: the ladder's tail memo in two stores (`brain-exp-perf2`), et.ladder 4,471 ms against 4,397.
 
+The spending shares and the enemy's mean gun reach read once a frame (922d87dc, merged): script time in the profile
+fell (TargetShare 2,812 -> 666 ms, PnFoeReach 3,372 -> 30, PnFrontBldStakeAt 3,743 -> 392), the lone game did not:
+0.633 (brj63), rounds 2.7 s, plannerpush 56,419 ms. The slice is always full, so cheaper work only shortens the
+round; the frame cost moves only when the slice shrinks, and the slice may shrink only as far as the round stays
+near 3 s. A round is about 26 ms a seat: extractor spots 7.3 (72 visits at 101 us), pricing 7.2 (about 54 ladder
+runs at 103 us), asks 5.3, the census block 3.7, release 1.9. Outside the planner the next block is a hand going
+idle (PlannerAssign 1.2 ms a call, PnBest scoring nearly every project for it).
+
+Target (his 12-27): the planner build beats the non-planner release on frame time. In trial, not measured:
+`brain-exp-perf5` (the guns' share of a site's cover kept until the gun field is rebuilt, a factory's product drain
+read once, ladder runs by kind on the pn-round line to show what the pricing walks).
+
 After the planner the next block is a builder going idle: PlannerAssign 1.2-1.6 ms a call, then the old election
 for a hand the plan gave nothing (job:bldIdle 5-8 s a game, growing 7-9x with constructors).
 
