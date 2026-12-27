@@ -44,3 +44,20 @@ first: want.protect 17.6 s, want.plant 17.6 s, want.sense 13.2 s, want.nano 12.4
   His call: a watched game at 10-20x the machine cannot hold reads as host lag the same way.
 - Judge memo changes on a 1v1 battery, not eco-only: a global memo refresh cap starved the nano proposer
   (10-01) and only a fight showed it.
+
+## The planner's share on the beta (12-27, Mac, 4v4 Comet against BARb hard, 25 minutes)
+
+Read from a batch game (brj48 seed 4, four games running at once, so the worst calls are the machine's as much as
+ours): 0.84 ms per AI per frame at the worst minute, 2.0x over the 16-AI share; sections over the run: plannerpush
+69 s of about 110 s, pn.mex 21 s (136 us a spot), pn.scale 17 s, pn.ask 15 s, et.ladder 13 s, pn.prune 9 s (5 ms a
+call, unsliced). A planner round takes 2.3-5.3 s against its 2 s tick, so the 3 ms slice every 10 frames is always
+full: the planner costs a flat ~0.3 ms a frame a seat by design.
+
+Per-line profile, one game alone (brj51, apex_asprof=4, shares not milliseconds): PlannerPush 58% of AiFrame.
+Inside it: pricing each project by a ladder walk (PnPriceOne -> PnEta -> EtaWithN) 15%, of which LadderRun 10%
+(about 14 distinct walks a round a seat, already cached per snapshot); PnMex 15%; the asks (PnAskOne/PnAskItem ->
+ProposeStep) 10%; ValueOf 9% over 250k calls; PnPick and PnBest 7% each; PnMexGuards 7% at ~4 ms a call;
+PlannerAssign 7%. No single line is over 1.3%.
+
+Not yet done: a clean single-game frametime as the baseline (the batch numbers are under load), then the phase-0
+block (PnPrune .. SpotTableFill) cut into steps, and PnMexGuards.
