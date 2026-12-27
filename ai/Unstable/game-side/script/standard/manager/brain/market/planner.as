@@ -3024,57 +3024,81 @@ float PnGunStop(int gd)
 }
 
 string gPnGuardTrace = "";
-void PnMexGuards()
+// The extractors and the economy this round's guard offers are priced on, taken once; the pass then prices one
+// extractor a step.
+int gPmgD = -1, gPmgN = 0, gPmgCov = 0, gPmgG0 = 0, gPmgV0 = 0;
+float gPmgH = 900.f, gPmgGrowK = 0.f, gPmgP = 0.f, gPmgNow = 0.f;
+float gPmgBG = 0.f, gPmgBHz = 0.f, gPmgBM = 0.f, gPmgBT = 0.f, gPmgBV = 0.f, gPmgBDs = 0.f, gPmgBDh = 0.f, gPmgBB = 0.f;
+string gPmgCovS = "";
+array<int> gPmgMexDefs;
+array<AIFloat3> gPmgAt;
+array<float> gPmgExt, gPmgInc;
+bool PnMexGuardsBegin()
 {
-	const int d = PnGuardDef();
+	gPmgAt.resize(0);
+	gPmgExt.resize(0);
+	gPmgInc.resize(0);
+	gPmgN = 0; gPmgCov = 0; gPmgG0 = 0; gPmgV0 = 0;
+	gPmgCovS = "";
+	gPmgBG = 0.f; gPmgBHz = 0.f; gPmgBM = 0.f; gPmgBT = 0.f; gPmgBV = 0.f; gPmgBDs = 0.f; gPmgBDh = 0.f; gPmgBB = 0.f;
+	gPmgD = PnGuardDef();
+	if ((gPmgD < 0) || (gPnUd.length() == 0) || (ai.GetCircuitDef(Id(gPmgD)) is null))
+		return false;
+	PnArmFill();
+	gPmgNow = float(ai.frame) / float(SECOND);
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	gPmgH = (hRaw > 1.f) ? hRaw : 900.f;
+	gPmgGrowK = ai.GetTunable("apex_mex_growth", TUNE_MEX_GROWTH);
+	gPmgP = EcoPowerM();
+	gPmgMexDefs.resize(0);
+	PnExtractors(gPmgMexDefs);
+	if (gPmgMexDefs.length() == 0)
+		return false;
+	const array<int>@ rows = MexRows();
+	for (uint q = 0; q < rows.length(); ++q) {
+		gPmgAt.insertLast(gLPos[uint(rows[q])]);
+		gPmgExt.insertLast(gLExtract[uint(rows[q])]);
+		gPmgInc.insertLast(gLIncome[uint(rows[q])]);
+	}
+	return true;
+}
+void PnMexGuardRow(const uint q0)
+{
+	const int d = gPmgD;
 	if ((d < 0) || (gPnUd.length() == 0))
-		return;
-	CCircuitDef@ def = ai.GetCircuitDef(Id(d));
-	if (def is null)
 		return;
 	const float r = Brain::LightTowerRange();
 	const float bp = Catalog::gBuildPower[gPnUd[0]];
 	PnArmFill();
-	const float now = float(ai.frame) / float(SECOND);
-	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
-	const float H = (hRaw > 1.f) ? hRaw : 900.f;
-	const float growK = ai.GetTunable("apex_mex_growth", TUNE_MEX_GROWTH);
-	const float P = EcoPowerM();
-	array<int> mexDefs;
-	PnExtractors(mexDefs);
-	if (mexDefs.length() == 0)
-		return;
+	const float now = gPmgNow, H = gPmgH, growK = gPmgGrowK, P = gPmgP;
+	const array<int>@ mexDefs = gPmgMexDefs;
 	int mexD = -1;
-	int n = 0, nCov = 0, nG0 = 0, nV0 = 0;
-	string covS = "";
-	float bestG = 0.f, bestHz = 0.f, bestM = 0.f, bestT = 0.f, bestV = 0.f, bestDs = 0.f, bestDh = 0.f, bestB = 0.f;
-	const array<int>@ rows = MexRows();
-	for (uint q = 0; q < rows.length(); ++q) {
-		const AIFloat3 at = gLPos[uint(rows[q])];
+	for (uint q = q0; (q < q0 + 1) && (q < gPmgAt.length()); ++q) {
+		const AIFloat3 at = gPmgAt[q];
 		// AN EXTRACTOR WITH ITS GUN COUNT IS STILL PRICED, at what its guns cannot hold against the raid wave (below).
 		// Skipped once the count was met, one light tower stood for every raid size: from minute 10 BARb's raids took 21
 		// extractors a game, 74% with no gun of ours left standing near (12-16 20-minute batch)
-		if (!MexUnguardedInReach(at, r) && (++nCov > 0)) {
+		if (!MexUnguardedInReach(at, r) && (++gPmgCov > 0)) {
 			float nd = -1.f;
 			for (uint t = 0; t < gProtPos[PROT_DEF].length(); ++t) {
 				const float dd = gProtPos[PROT_DEF][t].distance2D(at);
 				if ((nd < 0.f) || (dd < nd))
 					nd = dd;
 			}
-			covS += " " + int(at.x) + "," + int(at.z) + "@" + int(nd);
+			gPmgCovS += " " + int(at.x) + "," + int(at.z) + "@" + int(nd);
 		}
 		const float g = MexStreamM(at, r) / MexWorthHorizon();
 		if (g <= 0.f)
 			continue;
 		float dx = -1.f;
 		for (uint k = 0; k < mexDefs.length(); ++k) {
-			const float e = abs(Catalog::gExtractsM[mexDefs[k]] - gLExtract[uint(rows[q])]);
+			const float e = abs(Catalog::gExtractsM[mexDefs[k]] - gPmgExt[q]);
 			if ((dx < 0.f) || (e < dx) || ((e == dx) && (Catalog::gHealth[mexDefs[k]] < Catalog::gHealth[mexD]))) {
 				dx = e;
 				mexD = mexDefs[k];
 			}
 		}
-		float lost = 1.f - PnBareKeep(at, mexD, now, H, gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])]);
+		float lost = 1.f - PnBareKeep(at, mexD, now, H, gPmgInc[q] * IncomeMult() * gPmgExt[q]);
 		const float held = PnHeldAt(at, d, r);
 		lost *= held;
 		const float hz = lost;
@@ -3131,33 +3155,39 @@ void PnMexGuards()
 				c.keptM = (sG * lost + bldG) * stopG;
 			}
 		}
-		if ((gain <= 0.f) && (++nG0 > 0))
+		if ((gain <= 0.f) && (++gPmgG0 > 0))
 			continue;
-		if ((c.value <= 0.f) && (++nV0 > 0))
+		if ((c.value <= 0.f) && (++gPmgV0 > 0))
 			continue;
 		PnOffer(WantCopy(c), PN_ASK, -1, PN_GUARD_STEP);
-		++n;
+		++gPmgN;
 		if (c.def !is null) {
 			const int pk = gPnGuardPick.find(c.def.GetName());
 			if (pk < 0) { gPnGuardPick.insertLast(c.def.GetName()); gPnGuardPickN.insertLast(1); }
 			else ++gPnGuardPickN[pk];
 		}
-		if (gain > bestG) {
+		if (gain > gPmgBG) {
 			gPnGuardTrace = "at=" + int(at.x) + "," + int(at.z) + " lost=" + formatFloat(lost, "", 0, 2) + " raidK=" + formatFloat(raidK, "", 0, 2) + " |" + tr;
-			bestG = gain;
-			bestHz = hz;
-			bestB = bldKept;
-			bestM = c.mCost;
-			bestT = c.tCost;
-			bestV = c.value;
-			bestDs = gPrLastDispS;
-			bestDh = gPrLastDispH;
+			gPmgBG = gain;
+			gPmgBHz = hz;
+			gPmgBB = bldKept;
+			gPmgBM = c.mCost;
+			gPmgBT = c.tCost;
+			gPmgBV = c.value;
+			gPmgBDs = gPrLastDispS;
+			gPmgBDh = gPrLastDispH;
 		}
 	}
+}
+void PnMexGuardsEnd()
+{
+	if (gPmgD < 0)
+		return;
+	const float r = Brain::LightTowerRange();
 	if (ai.frame >= gPnGuardLogAt) {
 		gPnGuardLogAt = ai.frame + 30 * SECOND;
-		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + def.GetName() + " bare=" + n + "/" + rows.length() + " cov=" + nCov + "[r" + int(MexCoverR(r)) + covS + "]" + " g0=" + nG0 + " v0=" + nV0
-				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " lost=" + formatFloat(bestHz, "", 0, 2) + " bld=" + formatFloat(bestB, "", 0, 2) + " m=" + int(bestM) + " t=" + int(bestT) + " dispS=" + int(bestDs) + " dispH=" + int(bestDh) + " v=" + formatFloat(bestV * 1000.f, "", 0, 1)
+		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + Catalog::Def(gPmgD).GetName() + " bare=" + gPmgN + "/" + gPmgAt.length() + " cov=" + gPmgCov + "[r" + int(MexCoverR(r)) + gPmgCovS + "]" + " g0=" + gPmgG0 + " v0=" + gPmgV0
+				+ " bestGain=" + formatFloat(gPmgBG, "", 0, 2) + " lost=" + formatFloat(gPmgBHz, "", 0, 2) + " bld=" + formatFloat(gPmgBB, "", 0, 2) + " m=" + int(gPmgBM) + " t=" + int(gPmgBT) + " dispS=" + int(gPmgBDs) + " dispH=" + int(gPmgBDh) + " v=" + formatFloat(gPmgBV * 1000.f, "", 0, 1)
 				+ " picks=" + PnGuardPicks());
 		AiLog("apex: pn-guntrace t=" + ai.teamId + " " + gPnGuardTrace);
 		gPnGuardPick.resize(0);
@@ -4074,6 +4104,7 @@ const int PN_SLICE_EVERY = 10;
 int gPnRound = 0;
 int gPnRoundAt = -100000;
 int gPnPhase = 0;
+int gPnSub = 0;
 uint gPnCur = 0;
 array<int> gPnMexDefs;
 string PnSrcCount()
@@ -4093,26 +4124,47 @@ void PlannerWork()
 		return;
 	const double end = ai.ClockUs() + PN_SLICE_US;
 	while (true) {
-		if ((gPnPhase != 0) && (gPnRound > 1) && (ai.ClockUs() > end))
+		if (((gPnPhase != 0) || (gPnSub != 0)) && (gPnRound > 1) && (ai.ClockUs() > end))
 			return;
 		if (gPnPhase == 0) {
-			if (ai.frame - gPnRoundAt < PN_TICK)
-				return;
-			gPnRoundAt = ai.frame;
-			++gPnRound;
-			gPnAskSeen.deleteAll();
+			if (gPnSub == 0) {
+				if (ai.frame - gPnRoundAt < PN_TICK)
+					return;
+				gPnRoundAt = ai.frame;
+				++gPnRound;
+				gPnAskSeen.deleteAll();
+			}
 			double _p = Perf::T0();
-			PnPrune();
-			PnBuilders();
-			PnExtractors(gPnMexDefs);
-			PnMexGuards();
-			PnGunNanos();
-			PnFrontLine();
-			RestStandUpdate();
-			SpotTableFill();
+			if (gPnSub == 0) {
+				PnPrune();
+				gPnSub = 1;
+			} else if (gPnSub == 1) {
+				PnBuilders();
+				PnExtractors(gPnMexDefs);
+				gPnSub = PnMexGuardsBegin() ? 2 : 3;
+				gPnCur = 0;
+			} else if (gPnSub == 2) {
+				if (gPnCur < gPmgAt.length()) {
+					PnMexGuardRow(gPnCur);
+					++gPnCur;
+				} else {
+					PnMexGuardsEnd();
+					gPnSub = 3;
+				}
+			} else if (gPnSub == 3) {
+				PnGunNanos();
+				gPnSub = 4;
+			} else if (gPnSub == 4) {
+				PnFrontLine();
+				gPnSub = 5;
+			} else {
+				RestStandUpdate();
+				SpotTableFill();
+				gPnSub = 0;
+				gPnPhase = 1;
+				gPnCur = 0;
+			}
 			Perf::Add("pn.prune", _p);
-			gPnPhase = 1;
-			gPnCur = 0;
 			continue;
 		}
 		double _p = Perf::T0();
