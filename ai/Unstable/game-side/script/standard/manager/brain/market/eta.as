@@ -1963,7 +1963,7 @@ float DPowerOf(Want@ w, int d)
 		spill -= ConvCapInFlight();
 		const float cap = Catalog::gConvCapacity[d];
 		const float chew = (spill < cap) ? spill : cap;
-		return (chew > 0.f) ? chew * Catalog::gConvRatio[d] : 0.f;
+		return (chew > 0.f) ? chew * Catalog::gConvRatio[d] * (1.f - MFullW()) : 0.f;
 	}
 	float dI = Catalog::gMakeM[d];
 	if (Catalog::gMakeE[d] > 0.f)
