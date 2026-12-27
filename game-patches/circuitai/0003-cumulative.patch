@@ -21211,7 +21211,7 @@ index 275db3ae..2c41c86b 100644
  #ifdef DEBUG_VIS
  public:
 diff --git a/src/circuit/task/builder/BuilderTask.cpp b/src/circuit/task/builder/BuilderTask.cpp
-index bc8ff11b..d3fd0095 100644
+index bc8ff11b..0e8a2631 100644
 --- a/src/circuit/task/builder/BuilderTask.cpp
 +++ b/src/circuit/task/builder/BuilderTask.cpp
 @@ -13,6 +13,7 @@
@@ -22552,7 +22552,7 @@ index bc8ff11b..d3fd0095 100644
  	pathQueries[unit] = query;
  
  	pathfinder->RunQuery(circuit->GetScheduler().get(), query, [this](const IPathQuery* query) {
-@@ -565,10 +1621,167 @@ void IBuilderTask::ApplyPath(const CQueryPathSingle* query)
+@@ -565,10 +1621,173 @@ void IBuilderTask::ApplyPath(const CQueryPathSingle* query)
  {
  	const std::shared_ptr<CPathInfo>& pPath = query->GetPathInfo();
  	CCircuitUnit* unit = query->GetUnit();
@@ -22572,6 +22572,12 @@ index bc8ff11b..d3fd0095 100644
 +		if (unit->GetTravelAct() != nullptr) {  // null after ClearAct: path unwanted
 +			unit->GetTravelAct()->SetPath(pPath);
 +		}
++		return;
++	}
++	// A failed search leaves the path empty. One or two cells is a road too short to steer by (128 elmo a cell on a
++	// large map, so any walk under ~370): the build order walks it.
++	if (!pPath->path.empty()) {
++		unit->GetTravelAct()->StateFinish();
 +		return;
 +	}
 +	if (query->GetMaxThreat() < std::numeric_limits<float>::max()) {
@@ -22599,7 +22605,7 @@ index bc8ff11b..d3fd0095 100644
 +	if ((unit == nullptr) || (unit->GetTravelAct() == nullptr)) {
 +		return;
 +	}
-+	if (query->GetPathInfo()->path.size() <= 2) {
++	if (query->GetPathInfo()->path.empty()) {
 +		OnNoPath(unit);
 +		return;
 +	}
@@ -22722,22 +22728,11 @@ index bc8ff11b..d3fd0095 100644
  		unit->GetTravelAct()->StateFinish();
  	}
  }
-@@ -632,232 +1845,324 @@ CAllyUnit* IBuilderTask::FindSameAlly(CCircuitUnit* builder, const std::vector<U
+@@ -632,232 +1851,324 @@ CAllyUnit* IBuilderTask::FindSameAlly(CCircuitUnit* builder, const std::vector<U
  	return nullptr;
  }
  
 -void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, float searchRadius)
--{
--	FindFacing(pos);
--
--	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
--	CTerrainManager::TerrainPredicate predicate = [terrainMgr, builder](const AIFloat3& p) {
--		return terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance());
--	};
--	SetBuildPos(terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate));
--}
--
--void IBuilderTask::FindFacing(const springai::AIFloat3& pos)
 +// The one test of a site, shared by the lattice walk and the wide search so
 +// a cell the walk accepts is a cell the commit accepts (a walk without it
 +// took a cell the commit's reach test refused, and the commit stepped one
@@ -22745,7 +22740,18 @@ index bc8ff11b..d3fd0095 100644
 +CTerrainManager::TerrainPredicate IBuilderTask::SitePredicate(CCircuitUnit* builder,
 +		float selfBar, bool aboveCrest)
  {
+-	FindFacing(pos);
+-
  	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
+-	CTerrainManager::TerrainPredicate predicate = [terrainMgr, builder](const AIFloat3& p) {
+-		return terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance());
+-	};
+-	SetBuildPos(terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate));
+-}
+-
+-void IBuilderTask::FindFacing(const springai::AIFloat3& pos)
+-{
+-	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
 -
 -//	facing = UNIT_NO_FACING;
 -	float terWidth = terrainMgr->GetTerrainWidth();

@@ -1637,6 +1637,12 @@ void IBuilderTask::ApplyPath(const CQueryPathSingle* query)
 		}
 		return;
 	}
+	// A failed search leaves the path empty. One or two cells is a road too short to steer by (128 elmo a cell on a
+	// large map, so any walk under ~370): the build order walks it.
+	if (!pPath->path.empty()) {
+		unit->GetTravelAct()->StateFinish();
+		return;
+	}
 	if (query->GetMaxThreat() < std::numeric_limits<float>::max()) {
 		// Terrain or threat? Ask once more with no bar: a road that exists
 		// unbounded was refused for its heat.
@@ -1662,7 +1668,7 @@ void IBuilderTask::ApplyPathUnbounded(const CQueryPathSingle* query)
 	if ((unit == nullptr) || (unit->GetTravelAct() == nullptr)) {
 		return;
 	}
-	if (query->GetPathInfo()->path.size() <= 2) {
+	if (query->GetPathInfo()->path.empty()) {
 		OnNoPath(unit);
 		return;
 	}

@@ -260,7 +260,8 @@ blocked for everyone. Over the game 23 orders ended that way for us (8 with othe
 
 - [x] A builder whose walk fails leaves the job; the others and the frame keep it (as on a dangerous road, already so).
   It does not join that job again for the minute its failed walk is remembered.
-- [ ] Why the walk fails: the builders stood 290-370 from sites others had reached. Not found.
+- [x] Why the walk failed: a road of one or two path cells was read as no road. The cells are 128 wide on this map, and
+  249 of the game's 254 failed walks (both sides) were one or two cells long. A short road now counts as one.
 - [ ] Measured: `shared_builds_dropped`.
 
 ## Fixes waiting for proof
