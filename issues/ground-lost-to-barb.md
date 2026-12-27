@@ -476,3 +476,13 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   (0.70); army standing at minute 20 77k to 113k; buildings lost to the enemy 106k to 25k. Merged to brain
   (3f829591) on the eight games. Open: the tech seat's lab at 8-10 min under pressure (in s6 it never built
   one) to their 7-8; army from minute 16; buildings lost after minute 12.
+- **The payment can starve a poor seat** (in brain): it comes off the feed every start is priced on. brj88 s8, seat
+  t0, minutes 10-11: income 23 then 10, feed for frames at the 0.5 floor, extractors priced unfed, 2,900 metal
+  built in four minutes to 9-12k on v0.5.29's seats. Same game: the tech seat started its lab at 2.9 min on 24
+  m/s and finished it at 8.0.
+- `brain-exp-payrank` (5dbd2948, brj89, on brain): the payment ranked at the seat's own open lab, only starts under
+  it priced on what it leaves. Not merged: the rank is 0 on 140 of 150 planner lines (no open lab in the list),
+  payments fell back to 470 a seat, seeds 5-8 ahead 1 of 4 at 1,601 to 2,925 (0.55; brj88 same seeds 0.70). The
+  starving seat was fixed (+5,120 built in minutes 8-12). Tech seat lab started / finished 4.1-8.0 / 6.1-10.2.
+- Four-game batches of one build have read 0.67 and 0.70 (brj88); a 0.1 difference between two builds is inside
+  what one batch can show.
