@@ -100,6 +100,19 @@ not in these counts; the side had 136 at minute 30 against 91. Not touched yet: 
 constructors already standing, the extractor-spot count that can still ask for 20-48 on a rich map, and the minimum of
 advanced constructors, which asked for up to 22.
 
+How busy they are, from three of these games: the constructors use 24-35% of their build power from minute 10 to 30 and
+17-24% after it. 3-8% have no orders; the rest of the loss is walking, 70-79% of ground constructors at any moment from
+minute 20. The work done from minute 30 to 40 is what about 12 a seat would do at full use, where 48-70 stand. Turrets
+do half or more of all building by then.
+
+Players, 60 recorded games on the same map (2,784 readings): the median player has 4 constructors at minute 10, 6 at 20,
+8 at 30 and 11 at 40, or 10 at 100-200 metal/s, with 26% of the ground ones walking. Flying ones are 4% of them at
+minute 10, 22% at 30 and 57% at 40; at 400 metal/s and more, 73%.
+
+Next: the price takes a constructor to deliver 60% of its build power, about twice what is measured, and charges nothing
+for the traffic a ground one adds. Then why ours walk so much. Flying ones: in the one game with many of them they built
+64 metal a minute each against 161 for ground ones, so what they are sent to do needs looking at too.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.
