@@ -152,3 +152,10 @@ cache), plannerpush level at 55.1 s. Worst minute 0.666, and not from the planne
 units at minute 22 against 1,129) and the builder side grew with it, job:bldIdle 6.6 s (4.4), hk.maketask.builder
 6.3 (4.4), bld.decide 4.7 (3.1). A lone seed-4 game does not resolve 0.05 ms between builds; judge a trim by its
 section's time per call, and the verdict by ms per AI per unit. The builder sections are the other half of the gap.
+**Profile of brain after the trims (brj96, `matches/mac-asprof/asprof-brj96.txt` on the PC):** 64.1 s sampled, 35.6
+of it the profiler. Planner rounds 27.2 inclusive: ladder walks behind pricing and asking 7.3 (`EtaWithN`), asking
+5.8, extractor spots 4.9 (6.9 in brj78), the leave test 3.2, cover reads 3.1. Builder elections 9.6 (12.4 in
+brj78), of it scoring every project per hand 4.5 over 197k scores. Lines with real self time are engine calls:
+the factory exit path check 0.85 s over 1,396 calls (0.6 ms each), the enemy anchor read 0.29, the reclaim scan
+0.21, reach slack 0.20, the team army sum 0.25. No script line is worth a tenth of the gap; the ladder walk is
+the largest single piece of a round.
