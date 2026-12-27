@@ -801,6 +801,8 @@ int PnCat(const Want@ w)
 }
 array<float> gPnBestK(PN_KINDS, 0.f);
 array<float> gPnBestKN(PN_KINDS, 0.f);
+// the best value among the towers the plan ranks (those that keep a stream): the scale they are ranked on
+float gPnBestKept = 0.f, gPnBestKeptN = 0.f;
 // the advanced lab a plan may take later: the unstarted one that stands soonest, its head the lab and its first
 // constructor at the lab's lathe (eta.as gEtaDeferLab)
 void PnDeferLab()
@@ -850,6 +852,7 @@ void PnScaleBegin()
 		gPnBestN[g] = 0.f;
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestKN[k] = 0.f;
+	gPnBestKeptN = 0.f;
 	gPnBestAllN = 0.f;
 	gPnEtaD.resize(0);
 	gPnEtaG.resize(0);
@@ -923,6 +926,8 @@ void PnPriceIn(PnProj@ p)
 	const int pc = PnCat(p.w);
 	if ((pc >= 0) && (p.w.value > gPnBestKN[pc]))
 		gPnBestKN[pc] = p.w.value;
+	if ((p.w.kind == WK_PROTECT) && (p.w.keptM > 0.f) && (p.w.value > gPnBestKeptN))
+		gPnBestKeptN = p.w.value;
 	p.etaN = ETA_BIG;
 	p.svAN = 0.f;
 	if ((p.w.kind == WK_PLANT) || (p.w.kind == WK_TECH) || ((p.w.kind == WK_NANO) && (p.w.spotId != NS_FORT)) || (PnGroup(p.w.kind, p.w.spotId) == int(Brain::ARMY))) {
@@ -1017,6 +1022,7 @@ void PnScaleEnd()
 		gPnBest[g] = gPnBestN[g];
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestK[k] = gPnBestKN[k];
+	gPnBestKept = gPnBestKeptN;
 	gPnBestAll = gPnBestAllN;
 	gPnEtaMin = gPnEtaMinN;
 	gPnEtaBase = gPnEtaBaseN;
@@ -1475,9 +1481,10 @@ void PnScaleOne(PnProj@ p)
 		// A GUN'S SITE RANKS WITHIN ITS ROW BY WHAT IT KEEPS: the ladder's time moves a few percent whatever a gun guards, so
 		// every site read the row's whole weight (2.8 and 0.5 both 1.32), the shortest walk won and each seat stood 5.4 guns
 		// at home by minute 5 while 27-42 extractors a game fell by minute 12 (five 4v4 Comet games, 12-25)
-		const int pk = PnCat(p.w);
-		const float bq = (pk >= 0) ? gPnBestK[pk] : gPnBest[g];
-		const float within = ((p.w.kind == WK_PROTECT) && (bq > 0.f)) ? (p.w.value / bq) : 1.f;
+		// ...AGAINST THE BEST OF THE GUNS RANKED THIS WAY: a wall or front slot keeps no stream, is priced on the gap it
+		// closes and scored below on its own scale, yet its value was the scale here; a wall tower 5,000 from home that
+		// scored 0.03 itself held every gun a hand could build at a fifth to a half of the row (4v4 Comet vs v0.5.29)
+		const float within = ((p.w.kind == WK_PROTECT) && (gPnBestKept > 0.f)) ? (p.w.value / gPnBestKept) : 1.f;
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta) : (p.rowM * within * (PnEtaRef(0.f) / p.eta) + p.svA);
 	}
@@ -6152,6 +6159,7 @@ void PnLog()
 				bqI = int(k);
 		}
 		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + " bq=" + formatFloat(gPnBestK[CAT_DEFENCE] * 1000.f, "", 0, 2)
+			+ " kept=" + formatFloat(gPnBestKept * 1000.f, "", 0, 2)
 			+ " ref=" + int(PnEtaRef(0.f)) + " rowB=" + formatFloat(gPnBest[int(Brain::DEFENCE)] * 1000.f, "", 0, 1)
 			+ " top=" + ((bqI < 0) ? "-" : (KindName(gPn[bqI].w.kind) + ":" + gPn[bqI].w.def.GetName() + ((gPn[bqI].t !is null) ? "*" : "")
 				+ "/v" + formatFloat(gPn[bqI].w.value * 1000.f, "", 0, 2) + "/d" + int(Builder::gHomeSet ? gPn[bqI].w.pos.distance2D(Builder::gHomePos) : -1.f)))
