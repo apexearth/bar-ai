@@ -2617,9 +2617,11 @@ float PnFrontBldStakeAt(const AIFloat3& in pos, float r)
 // damage takes their metal per health, not all of them. Read as all of them, one light tower at minute 1 kept 6-7
 // metal a second on an income of 10 against an enemy that never came, and four seats stood 17 towers by minute 5 to
 // v0.5.29's 4, with 34 extractors to its 44 (4v4 Comet, nothing attacking)
+float gPnBldStakeLast = 0.f;
 float PnBldRaidM(const AIFloat3& in pos, float r, int mexDef)
 {
 	const float m = PnFrontBldStakeAt(pos, r);
+	gPnBldStakeLast = m;
 	const float hp = gPfBldHpLast;
 	if ((m <= 0.f) || (hp <= 0.f) || (mexDef < 0))
 		return m;
@@ -2638,7 +2640,7 @@ float PnBldLossM(const AIFloat3& in site, float r, int mexDef, const AIFloat3& i
 	const float raid = PnBldRaidM(site, r, mexDef) * BareMexHzAt(hzAt);
 	if (gLossX.length() == 0)
 		return raid;
-	const float m = PnFrontBldStakeAt(site, r);
+	const float m = gPnBldStakeLast;
 	if (m <= 0.f)
 		return raid;
 	const float lostM = LossNearM(site, (r > LOSS_MERGE_R) ? r : LOSS_MERGE_R);
