@@ -264,6 +264,30 @@ blocked for everyone. Over the game 23 orders ended that way for us (8 with othe
   249 of the game's 254 failed walks (both sides) were one or two cells long. A short road now counts as one.
 - [ ] Measured: `shared_builds_dropped`.
 
+### 20. The game freezes when a building finds no site
+
+Online game 12-27 (six of our seats on b5387175, Backstab Basin, tweaked unit stats): five freezes of 0.42-0.70 s and
+three of 0.19 s by minute 26, seven of the eight an advanced air plant that found no site; over the game 576 slow frames
+ended in a failed site search, 37 s in all, 30 s of it ordinary buildings (two thirds nano turrets). Of 974 failed
+searches 664 repeated one by the same seat, for the same building, within 600 elmos and a minute.
+
+A search that fails tests every cell within 1,600. The plant search asked the engine for all friendly units near every
+cell, and the whole search ran a second time for the ground under the builder's feet.
+
+- [x] Buildings are read once a search, the task's own tests come before the engine's, the second attempt looks only
+  under the builder, and a plant's four facings share the answers they have in common. Old and new were run side by side
+  in ten games: one site in about 7,900 differed (a gantry; the old lane test missed buildings at the corners of its circle).
+- [x] Forced failures in crowded bases, median and worst: ordinary buildings the builder cannot reach 78 and 217 ms, now
+  7 and 17; refused by the engine 67 and 232, now 35 and 112; plants up to 1,046, now up to 101 and 195.
+- [ ] Measured in an online game: `frame_freezes`.
+- [ ] Why so many searches fail. Of those matched to a builder, flying constructors made 65% on 16% of the orders. They
+  are held to the danger from anti-air at the site, so wide anti-air cover may close a whole base to them. `site-fail`
+  now says which test refused the cells and who asked.
+- [ ] The same failed search is asked again within a minute.
+- [ ] A plant tries one site per facing: when that one lies on an exit path, the facing is given up.
+- [ ] The lag cut is deep for a small slowdown: at 97-100% game speed all six seats cut their thinking to a half or a
+  quarter at times, and builders of the richest seat waited up to 64 s for a job (minutes 34-42).
+
 ## From the code review of the v0.5.30 candidate (b5387175; read, not seen in a game)
 
 None blocks the release. The code stays frozen for its batch; these are for the version after.

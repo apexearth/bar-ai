@@ -990,10 +990,14 @@ bool IBuilderTask::Execute(CCircuitUnit* unit)
 	// opened 145 advanced-lab requests and started zero nanoframes with no line
 	// anywhere saying so.
 	if (!utils::is_valid(buildPos)) {
-		circuit->LOG("apex: site-fail t=%i %s bt=%i want=%.0f,%.0f snapped=%.0f,%.0f r=%.0f",
+		const auto& w = circuit->GetTerrainManager()->siteStat;
+		circuit->LOG("apex: site-fail t=%i %s bt=%i want=%.0f,%.0f snapped=%.0f,%.0f r=%.0f by=%s"
+				" taken=%i threat=%i ground=%i engine=%i zone=%i task=%i(self=%i sense=%i lane=%i door=%i lava=%i reach=%i)",
 				circuit->GetTeamId(),
 				(buildDef != nullptr) ? buildDef->GetDef()->GetName() : "?",
-				int(buildType), position.x, position.z, pos.x, pos.z, searchRadius);
+				int(buildType), position.x, position.z, pos.x, pos.z, searchRadius,
+				unit->GetCircuitDef()->GetDef()->GetName(),
+				w.taken, w.threat, w.ground, w.engine, w.zone, w.task, w.self, w.sense, w.lane, w.door, w.lava, w.reach);
 		// Marked so the script's probe steps around ground no search can fill.
 		if ((buildDef != nullptr)
 			&& (std::max(buildDef->GetFootX(), buildDef->GetFootZ()) * SQUARE_SIZE * 2 >= SQUARE_SIZE * 12)) {
@@ -1990,14 +1994,17 @@ CTerrainManager::TerrainPredicate IBuilderTask::SitePredicate(CCircuitUnit* buil
 	// violation on two of twelve games. Nothing here outlives this frame.
 	return CTerrainManager::TerrainPredicate([terrainMgr, builder, threatBar, circuit, keepLanes, dryOnly, siteDef, aboveCrest, builderPos, selfBar, doors, siteHalf, senses, senseBar](const AIFloat3& p) {
 		if ((selfBar > 0.f) && (p.SqDistance2D(builderPos) < SQUARE(selfBar))) {
+			++terrainMgr->siteStat.self;
 			return false;
 		}
 		for (const AIFloat3& sp : senses) {
 			if (p.SqDistance2D(sp) < SQUARE(senseBar)) {
+				++terrainMgr->siteStat.sense;
 				return false;
 			}
 		}
 		if (keepLanes && circuit->IsInBaseLane(p)) {
+			++terrainMgr->siteStat.lane;
 			return false;
 		}
 		for (const auto& dr : doors) {
@@ -2006,17 +2013,25 @@ CTerrainManager::TerrainPredicate IBuilderTask::SitePredicate(CCircuitUnit* buil
 			const float side = std::fabs(rx * dr.fz - rz * dr.fx);
 			if ((ahead + siteHalf > dr.uh) && (ahead - siteHalf < dr.uh + dr.len) && (side - siteHalf < dr.uh)) {
 				circuit->NoteDoorRefused();
+				++terrainMgr->siteStat.door;
 				return false;
 			}
 		}
 		if (dryOnly && circuit->IsUnderLava(p, siteDef)) {
+			++terrainMgr->siteStat.lava;
 			return false;
 		}
 		if (aboveCrest && !circuit->AboveLavaCrest(p)) {
+			++terrainMgr->siteStat.lava;
 			return false;
 		}
-		return terrainMgr->CanReachAtSafe(builder, p,
-				builder->GetCircuitDef()->GetBuildDistance(), threatBar);
+		if (!terrainMgr->CanReachAtSafe(builder, p,
+				builder->GetCircuitDef()->GetBuildDistance(), threatBar))
+		{
+			++terrainMgr->siteStat.reach;
+			return false;
+		}
+		return true;
 	});
 }
 
@@ -2075,6 +2090,7 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
 
 	CCircuitAI* circuit = manager->GetCircuit();
 	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	terrainMgr->siteStat = {};
 	const bool dryOnly = !IsFixedSite(buildType) && circuit->HasLava();
 	// NOT ON THE BUILDER'S OWN FEET (see SelfClearance): the search reads a
 	// mobile unit as empty ground and hands back the square it is standing on,
@@ -2091,12 +2107,23 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
 	// and falls back to the ordinary search when none does -- returning
 	// nothing here releases the builder to a FallbackTask, which is how
 	// forward defence quietly went unstaffed once already.
-	auto search = [&](float selfBar) {
-		CTerrainManager::TerrainPredicate predicate = makePredicate(dryOnly, selfBar);
-		AIFloat3 s = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate);
+	// The task's tests read x and z alone and cost a fraction of the engine's, so they are asked first as well.
+	const AIFloat3 builderPos = builder->GetPos(circuit->GetLastFrame());
+	auto search = [&](float selfBar, float within = 0.f) {
+		const float radius = (within <= 0.f) ? searchRadius
+				: std::min(searchRadius, pos.distance2D(builderPos) + within + SQUARE_SIZE * 4);
+		auto pass = [&](bool aboveCrest) {
+			CTerrainManager::TerrainPredicate predicate = makePredicate(aboveCrest, selfBar);
+			if (within > 0.f) {
+				predicate = [base = std::move(predicate), builderPos, within](const AIFloat3& p) {
+					return (p.SqDistance2D(builderPos) < SQUARE(within)) && base(p);
+				};
+			}
+			return terrainMgr->FindBuildSite(buildDef, pos, radius, facing, predicate, false, false, &predicate);
+		};
+		AIFloat3 s = pass(dryOnly);
 		if (dryOnly && !utils::is_valid(s)) {
-			CTerrainManager::TerrainPredicate wet = makePredicate(false, selfBar);
-			s = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, wet);
+			s = pass(false);
 		}
 		return s;
 	};
@@ -2105,7 +2132,7 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
 	// as before. Returning nothing here releases the builder to a FallbackTask,
 	// which is how forward defence quietly went unstaffed once already.
 	if ((selfClear > 0.f) && !utils::is_valid(site)) {
-		site = search(0.f);
+		site = search(0.f, selfClear);   // every other cell was just refused
 	} else if ((selfClear > 0.f)
 		&& (pos.distance2D(builder->GetPos(circuit->GetLastFrame())) < selfClear + pos.distance2D(site)))
 	{
@@ -2144,7 +2171,7 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
 				}
 				return base(p);
 			});
-			site = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, pred);
+			site = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, pred, false, false, &pred);
 			if (!utils::is_valid(site)) {
 				circuit->NoteBuildBlocked(pos, buildDef);
 				break;

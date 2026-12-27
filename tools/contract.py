@@ -63,7 +63,7 @@ KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ",
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
-        "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ", "task-die ")
+        "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ", "perf SPIKE ", "perf AiFrame ", "task-die ")
 
 
 CONS_LINE = re.compile(r"\[BARAI_CONS\] frame=(\d+) team=(\d+) n=\d+ part=\S+ (.*)")
@@ -1492,6 +1492,16 @@ def shared_builds_dropped(s: Seat):
     return 18000.0 * n / max(r["frame"] for r in s.stats)
 
 
+def frame_freezes(s: Seat):
+    """12-27: the game stands still while one AI thinks. Milliseconds of single AI frames over 30 ms, per ten
+    minutes (the online game of 12-27, six seats: 5 plant searches of 420-704 ms, and 554 searches of about 50 ms).
+    None for a build before 12-27: its slow frames do not say whose they are."""
+    if not s.stats or not s.lines["perf AiFrame "]:
+        return None
+    ms = [float(m[1]) for _f, t in s.lines["perf SPIKE "] if (m := re.search(r"ms=([\d.]+)", t))]
+    return 18000.0 * sum(ms) / max(r["frame"] for r in s.stats)
+
+
 def opening_bodies_neg(s: Seat):
     """12-26: the opening army is a few heavy bots where the same metal buys three times as many light ones, which guard
     more of the base. Armed ground units ever built by minute 6 per 1,000 metal of them, negated (a basic fast bot
@@ -2242,6 +2252,7 @@ CHECKS = [
     ("constructor time lost on walks never finished", constructor_walks_lost, "mean", 0.05, 0.10),
     ("opening army bodies per 1000 metal (neg)", opening_bodies_neg, "mean", 1.0, None),
     ("builds dropped because one builder could not walk there /10min", shared_builds_dropped, "mean", 0.5, 0.0),
+    ("frozen by one AI frame over 30 ms, ms /10min", frame_freezes, "mean", 50.0, 0.0),
     ("fusions standing before the first advanced one", fusions_before_advanced, "mean", 0.5, 2.0),
     ("anti-nukes and new reactors we took down ourselves", working_buildings_eaten, "mean", 0.1, 0.0),
     ("advanced labs standing with nothing to build", idle_adv_lab_share, "mean", 0.05, None),

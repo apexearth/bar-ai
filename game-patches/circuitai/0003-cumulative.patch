@@ -2258,7 +2258,7 @@ index 00000000..b490cbd6
 +
 +}  // namespace circuit
 diff --git a/src/circuit/CircuitAI.cpp b/src/circuit/CircuitAI.cpp
-index aeea9339..04c6ce4a 100644
+index aeea9339..c3c95dec 100644
 --- a/src/circuit/CircuitAI.cpp
 +++ b/src/circuit/CircuitAI.cpp
 @@ -6,6 +6,7 @@
@@ -2873,15 +2873,15 @@ index aeea9339..04c6ce4a 100644
 +	perfFrameMaxUs = std::max(perfFrameMaxUs, perfUs);
 +	FlushLog();
 +	if (perfUs > 30000) {  // name any spike instantly: aligns (or not) with watched hitches
-+		LOG("apex: perf SPIKE frame=%d ms=%.1f", frame, perfUs / 1000.f);
++		LOG("apex: perf SPIKE frame=%d ms=%.1f t=%i", frame, perfUs / 1000.f, teamId);
 +	}
 +	++perfFrameCalls;
 +	if (frame >= perfFrameNextLog) {
 +		perfFrameNextLog = frame + 1800;   // one game-minute at 30 fps
-+		LOG("apex: perf AiFrame calls=%u totalMs=%.1f avgUs=%.0f maxMs=%.1f",
++		LOG("apex: perf AiFrame calls=%u totalMs=%.1f avgUs=%.0f maxMs=%.1f t=%i",
 +				perfFrameCalls, perfFrameUs / 1000.f,
 +				(perfFrameCalls > 0) ? float(perfFrameUs) / float(perfFrameCalls) : 0.f,
-+				perfFrameMaxUs / 1000.f);
++				perfFrameMaxUs / 1000.f, teamId);
 +		const uint64_t perfAccounted = perfAllyUs + perfJobsUs + perfActUs + perfScrUs;
 +		LOG("apex: perf split allyMs=%.1f jobsMs=%.1f actMs=%.1f scrMs=%.1f otherMs=%.1f"
 +				" evtMs=%.1f/%u",
@@ -21211,7 +21211,7 @@ index 275db3ae..2c41c86b 100644
  #ifdef DEBUG_VIS
  public:
 diff --git a/src/circuit/task/builder/BuilderTask.cpp b/src/circuit/task/builder/BuilderTask.cpp
-index bc8ff11b..0e8a2631 100644
+index bc8ff11b..eee8e10f 100644
 --- a/src/circuit/task/builder/BuilderTask.cpp
 +++ b/src/circuit/task/builder/BuilderTask.cpp
 @@ -13,6 +13,7 @@
@@ -21606,7 +21606,7 @@ index bc8ff11b..0e8a2631 100644
  	{
  		TRY_UNIT(circuit, unit,
  			unit->CmdBuild(buildDef, buildPos, facing, 0, frame + FRAMES_PER_SEC * 60);
-@@ -285,23 +574,452 @@ bool IBuilderTask::Execute(CCircuitUnit* unit)
+@@ -285,23 +574,456 @@ bool IBuilderTask::Execute(CCircuitUnit* unit)
  		}
  	}
  
@@ -22030,10 +22030,14 @@ index bc8ff11b..0e8a2631 100644
 +	// opened 145 advanced-lab requests and started zero nanoframes with no line
 +	// anywhere saying so.
 +	if (!utils::is_valid(buildPos)) {
-+		circuit->LOG("apex: site-fail t=%i %s bt=%i want=%.0f,%.0f snapped=%.0f,%.0f r=%.0f",
++		const auto& w = circuit->GetTerrainManager()->siteStat;
++		circuit->LOG("apex: site-fail t=%i %s bt=%i want=%.0f,%.0f snapped=%.0f,%.0f r=%.0f by=%s"
++				" taken=%i threat=%i ground=%i engine=%i zone=%i task=%i(self=%i sense=%i lane=%i door=%i lava=%i reach=%i)",
 +				circuit->GetTeamId(),
 +				(buildDef != nullptr) ? buildDef->GetDef()->GetName() : "?",
-+				int(buildType), position.x, position.z, pos.x, pos.z, searchRadius);
++				int(buildType), position.x, position.z, pos.x, pos.z, searchRadius,
++				unit->GetCircuitDef()->GetDef()->GetName(),
++				w.taken, w.threat, w.ground, w.engine, w.zone, w.task, w.self, w.sense, w.lane, w.door, w.lava, w.reach);
 +		// Marked so the script's probe steps around ground no search can fill.
 +		if ((buildDef != nullptr)
 +			&& (std::max(buildDef->GetFootX(), buildDef->GetFootZ()) * SQUARE_SIZE * 2 >= SQUARE_SIZE * 12)) {
@@ -22064,7 +22068,7 @@ index bc8ff11b..0e8a2631 100644
  		manager->FallbackTask(unit);
  		return false;
  	}
-@@ -310,13 +1028,34 @@ bool IBuilderTask::Execute(CCircuitUnit* unit)
+@@ -310,13 +1032,34 @@ bool IBuilderTask::Execute(CCircuitUnit* unit)
  
  void IBuilderTask::OnUnitIdle(CCircuitUnit* unit)
  {
@@ -22100,7 +22104,7 @@ index bc8ff11b..0e8a2631 100644
  	}
  }
  
-@@ -333,10 +1072,97 @@ void IBuilderTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
+@@ -333,10 +1076,97 @@ void IBuilderTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
  		return;
  	}
  
@@ -22198,7 +22202,7 @@ index bc8ff11b..0e8a2631 100644
  		manager->AbortTask(this);  // Doesn't call RemoveAssignee
  	}
  }
-@@ -346,6 +1172,7 @@ void IBuilderTask::OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
+@@ -346,6 +1176,7 @@ void IBuilderTask::OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
  	RemoveAssignee(unit);
  	// NOTE: AbortTask usually does not call RemoveAssignee for each unit
  	if (((target == nullptr) || units.empty()) && !unit->IsMorphing()) {
@@ -22206,7 +22210,7 @@ index bc8ff11b..0e8a2631 100644
  		manager->AbortTask(this);
  	}
  }
-@@ -427,18 +1254,56 @@ CCircuitUnit* IBuilderTask::GetNextAssignee()
+@@ -427,18 +1258,56 @@ CCircuitUnit* IBuilderTask::GetNextAssignee()
  	if (units.empty()) {
  		return nullptr;
  	}
@@ -22270,7 +22274,7 @@ index bc8ff11b..0e8a2631 100644
  	}
  }
  
-@@ -447,13 +1312,21 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
+@@ -447,13 +1316,21 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
  	CCircuitAI* circuit = manager->GetCircuit();
  
  	// FIXME: Replace const 1000.0f with build time?
@@ -22293,7 +22297,7 @@ index bc8ff11b..0e8a2631 100644
  		manager->AbortTask(this);
  		return false;
  	}
-@@ -483,7 +1356,7 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
+@@ -483,7 +1360,7 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
  				TRY_UNIT(circuit, unit,
  					AIFloat3 awayPos = utils::get_radial_pos(pos, 64.f);
  					CTerrainManager::CorrectPosition(awayPos);
@@ -22302,7 +22306,7 @@ index bc8ff11b..0e8a2631 100644
  				)
  			}
  			return true;
-@@ -492,12 +1365,20 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
+@@ -492,12 +1369,20 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
  		if ((buildType != BuildType::GUARD)
  			&& ((executors.size() < 2) || !unit->IsAttrBase()))
  		{
@@ -22326,7 +22330,7 @@ index bc8ff11b..0e8a2631 100644
  				}
  			)
  			return true;
-@@ -508,8 +1389,51 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
+@@ -508,8 +1393,51 @@ bool IBuilderTask::Reevaluate(CCircuitUnit* unit)
  			unit->CmdWait(false);
  		)
  	}
@@ -22378,7 +22382,7 @@ index bc8ff11b..0e8a2631 100644
  	ShowAssignee(unit);
  	if ((task != nullptr)
  		&& ((task->GetType() != IUnitTask::Type::BUILDER)
-@@ -527,22 +1451,140 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
+@@ -527,22 +1455,140 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
  	// TODO: Check IsForceUpdate, shield charge and retreat
  
  	CCircuitDef* cdef = unit->GetCircuitDef();
@@ -22526,7 +22530,7 @@ index bc8ff11b..0e8a2631 100644
  		return;
  	}
  
-@@ -550,10 +1592,24 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
+@@ -550,10 +1596,24 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
  		return;
  	}
  
@@ -22552,7 +22556,7 @@ index bc8ff11b..0e8a2631 100644
  	pathQueries[unit] = query;
  
  	pathfinder->RunQuery(circuit->GetScheduler().get(), query, [this](const IPathQuery* query) {
-@@ -565,10 +1621,173 @@ void IBuilderTask::ApplyPath(const CQueryPathSingle* query)
+@@ -565,10 +1625,173 @@ void IBuilderTask::ApplyPath(const CQueryPathSingle* query)
  {
  	const std::shared_ptr<CPathInfo>& pPath = query->GetPathInfo();
  	CCircuitUnit* unit = query->GetUnit();
@@ -22728,21 +22732,15 @@ index bc8ff11b..0e8a2631 100644
  		unit->GetTravelAct()->StateFinish();
  	}
  }
-@@ -632,232 +1851,324 @@ CAllyUnit* IBuilderTask::FindSameAlly(CCircuitUnit* builder, const std::vector<U
+@@ -632,232 +1855,347 @@ CAllyUnit* IBuilderTask::FindSameAlly(CCircuitUnit* builder, const std::vector<U
  	return nullptr;
  }
  
 -void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, float searchRadius)
-+// The one test of a site, shared by the lattice walk and the wide search so
-+// a cell the walk accepts is a cell the commit accepts (a walk without it
-+// took a cell the commit's reach test refused, and the commit stepped one
-+// build square off the row).
-+CTerrainManager::TerrainPredicate IBuilderTask::SitePredicate(CCircuitUnit* builder,
-+		float selfBar, bool aboveCrest)
- {
+-{
 -	FindFacing(pos);
 -
- 	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
+-	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
 -	CTerrainManager::TerrainPredicate predicate = [terrainMgr, builder](const AIFloat3& p) {
 -		return terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance());
 -	};
@@ -22750,8 +22748,14 @@ index bc8ff11b..0e8a2631 100644
 -}
 -
 -void IBuilderTask::FindFacing(const springai::AIFloat3& pos)
--{
--	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
++// The one test of a site, shared by the lattice walk and the wide search so
++// a cell the walk accepts is a cell the commit accepts (a walk without it
++// took a cell the commit's reach test refused, and the commit stepped one
++// build square off the row).
++CTerrainManager::TerrainPredicate IBuilderTask::SitePredicate(CCircuitUnit* builder,
++		float selfBar, bool aboveCrest)
+ {
+ 	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
 -
 -//	facing = UNIT_NO_FACING;
 -	float terWidth = terrainMgr->GetTerrainWidth();
@@ -22952,14 +22956,17 @@ index bc8ff11b..0e8a2631 100644
 +	// violation on two of twelve games. Nothing here outlives this frame.
 +	return CTerrainManager::TerrainPredicate([terrainMgr, builder, threatBar, circuit, keepLanes, dryOnly, siteDef, aboveCrest, builderPos, selfBar, doors, siteHalf, senses, senseBar](const AIFloat3& p) {
 +		if ((selfBar > 0.f) && (p.SqDistance2D(builderPos) < SQUARE(selfBar))) {
++			++terrainMgr->siteStat.self;
 +			return false;
 +		}
 +		for (const AIFloat3& sp : senses) {
 +			if (p.SqDistance2D(sp) < SQUARE(senseBar)) {
++				++terrainMgr->siteStat.sense;
 +				return false;
 +			}
 +		}
 +		if (keepLanes && circuit->IsInBaseLane(p)) {
++			++terrainMgr->siteStat.lane;
 +			return false;
 +		}
 +		for (const auto& dr : doors) {
@@ -22968,17 +22975,25 @@ index bc8ff11b..0e8a2631 100644
 +			const float side = std::fabs(rx * dr.fz - rz * dr.fx);
 +			if ((ahead + siteHalf > dr.uh) && (ahead - siteHalf < dr.uh + dr.len) && (side - siteHalf < dr.uh)) {
 +				circuit->NoteDoorRefused();
++				++terrainMgr->siteStat.door;
 +				return false;
 +			}
 +		}
 +		if (dryOnly && circuit->IsUnderLava(p, siteDef)) {
++			++terrainMgr->siteStat.lava;
 +			return false;
 +		}
 +		if (aboveCrest && !circuit->AboveLavaCrest(p)) {
++			++terrainMgr->siteStat.lava;
 +			return false;
 +		}
-+		return terrainMgr->CanReachAtSafe(builder, p,
-+				builder->GetCircuitDef()->GetBuildDistance(), threatBar);
++		if (!terrainMgr->CanReachAtSafe(builder, p,
++				builder->GetCircuitDef()->GetBuildDistance(), threatBar))
++		{
++			++terrainMgr->siteStat.reach;
++			return false;
++		}
++		return true;
 +	});
 +}
  
@@ -23142,6 +23157,7 @@ index bc8ff11b..0e8a2631 100644
 -							break;
 +	CCircuitAI* circuit = manager->GetCircuit();
 +	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
++	terrainMgr->siteStat = {};
 +	const bool dryOnly = !IsFixedSite(buildType) && circuit->HasLava();
 +	// NOT ON THE BUILDER'S OWN FEET (see SelfClearance): the search reads a
 +	// mobile unit as empty ground and hands back the square it is standing on,
@@ -23158,12 +23174,23 @@ index bc8ff11b..0e8a2631 100644
 +	// and falls back to the ordinary search when none does -- returning
 +	// nothing here releases the builder to a FallbackTask, which is how
 +	// forward defence quietly went unstaffed once already.
-+	auto search = [&](float selfBar) {
-+		CTerrainManager::TerrainPredicate predicate = makePredicate(dryOnly, selfBar);
-+		AIFloat3 s = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate);
++	// The task's tests read x and z alone and cost a fraction of the engine's, so they are asked first as well.
++	const AIFloat3 builderPos = builder->GetPos(circuit->GetLastFrame());
++	auto search = [&](float selfBar, float within = 0.f) {
++		const float radius = (within <= 0.f) ? searchRadius
++				: std::min(searchRadius, pos.distance2D(builderPos) + within + SQUARE_SIZE * 4);
++		auto pass = [&](bool aboveCrest) {
++			CTerrainManager::TerrainPredicate predicate = makePredicate(aboveCrest, selfBar);
++			if (within > 0.f) {
++				predicate = [base = std::move(predicate), builderPos, within](const AIFloat3& p) {
++					return (p.SqDistance2D(builderPos) < SQUARE(within)) && base(p);
++				};
++			}
++			return terrainMgr->FindBuildSite(buildDef, pos, radius, facing, predicate, false, false, &predicate);
++		};
++		AIFloat3 s = pass(dryOnly);
 +		if (dryOnly && !utils::is_valid(s)) {
-+			CTerrainManager::TerrainPredicate wet = makePredicate(false, selfBar);
-+			s = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, wet);
++			s = pass(false);
 +		}
 +		return s;
 +	};
@@ -23172,7 +23199,7 @@ index bc8ff11b..0e8a2631 100644
 +	// as before. Returning nothing here releases the builder to a FallbackTask,
 +	// which is how forward defence quietly went unstaffed once already.
 +	if ((selfClear > 0.f) && !utils::is_valid(site)) {
-+		site = search(0.f);
++		site = search(0.f, selfClear);   // every other cell was just refused
 +	} else if ((selfClear > 0.f)
 +		&& (pos.distance2D(builder->GetPos(circuit->GetLastFrame())) < selfClear + pos.distance2D(site)))
 +	{
@@ -23226,7 +23253,7 @@ index bc8ff11b..0e8a2631 100644
 -				}
 +				return base(p);
 +			});
-+			site = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, pred);
++			site = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, pred, false, false, &pred);
 +			if (!utils::is_valid(site)) {
 +				circuit->NoteBuildBlocked(pos, buildDef);
 +				break;
@@ -23352,7 +23379,7 @@ index 9e6cec42..174cc252 100644
  	}
  }
 diff --git a/src/circuit/task/builder/FactoryTask.cpp b/src/circuit/task/builder/FactoryTask.cpp
-index 9c2a9cb4..cb24775c 100644
+index 9c2a9cb4..c6860143 100644
 --- a/src/circuit/task/builder/FactoryTask.cpp
 +++ b/src/circuit/task/builder/FactoryTask.cpp
 @@ -8,11 +8,13 @@
@@ -23369,7 +23396,7 @@ index 9c2a9cb4..cb24775c 100644
  #include "spring/SpringMap.h"
  
  #include "AISCommands.h"
-@@ -81,12 +83,187 @@ void CBFactoryTask::Activate()
+@@ -81,32 +83,244 @@ void CBFactoryTask::Activate()
  }
  
  void CBFactoryTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, float searchRadius)
@@ -23382,21 +23409,67 @@ index 9c2a9cb4..cb24775c 100644
 +	// a factory that can only stand here still stands here.
 +	const float selfClear = SelfClearance(builder, buildDef);
 +	const AIFloat3 builderPos = builder->GetPos(circuit->GetLastFrame());
-+	if (!TryBuildSite(builder, pos, searchRadius, selfClear, builderPos)
++	circuit->GetTerrainManager()->siteStat = {};
++	const SStanding standing = GatherStanding(pos, searchRadius);
++	if (!TryBuildSite(builder, pos, searchRadius, selfClear, false, builderPos, standing)
 +		&& (selfClear > 0.f))
 +	{
-+		TryBuildSite(builder, pos, searchRadius, 0.f, builderPos);
++		TryBuildSite(builder, pos, searchRadius, selfClear, true, builderPos, standing);
 +	}
 +}
 +
++// Nothing moves within a frame: the friendly buildings are read once a search, not once a cell.
++CBFactoryTask::SStanding CBFactoryTask::GatherStanding(const AIFloat3& pos, float searchRadius) const
++{
++	CCircuitAI* circuit = manager->GetCircuit();
++	const float reach = searchRadius + 1000.f;   // the longest door and lane tested from the outermost cell
++	SStanding st;
++	st.x0 = pos.x - reach;
++	st.z0 = pos.z - reach;
++	st.dim = int(reach * 2.f / SStanding::BIN) + 1;
++	st.bins.resize(st.dim * st.dim);
++	circuit->UpdateFriendlyUnits();
++	auto& units = circuit->GetCallback()->GetFriendlyUnitsIn(pos, reach);
++	for (springai::Unit* u : units) {
++		auto [cand, isTeam] = circuit->GetTeamOrAllyUnit(u);
++		CCircuitDef* cd = (cand == nullptr) ? nullptr : cand->GetCircuitDef();
++		if ((cd == nullptr) || cd->IsMobile()) {
++			continue;
++		}
++		SStanding::SBody b;
++		const AIFloat3& up = cand->GetPos(circuit->GetLastFrame());
++		b.x = up.x;
++		b.z = up.z;
++		b.half = std::max(cd->GetDef()->GetXSize(), cd->GetDef()->GetZSize()) * SQUARE_SIZE * 0.5f;
++		st.maxHalf = std::max(st.maxHalf, b.half);
++		const int bx = utils::clamp(int((b.x - st.x0) / SStanding::BIN), 0, st.dim - 1);
++		const int bz = utils::clamp(int((b.z - st.z0) / SStanding::BIN), 0, st.dim - 1);
++		st.bins[bz * st.dim + bx].push_back(b);
++		if (cd->IsBuilder()) {
++			SStanding::SDoor d{b, 0.f, 0.f};
++			switch (u->GetBuildingFacing()) {
++				default:
++				case UNIT_FACING_SOUTH: d.fz = 1.f; break;
++				case UNIT_FACING_EAST:  d.fx = 1.f; break;
++				case UNIT_FACING_NORTH: d.fz = -1.f; break;
++				case UNIT_FACING_WEST:  d.fx = -1.f; break;
++			}
++			st.doors.push_back(d);
++		}
++	}
++	utils::free(units);
++	return st;
++}
++
++// underfoot: only the ground the first attempt left out, within selfClear of the builder.
 +bool CBFactoryTask::TryBuildSite(CCircuitUnit* builder, const AIFloat3& pos,
-+		float searchRadius, float selfBar, const AIFloat3& builderPos)
++		float searchRadius, float selfClear, bool underfoot, const AIFloat3& builderPos, const SStanding& standing)
  {
  	CCircuitAI* circuit = manager->GetCircuit();
  	CMap* map = circuit->GetMap();
 -	if ((facing != UNIT_NO_FACING) && map->IsPossibleToBuildAt(buildDef->GetDef(), pos, facing)) {
-+	auto clearsBuilder = [selfBar, &builderPos](const AIFloat3& p) {
-+		return (selfBar <= 0.f) || (p.SqDistance2D(builderPos) >= SQUARE(selfBar));
++	auto clearsBuilder = [selfClear, underfoot, &builderPos](const AIFloat3& p) {
++		return (selfClear <= 0.f) || ((p.SqDistance2D(builderPos) >= SQUARE(selfClear)) != underfoot);
 +	};
 +	// apex: THE DOOR MUST OPEN ONTO GROUND ITS UNITS CAN DRIVE (his watched game
 +	// 2026-09-28: a hover lab faced into a mountain and nothing got out). The
@@ -23409,7 +23482,7 @@ index 9c2a9cb4..cb24775c 100644
 +	// 2026-09-28: a gantry placed facing its own two advanced solars, 128
 +	// elmos out). Two footprints ahead, the factory's width, at the facing
 +	// the engine will actually build with.
-+	auto laneClear = [this, circuit, exitStep](const AIFloat3& bp) {
++	auto laneClear = [this, &standing, exitStep](const AIFloat3& bp) {
 +		AIFloat3 fwd(0.f, 0.f, 0.f);
 +		switch (facing) {
 +			default:
@@ -23419,34 +23492,27 @@ index 9c2a9cb4..cb24775c 100644
 +			case UNIT_FACING_WEST:  fwd.x = -1.f; break;
 +		}
 +		const float half = exitStep * 0.5f;
-+		const AIFloat3 mid = bp + fwd * (half + exitStep * 0.75f);
-+		circuit->UpdateFriendlyUnits();
-+		auto& units = circuit->GetCallback()->GetFriendlyUnitsIn(mid, exitStep * 1.5f + 64.f);
-+		bool clear = true;
-+		for (springai::Unit* u : units) {
-+			if (!clear) {
-+				break;
-+			}
-+			auto [cand, isTeam] = circuit->GetTeamOrAllyUnit(u);
-+			if (cand == nullptr) {
-+				continue;
-+			}
-+			CCircuitDef* cd = cand->GetCircuitDef();
-+			if ((cd == nullptr) || cd->IsMobile()) {
-+				continue;
-+			}
-+			const AIFloat3& up = cand->GetPos(circuit->GetLastFrame());
-+			const float uh = std::max(cd->GetDef()->GetXSize(), cd->GetDef()->GetZSize()) * SQUARE_SIZE * 0.5f;
-+			const float rx = up.x - bp.x;
-+			const float rz = up.z - bp.z;
-+			const float ahead = rx * fwd.x + rz * fwd.z;
-+			const float side = std::fabs(rx * fwd.z - rz * fwd.x);
-+			if ((ahead + uh > half) && (ahead - uh < 2.f * exitStep) && (side - uh < half)) {
-+				clear = false;
++		const float pad = standing.maxHalf;
++		const AIFloat3 a = bp + fwd * half, z = bp + fwd * (2.f * exitStep);
++		const float sx = std::fabs(fwd.z) * half + pad, sz = std::fabs(fwd.x) * half + pad;
++		const int bx1 = standing.Bin(std::min(a.x, z.x) - sx, standing.x0);
++		const int bx2 = standing.Bin(std::max(a.x, z.x) + sx, standing.x0);
++		const int bz1 = standing.Bin(std::min(a.z, z.z) - sz, standing.z0);
++		const int bz2 = standing.Bin(std::max(a.z, z.z) + sz, standing.z0);
++		for (int bz = bz1; bz <= bz2; ++bz) {
++			for (int bx = bx1; bx <= bx2; ++bx) {
++				for (const SStanding::SBody& b : standing.bins[bz * standing.dim + bx]) {
++					const float rx = b.x - bp.x;
++					const float rz = b.z - bp.z;
++					const float ahead = rx * fwd.x + rz * fwd.z;
++					const float side = std::fabs(rx * fwd.z - rz * fwd.x);
++					if ((ahead + b.half > half) && (ahead - b.half < 2.f * exitStep) && (side - b.half < half)) {
++						return false;
++					}
++				}
 +			}
 +		}
-+		utils::free(units);
-+		return clear;
++		return true;
 +	};
 +	// apex: ...AND IT STANDS IN NOBODY ELSE'S WAY (his 10-22 hosted game: an unused T1 lab in an ally's open lane).
 +	// The commit exempted factories from the street test every other building passes (IsFixedSite), and laneClear
@@ -23462,62 +23528,36 @@ index 9c2a9cb4..cb24775c 100644
 +				AIFloat3(bp.x - hx, bp.y, bp.z + hz), AIFloat3(bp.x + hx, bp.y, bp.z + hz)};
 +		for (const AIFloat3& q : pts) {
 +			if (circuit->IsInBaseLane(q)) {
++				++circuit->GetTerrainManager()->siteStat.lane;
 +				return true;
 +			}
 +		}
 +		return false;
 +	};
-+	auto othersClear = [this, circuit, othersOn, &onLanes](const AIFloat3& bp) {
++	auto othersClear = [this, &standing, othersOn](const AIFloat3& bp) {
 +		if (!othersOn) {
 +			return true;
-+		}
-+		if (onLanes(bp)) {
-+			return false;
 +		}
 +		const bool turned = (facing == UNIT_FACING_EAST) || (facing == UNIT_FACING_WEST);
 +		const float hx = (turned ? buildDef->GetDef()->GetZSize() : buildDef->GetDef()->GetXSize()) * SQUARE_SIZE * 0.5f;
 +		const float hz = (turned ? buildDef->GetDef()->GetXSize() : buildDef->GetDef()->GetZSize()) * SQUARE_SIZE * 0.5f;
-+		circuit->UpdateFriendlyUnits();
-+		auto& units = circuit->GetCallback()->GetFriendlyUnitsIn(bp, 700.f);
-+		bool clear = true;
-+		for (springai::Unit* u : units) {
-+			if (!clear) {
-+				break;
-+			}
-+			auto [cand, isTeam] = circuit->GetTeamOrAllyUnit(u);
-+			if (cand == nullptr) {
-+				continue;
-+			}
-+			CCircuitDef* cd = cand->GetCircuitDef();
-+			if ((cd == nullptr) || cd->IsMobile() || !cd->IsBuilder()) {
-+				continue;
-+			}
-+			AIFloat3 fwd(0.f, 0.f, 0.f);
-+			switch (u->GetBuildingFacing()) {
-+				default:
-+				case UNIT_FACING_SOUTH: fwd.z = 1.f; break;
-+				case UNIT_FACING_EAST:  fwd.x = 1.f; break;
-+				case UNIT_FACING_NORTH: fwd.z = -1.f; break;
-+				case UNIT_FACING_WEST:  fwd.x = -1.f; break;
-+			}
-+			const float usz = std::max(cd->GetDef()->GetXSize(), cd->GetDef()->GetZSize()) * SQUARE_SIZE;
-+			const float uh = usz * 0.5f;
-+			const AIFloat3& up = cand->GetPos(circuit->GetLastFrame());
-+			const float rx = bp.x - up.x;
-+			const float rz = bp.z - up.z;
-+			const float ahead = rx * fwd.x + rz * fwd.z;
-+			const float side = std::fabs(rx * fwd.z - rz * fwd.x);
-+			const float extAhead = (fwd.x != 0.f) ? hx : hz;
-+			const float extSide = (fwd.x != 0.f) ? hz : hx;
-+			if ((ahead + extAhead > uh) && (ahead - extAhead < uh + 2.f * usz) && (side - extSide < uh)) {
-+				clear = false;
++		for (const SStanding::SDoor& d : standing.doors) {
++			const float rx = bp.x - d.body.x;
++			const float rz = bp.z - d.body.z;
++			const float ahead = rx * d.fx + rz * d.fz;
++			const float side = std::fabs(rx * d.fz - rz * d.fx);
++			const float extAhead = (d.fx != 0.f) ? hx : hz;
++			const float extSide = (d.fx != 0.f) ? hz : hx;
++			const float uh = d.body.half;
++			if ((ahead + extAhead > uh) && (ahead - extAhead < uh * 5.f) && (side - extSide < uh)) {
++				++manager->GetCircuit()->GetTerrainManager()->siteStat.door;
++				return false;
 +			}
 +		}
-+		utils::free(units);
-+		return clear;
++		return true;
 +	};
 +	auto exitOpen = [this, exitTerrain, &laneClear, &othersClear](const AIFloat3& bp) {
-+		return laneClear(bp) && othersClear(bp) && exitTerrain->FactoryExitOpen(buildDef, bp, facing);
++		return othersClear(bp) && laneClear(bp) && exitTerrain->FactoryExitOpen(buildDef, bp, facing);
 +	};
 +	// apex: ...NOR ON A TEAMMATE'S EXIT PATH, AND ITS OWN DOOR LEADS OUT (crowd8: labs and air plants placed on other
 +	// seats' exit paths by the handed-site branch below, which takes a site the engine accepts without the blocking
@@ -23543,60 +23583,81 @@ index 9c2a9cb4..cb24775c 100644
 +	if ((facing != UNIT_NO_FACING) && clearsBuilder(pos)
 +		&& map->IsPossibleToBuildAt(buildDef->GetDef(), pos, facing)
 +		&& !exitTerrain->ZoneRefuses(buildDef, pos, facing)   // held ground (apex zones)
-+		&& !exitTerrain->FootprintOnSpot(buildDef, pos, facing) && exitOpen(pos) && leadsOut(pos)) {
++		&& !exitTerrain->FootprintOnSpot(buildDef, pos, facing) && !(othersOn && onLanes(pos)) && exitOpen(pos) && leadsOut(pos)) {
 +		circuit->LOG("apex: fac-site-taken t=%i %s asked=%.0f,%.0f fails=%i at=%.0f,%.0f facing=%i",
 +				circuit->GetTeamId(), buildDef->GetDef()->GetName(), position.x, position.z, buildFails, pos.x, pos.z, facing);
  		SetBuildPos(pos);
 -		return;
 +		return true;
 +	}
-+	if ((facing != UNIT_NO_FACING) && (selfBar > 0.f)) {
++	if ((facing != UNIT_NO_FACING) && (selfClear > 0.f) && !underfoot) {
 +		circuit->LOG("apex: fac-site-moved t=%i %s asked=%.0f,%.0f fails=%i at=%.0f,%.0f facing=%i clears=%i possible=%i spot=%i lane=%i exit=%i others=%i",
 +				circuit->GetTeamId(), buildDef->GetDef()->GetName(), position.x, position.z, buildFails, pos.x, pos.z, facing,
 +				clearsBuilder(pos) ? 1 : 0, map->IsPossibleToBuildAt(buildDef->GetDef(), pos, facing) ? 1 : 0,
 +				exitTerrain->FootprintOnSpot(buildDef, pos, facing) ? 1 : 0, laneClear(pos) ? 1 : 0,
-+				exitTerrain->FactoryExitOpen(buildDef, pos, facing) ? 1 : 0, othersClear(pos) ? 1 : 0);
++				exitTerrain->FactoryExitOpen(buildDef, pos, facing) ? 1 : 0, (othersClear(pos) && !(othersOn && onLanes(pos))) ? 1 : 0);
  	}
  
  	FindFacing(pos);
-@@ -94,19 +271,29 @@ void CBFactoryTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, fl
+ 
  	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
- 	CTerrainManager::TerrainPredicate predicate;
- 	if (reprDef == nullptr) {
+-	CTerrainManager::TerrainPredicate predicate;
+-	if (reprDef == nullptr) {
 -		predicate = [terrainMgr, builder](const AIFloat3& p) {
 -			return terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance());
-+		predicate = [terrainMgr, builder, clearsBuilder, &exitOpen](const AIFloat3& p) {
-+			return clearsBuilder(p)
-+					&& terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance())
-+					&& exitOpen(p);
- 		};
- 	} else {
- 		CCircuitDef* reprDef = this->reprDef;
+-		};
+-	} else {
+-		CCircuitDef* reprDef = this->reprDef;
 -		predicate = [terrainMgr, builder, reprDef](const AIFloat3& p) {
 -			return terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance())
 -					&& terrainMgr->CanBeBuiltAt(reprDef, p);
-+		predicate = [terrainMgr, builder, reprDef, clearsBuilder, &exitOpen](const AIFloat3& p) {
-+			return clearsBuilder(p)
-+					&& terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance())
-+					&& terrainMgr->CanBeBuiltAt(reprDef, p)
-+					&& exitOpen(p);
- 		};
- 	}
-+	// The two tests of the predicate that read only x and z, first: a failing lab search asked the engine whether
-+	// 14,600 cells could take the building and the lane test then refused nearly all of them (98 ms in one frame).
-+	// The predicate makes both tests too, so the site found is the same (31 of 31 searches, 11-24).
-+	CTerrainManager::TerrainPredicate preTest = [&clearsBuilder, &onLanes, othersOn](const AIFloat3& p) {
-+		return clearsBuilder(p) && !(othersOn && onLanes(p));
+-		};
+-	}
++	const float reachDist = builder->GetCircuitDef()->GetBuildDistance();
++	auto groundOpen = [this, terrainMgr, builder, reachDist, othersOn, &onLanes](const AIFloat3& p) {
++		return terrainMgr->CanReachAtSafe(builder, p, reachDist)
++				&& ((reprDef == nullptr) || terrainMgr->CanBeBuiltAt(reprDef, p))
++				&& !(othersOn && onLanes(p));
 +	};
++	// Asked once a cell for the four facings and both attempts.
++	const int side = int(1000.f + searchRadius) * 2 / SQUARE_SIZE + 1;
++	auto kept = [this, side, &standing](std::vector<char>* table, const AIFloat3& p, auto&& ask) {
++		const bool turned = (facing == UNIT_FACING_EAST) || (facing == UNIT_FACING_WEST);
++		std::vector<char>& cells = table[turned && (buildDef->GetDef()->GetXSize() != buildDef->GetDef()->GetZSize()) ? 1 : 0];
++		if (cells.empty()) {
++			cells.resize(side * side, 0);
++		}
++		// cells of one footprint are 16 elmo apart, so each has its own 8-elmo entry
++		const int ix = int((p.x - standing.x0) / SQUARE_SIZE), iz = int((p.z - standing.z0) / SQUARE_SIZE);
++		if ((ix < 0) || (iz < 0) || (ix >= side) || (iz >= side)) {
++			return ask();
++		}
++		char& k = cells[iz * side + ix];
++		if (k == 0) {
++			k = ask() ? 1 : 2;
++		}
++		return k == 1;
++	};
++	CTerrainManager::TerrainPredicate predicate = [this, map, clearsBuilder, &standing, &kept, &groundOpen, &exitOpen](const AIFloat3& p) {
++		return clearsBuilder(p)
++				&& kept(standing.ground, p, [&] { return groundOpen(p); })
++				&& exitOpen(p)
++				&& kept(standing.engine, p, [&] { return map->IsPossibleToBuildAt(buildDef->GetDef(), p, facing); });
++	};
++	// The ground under the builder is all the second attempt has to look at.
++	const float radius = !underfoot ? searchRadius
++			: std::min(searchRadius, pos.distance2D(builderPos) + selfClear + SQUARE_SIZE * 4);
++	// The predicate reads x and z alone, so it is also asked before the engine's own test: a failing lab search asked
++	// the engine whether 14,600 cells could take the building and the lane test then refused nearly all of them.
  	const float testSize = std::max(buildDef->GetDef()->GetXSize(), buildDef->GetDef()->GetZSize()) * SQUARE_SIZE;
 -	auto checkFacing = [this, map, terrainMgr, testSize, &predicate, &pos, searchRadius]() {
 -		AIFloat3 bp = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate);
-+	auto checkFacing = [this, map, terrainMgr, testSize, &predicate, &preTest, &pos, searchRadius, &exitOpen, &leadsOut]() {
-+		AIFloat3 bp = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate, false, false, &preTest);
++	auto checkFacing = [this, map, terrainMgr, testSize, &predicate, &pos, radius, &exitOpen, &leadsOut]() {
++		AIFloat3 bp = terrainMgr->FindBuildSite(buildDef, pos, radius, facing, predicate, false, false, &predicate);
  		if (!utils::is_valid(bp)) {
  			return false;
  		}
-@@ -128,7 +315,7 @@ void CBFactoryTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, fl
+@@ -128,7 +342,7 @@ void CBFactoryTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, fl
  				posOffset.x -= testSize;
  			} break;
  		}
@@ -23605,7 +23666,7 @@ index 9c2a9cb4..cb24775c 100644
  			SetBuildPos(bp);
  			return true;
  		}
-@@ -136,18 +323,32 @@ void CBFactoryTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, fl
+@@ -136,18 +350,32 @@ void CBFactoryTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, fl
  	};
  
  	if (checkFacing()) {
@@ -23635,7 +23696,7 @@ index 9c2a9cb4..cb24775c 100644
 +	// whether anything nearby is worth clearing; see CCircuitAI::NoteBuildBlocked.
 +	// Not while we are only holding ground clear for our own builder: that pass
 +	// falls through to the relaxed one, which reports for it.
-+	if ((selfBar <= 0.f) && (testSize >= SQUARE_SIZE * 8)) {
++	if ((underfoot || (selfClear <= 0.f)) && (testSize >= SQUARE_SIZE * 8)) {
 +		circuit->NoteBuildBlocked(pos, buildDef);
 +	}
 +	return false;
@@ -23643,17 +23704,31 @@ index 9c2a9cb4..cb24775c 100644
  
  #define SERIALIZE(stream, func)	\
 diff --git a/src/circuit/task/builder/FactoryTask.h b/src/circuit/task/builder/FactoryTask.h
-index b05d07b8..50d596c9 100644
+index b05d07b8..aef15e8f 100644
 --- a/src/circuit/task/builder/FactoryTask.h
 +++ b/src/circuit/task/builder/FactoryTask.h
-@@ -34,6 +34,10 @@ public:
+@@ -34,6 +34,24 @@ public:
  
  private:
  	virtual void FindBuildSite(CCircuitUnit* builder, const springai::AIFloat3& pos, float searchRadius) override;
 +	// One placement attempt at a given self-clearance; false means no facing
-+	// could be placed. Run twice, the second time with the clearance dropped.
-+	bool TryBuildSite(CCircuitUnit* builder, const springai::AIFloat3& pos,
-+			float searchRadius, float selfBar, const springai::AIFloat3& builderPos);
++	// could be placed. Run twice, the second time on the ground under the builder.
++	struct SStanding {
++		static constexpr float BIN = 256.f;
++		struct SBody { float x, z, half; };
++		struct SDoor { SBody body; float fx, fz; };
++		std::vector<std::vector<SBody>> bins;
++		std::vector<SDoor> doors;
++		float x0 = 0.f, z0 = 0.f, maxHalf = 0.f;
++		int dim = 0;
++		// 0 unasked, 1 open, 2 refused, by footprint turn: cells the builder reaches off every street, and cells the
++		// engine would build on (its answer does not depend on the facing beyond the footprint's turn)
++		mutable std::vector<char> ground[2], engine[2];
++		int Bin(float v, float from) const { return std::max(0, std::min(dim - 1, int((v - from) / BIN))); }
++	};
++	SStanding GatherStanding(const springai::AIFloat3& pos, float searchRadius) const;
++	bool TryBuildSite(CCircuitUnit* builder, const springai::AIFloat3& pos, float searchRadius,
++			float selfClear, bool underfoot, const springai::AIFloat3& builderPos, const SStanding& standing);
  
  	virtual bool Load(std::istream& is) override;
  	virtual void Save(std::ostream& os) const override;
@@ -34180,7 +34255,7 @@ index 8e35f245..a7b63ab9 100644
  
  std::shared_ptr<IMainJob> CTerrainData::UpdateAreas()
 diff --git a/src/circuit/terrain/TerrainManager.cpp b/src/circuit/terrain/TerrainManager.cpp
-index 78713628..50b690f3 100644
+index 78713628..ea968b48 100644
 --- a/src/circuit/terrain/TerrainManager.cpp
 +++ b/src/circuit/terrain/TerrainManager.cpp
 @@ -6,6 +6,10 @@
@@ -34256,7 +34331,45 @@ index 78713628..50b690f3 100644
  }
  
  AIFloat3 CTerrainManager::GetBusPos(CCircuitDef* facDef, const AIFloat3& pos, int& outFacing)
-@@ -649,9 +671,10 @@ AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
+@@ -639,6 +661,37 @@ AIFloat3 CTerrainManager::GetBusPos(CCircuitDef* facDef, const AIFloat3& pos, in
+ 	return pos;
+ }
+ 
++bool CTerrainManager::SiteSafe(CCircuitDef* cdef, const AIFloat3& pos)
++{
++	if (circuit->GetThreatMap()->GetBuilderThreatAt(pos) > THREAT_MIN) {
++		++siteStat.threat;
++		return false;
++	}
++	if (!CanBeBuiltAt(cdef, pos)) {
++		++siteStat.ground;
++		return false;
++	}
++	return true;
++}
++
++bool CTerrainManager::SiteOpen(CCircuitDef* cdef, UnitDef* unitDef, CMap* map, const AIFloat3& pos, int facing,
++		const TerrainPredicate* preTest)
++{
++	if ((preTest != nullptr) && !(*preTest)(pos)) {
++		++siteStat.task;
++		return false;
++	}
++	if (!map->IsPossibleToBuildAt(unitDef, pos, facing)) {
++		++siteStat.engine;
++		return false;
++	}
++	if (ZoneRefuses(cdef, pos, facing)) {
++		++siteStat.zone;
++		return false;
++	}
++	return true;
++}
++
+ AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
+ 		float searchRadius, int facing, bool isIgnore, bool isHighRes)
+ {
+@@ -649,9 +702,10 @@ AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
  }
  
  AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
@@ -34268,7 +34381,7 @@ index 78713628..50b690f3 100644
  
  	if (circuit->IsAllyAware()) {
  		MarkAllyBuildings();
-@@ -663,13 +686,13 @@ AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
+@@ -663,13 +717,13 @@ AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
  		int xmsize = mask->GetXSize();
  		int zmsize = mask->GetZSize();
  		if (!isHighRes && (searchRadius > SQUARE_SIZE * 2 * 100 || xmsize * zmsize > GRID_RATIO_LOW * GRID_RATIO_LOW * 4)) {
@@ -34285,16 +34398,22 @@ index 78713628..50b690f3 100644
  	}
  
  	/*
-@@ -711,7 +734,7 @@ AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
+@@ -706,12 +760,13 @@ AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
+ 		int2 s1(cornerX1 + ofs[so].dx, cornerZ1 + ofs[so].dy);
+ 		int2 s2(    s1.x + xsize,          s1.y + zsize);
+ 		if (!blockingMap.IsInBounds(s1, s2) || !isOpenSite(s1, s2)) {
++			++siteStat.taken;
+ 			continue;
+ 		}
  
  		probePos.x = (s1.x + s2.x) * SQUARE_SIZE;
  		probePos.z = (s1.y + s2.y) * SQUARE_SIZE;
 -		if (CanBeBuiltAtSafe(cdef, probePos) && map->IsPossibleToBuildAt(unitDef, probePos, facing)) {
-+		if (CanBeBuiltAtSafe(cdef, probePos) && ((preTest == nullptr) || (*preTest)(probePos)) && map->IsPossibleToBuildAt(unitDef, probePos, facing) && !ZoneRefuses(cdef, probePos, facing)) {
++		if (SiteSafe(cdef, probePos) && SiteOpen(cdef, unitDef, map, probePos, facing, preTest)) {
  			probePos.y = map->GetElevationAt(probePos.x, probePos.z);
  			if (predicate(probePos)) {
  				return probePos;
-@@ -808,14 +831,423 @@ void CTerrainManager::ApplyAuthority()
+@@ -808,14 +863,423 @@ void CTerrainManager::ApplyAuthority()
  	}
  }
  
@@ -34718,7 +34837,7 @@ index 78713628..50b690f3 100644
  	const CAllyTeam::AllyUnits& friendlies = circuit->GetFriendlyUnits();
  	const int teamId = circuit->GetTeamId();
  	const int frame = circuit->GetLastFrame();
-@@ -965,7 +1397,7 @@ const CTerrainManager::SearchOffsetsLow& CTerrainManager::GetSearchOffsetTableLo
+@@ -965,7 +1429,7 @@ const CTerrainManager::SearchOffsetsLow& CTerrainManager::GetSearchOffsetTableLo
  }
  
  AIFloat3 CTerrainManager::FindBuildSiteLow(CCircuitDef* cdef, const AIFloat3& pos,
@@ -34727,16 +34846,22 @@ index 78713628..50b690f3 100644
  {
  	UnitDef* unitDef = cdef->GetDef();
  	const int xsize = (((facing & 1) == 0) ? unitDef->GetXSize() : unitDef->GetZSize()) / 2;
-@@ -1019,7 +1451,7 @@ AIFloat3 CTerrainManager::FindBuildSiteLow(CCircuitDef* cdef, const AIFloat3& po
+@@ -1014,12 +1478,13 @@ AIFloat3 CTerrainManager::FindBuildSiteLow(CCircuitDef* cdef, const AIFloat3& po
+ 			int2 s1(cornerX1 + ofs[so].dx, cornerZ1 + ofs[so].dy);
+ 			int2 s2(    s1.x + xsize,          s1.y + zsize);
+ 			if (!blockingMap.IsInBounds(s1, s2) || !isOpenSite(s1, s2)) {
++				++siteStat.taken;
+ 				continue;
+ 			}
  
  			probePos.x = (s1.x + s2.x) * SQUARE_SIZE;
  			probePos.z = (s1.y + s2.y) * SQUARE_SIZE;
 -			if (CanBeBuiltAtSafe(cdef, probePos) && map->IsPossibleToBuildAt(unitDef, probePos, facing)) {
-+			if (CanBeBuiltAtSafe(cdef, probePos) && ((preTest == nullptr) || (*preTest)(probePos)) && map->IsPossibleToBuildAt(unitDef, probePos, facing) && !ZoneRefuses(cdef, probePos, facing)) {
++			if (SiteSafe(cdef, probePos) && SiteOpen(cdef, unitDef, map, probePos, facing, preTest)) {
  				probePos.y = map->GetElevationAt(probePos.x, probePos.z);
  				if (predicate(probePos)) {
  					return probePos;
-@@ -1032,7 +1464,7 @@ AIFloat3 CTerrainManager::FindBuildSiteLow(CCircuitDef* cdef, const AIFloat3& po
+@@ -1032,7 +1497,7 @@ AIFloat3 CTerrainManager::FindBuildSiteLow(CCircuitDef* cdef, const AIFloat3& po
  }
  
  AIFloat3 CTerrainManager::FindBuildSiteByMask(CCircuitDef* cdef, const AIFloat3& pos,
@@ -34745,16 +34870,29 @@ index 78713628..50b690f3 100644
  {
  	int xmsize = mask->GetXSize();
  	int zmsize = mask->GetZSize();
-@@ -1117,7 +1549,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMask(CCircuitDef* cdef, const AIFloat3&
+@@ -1104,7 +1569,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMask(CCircuitDef* cdef, const AIFloat3&
+ 																										\
+ 		probePos.x = (s1.x + s2.x) * SQUARE_SIZE;														\
+ 		probePos.z = (s1.y + s2.y) * SQUARE_SIZE;														\
+-		if (!CanBeBuiltAtSafe(cdef, probePos)) {														\
++		if (!SiteSafe(cdef, probePos)) {														\
+ 			continue;																					\
+ 		}																								\
+ 																										\
+@@ -1114,10 +1579,11 @@ AIFloat3 CTerrainManager::FindBuildSiteByMask(CCircuitDef* cdef, const AIFloat3&
+ 		blockingMap.Bound(m1, m2);																		\
+ 		om = m1 - om;																					\
+ 		if (!testName(m1, m2, om)) {																	\
++			++siteStat.taken;	\
  			continue;																					\
  		}																								\
  																										\
 -		if (map->IsPossibleToBuildAt(unitDef, probePos, facing)) {										\
-+		if (((preTest == nullptr) || (*preTest)(probePos)) && map->IsPossibleToBuildAt(unitDef, probePos, facing) && !ZoneRefuses(cdef, probePos, facing)) {	\
++		if (SiteOpen(cdef, unitDef, map, probePos, facing, preTest)) {	\
  			probePos.y = map->GetElevationAt(probePos.x, probePos.z);									\
  			if (predicate(probePos)) {																	\
  				return probePos;																		\
-@@ -1151,7 +1583,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMask(CCircuitDef* cdef, const AIFloat3&
+@@ -1151,7 +1617,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMask(CCircuitDef* cdef, const AIFloat3&
  }
  
  AIFloat3 CTerrainManager::FindBuildSiteByMaskLow(CCircuitDef* cdef, const AIFloat3& pos,
@@ -34763,16 +34901,38 @@ index 78713628..50b690f3 100644
  {
  	UnitDef* unitDef = cdef->GetDef();
  	int xmsize, zmsize, xssize, zssize;
-@@ -1255,7 +1687,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMaskLow(CCircuitDef* cdef, const AIFloa
+@@ -1228,7 +1694,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMaskLow(CCircuitDef* cdef, const AIFloa
+ 																												\
+ 		probePos.x = (low.x * 2 + 1) * SQUARE_SIZE * GRID_RATIO_LOW;											\
+ 		probePos.z = (low.y * 2 + 1) * SQUARE_SIZE * GRID_RATIO_LOW;											\
+-		if (!CanBeBuiltAtSafe(cdef, probePos)) {																\
++		if (!SiteSafe(cdef, probePos)) {																\
+ 			continue;																							\
+ 		}																										\
+ 																												\
+@@ -1242,7 +1708,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMaskLow(CCircuitDef* cdef, const AIFloa
+ 																												\
+ 			probePos.x = (s1.x + s2.x) * SQUARE_SIZE;															\
+ 			probePos.z = (s1.y + s2.y) * SQUARE_SIZE;															\
+-			if (!CanBeBuiltAtSafe(cdef, probePos)) {															\
++			if (!SiteSafe(cdef, probePos)) {															\
+ 				continue;																						\
+ 			}																									\
+ 																												\
+@@ -1252,10 +1718,11 @@ AIFloat3 CTerrainManager::FindBuildSiteByMaskLow(CCircuitDef* cdef, const AIFloa
+ 			blockingMap.Bound(m1, m2);																			\
+ 			om = m1 - om;																						\
+ 			if (!testName(m1, m2, om)) {																		\
++				++siteStat.taken;	\
  				continue;																						\
  			}																									\
  																												\
 -			if (map->IsPossibleToBuildAt(unitDef, probePos, facing)) {											\
-+			if (((preTest == nullptr) || (*preTest)(probePos)) && map->IsPossibleToBuildAt(unitDef, probePos, facing) && !ZoneRefuses(cdef, probePos, facing)) {		\
++			if (SiteOpen(cdef, unitDef, map, probePos, facing, preTest)) {		\
  				probePos.y = map->GetElevationAt(probePos.x, probePos.z);										\
  				if (predicate(probePos)) {																		\
  					return probePos;																			\
-@@ -1369,6 +1801,242 @@ void CTerrainManager::MarkBlockerByMask(const SStructure& building, bool block,
+@@ -1369,6 +1836,242 @@ void CTerrainManager::MarkBlockerByMask(const SStructure& building, bool block,
  #undef DECLARE_MARKER
  }
  
@@ -35015,7 +35175,7 @@ index 78713628..50b690f3 100644
  void CTerrainManager::MarkBlocker(const SStructure& building, bool block)
  {
  	CCircuitDef* cdef = building.cdef;
-@@ -1513,6 +2181,7 @@ void CTerrainManager::MarkBusPath()
+@@ -1513,6 +2216,7 @@ void CTerrainManager::MarkBusPath()
  			it->second.pPath = q->GetPathInfo();
  			it->second.howWide = q->GetHowWide();
  			busQueries.erase(query->GetUnit());
@@ -35023,7 +35183,7 @@ index 78713628..50b690f3 100644
  		});
  
  		/*
-@@ -1640,6 +2309,20 @@ std::pair<SArea*, bool> CTerrainManager::GetCurrentMapArea(CCircuitDef* cdef, co
+@@ -1640,6 +2344,20 @@ std::pair<SArea*, bool> CTerrainManager::GetCurrentMapArea(CCircuitDef* cdef, co
  	return std::make_pair(area, area != nullptr);
  }
  
@@ -35044,7 +35204,7 @@ index 78713628..50b690f3 100644
  bool CTerrainManager::CanMoveToPos(SArea* area, const AIFloat3& destination)
  {
  	const int iS = GetSectorIndex(destination);
-@@ -1649,6 +2332,9 @@ bool CTerrainManager::CanMoveToPos(SArea* area, const AIFloat3& destination)
+@@ -1649,6 +2367,9 @@ bool CTerrainManager::CanMoveToPos(SArea* area, const AIFloat3& destination)
  	if (area == nullptr) {  // either a flying unit or a unit was somehow created at an impossible position
  		return true;
  	}
@@ -35054,7 +35214,7 @@ index 78713628..50b690f3 100644
  	if (area == GetSectorList(area)[iS].area) {
  		return true;
  	}
-@@ -1683,8 +2369,11 @@ AIFloat3 CTerrainManager::GetMovePosition(SArea* sourceArea, const AIFloat3& pos
+@@ -1683,8 +2404,11 @@ AIFloat3 CTerrainManager::GetMovePosition(SArea* sourceArea, const AIFloat3& pos
  	AIFloat3 pos = position;
  //	CorrectPosition(pos);
  	const int iS = GetSectorIndex(pos);
@@ -35068,7 +35228,7 @@ index 78713628..50b690f3 100644
  }
  
  AIFloat3 CTerrainManager::ShiftPos(CCircuitDef* cdef, const AIFloat3& position, float range, bool isOrtho)
-@@ -1949,6 +2638,38 @@ bool CTerrainManager::CanBeBuiltAt(CCircuitDef* cdef, const AIFloat3& position)
+@@ -1949,6 +2673,38 @@ bool CTerrainManager::CanBeBuiltAt(CCircuitDef* cdef, const AIFloat3& position)
  	return true;
  }
  
@@ -35107,7 +35267,7 @@ index 78713628..50b690f3 100644
  bool CTerrainManager::CanBeBuiltAtSafe(CCircuitDef* cdef, const AIFloat3& position)
  {
  	if (circuit->GetThreatMap()->GetBuilderThreatAt(position) > THREAT_MIN) {
-@@ -1957,8 +2678,79 @@ bool CTerrainManager::CanBeBuiltAtSafe(CCircuitDef* cdef, const AIFloat3& positi
+@@ -1957,8 +2713,79 @@ bool CTerrainManager::CanBeBuiltAtSafe(CCircuitDef* cdef, const AIFloat3& positi
  	return CanBeBuiltAt(cdef, position);
  }
  
@@ -35187,7 +35347,7 @@ index 78713628..50b690f3 100644
  	if (unit->GetCircuitDef()->GetImmobileId() != -1) {  // A hub or factory
  		return unit->GetPos(circuit->GetLastFrame()).SqDistance2D(destination) < SQUARE(range);
  	}
-@@ -1966,15 +2758,22 @@ bool CTerrainManager::CanReachAt(CCircuitUnit* unit, const AIFloat3& destination
+@@ -1966,15 +2793,22 @@ bool CTerrainManager::CanReachAt(CCircuitUnit* unit, const AIFloat3& destination
  	if (area == nullptr) {  // A flying unit
  		return true;
  	}
@@ -35211,7 +35371,7 @@ index 78713628..50b690f3 100644
  	if (circuit->GetThreatMap()->GetThreatAt(destination) > threat) {
  		return false;
  	}
-@@ -1994,11 +2793,16 @@ bool CTerrainManager::CanMobileReachAt(SArea* area, const AIFloat3& destination,
+@@ -1994,11 +2828,16 @@ bool CTerrainManager::CanMobileReachAt(SArea* area, const AIFloat3& destination,
  	if (area == nullptr) {  // A flying unit
  		return true;
  	}
@@ -35230,10 +35390,20 @@ index 78713628..50b690f3 100644
  
  bool CTerrainManager::CanMobileReachAtSafe(SArea* area, const AIFloat3& destination, const float range, const float threat)
 diff --git a/src/circuit/terrain/TerrainManager.h b/src/circuit/terrain/TerrainManager.h
-index 67097de0..d752c7a6 100644
+index 67097de0..49810cfa 100644
 --- a/src/circuit/terrain/TerrainManager.h
 +++ b/src/circuit/terrain/TerrainManager.h
-@@ -42,6 +42,17 @@ public:
+@@ -38,10 +38,27 @@ class CCircuitUnit;
+ class CTerrainManager final {  // <=> RAI's cBuilderPlacement
+ public:
+ 	using TerrainPredicate = std::function<bool (const springai::AIFloat3& p)>;
++	// Cells of the site searches since the last clear, by the first test that refused each.
++	struct SSiteStat {
++		int taken = 0, threat = 0, ground = 0, task = 0, engine = 0, zone = 0;
++		int self = 0, sense = 0, lane = 0, door = 0, lava = 0, reach = 0;  // parts of task
++	};
++	SSiteStat siteStat;
+ 
  	CTerrainManager(CCircuitAI* circuit, terrain::CTerrainData* terrainData);
  	~CTerrainManager();
  
@@ -35251,7 +35421,7 @@ index 67097de0..d752c7a6 100644
  	void InitAnalyzer();
  private:
  	CCircuitAI* circuit;
-@@ -60,12 +71,19 @@ public:
+@@ -60,12 +77,19 @@ public:
  	void Init();
  	void AddBlocker(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, bool isOffset = false);
  	void DelBlocker(CCircuitDef* cdef, const springai::AIFloat3& pos, int facing, bool isOffset = false);
@@ -35272,7 +35442,7 @@ index 67097de0..d752c7a6 100644
  	// TODO: Use IsInBounds test and Bound operation only if mask or search offsets (endr) are out of bounds
  	// TODO: Based on map complexity use BFS or circle to calculate build offset
  	// TODO: Consider abstract task position (any area with builder) and task for certain unit-pos-area
-@@ -81,7 +99,10 @@ public:
+@@ -81,11 +105,18 @@ public:
  									 int facing,
  									 TerrainPredicate& predicate,
  									 bool isIgnore = false,
@@ -35284,7 +35454,15 @@ index 67097de0..d752c7a6 100644
  //	springai::AIFloat3 FindSpringBuildSite(CCircuitDef* cdef, const springai::AIFloat3& pos, float searchRadius, int facing);
  	void DoLineOfDef(const springai::AIFloat3& start, const springai::AIFloat3& end, CCircuitDef* buildDef,
  			std::function<void (const springai::AIFloat3& pos, CCircuitDef* buildDef)> exec) const;  // FillRowOfBuildPos
-@@ -98,6 +119,7 @@ public:
+ 
++	bool SiteSafe(CCircuitDef* cdef, const springai::AIFloat3& pos);
++	bool SiteOpen(CCircuitDef* cdef, springai::UnitDef* unitDef, CMap* map, const springai::AIFloat3& pos, int facing,
++			const TerrainPredicate* preTest);
++
+ 	const SBlockingMap& GetBlockingMap();
+ 	bool IsZoneAlly(const springai::AIFloat3& pos) const;
+ 	void AddZoneOwn(const springai::AIFloat3& pos) { MarkZoneOwn(pos, true); }
+@@ -98,6 +129,7 @@ public:
  
  private:
  	int markFrame;
@@ -35292,7 +35470,7 @@ index 67097de0..d752c7a6 100644
  	struct SStructure {
  		ICoreUnit::Id unitId;
  		CCircuitDef* cdef;
-@@ -124,26 +146,32 @@ private:
+@@ -124,26 +156,32 @@ private:
  										const springai::AIFloat3& pos,
  										float searchRadius,
  										int facing,
@@ -35328,7 +35506,7 @@ index 67097de0..d752c7a6 100644
  	void MarkZoneAlly(const springai::AIFloat3& pos, bool block);
  	void MarkZoneOwn(const springai::AIFloat3& pos, bool block);
  
-@@ -157,9 +185,36 @@ private:
+@@ -157,9 +195,36 @@ private:
  	struct WidePathInfo {
  		std::shared_ptr<CPathInfo> pPath;
  		int howWide;
@@ -35365,7 +35543,7 @@ index 67097de0..d752c7a6 100644
  	void MarkBusPath();
  	void FillParentBusNodes(CPathInfo* pathInfo);
  
-@@ -178,6 +233,8 @@ public:
+@@ -178,6 +243,8 @@ public:
  	std::pair<terrain::SArea*, bool> GetCurrentMapArea(CCircuitDef* cdef, const int indexSector);
  	int GetSectorIndex(const springai::AIFloat3& position) const { return terrainData->GetSectorIndex(position); }
  	bool CanMoveToPos(terrain::SArea* area, const springai::AIFloat3& destination);
@@ -35374,7 +35552,7 @@ index 67097de0..d752c7a6 100644
  	springai::AIFloat3 GetBuildPosition(CCircuitDef* cdef, const springai::AIFloat3& position);
  	springai::AIFloat3 GetMovePosition(terrain::SArea* sourceArea, const springai::AIFloat3& position);
  	springai::AIFloat3 ShiftPos(CCircuitDef* cdef, const springai::AIFloat3& position, float range, bool isOrtho = false);
-@@ -192,6 +249,16 @@ private:
+@@ -192,6 +259,16 @@ private:
  	terrain::SSector* GetAlternativeSector(terrain::SArea* destinationArea, const int sourceSIndex, terrain::SImmobileType* destinationIT); // can return 0
  	const terrain::SSector& GetSector(int sIndex) const { return areaData->sector[sIndex]; }
  public:
@@ -35391,7 +35569,7 @@ index 67097de0..d752c7a6 100644
  	const std::vector<terrain::SMobileType>& GetMobileTypes() const {
  		return areaData->mobileType;
  	}
-@@ -221,6 +288,13 @@ public:
+@@ -221,6 +298,13 @@ public:
  	bool CanBeBuiltAt(CCircuitDef* cdef, const springai::AIFloat3& position, const float range);  // NOTE: returns false if the area was too small to be recorded
  	bool CanBeBuiltAt(CCircuitDef* cdef, const springai::AIFloat3& position);
  	bool CanBeBuiltAtSafe(CCircuitDef* cdef, const springai::AIFloat3& position);
@@ -35405,7 +35583,7 @@ index 67097de0..d752c7a6 100644
  	bool CanReachAt(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range);
  	bool CanReachAtSafe(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range, const float threat = THREAT_MIN);
  	bool CanReachAtSafe2(CCircuitUnit* unit, const springai::AIFloat3& destination, const float range);
-@@ -255,6 +329,7 @@ private:
+@@ -255,6 +339,7 @@ private:
  	float minLandPercent;
  
  	std::unordered_set<const terrain::SArea*> enemyAreas;
