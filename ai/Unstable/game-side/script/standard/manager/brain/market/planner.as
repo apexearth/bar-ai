@@ -1188,8 +1188,13 @@ float PnQueueSec()
 int gPnOwedLogAt = 0;
 void PnQueue()
 {
-	int liveN = 0, bareN = 0, oldF = 0, oldD = -1;
+	int liveN = 0, bareN = 0, oldF = 0, oldD = -1, dupN = 0;
 	float bareM = 0.f, bareE = 0.f;
+	// ONE BUILD IS OWED ONCE: every hand sent to a generator of the ladder's batch opens its own entry, and the
+	// entries resolve to the one frame the builders share. Billed per entry, one advanced fusion read as twelve
+	// (828,000 energy owed for 69,000), the feed read spent and nothing else was started while the bank overflowed
+	// (his 12-27 economy watch: 223 of 898 metal a second spent at minute 24)
+	array<IUnitTask@> seenT;
 	gPnOwedM = 0.f;
 	gPnOwedE = 0.f;
 	gPnOwedT = 0.f;
@@ -1199,6 +1204,20 @@ void PnQueue()
 		if ((p.t is null) || p.t.IsDead())
 			continue;
 		const float left = 1.f - Requests::Progress(p.t);
+		bool dup = false;
+		for (uint k = 0; k < seenT.length(); ++k) {
+			if (seenT[k] is p.t) {
+				dup = true;
+				break;
+			}
+		}
+		if (dup) {
+			++dupN;
+			if (left > 0.f)
+				gPnOwedHands += float(p.hands.length());
+			continue;
+		}
+		seenT.insertLast(p.t);
 		if (left > 0.f) {
 			gPnOwedM += Catalog::gCostM[int(p.w.def.id)] * left;
 			gPnOwedE += Catalog::gCostE[int(p.w.def.id)] * left;
@@ -1218,7 +1237,7 @@ void PnQueue()
 	}
 	if (ai.frame >= gPnOwedLogAt) {
 		gPnOwedLogAt = ai.frame + 30 * SECOND;
-		AiLog(Factory::T() + "apex: pn-owed t=" + ai.teamId + " live=" + liveN + " bare=" + bareN + " owedM=" + int(gPnOwedM)
+		AiLog(Factory::T() + "apex: pn-owed t=" + ai.teamId + " live=" + liveN + " shared=" + dupN + " bare=" + bareN + " owedM=" + int(gPnOwedM)
 			+ " owedE=" + int(gPnOwedE) + " bareM=" + int(bareM) + " bareE=" + int(bareE)
 			+ " oldestBare=" + ((oldD > 0) ? Catalog::Def(oldD).GetName() : "-") + ":" + (oldF / SECOND) + "s");
 	}
@@ -5216,9 +5235,18 @@ IUnitTask@ PnGive(CCircuitUnit@ unit, PnProj@ p, bool help, float s)
 		p.w.pos = t.GetBuildPos();
 	++gPnStart;
 	ai.LearnedBuildAsk(unit, p.w.def);
-	gPnOwedM += Catalog::gCostM[int(p.w.def.id)];
-	gPnOwedE += Catalog::gCostE[int(p.w.def.id)];
-	gPnOwedT += Catalog::gBuildTime[int(p.w.def.id)];
+	bool shared = false;
+	for (uint k = 0; k < gPn.length(); ++k) {
+		if ((gPn[k] !is p) && (gPn[k].t is t)) {
+			shared = true;
+			break;
+		}
+	}
+	if (!shared) {
+		gPnOwedM += Catalog::gCostM[int(p.w.def.id)];
+		gPnOwedE += Catalog::gCostE[int(p.w.def.id)];
+		gPnOwedT += Catalog::gBuildTime[int(p.w.def.id)];
+	}
 	gPnQueueS = PnQueueSec();
 	BoardStarted(w, t);
 	MemoEvictKind(w.kind, (w.kind == WK_MEX) ? w.spotId : -1);

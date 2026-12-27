@@ -3698,7 +3698,10 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		if (PlannerOn()) {
 			const float heldC = float(ConsOwnedAny() + ConsInFlightAny());
 			const float shortC = (consNeedA > 0) ? (float(consNeedA) / (float(consNeedA) + heldC)) : 0.f;
-			gain -= capG * (1.f - shortC);
+			// ...except a flying hand's lathe bought with metal we cannot spend: it takes no ground and reaches every
+			// site, so it stays priced beside a turret's as before (his 12-27: an air plant that made no constructor)
+			if (!Catalog::gFlyer[d])
+				gain -= capG * (1.f - shortC);
 			claimGain *= shortC;
 			upOnly *= shortC;
 		}
