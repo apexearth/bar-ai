@@ -2678,6 +2678,8 @@ float PnMexHandLossM()
 {
 	return gPnMexHandLostM / (gMexDeathN + 1.f);
 }
+int gBkAt = -1;
+float gBkX = -1.f, gBkZ = -1.f, gBkArrive = -1.f, gBkDps = 0.f;
 float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y)
 {
 	gPnBareLife = H;
@@ -2686,13 +2688,20 @@ float PnBareKeep(const AIFloat3& in pos, int mexDef, float now, float H, float y
 	if ((dM < 0.f) || (gPnArmV[0].length() == 0))
 		return 1.f;
 	float arrive = -1.f, dps = 0.f;
-	const float from = PnArriveFrom();
-	for (uint e = 0; e < gPnArmV[0].length(); ++e) {
-		const float t = from + gPnArmLab[0][e] + gPnArmUnit[0][e] + dM / gPnArmV[0][e];
-		if ((arrive < 0.f) || (t < arrive)) {
-			arrive = t;
-			dps = gPnArmDps[0][e];
+	// the first arrival at a spot is the same for each extractor def and for its gun, asked four times a spot
+	if ((gBkAt == ai.frame) && (gBkX == pos.x) && (gBkZ == pos.z)) {
+		arrive = gBkArrive;
+		dps = gBkDps;
+	} else {
+		const float from = PnArriveFrom();
+		for (uint e = 0; e < gPnArmV[0].length(); ++e) {
+			const float t = from + gPnArmLab[0][e] + gPnArmUnit[0][e] + dM / gPnArmV[0][e];
+			if ((arrive < 0.f) || (t < arrive)) {
+				arrive = t;
+				dps = gPnArmDps[0][e];
+			}
 		}
+		gBkAt = ai.frame; gBkX = pos.x; gBkZ = pos.z; gBkArrive = arrive; gBkDps = dps;
 	}
 	// HIS GUN KEEPS IT ONLY WHILE HE STAYS (his 12-16 watch), and while he stays nothing takes it (12-21: priced only
 	// on the job under his feet, the spots around a forward commander read keep=0 and his constructors built towers
