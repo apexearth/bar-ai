@@ -122,3 +122,9 @@ often cost strength. Not merged: the planner's time has to come out of the work 
 What a round's 30 s is made of (brj62 profile, inclusive): asking the proposers 6.5, pricing projects 6.3 (nearly
 all ladder walks, already kept per round), extractor spots 5.6, the leave test's election per working hand 4.6,
 extractor guards 2.9.
+
+**Profile of brain (brj78, `matches/mac-asprof/asprof-brj78.txt` on the PC):** the planner's rounds are 28.2 s of
+70.3 s (41 s of that total is the profiler's own callbacks, so self times per line are not usable). Inclusive:
+extractor spots 6.9, asking the proposers 6.3, pricing 5.8, the leave test 3.3, extractor guards 2.1. No single
+function holds the time; it is the number of script lines a round runs. Halving it needs a round that reprices only
+what changed, which is a redesign of the round, not a cut.

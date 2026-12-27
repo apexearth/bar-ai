@@ -374,3 +374,10 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   6 advanced extractors to our 7 and 3; we finish 30 solars to their 11.
 - `brain-exp-teamlab2` (2209bcf0, brj77 queued): a covered lab's plan time lies between its unlock's and its bill
   paid for no gain, by the share the handouts leave uncovered.
+  Result (brj77): ahead 1 of 4, minute-24 income 1,594 to 2,764, none lost outright; the discount reads 0.00 kept
+  and the labs still finish at minute 9.3-11.5, plants at minute 12 13.5k (brj70 11.9k, v0.5.29 6.5k). Not merged.
+  The lab is not won on its economy: at the minute a seat starts it (s1 t3, 8.9) it scores 1.16 = 0.78 for a plan
+  that arrives later than the best, plus 0.38 army worth, second among the starts open to a hand (a nano turret
+  1.48, radars 1.11, solars 0.95). The army worth (`PnArmyGainAt`) moves the whole army share onto the new line at
+  its quality over ours; that seat's lab then made five units in its 13.5 minutes (two of them constructors), the
+  other two labs 23 and 29 in 15-16 minutes. Next: the share of the army's metal a new line really draws.
