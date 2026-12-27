@@ -3126,14 +3126,22 @@ float PnGunKeptAt(int gd, const AIFloat3& in at)
 }
 
 // the share of the raid wave a gun's fire stops, of the part of it the gun can fire back at
+int gGsAt = -1, gGsD = -1;
+float gGsV = 0.f;
 float PnGunStop(int gd)
 {
+	// a def's answer does not depend on the spot; the extractor pass asks it for every bare spot
+	if ((gGsAt == ai.frame) && (gGsD == gd))
+		return gGsV;
 	const int lightD = PnGuardDef();
 	if ((gd <= 0) || (lightD < 0) || (Catalog::gCostM[lightD] <= 0.f))
 		return 0.f;
 	const float kG = PfTowerKill(gd);
 	const float raidK = PnSpotWave(Catalog::gCostM[lightD]) * PfTowerKill(lightD) / Catalog::gCostM[lightD];
-	return (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
+	gGsAt = ai.frame;
+	gGsD = gd;
+	gGsV = (kG > 0.f) ? ((1.f - PnOutShare(gd)) * kG / (kG + raidK)) : 0.f;
+	return gGsV;
 }
 
 string gPnGuardTrace = "";
