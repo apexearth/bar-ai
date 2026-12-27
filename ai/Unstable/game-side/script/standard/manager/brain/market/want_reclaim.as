@@ -416,6 +416,12 @@ float ReclaimHandMul(CCircuitUnit@ unit)
 
 // lostM: metal the victim's output would have made before its replacement
 // stands -- a one-shot, amortized like the refund.
+float RetireEShort()
+{
+	const float pull = (Eco::EPull() - ConvUseE()) * ai.GetTunable("apex_e_headroom", TUNE_E_HEADROOM);
+	return ((pull > 1.f) && (pull > Eco::EInc())) ? (1.f - Eco::EInc() / pull) : 0.f;
+}
+
 float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.f)
 {
 	const int cells = (Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1;
@@ -474,7 +480,11 @@ float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.
 	const bool dwarfed = !PnBuysDef(d) && ((Catalog::gMakeE[d] > 0.f) ? GenDwarfedByStanding(d)
 			: ((Catalog::gConvCapacity[d] > 0.f) ? ConvObsoleteOnArrival(d)
 				: LatheObsoleteOnArrival(d)));
-	const float trickle = dwarfed ? 0.f
+	// ...EXCEPT THE ENERGY WE ARE SHORT OF: for the share of the pull the income does not cover, its output is energy
+	// no denser generator is making yet, at the spot price. As a ban on every generator while the pull with headroom
+	// passed the income, 41 dwarfed generators stood beside the turrets until minute 21 of a game making 12,000
+	// energy a second (his 12-27 economy watch)
+	const float trickle = dwarfed ? (Catalog::gMakeE[d] * ePM * RetireEShort())
 			: (Catalog::gMakeE[d] * ePM
 				+ Catalog::gConvCapacity[d] * Catalog::gConvRatio[d]   // the metal it converts
 				+ LatheCellBP(d) * float(cells) * (7.f / 80.f));
@@ -1475,12 +1485,6 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 		if (ownBestEcell < ratio * ec)
 			continue;   // not dwarfed: still pulling its weight per cell
 		++nGenDwarf;
-		// Removing it must LEAVE a surplus -- reclaim never causes a stall.
-		// The margin is a share of the CANDIDATE'S own output, not of income:
-		// scaled to income it grew with the economy, so the bigger we got the
-		// less we could retire.
-		if (eShort || (eFree - Catalog::gMakeE[d] <= 0.1f * Catalog::gMakeE[d]))
-			continue;
 		++nGenFree;
 		// PRICED, not ranked by E-per-cell. An argmin on that metric puts the
 		// worst generator we own permanently in front: a solar reads 0.80 and
