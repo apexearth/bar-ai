@@ -801,8 +801,10 @@ float PnRowTime(float rowM, float ref, float base, float time)
 {
 	if ((rowM == 1.f) || !(base < ETA_BIG) || (base <= 0.f))
 		return rowM * ref / time;
-	const float gain = base / time - 1.f;
-	return (ref / base) * (1.f + ((gain > 0.f) ? (rowM * gain) : gain));
+	// ...and on the time it costs: read at weight 1, a tower that put the target 54 s later still scored 0.83 and was
+	// built while energy was short, 59 guns by minute 10 to v0.5.29's 30 with nothing attacking (NullAI, 12-27)
+	const float s = 1.f + rowM * (base / time - 1.f);
+	return (s > 0.f) ? ((ref / base) * s) : 0.f;
 }
 const uint PN_KINDS = uint(CAT_N);
 // A shield stops shells, so it is read on the guns' scale, not on the sensors' it is filed with: a radar at 3,516 per metal set it
