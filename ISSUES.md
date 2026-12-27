@@ -300,6 +300,38 @@ before 4 moho" from about 3.2 to 7.7 a seat, against 1.9 for v0.5.29.
 - [ ] The remaining gap (3.2 against 1.9): long-range guns make up most of the next two seats' counts, up to 21 orders at one site.
 - [ ] Hands sent off frames over 90% done (0.46 against 0.20 per 10k metal): measure whether those frames finish later.
 
+## From the economy watch games of 12-27 (v0.5.30, 1v1 vs an idle opponent, Comet Catcher, Armada)
+
+Runs: `matches/eco/watch-v0530-20261227-140801` (+0: 556 metal/s at minute 20, target 750) and `watch-v0530-b50-*` (+50).
+
+### 22. The advanced lab is started on a tiny income, by one builder, and then dropped
+
+- [ ] +0: chosen at 1:35 on about 10 metal/s. Labs took 3,750 of the 7,275 metal spent on buildings by 7:30; the first
+  advanced extractor stood at 11:00.
+- [ ] +50: chosen at 1:47 and built by one constructor until 4:36. Offers to help lost to other work. The metal bank was
+  full from about 4:00, so the missing resource was build power.
+- [ ] At 4:36 the energy-shortage interrupt (`STALL interrupt`, `army.as`) took that one builder off the frame at 49%.
+  The lab was finished at about 5:55, after many builders chose it at once.
+- [ ] The energy emergency choice (`why=estall`) takes a fusion over a better-valued extractor and does not count how
+  long the fusion takes to arrive.
+- [ ] The old aircraft plant is never reclaimed after the advanced one stands; the old bot lab goes about 4 minutes late.
+
+### 24. No converters while the metal bank is full, yet reactors keep coming
+
+Run: `matches/eco/watch-v0530-b50-20261227-141126` (+50: 1,151 metal/s and 62,572 energy/s at minute 20).
+
+- [ ] `ProposeConvert` multiplies the yield by `1 - MFullW()`, so a full metal bank prices every converter at 0. The bank
+  was full from about 14:00; the last converter finished in minute 14 (capacity 4,870 E/s) and none came after.
+- [ ] Reactors were still bought: 9 advanced, 3 cloaked and 6 ordinary fusions finished from minute 15 on, with
+  47,000 E/s spare at the end. 47% of all energy made was wasted (5.9M of 12.5M), and 15% of the metal.
+- [ ] Behind both: metal was not spent (664 of 1,151 metal/s at minute 20, 45,600 banked). The test builds no army, so a
+  real game may fill the bank less. Check there too.
+
+### 23. Repeat this economy test on Beta Lane
+
+- [ ] Once Beta Lane holds all the fixes from this list, run the same test there (+0 and +50) and compare: its planner may
+  match build power to the lab better.
+
 ## From the code review of the v0.5.30 candidate (b5387175; read, not seen in a game)
 
 None blocks the release. The code stays frozen for its batch; these are for the version after.
