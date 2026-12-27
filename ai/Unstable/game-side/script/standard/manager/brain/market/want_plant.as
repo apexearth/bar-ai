@@ -1008,6 +1008,13 @@ bool RecentCopyWaiver(int d)
 	return (ai.frame - gCopyWaivedAt[d]) < int(((win > 1.f) ? win : 600.f) * SECOND);
 }
 
+// What a metal a second of army production is worth to a plant's price; the gantry's price uses the same.
+float PlantPipeWorth()
+{
+	return ai.GetTunable("apex_plant_pipe", TUNE_PLANT_PIPE)
+			* Utilization();
+}
+
 int PlantTier(int plantId)
 {
 	const int at = Factory::userData[plantId].attr;
@@ -1887,8 +1894,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		if ((lines0 == 0) && Base::gAnchorFinal && (spare > prodTerm))
 			prodTerm = spare;
 	}
-	const float pipe = ai.GetTunable("apex_plant_pipe", TUNE_PLANT_PIPE)
-			* Utilization();
+	const float pipe = PlantPipeWorth();
 	// The expansion half is per-plant: it is worth the share of open ground
 	// this plant's own cons can reach (MeasureReach, applied below).
 	const float stream = SpotM() * pipe;
@@ -2334,7 +2340,8 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				+ " feed=" + formatFloat(padCopy ? cFeed : -1.f, "", 0, 2) + " over=" + (overD ? 1 : 0));
 		}
 		{
-			const float ceilX = BestExtract();
+			// the reach of its constructors; a copy whose pad is worth more on army makes none
+			const float ceilX = (padCopy && (prodDup >= conHeld / float(1 + dupKin))) ? 0.f : BestExtract();
 			if (ceilX > 0.f)
 				dupGain *= 1.f + myReach / ceilX;
 		}

@@ -1016,6 +1016,8 @@ float GantryLift(int d, int allyDef = -1)
 		const int pd = gComDef[ci];
 		if (!Catalog::ValidId(pd) || Catalog::gMobile[pd] || (Catalog::gBuildsList[pd].length() == 0))
 			continue;
+		if (AirPlant(pd) != AirPlant(d))
+			continue;   // aircraft do not stand in for the ground line
 		const float w = PlantTopWorth(pd);
 		if (w > best) {
 			best = w;
@@ -1348,7 +1350,7 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 			const float lift = GantryLift(d, fgDef);
 			const float lineM = SpareMetalRate() + gapStream;
 			gGantUnlock = (lift > 1.f) ? ArmySpendFlow() * (lift - 1.f) : 0.f;
-			gain = lineM * lift + gGantUnlock;
+			gain = (lineM * lift + gGantUnlock) * PlantPipeWorth();
 			// CAPABILITY INSURANCE (apexearth: "If the enemy comes at us
 			// with a Behemoth and we do not have one we are in big
 			// trouble"): the answer to enemy T3 has to exist BEFORE one is

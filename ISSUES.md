@@ -228,6 +228,18 @@ pay for the advanced air plant. Only plants in a lane, walled in with a twin, or
   Log line `apex: plant-idle-sale`. Check: `idle_adv_lab_share`.
 - [ ] Measured, and not bought back.
 
+### 17. Four T2 bot labs before a gantry
+
+Watch game 12-26 (1v1, Legion): bot labs at minutes 8, 11, 16 and 19, no gantry by 25 at 550 m/s. The gantry was priced
+every time and lost, 4-7 against 10-19. Three faults in the comparison:
+
+- [x] A copy's army output was doubled by the bonus for constructors that build better extractors, with no constructors in
+  its price.
+- [x] An army metal counted twice for a lab (`TUNE_PLANT_PIPE`) and once for the gantry.
+- [x] The gantry's stronger units were compared with the best of every plant, aircraft included: when the advanced air
+  plant finished, that part of its worth fell from 106 to 7. Now against ground plants only.
+- [ ] Measured: `adv_copies_before_gantry`, `gantry_order_minute`.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.
