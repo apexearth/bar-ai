@@ -288,6 +288,18 @@ cell, and the whole search ran a second time for the ground under the builder's 
 - [ ] The lag cut is deep for a small slowdown: at 97-100% game speed all six seats cut their thinking to a half or a
   quarter at times, and builders of the richest seat waited up to 64 s for a job (minutes 34-42).
 
+### 21. A builder orders the same big project again and again where it cannot go
+
+One seat on Supreme Isthmus (24-game batch of b5387175, seed 6) sent an advanced construction sub to an underwater
+gantry 281 times in nine minutes, 1,358 elmos from a site it could not reach, and never built it. Each order died at
+once (`unreach-safe`, danger 0) and was chosen again 10-30 frames later: no path to a site costs the choice nothing,
+and when every nearby site is refused the site probe answers with the refused one. The seat alone lifts "supers
+before 4 moho" from about 3.2 to 7.7 a seat, against 1.9 for v0.5.29.
+
+- [ ] A site this builder cannot reach, or that just refused it, is priced at what it returns: nothing until that changes.
+- [ ] The remaining gap (3.2 against 1.9): long-range guns make up most of the next two seats' counts, up to 21 orders at one site.
+- [ ] Hands sent off frames over 90% done (0.46 against 0.20 per 10k metal): measure whether those frames finish later.
+
 ## From the code review of the v0.5.30 candidate (b5387175; read, not seen in a game)
 
 None blocks the release. The code stays frozen for its batch; these are for the version after.
@@ -301,6 +313,9 @@ None blocks the release. The code stays frozen for its batch; these are for the 
 - [ ] A failed walk marks the ground for every builder of that kind, so others still walking there leave too.
 - [ ] `JoinAny` does not ask whether this builder's walk there just failed.
 - [ ] Spare energy may read high in a metal shortage, and old generators look disposable.
+- [ ] The freeze fix (395f93ed): when a plant finds nothing within 1,600, the second look under the builder covers too
+  little ground, or none, for most land plants (a wide footprint is searched in 128-elmo blocks). Round its radius up.
+- [ ] Same place: the site first asked for is no longer retried with the plant turned sideways.
 
 ## Fixes waiting for proof
 

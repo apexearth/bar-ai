@@ -4,6 +4,27 @@ The major changes and improvements in each Apex release, newest first. A hosted 
 installed. Each release's full measurements are in its release commit message; the test batches behind them are under
 `results/`.
 
+## v0.5.30 (12-27)
+
+Against v0.5.29 at +50 over 24 games (Supreme Isthmus and Comet Catcher 4v4, Carrot Mountains and Comet Catcher 1v1)
+it won 10 and lost 3, and of the 11 games that reached the time limit it was ahead in 8. By minute 30 its income was
+about 1.4 to 1.7 times v0.5.29's. What changed:
+
+- **A bigger economy, later in the game.** Advanced fusions are timed with the crew and nano turrets that really build
+  them, so they come after a couple of fusions instead of after many. Old solars, fusions and converters are reclaimed
+  once something better stands.
+- **Fewer lost builds.** One builder that cannot reach a site no longer cancels the building for everyone else on it,
+  and a builder is called back from a walk only when the danger costs more than the walk already made.
+- **Factories:** a lab with nothing left to build is sold for its metal, gantries and extra labs are compared on one
+  scale, and the opening army is built from the units worth most for their price.
+- **Our own buildings are safer from us.** Anti-nukes and reactors are cleared from a factory's exit only when that is
+  worth more than losing them. Nuke silos stand side by side.
+- **Freezes fixed.** When a building had nowhere to go, the search could freeze the game for up to 0.7 seconds. In
+  forced tests the worst case is now 0.2 seconds, and most take a few hundredths.
+
+Known issues, for the next version: it still orders some very large projects before its fourth advanced extractor, and
+a builder can keep ordering a project at a site it cannot reach.
+
 ## v0.5.29 (12-25)
 
 Against v0.5.28 at +50 over 18 games (Comet Catcher 4v4, Bismuth Valley and Altored Divide 1v1, both factions) it
