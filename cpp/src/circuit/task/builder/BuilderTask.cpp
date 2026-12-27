@@ -1999,6 +1999,55 @@ CTerrainManager::TerrainPredicate IBuilderTask::SitePredicate(CCircuitUnit* buil
 	});
 }
 
+// Edge distance from def's footprint at p to the nearest of our buildings; -1 with none within reach.
+static float GapToOurs(CCircuitAI* circuit, CCircuitDef* def, int facing, const AIFloat3& p, float reach)
+{
+	auto half = [](CCircuitDef* d, int f) {
+		const float x = float(d->GetFootX()) * SQUARE_SIZE, z = float(d->GetFootZ()) * SQUARE_SIZE;
+		return ((f & 1) != 0) ? std::make_pair(z, x) : std::make_pair(x, z);
+	};
+	const auto [hx, hz] = half(def, facing);
+	const int frame = circuit->GetLastFrame();
+	float gap = -1.f;
+	const auto& ids = circuit->GetCallback()->GetFriendlyUnitIdsIn(p, reach, false);
+	for (ICoreUnit::Id id : ids) {
+		CCircuitUnit* u = circuit->GetTeamUnit(id);
+		if ((u == nullptr) || u->GetCircuitDef()->IsMobile()) {
+			continue;
+		}
+		const auto [ux, uz] = half(u->GetCircuitDef(), u->GetUnit()->GetBuildingFacing());
+		const AIFloat3& up = u->GetPos(frame);
+		const float g = std::max(0.f, std::max(std::fabs(up.x - p.x) - hx - ux, std::fabs(up.z - p.z) - hz - uz));
+		if ((gap < 0.f) || (g < gap)) {
+			gap = g;
+		}
+	}
+	return gap;
+}
+
+// Moving off the builder's own feet can open a strip beside a neighbour that nothing will ever fill. The step aside
+// (its share of the build) against the strip (its share of the footprint; a whole slot is no strip, the next fills it).
+static bool StepBeatsStrip(CCircuitAI* circuit, CCircuitUnit* builder, CCircuitDef* def, int facing,
+		const AIFloat3& under, const AIFloat3& moved, float selfClear)
+{
+	CCircuitDef* bdef = builder->GetCircuitDef();
+	if ((bdef->GetSpeed() < 1.f) || (bdef->GetWorkerTime() < 1.f) || (def->GetBuildTime() < 1.f)) {
+		return false;
+	}
+	const float width = float(std::max(def->GetFootX(), def->GetFootZ())) * SQUARE_SIZE * 2;
+	const float reach = width * 2.f;
+	const float was = GapToOurs(circuit, def, facing, under, reach);
+	if (was < 0.f) {
+		return false;
+	}
+	const float now = GapToOurs(circuit, def, facing, moved, reach);
+	const float slots = std::max(0.f, ((now < 0.f) ? width : now) - was) / width;
+	const float strip = slots - std::floor(slots);
+	const float stepSec = std::max(0.f, selfClear - under.distance2D(builder->GetPos(circuit->GetLastFrame())))
+			/ bdef->GetSpeed();
+	return stepSec * bdef->GetWorkerTime() < strip * def->GetBuildTime();
+}
+
 void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, float searchRadius)
 {
 	FindFacing(pos);
@@ -2010,7 +2059,7 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
 	// mobile unit as empty ground and hands back the square it is standing on,
 	// which cannot be started until the builder has been pushed clear of it.
 	// A spot site is exempt -- it is that vent or nothing.
-	const float selfClear = IsSpotSite(buildType) ? 0.f : SelfClearance(builder, buildDef);
+	float selfClear = IsSpotSite(buildType) ? 0.f : SelfClearance(builder, buildDef);
 	auto makePredicate = [this, builder](bool aboveCrest, float selfBar) {
 		return SitePredicate(builder, selfBar, aboveCrest);
 	};
@@ -2036,6 +2085,18 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
 	// which is how forward defence quietly went unstaffed once already.
 	if ((selfClear > 0.f) && !utils::is_valid(site)) {
 		site = search(0.f);
+	} else if ((selfClear > 0.f)
+		&& (pos.distance2D(builder->GetPos(circuit->GetLastFrame())) < selfClear + pos.distance2D(site)))
+	{
+		const AIFloat3 under = search(0.f);
+		if (utils::is_valid(under) && (under.SqDistance2D(site) > 1.f)
+			&& StepBeatsStrip(circuit, builder, buildDef, facing, under, site, selfClear))
+		{
+			circuit->LOG("apex: site-underfoot t=%i %s kept=%.0f,%.0f not=%.0f,%.0f",
+					circuit->GetTeamId(), buildDef->GetDef()->GetName(), under.x, under.z, site.x, site.z);
+			site = under;
+			selfClear = 0.f;
+		}
 	}
 	// EVERY BUILD, not only the lattice walk: nano turrets and converter
 	// yards come through here and closed the commander's pocket in every

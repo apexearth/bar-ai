@@ -2258,7 +2258,7 @@ index 00000000..b490cbd6
 +
 +}  // namespace circuit
 diff --git a/src/circuit/CircuitAI.cpp b/src/circuit/CircuitAI.cpp
-index 2633f5d7..04c6ce4a 100644
+index aeea9339..04c6ce4a 100644
 --- a/src/circuit/CircuitAI.cpp
 +++ b/src/circuit/CircuitAI.cpp
 @@ -6,6 +6,7 @@
@@ -2330,15 +2330,6 @@ index 2633f5d7..04c6ce4a 100644
  
  namespace circuit {
  
-@@ -85,7 +110,7 @@ using namespace terrain;
-  * Разрушать города,
-  * Видеть в братьях мишени...
-  */
--constexpr char version[]{"1.6.25"};
-+constexpr char version[]{"1.6.24"};
- constexpr uint32_t VERSION_SAVE = 4;
- 
- std::unique_ptr<CGameAttribute> CCircuitAI::gameAttribute(nullptr);
 @@ -103,7 +128,7 @@ CCircuitAI::CCircuitAI(OOAICallback* clb)
  		, actionIterator(0)
  		, isCheating(false)
@@ -2578,17 +2569,7 @@ index 2633f5d7..04c6ce4a 100644
  	this->skirmishAIId = skirmishAIId;
  	callback->Init(sAICallback);
  	engine = std::unique_ptr<CEngine>(new CEngine(sAICallback, skirmishAIId));
-@@ -574,8 +751,7 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
- 	const std::string profile = InitOptions();  // Inits GameAttribute
- 	scriptManager = std::make_shared<CScriptManager>(this);
- 	setupManager = std::make_shared<CSetupManager>(this, &gameAttribute->GetSetupData());
--	script = new CInitScript(GetScriptManager(), this);
--	script->RegisterCore();  // partially registers CSetupManager
-+	script = new CInitScript(GetScriptManager(), this);  // partially registers CSetupManager
- 	std::vector<std::string> cfgParts;
- 	CCircuitDef::SArmorInfo armor;
- 	if (!script->InitConfig(profile, cfgParts, armor)) {
-@@ -591,6 +767,15 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
+@@ -590,6 +767,15 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
  	InitWeaponDefs();
  	float decloakRadius;
  	InitUnitDefs(armor, decloakRadius);  // Inits TerrainData
@@ -2604,7 +2585,7 @@ index 2633f5d7..04c6ce4a 100644
  
  	setupManager->DisabledUnits();
  	if (!setupManager->OpenConfig(profile, cfgParts)) {
-@@ -603,6 +788,17 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
+@@ -602,6 +788,17 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
  //		return ERROR_INIT;
  //	}
  
@@ -2622,7 +2603,7 @@ index 2633f5d7..04c6ce4a 100644
  	allyTeam = setupManager->GetAllyTeam();
  	// TODO: isAllyTeamInit is a workaround: when config has issues and exception is thrown between
  	// allyTeam assignment and allyTeam->Init() call then allyTeam->Release() is invoked.
-@@ -701,7 +897,7 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
+@@ -700,7 +897,7 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
  				}
  #endif
  			});
@@ -2631,7 +2612,7 @@ index 2633f5d7..04c6ce4a 100644
  #if 0
  		} else if (allyTeam->GetAliveSize() > 2) {
  			// FIXME: Follower AI shares all its mobile non-builder-role units to Leader AI.
-@@ -715,7 +911,7 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
+@@ -714,7 +911,7 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
  					scheduler->RemoveJob(mergeTask);
  				}
  			});
@@ -2640,7 +2621,7 @@ index 2633f5d7..04c6ce4a 100644
  #endif
  		}
  	}
-@@ -739,6 +935,13 @@ int CCircuitAI::Release(int reason)
+@@ -738,6 +935,13 @@ int CCircuitAI::Release(int reason)
  		return 0;
  	}
  
@@ -2654,7 +2635,7 @@ index 2633f5d7..04c6ce4a 100644
  	scheduler->ProcessRelease();
  	scheduler = nullptr;
  
-@@ -776,6 +979,8 @@ int CCircuitAI::Release(int reason)
+@@ -775,6 +979,8 @@ int CCircuitAI::Release(int reason)
  	enemyManager = nullptr;
  	mapManager = nullptr;
  
@@ -2663,7 +2644,7 @@ index 2633f5d7..04c6ce4a 100644
  	for (CCircuitUnit* unit : actionUnits) {
  		if (unit->IsDead()) {  // instance is not in teamUnits
  			delete unit;
-@@ -786,11 +991,19 @@ int CCircuitAI::Release(int reason)
+@@ -785,11 +991,19 @@ int CCircuitAI::Release(int reason)
  		delete kv.second;
  	}
  	teamUnits.clear();
@@ -2683,7 +2664,7 @@ index 2633f5d7..04c6ce4a 100644
  	if (allyTeam != nullptr && isAllyTeamInit) {
  		allyTeam->Release();
  		allyTeam = nullptr;
-@@ -808,9 +1021,24 @@ int CCircuitAI::Release(int reason)
+@@ -807,9 +1021,24 @@ int CCircuitAI::Release(int reason)
  	return 0;  // signaling: OK
  }
  
@@ -2708,7 +2689,7 @@ index 2633f5d7..04c6ce4a 100644
  	lastFrame = frame;
  	if (isResigned) {
  		Release(RELEASE_RESIGN);
-@@ -818,6 +1046,10 @@ int CCircuitAI::Update(int frame)
+@@ -817,6 +1046,10 @@ int CCircuitAI::Update(int frame)
  		return 0;
  	}
  
@@ -2719,7 +2700,7 @@ index 2633f5d7..04c6ce4a 100644
  	if (!garbage.empty()) {
  		CCircuitUnit* unit = *garbage.begin();
  		UnitDestroyed(unit, nullptr);
-@@ -825,6 +1057,51 @@ int CCircuitAI::Update(int frame)
+@@ -824,6 +1057,51 @@ int CCircuitAI::Update(int frame)
  		garbage.erase(unit);  // NOTE: UnregisterTeamUnit may erase unit
  	}
  
@@ -2771,7 +2752,7 @@ index 2633f5d7..04c6ce4a 100644
  	for (const CEnemyUnit* data : allyTeam->GetDyingEnemies()) {
  		CEnemyInfo* enemy = GetEnemyInfo(data->GetId());
  		if (enemy != nullptr) {  // EnemyDestroyed right after UpdateEnemyDatas but before this Update
-@@ -833,16 +1110,29 @@ int CCircuitAI::Update(int frame)
+@@ -832,16 +1110,29 @@ int CCircuitAI::Update(int frame)
  		}
  	}
  
@@ -2801,7 +2782,7 @@ index 2633f5d7..04c6ce4a 100644
  
  #ifdef DEBUG_VIS
  	if (frame % FRAMES_PER_SEC == 0) {
-@@ -851,11 +1141,338 @@ int CCircuitAI::Update(int frame)
+@@ -850,11 +1141,338 @@ int CCircuitAI::Update(int frame)
  	}
  #endif
  
@@ -3140,7 +3121,7 @@ index 2633f5d7..04c6ce4a 100644
  #ifdef DEBUG_VIS
  	const char cmdBreak[]   = "~break";
  	const char cmdReload[]  = "~reload";
-@@ -1043,6 +1660,16 @@ int CCircuitAI::Message(int playerId, const char* message)
+@@ -1042,6 +1660,16 @@ int CCircuitAI::Message(int playerId, const char* message)
  
  int CCircuitAI::UnitCreated(CCircuitUnit* unit, CCircuitUnit* builder)
  {
@@ -3157,7 +3138,7 @@ index 2633f5d7..04c6ce4a 100644
  	for (auto& module : modules) {
  		module->UnitCreated(unit, builder);
  	}
-@@ -1058,6 +1685,9 @@ int CCircuitAI::UnitFinished(CCircuitUnit* unit)
+@@ -1057,6 +1685,9 @@ int CCircuitAI::UnitFinished(CCircuitUnit* unit)
  		return 0;
  	}
  	unit->SetIsFinished();  // TODO: Investigate rezz, plop and capture
@@ -3167,7 +3148,7 @@ index 2633f5d7..04c6ce4a 100644
  
  	// NOTE: "response" structure and limits are per AI
  	if (isSlave
-@@ -1112,8 +1742,34 @@ int CCircuitAI::UnitFinished(CCircuitUnit* unit)
+@@ -1111,8 +1742,34 @@ int CCircuitAI::UnitFinished(CCircuitUnit* unit)
  	return 0;  // signaling: OK
  }
  
@@ -3202,7 +3183,7 @@ index 2633f5d7..04c6ce4a 100644
  	if (unit->IsStuck()) {
  		return 0;  // signaling: OK
  	}
-@@ -1127,17 +1783,39 @@ int CCircuitAI::UnitIdle(CCircuitUnit* unit)
+@@ -1126,17 +1783,39 @@ int CCircuitAI::UnitIdle(CCircuitUnit* unit)
  
  int CCircuitAI::UnitMoveFailed(CCircuitUnit* unit)
  {
@@ -3245,7 +3226,7 @@ index 2633f5d7..04c6ce4a 100644
  	} else if (unit->GetTask()->GetType() != IUnitTask::Type::NIL) {
  		unit->GetTask()->OnUnitMoveFailed(unit);
  	}
-@@ -1147,7 +1825,13 @@ int CCircuitAI::UnitMoveFailed(CCircuitUnit* unit)
+@@ -1146,7 +1825,13 @@ int CCircuitAI::UnitMoveFailed(CCircuitUnit* unit)
  
  int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int weaponId, AIFloat3 dir)
  {
@@ -3259,7 +3240,7 @@ index 2633f5d7..04c6ce4a 100644
  	CEnemyInfo* attacker = GetEnemyInfo(attackerId);
  
  	if (IsValidWeaponDefId(weaponId)) {
-@@ -1161,20 +1845,47 @@ int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int we
+@@ -1160,20 +1845,47 @@ int CCircuitAI::UnitDamaged(CCircuitUnit* unit, ICoreUnit::Id attackerId, int we
  	for (auto& module : modules) {
  		module->UnitDamaged(unit, attacker);
  	}
@@ -3311,7 +3292,7 @@ index 2633f5d7..04c6ce4a 100644
  	return 0;  // signaling: OK
  }
  
-@@ -1210,6 +1921,13 @@ int CCircuitAI::UnitGiven(ICoreUnit::Id unitId, int oldTeamId, int newTeamId)
+@@ -1209,6 +1921,13 @@ int CCircuitAI::UnitGiven(ICoreUnit::Id unitId, int oldTeamId, int newTeamId)
  		module->UnitGiven(unit, oldTeamId, newTeamId);
  	}
  
@@ -3325,7 +3306,7 @@ index 2633f5d7..04c6ce4a 100644
  	return 0;  // signaling: OK
  }
  
-@@ -1224,6 +1942,7 @@ int CCircuitAI::UnitCaptured(ICoreUnit::Id unitId, int oldTeamId, int newTeamId)
+@@ -1223,6 +1942,7 @@ int CCircuitAI::UnitCaptured(ICoreUnit::Id unitId, int oldTeamId, int newTeamId)
  	if (unit == nullptr) {
  		return ERROR_UNIT_CAPTURED;
  	}
@@ -3333,7 +3314,7 @@ index 2633f5d7..04c6ce4a 100644
  
  	for (auto& module : modules) {
  		module->UnitCaptured(unit, oldTeamId, newTeamId);
-@@ -1251,7 +1970,8 @@ int CCircuitAI::EnemyEnterLOS(CEnemyInfo* enemy)
+@@ -1250,7 +1970,8 @@ int CCircuitAI::EnemyEnterLOS(CEnemyInfo* enemy)
  	for (int fId : friendlies) {
  		CCircuitUnit* unit = GetTeamUnit(fId);
  		if ((unit != nullptr) && (unit->GetTask()->GetType() != IUnitTask::Type::NIL)) {
@@ -3343,7 +3324,7 @@ index 2633f5d7..04c6ce4a 100644
  		}
  	}
  
-@@ -1289,6 +2009,7 @@ int CCircuitAI::EnemyDamaged(CEnemyInfo* enemy)
+@@ -1288,6 +2009,7 @@ int CCircuitAI::EnemyDamaged(CEnemyInfo* enemy)
  
  int CCircuitAI::EnemyDestroyed(CEnemyInfo* enemy)
  {
@@ -3351,7 +3332,7 @@ index 2633f5d7..04c6ce4a 100644
  	allyTeam->EnemyDestroyed(enemy->GetData(), this);
  
  	militaryManager->DelPointOfInterest(enemy);
-@@ -1464,7 +2185,13 @@ CCircuitUnit* CCircuitAI::RegisterTeamUnit(ICoreUnit::Id unitId, Unit* u)
+@@ -1463,7 +2185,13 @@ CCircuitUnit* CCircuitAI::RegisterTeamUnit(ICoreUnit::Id unitId, Unit* u)
  	std::tie(area, isValid) = terrainManager->GetCurrentMapArea(cdef, unit->GetPos(lastFrame));
  	unit->SetArea(area);
  
@@ -3366,7 +3347,7 @@ index 2633f5d7..04c6ce4a 100644
  	cdef->Inc();
  
  	// FIXME: Sometimes area where factory is placed is not suitable for its units.
-@@ -1477,7 +2204,12 @@ CCircuitUnit* CCircuitAI::RegisterTeamUnit(ICoreUnit::Id unitId, Unit* u)
+@@ -1476,7 +2204,12 @@ CCircuitUnit* CCircuitAI::RegisterTeamUnit(ICoreUnit::Id unitId, Unit* u)
  
  void CCircuitAI::UnregisterTeamUnit(CCircuitUnit* unit)
  {
@@ -3379,7 +3360,7 @@ index 2633f5d7..04c6ce4a 100644
  	unit->GetCircuitDef()->Dec();
  
  	/*(unit->GetTask() == nullptr) ? DeleteTeamUnit(unit) : */unit->SetIsDead();
-@@ -1486,155 +2218,2532 @@ void CCircuitAI::UnregisterTeamUnit(CCircuitUnit* unit)
+@@ -1485,155 +2218,2532 @@ void CCircuitAI::UnregisterTeamUnit(CCircuitUnit* unit)
  void CCircuitAI::DeleteTeamUnit(CCircuitUnit* unit)
  {
  	garbage.erase(unit);
@@ -6008,7 +5989,7 @@ index 2633f5d7..04c6ce4a 100644
  			return false;
  		}
  		unit->GetTask()->RemoveAssignee(unit);
-@@ -1645,6 +4754,64 @@ bool CCircuitAI::UnitControl(CCircuitUnit* unit, bool isEnable)
+@@ -1644,6 +4754,64 @@ bool CCircuitAI::UnitControl(CCircuitUnit* unit, bool isEnable)
  	return true;
  }
  
@@ -6073,7 +6054,7 @@ index 2633f5d7..04c6ce4a 100644
  void CCircuitAI::UpdateActions()
  {
  	if (actionIterator >= actionUnits.size()) {
-@@ -1685,6 +4852,31 @@ std::string CCircuitAI::InitOptions()
+@@ -1684,6 +4852,31 @@ std::string CCircuitAI::InitOptions()
  		isCommMerge = StringToBool(value);
  	}
  
@@ -6105,7 +6086,7 @@ index 2633f5d7..04c6ce4a 100644
  	value = options->GetValueByKey("ally_base");
  	if (value != nullptr) {
  		isAllyBaseAvoid = StringToBool(value);
-@@ -1697,7 +4889,8 @@ std::string CCircuitAI::InitOptions()
+@@ -1696,7 +4889,8 @@ std::string CCircuitAI::InitOptions()
  	}
  
  	value = options->GetValueByKey("profile");
@@ -6115,7 +6096,7 @@ index 2633f5d7..04c6ce4a 100644
  
  	delete options;
  	return profile;
-@@ -1752,6 +4945,29 @@ void CCircuitAI::InitUnitDefs(const CCircuitDef::SArmorInfo& armor, float& outDc
+@@ -1751,6 +4945,29 @@ void CCircuitAI::InitUnitDefs(const CCircuitDef::SArmorInfo& armor, float& outDc
  	for (CCircuitDef& cdef : GetCircuitDefs()) {
  		cdef.Init(this);
  	}
@@ -6145,7 +6126,7 @@ index 2633f5d7..04c6ce4a 100644
  }
  
  void CCircuitAI::BindUnitToWeaponDefs(CCircuitDef::Id unitDefId, const std::set<CWeaponDef::Id>& weaponDefs, bool isMobile)
-@@ -1831,3 +5047,6 @@ void CCircuitAI::PrepareAreaUpdate()
+@@ -1830,3 +5047,6 @@ void CCircuitAI::PrepareAreaUpdate()
  }
  
  } // namespace circuit
@@ -14067,19 +14048,6 @@ index e2094ce1..a9423f62 100644
  
  	float metalPull;
  };
-diff --git a/src/circuit/resource/EnergyNode.cpp b/src/circuit/resource/EnergyNode.cpp
-index 05d117ab..8be564d1 100644
---- a/src/circuit/resource/EnergyNode.cpp
-+++ b/src/circuit/resource/EnergyNode.cpp
-@@ -70,7 +70,7 @@ CEnergyNode::CEnergyNode(int index, const CMetalData::SCluster& cluster, const C
- 	BuildNode vis(spotGraph, spotNodes, initNodeMap);
- 	SpotGraph::NodeIt node(initGraph);
- 	auto spanningGraph = lemon::filterEdges(initGraph, spanningTree);
--	lemon::Bfs<decltype(spanningGraph)> bfs(spanningGraph);
-+	lemon::Bfs<__typeof__(spanningGraph)> bfs(spanningGraph);
- 	bfs.init();
- 	bfs.addSource(node);
- 	vis[node];
 diff --git a/src/circuit/resource/MetalData.cpp b/src/circuit/resource/MetalData.cpp
 index 4ba6f5ba..54269fa0 100644
 --- a/src/circuit/resource/MetalData.cpp
@@ -14870,10 +14838,10 @@ index 8de9554c..c6a074b8 100644
  
  CFactoryScript::~CFactoryScript()
 diff --git a/src/circuit/script/InitScript.cpp b/src/circuit/script/InitScript.cpp
-index 28ae5718..f98c3b72 100644
+index 2839b72e..f98c3b72 100644
 --- a/src/circuit/script/InitScript.cpp
 +++ b/src/circuit/script/InitScript.cpp
-@@ -5,22 +5,38 @@
+@@ -5,21 +5,38 @@
   *      Author: rlcevg
   */
  
@@ -14893,7 +14861,6 @@ index 28ae5718..f98c3b72 100644
  #include "setup/SetupManager.h"
  #include "terrain/TerrainManager.h"
  #include "task/builder/BuilderTask.h"
--#include "task/static/SuperTask.h"
 +#include "task/common/RepairTask.h"
 +#include "task/fighter/FighterTask.h"
 +#include "task/fighter/RaidTask.h"
@@ -14913,7 +14880,7 @@ index 28ae5718..f98c3b72 100644
  #include "angelscript/include/angelscript.h"
  #include "angelscript/add_on/scriptarray/scriptarray.h"
  #include "angelscript/add_on/scriptdictionary/scriptdictionary.h"
-@@ -35,15 +51,62 @@
+@@ -34,13 +51,62 @@
  #include "Game.h"
  #include "Team.h"
  #include "Lua.h"
@@ -14921,8 +14888,7 @@ index 28ae5718..f98c3b72 100644
 +#include "Command.h"       // springai::Command, for reading a unit's own queue
 +#include "SkirmishAI.h"
 +#include "Info.h"
- 
--#include <format>
++
 +#include <chrono>          // apex: script-time accounting in Update()
 +#include <algorithm>
 +#include "Sim/Units/CommandAI/Command.h"  // CMD_INSERT
@@ -14979,10 +14945,125 @@ index 28ae5718..f98c3b72 100644
  
  CInitScript::SInitInfo::SInitInfo(const SInitInfo& o)
  {
-@@ -172,6 +235,240 @@ static std::string CCircuitAI_GetMapName(CCircuitAI* circuit)
- 	return circuit->GetMap()->GetName();
+@@ -55,154 +121,2637 @@ CInitScript::SInitInfo::SInitInfo(const SInitInfo& o)
+ 	}
  }
  
+-CInitScript::SInitInfo::~SInitInfo()
++CInitScript::SInitInfo::~SInitInfo()
++{
++	if (profile != nullptr) {
++		profile->Release();
++	}
++}
++
++static void AddAirArmor(CCircuitDef::SArmorInfo* mem, int type)
++{
++	mem->airTypes.push_back(type);
++}
++
++static void AddSurfaceArmor(CCircuitDef::SArmorInfo* mem, int type)
++{
++	mem->surfTypes.push_back(type);
++}
++
++static void AddWaterArmor(CCircuitDef::SArmorInfo* mem, int type)
++{
++	mem->waterTypes.push_back(type);
++}
++
++static void ConstructVec3(float3* mem)
++{
++	new(mem) float3();
++}
++
++static void ConstructCopyVec3(AIFloat3* mem, const AIFloat3& o)
++{
++	new(mem) float3(o);
++}
++
++static void ConstructVec3Val1(float3* mem, float a)
++{
++	new(mem) float3(a);
++}
++
++static void ConstructVec3Val3(float3* mem, float x, float y, float z)
++{
++	new(mem) float3(x, y, z);
++}
++
++static std::string ConvertVec3ToStr(const float3& f)
++{
++	return f.str();  // static_cast<const AIFloat3&>(f).ToString();
++}
++
++static void ConstructSArmorInfo(CCircuitDef::SArmorInfo* mem)
++{
++	new(mem) CCircuitDef::SArmorInfo();
++}
++
++static void ConstructCopySArmorInfo(CCircuitDef::SArmorInfo* mem, const CCircuitDef::SArmorInfo& o)
++{
++	new(mem) CCircuitDef::SArmorInfo(o);
++}
++
++static void DestructSArmorInfo(CCircuitDef::SArmorInfo *mem)
++{
++	mem->~SArmorInfo();
++}
++
++static CCircuitDef::SArmorInfo& AssignSArmorInfoToSArmorInfo(CCircuitDef::SArmorInfo& mem, const CCircuitDef::SArmorInfo& o)
++{
++	mem = o;
++	return mem;
++}
++
++static void ConstructSCategoryInfo(CInitScript::SInitInfo::SCategoryInfo* mem)
++{
++	new(mem) CInitScript::SInitInfo::SCategoryInfo();
++}
++
++static void ConstructCopySCategoryInfo(CInitScript::SInitInfo::SCategoryInfo* mem, const CInitScript::SInitInfo::SCategoryInfo& o)
++{
++	new(mem) CInitScript::SInitInfo::SCategoryInfo(o);
++}
++
++static void DestructSCategoryInfo(CInitScript::SInitInfo::SCategoryInfo *mem)
++{
++	mem->~SCategoryInfo();
++}
++
++static CInitScript::SInitInfo::SCategoryInfo& AssignSCategoryInfoToSCategoryInfo(CInitScript::SInitInfo::SCategoryInfo& mem, const CInitScript::SInitInfo::SCategoryInfo& o)
++{
++	mem = o;
++	return mem;
++}
++
++static void ConstructSInitInfo(CInitScript::SInitInfo* mem)
++{
++	new(mem) CInitScript::SInitInfo();
++}
++
++static void ConstructCopySInitInfo(CInitScript::SInitInfo* mem, const CInitScript::SInitInfo& o)
++{
++	new(mem) CInitScript::SInitInfo(o);
++}
++
++static void DestructSInitInfo(CInitScript::SInitInfo *mem)
++{
++	mem->~SInitInfo();
++}
++
++static CCircuitDef* CCircuitAI_GetCircuitDef(CCircuitAI* circuit, const std::string& name)
++{
++	return circuit->GetCircuitDef(name.c_str());
++}
++
++static std::string CCircuitAI_GetMapName(CCircuitAI* circuit)
++{
++	return circuit->GetMap()->GetName();
++}
++
 +static std::string CCircuitAI_GetAiVersion(CCircuitAI* circuit)
 +{
 +	return circuit->GetAiVersion();
@@ -15217,13 +15298,13 @@ index 28ae5718..f98c3b72 100644
 +	}
 +}
 +
- static int CCircuitAI_GetLeadTeamId(CCircuitAI* circuit)
- {
- 	return circuit->GetAllyTeam()->GetLeaderId();
-@@ -179,8 +476,15 @@ static int CCircuitAI_GetLeadTeamId(CCircuitAI* circuit)
- 
- static CScriptArray* CCircuitAI_GetTeamIds(CCircuitAI* circuit)
- {
++static int CCircuitAI_GetLeadTeamId(CCircuitAI* circuit)
++{
++	return circuit->GetAllyTeam()->GetLeaderId();
++}
++
++static CScriptArray* CCircuitAI_GetTeamIds(CCircuitAI* circuit)
++{
 +	// The type info MUST come from the calling instance's own engine: a
 +	// DLL-global cache held whichever engine registered LAST, so every other
 +	// instance built arrays with a foreign engine's type -- cross-engine heap
@@ -15231,16 +15312,15 @@ index 28ae5718..f98c3b72 100644
 +	// caller ran hot (2026-08-18, seeds 121/123/127/130/131/132).
 +	asITypeInfo* idArrayType =
 +			asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<Id>");
- 	CAllyTeam* allyTeam = circuit->GetAllyTeam();
--	CScriptArray* arr = CScriptArray::Create(gIdArrayType, allyTeam->GetSize());
++	CAllyTeam* allyTeam = circuit->GetAllyTeam();
 +	CScriptArray* arr = CScriptArray::Create(idArrayType, allyTeam->GetSize());
- 	asUINT i = 0;
- 	for (CAllyTeam::Id teamId : allyTeam->GetTeamIds()) {
- 		*(CAllyTeam::Id*)arr->At(i++) = teamId;
-@@ -188,199 +492,2605 @@ static CScriptArray* CCircuitAI_GetTeamIds(CCircuitAI* circuit)
- 	return arr;
- }
- 
++	asUINT i = 0;
++	for (CAllyTeam::Id teamId : allyTeam->GetTeamIds()) {
++		*(CAllyTeam::Id*)arr->At(i++) = teamId;
++	}
++	return arr;
++}
++
 +// one owner per unit: a unit in a player task (the army model's bridge, a player's own order) takes no order from
 +// the script; a gift still goes through. Counted as held.<kind> in the stock-leak census.
 +static bool HeldDropUnit(CCircuitUnit* unit, const char* kind)
@@ -15291,61 +15371,50 @@ index 28ae5718..f98c3b72 100644
 +	return true;
 +}
 +
- static void CCircuitAI_GiveUnits(CCircuitAI* circuit, const CScriptArray* array, int newTeamId)
- {
- 	std::vector<CCircuitUnit*> units;
- 	units.reserve(array->GetSize());
- 	for (asUINT i = 0; i < array->GetSize(); ++i) {
--		units.push_back(*static_cast<CCircuitUnit* const*>(array->At(i)));
++static void CCircuitAI_GiveUnits(CCircuitAI* circuit, const CScriptArray* array, int newTeamId)
++{
++	std::vector<CCircuitUnit*> units;
++	units.reserve(array->GetSize());
++	for (asUINT i = 0; i < array->GetSize(); ++i) {
 +		CCircuitUnit* u = *static_cast<CCircuitUnit* const*>(array->At(i));
 +		if (!StockDropUnit(u, "give")) {
 +			units.push_back(u);
 +		}
- 	}
- 	circuit->GiveUnits(std::move(units), newTeamId);
- }
- 
--static std::string CCircuitAI_CallRules(CCircuitAI* circuit, const std::string& data)
++	}
++	circuit->GiveUnits(std::move(units), newTeamId);
++}
++
 +static bool CCircuitAI_UnitControl(CCircuitAI* circuit, CCircuitUnit* unit, bool release)
- {
--	return circuit->GetLua()->CallRules(data.c_str(), data.size());
++{
 +	return !StockDropUnit(unit, "control") && circuit->UnitControl(unit, release);
- }
- 
--static std::string CCircuitAI_CallUI(CCircuitAI* circuit, const std::string& data)
++}
++
 +static void IUnitTask_RemoveUnit(IUnitTask* task, CCircuitUnit* unit)
- {
--	return circuit->GetLua()->CallUI(data.c_str(), data.size());
++{
 +	if (HeldDropUnit(unit, "remove")) {
 +		return;
 +	}
 +	if ((task->GetType() != IUnitTask::Type::FIGHTER) || !StockDropUnit(unit, "remove")) {
 +		task->RemoveAssignee(unit);
 +	}
- }
- 
--static float CCircuitAI_GetGameRulesParamFloat(CCircuitAI* circuit, const std::string& key, float defVal)
++}
++
 +static void IUnitTask_Abort(IUnitTask* task)
- {
--	return circuit->GetGame()->GetRulesParamFloat(key.c_str(), defVal);
++{
 +	if (!StockDropTask(task, "abort")) {
 +		task->Abort();
 +	}
- }
- 
--static std::string CCircuitAI_GetGameRulesParamString(CCircuitAI* circuit, const std::string& key, const std::string& defVal)
++}
++
 +static void IUnitTask_Done(IUnitTask* task)
- {
--	return circuit->GetGame()->GetRulesParamString(key.c_str(), defVal.c_str());
++{
 +	if (!StockDropTask(task, "done")) {
 +		task->Done();
 +	}
- }
- 
--static float CCircuitAI_GetTeamRulesParamFloat(CCircuitAI* circuit, const std::string& key, float defVal)
++}
++
 +static void CCircuitUnit_SetFireState(CCircuitUnit* unit, int state)
- {
--	return circuit->GetTeam()->GetRulesParamFloat(key.c_str(), defVal);
++{
 +	if (!StockDropUnit(unit, "firestate")) {
 +		unit->TrySetFireState(static_cast<CCircuitDef::FireT>(state));
 +	}
@@ -17292,7 +17361,9 @@ index 28ae5718..f98c3b72 100644
 +// left out: the question is whether an approach is open to the ground
 +// army, not to boats.
 +static bool CCircuitAI_GroundConnected(CCircuitAI* circuit, const AIFloat3& a, const AIFloat3& b)
-+{
+ {
+-	if (profile != nullptr) {
+-		profile->Release();
 +	CTerrainManager* tm = circuit->GetTerrainManager();
 +	for (const terrain::SMobileType& mt : tm->GetMobileTypes()) {
 +		if (!mt.typeUsable || mt.canFloat || mt.canHover) {
@@ -17302,16 +17373,18 @@ index 28ae5718..f98c3b72 100644
 +		if ((aa != nullptr) && (aa == NearestLandArea(mt, tm, b))) {
 +			return true;
 +		}
-+	}
+ 	}
 +	return false;
-+}
-+
+ }
+ 
+-static void AddAirArmor(CCircuitDef::SArmorInfo* mem, int type)
 +// Sites a builder refused as unsafe in the last ten minutes: [x, z, frame, ...].
 +// apex: registry entries [start, start + count) in one call (foemem.as walks a fifth of the registry a
 +// tick, five bindings an entry): seven floats each -- id, def (0 unknown), los mask (-1 gone), x, z,
 +// vx, vz (per second). Ids and defs are far below 2^24, so a float holds them exactly.
 +static CScriptArray* CEnemyManager_GetEnemyUnitsSlice(CEnemyManager* mgr, int start, int count)
-+{
+ {
+-	mem->airTypes.push_back(type);
 +	const int total = mgr->GetEnemyUnitTotal();
 +	const int s = std::max(0, start);
 +	const int e = std::min(total, s + std::max(0, count));
@@ -17340,10 +17413,12 @@ index 28ae5718..f98c3b72 100644
 +		}
 +	}
 +	return arr;
-+}
-+
+ }
+ 
+-static void AddSurfaceArmor(CCircuitDef::SArmorInfo* mem, int type)
 +static CScriptArray* CCircuitAI_GetUnsafeSites(CCircuitAI* circuit)
-+{
+ {
+-	mem->surfTypes.push_back(type);
 +	std::vector<float> out;
 +	for (const auto& e : circuit->GetUnsafeSites()) {
 +		out.push_back(e.first.x);
@@ -17359,10 +17434,12 @@ index 28ae5718..f98c3b72 100644
 +		arr->SetValue(i, &out[i]);
 +	}
 +	return arr;
-+}
-+
+ }
+ 
+-static void AddWaterArmor(CCircuitDef::SArmorInfo* mem, int type)
 +static CScriptArray* CCircuitAI_GetOwnDamagedNear(CCircuitAI* circuit, const AIFloat3& pos, float radius)
-+{
+ {
+-	mem->waterTypes.push_back(type);
 +	const std::vector<CCircuitUnit*> found = circuit->GetOwnDamagedNear(pos, radius);
 +	asITypeInfo* at = UnitArrayType();
 +	if (at == nullptr) {
@@ -17374,137 +17451,196 @@ index 28ae5718..f98c3b72 100644
 +		arr->SetValue(i++, &unit);
 +	}
 +	return arr;
-+}
-+
+ }
+ 
+-static void ConstructVec3(float3* mem)
 +static float CCircuitAI_GetPathLength(CCircuitAI* circuit, CCircuitUnit* unit, const AIFloat3& to)
-+{
+ {
+-	new(mem) float3();
 +	return circuit->GetPathLength(unit, to);
-+}
-+
+ }
+ 
+-static void ConstructCopyVec3(AIFloat3* mem, const AIFloat3& o)
 +static int CCircuitAI_WalkMapStart(CCircuitAI* circuit, CCircuitDef* cdef, const AIFloat3& from)
-+{
+ {
+-	new(mem) float3(o);
 +	return circuit->WalkMapStart(cdef, from);
-+}
-+
+ }
+ 
+-static void ConstructVec3Val1(float3* mem, float a)
 +static float CCircuitAI_WalkMapCost(CCircuitAI* circuit, int handle, const AIFloat3& to, float radius)
-+{
+ {
+-	new(mem) float3(a);
 +	return circuit->WalkMapCost(handle, to, radius);
-+}
-+
+ }
+ 
+-static void ConstructVec3Val3(float3* mem, float x, float y, float z)
 +static float CCircuitAI_GetTeamMetalIncome(CCircuitAI* circuit, int otherTeamId)
-+{
+ {
+-	new(mem) float3(x, y, z);
 +	return circuit->GetTeamMetalIncome(otherTeamId);
-+}
-+
+ }
+ 
+-static std::string ConvertVec3ToStr(const float3& f)
 +static float CCircuitAI_GetTeamMetalFill(CCircuitAI* circuit, int otherTeamId)
-+{
+ {
+-	return f.str();  // static_cast<const AIFloat3&>(f).ToString();
 +	return circuit->GetTeamMetalFill(otherTeamId);
-+}
-+
+ }
+ 
+-static void ConstructSArmorInfo(CCircuitDef::SArmorInfo* mem)
 +static float CCircuitAI_GetTunable(CCircuitAI* circuit, const std::string& name, float defVal)
-+{
+ {
+-	new(mem) CCircuitDef::SArmorInfo();
 +	return circuit->GetTunable(name, defVal);
-+}
-+
+ }
+ 
+-static void ConstructCopySArmorInfo(CCircuitDef::SArmorInfo* mem, const CCircuitDef::SArmorInfo& o)
 +static float CCircuitAI_GetOwnTunable(CCircuitAI* circuit, const std::string& name, float defVal)
-+{
+ {
+-	new(mem) CCircuitDef::SArmorInfo(o);
 +	return circuit->GetOwnTunable(name, defVal);
-+}
-+
+ }
+ 
+-static void DestructSArmorInfo(CCircuitDef::SArmorInfo *mem)
 +static int CCircuitAI_LoadOptionFloats(CCircuitAI* circuit, const std::string& name)
-+{
+ {
+-	mem->~SArmorInfo();
 +	return circuit->LoadOptionFloats(name);
-+}
-+
+ }
+ 
+-static CCircuitDef::SArmorInfo& AssignSArmorInfoToSArmorInfo(CCircuitDef::SArmorInfo& mem, const CCircuitDef::SArmorInfo& o)
 +static float CCircuitAI_OptionFloat(CCircuitAI* circuit, int i)
-+{
+ {
+-	mem = o;
+-	return mem;
 +	return circuit->OptionFloat(i);
-+}
-+
+ }
+ 
+-static void ConstructSCategoryInfo(CInitScript::SInitInfo::SCategoryInfo* mem)
 +// apex: the game speed the host has set (1 = realtime); the script's lag
 +// detector measures the sim against this, not against realtime.
 +static float CCircuitAI_GetSpeedFactor(CCircuitAI* circuit)
-+{
+ {
+-	new(mem) CInitScript::SInitInfo::SCategoryInfo();
 +	return circuit->GetGame()->GetSpeedFactor();
-+}
-+
+ }
+ 
+-static void ConstructCopySCategoryInfo(CInitScript::SInitInfo::SCategoryInfo* mem, const CInitScript::SInitInfo::SCategoryInfo& o)
 +// apex: how late our orders land, seconds, smoothed (CMoveAction's probe); 0 until measured
 +static float CCircuitAI_GetOrderLagSec(CCircuitAI* circuit)
-+{
+ {
+-	new(mem) CInitScript::SInitInfo::SCategoryInfo(o);
 +	return circuit->GetOrderLagSec();
-+}
-+
+ }
+ 
+-static void DestructSCategoryInfo(CInitScript::SInitInfo::SCategoryInfo *mem)
 +// apex: monotonic microsecond clock so the script can profile its own sections.
 +// Host-local wall time — the AI runs only on the host, so reading it cannot
 +// desync; still, use it for logging only, never for a gameplay decision.
 +static double CCircuitAI_ClockUs(CCircuitAI* circuit)
-+{
+ {
+-	mem->~SCategoryInfo();
 +	return double(std::chrono::duration_cast<std::chrono::microseconds>(
 +			std::chrono::steady_clock::now().time_since_epoch()).count());
-+}
-+
+ }
+ 
+-static CInitScript::SInitInfo::SCategoryInfo& AssignSCategoryInfoToSCategoryInfo(CInitScript::SInitInfo::SCategoryInfo& mem, const CInitScript::SInitInfo::SCategoryInfo& o)
 +static bool CCircuitAI_IsMetalField(CCircuitAI* circuit)
-+{
+ {
+-	mem = o;
+-	return mem;
 +	return circuit->GetMetalManager()->IsMetalField();
 +}
 +static float CCircuitAI_MetalFieldIncome(CCircuitAI* circuit)
 +{
 +	return circuit->GetMetalManager()->GetMetalFieldIncome();
-+}
-+
+ }
+ 
+-static void ConstructSInitInfo(CInitScript::SInitInfo* mem)
 +static float CCircuitAI_GetDefBuildProgress(CCircuitAI* circuit, CCircuitDef* def)
-+{
+ {
+-	new(mem) CInitScript::SInitInfo();
 +	return circuit->GetDefBuildProgress(def);
-+}
-+
+ }
+ 
+-static void ConstructCopySInitInfo(CInitScript::SInitInfo* mem, const CInitScript::SInitInfo& o)
 +static void CCircuitAI_PublishTeamValue(CCircuitAI* circuit, const std::string& key, float value)
-+{
+ {
+-	new(mem) CInitScript::SInitInfo(o);
 +	circuit->PublishTeamValue(key, value);
-+}
-+
+ }
+ 
+-static void DestructSInitInfo(CInitScript::SInitInfo *mem)
 +static float CCircuitAI_ReadTeamValue(CCircuitAI* circuit, int otherTeamId, const std::string& key, float defVal)
-+{
+ {
+-	mem->~SInitInfo();
 +	return circuit->ReadTeamValue(otherTeamId, key, defVal);
-+}
-+
+ }
+ 
+-static CCircuitDef* CCircuitAI_GetCircuitDef(CCircuitAI* circuit, const std::string& name)
 +static void CCircuitAI_SendResources(CCircuitAI* circuit, float metal, float energy, int toTeamId)
-+{
+ {
+-	return circuit->GetCircuitDef(name.c_str());
 +	circuit->SendResources(metal, energy, toTeamId);
-+}
-+
+ }
+ 
+-static std::string CCircuitAI_GetMapName(CCircuitAI* circuit)
 +static std::string CCircuitAI_CallRules(CCircuitAI* circuit, const std::string& data)
-+{
+ {
+-	return circuit->GetMap()->GetName();
 +	return circuit->GetLua()->CallRules(data.c_str(), data.size());
-+}
-+
+ }
+ 
+-static int CCircuitAI_GetLeadTeamId(CCircuitAI* circuit)
 +static std::string CCircuitAI_ArmyNetAirAsk(CCircuitAI* circuit, const std::string& ask)
-+{
+ {
+-	return circuit->GetAllyTeam()->GetLeaderId();
 +	return circuit->ArmyNetAirAsk(ask);
-+}
-+
+ }
+ 
+-static CScriptArray* CCircuitAI_GetTeamIds(CCircuitAI* circuit)
 +static std::string CCircuitAI_CallUI(CCircuitAI* circuit, const std::string& data)
-+{
+ {
+-	CAllyTeam* allyTeam = circuit->GetAllyTeam();
+-	CScriptArray* arr = CScriptArray::Create(gIdArrayType, allyTeam->GetSize());
+-	asUINT i = 0;
+-	for (CAllyTeam::Id teamId : allyTeam->GetTeamIds()) {
+-		*(CAllyTeam::Id*)arr->At(i++) = teamId;
+-	}
+-	return arr;
 +	return circuit->GetLua()->CallUI(data.c_str(), data.size());
-+}
-+
+ }
+ 
+-static void CCircuitAI_GiveUnits(CCircuitAI* circuit, const CScriptArray* array, int newTeamId)
 +// Ground height under a position. Nothing else exposes the height map to the
 +// script, and an AIFloat3 that came out of the base grid or a lattice walk
 +// carries a computed y, not the terrain's -- so "how high is this ground"
 +// cannot be answered by reading pos.y there. Off-map returns 0.
 +static std::string CCircuitAI_ReadVfsFile(CCircuitAI* circuit, const std::string& name)
-+{
+ {
+-	std::vector<CCircuitUnit*> units;
+-	units.reserve(array->GetSize());
+-	for (asUINT i = 0; i < array->GetSize(); ++i) {
+-		units.push_back(*static_cast<CCircuitUnit* const*>(array->At(i)));
+-	}
+-	circuit->GiveUnits(std::move(units), newTeamId);
 +	return circuit->ReadVfsFile(name);
-+}
-+
+ }
+ 
+-static std::string CCircuitAI_CallRules(CCircuitAI* circuit, const std::string& data)
 +static float CCircuitAI_GetElevationAt(CCircuitAI* circuit, const springai::AIFloat3& pos)
-+{
+ {
+-	return circuit->GetLua()->CallRules(data.c_str(), data.size());
 +	return circuit->GetElevationAt(pos);
-+}
-+
+ }
+ 
+-static std::string CCircuitAI_CallUI(CCircuitAI* circuit, const std::string& data)
 +// apex: do we have eyes on this spot right now (LOS; sonar below the
 +// waterline) -- the scouting half of "do we control the water".
 +static bool CCircuitAI_IsPosInLos(CCircuitAI* circuit, const springai::AIFloat3& pos)
-+{
+ {
+-	return circuit->GetLua()->CallUI(data.c_str(), data.size());
 +	CMapManager* mm = circuit->GetMapManager();
 +	if ((mm == nullptr) || (pos.x < 0.f) || (pos.z < 0.f)
 +		|| (pos.x >= circuit->GetTerrainManager()->GetTerrainWidth())
@@ -17512,33 +17648,13 @@ index 28ae5718..f98c3b72 100644
 +		return false;
 +	}
 +	return mm->IsInLOS(pos);
-+}
-+
-+static float CCircuitAI_GetGameRulesParamFloat(CCircuitAI* circuit, const std::string& key, float defVal)
-+{
-+	return circuit->GetGame()->GetRulesParamFloat(key.c_str(), defVal);
-+}
-+
-+static std::string CCircuitAI_GetGameRulesParamString(CCircuitAI* circuit, const std::string& key, const std::string& defVal)
-+{
-+	return circuit->GetGame()->GetRulesParamString(key.c_str(), defVal.c_str());
-+}
-+
-+static float CCircuitAI_GetTeamRulesParamFloat(CCircuitAI* circuit, const std::string& key, float defVal)
-+{
-+	return circuit->GetTeam()->GetRulesParamFloat(key.c_str(), defVal);
-+}
-+
-+static std::string CCircuitAI_GetTeamRulesParamString(CCircuitAI* circuit, const std::string& key, const std::string& defVal)
-+{
-+	return circuit->GetTeam()->GetRulesParamString(key.c_str(), defVal.c_str());
-+}
-+
-+static const std::string CCircuitDef_GetName(CCircuitDef* cdef)
-+{
-+	return cdef->GetDef()->GetName();
-+}
-+
+ }
+ 
+ static float CCircuitAI_GetGameRulesParamFloat(CCircuitAI* circuit, const std::string& key, float defVal)
+@@ -230,6 +2779,15 @@ static const std::string CCircuitDef_GetName(CCircuitDef* cdef)
+ 	return cdef->GetDef()->GetName();
+ }
+ 
 +// a unit def's customParams entry, "" when absent (the commander's spawnpad_unit names the build turret a lobby
 +// option gives it at start)
 +static const std::string CCircuitDef_GetCustomParam(CCircuitDef* cdef, const std::string& key)
@@ -17548,16 +17664,13 @@ index 28ae5718..f98c3b72 100644
 +	return (it != cp.end()) ? it->second : std::string();
 +}
 +
-+static float CCircuitUnit_GetRulesParamFloat(CCircuitUnit* unit, const std::string& key, float defVal)
-+{
-+	return unit->GetUnit()->GetRulesParamFloat(key.c_str(), defVal);
-+}
-+
-+static std::string CCircuitUnit_GetRulesParamString(CCircuitUnit* unit, const std::string& key, const std::string& defVal)
-+{
-+	return unit->GetUnit()->GetRulesParamString(key.c_str(), defVal.c_str());
-+}
-+
+ static float CCircuitUnit_GetRulesParamFloat(CCircuitUnit* unit, const std::string& key, float defVal)
+ {
+ 	return unit->GetUnit()->GetRulesParamFloat(key.c_str(), defVal);
+@@ -240,12 +2798,289 @@ static std::string CCircuitUnit_GetRulesParamString(CCircuitUnit* unit, const st
+ 	return unit->GetUnit()->GetRulesParamString(key.c_str(), defVal.c_str());
+ }
+ 
 +// Which kind of fight a task is. The script keeps its own register of fighter
 +// tasks (Military::gSquads) but could not tell an attack squad from a raid,
 +// scout, guard or support task, so anything counting "squads" counted all of
@@ -17745,33 +17858,26 @@ index 28ae5718..f98c3b72 100644
 +	if (task->GetType() == IUnitTask::Type::FIGHTER) {
 +		static_cast<IFighterTask*>(task)->JoinReopen();
 +	}
- }
- 
--static std::string CCircuitAI_GetTeamRulesParamString(CCircuitAI* circuit, const std::string& key, const std::string& defVal)
++}
++
 +// hp per second (the engine stores it per slow update, UnitDef.cpp)
 +static float CCircuitDef_GetAutoHealPerSec(CCircuitDef* cdef)
- {
--	return circuit->GetTeam()->GetRulesParamString(key.c_str(), defVal.c_str());
++{
 +	return cdef->GetDef()->GetAutoHeal() * (FRAMES_PER_SEC / 16.f);
- }
- 
--static const std::string CCircuitDef_GetName(CCircuitDef* cdef)
++}
++
 +// apex: a building that must stand in water (an underwater fusion is neither a floater nor a submarine)
 +static float CCircuitDef_GetMinWaterDepth(CCircuitDef* cdef)
- {
--	return cdef->GetDef()->GetName();
++{
 +	return cdef->GetDef()->GetMinWaterDepth();
- }
- 
--static float CCircuitUnit_GetRulesParamFloat(CCircuitUnit* unit, const std::string& key, float defVal)
++}
++
 +// apex: how far the ground under a footprint may rise from its build height (the engine's flatness test)
 +static float CCircuitDef_GetMaxHeightDif(CCircuitDef* cdef)
- {
--	return unit->GetUnit()->GetRulesParamFloat(key.c_str(), defVal);
++{
 +	return cdef->GetDef()->GetMaxHeightDif();
- }
- 
--static std::string CCircuitUnit_GetRulesParamString(CCircuitUnit* unit, const std::string& key, const std::string& defVal)
++}
++
 +// apex: the builder-only members (buildDef, target, GetBuildType, GetBuildPos)
 +// were registered on the base IUnitTask type as raw IBuilderTask field
 +// offsets and THISCALLs -- so a script read on a FIGHTER, WAIT or IDLE task
@@ -17783,82 +17889,43 @@ index 28ae5718..f98c3b72 100644
 +// exact -- any other type answers null / NONE / off-map, which is what the
 +// script's own guards already treat as "not a build task".
 +static IBuilderTask* AsBuilderTask(IUnitTask* task)
- {
--	return unit->GetUnit()->GetRulesParamString(key.c_str(), defVal.c_str());
++{
 +	const IUnitTask::Type t = task->GetType();
 +	return ((t == IUnitTask::Type::BUILDER) || (t == IUnitTask::Type::FACTORY))
 +			? static_cast<IBuilderTask*>(task) : nullptr;
- }
- 
--static CScriptArray* IUnitTask_GetUnits(IUnitTask* task)
++}
++
 +static CCircuitDef* Task_GetBuildDef(IUnitTask* task)
- {
--	// Without caching arrayType can be extracted by:
--//	asIScriptEngine* engine = asGetActiveContext()->GetEngine(); // Get engine from active context
--//	asITypeInfo* arrayType = engine->GetTypeInfoByDecl("array<CCircuitUnit@>");
--	CScriptArray* arr = CScriptArray::Create(gUnitArrayType, task->GetAssignees().size());
--	asUINT i = 0;
--	for (CCircuitUnit* unit : task->GetAssignees()) {
--		arr->SetValue(i++, &unit);
--	}
--	return arr;
++{
 +	IBuilderTask* bt = AsBuilderTask(task);
 +	return (bt != nullptr) ? bt->GetBuildDef() : nullptr;
- }
- 
--template<class From, class To>
--To* RefCast(From* src)
++}
++
 +static CCircuitUnit* Task_GetTarget(IUnitTask* task)
- {
--	// If the handle already is a null handle, then just return the null handle
--	if (!src) return nullptr;
--
--	// Now try to dynamically cast the pointer to the wanted type
--	To* dst = dynamic_cast<To*>(src);
--	if (dst != nullptr) {
--		// Since the cast was made, we need to increase the ref counter for the returned handle
--		dst->AddRef();
--	}
--	return dst;
++{
 +	IBuilderTask* bt = AsBuilderTask(task);
 +	return (bt != nullptr) ? bt->GetTarget() : nullptr;
- }
- 
--template <class Base, class Derived>
--void RegisterCast(asIScriptEngine *engine, const char *base, const char* derived)
++}
++
 +static IBuilderTask::BuildType Task_GetBuildType(IUnitTask* task)
- {
--	int r;
--	r = engine->RegisterObjectMethod(base, std::format("{}@ opCast()", derived).c_str(), asFUNCTION((RefCast<Base, Derived>)), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod(derived, std::format("{}@ opImplCast()", base).c_str(), asFUNCTION((RefCast<Derived, Base>)), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod(base, std::format("const {}@ opCast() const", derived).c_str(), asFUNCTION((RefCast<Base, Derived>)), asCALL_CDECL_OBJLAST); ASSERT( r >= 0 );
--	r = engine->RegisterObjectMethod(derived, std::format("const {}@ opImplCast() const", base).c_str(), asFUNCTION((RefCast<Derived, Base>)), asCALL_CDECL_OBJLAST); ASSERT( r >= 0 );
++{
 +	IBuilderTask* bt = AsBuilderTask(task);
 +	return (bt != nullptr) ? bt->GetBuildType() : IBuilderTask::BuildType::_SIZE_;
- }
- 
--CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
--		: IScript(scr)
--		, circuit(ai)
++}
++
 +static const springai::AIFloat3& Task_GetBuildPos(IUnitTask* task)
- {
++{
 +	static const springai::AIFloat3 offMap(-1.f, 0.f, -1.f);
 +	IBuilderTask* bt = AsBuilderTask(task);
 +	return (bt != nullptr) ? bt->GetPosition() : offMap;
- }
- 
--CInitScript::~CInitScript()
++}
++
 +// THE SCRIPT'S CELL, EXACTLY (his 10-20: rows of one kind). A row layout lays each building on a cell it
 +// computed; the lattice snap moved it onto the def's own map-corner phase, which is what leaves strips where two
 +// footprints meet. When the request's position is buildable at its facing it becomes the build position; a cell
 +// taken by the time a hand arrives falls back to the lattice search as before.
 +static bool IUnitTask_SetExactSite(IUnitTask* task)
- {
--	for (auto& kv : takenContexts) {
--		if (kv.second) {
--			kv.second->Release();  // dictionary param
--		}
--		script->ReleaseContext(kv.first);
++{
 +	IBuilderTask* bt = AsBuilderTask(task);
 +	if ((bt == nullptr) || (bt->GetBuildDef() == nullptr)) {
 +		return false;
@@ -17872,123 +17939,34 @@ index 28ae5718..f98c3b72 100644
 +		|| circuit->GetTerrainManager()->ZoneRefuses(bt->GetBuildDef(), p, bt->GetFacing()))   // held ground (apex zones)
 +	{
 +		return false;
- 	}
++	}
 +	bt->SetBuildPos(p);
 +	return true;
- }
- 
--bool CInitScript::InitConfig(const std::string& profile,
--		std::vector<std::string>& outCfgParts, CCircuitDef::SArmorInfo& outArmor)
-+static CScriptArray* IUnitTask_GetUnits(IUnitTask* task)
++}
++
+ static CScriptArray* IUnitTask_GetUnits(IUnitTask* task)
  {
--	asIScriptEngine* engine = script->GetEngine();
--	// FIXME: asASSERT( refCount == 0 ); at lib/angelscript/source/as_configgroup.cpp:157
--	//        on exit
--//	int r = engine->BeginConfigGroup(CScriptManager::initName.c_str()); ASSERT(r >= 0);
--	int r = engine->RegisterObjectType("SArmorInfo", sizeof(CCircuitDef::SArmorInfo), asOBJ_VALUE | asGetTypeTraits<CCircuitDef::SArmorInfo>()); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour("SArmorInfo", asBEHAVE_CONSTRUCT, "void f()", asFUNCTION(ConstructSArmorInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour("SArmorInfo", asBEHAVE_CONSTRUCT, "void f(const SArmorInfo& in)", asFUNCTION(ConstructCopySArmorInfo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour("SArmorInfo", asBEHAVE_DESTRUCT, "void f()", asFUNCTION(DestructSArmorInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod("SArmorInfo", "SArmorInfo &opAssign(const SArmorInfo &in)", asFUNCTION(AssignSArmorInfoToSArmorInfo), asCALL_CDECL_OBJFIRST); assert( r >= 0 );
--	r = engine->RegisterObjectMethod("SArmorInfo", "void AddAir(int)", asFUNCTION(AddAirArmor), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod("SArmorInfo", "void AddSurface(int)", asFUNCTION(AddSurfaceArmor), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod("SArmorInfo", "void AddWater(int)", asFUNCTION(AddWaterArmor), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
--	r = engine->RegisterObjectType("SCategoryInfo", sizeof(SInitInfo::SCategoryInfo), asOBJ_VALUE | asGetTypeTraits<SInitInfo::SCategoryInfo>()); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour("SCategoryInfo", asBEHAVE_CONSTRUCT, "void f()", asFUNCTION(ConstructSCategoryInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour("SCategoryInfo", asBEHAVE_CONSTRUCT, "void f(const SCategoryInfo& in)", asFUNCTION(ConstructCopySCategoryInfo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour("SCategoryInfo", asBEHAVE_DESTRUCT, "void f()", asFUNCTION(DestructSCategoryInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod("SCategoryInfo", "SCategoryInfo &opAssign(const SCategoryInfo &in)", asFUNCTION(AssignSCategoryInfoToSCategoryInfo), asCALL_CDECL_OBJFIRST); assert( r >= 0 );
--	r = engine->RegisterObjectProperty("SCategoryInfo", "string air", asOFFSET(SInitInfo::SCategoryInfo, air)); ASSERT(r >= 0);
--	r = engine->RegisterObjectProperty("SCategoryInfo", "string land", asOFFSET(SInitInfo::SCategoryInfo, land)); ASSERT(r >= 0);
--	r = engine->RegisterObjectProperty("SCategoryInfo", "string water", asOFFSET(SInitInfo::SCategoryInfo, water)); ASSERT(r >= 0);
--	r = engine->RegisterObjectProperty("SCategoryInfo", "string bad", asOFFSET(SInitInfo::SCategoryInfo, bad)); ASSERT(r >= 0);
--	r = engine->RegisterObjectProperty("SCategoryInfo", "string good", asOFFSET(SInitInfo::SCategoryInfo, good)); ASSERT(r >= 0);
--	r = engine->RegisterObjectType("SInitInfo", sizeof(SInitInfo), asOBJ_VALUE | asGetTypeTraits<SInitInfo>()); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour("SInitInfo", asBEHAVE_CONSTRUCT, "void f()", asFUNCTION(ConstructSInitInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour("SInitInfo", asBEHAVE_CONSTRUCT, "void f(const SInitInfo& in)", asFUNCTION(ConstructCopySInitInfo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour("SInitInfo", asBEHAVE_DESTRUCT, "void f()", asFUNCTION(DestructSInitInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
--	r = engine->RegisterObjectProperty("SInitInfo", "SArmorInfo armor", asOFFSET(SInitInfo, armor)); ASSERT(r >= 0);
--	r = engine->RegisterObjectProperty("SInitInfo", "SCategoryInfo category", asOFFSET(SInitInfo, category)); ASSERT(r >= 0);
--	r = engine->RegisterObjectProperty("SInitInfo", "array<string>@ profile", asOFFSET(SInitInfo, profile)); ASSERT(r >= 0);
--//	r = engine->EndConfigGroup(); ASSERT(r >= 0);
--
--	folderName = profile;
--	if (!script->Load(CScriptManager::initName.c_str(), folderName, CScriptManager::initName + ".as")) {
--		return false;
-+	// Without caching arrayType can be extracted by:
-+//	asIScriptEngine* engine = asGetActiveContext()->GetEngine(); // Get engine from active context
-+//	asITypeInfo* arrayType = engine->GetTypeInfoByDecl("array<CCircuitUnit@>");
+ 	// Without caching arrayType can be extracted by:
+ //	asIScriptEngine* engine = asGetActiveContext()->GetEngine(); // Get engine from active context
+ //	asITypeInfo* arrayType = engine->GetTypeInfoByDecl("array<CCircuitUnit@>");
+-	CScriptArray* arr = CScriptArray::Create(gUnitArrayType, task->GetAssignees().size());
 +	asITypeInfo* at = UnitArrayType();
 +	if (at == nullptr) {
 +		return nullptr;
- 	}
--	asIScriptModule* mod = script->GetEngine()->GetModule(CScriptManager::initName.c_str());
--	r = mod->SetDefaultNamespace("Init"); ASSERT(r >= 0);
--	asIScriptFunction* init = script->GetFunc(mod, "SInitInfo AiInit()");
--
--	if (init != nullptr) {
--		asIScriptContext* ctx = script->PrepareContext(init);
--		SInitInfo* result = script->Exec(ctx) ? (SInitInfo*)ctx->GetReturnObject() : nullptr;
--		if (result != nullptr) {
--			outArmor = result->armor;
--			if (outArmor.airTypes.empty()) {
--				outArmor.airTypes.push_back(0);  // default
--			}
--			if (outArmor.surfTypes.empty()) {
--				outArmor.surfTypes.push_back(0);  // default
--			}
--			if (outArmor.waterTypes.empty()) {
--				outArmor.waterTypes.push_back(0);  // default
--			}
--
--			Game* game = circuit->GetGame();
--			circuit->category.air = game->GetCategoriesFlag(result->category.air.c_str());
--			circuit->category.land = game->GetCategoriesFlag(result->category.land.c_str());
--			circuit->category.water = game->GetCategoriesFlag(result->category.water.c_str());
--			circuit->category.bad = game->GetCategoriesFlag(result->category.bad.c_str());
--			circuit->category.good = game->GetCategoriesFlag(result->category.good.c_str());
--
--			if (result->profile != nullptr) {
--				for (unsigned j = 0; j < result->profile->GetSize(); ++j) {
--					outCfgParts.push_back(*(std::string*)result->profile->At(j));
--				}
--			}
--		}
--		// NOTE: Init context shouldn't be used again, hence release;
--		//       assuming it contains references to unused types.
--		script->ReleaseContext(ctx);
++	}
 +	CScriptArray* arr = CScriptArray::Create(at, task->GetAssignees().size());
-+	asUINT i = 0;
-+	for (CCircuitUnit* unit : task->GetAssignees()) {
-+		arr->SetValue(i++, &unit);
- 	}
--
--	mod->Discard();
--	// NOTE: destroys "array<T>". "main" should be registered and loaded first,
--	//       then "array<T>" will be in defaultGroup. But main-first is not a viable option.
--	//       And re-creating CScriptManager is not worth the effort.
--//	r = script->GetEngine()->RemoveConfigGroup(CScriptManager::initName.c_str()); ASSERT(r >= 0);
--	return true;
-+	return arr;
- }
- 
--void CInitScript::RegisterCore()
-+CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
-+		: IScript(scr)
-+		, circuit(ai)
- {
- 	asIScriptEngine* engine = script->GetEngine();
- 
-@@ -592,7 +3302,40 @@ void CInitScript::RegisterCore()
- 
- 	r = engine->RegisterObjectType("CCircuitDef", 0, asOBJ_REF | asOBJ_NOCOUNT); ASSERT(r >= 0);
- 	r = engine->RegisterObjectType("CCircuitUnit", 0, asOBJ_REF | asOBJ_NOCOUNT); ASSERT(r >= 0);
--	RegisterUnitTasks(engine);
-+	r = engine->RegisterObjectType("IUnitTask", 0, asOBJ_REF); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("IUnitTask", asBEHAVE_ADDREF, "void f()", asMETHODPR(IRefCounter, AddRef, (), int), asCALL_THISCALL); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("IUnitTask", asBEHAVE_RELEASE, "void f()", asMETHODPR(IRefCounter, Release, (), int), asCALL_THISCALL); ASSERT(r >= 0);
-+	r = engine->RegisterObjectMethod("IUnitTask", "int GetRefCount() const", asMETHODPR(IRefCounter, GetRefCount, () const, int), asCALL_THISCALL); ASSERT(r >= 0);
-+	r = engine->RegisterObjectMethod("IUnitTask", "Type GetType() const", asMETHODPR(IUnitTask, GetType, () const, IUnitTask::Type), asCALL_THISCALL); ASSERT(r >= 0);
+ 	asUINT i = 0;
+ 	for (CCircuitUnit* unit : task->GetAssignees()) {
+ 		arr->SetValue(i++, &unit);
+@@ -472,14 +3307,35 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
+ 	r = engine->RegisterObjectBehaviour("IUnitTask", asBEHAVE_RELEASE, "void f()", asMETHODPR(IRefCounter, Release, (), int), asCALL_THISCALL); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("IUnitTask", "int GetRefCount() const", asMETHODPR(IRefCounter, GetRefCount, () const, int), asCALL_THISCALL); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("IUnitTask", "Type GetType() const", asMETHODPR(IUnitTask, GetType, () const, IUnitTask::Type), asCALL_THISCALL); ASSERT(r >= 0);
+-	r = engine->RegisterObjectMethod("IUnitTask", "Type GetBuildType() const", asMETHODPR(IBuilderTask, GetBuildType, () const, IBuilderTask::BuildType), asCALL_THISCALL); ASSERT(r >= 0);
+-	r = engine->RegisterObjectMethod("IUnitTask", "const AIFloat3& GetBuildPos() const", asMETHODPR(IBuilderTask, GetPosition, () const, const AIFloat3&), asCALL_THISCALL); ASSERT(r >= 0);
+-	r = engine->RegisterObjectProperty("IUnitTask", "CCircuitDef@ const buildDef", asOFFSET(IBuilderTask, buildDef)); ASSERT(r >= 0);
+-	r = engine->RegisterObjectProperty("IUnitTask", "CCircuitUnit@ const target", asOFFSET(IBuilderTask, target)); ASSERT(r >= 0);
+-	gUnitArrayType = engine->GetTypeInfoByDecl("array<CCircuitUnit@>");
 +	// Script ledgers remember tasks across frames; without this they cannot
 +	// drop dead ones, and a remembered dead task returned from AiMakeTask is
 +	// refused by AssignTask -- the unit idles forever on a stale handle.
@@ -18002,7 +17980,9 @@ index 28ae5718..f98c3b72 100644
 +	// lookup; UnitArrayType() is what the bindings read (see above).
 +	engine->SetUserData(engine->GetTypeInfoByDecl("array<CCircuitUnit@>"),
 +			UNIT_ARRAY_TYPE_UD);
-+	r = engine->RegisterObjectMethod("IUnitTask", "array<CCircuitUnit@>@ GetUnits() const", asFUNCTION(IUnitTask_GetUnits), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+ 	r = engine->RegisterObjectMethod("IUnitTask", "array<CCircuitUnit@>@ GetUnits() const", asFUNCTION(IUnitTask_GetUnits), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
+-	r = engine->RegisterObjectMethod("IUnitTask", "void Abort()", asMETHOD(IUnitTask, Abort), asCALL_THISCALL); ASSERT(r >= 0);
+-	r = engine->RegisterObjectMethod("IUnitTask", "void Done()", asMETHOD(IUnitTask, Done), asCALL_THISCALL); ASSERT(r >= 0);
 +	r = engine->RegisterObjectMethod("IUnitTask", "void RemoveUnit(CCircuitUnit@)", asFUNCTION(IUnitTask_RemoveUnit), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 +	r = engine->RegisterObjectMethod("IUnitTask", "int GetFightType() const", asFUNCTION(IUnitTask_GetFightType), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 +	r = engine->RegisterObjectMethod("IUnitTask", "void SetRaidGoal(const AIFloat3& in, float)", asFUNCTION(IUnitTask_SetRaidGoal), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -18021,7 +18001,7 @@ index 28ae5718..f98c3b72 100644
  
  	r = engine->RegisterObjectProperty("CCircuitAI", "const int frame", asOFFSET(CCircuitAI, lastFrame)); ASSERT(r >= 0);
  	r = engine->RegisterObjectProperty("CCircuitAI", "const int skirmishAIId", asOFFSET(CCircuitAI, skirmishAIId)); ASSERT(r >= 0);
-@@ -603,21 +3346,161 @@ void CInitScript::RegisterCore()
+@@ -490,21 +3346,161 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
  	r = engine->RegisterObjectMethod("CCircuitAI", "int GetDefCount() const", asMETHOD(CCircuitAI, GetDefCount), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitAI", "CCircuitUnit@ GetTeamUnit(Id)", asMETHOD(CCircuitAI, GetTeamUnit), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitAI", "string GetMapName() const", asFUNCTION(CCircuitAI_GetMapName), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -18185,7 +18165,7 @@ index 28ae5718..f98c3b72 100644
  	r = engine->RegisterObjectMethod("CCircuitAI", "float GetGameRulesParam(const string& in, float) const", asFUNCTION(CCircuitAI_GetGameRulesParamFloat), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitAI", "string GetGameRulesParam(const string& in, const string& in) const", asFUNCTION(CCircuitAI_GetGameRulesParamString), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitAI", "float GetTeamRulesParam(const string& in, float) const", asFUNCTION(CCircuitAI_GetTeamRulesParamFloat), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-@@ -643,6 +3526,7 @@ void CInitScript::RegisterCore()
+@@ -530,6 +3526,7 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
  	r = engine->RegisterObjectMethod("CCircuitDef", "void TglAttribute(Type)", asMETHOD(CCircuitDef, TglAttribute), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsAttrAny(Mask) const", asMETHOD(CCircuitDef, IsAttrAny), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "const string GetName() const", asFUNCTION(CCircuitDef_GetName), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
@@ -18193,7 +18173,7 @@ index 28ae5718..f98c3b72 100644
  	r = engine->RegisterObjectProperty("CCircuitDef", "const Id id", asOFFSET(CCircuitDef, id)); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsAvailable(int)", asMETHODPR(CCircuitDef, IsAvailable, (int) const, bool), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectProperty("CCircuitDef", "const int count", asOFFSET(CCircuitDef, count)); ASSERT(r >= 0);
-@@ -662,6 +3546,9 @@ void CInitScript::RegisterCore()
+@@ -549,6 +3546,9 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
  	r = engine->RegisterObjectProperty("CCircuitDef", "const float minRange", asOFFSET(CCircuitDef, minRange)); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "float GetMaxRange(Type) const", asMETHODPR(CCircuitDef, GetMaxRange, (CCircuitDef::RangeType) const, float), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "float GetMaxRange() const", asMETHODPR(CCircuitDef, GetMaxRange, () const, float), asCALL_THISCALL); ASSERT(r >= 0);
@@ -18203,7 +18183,7 @@ index 28ae5718..f98c3b72 100644
  	r = engine->RegisterObjectMethod("CCircuitDef", "void SetRange(Type, float)", asMETHODPR(CCircuitDef, SetRange, (CCircuitDef::RangeType, float), void), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "void SetRange(float)", asMETHODPR(CCircuitDef, SetRange, (float), void), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "float GetAirThreat() const", asMETHOD(CCircuitDef, GetAirThreat), asCALL_THISCALL); ASSERT(r >= 0);
-@@ -669,6 +3556,96 @@ void CInitScript::RegisterCore()
+@@ -556,6 +3556,96 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
  	r = engine->RegisterObjectMethod("CCircuitDef", "float GetWaterThreat() const", asMETHOD(CCircuitDef, GetWaterThreat), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsAbleToFly() const", asMETHOD(CCircuitDef, IsAbleToFly), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "bool IsMobile() const", asMETHOD(CCircuitDef, IsMobile), asCALL_THISCALL); ASSERT(r >= 0);
@@ -18300,7 +18280,7 @@ index 28ae5718..f98c3b72 100644
  	r = engine->RegisterObjectProperty("CCircuitDef", "int maxThisUnit", asOFFSET(CCircuitDef, maxThisUnit)); ASSERT(r >= 0);
  	r = engine->RegisterObjectProperty("CCircuitDef", "int sinceFrame", asOFFSET(CCircuitDef, sinceFrame)); ASSERT(r >= 0);
  	r = engine->RegisterObjectProperty("CCircuitDef", "int cooldown", asOFFSET(CCircuitDef, cooldown)); ASSERT(r >= 0);
-@@ -677,6 +3654,26 @@ void CInitScript::RegisterCore()
+@@ -564,6 +3654,26 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
  	r = engine->RegisterObjectMethod("CCircuitDef", "void SetThreatKernel(float)", asMETHOD(CCircuitDef, SetThreatKernel), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "void SetFireState(int)", asMETHOD(CCircuitDef, SetFireState), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitDef", "int GetFireState() const", asMETHOD(CCircuitDef, GetFireState), asCALL_THISCALL); ASSERT(r >= 0);
@@ -18327,7 +18307,7 @@ index 28ae5718..f98c3b72 100644
  
  	r = engine->RegisterObjectProperty("CCircuitUnit", "const Id id", asOFFSET(CCircuitUnit, id)); ASSERT(r >= 0);
  	r = engine->RegisterObjectProperty("CCircuitUnit", "const CCircuitDef@ circuitDef", asOFFSET(CCircuitUnit, circuitDef)); ASSERT(r >= 0);
-@@ -685,10 +3682,74 @@ void CInitScript::RegisterCore()
+@@ -572,10 +3682,74 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
  	r = engine->RegisterObjectMethod("CCircuitUnit", "void DelAttribute(Type)", asMETHOD(CCircuitUnit, DelAttribute), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitUnit", "void TglAttribute(Type)", asMETHOD(CCircuitUnit, TglAttribute), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitUnit", "bool IsAttrAny(Mask) const", asMETHOD(CCircuitUnit, IsAttrAny), asCALL_THISCALL); ASSERT(r >= 0);
@@ -18406,7 +18386,7 @@ index 28ae5718..f98c3b72 100644
  	// RulesParams accessor on Unit
  	r = engine->RegisterObjectMethod("CCircuitUnit", "float GetRulesParam(const string& in, float) const", asFUNCTION(CCircuitUnit_GetRulesParamFloat), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CCircuitUnit", "string GetRulesParam(const string& in, const string& in) const", asFUNCTION(CCircuitUnit_GetRulesParamString), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-@@ -698,6 +3759,104 @@ void CInitScript::RegisterCore()
+@@ -585,6 +3759,11 @@ CInitScript::CInitScript(CScriptManager* scr, CCircuitAI* ai)
  	r = engine->RegisterGlobalProperty("CSetupManager aiSetupMgr", setupMgr); ASSERT(r >= 0);
  	// AS docs / "Registering object methods" / "Composite members"
  	r = engine->RegisterObjectMethod("CSetupManager", "dictionary@ GetModOptions()", asMETHOD(CSetupScript, GetModOptions), asCALL_THISCALL, 0, asOFFSET(CSetupManager, script), true); ASSERT(r >= 0);
@@ -18415,103 +18395,10 @@ index 28ae5718..f98c3b72 100644
 +	r = engine->RegisterObjectMethod("CSetupManager", "void SetLanePos(const AIFloat3& in)", asFUNCTION(CSetupManager_SetLanePos), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 +	r = engine->RegisterObjectMethod("CSetupManager", "AIFloat3 GetLanePos() const", asFUNCTION(CSetupManager_GetLanePos), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
 +	r = engine->RegisterObjectMethod("CSetupManager", "AIFloat3 GetEnemyBoxCentre() const", asFUNCTION(CSetupManager_GetEnemyBoxCentre), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-+}
-+
-+CInitScript::~CInitScript()
-+{
-+	for (auto& kv : takenContexts) {
-+		if (kv.second) {
-+			kv.second->Release();  // dictionary param
-+		}
-+		script->ReleaseContext(kv.first);
-+	}
-+}
-+
-+bool CInitScript::InitConfig(const std::string& profile,
-+		std::vector<std::string>& outCfgParts, CCircuitDef::SArmorInfo& outArmor)
-+{
-+	asIScriptEngine* engine = script->GetEngine();
-+	// FIXME: asASSERT( refCount == 0 ); at lib/angelscript/source/as_configgroup.cpp:157
-+	//        on exit
-+//	int r = engine->BeginConfigGroup(CScriptManager::initName.c_str()); ASSERT(r >= 0);
-+	int r = engine->RegisterObjectType("SArmorInfo", sizeof(CCircuitDef::SArmorInfo), asOBJ_VALUE | asGetTypeTraits<CCircuitDef::SArmorInfo>()); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("SArmorInfo", asBEHAVE_CONSTRUCT, "void f()", asFUNCTION(ConstructSArmorInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("SArmorInfo", asBEHAVE_CONSTRUCT, "void f(const SArmorInfo& in)", asFUNCTION(ConstructCopySArmorInfo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("SArmorInfo", asBEHAVE_DESTRUCT, "void f()", asFUNCTION(DestructSArmorInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectMethod("SArmorInfo", "SArmorInfo &opAssign(const SArmorInfo &in)", asFUNCTION(AssignSArmorInfoToSArmorInfo), asCALL_CDECL_OBJFIRST); assert( r >= 0 );
-+	r = engine->RegisterObjectMethod("SArmorInfo", "void AddAir(int)", asFUNCTION(AddAirArmor), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectMethod("SArmorInfo", "void AddSurface(int)", asFUNCTION(AddSurfaceArmor), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectMethod("SArmorInfo", "void AddWater(int)", asFUNCTION(AddWaterArmor), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectType("SCategoryInfo", sizeof(SInitInfo::SCategoryInfo), asOBJ_VALUE | asGetTypeTraits<SInitInfo::SCategoryInfo>()); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("SCategoryInfo", asBEHAVE_CONSTRUCT, "void f()", asFUNCTION(ConstructSCategoryInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("SCategoryInfo", asBEHAVE_CONSTRUCT, "void f(const SCategoryInfo& in)", asFUNCTION(ConstructCopySCategoryInfo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("SCategoryInfo", asBEHAVE_DESTRUCT, "void f()", asFUNCTION(DestructSCategoryInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectMethod("SCategoryInfo", "SCategoryInfo &opAssign(const SCategoryInfo &in)", asFUNCTION(AssignSCategoryInfoToSCategoryInfo), asCALL_CDECL_OBJFIRST); assert( r >= 0 );
-+	r = engine->RegisterObjectProperty("SCategoryInfo", "string air", asOFFSET(SInitInfo::SCategoryInfo, air)); ASSERT(r >= 0);
-+	r = engine->RegisterObjectProperty("SCategoryInfo", "string land", asOFFSET(SInitInfo::SCategoryInfo, land)); ASSERT(r >= 0);
-+	r = engine->RegisterObjectProperty("SCategoryInfo", "string water", asOFFSET(SInitInfo::SCategoryInfo, water)); ASSERT(r >= 0);
-+	r = engine->RegisterObjectProperty("SCategoryInfo", "string bad", asOFFSET(SInitInfo::SCategoryInfo, bad)); ASSERT(r >= 0);
-+	r = engine->RegisterObjectProperty("SCategoryInfo", "string good", asOFFSET(SInitInfo::SCategoryInfo, good)); ASSERT(r >= 0);
-+	r = engine->RegisterObjectType("SInitInfo", sizeof(SInitInfo), asOBJ_VALUE | asGetTypeTraits<SInitInfo>()); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("SInitInfo", asBEHAVE_CONSTRUCT, "void f()", asFUNCTION(ConstructSInitInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("SInitInfo", asBEHAVE_CONSTRUCT, "void f(const SInitInfo& in)", asFUNCTION(ConstructCopySInitInfo), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectBehaviour("SInitInfo", asBEHAVE_DESTRUCT, "void f()", asFUNCTION(DestructSInitInfo), asCALL_CDECL_OBJLAST); ASSERT(r >= 0);
-+	r = engine->RegisterObjectProperty("SInitInfo", "SArmorInfo armor", asOFFSET(SInitInfo, armor)); ASSERT(r >= 0);
-+	r = engine->RegisterObjectProperty("SInitInfo", "SCategoryInfo category", asOFFSET(SInitInfo, category)); ASSERT(r >= 0);
-+	r = engine->RegisterObjectProperty("SInitInfo", "array<string>@ profile", asOFFSET(SInitInfo, profile)); ASSERT(r >= 0);
-+//	r = engine->EndConfigGroup(); ASSERT(r >= 0);
-+
-+	folderName = profile;
-+	if (!script->Load(CScriptManager::initName.c_str(), folderName, CScriptManager::initName + ".as")) {
-+		return false;
-+	}
-+	asIScriptModule* mod = script->GetEngine()->GetModule(CScriptManager::initName.c_str());
-+	r = mod->SetDefaultNamespace("Init"); ASSERT(r >= 0);
-+	asIScriptFunction* init = script->GetFunc(mod, "SInitInfo AiInit()");
-+
-+	if (init != nullptr) {
-+		asIScriptContext* ctx = script->PrepareContext(init);
-+		SInitInfo* result = script->Exec(ctx) ? (SInitInfo*)ctx->GetReturnObject() : nullptr;
-+		if (result != nullptr) {
-+			outArmor = result->armor;
-+			if (outArmor.airTypes.empty()) {
-+				outArmor.airTypes.push_back(0);  // default
-+			}
-+			if (outArmor.surfTypes.empty()) {
-+				outArmor.surfTypes.push_back(0);  // default
-+			}
-+			if (outArmor.waterTypes.empty()) {
-+				outArmor.waterTypes.push_back(0);  // default
-+			}
-+
-+			Game* game = circuit->GetGame();
-+			circuit->category.air = game->GetCategoriesFlag(result->category.air.c_str());
-+			circuit->category.land = game->GetCategoriesFlag(result->category.land.c_str());
-+			circuit->category.water = game->GetCategoriesFlag(result->category.water.c_str());
-+			circuit->category.bad = game->GetCategoriesFlag(result->category.bad.c_str());
-+			circuit->category.good = game->GetCategoriesFlag(result->category.good.c_str());
-+
-+			if (result->profile != nullptr) {
-+				for (unsigned j = 0; j < result->profile->GetSize(); ++j) {
-+					outCfgParts.push_back(*(std::string*)result->profile->At(j));
-+				}
-+			}
-+		}
-+		// NOTE: Init context shouldn't be used again, hence release;
-+		//       assuming it contains references to unused types.
-+		script->ReleaseContext(ctx);
-+	}
-+
-+	mod->Discard();
-+	// NOTE: destroys "array<T>". "main" should be registered and loaded first,
-+	//       then "array<T>" will be in defaultGroup. But main-first is not a viable option.
-+	//       And re-creating CScriptManager is not worth the effort.
-+//	r = script->GetEngine()->RemoveConfigGroup(CScriptManager::initName.c_str()); ASSERT(r >= 0);
-+	return true;
  }
  
- void CInitScript::RegisterMgr()
-@@ -723,6 +3882,37 @@ void CInitScript::RegisterMgr()
+ CInitScript::~CInitScript()
+@@ -703,6 +3882,37 @@ void CInitScript::RegisterMgr()
  	r = engine->RegisterObjectMethod("CEnemyManager", "float GetEnemyThreat(Type) const", asMETHODPR(CEnemyManager, GetEnemyThreat, (CCircuitDef::RoleT) const, float), asCALL_THISCALL); ASSERT(r >= 0);
  	r = engine->RegisterObjectProperty("CEnemyManager", "const float mobileThreat", asOFFSET(CEnemyManager, mobileThreat)); ASSERT(r >= 0);
  	r = engine->RegisterObjectMethod("CEnemyManager", "float GetEnemyCost(Type) const", asMETHOD(CEnemyManager, GetEnemyCost), asCALL_THISCALL); ASSERT(r >= 0);
@@ -18549,7 +18436,7 @@ index 28ae5718..f98c3b72 100644
  	r = engine->RegisterObjectProperty("CEnemyManager", "float maxAAThreat", asOFFSET(CEnemyManager, maxAAThreat)); ASSERT(r >= 0);
  
  	CThreatMap* thrMap = circuit->GetThreatMap();
-@@ -738,12 +3928,39 @@ bool CInitScript::Init()
+@@ -718,12 +3928,39 @@ bool CInitScript::Init()
  	}
  
  	asIScriptModule* mod = script->GetEngine()->GetModule(CScriptManager::mainName.c_str());
@@ -18589,7 +18476,7 @@ index 28ae5718..f98c3b72 100644
  	asIScriptFunction* main = script->GetFunc(mod, "void AiMain()");
  	if (main == nullptr) {
  		return false;
-@@ -760,9 +3977,43 @@ void CInitScript::Update()
+@@ -740,9 +3977,43 @@ void CInitScript::Update()
  	if (mainInfo.update == nullptr) {
  		return;
  	}
@@ -18633,73 +18520,30 @@ index 28ae5718..f98c3b72 100644
  }
  
  void CInitScript::LuaMessage(const char* inData)
-@@ -788,66 +4039,53 @@ void CInitScript::UnitFinished(CCircuitUnit* unit)
+@@ -768,6 +4039,17 @@ void CInitScript::UnitFinished(CCircuitUnit* unit)
  	script->ReturnContext(ctx);
  }
  
--void CInitScript::UnitDestroyed(CCircuitUnit* unit)
 +void CInitScript::UnitGiven(CCircuitUnit* unit)
- {
--	if (mainInfo.unitDestroyed == nullptr) {
++{
 +	if (mainInfo.unitGiven == nullptr) {
- 		return;
- 	}
--	asIScriptContext* ctx = script->PrepareContext(mainInfo.unitDestroyed);
-+	asIScriptContext* ctx = script->PrepareContext(mainInfo.unitGiven);
- 	ctx->SetArgObject(0, unit);
- 	script->Exec(ctx);
- 	script->ReturnContext(ctx);
- }
- 
--template <class T>
--void CInitScript::RegisterIUnitTask(asIScriptEngine* engine, const char* cls)
--{
--	int r;
--	r = engine->RegisterObjectType(cls, 0, asOBJ_REF); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour(cls, asBEHAVE_ADDREF, "void f()", asMETHODPR(IRefCounter, AddRef, (), int), asCALL_THISCALL); ASSERT(r >= 0);
--	r = engine->RegisterObjectBehaviour(cls, asBEHAVE_RELEASE, "void f()", asMETHODPR(IRefCounter, Release, (), int), asCALL_THISCALL); ASSERT(r >= 0);
--//	r = engine->RegisterObjectMethod(cls, "int GetRefCount() const", asMETHODPR(IRefCounter, GetRefCount, () const, int), asCALL_THISCALL); ASSERT(r >= 0);
--
--	r = engine->RegisterObjectMethod(cls, "Type GetType() const", asMETHODPR(T, GetType, () const, IUnitTask::Type), asCALL_THISCALL); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod(cls, "array<CCircuitUnit@>@ GetUnits() const", asFUNCTION(IUnitTask_GetUnits), asCALL_CDECL_OBJFIRST); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod(cls, "void Abort()", asMETHOD(T, Abort), asCALL_THISCALL); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod(cls, "void Done()", asMETHOD(T, Done), asCALL_THISCALL); ASSERT(r >= 0);
--}
--
--template <class T>
--void CInitScript::RegisterIBuilderTask(asIScriptEngine* engine, const char* cls)
--{
--	RegisterIUnitTask<T>(engine, cls);
--	RegisterCast<IUnitTask, T>(engine, "IUnitTask", cls);
--	int r;
--	r = engine->RegisterObjectMethod(cls, "Type GetBuildType() const", asMETHODPR(T, GetBuildType, () const, IBuilderTask::BuildType), asCALL_THISCALL); ASSERT(r >= 0);
--	r = engine->RegisterObjectMethod(cls, "const AIFloat3& GetBuildPos() const", asMETHODPR(T, GetPosition, () const, const AIFloat3&), asCALL_THISCALL); ASSERT(r >= 0);
--	r = engine->RegisterObjectProperty(cls, "CCircuitDef@ const buildDef", asOFFSET(T, buildDef)); ASSERT(r >= 0);
--	r = engine->RegisterObjectProperty(cls, "CCircuitUnit@ const target", asOFFSET(T, target)); ASSERT(r >= 0);
--}
--
--template <class T>
--void CInitScript::RegisterIFighterTask(asIScriptEngine* engine, const char* cls)
-+void CInitScript::UnitDestroyed(CCircuitUnit* unit)
- {
--	RegisterIUnitTask<T>(engine, cls);
--	RegisterCast<IUnitTask, T>(engine, "IUnitTask", cls);
--	int r = engine->RegisterObjectMethod(cls, "Type GetFightType() const", asMETHODPR(T, GetFightType, () const, IFighterTask::FightType), asCALL_THISCALL); ASSERT(r >= 0);
-+	if (mainInfo.unitDestroyed == nullptr) {
 +		return;
 +	}
-+	asIScriptContext* ctx = script->PrepareContext(mainInfo.unitDestroyed);
++	asIScriptContext* ctx = script->PrepareContext(mainInfo.unitGiven);
 +	ctx->SetArgObject(0, unit);
 +	script->Exec(ctx);
 +	script->ReturnContext(ctx);
++}
++
+ void CInitScript::UnitDestroyed(CCircuitUnit* unit)
+ {
+ 	if (mainInfo.unitDestroyed == nullptr) {
+@@ -779,6 +4061,33 @@ void CInitScript::UnitDestroyed(CCircuitUnit* unit)
+ 	script->ReturnContext(ctx);
  }
  
--void CInitScript::RegisterCSuperTask(asIScriptEngine* engine)
 +void CInitScript::UnitDestroyedBy(CCircuitUnit* unit, CCircuitDef* attackerDef)
- {
--	RegisterIFighterTask<CSuperTask>(engine, "CSuperTask");
--	RegisterCast<IFighterTask, CSuperTask>(engine, "IFighterTask", "CSuperTask");
--	int r = engine->RegisterObjectMethod("CSuperTask", "void SetTargetPos(const AIFloat3& in)", asMETHOD(CSuperTask, SetTargetPos), asCALL_THISCALL); ASSERT(r >= 0);
++{
 +	// attackerDef may be null: a shooter out of sight; the script names it from
 +	// the weapon that last hit the unit.
 +	if ((mainInfo.unitDestroyedBy == nullptr) || (unit == nullptr)) {
@@ -18710,16 +18554,10 @@ index 28ae5718..f98c3b72 100644
 +	ctx->SetArgObject(1, attackerDef);
 +	script->Exec(ctx);
 +	script->ReturnContext(ctx);
- }
- 
--void CInitScript::RegisterUnitTasks(asIScriptEngine* engine)
++}
++
 +void CInitScript::EnemyDestroyed(CCircuitDef* edef, const springai::AIFloat3& pos, bool byUs)
- {
--	gUnitArrayType = engine->GetTypeInfoByDecl("array<CCircuitUnit@>");
--	RegisterIUnitTask<IUnitTask>(engine, "IUnitTask");
--	RegisterIBuilderTask<IBuilderTask>(engine, "IBuilderTask");
--	RegisterIFighterTask<IFighterTask>(engine, "IFighterTask");
--	RegisterCSuperTask(engine);
++{
 +	if ((mainInfo.enemyDestroyed == nullptr) || (edef == nullptr)) {
 +		return;
 +	}
@@ -18729,10 +18567,12 @@ index 28ae5718..f98c3b72 100644
 +	ctx->SetArgByte(2, byUs ? 1 : 0);
 +	script->Exec(ctx);
 +	script->ReturnContext(ctx);
- }
- 
++}
++
  CMaskHandler::TypeMask CInitScript::AddRole(const std::string& name, int actAsRole)
-@@ -973,7 +4211,7 @@ void CInitScript::Run(asIScriptFunction* exec, CScriptDictionary* arg)
+ {
+ 	CMaskHandler::TypeMask result = circuit->GetGameAttribute()->GetRoleMasker().GetTypeMask(name);
+@@ -902,7 +4211,7 @@ void CInitScript::Run(asIScriptFunction* exec, CScriptDictionary* arg)
  			}
  			script->ReturnContext(ctx);
  		});
@@ -18742,10 +18582,10 @@ index 28ae5718..f98c3b72 100644
  
  } // namespace circuit
 diff --git a/src/circuit/script/InitScript.h b/src/circuit/script/InitScript.h
-index 9c7be61b..931f945f 100644
+index fe8097b2..931f945f 100644
 --- a/src/circuit/script/InitScript.h
 +++ b/src/circuit/script/InitScript.h
-@@ -16,12 +16,12 @@
+@@ -16,6 +16,7 @@
  
  #include <string>
  #include <map>
@@ -18753,18 +18593,7 @@ index 9c7be61b..931f945f 100644
  
  namespace springai {
  	class AIFloat3;
- }
- 
--class asIScriptEngine;
- class asIScriptContext;
- class asIScriptFunction;
- class CScriptArray;
-@@ -57,25 +57,19 @@ public:
- 	bool InitConfig(const std::string& profile,
- 			std::vector<std::string>& outCfgParts, CCircuitDef::SArmorInfo& outArmor);
- 
--	void RegisterCore();
- 	void RegisterMgr();
+@@ -60,9 +61,13 @@ public:
  	bool Init() override;
  	// script hooks
  	void Update();
@@ -18777,19 +18606,8 @@ index 9c7be61b..931f945f 100644
 +	void EnemyDestroyed(CCircuitDef* edef, const springai::AIFloat3& pos, bool byUs);
  
  private:
--	template <class T>
--	static void RegisterIUnitTask(asIScriptEngine* engine, const char* cls);
--	template <class T>
--	static void RegisterIBuilderTask(asIScriptEngine* engine, const char* cls);
--	template <class T>
--	static void RegisterIFighterTask(asIScriptEngine* engine, const char* cls);
--	static void RegisterCSuperTask(asIScriptEngine* engine);
--	static void RegisterUnitTasks(asIScriptEngine* engine);
--
  	CMaskHandler::TypeMask AddRole(const std::string& name, int actAsRole);
- 
- 	void Log(const std::string& msg) const;
-@@ -85,7 +79,12 @@ private:
+@@ -74,7 +79,12 @@ private:
  	int Dice(const CScriptArray* array) const;
  	template<typename T> T Min(T l, T r) const { return std::min(l, r); }
  	template<typename T> T Max(T l, T r) const { return std::max(l, r); }
@@ -18803,7 +18621,7 @@ index 9c7be61b..931f945f 100644
  
  	void SendMessage(const std::string& msg, int toTeamId = -1);
  	void ReceiveMessage(const std::string& msg, int fromTeamId);
-@@ -93,12 +92,26 @@ private:
+@@ -82,12 +92,26 @@ private:
  	void Run(asIScriptFunction* exec, CScriptDictionary* arg);
  
  	CCircuitAI* circuit;
@@ -18830,7 +18648,7 @@ index 9c7be61b..931f945f 100644
  		asIScriptFunction* luaMessage = nullptr;
  		asIScriptFunction* receiveMessage = nullptr;
  	} mainInfo;
-@@ -107,6 +120,10 @@ private:
+@@ -96,6 +120,10 @@ private:
  	std::map<asIScriptContext*, CScriptDictionary*> takenContexts;
  };
  
@@ -19640,7 +19458,7 @@ index b0cbe19d..5bab20e9 100644
 +
  } // namespace circuit
 diff --git a/src/circuit/setup/SetupData.h b/src/circuit/setup/SetupData.h
-index 66b8c225..5d7f4c8b 100644
+index 66b8c225..015d74db 100644
 --- a/src/circuit/setup/SetupData.h
 +++ b/src/circuit/setup/SetupData.h
 @@ -39,7 +39,15 @@ public:
@@ -19753,7 +19571,7 @@ index 3df26d7e..2c246266 100644
  		config = ReadConfig(dirname, profile, parts, true);
  		if (config != nullptr) {
 diff --git a/src/circuit/setup/SetupManager.h b/src/circuit/setup/SetupManager.h
-index 4863ac91..20800371 100644
+index 4863ac91..b13bd5c0 100644
 --- a/src/circuit/setup/SetupManager.h
 +++ b/src/circuit/setup/SetupManager.h
 @@ -78,6 +78,7 @@ public:
@@ -21393,7 +21211,7 @@ index 275db3ae..2c41c86b 100644
  #ifdef DEBUG_VIS
  public:
 diff --git a/src/circuit/task/builder/BuilderTask.cpp b/src/circuit/task/builder/BuilderTask.cpp
-index bc8ff11b..28de9c58 100644
+index bc8ff11b..1c20ca3a 100644
 --- a/src/circuit/task/builder/BuilderTask.cpp
 +++ b/src/circuit/task/builder/BuilderTask.cpp
 @@ -13,6 +13,7 @@
@@ -22889,7 +22707,7 @@ index bc8ff11b..28de9c58 100644
  		unit->GetTravelAct()->StateFinish();
  	}
  }
-@@ -632,232 +1830,263 @@ CAllyUnit* IBuilderTask::FindSameAlly(CCircuitUnit* builder, const std::vector<U
+@@ -632,232 +1830,324 @@ CAllyUnit* IBuilderTask::FindSameAlly(CCircuitUnit* builder, const std::vector<U
  	return nullptr;
  }
  
@@ -23014,16 +22832,16 @@ index bc8ff11b..28de9c58 100644
 +			auto [cand, isTeam] = circuit->GetTeamOrAllyUnit(u);
 +			if (cand == nullptr) {
 +				continue;
- 			}
--			if (isValid) {
--				circuit->GetBuilderManager()->Enqueue(TaskB::Common(IBuilderTask::BuildType::ENERGY,
--						IBuilderTask::Priority::NORMAL, energyDef, buildPos, SQUARE_SIZE * 8.0f, true));
++			}
 +			CCircuitDef* cd = cand->GetCircuitDef();
 +			if ((cd == nullptr) || cd->IsMobile() || !cd->IsBuilder() || !cd->GetDef()->IsBuilder()
 +				|| cd->GetBuildOptions().empty())
 +			{
 +				continue;
  			}
+-			if (isValid) {
+-				circuit->GetBuilderManager()->Enqueue(TaskB::Common(IBuilderTask::BuildType::ENERGY,
+-						IBuilderTask::Priority::NORMAL, energyDef, buildPos, SQUARE_SIZE * 8.0f, true));
 +			Door dr;
 +			dr.fx = 0.f; dr.fz = 0.f;
 +			switch (u->GetBuildingFacing()) {
@@ -23032,7 +22850,7 @@ index bc8ff11b..28de9c58 100644
 +				case UNIT_FACING_EAST:  dr.fx = 1.f; break;
 +				case UNIT_FACING_NORTH: dr.fz = -1.f; break;
 +				case UNIT_FACING_WEST:  dr.fx = -1.f; break;
-+			}
+ 			}
 +			const float usz = std::max(cd->GetDef()->GetXSize(), cd->GetDef()->GetZSize()) * SQUARE_SIZE;
 +			const AIFloat3& up = cand->GetPos(circuit->GetLastFrame());
 +			dr.x = up.x; dr.z = up.z; dr.uh = usz * 0.5f; dr.len = 2.f * usz;
@@ -23156,48 +22974,36 @@ index bc8ff11b..28de9c58 100644
 -//			}
 -//		}
 -	}
-+void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, float searchRadius)
-+{
-+	FindFacing(pos);
- 
+-
 -	if (chain->isTerra) {
 -		if (circuit->GetEconomyManager()->GetAvgMetalIncome() > 10) {
 -			circuit->GetBuilderManager()->Enqueue(TaskB::Terraform(IBuilderTask::Priority::HIGH, target));
-+	CCircuitAI* circuit = manager->GetCircuit();
-+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
-+	const bool dryOnly = !IsFixedSite(buildType) && circuit->HasLava();
-+	// NOT ON THE BUILDER'S OWN FEET (see SelfClearance): the search reads a
-+	// mobile unit as empty ground and hands back the square it is standing on,
-+	// which cannot be started until the builder has been pushed clear of it.
-+	// A spot site is exempt -- it is that vent or nothing.
-+	const float selfClear = IsSpotSite(buildType) ? 0.f : SelfClearance(builder, buildDef);
-+	auto makePredicate = [this, builder](bool aboveCrest, float selfBar) {
-+		return SitePredicate(builder, selfBar, aboveCrest);
++// Edge distance from def's footprint at p to the nearest of our buildings; -1 with none within reach.
++static float GapToOurs(CCircuitAI* circuit, CCircuitDef* def, int facing, const AIFloat3& p, float reach)
++{
++	auto half = [](CCircuitDef* d, int f) {
++		const float x = float(d->GetFootX()) * SQUARE_SIZE, z = float(d->GetFootZ()) * SQUARE_SIZE;
++		return ((f & 1) != 0) ? std::make_pair(z, x) : std::make_pair(x, z);
 +	};
-+	// ABOVE THE HIGH-WATER MARK FIRST. The submerged veto only refuses ground
-+	// the tide is on RIGHT NOW, so at low tide the whole basin reads dry and
-+	// the farm fills it, to burn on the next climb. The crest is the mark it
-+	// has proven it reaches; the farm takes ground over that when any exists,
-+	// and falls back to the ordinary search when none does -- returning
-+	// nothing here releases the builder to a FallbackTask, which is how
-+	// forward defence quietly went unstaffed once already.
-+	auto search = [&](float selfBar) {
-+		CTerrainManager::TerrainPredicate predicate = makePredicate(dryOnly, selfBar);
-+		AIFloat3 s = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate);
-+		if (dryOnly && !utils::is_valid(s)) {
-+			CTerrainManager::TerrainPredicate wet = makePredicate(false, selfBar);
-+			s = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, wet);
++	const auto [hx, hz] = half(def, facing);
++	const int frame = circuit->GetLastFrame();
++	float gap = -1.f;
++	const auto& ids = circuit->GetCallback()->GetFriendlyUnitIdsIn(p, reach, false);
++	for (ICoreUnit::Id id : ids) {
++		CCircuitUnit* u = circuit->GetTeamUnit(id);
++		if ((u == nullptr) || u->GetCircuitDef()->IsMobile()) {
++			continue;
++		}
++		const auto [ux, uz] = half(u->GetCircuitDef(), u->GetUnit()->GetBuildingFacing());
++		const AIFloat3& up = u->GetPos(frame);
++		const float g = std::max(0.f, std::max(std::fabs(up.x - p.x) - hx - ux, std::fabs(up.z - p.z) - hz - uz));
++		if ((gap < 0.f) || (g < gap)) {
++			gap = g;
  		}
-+		return s;
-+	};
-+	AIFloat3 site = search(selfClear);
-+	// Nowhere in reach BUT under our own feet: take it and step aside, exactly
-+	// as before. Returning nothing here releases the builder to a FallbackTask,
-+	// which is how forward defence quietly went unstaffed once already.
-+	if ((selfClear > 0.f) && !utils::is_valid(site)) {
-+		site = search(0.f);
  	}
--
++	return gap;
++}
+ 
 -	if (!chain->hub.empty()) {
 -		// TODO: Implement BuildWait action - semaphore for group of tasks / task's queue
 -		// FIXME: Using builder's def because MaxSlope is not provided by engine's interface for buildings!
@@ -23208,7 +23014,29 @@ index bc8ff11b..28de9c58 100644
 -
 -		for (auto& queue : chain->hub) {
 -			IBuilderTask* parent = nullptr;
--
++// Moving off the builder's own feet can open a strip beside a neighbour that nothing will ever fill. The step aside
++// (its share of the build) against the strip (its share of the footprint; a whole slot is no strip, the next fills it).
++static bool StepBeatsStrip(CCircuitAI* circuit, CCircuitUnit* builder, CCircuitDef* def, int facing,
++		const AIFloat3& under, const AIFloat3& moved, float selfClear)
++{
++	CCircuitDef* bdef = builder->GetCircuitDef();
++	if ((bdef->GetSpeed() < 1.f) || (bdef->GetWorkerTime() < 1.f) || (def->GetBuildTime() < 1.f)) {
++		return false;
++	}
++	const float width = float(std::max(def->GetFootX(), def->GetFootZ())) * SQUARE_SIZE * 2;
++	const float reach = width * 2.f;
++	const float was = GapToOurs(circuit, def, facing, under, reach);
++	if (was < 0.f) {
++		return false;
++	}
++	const float now = GapToOurs(circuit, def, facing, moved, reach);
++	const float slots = std::max(0.f, ((now < 0.f) ? width : now) - was) / width;
++	const float strip = slots - std::floor(slots);
++	const float stepSec = std::max(0.f, selfClear - under.distance2D(builder->GetPos(circuit->GetLastFrame())))
++			/ bdef->GetSpeed();
++	return stepSec * bdef->GetWorkerTime() < strip * def->GetBuildTime();
++}
+ 
 -			for (const SBuildInfo& bi : queue) {
 -				if (!bi.cdef->IsAvailable(circuit->GetLastFrame())
 -					|| !terrainMgr->GetImmobileTypeById(bi.cdef->GetImmobileId())->typeUsable)
@@ -23272,7 +23100,10 @@ index bc8ff11b..28de9c58 100644
 -				if (!isValid) {
 -					continue;
 -				}
--
++void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, float searchRadius)
++{
++	FindFacing(pos);
+ 
 -				AIFloat3 offset = bi.offset;
 -				if (bi.direction != SBuildInfo::Direction::NONE) {
 -					switch (facing) {
@@ -23288,6 +23119,52 @@ index bc8ff11b..28de9c58 100644
 -						case UNIT_FACING_WEST:
 -							offset = AIFloat3(-offset.z, 0.f, offset.x);
 -							break;
++	CCircuitAI* circuit = manager->GetCircuit();
++	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
++	const bool dryOnly = !IsFixedSite(buildType) && circuit->HasLava();
++	// NOT ON THE BUILDER'S OWN FEET (see SelfClearance): the search reads a
++	// mobile unit as empty ground and hands back the square it is standing on,
++	// which cannot be started until the builder has been pushed clear of it.
++	// A spot site is exempt -- it is that vent or nothing.
++	float selfClear = IsSpotSite(buildType) ? 0.f : SelfClearance(builder, buildDef);
++	auto makePredicate = [this, builder](bool aboveCrest, float selfBar) {
++		return SitePredicate(builder, selfBar, aboveCrest);
++	};
++	// ABOVE THE HIGH-WATER MARK FIRST. The submerged veto only refuses ground
++	// the tide is on RIGHT NOW, so at low tide the whole basin reads dry and
++	// the farm fills it, to burn on the next climb. The crest is the mark it
++	// has proven it reaches; the farm takes ground over that when any exists,
++	// and falls back to the ordinary search when none does -- returning
++	// nothing here releases the builder to a FallbackTask, which is how
++	// forward defence quietly went unstaffed once already.
++	auto search = [&](float selfBar) {
++		CTerrainManager::TerrainPredicate predicate = makePredicate(dryOnly, selfBar);
++		AIFloat3 s = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate);
++		if (dryOnly && !utils::is_valid(s)) {
++			CTerrainManager::TerrainPredicate wet = makePredicate(false, selfBar);
++			s = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, wet);
++		}
++		return s;
++	};
++	AIFloat3 site = search(selfClear);
++	// Nowhere in reach BUT under our own feet: take it and step aside, exactly
++	// as before. Returning nothing here releases the builder to a FallbackTask,
++	// which is how forward defence quietly went unstaffed once already.
++	if ((selfClear > 0.f) && !utils::is_valid(site)) {
++		site = search(0.f);
++	} else if ((selfClear > 0.f)
++		&& (pos.distance2D(builder->GetPos(circuit->GetLastFrame())) < selfClear + pos.distance2D(site)))
++	{
++		const AIFloat3 under = search(0.f);
++		if (utils::is_valid(under) && (under.SqDistance2D(site) > 1.f)
++			&& StepBeatsStrip(circuit, builder, buildDef, facing, under, site, selfClear))
++		{
++			circuit->LOG("apex: site-underfoot t=%i %s kept=%.0f,%.0f not=%.0f,%.0f",
++					circuit->GetTeamId(), buildDef->GetDef()->GetName(), under.x, under.z, site.x, site.z);
++			site = under;
++			selfClear = 0.f;
++		}
++	}
 +	// EVERY BUILD, not only the lattice walk: nano turrets and converter
 +	// yards come through here and closed the commander's pocket in every
 +	// gate game after the ring walk learned the rule. The chosen site is
@@ -33641,10 +33518,10 @@ index 4ccb77bc..82f07844 100644
  	}
  
 diff --git a/src/circuit/task/static/SuperTask.cpp b/src/circuit/task/static/SuperTask.cpp
-index 1122a04e..fe3d3d35 100644
+index e19de07e..fe3d3d35 100644
 --- a/src/circuit/task/static/SuperTask.cpp
 +++ b/src/circuit/task/static/SuperTask.cpp
-@@ -9,29 +9,107 @@
+@@ -9,21 +9,102 @@
  #include "task/fighter/SquadTask.h"
  #include "map/InfluenceMap.h"
  #include "module/MilitaryManager.h"
@@ -33667,9 +33544,8 @@ index 1122a04e..fe3d3d35 100644
 +#include "Log.h"
  #include "Lua.h"
  
--#include <format>
 +#include <algorithm>
- 
++
  namespace circuit {
  
  using namespace springai;
@@ -33748,13 +33624,7 @@ index 1122a04e..fe3d3d35 100644
  
  CSuperTask::CSuperTask(ITaskModule* mgr)
  		: IFighterTask(mgr, IFighterTask::FightType::SUPER, 1.f)
- 		, targetFrame(0)
- 		, targetPos(-RgtVector)
--		, isTargetOverride(false)
- {
- }
- 
-@@ -70,6 +148,58 @@ void CSuperTask::Update()
+@@ -67,6 +148,58 @@ void CSuperTask::Update()
  	}
  
  	CCircuitDef* cdef = unit->GetCircuitDef();
@@ -33813,19 +33683,17 @@ index 1122a04e..fe3d3d35 100644
  	if (cdef->IsHoldFire()) {
  		if (targetFrame + (cdef->GetReloadTime() + TARGET_DELAY) > frame) {
  			if ((State::ENGAGE == state) && (targetFrame + TARGET_DELAY <= frame)) {
-@@ -84,8 +214,9 @@ void CSuperTask::Update()
+@@ -81,10 +214,23 @@ void CSuperTask::Update()
  		return;
  	}
  
--	if (isTargetOverride) {
--		ExecuteAttack(unit);
 +	// apex: a cannon shoots buildings, never units (apexearth 2026-09-30).
 +	if (!cdef->IsAttrStock()) {
 +		AimAtStructure(unit, frame);
- 		return;
- 	}
- 
-@@ -93,6 +224,13 @@ void CSuperTask::Update()
++		return;
++	}
++
+ 	CInfluenceMap* inflMap = circuit->GetInflMap();
  	CMilitaryManager* militaryMgr = circuit->GetMilitaryManager();
  	const float maxSqRange = SQUARE(cdef->GetMaxRange());
  	const float sqAoe = SQUARE(cdef->GetAoe() * 1.25f);
@@ -33839,7 +33707,7 @@ index 1122a04e..fe3d3d35 100644
  	float cost = 0.f;
  	int groupIdx = -1;
  	const std::array<const std::set<IFighterTask*>*, 3> avoidTasks = {  // NOTE: ISquadTask only
-@@ -100,16 +238,47 @@ void CSuperTask::Update()
+@@ -92,16 +238,47 @@ void CSuperTask::Update()
  		&militaryMgr->GetTasks(IFighterTask::FightType::AH),
  		&militaryMgr->GetTasks(IFighterTask::FightType::AA),
  	};
@@ -33895,7 +33763,7 @@ index 1122a04e..fe3d3d35 100644
  				}
  			}
  		}
-@@ -131,11 +300,12 @@ void CSuperTask::Update()
+@@ -123,11 +300,12 @@ void CSuperTask::Update()
  	if (cdef->IsHoldFire() || (State::ROAM == state)) {
  		for (unsigned i = 0; i < groups.size(); ++i) {
  			const CEnemyManager::SEnemyGroup& group = groups[i];
@@ -33911,7 +33779,7 @@ index 1122a04e..fe3d3d35 100644
  				groupIdx = i;
  			}
  		}
-@@ -149,11 +319,12 @@ void CSuperTask::Update()
+@@ -141,11 +319,12 @@ void CSuperTask::Update()
  			}
  			const AIFloat3& newVec = (group.pos - position).Normalize2D();
  			const float angleMod = M_PI / (2.f * (std::acos(targetVec.dot2D(newVec)) + 1e-2f));
@@ -33927,7 +33795,7 @@ index 1122a04e..fe3d3d35 100644
  				groupIdx = i;
  			}
  		}
-@@ -161,6 +332,11 @@ void CSuperTask::Update()
+@@ -153,6 +332,11 @@ void CSuperTask::Update()
  	const float maxCost = cdef->IsAttrStock() ? cdef->GetWeaponDef()->GetCostM() : cdef->GetCostM() * 0.01f;
  
  	if ((groupIdx < 0) || (cost < maxCost)) {
@@ -33939,13 +33807,10 @@ index 1122a04e..fe3d3d35 100644
  		TRY_UNIT(circuit, unit,
  			unit->CmdStop();
  		)
-@@ -212,40 +388,307 @@ void CSuperTask::Update()
+@@ -204,6 +388,17 @@ void CSuperTask::Update()
  		targetPos = GetTarget()->GetPos();
  		targetPos.y = circuit->GetMap()->GetElevationAt(targetPos.x, targetPos.z);
  
--		ExecuteAttack(unit);
--	}
--}
 +		// apex: claim this ground before any other silo evaluates it.
 +		militaryMgr->NoteSuperTarget(targetPos, frame);
 +		// apex: CSuperTask logged nothing at all, so a silo that never fired was
@@ -33956,38 +33821,19 @@ index 1122a04e..fe3d3d35 100644
 +				cdef->GetDef()->GetName(), unit->GetUnit()->GetStockpile(), cost, chosen.cost,
 +				chosen.roleCosts[ROLE_TYPE(STATIC)], MobileCost(chosen),
 +				IsBorderMass(chosen, inflMap, massMin) ? 1 : 0, targetPos.x, targetPos.z);
- 
--void CSuperTask::SetTargetPos(const AIFloat3& pos)
--{
--	SetTarget(nullptr);
--	targetFrame = 0;
--	isTargetOverride = utils::is_valid(pos);
--	if (isTargetOverride) {
--		targetPos = pos;
--		targetPos.y = manager->GetCircuit()->GetMap()->GetElevationAt(pos.x, pos.z);
-+		std::string cmd = (!cdef->IsAttrStock() || (unit->GetUnit()->GetStockpile() > 0)) ? "ai_super_fire:" : "ai_super_intention:";
-+		cmd += utils::int_to_string(unit->GetId()) + "/" + utils::int_to_string(targetPos.x) + "/" + utils::int_to_string(targetPos.z);
-+		circuit->GetLua()->CallRules(cmd.c_str(), cmd.size());
 +
-+		TRY_UNIT(circuit, unit,
-+			if (GetTarget()->IsInRadarOrLOS() && !circuit->IsCheating()) {
-+				unit->GetUnit()->Attack(GetTarget()->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
-+			} else {
-+				unit->CmdAttackGround(targetPos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
-+			}
-+		)
-+		targetFrame = frame;
-+		state = State::ENGAGE;
+ 		std::string cmd = (!cdef->IsAttrStock() || (unit->GetUnit()->GetStockpile() > 0)) ? "ai_super_fire:" : "ai_super_intention:";
+ 		cmd += utils::int_to_string(unit->GetId()) + "/" + utils::int_to_string(targetPos.x) + "/" + utils::int_to_string(targetPos.z);
+ 		circuit->GetLua()->CallRules(cmd.c_str(), cmd.size());
+@@ -220,4 +415,280 @@ void CSuperTask::Update()
  	}
  }
  
--void CSuperTask::ExecuteAttack(CCircuitUnit* unit)
 +// apex: a shield is worth the structures under it, because every shell aimed at
 +// them lands on it first.
 +void CSuperTask::AimAtStructure(CCircuitUnit* unit, int frame)
- {
- 	CCircuitAI* circuit = manager->GetCircuit();
--	const int frame = circuit->GetLastFrame();
++{
++	CCircuitAI* circuit = manager->GetCircuit();
 +	CCircuitDef* cdef = unit->GetCircuitDef();
 +	const float maxSqRange = SQUARE(cdef->GetMaxRange());
 +	targetFrame = frame;
@@ -34044,11 +33890,7 @@ index 1122a04e..fe3d3d35 100644
 +			}
 +		}
 +	}
- 
--	bool isFiring = !unit->GetCircuitDef()->IsAttrStock() || (unit->GetUnit()->GetStockpile() > 0);
--	std::string cmd = isFiring ? "ai_super_fire:" : "ai_super_intention:";
--	cmd += std::format("{}/{}/{}", unit->GetId(), int(targetPos.x), int(targetPos.z));
--	circuit->GetLua()->CallRules(cmd.c_str(), cmd.size());
++
 +	if (best == nullptr) {
 +		if (GetTarget() != nullptr || State::ENGAGE == state) {
 +			circuit->LOG("apex: lrpc idle %s structs=%i inRange=%i",
@@ -34061,7 +33903,7 @@ index 1122a04e..fe3d3d35 100644
 +		}
 +		return;
 +	}
- 
++
 +	const bool kept = (best == keep);
 +	SetTarget(best);
 +	targetPos = best->GetPos();
@@ -34070,20 +33912,17 @@ index 1122a04e..fe3d3d35 100644
 +			cdef->GetDef()->GetName(), best->GetCircuitDef()->GetDef()->GetName(), best->GetCost(),
 +			bestCover, best->GetCircuitDef()->IsShieldDef() ? 1 : 0, kept ? 1 : 0,
 +			(int)structs.size(), (int)cands.size(), targetPos.x, targetPos.z);
- 	TRY_UNIT(circuit, unit,
--		if (!isTargetOverride && GetTarget()->IsInRadarOrLOS() && !circuit->IsCheating()) {
--			unit->GetUnit()->Attack(GetTarget()->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
++	TRY_UNIT(circuit, unit,
 +		if (best->IsInRadarOrLOS() && !circuit->IsCheating()) {
 +			unit->GetUnit()->Attack(best->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
- 		} else {
- 			unit->CmdAttackGround(targetPos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
- 		}
- 	)
--	targetFrame = frame;
++		} else {
++			unit->CmdAttackGround(targetPos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
++		}
++	)
 +	orderFrame = frame;
- 	state = State::ENGAGE;
- }
- 
++	state = State::ENGAGE;
++}
++
 +// apex: what the Juno kills is a name list in unit_juno_damage.lua, not a stat:
 +// an advanced air plant carries a radar and took five Junos (his Glacier 2v2).
 +static bool IsJunoKill(const std::string& name)
@@ -34268,17 +34107,13 @@ index 1122a04e..fe3d3d35 100644
 +
  } // namespace circuit
 diff --git a/src/circuit/task/static/SuperTask.h b/src/circuit/task/static/SuperTask.h
-index 1fea49ef..74bb56e0 100644
+index 89b22472..74bb56e0 100644
 --- a/src/circuit/task/static/SuperTask.h
 +++ b/src/circuit/task/static/SuperTask.h
-@@ -23,14 +23,18 @@ public:
- 	virtual void Start(CCircuitUnit* unit) override;
+@@ -24,7 +24,16 @@ public:
  	virtual void Update() override;
  
--	void SetTargetPos(const springai::AIFloat3& pos);
--
  private:
--	void ExecuteAttack(CCircuitUnit* unit);
 +	void AimAtStructure(CCircuitUnit* unit, int frame);
 +	void AimLauncher(CCircuitUnit* unit, int frame);
 +
@@ -34286,14 +34121,12 @@ index 1fea49ef..74bb56e0 100644
 +	Launcher launcher = Launcher::UNKNOWN;
 +	float shotDmg = 0.f;
 +	int stockCap = 1;
- 
++
  	int targetFrame;
 +	int orderFrame = -1;
  	springai::AIFloat3 targetPos;
--	bool isTargetOverride;
  };
  
- } // namespace circuit
 diff --git a/src/circuit/terrain/TerrainData.cpp b/src/circuit/terrain/TerrainData.cpp
 index 8e35f245..a7b63ab9 100644
 --- a/src/circuit/terrain/TerrainData.cpp
@@ -35559,19 +35392,6 @@ index 67097de0..d752c7a6 100644
  
  #ifdef DEBUG_VIS
  private:
-diff --git a/src/circuit/terrain/path/MicroPather.cpp b/src/circuit/terrain/path/MicroPather.cpp
-index 5de63647..8221048d 100644
---- a/src/circuit/terrain/path/MicroPather.cpp
-+++ b/src/circuit/terrain/path/MicroPather.cpp
-@@ -811,7 +811,7 @@ int CMicroPather::FindBestPathToPointOnRadius(void* startNode, void* endNode,
- 	size_t indexEnd = (size_t)endNode;
- 	int y = indexEnd / mapSizeX;
- 	int x = indexEnd - y * mapSizeX;
--	std::vector<int> xend(2 * radius + 1);
-+	int xend[2 * radius + 1];
- 
- 	for (int a = 0; a < (2 * radius + 1); a++) {
- 		float z = a - radius;
 diff --git a/src/circuit/terrain/path/PathFinder.cpp b/src/circuit/terrain/path/PathFinder.cpp
 index aef6e1ed..bae05787 100644
 --- a/src/circuit/terrain/path/PathFinder.cpp
@@ -41459,18 +41279,6 @@ index 8e955a46..1b048fd1 100644
  	virtual void Update(CCircuitAI* circuit) = 0;
  	virtual void OnStart();
  	virtual void OnEnd();
-diff --git a/src/circuit/util/AvailList.h b/src/circuit/util/AvailList.h
-index cbc97e11..a410b435 100644
---- a/src/circuit/util/AvailList.h
-+++ b/src/circuit/util/AvailList.h
-@@ -14,7 +14,6 @@
- #include <vector>
- #include <unordered_map>
- #include <algorithm>
--#include <iterator>
- 
- namespace circuit {
- 
 diff --git a/src/circuit/util/ProcessClock.h b/src/circuit/util/ProcessClock.h
 new file mode 100644
 index 00000000..a0a2cf43
