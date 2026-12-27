@@ -4216,6 +4216,11 @@ const double PN_SLICE_US = 3000.0;
 const int PN_SLICE_EVERY = 10;
 int gPnRound = 0;
 int gPnRoundAt = -100000;
+// A ROUND RESTS AS LONG AS IT WORKED: the slice is always full, so a round the tick does not hold back starts the frame
+// the last one ends and the planner takes its whole slice of every tenth frame, 0.29 of the 0.49 ms a seat cost at
+// minute 20 (brj71, 12-27). Prices are as fresh when published; they are published half as often once a round is
+// longer than the tick.
+int gPnRoundLen = 0, gPnRoundPer = 0;
 int gPnPhase = 0;
 int gPnSub = 0;
 uint gPnCur = 0;
@@ -4241,8 +4246,9 @@ void PlannerWork()
 			return;
 		if (gPnPhase == 0) {
 			if (gPnSub == 0) {
-				if (ai.frame - gPnRoundAt < PN_TICK)
+				if (ai.frame - gPnRoundAt < ((2 * gPnRoundLen > PN_TICK) ? (2 * gPnRoundLen) : PN_TICK))
 					return;
+				gPnRoundPer = ai.frame - gPnRoundAt;
 				gPnRoundAt = ai.frame;
 				++gPnRound;
 				gPnAskSeen.deleteAll();
@@ -4350,8 +4356,10 @@ void PlannerWork()
 			} else {
 				gPnPhase = 0;
 				gPnCur = 0;
+				gPnRoundLen = ai.frame - gPnRoundAt;
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
+						+ " per=" + formatFloat(float(gPnRoundPer) / float(SECOND), "", 0, 1)
 						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + PnWalkLog());
 				PnLog();
 			}
