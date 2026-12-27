@@ -4310,7 +4310,8 @@ void PlannerWork()
 				gPnCur = 0;
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
-						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + PnWalkLog());
+						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + PnWalkLog()
+						+ " ceil=" + gPnCeilSkip + "/" + gPnCeilAsk);
 				PnLog();
 			}
 			Perf::Add("pn.release", _p);
@@ -4865,6 +4866,25 @@ int gPnSuperLogAt = 0;
 int gPnProtLogAt = 0;
 int gPnEcoDbgAt = 0;
 int gPnTechDbgAt = 0;
+// THE MOST A START CAN SCORE FOR A HAND STANDING THERE: its score with nothing held back, no risk and fully fed, which
+// every later term only lowers. An election scored every project in full, 44 a hand (PnScoreRaw 296k calls, a tenth
+// of all script time in the 12-27 profile); one that cannot beat the best found is skipped on its walk alone.
+int gPnCeilSkip = 0, gPnCeilAsk = 0;
+float PnStartCeil(PnProj@ p, const AIFloat3 &in at, float speed)
+{
+	Want@ w = p.w;
+	const float walk = (speed > 1.f) ? (at.distance2D(w.pos) / speed) : 60.f;
+	const float feedM = ((w.kind == WK_PLANT) || (w.kind == WK_TECH)) ? PlantFeedM(int(w.def.id)) : 0.f;
+	const float wait = walk + gPnQueueS + feedM / ((gPnBuildM > 1.f) ? gPnBuildM : 1.f);
+	if (!((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))) {
+		const float before = w.mCost + w.tCost;
+		return (before > 0.f) ? (p.sv * before / (before + walk * w.walkSlope + feedM)) : p.sv;
+	}
+	if (PnGroup(w.kind, w.spotId) == int(Brain::ARMY))
+		return p.rowM * PnEtaRef(wait) / (p.eta + wait) + p.dep;
+	return PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait) + p.svA + p.dep;
+}
+
 PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool startsOnly = false)
 {
 	const int ud = int(unit.circuitDef.id);
@@ -4886,6 +4906,10 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 			break;
 		if (p.gone || PnExcluded(p, uid))
 			continue;
+		if ((p.t is null) && (bestS > 0.f) && (++gPnCeilAsk > 0) && (PnStartCeil(p, at, speed) * leanMax <= bestS)) {
+			++gPnCeilSkip;
+			continue;
+		}
 		const bool can = unit.circuitDef.CanBuild(p.w.def);
 		if (p.t !is null) {
 			if (startsOnly)
