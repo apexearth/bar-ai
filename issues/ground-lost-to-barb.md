@@ -472,5 +472,7 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   1,084 to 650), minute-24 income 2,103 to 3,120 (ratio 0.67; brj87 0.66, brj83 0.55, brain 0.55); advanced
   extractors at minute 16 8 / 18 / 2 / 11 to their 10 / 6 / 8 / 8; army standing at minute 20 93k to 138k;
   buildings lost to the enemy in minutes 12-24 121k to 12k. Under pressure the tech seat's lab still stands at
-  about 10 and three seats build one. Four games do not separate 0.67 from 0.55: seeds 5-8 queued on the same
-  build.
+  about 10 and three seats build one. Seeds 5-8 on the same build: ahead 1 of 4 (s7 694 to 513), 1,713 to 2,464
+  (0.70); army standing at minute 20 77k to 113k; buildings lost to the enemy 106k to 25k. Merged to brain
+  (3f829591) on the eight games. Open: the tech seat's lab at 8-10 min under pressure (in s6 it never built
+  one) to their 7-8; army from minute 16; buildings lost after minute 12.
