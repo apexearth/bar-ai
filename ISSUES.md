@@ -19,9 +19,8 @@ converters' draw as need, so spare energy reads about zero. One seat also ordere
 16 to 24 with a fusion standing and the energy bank full.
 
 12-26, 12 games on Supreme Isthmus against v0.5.29: metal income at minute 20 was 568 against 459, and ours was ahead
-at minute 28 in 10 of 12. The check read what was ever built, not what stands, so its 29 against 33 is void; it now
-reads building positions and the 12 games are to be read again. In the three single games with the fix, 1.5-10 stand
-per seat after a fusion, and 0-3 from minute 30.
+at minute 28 in 10 of 12. 9.1 old generators stand per seat after a fusion against 14.8. In the two 40-minute games
+with the fix, 0-3 stand from minute 30.
 
 ### 2. Too few energy converters when energy is spare
 - [x] cause  - [x] check  - [x] fix  - [ ] measured
@@ -88,6 +87,8 @@ Allies gave at most 8. Two causes. The minimum number of constructors is multipl
 constructor network, whatever build power already stands (one seat had 3x what its income could feed). And a new
 constructor was priced at an equal share of the open extractor spots, which never falls to nothing, instead of at what
 one more would add.
+
+v0.5.29 has 58 a seat from minute 20 in those 12 games, and 68 with only the fixes for 1 and 2.
 
 The first fix, one 40-minute game: fewer from minute 10 to 20, but extractors at minute 10 fell from 43 to 36 for the
 side, and seats still ended with 27-143. Once the army target is met a basic lab is offered nothing but a constructor,
