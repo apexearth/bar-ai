@@ -15,6 +15,7 @@ const string TV_TT_RATE  = "ttrate";
 // other seat sends its income share of it out of its bank. The inflow counts in the seat's published rate and ready
 // time, so the others see the shared lab as the fast path it is.
 const string TV_TT_SHORT = "ttshort";
+const string TV_TT_SV    = "ttsv";
 const string TV_TT_PAID  = "ttpaid";
 const string TV_TT_INC   = "ttinc";
 const string TV_TT_OWN   = "ttown";   // every seat's own advanced lab: 2 standing, 1 coming, 0 none
@@ -41,6 +42,11 @@ float gTtPayRate = 0.f;
 float TeamTechPayRate()
 {
 	return gTtPayRate;
+}
+float gTtSv = 0.f;
+float TeamTechPaySv()
+{
+	return (TeamTechActive() && !TeamTechIsSeat()) ? ai.ReadTeamValue(TeamTechSeat(), TV_TT_SV, 0.f) : 0.f;
 }
 float gTtInflow = 0.f;
 float gTtExtraInc = 0.f;
@@ -450,6 +456,10 @@ void TeamTechTick()
 		if ((gap > 0.f) && (Eco::MCur() < 5.f * gap))
 			gTtShort = (gap < drain) ? gap : drain;
 		ai.PublishTeamValue(TV_TT_SHORT, gTtShort);
+		const float tsv = PnTechSv();
+		if (tsv > 0.f)
+			gTtSv = tsv;
+		ai.PublishTeamValue(TV_TT_SV, gTtSv);
 	} else if (TeamTechActive()) {
 		const float short = ai.ReadTeamValue(gTtSeat, TV_TT_SHORT, 0.f);
 		if (short > 0.f) {

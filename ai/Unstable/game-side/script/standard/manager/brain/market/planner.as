@@ -1209,15 +1209,12 @@ void PnQueue()
 	gPnBuildM = Eco::MInc() * keep;
 	// THE SHARE OWED TO THE TEAM'S TECH SEAT IS PAID AHEAD OF THE WORK WORTH LESS THAN IT: it is sent out of the bank,
 	// and a seat that hands every unit of income to its own frames has none (our seats had paid 40-356 metal by
-	// minute 15, v0.5.29's 1,100-4,600). What it buys is what this seat's own advanced lab would, so it ranks where
-	// that lab stands in the list and only the starts under it are priced on the feed it leaves. Taken off every
-	// start, a seat on 23 metal a second priced its extractors on none and built 2,900 in four minutes (12-28)
+	// minute 15, v0.5.29's 1,100-4,600). What it buys is the tech seat's lab and the upgrades behind it, so it ranks
+	// at the worth that seat publishes for them and only the starts under it are priced on the feed it leaves. Taken
+	// off every start, a seat on 23 metal a second priced its extractors on none and built 2,900 in four minutes;
+	// ranked at this seat's own unstarted lab it ranked nowhere, there being none on 140 of 150 rounds (12-28)
 	gPnPayRate = TeamTechPayRate();
-	gPnPaySv = 0.f;
-	for (uint i = 0; (gPnPayRate > 0.f) && (i < gPn.length()); ++i) {
-		if ((gPn[i].w.kind == WK_TECH) && (gPn[i].t is null) && (gPn[i].sv > gPnPaySv))
-			gPnPaySv = gPn[i].sv;
-	}
+	gPnPaySv = (gPnPayRate > 0.f) ? TeamTechPaySv() : 0.f;
 	if (gPnBuildM < 0.5f)
 		gPnBuildM = 0.5f;
 	// THE ENERGY THE LINES DRAW IS NOT THE CONSTRUCTORS' TO SPEND: read as income times their metal share, a start's
@@ -2318,6 +2315,15 @@ void PnLeftAt(float sv)
 	}
 }
 float gPnPayRate = 0.f, gPnPaySv = 0.f;
+float PnTechSv()
+{
+	float sv = 0.f;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		if (!gPn[i].gone && ((gPn[i].w.kind == WK_TECH) || (gPn[i].w.kind == WK_MEXUP)) && (gPn[i].sv > sv))
+			sv = gPn[i].sv;
+	}
+	return sv;
+}
 float PnFedM(int d, float sec, float sv)
 {
 	PnLeftAt(sv);
