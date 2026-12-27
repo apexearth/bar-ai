@@ -5894,11 +5894,12 @@ int PnTaskPulled(CCircuitUnit@ unit, IUnitTask@ t)
 	if ((t is null) || !PlannerOn())
 		return -1;
 	for (uint i = 0; i < gPn.length(); ++i) {
-		if (gPn[i].t is t) {
-			if (ExpandFarOn() && (gPn[i].w.kind == WK_MEX))
-				return -1;
+		// A CLAIM THE PLANNER GAVE IS THE PLANNER'S TO TAKE BACK: its leave test reprices the hand's project against
+		// the others every round. Left to the walker's hold as well, which drops a claim the moment its rate reads
+		// under the rate it was given at, 751 claims were dropped in four games, 460 of them on spots no enemy could
+		// reach, and a dropped claim ends its project failed: 50 done to 360 failed after minute 12 (12-28)
+		if (gPn[i].t is t)
 			return PnSitePulled(unit, gPn[i]) ? 1 : 0;
-		}
 	}
 	return -1;
 }
