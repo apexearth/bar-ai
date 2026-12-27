@@ -112,3 +112,7 @@ milliseconds per game-minute: v0.5.29 1,080 at minute 10 rising to 2,205 at minu
 (builder elections 5.4 s to its 13.7 s, `bld.decide` 4.2 s to 10.9 s), so the whole gap is `up.plannerpush`, 53 s:
 to match the release the planner has to fall from about 0.30 to about 0.10 ms a frame. perf6's skip fires on
 61-76% of the starts asked and saved about 1 s of 100: not merged on its own.
+
+**brj76 (`brain-exp-perf7`, 3c65d9e2):** 0.451 at the worst minute (25), FAIL 1.1x. `up.plannerpush` 30.4 s from
+53.4 s, every planner section about halved; all AIs' milliseconds per game-minute 2,226 at minute 10 and 3,168 at
+minute 24 (v0.5.29 1,080 and 2,205). Strength check against BARb hard running; merged only if it holds.

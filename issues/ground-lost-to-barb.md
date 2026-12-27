@@ -362,4 +362,15 @@ Total built is level to minute 12 (75.7k to 76.9k), then 230k to 367k by minute 
 under half its share from minute 6, and plants at 15.7k to 5.6k by minute 12 (each of our other seats finishes its
 own advanced lab at minute 10.9-11.8; the release's wait until 12.7-18.2). On both sides the tech seat's lab stands
 from minute 8 and hands over its first constructor at minute 13-15. Discounting the lab by the handouts was tried
-(brj55) and collapsed three games, so the plant row is not touched again until the handout itself is faster.
+(brj55) and collapsed three games, on a base that collapsed against v0.5.29 either way.
+
+- brj75 (`brain-exp-defshare`) result: guns' share of building metal 27% and 24% (minutes 0-10, 10-24) to v0.5.29's
+  25% and 18%, guns standing at minute 12 53-90 to its 48-60, and none built with nothing attacking (NullAI: 75
+  extractors and 309 m/s at minute 10, brj70 64 and 271). Ahead 0 of 4 all the same, minute-24 income 1,274 to
+  3,159, 166k of buildings lost in minutes 12-24 to its 3k. The defence row is not what loses these games. Held.
+- What does, from brj70 s3: income is level to minute 16 (341 to 313) and army losses to minute 14 (11.4k to
+  12.1k); the plants' extra 10k is the army's missing 5-11k (28.9k to 34.3k at minute 12, 44.9k to 55.9k at 16),
+  and in minutes 14-20 we lose 36.8k of buildings to their 10.7k. In minutes 8-14 they finish 25 nano turrets and
+  6 advanced extractors to our 7 and 3; we finish 30 solars to their 11.
+- `brain-exp-teamlab2` (2209bcf0, brj77 queued): a covered lab's plan time lies between its unlock's and its bill
+  paid for no gain, by the share the handouts leave uncovered.
