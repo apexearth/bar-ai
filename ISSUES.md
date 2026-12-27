@@ -251,6 +251,18 @@ turrets, and none was ordered from 14 to 19.
 - [x] In a stall a reactor is timed with the turrets that stand. The same readings then put the fusion 1,100-1,400 s ahead.
 - [ ] Measured: `fusions_before_advanced`, and the first reactor's minute against v0.5.29's.
 
+### 19. Minutes without a new reactor: one builder that cannot walk there ends the build for all
+
+Watch game 12-26 (1v1, 61f55e16, Cortex against Legion, 23 minutes): fusions finished at 14.7 and 21.0 and at no time
+between, with metal full and energy short; at 20.5 we made 3,450 energy to 9,280. Reactors were ordered, and six orders
+were ended by one builder's failed walk, three with the frame begun and others building it. The spot was then marked
+blocked for everyone. Over the game 23 orders ended that way for us (8 with other builders on them) and 16 for v0.5.29.
+
+- [x] A builder whose walk fails leaves the job; the others and the frame keep it (as on a dangerous road, already so).
+  It does not join that job again for the minute its failed walk is remembered.
+- [ ] Why the walk fails: the builders stood 290-370 from sites others had reached. Not found.
+- [ ] Measured: `shared_builds_dropped`.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.

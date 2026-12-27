@@ -1,5 +1,15 @@
 namespace Requests {
 
+// This hand's walk there failed within the last minute (C++ NoteNoPath) and it does not reach the site from here.
+bool WalkFailed(CCircuitUnit@ unit, const AIFloat3& in where, CCircuitDef@ what)
+{
+	if (unit is null)
+		return false;
+	const int ud = int(unit.circuitDef.id);
+	const float r = Catalog::gBuildDist[ud] + ((what !is null) ? 11.3f * sqrt(float(Catalog::gAreaCells[int(what.id)])) : 0.f) + 32.f;
+	return (unit.GetPos(ai.frame).distance2D(where) > r) && ai.IsNoPath(Catalog::Def(ud), where);
+}
+
 // The live request covering this ground, if there is one. `radius` 0 is an
 // exact point (SAME_SITE around it); `radius` > 0 is the caller's own circle,
 // anywhere in which counts as the same job.
@@ -70,7 +80,7 @@ IUnitTask@ JoinSpot(CCircuitUnit@ unit, CCircuitDef@ want, const AIFloat3& in sp
 		if ((unit !is null) && !unit.circuitDef.CanBuild(want))
 			continue;
 		const AIFloat3 where = cand.GetBuildPos();
-		if (!OnMap(where) || (spot.distance2D(where) > SAME_SITE))
+		if (!OnMap(where) || (spot.distance2D(where) > SAME_SITE) || WalkFailed(unit, where, want))
 			continue;
 		return cand;
 	}
@@ -137,6 +147,8 @@ IUnitTask@ JoinFor(CCircuitUnit@ unit, CCircuitDef@ want, const AIFloat3& in spo
 			continue;
 		if ((unit !is null) && (Builder::ThreatFor(unit, where) > Builder::CON_THREAT_VETO))
 			continue;
+		if (WalkFailed(unit, where, cand.buildDef))
+			continue;
 		if (NanoFed(cand, busy, dist,
 			(unit !is null) ? Catalog::gSpeed[int(unit.circuitDef.id)] : 0.f))
 			continue;
@@ -178,7 +190,7 @@ IUnitTask@ JoinFor(CCircuitUnit@ unit, CCircuitDef@ want, const AIFloat3& in spo
 // before starting anything fresh) and distance second. No cost floor: this
 // is not "come and help", it is "this order is unowned, take it" -- so the
 // walk is the walk the builder would have made to its own site anyway.
-IUnitTask@ ClaimFor(CCircuitDef@ want, const AIFloat3& in spot)
+IUnitTask@ ClaimFor(CCircuitUnit@ unit, CCircuitDef@ want, const AIFloat3& in spot)
 {
 	IUnitTask@ best = null;
 	float bestProgress = -1.f;
@@ -196,7 +208,7 @@ IUnitTask@ ClaimFor(CCircuitDef@ want, const AIFloat3& in spot)
 		if (!OnMap(where))
 			continue;
 		const float dist = spot.distance2D(where);
-		if (dist >= REACH)
+		if ((dist >= REACH) || WalkFailed(unit, where, want))
 			continue;
 		const float progress = Progress(cand);
 		if ((progress < bestProgress) || ((progress == bestProgress) && (dist >= bestDist)))

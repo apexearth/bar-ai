@@ -1462,6 +1462,10 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
 	if (!IsFixedSite(buildType) && circuit->IsNoPath(cdef, endPos)
 		&& (unit->GetPos(circuit->GetLastFrame()).SqDistance2D(endPos) > SQUARE(range + SQUARE_SIZE * 4)))
 	{
+		if ((target != nullptr) || (units.size() > 1)) {
+			RemoveAssignee(unit);
+			return;
+		}
 		SetDeathNote("no-path-mark");
 		manager->AbortTask(this);
 		return;
@@ -1746,6 +1750,17 @@ void IBuilderTask::OnNoPath(CCircuitUnit* unit)
 			if (unit->GetTravelAct() != nullptr) {
 				unit->GetTravelAct()->StateFinish();
 			}
+			return;
+		}
+		// One hand's failed walk is that hand's problem, as on a hot road: the others and the frame keep the site.
+		if ((target != nullptr) || (units.size() > 1)) {
+			circuit->NoteNoPath(unit->GetCircuitDef(), endPos);
+			circuit->LOG("apex: nopath-leave %s by %s at=%.0f,%.0f dist=%.0f crew=%i framed=%i",
+					(buildDef != nullptr) ? buildDef->GetDef()->GetName() : "?",
+					unit->GetCircuitDef()->GetDef()->GetName(), endPos.x, endPos.z,
+					sqrtf(unit->GetPos(circuit->GetLastFrame()).SqDistance2D(endPos)),
+					static_cast<int>(units.size()), (target != nullptr) ? 1 : 0);
+			RemoveAssignee(unit);
 			return;
 		}
 		// A rez bot's failed walk is its own: the spot mark is read by every

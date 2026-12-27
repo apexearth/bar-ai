@@ -63,7 +63,7 @@ KEEP = ("exec t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ",
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
-        "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ")
+        "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ", "task-die ")
 
 
 CONS_LINE = re.compile(r"\[BARAI_CONS\] frame=(\d+) team=(\d+) n=\d+ part=\S+ (.*)")
@@ -1482,6 +1482,16 @@ def idle_adv_lab_share(s: Seat):
     return idle / every if every else None
 
 
+def shared_builds_dropped(s: Seat):
+    """12-26: a builder that cannot walk to a site leaves the job to the others; it does not end it. Orders ended by one
+    failed walk while others were on the job or the frame stood, per ten minutes."""
+    if not s.stats:
+        return None
+    n = sum(1 for _f, t in s.lines["task-die "] if "why=no-path" in t
+            and ("framed=1" in t or int((re.search(r"crew=(\d+)", t) or [0, 0])[1]) > 1))
+    return 18000.0 * n / max(r["frame"] for r in s.stats)
+
+
 def opening_bodies_neg(s: Seat):
     """12-26: the opening army is a few heavy bots where the same metal buys three times as many light ones, which guard
     more of the base. Armed ground units ever built by minute 6 per 1,000 metal of them, negated (a basic fast bot
@@ -2231,6 +2241,7 @@ CHECKS = [
     ("constructors standing, minute 20 on", constructors_standing_late, "mean", 5.0, 10.0),
     ("constructor time lost on walks never finished", constructor_walks_lost, "mean", 0.05, 0.10),
     ("opening army bodies per 1000 metal (neg)", opening_bodies_neg, "mean", 1.0, None),
+    ("builds dropped because one builder could not walk there /10min", shared_builds_dropped, "mean", 0.5, 0.0),
     ("fusions standing before the first advanced one", fusions_before_advanced, "mean", 0.5, 2.0),
     ("anti-nukes and new reactors we took down ourselves", working_buildings_eaten, "mean", 0.1, 0.0),
     ("advanced labs standing with nothing to build", idle_adv_lab_share, "mean", 0.05, None),

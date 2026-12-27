@@ -21211,7 +21211,7 @@ index 275db3ae..2c41c86b 100644
  #ifdef DEBUG_VIS
  public:
 diff --git a/src/circuit/task/builder/BuilderTask.cpp b/src/circuit/task/builder/BuilderTask.cpp
-index bc8ff11b..1c20ca3a 100644
+index bc8ff11b..d3fd0095 100644
 --- a/src/circuit/task/builder/BuilderTask.cpp
 +++ b/src/circuit/task/builder/BuilderTask.cpp
 @@ -13,6 +13,7 @@
@@ -22378,7 +22378,7 @@ index bc8ff11b..1c20ca3a 100644
  	ShowAssignee(unit);
  	if ((task != nullptr)
  		&& ((task->GetType() != IUnitTask::Type::BUILDER)
-@@ -527,22 +1451,136 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
+@@ -527,22 +1451,140 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
  	// TODO: Check IsForceUpdate, shield charge and retreat
  
  	CCircuitDef* cdef = unit->GetCircuitDef();
@@ -22394,6 +22394,10 @@ index bc8ff11b..1c20ca3a 100644
 +	if (!IsFixedSite(buildType) && circuit->IsNoPath(cdef, endPos)
 +		&& (unit->GetPos(circuit->GetLastFrame()).SqDistance2D(endPos) > SQUARE(range + SQUARE_SIZE * 4)))
 +	{
++		if ((target != nullptr) || (units.size() > 1)) {
++			RemoveAssignee(unit);
++			return;
++		}
 +		SetDeathNote("no-path-mark");
 +		manager->AbortTask(this);
 +		return;
@@ -22522,7 +22526,7 @@ index bc8ff11b..1c20ca3a 100644
  		return;
  	}
  
-@@ -550,10 +1588,24 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
+@@ -550,10 +1592,24 @@ void IBuilderTask::UpdatePath(CCircuitUnit* unit)
  		return;
  	}
  
@@ -22548,7 +22552,7 @@ index bc8ff11b..1c20ca3a 100644
  	pathQueries[unit] = query;
  
  	pathfinder->RunQuery(circuit->GetScheduler().get(), query, [this](const IPathQuery* query) {
-@@ -565,10 +1617,156 @@ void IBuilderTask::ApplyPath(const CQueryPathSingle* query)
+@@ -565,10 +1621,167 @@ void IBuilderTask::ApplyPath(const CQueryPathSingle* query)
  {
  	const std::shared_ptr<CPathInfo>& pPath = query->GetPathInfo();
  	CCircuitUnit* unit = query->GetUnit();
@@ -22685,6 +22689,17 @@ index bc8ff11b..1c20ca3a 100644
 +			}
 +			return;
 +		}
++		// One hand's failed walk is that hand's problem, as on a hot road: the others and the frame keep the site.
++		if ((target != nullptr) || (units.size() > 1)) {
++			circuit->NoteNoPath(unit->GetCircuitDef(), endPos);
++			circuit->LOG("apex: nopath-leave %s by %s at=%.0f,%.0f dist=%.0f crew=%i framed=%i",
++					(buildDef != nullptr) ? buildDef->GetDef()->GetName() : "?",
++					unit->GetCircuitDef()->GetDef()->GetName(), endPos.x, endPos.z,
++					sqrtf(unit->GetPos(circuit->GetLastFrame()).SqDistance2D(endPos)),
++					static_cast<int>(units.size()), (target != nullptr) ? 1 : 0);
++			RemoveAssignee(unit);
++			return;
++		}
 +		// A rez bot's failed walk is its own: the spot mark is read by every
 +		// builder, and rez-bot nopaths banned whole wreck fields for 3 min.
 +		if (!unit->GetCircuitDef()->IsAbleToResurrect()) {
@@ -22707,21 +22722,15 @@ index bc8ff11b..1c20ca3a 100644
  		unit->GetTravelAct()->StateFinish();
  	}
  }
-@@ -632,232 +1830,324 @@ CAllyUnit* IBuilderTask::FindSameAlly(CCircuitUnit* builder, const std::vector<U
+@@ -632,232 +1845,324 @@ CAllyUnit* IBuilderTask::FindSameAlly(CCircuitUnit* builder, const std::vector<U
  	return nullptr;
  }
  
 -void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, float searchRadius)
-+// The one test of a site, shared by the lattice walk and the wide search so
-+// a cell the walk accepts is a cell the commit accepts (a walk without it
-+// took a cell the commit's reach test refused, and the commit stepped one
-+// build square off the row).
-+CTerrainManager::TerrainPredicate IBuilderTask::SitePredicate(CCircuitUnit* builder,
-+		float selfBar, bool aboveCrest)
- {
+-{
 -	FindFacing(pos);
 -
- 	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
+-	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
 -	CTerrainManager::TerrainPredicate predicate = [terrainMgr, builder](const AIFloat3& p) {
 -		return terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance());
 -	};
@@ -22729,8 +22738,14 @@ index bc8ff11b..1c20ca3a 100644
 -}
 -
 -void IBuilderTask::FindFacing(const springai::AIFloat3& pos)
--{
--	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
++// The one test of a site, shared by the lattice walk and the wide search so
++// a cell the walk accepts is a cell the commit accepts (a walk without it
++// took a cell the commit's reach test refused, and the commit stepped one
++// build square off the row).
++CTerrainManager::TerrainPredicate IBuilderTask::SitePredicate(CCircuitUnit* builder,
++		float selfBar, bool aboveCrest)
+ {
+ 	CTerrainManager* terrainMgr = manager->GetCircuit()->GetTerrainManager();
 -
 -//	facing = UNIT_NO_FACING;
 -	float terWidth = terrainMgr->GetTerrainWidth();
@@ -22832,16 +22847,16 @@ index bc8ff11b..1c20ca3a 100644
 +			auto [cand, isTeam] = circuit->GetTeamOrAllyUnit(u);
 +			if (cand == nullptr) {
 +				continue;
-+			}
+ 			}
+-			if (isValid) {
+-				circuit->GetBuilderManager()->Enqueue(TaskB::Common(IBuilderTask::BuildType::ENERGY,
+-						IBuilderTask::Priority::NORMAL, energyDef, buildPos, SQUARE_SIZE * 8.0f, true));
 +			CCircuitDef* cd = cand->GetCircuitDef();
 +			if ((cd == nullptr) || cd->IsMobile() || !cd->IsBuilder() || !cd->GetDef()->IsBuilder()
 +				|| cd->GetBuildOptions().empty())
 +			{
 +				continue;
  			}
--			if (isValid) {
--				circuit->GetBuilderManager()->Enqueue(TaskB::Common(IBuilderTask::BuildType::ENERGY,
--						IBuilderTask::Priority::NORMAL, energyDef, buildPos, SQUARE_SIZE * 8.0f, true));
 +			Door dr;
 +			dr.fx = 0.f; dr.fz = 0.f;
 +			switch (u->GetBuildingFacing()) {
@@ -22850,7 +22865,7 @@ index bc8ff11b..1c20ca3a 100644
 +				case UNIT_FACING_EAST:  dr.fx = 1.f; break;
 +				case UNIT_FACING_NORTH: dr.fz = -1.f; break;
 +				case UNIT_FACING_WEST:  dr.fx = -1.f; break;
- 			}
++			}
 +			const float usz = std::max(cd->GetDef()->GetXSize(), cd->GetDef()->GetZSize()) * SQUARE_SIZE;
 +			const AIFloat3& up = cand->GetPos(circuit->GetLastFrame());
 +			dr.x = up.x; dr.z = up.z; dr.uh = usz * 0.5f; dr.len = 2.f * usz;
