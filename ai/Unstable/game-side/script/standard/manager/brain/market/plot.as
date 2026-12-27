@@ -492,10 +492,8 @@ void PlotSearchBegin(int bd)
 			++gPlsTier;
 			continue;
 		}
-		if (BuiltYoung(f)) {
+		if (BuiltYoung(f))
 			++gPlsYoung;
-			continue;
-		}
 		gPlsCand.insertLast(f.GetPos(ai.frame));
 	}
 	const uint nStep = (gOwnNanoPos.length() > 12) ? (gOwnNanoPos.length() / 12) : 1;

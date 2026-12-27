@@ -273,7 +273,7 @@ void NanoReclaimAssist()
 				continue;
 			const int d = int(cv.circuitDef.id);
 			const float capD = Catalog::gConvCapacity[d];
-			if ((capD <= 0.f) || !ConvObsoleteOnArrival(d) || BuiltYoung(cv))
+			if ((capD <= 0.f) || !ConvObsoleteOnArrival(d))
 				continue;
 			// still converting (rich14: every converter busy on a huge surplus, so 20-40 dwarfed basics waited on idle
 			// capacity until minute 25): its output is lost until a denser one stands, priced as the market prices it
