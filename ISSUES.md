@@ -125,7 +125,13 @@ Why they walk: 29-34% of all constructor time in three games went on jobs the co
 in those games; the rest end when the job dies on the way or another job is taken. The danger test was yes or no: any
 rise in an extractor road's risk, or live danger at any other site, dropped the job however much of the walk was done.
 Now a walk is dropped only when the danger its road has gained costs more than the walk already made (`WalkLetGo`,
-`expandfar.as`). Check: "constructor time lost on walks never finished". Not yet played.
+`expandfar.as`). Check: "constructor time lost on walks never finished".
+
+Measured, 12 games of 30d51f36 against v0.5.29: no use. Time lost on unfinished walks 0.35 (v0.5.29 0.37), against 0.36
+(0.38) in the batch before it; walks called off for danger halved in the one game that was counted, and the time went
+elsewhere. Extractors at minute 10 are 37 a side where the batch before had 43. Income at minute 20 is 0.92 of
+v0.5.29's again. The smaller crew and this walk rule are both off this branch, kept on `crew-walk-1226`. Open: the
+constructor count is as v0.5.29's again until what ends the walks is found.
 
 ## Fixes waiting for proof
 

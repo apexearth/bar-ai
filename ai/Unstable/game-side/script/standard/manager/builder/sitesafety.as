@@ -460,7 +460,7 @@ bool InEnemyReach(const AIFloat3 &in where)
 	return ReachSlack(where) < 0.f;
 }
 
-// Live danger only, for a crew join: SiteHot's con-death memory left mex
+// Live danger only, for a walker's let-go: SiteHot's con-death memory left mex
 // picking on 10-05 (b7c19934), and with it still in the let-go a spot was
 // offered, the walker dropped and the spot offered again (898 of 6,405 let-gos
 // re-sent to the same ground within 30 s). The reach envelope is the one the

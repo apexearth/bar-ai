@@ -23,7 +23,6 @@ bool gSprHave = false;
 float gSprSpace = -1.f;
 float gSprComMex = 1.f;
 float gSprHandsUs = 0.f, gSprRUs = 0.f;
-float gSprHandK = 1.f;   // how much of its time one more hand of ours spends claiming, as the fleet does
 array<int> gSprS;
 array<float> gSprD, gSprTh, gSprY, gSprT0;
 array<float> gSprThOf;
@@ -255,9 +254,6 @@ void SprRefresh()
 			float meas = float(gMsOurs - gSprOursHeld[0]) / span;
 			if (meas < 0.f)
 				meas = 0.f;
-			// one claim over what was seen: a quiet window is not proof that no hand will ever claim again
-			const float seen = meas + 1.f / span;
-			gSprHandK = (seen < R) ? seen / R : 1.f;
 			if (meas < R)
 				R = meas;
 		}
@@ -308,9 +304,7 @@ float SpotRaceConM(int cd, float tB, float H, float tR, float hold0, float &out 
 	const float btMex = Catalog::gBuildTime[mex];
 	const float R = gSprRUs;
 	const float cycX = btMex / bpX + gSprSpace / vX;
-	// THE NEXT HAND CLAIMS AS OUR HANDS DO: the fleet's rate was the measured one and the new hand's a claim every
-	// cycle, so with 100 standing each more was still worth several times its cost (Isthmus 12-26, minutes 25-40)
-	const float rho = (cycX > 0.1f) ? gSprHandK / cycX : 0.f;
+	const float rho = (cycX > 0.1f) ? 1.f / cycX : 0.f;
 	float V = 0.f, took = 0.f, pSum = 0.f;
 	for (uint i = 0; i < gSprS.length(); ++i) {
 		const float r = float(i);
@@ -563,7 +557,7 @@ void SpotRaceUpdate()
 	AiLog(Factory::T() + "apex: spotrace-stat t=" + ai.teamId
 		+ " open=" + gSprOpenAll + " mine=" + gSprS.length() + " P=" + hist
 		+ " foeCons=" + gSprFcGN + "+" + gSprFcAN + "a hands=" + NnF(gSprHandsF, 1) + " rateF=" + NnF(gSprRate * 60.f, 1) + "/m"
-		+ " rateUs=" + NnF(gSprRUs * 60.f, 1) + "/m handK=" + NnF(gSprHandK, 3) + " held=" + held + " team=" + gMsOurs + " foe=" + gMsFoe
+		+ " rateUs=" + NnF(gSprRUs * 60.f, 1) + "/m held=" + held + " team=" + gMsOurs + " foe=" + gMsFoe
 		+ " ask=" + gSprAsk + " fig=" + gSprAskF
 		+ " rCon=" + NnF((gSprAsk > 0) ? gSprRCSum / float(gSprAsk) : 0.f, 2)
 		+ " rFig=" + NnF((gSprAsk > 0) ? gSprRFSum / float(gSprAsk) : 0.f, 2)
