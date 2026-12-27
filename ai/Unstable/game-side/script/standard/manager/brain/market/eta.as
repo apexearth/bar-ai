@@ -477,13 +477,28 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
 				array<float> aInc;
 				array<float> aExt;
 				AllyUpgradeSpots(aPos, aSpot, aInc, aExt);
+				// one rung per yield, not per spot: the ladder's walk is as long as its rungs
+				array<float> gG;
+				array<int> gN;
 				for (uint i = 0; i < aPos.length(); ++i) {
 					const float dI = aInc[i] * im * (Catalog::gExtractsM[upDef] - aExt[i]);
-					if (dI > 0.f) {
-						PoolInsert(p, upDef, Catalog::gCostM[upDef], dI, 1, true);
-						++gEtaAllyUp;
+					if (dI <= 0.f)
+						continue;
+					++gEtaAllyUp;
+					uint k = 0;
+					for (; k < gG.length(); ++k) {
+						if ((dI > gG[k] * 0.95f) && (dI < gG[k] * 1.05f))
+							break;
+					}
+					if (k < gG.length())
+						++gN[k];
+					else {
+						gG.insertLast(dI);
+						gN.insertLast(1);
 					}
 				}
+				for (uint k = 0; k < gG.length(); ++k)
+					PoolInsert(p, upDef, Catalog::gCostM[upDef], gG[k], gN[k], true);
 			}
 		}
 	}
