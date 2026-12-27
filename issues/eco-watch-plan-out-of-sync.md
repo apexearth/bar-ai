@@ -41,12 +41,20 @@ the advanced lab 3-4 minutes later than v0.5.29's.
 
 ## Open
 
-Game 6 (`watch-plansync5-b0`, converter energy change in) opened lab first: 18 metal a second at minute 6, 492 at
-minute 20; 295-327 of 850 spent at minutes 22-24, 724 constructor elections with no project in one stretch, whole
-plan rounds with no new ask. The Mac runs seeds 1-3 of the build with the fold change (plansync6).
+Mac, plansync6 (c3597d86: everything above through the fold change), +0, seeds 1-3, against brj97 seed 1 (brain
+d7d2ce4c) in brackets: metal a second at minute 20 651 / 700 / 553 (763), at 25 1,189 / 955 / 913 (952); energy at
+25 41,257 / 23,320 / 29,708 (20,996); advanced lab 9.8 / 9.6 / 9.7 (8.5); fusions at 20 19 / 15 / 15 (6). Metal
+wasted 0 in minutes 14-18 (60-200 before); from minute 20 it returns, 396-781 of 1,170 a second. Seed 1 opened lab
+first (11 metal a second at minute 4).
 
-- [ ] Metal overflow: confirm on the Mac games that starts now open side by side; if not, the next suspect is the
-  plan asking one site per builder type per kind per round for everything but generators.
+- [ ] Chain of starts: 9 of 29 fusion starts and 19 of 40 turret starts left no next site on offer, because the ask
+  after a start named the site just started. Changed in 5e6b8fee (next free cell, every new offer priced); the Mac
+  plays it as plansync7.
+- [ ] The advanced lab is started and then left: seed 2 started it at 5.6 min, both hands left it at 0% for an
+  advanced solar and the frame was dropped; started again at 7.1, hands left it six times for basic converters,
+  stood at 9.6 (150 s for a 22 s job at its planned crew); a second advanced lab started at 11.6. 304-390 leaves a
+  game, 236 of them in seed 1 for an advanced converter. Each hand prices its own leave as a small delay to the
+  frame because the others are counted as staying.
 - [ ] A plan round takes 9-17 s late in these games (2.5-3 s in a 4v4).
 - [ ] The opening flips between extractors first and lab first on the same code; lab first leaves the commander with
   no order from 0:24 to 3:06 and no extractor income. Needs its contract check and the missing cost (the lab's
