@@ -1464,6 +1464,7 @@ void EtaSnapTake()
 }
 array<float> gTailK;
 array<float> gTailV;
+array<float> gTailH;
 float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 {
 	double _tE = Perf::T0();
@@ -1690,9 +1691,16 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 		gTailAt = stamp;
 		gTailK.resize(0);
 		gTailV.resize(0);
+		gTailH.resize(0);
 	}
+	// one sum per stored key, compared first: the full key is 17 floats and a round holds dozens of tails
+	float kh = 0.f;
+	for (uint ki = 0; ki < key.length(); ++ki)
+		kh += key[ki] * (1.37f + float(ki));
 	if (!gLadderTrace) {
 		for (uint ci = 0; (ci < gTailV.length()) && (tail < 0.f); ++ci) {
+			if (gTailH[ci] != kh)
+				continue;
 			bool same = true;
 			for (uint ki = 0; same && (ki < key.length()); ++ki)
 				same = gTailK[ci * key.length() + ki] == key[ki];
@@ -1709,6 +1717,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 		for (uint ki = 0; ki < key.length(); ++ki)
 			gTailK.insertLast(key[ki]);
 		gTailV.insertLast(tail);
+		gTailH.insertLast(kh);
 	}
 	const float eta = t + tail;
 	Perf::Add("et.ladder", _tE);
