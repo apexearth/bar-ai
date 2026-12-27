@@ -5979,7 +5979,7 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 			+ " foeM300=" + int(ai.GetEnemyCostAt(upos, 300.f)) + " foeM600=" + int(ai.GetEnemyCostAt(upos, 600.f))
 			+ " slack=" + int(Builder::ReachSlack(upos)) + " home=" + int(upos.distance2D(aiSetupMgr.GetBasePos()))
 			+ " site=" + int(upos.distance2D(p.w.pos)) + " inflE=" + formatFloat(ai.GetEnemyInflAt(upos), "", 0, 1)
-			+ " inflA=" + formatFloat(ai.GetAllyInflAt(upos), "", 0, 1));
+			+ " inflA=" + formatFloat(ai.GetAllyInflAt(upos), "", 0, 1) + " hot=" + p.hot + "/" + ((p.hotAt == ai.frame) ? 1 : 0) + " xf=" + (ExpandFarOn() ? 1 : 0) + " same=" + (((p.t !is null) && (ct is p.t)) ? 1 : 0));
 		AiLog(Factory::T() + "apex: pn-letgo t=" + ai.teamId + " p=" + p.id + " u=" + uid
 			+ " pt=" + ((p.t is null) ? "null" : (p.t.IsDead() ? "dead" : "live"))
 			+ " task=" + ((ct is null) ? "none" : (int(ct.GetType()) + "/" + ((ct.GetType() == Task::Type::BUILDER) ? int(ct.GetBuildType()) : -1))));
