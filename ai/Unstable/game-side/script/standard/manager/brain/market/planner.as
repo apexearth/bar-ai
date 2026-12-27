@@ -86,6 +86,7 @@ int PnGroup(int kind, int sc = -1)
 float gPnArmyCap = 0.f;
 float gPnArmyNeed = 0.f;
 float gPnArmyLathe = 0.f;
+float gPnArmyUse = 1.f;
 array<int> gPnPlantLateAt(2, 0);
 float gPnArmySpare = 0.f;
 float gPnArmyConShare = 0.f;
@@ -162,6 +163,7 @@ float PnArmyRowMult()
 	// beside it) and no energy stall, two plants read 183-238 m/s of army while we spent 99 m/s in all, 250 m/s spilled
 	// and a second plant was priced at nothing (Carrot 12-14: 2 plants against v0.5.28's 8)
 	const float flow = Brain::ArmyFlow();
+	gPnArmyUse = ((flow > 0.f) && (flow < gPnArmyCap)) ? (flow / gPnArmyCap) : 1.f;
 	if ((flow > 0.f) && (flow < gPnArmyCap))
 		gPnArmyCap = flow;
 	// ...AND WHAT THE LINES BEING BUILT WILL TURN OUT: they stand before any plant not yet started, so the need a new
@@ -482,8 +484,15 @@ array<float> gPnRunRate;
 array<bool> gPnRunFtr;
 int gPnSelfId = -1;
 
-float PnArmyGainAt(int d, float rate)
+float PnArmyGainAt(int d, float rateFull)
 {
+	// A NEW LINE IS FED AS THE STANDING ONES ARE: they turn out a share of their lathe for want of metal and energy, and
+	// so will it, beyond the metal now spilling. Credited its whole lathe, an advanced lab scored 0.38 of army worth on
+	// a seat whose lines ran short of metal, stood at minute 9-11 on three seats of four and then made 5-29 units in
+	// 14-16 minutes: plants 15.7k of the team's metal by minute 12 to v0.5.29's 5.6k, army 28.9k to 34.3k (12-27)
+	float rate = rateFull * gPnArmyUse + gPnArmySpare;
+	if (rate > rateFull)
+		rate = rateFull;
 	const float q = PnLineQ(d);
 	float unmet = gPnArmyNeed - gPnArmyCap;
 	if (unmet < 0.f)
@@ -516,6 +525,7 @@ float PnArmyGainAt(int d, float rate)
 }
 
 const float PN_MULT_MIN = 0.35f, PN_MULT_MAX = 2.f;   // the budget's own bounds (budget.as)
+float gPnDefK = 1.f;
 array<float> gPnShare(PN_GROUPS, 0.f);
 array<float> gPnTarget(PN_GROUPS, 0.f);
 // TOWERS, SENSORS AND ANTI-AIR ARE WORTH THE LOSS THEY PREVENT, which their own value already prices: pushed again for
@@ -535,6 +545,14 @@ void PnRowMults()
 			continue;
 		gPnShare[g] = Brain::ShareOf(Brain::Cat(g));
 		gPnTarget[g] = Brain::TargetShare(Brain::Cat(g));
+		// THE DEFENCE SHARE IS OWED AT THE ATTACK RATE MEASURED, as the holding the election buys toward is sized
+		// (DefenceTarget): the table's share assumes the prior's rate. Read at the prior, four seats stood 65 guns by
+		// minute 10 with nothing attacking (v0.5.29 30); with the weight on time saved alone they stood 19 by minute 4
+		// under attack to its 62, and lost 54k of buildings in minutes 12-24 to its 17k (4v4 Comet, 12-27)
+		if (g == int(Brain::DEFENCE)) {
+			gPnDefK = DefMeasuredOn() ? DefMeasuredPressure(DefMeasuredMean()) : 1.f;
+			gPnTarget[g] *= gPnDefK;
+		}
 		sh += gPnShare[g];
 		tg += gPnTarget[g];
 	}
@@ -1188,7 +1206,10 @@ void PnQueue()
 	// THE ARMY'S SHARE IS NOT THE CONSTRUCTORS' TO SPEND: the factory draws from the same income, and with 3,000 metal
 	// of frames open it built 380 metal of army against a 1,500 target while raiders killed the hands.
 	const float keep = 1.f - Brain::TargetShare(Brain::ARMY);
-	gPnBuildM = Eco::MInc() * keep;
+	// ...NOR IS THE SHARE OWED TO THE TEAM'S TECH SEAT: it is paid out of the bank, and a seat that hands every
+	// unit of income to its own frames has none. Our seats had paid 40-356 metal by minute 15 where v0.5.29's had
+	// paid 1,100-4,600, and its tech seat built on 30 a second more than its own income (4v4 Comet, 12-28)
+	gPnBuildM = Eco::MInc() * keep - TeamTechPayRate();
 	if (gPnBuildM < 0.5f)
 		gPnBuildM = 0.5f;
 	// THE ENERGY THE LINES DRAW IS NOT THE CONSTRUCTORS' TO SPEND: read as income times their metal share, a start's
@@ -1521,7 +1542,9 @@ void PnScaleOne(PnProj@ p)
 	} else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
 		// a gun's site ranks by the stream it keeps, which is the time its plan saves (DPowerOf)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
-				? PnUnlockSv(p, p.eta) : (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) + p.svA);
+				? PnUnlockSv(p, p.eta)
+				: ((g == int(Brain::DEFENCE)) ? (p.rowM * PnEtaRef(0.f) / p.eta)
+					: (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) + p.svA));
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
@@ -2258,11 +2281,21 @@ float PnFedBySize(float cost, float sec, float income, const array<float>@ draws
 		return 0.f;
 	const float r = cost / sec;
 	float left = income;
+	int big = 0;
 	for (uint k = 0; k < draws.length(); ++k) {
 		if (draws[k] <= r)
 			left -= draws[k];
+		else
+			++big;
 	}
-	const float have = ((left > 0.f) ? left : 0.f) * sec + ((bank > 0.f) ? bank : 0.f);
+	// ...AND THE LARGER DRAWS ARE FED BESIDE IT, NOT AFTER IT: what the smaller ones leave is shared with every running
+	// draw larger than its own. Read as all its own, an advanced solar was fully fed with 19 frames open on 40 metal a
+	// second and 3,000-5,000 owed; each seat ran 13-21 frames through minutes 12-16 and stalled on metal for twice
+	// v0.5.29's time, 3 advanced extractors started to 77 solars (4v4 Comet, 12-28)
+	float mine = ((left > 0.f) ? left : 0.f) / float(big + 1);
+	if (mine > r)
+		mine = r;
+	const float have = mine * sec + ((bank > 0.f) ? bank : 0.f);
 	return (have >= cost) ? 1.f : (have / cost);
 }
 // A START IS FED AS IT WILL BE SERVED ONCE IT STANDS: crews are served best first, so what an open project can draw
@@ -4454,7 +4487,9 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	// an economy project's walk is seconds added to the ladder's time to target, as the election's ETA pick read it
 	const bool onLadder = (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f);
 	// a plant's weight is the army row's, on its whole time as before: on the time saved its lab came at 1.5 min for 0.55
-	const bool armyG = PnGroup(w.kind, w.spotId) == int(Brain::ARMY);
+	// ...and a gun's is the defence row's: both are holdings owed against the economy, not time the plan saves
+	const int gW = PnGroup(w.kind, w.spotId);
+	const bool armyG = (gW == int(Brain::ARMY)) || (gW == int(Brain::DEFENCE));
 	const float armyS = armyG ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
 	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS))
@@ -4720,10 +4755,17 @@ bool PnSitePulled(CCircuitUnit@ unit, PnProj@ p)
 	// minute 1.8 sent him 2,300 elmos off to a water plant, no land lab ever stood and he died at 6.6 (12-18)
 	if ((unit !is null) && unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 		return false;
+	// AN EXTRACTOR CLAIM IS PRICED, NOT REFUSED (expandfar.as): its road already carries the heat on the walk and the
+	// chance the spot is still open, and the walker's hold asks that price again. Refused whenever any enemy could
+	// reach the spot that instant, a hand was sent the moment the reach lapsed and taken off it 9 s later, 13% of the
+	// walk done: 123 times in a game, extractor projects 11 done to 92 failed in minutes 12-25, and 10 finished past
+	// a fifth of the way across after minute 6 to v0.5.29's 51 (4v4 Comet, 12-28)
+	if (ExpandFarOn() && (p.w.kind == WK_MEX))
+		return false;
 	if (p.hotAt != ai.frame) {
 		p.hotAt = ai.frame;
 		const AIFloat3 at = p.framed ? p.framePos : p.w.pos;
-		p.hot = Builder::InEnemyReach(at) ? 2 : ((!(ExpandFarOn() && (p.w.kind == WK_MEX)) && Builder::SiteLiveHot(at)) ? 1 : 0);
+		p.hot = Builder::InEnemyReach(at) ? 2 : (Builder::SiteLiveHot(at) ? 1 : 0);
 	}
 	return (p.hot > 0) && !Builder::EscortCovers(unit, p.framed ? p.framePos : p.w.pos);
 }
@@ -5865,6 +5907,10 @@ int PnTaskPulled(CCircuitUnit@ unit, IUnitTask@ t)
 	if ((t is null) || !PlannerOn())
 		return -1;
 	for (uint i = 0; i < gPn.length(); ++i) {
+		// A CLAIM THE PLANNER GAVE IS THE PLANNER'S TO TAKE BACK: its leave test reprices the hand's project against
+		// the others every round. Left to the walker's hold as well, which drops a claim the moment its rate reads
+		// under the rate it was given at, 751 claims were dropped in four games, 460 of them on spots no enemy could
+		// reach, and a dropped claim ends its project failed: 50 done to 360 failed after minute 12 (12-28)
 		if (gPn[i].t is t)
 			return PnSitePulled(unit, gPn[i]) ? 1 : 0;
 	}
@@ -5957,7 +6003,7 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 			+ " foeM300=" + int(ai.GetEnemyCostAt(upos, 300.f)) + " foeM600=" + int(ai.GetEnemyCostAt(upos, 600.f))
 			+ " slack=" + int(Builder::ReachSlack(upos)) + " home=" + int(upos.distance2D(aiSetupMgr.GetBasePos()))
 			+ " site=" + int(upos.distance2D(p.w.pos)) + " inflE=" + formatFloat(ai.GetEnemyInflAt(upos), "", 0, 1)
-			+ " inflA=" + formatFloat(ai.GetAllyInflAt(upos), "", 0, 1));
+			+ " inflA=" + formatFloat(ai.GetAllyInflAt(upos), "", 0, 1) + " hot=" + p.hot + "/" + ((p.hotAt == ai.frame) ? 1 : 0) + " xf=" + (ExpandFarOn() ? 1 : 0) + " same=" + (((p.t !is null) && (ct is p.t)) ? 1 : 0));
 		AiLog(Factory::T() + "apex: pn-letgo t=" + ai.teamId + " p=" + p.id + " u=" + uid
 			+ " pt=" + ((p.t is null) ? "null" : (p.t.IsDead() ? "dead" : "live"))
 			+ " task=" + ((ct is null) ? "none" : (int(ct.GetType()) + "/" + ((ct.GetType() == Task::Type::BUILDER) ? int(ct.GetBuildType()) : -1))));
@@ -6088,7 +6134,7 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
 			gLadderTrace = true;
 			gLadderTraceS = "";
 			const float et = PnEta(p);
-			AiLog("apex: pn-techpath t=" + ai.teamId + " " + p.w.def.GetName() + " eta=" + int(et) + " |" + gLadderTraceS);
+			AiLog("apex: pn-techpath t=" + ai.teamId + " " + p.w.def.GetName() + " eta=" + int(et) + " allyUp=" + gEtaAllyUp + " |" + gLadderTraceS);
 			gLadderTraceS = "";
 			const float eb = EtaWith(0, 0.f, 0.f, false);
 			AiLog("apex: pn-techpath t=" + ai.teamId + " base eta=" + int(eb) + " |" + gLadderTraceS);
@@ -6215,7 +6261,7 @@ void PnLog()
 			if ((PnCat(gPn[k].w) == CAT_DEFENCE) && ((bqI < 0) || (gPn[k].w.value > gPn[bqI].w.value)))
 				bqI = int(k);
 		}
-		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + " bq=" + formatFloat(gPnBestK[CAT_DEFENCE] * 1000.f, "", 0, 2)
+		AiLog(Factory::T() + "apex: pn-prot t=" + ai.teamId + " dk=" + formatFloat(gPnDefK, "", 0, 2) + " bq=" + formatFloat(gPnBestK[CAT_DEFENCE] * 1000.f, "", 0, 2)
 			+ " ref=" + int(PnEtaRef(0.f)) + " base=" + int(gPnEtaBase) + " rowB=" + formatFloat(gPnBest[int(Brain::DEFENCE)] * 1000.f, "", 0, 1)
 			+ " top=" + ((bqI < 0) ? "-" : (KindName(gPn[bqI].w.kind) + ":" + gPn[bqI].w.def.GetName() + ((gPn[bqI].t !is null) ? "*" : "")
 				+ "/v" + formatFloat(gPn[bqI].w.value * 1000.f, "", 0, 2) + "/d" + int(Builder::gHomeSet ? gPn[bqI].w.pos.distance2D(Builder::gHomePos) : -1.f)))
@@ -6226,7 +6272,7 @@ void PnLog()
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
 	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
 		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " lean=" + gPnLeanFlip + "/" + gPnLeanPick + " none=" + gPnNone
-		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
+		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " use=" + formatFloat(gPnArmyUse, "", 0, 2) + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
 	if ((techD > 0) && (ai.frame >= gPnTraceAt)) {

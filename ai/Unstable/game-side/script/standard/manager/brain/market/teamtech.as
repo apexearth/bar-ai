@@ -37,6 +37,11 @@ float gTtPrepaid = 0.f;
 int gTtPayOn = -1;
 float gTtPaid = 0.f;
 float gTtShort = 0.f;
+float gTtPayRate = 0.f;
+float TeamTechPayRate()
+{
+	return gTtPayRate;
+}
 float gTtInflow = 0.f;
 float gTtExtraInc = 0.f;
 array<float> gTtSeenPaid;
@@ -403,6 +408,7 @@ void TeamTechTick()
 	ai.PublishTeamValue(TV_TT_OWN, float(st));
 	gTtExtraInc = 0.f;
 	gTtShort = 0.f;
+	gTtPayRate = 0.f;
 	if (gTtPayOn < 0)
 		gTtPayOn = (ai.GetTunable("apex_team_pay", TUNE_TEAM_PAY) > 0.f) ? 1 : 0;
 	if (gTtPayOn == 0) {
@@ -453,6 +459,7 @@ void TeamTechTick()
 					all += ai.ReadTeamValue(gTtRoster[i], TV_TT_INC, 0.f);
 			const float mine = Eco::MInc();
 			float amt = (all > 0.f) ? (short * 5.f * mine / all) : 0.f;
+			gTtPayRate = amt / 5.f;
 			if (amt > Eco::MCur())
 				amt = Eco::MCur();
 			if (amt >= 1.f) {

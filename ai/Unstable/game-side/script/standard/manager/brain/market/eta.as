@@ -243,6 +243,7 @@ Pool@ TechPool(int lab)
 	PoolFill(gTechPool[lab], TechReach(lab), lab);
 	return gTechPool[lab];
 }
+int gEtaAllyUp = 0;
 float gPoolSpotWalkS = 0.f;   // mean walk home -> open spot, one hand
 
 float ConvRate()
@@ -461,6 +462,29 @@ void PoolFill(Pool@ p, const array<bool>@ reach, int lab = 0)
 			}
 			if (dI > 0.f)
 				PoolInsert(p, upDef, Catalog::gCostM[upDef], dI, 1, true);
+		}
+		// THE TECH SEAT'S LAB UPGRADES THE TEAM'S EXTRACTORS, NOT ITS OWN ALONE: its constructors are handed to the
+		// seats that stay T1, as the market's lab want counts (AllyUpgradeSpots). Priced on its own spots, the lab
+		// never shortened the tech seat's plan (679 s without it, 685 with) and stood at minute 10 with 0-2 advanced
+		// constructors by minute 12; v0.5.29's tech seat had its lab at 7.0-7.9 and 4-6 (4v4 Comet, 12-28)
+		if (lab != 0)
+			gEtaAllyUp = 0;
+		if ((lab != 0) && TeamTechActive() && TeamTechIsSeat()) {
+			const int nowDef = BestExtractDef(null);
+			if ((nowDef <= 0) || (Catalog::gExtractsM[upDef] > Catalog::gExtractsM[nowDef])) {
+				array<AIFloat3> aPos;
+				array<int> aSpot;
+				array<float> aInc;
+				array<float> aExt;
+				AllyUpgradeSpots(aPos, aSpot, aInc, aExt);
+				for (uint i = 0; i < aPos.length(); ++i) {
+					const float dI = aInc[i] * im * (Catalog::gExtractsM[upDef] - aExt[i]);
+					if (dI > 0.f) {
+						PoolInsert(p, upDef, Catalog::gCostM[upDef], dI, 1, true);
+						++gEtaAllyUp;
+					}
+				}
+			}
 		}
 	}
 

@@ -422,18 +422,25 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			const AIFloat3 at = held.GetBuildPos();
 			const float reach = Catalog::gBuildDist[int(unit.circuitDef.id)] + 64.f;
 			bool letGo = false;
+			int lgPp = -2, lgXh = -2, lgLive = -1;
 			if (OnMap(at) && (unit.GetPos(ai.frame).distance2D(at) > reach)) {
 				const int pp = Market::PnTaskPulled(unit, held);
+				lgPp = pp;
 				if (pp >= 0) {
 					letGo = (pp > 0);
 				} else {
 					const bool live = SiteLiveHot(at);
 					const int xh = Market::ExpandFarHold(unit, held, live);
+					lgXh = xh;
+					lgLive = live ? 1 : 0;
 					letGo = (xh >= 0) ? (xh > 0) : (live && !EscortCovers(unit, at));
 				}
 			}
 			if (letGo) {
-				AiLog("apex: rm-by hot-site #" + unit.id);
+				AiLog("apex: rm-by hot-site #" + unit.id + " pp=" + lgPp + " xh=" + lgXh + " live=" + lgLive
+					+ " reach=" + (InEnemyReach(at) ? 1 : 0) + " esc=" + (EscortCovers(unit, at) ? 1 : 0)
+					+ " bt=" + int(held.GetBuildType()) + " d=" + int(unit.GetPos(ai.frame).distance2D(at))
+					+ " pn=" + Market::PnHandOf(int(unit.id)));
 				held.RemoveUnit(unit);
 				++gLetGo;
 				if (ai.frame >= gNextLetGoLog) {
