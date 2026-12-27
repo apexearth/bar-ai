@@ -2511,7 +2511,18 @@ AIFloat3 PnFoeAt(const AIFloat3& in at)
 	return best;
 }
 
+int gPnFoeReachAt = -1;
+float gPnFoeReachV = 0.f;
 float PnFoeReach()
+{
+	if (gPnFoeReachAt != ai.frame) {
+		gPnFoeReachAt = ai.frame;
+		gPnFoeReachV = PnFoeReachRead();
+	}
+	return gPnFoeReachV;
+}
+
+float PnFoeReachRead()
 {
 	float w = 0.f, m = 0.f;
 	for (uint d = 1; (gPnOutSeenM > 0.f) && (d < gPnOutSeen.length()); ++d) {
