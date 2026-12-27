@@ -1376,6 +1376,7 @@ float gEtaHeadLeft = 1.f;
 // of one def replayed the same ladder, ~150 runs every 2 s and 600 ms passes in his watch game (12-13). Kept for one
 // frame, keyed on every input the walk reads.
 int gTailAt = -1;
+int gEtaRunN = 0;
 // ONE SNAPSHOT OF THE ECONOMY PRICES A WHOLE PLANNER ROUND: its projects are priced over several frames, and read live
 // each would see a slightly different bank and miss the plan the one before it already walked.
 bool gEtaSnapOn = false;
@@ -1676,6 +1677,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 		}
 	}
 	if (tail < 0.f) {
+		++gEtaRunN;
 		if (deferLab > 0)
 			tail = LadderRun(TechPool(deferLab), P, bank, bp, bpMob, eAvail, target, d, mL, eL, rS, gEtaDeferHead);
 		else

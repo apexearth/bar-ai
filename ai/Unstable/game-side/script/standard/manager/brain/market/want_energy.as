@@ -815,8 +815,11 @@ float EDrainAhead()
 // metal in the long run" -- the stall rule then buys 155-metal solars where
 // 40-metal winds would have done). E per buildtime of the dearest mobile
 // product, the same product LineDensity reads for metal.
+array<float> gPdEMemo;
 float ProductDrainE(int facId)
 {
+	if ((facId >= 0) && (uint(facId) < gPdEMemo.length()) && (gPdEMemo[facId] > 0.f))
+		return gPdEMemo[facId];
 	float dens = 0.f;
 	float best = 0.f;
 	const array<int>@ pr = Catalog::BuildsOf(facId);
@@ -827,7 +830,13 @@ float ProductDrainE(int facId)
 		if (Catalog::gBuildTime[pr[q]] > 1.f)
 			dens = Catalog::gCostE[pr[q]] / Catalog::gBuildTime[pr[q]];
 	}
-	return Catalog::gBuildPower[facId] * dens;
+	const float v = Catalog::gBuildPower[facId] * dens;
+	if ((facId >= 0) && (v > 0.f)) {
+		if (uint(facId) >= gPdEMemo.length())
+			gPdEMemo.resize(uint(facId) + 1);
+		gPdEMemo[facId] = v;
+	}
+	return v;
 }
 
 // ONLY THE LEDGER HALF IS MEMOED. LineWorking reads the factory's pending

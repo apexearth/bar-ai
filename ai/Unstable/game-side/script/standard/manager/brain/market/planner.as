@@ -927,6 +927,25 @@ void PnPriceOne(PnProj@ p)
 	gPnOwedE += ownE;
 }
 
+const uint PN_WALK_K = 32;
+array<int> gPnWalkP(PN_WALK_K, 0);
+array<int> gPnWalkR(PN_WALK_K, 0);
+int gPnWalkAll = 0;
+string PnWalkLog()
+{
+	string s = " runs=" + (gEtaRunN - gPnWalkAll) + " cover=" + gCovGHit + "/" + gCovGMiss + " walk";
+	gPnWalkAll = gEtaRunN;
+	gCovGHit = 0;
+	gCovGMiss = 0;
+	for (uint k = 0; k < PN_WALK_K; ++k) {
+		if (gPnWalkP[k] > 0)
+			s += " " + KindName(int(k)) + ":" + gPnWalkR[k] + "/" + gPnWalkP[k];
+		gPnWalkP[k] = 0;
+		gPnWalkR[k] = 0;
+	}
+	return s;
+}
+
 void PnPriceIn(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
@@ -1024,9 +1043,13 @@ void PnPriceIn(PnProj@ p)
 	// and four seats stood 25 guns by minute 5 to v0.5.29's 5 (NullAI, 12-27)
 	if ((p.w.kind == WK_PROTECT) && (p.w.keptM > 0.f))
 		gEtaKeptK = PnContactShareAt(p, int(Brain::DEFENCE), PnFoeDistAt(p.w.pos));
+	const int run0 = gEtaRunN;
 	p.etaN = PnEta(p);
 	gEtaKeptK = 1.f;
 	gEtaSnapOn = false;
+	const uint wk = uint(p.w.kind) % PN_WALK_K;
+	++gPnWalkP[wk];
+	gPnWalkR[wk] += gEtaRunN - run0;
 	p.etaAt = ai.frame;
 	if (p.etaN < gPnEtaMinN)
 		gPnEtaMinN = p.etaN;
@@ -4287,7 +4310,7 @@ void PlannerWork()
 				gPnCur = 0;
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
-						+ " projects=" + gPn.length() + " src=" + PnSrcCount());
+						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + PnWalkLog());
 				PnLog();
 			}
 			Perf::Add("pn.release", _p);
