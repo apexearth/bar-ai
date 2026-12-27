@@ -4082,26 +4082,66 @@ void PnAskItem(uint k)
 	Want@ c = PnAskOne(ud, PN_STEPS[k % ns], rep);
 	if ((c is null) || (c.value <= 0.f))
 		return;
-	PnOffer(c, PN_ASK, ud, PN_STEPS[k % ns]);
+	// A SITE IS A CELL TO START IN, AND A CELL WHOSE BUILD IS UNDER WAY IS TAKEN: the proposer names its best site again
+	// until the frame it holds is seen, so the ask after a start matched the start, offered nothing, and the chain of
+	// starts stopped until the next round (9 of 29 fusion starts and 19 of 40 turret starts: his 12-27 economy watch,
+	// 390 of 1,170 metal a second spent). The next free cell of the def's own grid is offered in its place.
+	const bool cells = (c.kind == WK_ENERGY) || (c.kind == WK_NANO) || (c.kind == WK_CONVERT);
+	if (!cells) {
+		PnOffer(c, PN_ASK, ud, PN_STEPS[k % ns]);
+		return;
+	}
+	const int d = int(c.def.id);
 	// GENERATORS COME IN THE LADDER'S BATCH, as field extractors do: asked one site a round, the plan held one wind beside
 	// ten extractors at 500 E each, read the list as energy-starved and five hands as enough (Full Metal Plate 12-18:
 	// 3-10 constructors at minute 5 to v0.5.28's 11-19)
-	if ((c.kind != WK_ENERGY) || (Catalog::gMakeE[int(c.def.id)] <= 0.f))
-		return;
-	const int d = int(c.def.id);
-	const int n = PnPaidN(d, EtaBatchN(Catalog::gMakeE[d] * ConvRate(), EcoPowerM()));
+	const bool gen = (c.kind == WK_ENERGY) && (Catalog::gMakeE[d] > 0.f);
+	const int nWant = gen ? EtaBatchN(Catalog::gMakeE[d] * ConvRate(), EcoPowerM()) : 1;
+	const int n = gen ? PnPaidN(d, nWant) : 1;
+	const uint had = gPn.length();
 	const int fx = Catalog::gFootX[d];
 	const int fz = Catalog::gFootZ[d];
-	const float sx = 16.f * float((fx > 0) ? fx : 2);
-	const float sz = 16.f * float((fz > 0) ? fz : 2);
-	for (int j = 1; j < n; ++j) {
-		Want@ w = WantCopy(c);
-		w.pos.x += sx * float(j % 4);
-		w.pos.z += sz * float(j / 4);
-		if (OnMap(w.pos))
-			PnOffer(w, PN_ASK, ud, PN_STEPS[k % ns]);
+	float sx = 16.f * float((fx > 0) ? fx : 2);
+	float sz = 16.f * float((fz > 0) ? fz : 2);
+	if (sx < 80.f)
+		sx = 80.f;
+	if (sz < 80.f)
+		sz = 80.f;
+	int made = 0;
+	for (int g = 0; (made < n) && (g < 4 * n + 64); ++g) {
+		Want@ w = (g == 0) ? c : WantCopy(c);
+		if (g > 0) {
+			w.pos.x += sx * float(g % 4);
+			w.pos.z += sz * float(g / 4);
+			if (!OnMap(w.pos))
+				continue;
+		}
+		const int fi = PnFind(w);
+		if ((fi >= 0) && (gPn[fi].t !is null) && !gPn[fi].t.IsDead()) {
+			gPn[fi].seen = ai.frame;
+			gPn[fi].seenRound = gPnRound;
+			continue;
+		}
+		PnOffer(w, PN_ASK, ud, PN_STEPS[k % ns]);
+		++made;
+	}
+	if (ai.frame >= gPnBatchLogAt) {
+		gPnBatchLogAt = ai.frame + 20 * SECOND;
+		int open = 0, run = 0;
+		for (uint i = 0; i < gPn.length(); ++i) {
+			if (!(gPn[i].w.def is c.def))
+				continue;
+			if ((gPn[i].t is null) || gPn[i].t.IsDead())
+				++open;
+			else
+				++run;
+		}
+		AiLog(Factory::T() + "apex: pn-batch t=" + ai.teamId + " " + c.def.GetName() + " by=" + Catalog::Def(ud).GetName()
+			+ " want=" + nWant + " paid=" + n + " new=" + (gPn.length() - had) + " open=" + open + " running=" + run
+			+ " at=" + int(c.pos.x) + "," + int(c.pos.z) + " v=" + formatFloat(c.value * 1000.f, "", 0, 1));
 	}
 }
+int gPnBatchLogAt = 0;
 
 // How many of def d the bank and the lookahead's income pay for, in both metal and energy, up to want.
 int PnPaidN(int d, int want)
@@ -5268,10 +5308,10 @@ IUnitTask@ PnGive(CCircuitUnit@ unit, PnProj@ p, bool help, float s)
 			PnAskItem(uint(ui) * PN_STEPS.length() + uint(si));
 		// ...and priced now, not a round later: unpriced, it waited 8-22 s while the round's other hands took far
 		// extractors, one generator start per round (12-14 Carrot: advanced solar starts a round apart in 8 of 8 games)
-		PnProj@ nextP = null;
-		if (gPn.length() > nBefore)
-			@nextP = gPn[gPn.length() - 1];
-		PnPriceNext(nextP, p);
+		if (gPn.length() <= nBefore)
+			PnPriceNext(null, p);
+		for (uint i = nBefore; i < gPn.length(); ++i)
+			PnPriceNext(gPn[i], p);
 	}
 	PnExpect(unit, p, false);
 	PnNote(unit, p, s, false);
