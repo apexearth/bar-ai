@@ -7,7 +7,8 @@ installed. Each release's full measurements are in its release commit message; t
 ## v0.5.30 (12-27)
 
 Against v0.5.29 at +50 over 24 games (Supreme Isthmus and Comet Catcher 4v4, Carrot Mountains and Comet Catcher 1v1)
-it won 10 and lost 3, and of the 11 games that reached the time limit it was ahead in 8. By minute 30 its income was
+it won 10 and lost 3, and of the 11 games that reached the time limit it was ahead in 8 (12 more on the final build: 6
+won, 3 lost, 2 of 3 ahead). Comet Catcher 4v4 is even, 4 won and 5 lost over both. By minute 30 its income was
 about 1.4 to 1.7 times v0.5.29's. What changed:
 
 - **A bigger economy, later in the game.** Advanced fusions are timed with the crew and nano turrets that really build
@@ -22,8 +23,8 @@ about 1.4 to 1.7 times v0.5.29's. What changed:
 - **Freezes fixed.** When a building had nowhere to go, the search could freeze the game for up to 0.7 seconds. In
   forced tests the worst case is now 0.2 seconds, and most take a few hundredths.
 
-Against BARb hard it is about level with v0.5.29, and both still lose more than they win: 2 won, 4 lost and 6 at the
-time limit over 12 Comet Catcher 4v4s, against 3, 5 and 5 for v0.5.29 over 13.
+Against BARb hard it is about level with v0.5.29, and both still lose more than they win: 2 won, 4 lost and 8 at the
+time limit over 14 Comet Catcher 4v4s, against 3, 5 and 6 for v0.5.29.
 
 Known issues, for the next version: it still orders some very large projects before its fourth advanced extractor, and
 a builder can keep ordering a project at a site it cannot reach.
