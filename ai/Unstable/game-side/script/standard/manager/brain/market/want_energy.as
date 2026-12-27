@@ -82,6 +82,12 @@ float RingSave(int d, float gM, int batchN, float crewBP, float bareS)
 		for (uint i = 0; i < gRingAt.length(); ++i)
 			gRingAt[i] = -999999;
 	}
+	// In a stall every hand is sent to energy ahead of turrets: a reactor started now is built by what stands.
+	if (HardEStall()) {
+		gRingAt[d] = -999999;
+		gRingK[d] = 0;
+		return 0.f;
+	}
 	if (ai.frame - gRingAt[d] < 5 * SECOND)
 		return gRingSave[d];
 	gRingAt[d] = ai.frame;

@@ -240,6 +240,17 @@ every time and lost, 4-7 against 10-19. Three faults in the comparison:
   plant finished, that part of its worth fell from 106 to 7. Now against ground plants only.
 - [ ] Measured: `adv_copies_before_gantry`, `gantry_order_minute`.
 
+### 18. An advanced fusion before any fusion, on a short energy income
+
+Watch game 12-26 (1v1, Carrot Mountains, Legion): the first reactor was an advanced fusion ordered at 13.0 and finished
+at 20.1. v0.5.29 finished a fusion at 14.2. Metal was full and energy short for those minutes, the gantry waited on
+energy, and at 20 we had 15,600 metal of economy to its 30,900. Caused by the turret pricing of issue 12 (efb2169f): it
+timed the reactor with 32 turrets raised first (2,700 s down to 280), but in a stall the hands go to energy before
+turrets, and none was ordered from 14 to 19.
+
+- [x] In a stall a reactor is timed with the turrets that stand. The same readings then put the fusion 1,100-1,400 s ahead.
+- [ ] Measured: `fusions_before_advanced`, and the first reactor's minute against v0.5.29's.
+
 ## Fixes waiting for proof
 
 [`issues/validation.md`](issues/validation.md) lists earlier fixes no game has proven yet.
