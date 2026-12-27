@@ -630,6 +630,70 @@ def plant_reclaims(s: Seat):
     return sum(1 for f, b in s.lines["exec t="] if LAB_RECLAIM.search(b))
 
 
+RECLAIM_DEF = re.compile(r"^exec t=\d+ \w+ #\d+ reclaim:(\w+)")
+
+
+def reclaimed_then_rebuilt(s: Seat):
+    """His 12-27 economy watch: a basic solar is reclaimed and the same building is started again a moment later.
+    Buildings of ours sent for reclaim whose type we start again within five minutes."""
+    starts = collections.defaultdict(list)
+    for f, b in s.lines["latency "]:
+        if (m := LAT_START.match(b)):
+            starts[m.group(1)].append(f)
+    for v in starts.values():
+        v.sort()
+    n = 0
+    for f, b in s.lines["exec t="]:
+        m = RECLAIM_DEF.match(b)
+        if not m or CON_UNIT.match(m.group(1)):
+            continue
+        v = starts.get(m.group(1))
+        if v:
+            i = bisect.bisect_left(v, f)
+            if i < len(v) and v[i] - f <= 5 * 1800:
+                n += 1
+    return float(n)
+
+
+def _snap_near(snaps, minute):
+    if not snaps:
+        return None
+    f = min(snaps, key=lambda k: abs(k - minute * 1800))
+    return f if abs(f - minute * 1800) <= 2 * 1800 else None
+
+
+def basic_ground_cons_beside_adv_air_at_20(s: Seat):
+    """His 12-27 economy watch: with enough advanced air constructors we still hold 90+ basic ground constructors,
+    standing in the way of what we build. Basic ground constructors standing at minute 20 in a seat that has five or
+    more advanced air constructors."""
+    f = _snap_near(s.con_snaps, 20)
+    if f is None:
+        return None
+    names = s.con_snaps[f]
+    if sum(1 for n in names if re.match(r"^(arm|cor|leg)aca$", n)) < 5:
+        return None
+    return float(sum(1 for n in names if re.match(r"^(arm|cor|leg)(ck|cv)$", n)))
+
+
+def basic_solars_added_beside_fusion(s: Seat):
+    """His 12-27 economy watch: far too many basic solars, built on while better generators stand. Basic solars started
+    after our first fusion finished."""
+    done = sorted(f for f, b in s.lines["latency "] if (m := LAT_DONE.match(b)) and "fus" in m.group(1))
+    if not done:
+        return None
+    return float(sum(1 for f, b in s.lines["latency "]
+                     if f > done[0] and (m := LAT_START.match(b)) and re.match(r"^(arm|cor|leg)solar$", m.group(1))))
+
+
+def nanos_short_while_metal_banked(s: Seat):
+    """His 12-27 economy watch: not nearly enough nano turrets while the metal bank sits full. Share of the metal made
+    by minute 20 that overflowed the bank."""
+    rows = [r for r in s.stats if r["frame"] <= 20 * 1800 and r.get("metalProduced", 0.0) > 0.0]
+    if not rows:
+        return None
+    return rows[-1].get("metalExcess", 0.0) / rows[-1]["metalProduced"]
+
+
 ESC_DIAG = re.compile(r"escort-diag t=\d+ workers=\d+ short=(\d+) paired=(\d+)")
 
 
@@ -3857,6 +3921,10 @@ CHECKS = [
     ("basic plants framed by minute 6", basic_plants_by_6, "mean", 0.25, None),
     ("minutes with no radar standing (share of 3-25)", no_radar_share, "mean", 0.10, 0.0),
     ("plants of ours sent for reclaim", plant_reclaims, "mean", 0.25, None),
+    ("buildings reclaimed and started again within 5 minutes", reclaimed_then_rebuilt, "mean", 1.0, None),
+    ("basic ground constructors at minute 20 beside 5+ advanced air ones", basic_ground_cons_beside_adv_air_at_20, "mean", 5.0, None),
+    ("basic solars started after our first fusion", basic_solars_added_beside_fusion, "mean", 3.0, None),
+    ("metal overflowed by minute 20, share of metal made", nanos_short_while_metal_banked, "mean", 0.03, None),
     ("constructor metal the enemy killed on their half by minute 20", con_metal_lost_their_half_by_20, "mean", 60.0, None),
     ("constructors and resurrection bots lost by minute 20, share of those made", walkers_lost_share_by_20, "mean", 0.10, None),
     ("resurrection bots lost by minute 20, share of those made", rez_bots_lost_share_by_20, "mean", 0.10, None),

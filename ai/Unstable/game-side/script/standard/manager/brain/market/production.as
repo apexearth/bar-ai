@@ -3692,6 +3692,16 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				claimGain = (sBp > 0.f) ? util * SpotRaceConM(d, Catalog::gBuildTime[d] / sBp, sH, sTR, sHold, sFree, sT) / 60.f * share : 0.f;
 			}
 		}
+		// UNDER THE PLAN A HAND IS WORTH THE WORK THE PLAN HAS FOR IT: the spare metal, open spots and upgrades priced
+		// above are work the plan has already counted against the hands it holds, so one more is worth the share of
+		// its need still unmet (his 12-27 economy watch: need 0, 211 constructors made, the upgrade term alone 277,947)
+		if (PlannerOn()) {
+			const float heldC = float(ConsOwnedAny() + ConsInFlightAny());
+			const float shortC = (consNeedA > 0) ? (float(consNeedA) / (float(consNeedA) + heldC)) : 0.f;
+			gain -= capG * (1.f - shortC);
+			claimGain *= shortC;
+			upOnly *= shortC;
+		}
 		// UNPROTECTED BUILD POWER IS DISCOUNTED BUILD POWER (apexearth: "we
 		// are currently walking our constructors out alone and they die...
 		// a con outside of our home safe territory immediately has 0 value").

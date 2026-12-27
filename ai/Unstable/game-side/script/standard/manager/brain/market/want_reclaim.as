@@ -418,6 +418,11 @@ float ReclaimHandMul(CCircuitUnit@ unit)
 // stands -- a one-shot, amortized like the refund.
 float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.f)
 {
+	// THE PLAN IS BUYING THIS DEF, so retiring one buys another: the refund is spent on the replacement and the freed
+	// ground is filled at this def's own yield. What is left is the output lost in between (his 12-27 economy watch:
+	// 130 basic solars sent for reclaim while the plan started 98)
+	if (PnBuysDef(d))
+		return -lostM / hz;
 	const int cells = (Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1;
 	// ROOM IS WORTH SOMETHING ONLY WHEN IT IS SCARCE. SpaceRentM prices ground
 	// by the turret cover standing over it, which is ~0 in a base with few
