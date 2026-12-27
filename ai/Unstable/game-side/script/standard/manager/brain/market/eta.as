@@ -1000,14 +1000,30 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 	if (p is null)
 		return ETA_BIG;
 	array<int> n = p.n;   // the ladder eats this copy, not the cached pool
-	// a rung's lathe record and whether we can build it do not change during a walk; read at every step for every rung
-	// they were most of the walk's calls
+	// a rung's lathe record and whether we can build it do not change during a walk and are the same for every rung
+	// of one def; read at every step for every rung they were most of the walk's calls
 	array<float> rEff(n.length());
 	array<bool> rCan(n.length());
+	array<int> dIdx(n.length());
+	array<int> dDefs;
+	array<uint> dFirst;
 	for (uint c = 0; c < n.length(); ++c) {
-		rEff[c] = Requests::EffBPFor(p.def[c]) + gLadderAddBP;
-		rCan[c] = CanBuildEver(p.def[c]);
+		int k = dDefs.find(p.def[c]);
+		if (k < 0) {
+			k = int(dDefs.length());
+			dDefs.insertLast(p.def[c]);
+			dFirst.insertLast(c);
+			rEff[c] = Requests::EffBPFor(p.def[c]) + gLadderAddBP;
+			rCan[c] = CanBuildEver(p.def[c]);
+		} else {
+			rEff[c] = rEff[dFirst[k]];
+			rCan[c] = rCan[dFirst[k]];
+		}
+		dIdx[c] = k;
 	}
+	array<int> seenAt(dDefs.length(), -1);
+	array<int> sjAt(n.length(), -1);
+	array<float> sjOf(n.length());
 	// the deferred lab is shared by every upgrade it unlocks: a rung weighing whether to take it carries its share, the
 	// whole head is paid when it is taken. Charged whole to the first upgrade, the plan never took the lab and filled
 	// with ten advanced solars instead (pn-techpath, 12-16)
@@ -1078,6 +1094,8 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 					const float rb0 = p.mob[j] ? bpMob : bp;
 					const float sj = StepSec(p.def[j], p.cost[j], P, bank, ((rEff[j] > 1.f) && (rEff[j] < rb0)) ? rEff[j] : rb0, eAvail)
 							+ (((deferHead > 0.f) && !rCan[j]) ? deferKey : 0.f);
+					sjAt[j] = steps;
+					sjOf[j] = sj;
 					if (sj / p.makeE[j] < best) {
 						best = sj / p.makeE[j];
 						gd = int(j);
@@ -1090,16 +1108,16 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 			// rungs of one def cost and make the same and stand in the pool best gain first, so the first one standing
 			// is the one that def can offer: every held extractor's upgrade read at every step made a plan ~1 ms
 			float kBest = ETA_BIG;
-			array<int> seen;
 			for (uint j = i; j < n.length(); ++j) {
-				if ((n[j] <= 0) || (seen.find(p.def[j]) >= 0))
+				if ((n[j] <= 0) || (seenAt[dIdx[j]] == steps))
 					continue;
-				seen.insertLast(p.def[j]);
+				seenAt[dIdx[j]] = steps;
 				const float raw = (p.army[j] > 0.f) ? (P * p.army[j]) : p.gain[j];
 				const float gj = (rS > 0.f) ? RungEff(p, int(j), P, mL, eL, rS, lk) : raw;
 				const float rb = p.mob[j] ? bpMob : bp;
-				const float sj = StepSec(p.def[j], p.cost[j], P, bank, ((rEff[j] > 1.f) && (rEff[j] < rb)) ? rEff[j] : rb, eAvail)
-						+ (((deferHead > 0.f) && !rCan[j]) ? deferKey : 0.f);
+				const float sj = (sjAt[j] == steps) ? sjOf[j]
+						: (StepSec(p.def[j], p.cost[j], P, bank, ((rEff[j] > 1.f) && (rEff[j] < rb)) ? rEff[j] : rb, eAvail)
+						+ (((deferHead > 0.f) && !rCan[j]) ? deferKey : 0.f));
 				float kj = (gj > 0.0001f) ? (sj / gj) : ETA_BIG;
 				float gUse = gj;
 				if ((gd >= 0) && (int(j) != gd) && (gj < raw * 0.999f)) {
