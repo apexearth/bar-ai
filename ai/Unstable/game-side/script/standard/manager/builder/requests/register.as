@@ -191,11 +191,33 @@ array<float> gLiveVal;            // the market's value and gain for the job (Ma
 array<float> gLiveGain;
 array<float> gEffBPSum(ai.GetDefCount() + 1, 0.f);
 array<float> gEffBPN(ai.GetDefCount() + 1, 0.f);
-// ...and for the reactor CLASS as a whole, so the first advanced fusion is
-// priced at the lathe the fusions actually got rather than at the crew the cap
-// would admit.
-float gEffBPBigSum = 0.f;
-float gEffBPBigN = 0.f;
+// ...and for the reactor CLASS as a whole: seconds = gather + work / lathe, both learned from the reactors we
+// finished. The crew gathers once per reactor, so a short build is over before it is all there and a long one is not:
+// one rate for both timed the advanced fusion at twice what it takes (196 s against 248 s for its four fusions).
+float gBigN = 0.f, gBigW = 0.f, gBigWW = 0.f, gBigT = 0.f, gBigWT = 0.f;   // W: build time / 1000, T: seconds
+void NoteBigBuild(float work, float secs)
+{
+	gBigN = gBigN * 0.5f + 1.f;
+	gBigW = gBigW * 0.5f + work;
+	gBigWW = gBigWW * 0.5f + work * work;
+	gBigT = gBigT * 0.5f + secs;
+	gBigWT = gBigWT * 0.5f + work * secs;
+}
+
+// Least squares, the gather starting at the measured walk with the weight of one build.
+float BigBuildSeconds(float work)
+{
+	const float n = gBigN + 1.f;
+	const float t = gBigT + StartLatencyS();
+	const float det = n * gBigWW - gBigW * gBigW;
+	if (det > 0.f) {
+		const float g = (t * gBigWW - gBigWT * gBigW) / det;
+		const float b = (n * gBigWT - gBigW * t) / det;
+		if ((g >= 0.f) && (b > 0.f))
+			return g + work * b;
+	}
+	return work * gBigT / gBigW;
+}
 float EffBPFor(int defId)
 {
 	if ((defId < 0) || (defId >= int(gEffBPN.length())))
@@ -203,8 +225,8 @@ float EffBPFor(int defId)
 	// ONE RECORD FOR BIG ENERGY, as one crew rule (SiteWorkerCapFed: the whole pool, whichever reactor). Per def,
 	// the fusion's record froze at its minute-12 build once the cloakable fusion, reading the class's later and
 	// richer builds, out-timed it in the ETA: 1,545 s against 2,015, and no fusion was built again (his 10-21).
-	if ((gEffBPBigN > 0.f) && IsBigEnergy(Catalog::Def(defId)))
-		return gEffBPBigSum / gEffBPBigN;
+	if ((gBigN > 0.f) && (Catalog::gBuildTime[defId] > 1.f) && IsBigEnergy(Catalog::Def(defId)))
+		return Catalog::gBuildTime[defId] / BigBuildSeconds(Catalog::gBuildTime[defId] * 0.001f);
 	if (gEffBPN[defId] > 0.f)
 		return gEffBPSum[defId] / gEffBPN[defId];
 	return 0.f;
@@ -438,10 +460,8 @@ void Forget(IUnitTask@ task)
 						// for too long"). Each sample halves what came before.
 						gEffBPSum[did] = gEffBPSum[did] * 0.5f + Catalog::gBuildTime[did] / secs;
 						gEffBPN[did] = gEffBPN[did] * 0.5f + 1.f;
-						if (IsBigEnergy(task.buildDef)) {
-							gEffBPBigSum = gEffBPBigSum * 0.5f + Catalog::gBuildTime[did] / secs;
-							gEffBPBigN = gEffBPBigN * 0.5f + 1.f;
-						}
+						if ((Catalog::gBuildTime[did] > 1.f) && IsBigEnergy(task.buildDef))
+							NoteBigBuild(Catalog::gBuildTime[did] * 0.001f, secs);
 					}
 				}
 				if (i < gLiveStartAt.length())

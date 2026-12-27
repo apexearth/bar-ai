@@ -133,6 +133,15 @@ elsewhere. Extractors at minute 10 are 37 a side where the batch before had 43. 
 v0.5.29's again. The smaller crew and this walk rule are both off this branch, kept on `crew-walk-1226`. Open: the
 constructor count is as v0.5.29's again until what ends the walks is found.
 
+What holds back the advanced fusion (issue 5), found 12-26: the price asks for it and a second estimate, which plan
+reaches the target soonest, turns it down: 171 of 183 disagreements in one game, from the first fusion to past the
+fourth. That estimate builds every reactor at one average build power. A fusion is finished before its crew has gathered
+(400-900), an advanced one is not (1,200-2,900). Finished reactors of three games, after minute 20: one advanced fusion
+196 s, the four fusions of the same energy 248 s; the estimate read the advanced one 45% slower and could not read it
+quicker. Now the time is gathering plus work, both learned from the reactors the seat has finished: replayed on those
+games it calls the advanced one quicker in about two cases of three. Check: "fusions standing before the first advanced
+one". Not yet played.
+
 ## 11. The opening army is a few heavy bots instead of many light ones
 
 - [x] Cause. The lab does not build the unit it values most: it draws by value, one ticket a unit whatever the unit

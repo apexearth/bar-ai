@@ -1411,6 +1411,22 @@ def constructors_standing_late(s: Seat):
     return sum(late) / len(late) if late else None
 
 
+FUSION = re.compile(r"^(armfus|armckfus|armuwfus|corfus|coruwfus|legfus)$")
+ADV_FUSION = re.compile(r"^(armafus|corafus|legafus)$")
+
+
+def fusions_before_advanced(s: Seat):
+    """12-26, two games: a safe base puts up five to nine fusions before its first advanced fusion, which is wanted after
+    about two. Most fusions standing at once before the first advanced fusion is seen, for seats that reach two."""
+    most = 0
+    for _f, b in sorted(s.bld_snaps.items()):
+        names = [n for n, _x, _z in b]
+        if any(ADV_FUSION.match(n) for n in names):
+            break
+        most = max(most, sum(bool(FUSION.match(n)) for n in names))
+    return float(most) if most >= 2 else None
+
+
 def opening_bodies_neg(s: Seat):
     """12-26: the opening army is a few heavy bots where the same metal buys three times as many light ones, which guard
     more of the base. Armed ground units ever built by minute 6 per 1,000 metal of them, negated (a basic fast bot
@@ -2160,6 +2176,7 @@ CHECKS = [
     ("constructors standing, minute 20 on", constructors_standing_late, "mean", 5.0, 10.0),
     ("constructor time lost on walks never finished", constructor_walks_lost, "mean", 0.05, 0.10),
     ("opening army bodies per 1000 metal (neg)", opening_bodies_neg, "mean", 1.0, None),
+    ("fusions standing before the first advanced one", fusions_before_advanced, "mean", 0.5, 2.0),
     ("log peak cons per income", cons_peak, "mean", 0.10, None),
     ("advanced lab copies before the gantry", adv_copies_before_gantry, "mean", 0.25, 0.0),  # central build brain
     ("first gantry order minute", gantry_order_minute, "median", 1.0, None),
