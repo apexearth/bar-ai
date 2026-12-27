@@ -454,7 +454,14 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   Ours: labs at about 10 on every seat, 0-2 advanced constructors each, 40-356 paid. The one seat of ours at 7.5
   (brj85 s3) is the one near-level game (552 to 588). Advanced extractors at minute 16: 1-4 to their 7-12 in the
   other games. The plan priced the tech seat's lab on its own extractors only: 685 s with it, 679 without.
-- `brain-exp-noarmyuse` (2113e2df, brj86 running): brj83 without the army-line feed commit, which had moved the
-  other seats' labs later.
-- `brain-exp-teamup` (0f4b04aa, brj87 queued, on brj83): the tech seat's lab path holds a rung for each
-  team-mate's extractor the lab would upgrade, as the market's lab want counts them.
+- `brain-exp-noarmyuse` (2113e2df, brj86): brj83 without the army-line feed commit. Ahead 0 of 4, minute-24
+  income 1,286 to 2,733; labs still at 10-13 min. The commit stays.
+- `brain-exp-teamup` (0f4b04aa, brj87, on brj83): the tech seat's lab path holds a rung for each team-mate's
+  extractor the lab would upgrade, as the market's lab want counts them. Ahead 1 of 4 (s4 638 to 555), minute-24
+  income 1,653 to 2,499; the earliest lab per game 8.1-10.0 min with 3-4 advanced constructors at minute 12
+  (brj83 9.4-10.4 with 1-2 outside one game); advanced extractors at minute 16 5-6 to their 7-10, at minute 20
+  11-23 to their 16-22. Army standing at minute 20 90k to their 130k. Three seats still build a lab. Its allyUp
+  counter was reset by the standing pool's fill (9425cef9 fixes the counter).
+- **The other seats cannot buy the tech seat's constructors**: a seat pays for one only when its bank holds the
+  constructor's cost (`TeamTechTick`), and a planner seat's bank stands at 0 with 13-21 frames open. v0.5.29's
+  seats had paid for 1-3 by minutes 11-15; ours none in any game read. The purchase is not a planner project.
