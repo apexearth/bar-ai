@@ -445,3 +445,16 @@ from minute 8 and hands over its first constructor at minute 13-15. Discounting 
   Starts in those four minutes: 89 converters, 55 advanced solars, 22 solars, 3 advanced extractors, 3 fusions.
 - `brain-exp-fedshare` (64d2f74c, brj85 queued, on brj83): a start shares what the smaller draws leave with the
   running draws larger than its own.
+  Result (brj85): NullAI 71 extractors and 332 m/s at minute 10, no seat stopped. Against v0.5.29 ahead 0 of 4,
+  minute-24 income 1,252 to 3,134 (brj83 1,801); metal owed in minutes 12-16 down a quarter, metal stall at
+  minute 12 6,870 to brj83's 8,674. Not merged: its own instrument moved, the result did not.
+- **The tech seat** (brj83 and brj85, eight games, per seat): v0.5.29 has one seat with its advanced lab at
+  7.0-7.9 min, 4-6 advanced constructors at minute 12, 9-13 at minute 16, first advanced extractor at 8.7-11.9;
+  its other seats pay it (1,141 metal by minute 11, 4,582 by minute 15 from one seat) and take its constructors.
+  Ours: labs at about 10 on every seat, 0-2 advanced constructors each, 40-356 paid. The one seat of ours at 7.5
+  (brj85 s3) is the one near-level game (552 to 588). Advanced extractors at minute 16: 1-4 to their 7-12 in the
+  other games. The plan priced the tech seat's lab on its own extractors only: 685 s with it, 679 without.
+- `brain-exp-noarmyuse` (2113e2df, brj86 running): brj83 without the army-line feed commit, which had moved the
+  other seats' labs later.
+- `brain-exp-teamup` (0f4b04aa, brj87 queued, on brj83): the tech seat's lab path holds a rung for each
+  team-mate's extractor the lab would upgrade, as the market's lab want counts them.
