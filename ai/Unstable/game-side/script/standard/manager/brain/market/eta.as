@@ -1961,6 +1961,12 @@ float DPowerOf(Want@ w, int d)
 		// The spill it eats, not its nameplate: the tail's rung is the same.
 		float spill = (gEExcessEma > gESurplusEma) ? gEExcessEma : gESurplusEma;
 		spill -= ConvCapInFlight();
+		// ...nor the energy the started frames are still owed: read as spare when the bank filled for a moment, a basic
+		// converter went up at minute 2.8 on 131 E/s with 1,500 E owed and 66 metal banked (Mac economy game, 12-27)
+		if (PlannerOn()) {
+			const float lkC = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+			spill -= gPnOwedE / ((lkC > 1.f) ? lkC : 30.f);
+		}
 		const float cap = Catalog::gConvCapacity[d];
 		const float chew = (spill < cap) ? spill : cap;
 		return (chew > 0.f) ? chew * Catalog::gConvRatio[d] * (1.f - MFullW()) : 0.f;
