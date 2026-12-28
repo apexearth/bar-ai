@@ -610,7 +610,7 @@ IUnitTask@ JoinBigEnergy(CCircuitUnit@ unit, CCircuitDef@ want)
 			&& (cand.target is null))
 			continue;   // cannot place it and no frame stands yet
 		const AIFloat3 where = cand.GetBuildPos();
-		if (!OnMap(where))
+		if (!OnMap(where) || Requests::WalkFailed(unit, where, cand.buildDef))
 			continue;
 		const float prog = Requests::Progress(cand);
 		if ((unit !is null) && !Requests::WorthJoiningSite(cand,

@@ -365,7 +365,7 @@ IUnitTask@ Take(CCircuitUnit@ unit, CCircuitDef@ want, Task::BuildType bt,
 			// goes back to being available for someone else to handle". Handing
 			// one out here is also what stops a couple of unworkable proposals
 			// wedging a def shut until they time out.
-			IUnitTask@ idle = ClaimFor(want, spot);
+			IUnitTask@ idle = ClaimFor(unit, want, spot);
 			if (idle !is null) {
 				++gJoined;
 				Log(want, "claim");
