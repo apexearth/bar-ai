@@ -117,3 +117,21 @@ and the time to reclaim it. Drill: `tools/scenarios/eco_fusion_on_solars.json`.
 
 Turrets ahead of the frame (2ded4782, unplayed): a big frame had 12-26 of the 57-156 standing turrets in reach
 when it was put down; the turret want priced a frame only once it had a crew.
+
+## Drill: the advanced fusion is started, then left by its whole crew (12-27, eco_fusion_on_solars, plansync15)
+
+Late base, full bank, no enemy, four minutes: one advanced fusion started at 0.1 min out of every turret's reach
+(`ring=0`), eight hands on it. Each hand's stay is the frame's worth times the share of its time that hand's leaving
+adds (0.873 x 14% = 0.125); the alternative is a fresh fusion it would start alone, credited whole (0.44). All eight
+leave one after another (`pn-leave ... to=armfus`), the frame stands at 29% with `expOff=1842`, and seventeen fusion
+starts follow. No advanced fusion stands at the end.
+
+Two costs are missing. A start is credited the whole new frame while a stay is credited one hand's share, so a
+crewed frame always loses to an empty one. And the worth is a ratio of times (0.87 against 0.98), so an advanced
+fusion's three times the output does not show.
+
+The drill's `have:` and `lost:` counts disagree for solars (16 standing, 6 lost, none started): one of the two
+counters is wrong and the solar half of the verdict is not to be trusted yet.
+
+Four-extractor drill, first runs (20 min, one each): plansync15 380 metal a second (341 converted), 30,185 energy;
+v0.5.29 266 (228), 18,722. Planner: 150 basic and 53 advanced air constructors, 34 fusions to 1 advanced.
