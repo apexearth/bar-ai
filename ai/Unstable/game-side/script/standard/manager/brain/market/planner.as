@@ -187,7 +187,14 @@ float PnArmyRowMult()
 		}
 	}
 	gPnArmyCap += gPnArmyRun;
-	gPnArmyNeed = Brain::TargetShare(Brain::ARMY) * Eco::MInc();
+	// the army the seat is asked to hold, not the share alone: an eco seat's target is cut and the economy-only test's is
+	// nothing, and on the share alone the plan bought plants for an army no line then made (Isthmus 12-27: a second
+	// advanced lab, a hover platform and a shipyard that built nothing)
+	{
+		const float full = ArmyTargetFull();
+		const float held = (full > 1.f) ? (ArmyTarget() / full) : 1.f;
+		gPnArmyNeed = Brain::TargetShare(Brain::ARMY) * Eco::MInc() * ((held < 1.f) ? held : 1.f);
+	}
 	// income a filling bank does not spend is lost when it tops out (Carrot 12-13: 1,300 of 1,300 for 13 minutes on
 	// one lab that mostly made constructors); the lathe rate of a lab is not what it spends
 	const float stor = Eco::MStor();
@@ -1002,10 +1009,6 @@ void PnPriceIn(PnProj@ p)
 		float ag = (p.w.kind == WK_NANO) ? PnNanoArmyGain(p.w) : PnArmyGain(int(p.w.def.id));
 		gPnSelfId = -1;
 		gPnArmyCap += ownRun;
-		// the economy-only test's labs turn out no army, so one more plant buys none there (Isthmus 12-27: a second
-		// advanced lab at minute 14, a hover platform and a shipyard, on an army need no line was filling); a new tier is priced on the economy it unlocks
-		if (EcoOnly() && ((p.w.kind == WK_TECH) || ((p.w.kind == WK_PLANT) && (Factory::gFacUnits.length() > 0))))
-			ag = 0.f;
 		if ((ag > 0.f) && (p.w.kind != WK_NANO) && ((p.t is null) || p.t.IsDead()) && !Catalog::gMobile[int(p.w.def.id)])
 			ag *= PnPlantFedE(int(p.w.def.id));
 		const float ag0 = ag;

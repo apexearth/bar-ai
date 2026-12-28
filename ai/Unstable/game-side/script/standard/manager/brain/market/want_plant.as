@@ -199,7 +199,16 @@ float LineClaimSec(int plantId)
 		const int pd = prods[p];
 		if (!Catalog::gAvailable[pd] || !Catalog::gMobile[pd] || !Catalog::gBuilder[pd])
 			continue;
-		const float s = ConClaimSec(pd);
+		float s = ConClaimSec(pd);
+		// ...after the constructor exists: its time on this plant's lathe and its metal at our income. Timed from a
+		// constructor already standing, vehicles and hovers out-claimed bots (3.35 and 4.50 against 2.30) and the first
+		// lab was a vehicle, air or hover plant in six of seven games (Isthmus 12-27)
+		if (s > 0.f) {
+			const float inc = Eco::MInc();
+			const float feed = Catalog::gCostM[pd] / ((inc > 0.5f) ? inc : 0.5f);
+			const float lathe = Catalog::BuildSecondsAt(pd, Catalog::gBuildPower[plantId]);
+			s += (feed > lathe) ? feed : lathe;
+		}
 		if ((s > 0.f) && ((best <= 0.f) || (s < best)))
 			best = s;
 	}
