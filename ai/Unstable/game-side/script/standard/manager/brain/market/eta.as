@@ -1357,6 +1357,7 @@ float gLadderTierConBP = 0.f;
 // Isthmus the commander built alone for 5 minutes beside a full bank (12-15)
 int gEtaPlantConD = -1;
 AIFloat3 gEtaPlantConAt;
+float gEtaOldRate = 0.f, gEtaOldBP = 0.f, gEtaOldM = 0.f, gEtaOldE = 0.f;
 float gLadderConRate = 0.f;
 float gLadderConCutP = 0.f, gLadderConCutM = 0.f, gLadderConCutE = 0.f;
 float gLadderConBP = 0.f;
@@ -1751,6 +1752,31 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			gLadderConCutE = conE * gLadderConRate;
 		}
 	}
+	if ((gEtaOldRate > 0.f) && !tech) {
+		float r = gEtaOldRate;
+		const float capM = ((mL > 0.5f) ? mL : 0.5f) / ((gEtaOldM > 1.f) ? gEtaOldM : 1.f);
+		const float capE = ((eL > 1.f) ? eL : 1.f) / ((gEtaOldE > 1.f) ? gEtaOldE : 1.f);
+		if (r > capM)
+			r = capM;
+		if (r > capE)
+			r = capE;
+		const float all = gLadderConRate + r;
+		gLadderConBP = (gLadderConBP * gLadderConRate + gEtaOldBP * r) / all;
+		gLadderConRate = all;
+		gEbF -= gEtaOldE * r;
+		eAvail = EbSpend(0.f, 0.f);
+		const float p0 = P, m0 = mL;
+		P = EtaConDraw(P, gEtaOldM * r);
+		mL -= gEtaOldM * r;
+		if (mL < 0.f)
+			mL = 0.f;
+		eL -= gEtaOldE * r;
+		if (eL < 0.f)
+			eL = 0.f;
+		gLadderConCutP += p0 - P;
+		gLadderConCutM += m0 - mL;
+		gLadderConCutE += gEtaOldE * r;
+	}
 	Perf::Add("et.head", _tE);
 	_tE = Perf::T0();
 	gEtaHeadS = t;
@@ -1780,7 +1806,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			gEtaDeferConE = Catalog::gCostE[dc];
 		}
 	}
-	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, gEbB, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f};
+	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, gEbB, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, gLadderConBP, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f};
 	float tail = -1.f;
 	const int stamp = gEtaSnapOn ? -gSnId : ai.frame;
 	if (gTailAt != stamp) {
@@ -2133,6 +2159,7 @@ bool ConEcoCovers(int a, int b)
 }
 
 // a plant's plan read by the constructors it adds; ETA_BIG when it makes none a standing plant does not
+int gEtaOldLogAt = 0;
 float EtaPlantCons(Want@ w, float crewBP = 0.f)
 {
 	if ((w is null) || (w.def is null) || (w.kind != WK_PLANT))
@@ -2150,39 +2177,65 @@ float EtaPlantCons(Want@ w, float crewBP = 0.f)
 	}
 	if (conD <= 0)
 		return ETA_BIG;
-	// A plant's constructors are bought already when a standing plant makes hands that build all the economy they do:
-	// matched only on the same unit, a vehicle plant at 3.4 min read 0.8 of the economy row for a vehicle constructor
-	// that builds the bot constructor's buildings, its own army worth 0.1 with the lab covering the army share (his
-	// 12-16 BARb watch: we cannot be wasting metal on basic labs)
-	// ...BUT ONLY AS FAST AS THOSE PLANTS TURN THEM OUT: the hands still owed come from the standing lathe in owed x
-	// build time / lathe, and a copy brings them sooner only when that is longer than it takes to stand. Read as
-	// bought outright, Full Metal Plate kept one lab to v0.5.28's 4-8 at minute 8-10 with the metal half unspent (12-19)
-	float lathe = 0.f;
+	// A NEW PLANT'S CONSTRUCTORS ARE WORTH WHAT THEY ADD TO THE STREAM THE STANDING PLANTS CAN MAKE: both ladders carry
+	// the standing plants' stream of hands that build the same economy, and the row is charged what that stream alone
+	// already saves. Credited whole against a ladder with no stream, an air plant tied for the fastest path at minute
+	// 2-4 on all eight seats, 3 kinds of plant a seat by minute 10 to BARb's 1.4 (Supreme Isthmus 8v8, 12-28)
+	float oR = 0.f, oBP = 0.f, oM = 0.f, oE = 0.f;
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 		CCircuitUnit@ f = Factory::gFacUnits[fi];
 		if ((f is null) || (f.circuitDef is null))
 			continue;
-		const array<int>@ fl = Catalog::gBuildsList[int(f.circuitDef.id)];
+		const int fd = int(f.circuitDef.id);
+		const array<int>@ fl = Catalog::gBuildsList[fd];
+		int c = -1;
 		for (uint k = 0; k < fl.length(); ++k) {
-			if ((fl[k] == conD) || (Catalog::gMobile[fl[k]] && Catalog::gBuilder[fl[k]] && ConEcoCovers(fl[k], conD))) {
-				lathe += Catalog::gBuildPower[int(f.circuitDef.id)];
-				break;
-			}
+			const int e = fl[k];
+			if (!Catalog::gAvailable[e] || !Catalog::gMobile[e] || !Catalog::gBuilder[e])
+				continue;
+			if ((e != conD) && !ConEcoCovers(e, conD))
+				continue;
+			if ((c < 0) || (Catalog::gCostM[e] < Catalog::gCostM[c]))
+				c = e;
 		}
+		if (c < 0)
+			continue;
+		const float lbp = Catalog::gBuildPower[fd];
+		const float cs = Catalog::BuildSecondsAt(c, (lbp > 1.f) ? lbp : 1.f);
+		if (cs <= 0.1f)
+			continue;
+		const float rf = 1.f / cs;
+		oR += rf;
+		oBP += rf * Catalog::gBuildPower[c] * ConReachShare(c, w.pos);
+		oM += rf * Catalog::gCostM[c];
+		oE += rf * Catalog::gCostE[c];
 	}
-	if (lathe > 0.f) {
-		const int owed = PnConsNeed() - ConsInFlightAny();
-		const float tOld = (owed > 0) ? (float(owed) * Catalog::gBuildTime[conD] / lathe) : 0.f;
-		const float tCopy = w.walkSec + Catalog::BuildSecondsAt(d, (crewBP > 1.f) ? crewBP : 100.f);
-		if (tOld <= tCopy)
-			return ETA_BIG;
+	float oldSaves = 0.f;
+	if (oR > 0.f) {
+		const float base = EtaWith(0, 0.f, 0.f, false);
+		gEtaOldRate = oR;
+		gEtaOldBP = oBP / oR;
+		gEtaOldM = oM / oR;
+		gEtaOldE = oE / oR;
+		const float same = EtaWith(0, 0.f, 0.f, false);
+		if ((same < base) && (base < ETA_BIG))
+			oldSaves = base - same;
 	}
 	gEtaPlantConD = conD;
 	gEtaPlantConAt = w.pos;
 	gEtaCrewDecided = crewBP > 1.f;
-	const float r = w.walkSec + EtaWith(d, 0.f, 0.f, false, crewBP);
+	float r = w.walkSec + EtaWith(d, 0.f, 0.f, false, crewBP);
 	gEtaCrewDecided = false;
 	gEtaPlantConD = -1;
+	gEtaOldRate = 0.f;
+	if (r < ETA_BIG)
+		r += oldSaves;
+	if (ai.frame >= gEtaOldLogAt) {
+		gEtaOldLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: plant-stream t=" + ai.teamId + " " + w.def.GetName() + " con=" + Catalog::Def(conD).GetName()
+			+ " oldRate=" + formatFloat(oR, "", 0, 3) + " oldBP=" + int((oR > 0.f) ? (oBP / oR) : 0.f)
+			+ " oldSaves=" + int(oldSaves) + " eta=" + int(r));
+	}
 	return r;
 }
 

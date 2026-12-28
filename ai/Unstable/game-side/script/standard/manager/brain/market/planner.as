@@ -1611,10 +1611,8 @@ void PnScaleOne(PnProj@ p)
 	p.rowM = PnRowMultOwn(p, g);
 	if (g == int(Brain::ARMY)) {
 		p.sv = (p.w.kind == WK_PLANT) ? (p.svA * PnContactShare(p, g)) : p.svA;
-		if ((p.w.kind == WK_PLANT) && (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
-			const int ge = int(Brain::ECONOMY);
-			p.sv += PnRowMultFor(ge, gPnRowC[ge]) * (PnEtaRef(0.f) / p.eta);
-		}
+		if ((p.w.kind == WK_PLANT) && (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))
+			p.sv += PnPlantEco(p, PnEtaRef(0.f), gPnEtaBase, p.eta);
 	} else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
 		// a gun's site ranks by the stream it keeps, which is the time its plan saves (DPowerOf)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
@@ -4729,12 +4727,21 @@ float PnPlantFedE(int d)
 // A PLANT IS RANKED ON ITS ARMY AND ON THE CONSTRUCTORS IT ADDS (PnScaleOne), AND A HAND SCORES IT ON BOTH: scored on
 // the army row alone, with that row at nothing the lab stood top of the list at 1.00 and no hand ever started it,
 // no plant in 25 minutes, three games of three (Mac economy game with no army worth, 12-27)
-float PnPlantW(const PnProj@ p)
+// ...THE CONSTRUCTORS AT THE SHARE OF THE BEST ROW'S SAVING THEY MAKE: a plant adds no power, so its economy is the
+// time its hands take off the plan with no start. On its whole time to target a second plant that saved nothing
+// read 0.9-1.0 and every seat stood 3 kinds of plant by minute 10 to BARb's 1.4 (Supreme Isthmus 8v8, 12-28)
+float PnPlantEco(const PnProj@ p, float ref, float baseT, float t)
 {
-	if (p.w.kind != WK_PLANT)
-		return p.rowM;
+	if ((p.w.kind != WK_PLANT) || !(t < ETA_BIG))
+		return 0.f;
 	const int ge = int(Brain::ECONOMY);
-	return p.rowM + PnRowMultFor(ge, gPnRowC[ge]);
+	const float w = PnRowMultFor(ge, gPnRowC[ge]);
+	if (!(baseT < ETA_BIG))
+		return w;
+	if ((baseT <= ref) || (t >= baseT))
+		return 0.f;
+	const float f = (baseT - t) / (baseT - ref);
+	return w * ((f < 1.f) ? f : 1.f);
 }
 
 float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart)
@@ -4767,7 +4774,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	const bool armyG = (gW == int(Brain::ARMY)) || (gW == int(Brain::DEFENCE));
 	const float armyS = armyG ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
-	const float s0 = onLadder ? ((armyG ? (PnPlantW(p) * PnEtaRef(wait) / (p.eta + wait + riskS))
+	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS))
 			: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS)) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
 	if (!help) {
@@ -4827,7 +4834,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 			}
 		}
 		if (onLadder)
-			return PnStartFed(p, myBP, (armyG ? (PnPlantW(p) * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS))
+			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS))
 					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
