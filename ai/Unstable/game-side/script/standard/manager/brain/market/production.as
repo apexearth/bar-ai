@@ -3700,10 +3700,22 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			const float shortC = (consNeedA > 0) ? (float(consNeedA) / (float(consNeedA) + heldC)) : 0.f;
 			// ...except a flying hand's lathe bought with metal we cannot spend: it takes no ground and reaches every
 			// site, so it stays priced beside a turret's as before (his 12-27: an air plant that made no constructor)
+			// ...for as much of the time as the plan has had work for hands of its type: priced whole, 145-262 basic
+			// fliers were made by minute 18-24, 130-420 asks a half minute got nothing, and each took 2,100 energy from a
+			// base making 4,500 (plansync24 s1)
+			float shortK = shortC;
+			if (PnAdvHand(int(d))) {
+				const float gA = float(PnConsNeedAdv());
+				const float sA = (gA > 0.f) ? (gA / (gA + PnAdvHeld() + float(ConsInFlightAny()))) : 0.f;
+				if (sA > shortK)
+					shortK = sA;
+			}
 			if (!Catalog::gFlyer[d])
-				gain -= capG * (1.f - shortC);
-			claimGain *= shortC;
-			upOnly *= shortC;
+				gain -= capG * (1.f - shortK);
+			else
+				gain -= capG * (1.f - ((PnWorkShare(int(d)) > shortK) ? PnWorkShare(int(d)) : shortK));
+			claimGain *= shortK;
+			upOnly *= shortK;
 		}
 		// UNPROTECTED BUILD POWER IS DISCOUNTED BUILD POWER (apexearth: "we
 		// are currently walking our constructors out alone and they die...

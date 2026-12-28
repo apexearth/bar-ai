@@ -1644,12 +1644,61 @@ int gPnConAt = -1000;
 int gPnConVal = 0;
 float gPnConNeedH = 0.f, gPnConHaveH = 0.f;
 int gPnConDbgAt = 0;
+// THE WORK ONLY SOME HANDS CAN BUILD IS OWED TO THOSE HANDS: counted as one pool, 100 basic hands covered a need of
+// 46 while 70 extractor upgrades stood open with 4 running on three advanced constructors, the advanced lab's
+// constructor priced at zero and the metal bank sat full (plansync24 s1, minutes 14-18)
+int gPnConAdvVal = 0;
+float gPnConAdvHeld = 0.f, gPnConAdvNeedH = 0.f, gPnConAdvHaveH = 0.f;
+array<int> gPnAdvDefs;
+bool PnAdvHand(int d)
+{
+	CCircuitDef@ cd = Catalog::Def(d);
+	if (cd is null)
+		return false;
+	for (uint i = 0; i < gPnAdvDefs.length(); ++i) {
+		CCircuitDef@ jd = Catalog::Def(gPnAdvDefs[i]);
+		if ((jd !is null) && cd.CanBuild(jd))
+			return true;
+	}
+	return false;
+}
+int PnConsNeedAdv() { PnConsNeed(); return gPnConAdvVal; }
+float PnAdvHeld() { return gPnConAdvHeld; }
+
+// What the plan had for the hands of one type when they asked, halved every status tick.
+array<float> gPnAskD, gPnNoneD;
+void PnAskNote(int d, bool none)
+{
+	if (gPnAskD.length() == 0) {
+		gPnAskD.resize(Catalog::gDefCount + 1);
+		gPnNoneD.resize(Catalog::gDefCount + 1);
+		for (uint i = 0; i < gPnAskD.length(); ++i) {
+			gPnAskD[i] = 0.f;
+			gPnNoneD[i] = 0.f;
+		}
+	}
+	if ((d < 0) || (d >= int(gPnAskD.length())))
+		return;
+	if (none)
+		gPnNoneD[d] += 1.f;
+	else
+		gPnAskD[d] += 1.f;
+}
+float PnWorkShare(int d)
+{
+	if ((d < 0) || (d >= int(gPnAskD.length())) || (gPnAskD[d] < 4.f))
+		return 1.f;
+	const float w = 1.f - gPnNoneD[d] / gPnAskD[d];
+	return (w > 0.f) ? w : 0.f;
+}
+
 int PnConsNeed()
 {
 	if (ai.frame - gPnConAt < 2 * SECOND)
 		return gPnConVal;
 	gPnConAt = ai.frame;
 	gPnConVal = 0;
+	gPnConAdvVal = 0;
 	int con = -1;
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 		CCircuitUnit@ f = Factory::gFacUnits[fi];
@@ -1707,6 +1756,9 @@ int PnConsNeed()
 	float lathe = 0.f, latheN = 0.f, walk = 0.f, m = 0.f, e = 0.f, longest = 0.f;
 	float need = 0.f, needL = 0.f, needW = 0.f, rate = gPnBuildM, needAvg = 0.f, genE = 0.f, genM = 0.f, genRaw = 0.f;
 	array<AIFloat3> seen;
+	CCircuitDef@ conDef = Catalog::Def(con);
+	float latheA = 0.f, latheNA = 0.f, walkA = 0.f, needA = 0.f, needWA = 0.f;
+	gPnAdvDefs.resize(0);
 	for (uint i = 0; i < gPnOrd.length(); ++i) {
 		if ((budget > 0.f) && (m >= budget))
 			break;
@@ -1752,6 +1804,14 @@ int PnConsNeed()
 			latheN += li;
 		lathe += li;
 		walk += wi;
+		if ((conDef !is null) && !conDef.CanBuild(p.w.def)) {
+			if (inReach)
+				latheNA += li;
+			latheA += li;
+			walkA += wi;
+			if (gPnAdvDefs.find(d) < 0)
+				gPnAdvDefs.insertLast(d);
+		}
 		m += Catalog::gCostM[d] * left * ours;
 		e += Catalog::gCostE[d] * left * ours;
 		// ...AND THE GENERATORS AHEAD IN THE LIST FEED THE ONES BEHIND, half their output over the window as each comes up
@@ -1800,6 +1860,14 @@ int PnConsNeed()
 			needW = nw;
 			rate = r;
 		}
+		float nlA = latheNA / tk - nanoH;
+		if (nlA < 0.f)
+			nlA = 0.f;
+		nlA += (latheA - latheNA) / tk;
+		if (nlA + walkA / tk > needA) {
+			needA = nlA + walkA / tk;
+			needWA = walkA / tk;
+		}
 	}
 	if (m <= 1.f)
 		return 0;
@@ -1810,13 +1878,33 @@ int PnConsNeed()
 		have = bodies * wf + bodyBP * (1.f - wf);
 	}
 	gPnConHaveH = have;
+	float bodiesA = 0.f, bodyBPA = 0.f;
+	if (needA > 0.f) {
+		for (uint oi = 0; oi < own.length(); ++oi) {
+			const int d = own[oi];
+			if ((gOwnCount[d] <= 0) || !Catalog::gMobile[d] || !Catalog::gBuilder[d] || (Catalog::gBuildPower[d] <= 0.f) || !PnAdvHand(d))
+				continue;
+			bodiesA += float(gOwnCount[d]);
+			bodyBPA += float(gOwnCount[d]) * Catalog::gBuildPower[d] / bpc;
+		}
+	}
+	const float wfA = (needA > 0.f) ? (needWA / needA) : 0.f;
+	gPnConAdvHeld = bodiesA;
+	gPnConAdvNeedH = needA;
+	gPnConAdvHaveH = bodiesA * wfA + bodyBPA * (1.f - wfA);
+	{
+		const int gapA = int(needA - gPnConAdvHaveH + 0.999f);
+		gPnConAdvVal = (gapA > 0) ? gapA : 0;
+	}
 	if (ai.frame >= gPnConDbgAt) {
 		gPnConDbgAt = ai.frame + 30 * SECOND;
 		AiLog(Factory::T() + "apex: pn-consdbg t=" + ai.teamId + " budget=" + int(budget) + " rate=" + formatFloat(rate, "", 0, 1) + " m=" + int(m) + " e=" + int(e)
 				+ " lathe=" + int(lathe) + " latheN=" + int(latheN) + " walk=" + int(walk) + " n=" + gPn.length() + " needL=" + formatFloat(needL, "", 0, 2)
 				+ " needW=" + formatFloat(needW, "", 0, 2) + " nanoH=" + formatFloat(nanoH, "", 0, 1) + " bodies=" + int(bodies)
 				+ " bodyBP=" + formatFloat(bodyBP, "", 0, 1) + " have=" + formatFloat(have, "", 0, 2) + " avg=" + formatFloat(needAvg, "", 0, 2) + " longest=" + int(longest)
-				+ " genM=" + formatFloat(genM, "", 0, 1) + " genRaw=" + formatFloat(genRaw, "", 0, 1) + " buildM=" + formatFloat(gPnBuildM, "", 0, 1));
+				+ " genM=" + formatFloat(genM, "", 0, 1) + " genRaw=" + formatFloat(genRaw, "", 0, 1) + " buildM=" + formatFloat(gPnBuildM, "", 0, 1)
+				+ " advNeed=" + formatFloat(needA, "", 0, 2) + " advHave=" + formatFloat(gPnConAdvHaveH, "", 0, 2) + " advBodies=" + int(bodiesA)
+				+ " advGap=" + gPnConAdvVal);
 	}
 	const int gap = int(need - have + 0.999f);
 	gPnConVal = (gap > 0) ? gap : 0;
@@ -6285,8 +6373,11 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 					return at;
 			}
 		}
+		if (tries == 0)
+			PnAskNote(int(unit.circuitDef.id), false);
 		if (p is null) {
 			++gPnNone;
+			PnAskNote(int(unit.circuitDef.id), true);
 			if ((Catalog::gBuildPower[int(unit.circuitDef.id)] >= 150.f) && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
 				&& (ai.frame >= gPnAdvNoneAt)) {
 				gPnAdvNoneAt = ai.frame + 10 * SECOND;
@@ -6659,6 +6750,10 @@ void PnLog()
 			gLadderTrace = false;
 			gLadderTraceS = "";
 		}
+	}
+	for (uint ad = 0; ad < gPnAskD.length(); ++ad) {
+		gPnAskD[ad] *= 0.5f;
+		gPnNoneD[ad] *= 0.5f;
 	}
 	gPnStart = 0; gPnHelp = 0; gPnHand = 0; gPnNone = 0; gPnRefused = 0; gPnDone = 0; gPnFailed = 0; gPnOrphan = 0; gPnRoad = 0; gPnPushN = 0; gPnLeft = 0; gPnBare = 0; gPnLeanFlip = 0; gPnLeanPick = 0;
 }
