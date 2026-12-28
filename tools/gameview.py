@@ -43,6 +43,60 @@ NOISY = re.compile(r"^(perf |latency |calib-|record |nnval |nn t=|nnair-cand |de
                    r"facexit|joinarrive|com-pos )")
 XY = re.compile(r"(?:\bat[= ]|task=|\bto[= ])(\d+),(\d+)")
 UID = re.compile(r"#(\d+)")
+# the small pointer network (bar-learned, Apexsquad squad_net 4): its likeliest places each minute, one of them every 10 s, and each squad's choice
+PT_ALL = re.compile(r"\[BARLearned\] pointer f(\d+) of f\d+: go (-?\d+),(-?\d+):([\d.]+) attack (-?\d+),(-?\d+):([\d.]+) trouble (-?\d+),(-?\d+):([\d.]+)")
+PT_ONE = re.compile(r"side-pointer t=(\d+) f=(\d+) seen=\d+ (attack|trouble) squares=\d+ top=(-?\d+),(-?\d+):([\d.]+)")
+PT_SQUAD = re.compile(r"squad-net t=(\d+) f=(\d+) .*?id=(\d+) n=(\d+) pow=\S+ at=(-?\d+),(-?\d+) own=(-?\d+),(-?\d+) net=(-?\d+),(-?\d+)")
+
+
+# lanes (bar-learned, Apexsquad squad_lane): each bot's part of the front, its army and theirs in it, where it waits, units handed over
+LN = re.compile(r"apex: lane t=(\d+) f=(\d+) part=\d+ of=\d+ pts=([-\d,;]*)")
+LN_AT = re.compile(r"squad-gather t=(\d+) f=(\d+) at=(-?\d+),(-?\d+)")
+LN_PUSH = re.compile(r"lane-push t=(\d+) f=(\d+) go=(\d) have=(\d+)")
+LN_FREE = re.compile(r"lane-free t=(\d+) f=(\d+) from=(-?\d+),(-?\d+) to=(-?\d+),(-?\d+)")
+LN_BASE = re.compile(r"lane-base t=(\d+) f=(\d+) at=(-?\d+),(-?\d+)")
+LN_STATE = re.compile(r"lane-state t=(\d+) f=(\d+) have=(\d+) foe=(\d+)")
+LN_LEND = re.compile(r"squad-lend t=(\d+) f=(\d+) to=(\d+) why=(\w+) n=(\d+) metal=(\d+)")
+
+
+def lane_ev(line, out):
+    if "lane" not in line and "squad-gather" not in line and "squad-lend" not in line:
+        return
+    m = LN.search(line)
+    if m:
+        out.append(["ln", int(m[2]), int(m[1]), [[int(v) for v in p.split(",")] for p in m[3].split(";") if p]])
+        return
+    for k, rx in (("lf", LN_FREE), ("lp", LN_PUSH), ("lb", LN_BASE), ("lg", LN_AT), ("ls", LN_STATE)):
+        m = rx.search(line)
+        if m:
+            out.append([k, int(m[2]), int(m[1]), int(m[3]), int(m[4])])
+            return
+    m = LN_LEND.search(line)
+    if m:
+        out.append(["ld", int(m[2]), int(m[1]), int(m[3]), m[4], int(m[5]), int(m[6])])
+
+
+def pointer_ev(line, out):
+    """Where the pointer network wants the side to go ("pt") and where a squad was sent, beside BARb's own pick ("sq")."""
+    if "pointer" not in line and "squad-net" not in line:
+        return
+    m = PT_ALL.search(line)
+    if m:
+        f = int(m[1])
+        seat, odd = divmod(f % 300 - 1, 7)      # the line names no seat; each looks 7 frames after the one before (ai.cpp, AI::point)
+        if not odd and seat >= 0:
+            for i, k in enumerate(("go", "attack", "trouble")):
+                if int(m[2 + 3 * i]) >= 0:
+                    out.append(["pt", f, seat, k, int(m[2 + 3 * i]), int(m[3 + 3 * i]), float(m[4 + 3 * i])])
+        return
+    m = PT_ONE.search(line)
+    if m:
+        out.append(["pt", int(m[2]), int(m[1]), m[3], int(m[4]), int(m[5]), float(m[6])])
+        return
+    m = PT_SQUAD.search(line)
+    if m:
+        out.append(["sq", int(m[2]), int(m[1])] + [int(m[i]) for i in range(3, 11)])
+
 LINE_F = re.compile(r"\[f=(-?\d+)\]")
 KV = re.compile(r"(\w+)=(\S+)")
 BASE_AT = re.compile(r"base frame anchor=(-?\d+),(-?\d+)")
@@ -137,6 +191,8 @@ class Game:
         out = []
         for line in (ln for t in self.logs for ln in t.lines()):
             if "[BARAI_" not in line:
+                pointer_ev(line, out)
+                lane_ev(line, out)
                 # A finished game keeps no per-seat bot logs; its base and outpost lines are in the infolog.
                 j = -1 if self.live else line.find("apex: ")
                 if j >= 0 and ("apex: outpost t=" in line or "apex: base-grow t=" in line):
@@ -216,6 +272,8 @@ class Game:
                 if j < 0 or not mf or int(mf.group(1)) < 0:
                     continue
                 text = line[j + 6:].strip()
+                pointer_ev(text, out)
+                lane_ev("apex: " + text, out)
                 base_ev(text, int(mf.group(1)), team, out)
                 if NOISY.match(text):
                     continue
@@ -809,6 +867,13 @@ class Library:
             found[tok(e["out"])] = ("live", e["out"], e["wd"])
             if e["exe"].startswith("spring-headless"):
                 headless.add(tok(e["out"]))
+        # a live game whose engine has just ended stays listed until its result is written (up to 3 min): it used to drop off the list
+        now = time.time()
+        ended = getattr(self, "ended", {})
+        for t, v in self.paths.items():
+            if v[0] == "live" and t not in found and v[1].is_dir() and now - ended.setdefault(t, now) < 180:
+                found[t] = v
+        self.ended = {t: w for t, w in ended.items() if t in found and found[t][0] == "live" and now - w < 180}
         with self.lock:
             self.paths, self.scanned, self.headless = found, time.time(), headless
 

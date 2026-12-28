@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>new match</title>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>new match</title>
 <style>
 body{margin:0;background:#111;color:#ddd;font:13px/1.4 -apple-system,Helvetica,sans-serif}
 header{padding:10px 14px;border-bottom:1px solid #333;display:flex;gap:14px;align-items:center}
@@ -26,6 +26,11 @@ button:disabled{opacity:.5;cursor:default}
 #runs{margin:6px 0}#runs .run{padding:2px 4px;border-left:3px solid transparent}#runs .run.on{border-left-color:#68a;background:#1c1c1c}
 #runs .rs{display:inline-block;min-width:150px;color:#aaa}#runs .rs.l{color:#6c6}#runs .rs.s{color:#dc6}#runs a{margin-right:8px}
 #status pre{background:#181818;border:1px solid #333;border-radius:3px;padding:8px;max-height:260px;overflow:auto;font:12px Consolas,monospace;white-space:pre-wrap}
+@media (max-width:760px){
+ body{font-size:14px;-webkit-text-size-adjust:100%}.grid,.cols{grid-template-columns:minmax(0,1fr)}.grid{gap:4px}.grid>label{margin-top:8px}
+ input,select,textarea{font-size:16px;min-height:38px}input[type=checkbox]{width:20px;height:20px;min-height:0}
+ #bar{flex-wrap:wrap}button{min-height:42px}#status pre{overflow-wrap:anywhere}
+}
 </style></head><body>
 <header><b>New match</b><a href="/">← games</a></header>
 <main>
