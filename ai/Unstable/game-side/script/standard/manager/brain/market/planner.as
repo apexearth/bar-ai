@@ -4556,7 +4556,12 @@ string PnSrcCount()
 	}
 	return "mex" + m + "/up" + u + "/ask" + a + "/run" + r;
 }
-int gPnKey = -1, gPnSameN = 0, gPnKeyN = 0;
+// THE PLAN STANDS WHILE WHAT IT WAS MADE FOR STANDS (his 12-28): hands go on taking its rows between rounds as they
+// do during one. Rebuilt back to back, 47-94% of a seat's rounds began with the same buildings and builders as the
+// last and the planner alone cost 0.42 ms a frame, the whole budget. PN_STAND bounds how old its prices may get.
+const int PN_STAND = 20 * SECOND;
+int gPnKey = -1, gPnSameN = 0, gPnKeyN = 0, gPnEndAt = -100000;
+int gPnKeptAt = -1;
 int PnPlanKey()
 {
 	int k = 0;
@@ -4580,12 +4585,17 @@ void PlannerWork()
 			if (gPnSub == 0) {
 				if (ai.frame - gPnRoundAt < PN_TICK)
 					return;
+				const int pk = PnPlanKey();
+				if ((gPnRound > 1) && (pk == gPnKey) && (ai.frame - gPnEndAt < PN_STAND)) {
+					if (gPnKeptAt != gPnRound) {
+						gPnKeptAt = gPnRound;
+						++gPnSameN;
+					}
+					return;
+				}
 				gPnRoundAt = ai.frame;
 				++gPnRound;
-				const int pk = PnPlanKey();
 				++gPnKeyN;
-				if (pk == gPnKey)
-					++gPnSameN;
 				gPnKey = pk;
 				gPnAskSeen.deleteAll();
 			}
@@ -4692,6 +4702,7 @@ void PlannerWork()
 			} else {
 				gPnPhase = 0;
 				gPnCur = 0;
+				gPnEndAt = ai.frame;
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
 						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + " same=" + gPnSameN + "/" + gPnKeyN + PnWalkLog());
@@ -6814,7 +6825,7 @@ void PnLog()
 			continue;
 		prot += " " + p.w.def.GetName() + ((p.t !is null) ? "*" : "") + "@" + DefFamAt(p.w.pos) + ":d"
 			+ int(Builder::gHomeSet ? p.w.pos.distance2D(Builder::gHomePos) : -1.f) + "=sv" + formatFloat(p.sv, "", 0, 2)
-			+ "/v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/r" + formatFloat(p.rowM, "", 0, 2) + "/e" + int(p.eta);
+			+ "/v" + formatFloat(p.w.value * 1000.f, "", 0, 1) + "/r" + formatFloat(p.rowM, "", 0, 2) + "/e" + int(p.eta) + "/k" + formatFloat(p.w.keptM, "", 0, 2) + "/g" + formatFloat(p.w.gain, "", 0, 2);
 	}
 	if (prot.length() > 0) {
 		int bqI = -1;
