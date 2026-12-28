@@ -5,11 +5,12 @@
   "enemy": "none",
   "commanders": "keep",
   "seconds": 1200,
+  "modoptions": ["dev_stats=1", "apex_eco_only=1", "apex_threat_mul=0"],
   "units": [
     {"side": 0, "def": "armmex", "n": 4, "at": ["s0", 0, 0], "order": "spots"},
     {"side": 0, "def": "armmex", "n": 152, "at": ["s0", 0, 0], "order": "allyspots"}
   ],
   "expect": [
-    {"placed:armfus": [">=", 1], "placed:armmmkr": [">=", 1]}
+    {"have:armfus": [">=", 1], "have:armmmkr": [">=", 1]}
   ]
 }

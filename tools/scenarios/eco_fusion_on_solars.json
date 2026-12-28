@@ -1,22 +1,23 @@
 {
-  "about": "Economy drill, no enemy. A base past its first fusions whose turret core stands in the old basic solar field, a full bank, advanced air and ground constructors. Mac plansync11 s2 (12-27): the advanced fusion was sited among fourteen basic solars, the ground refused it, 40-97 hands stood by and the metal bank stood full for three minutes. Read ebig/epick (the site), liveban-stat (refused def), standby, reclobs, nanowant sink=(planned).",
-  "passes": "an advanced fusion frame is put down inside two minutes and basic solars are reclaimed for the ground",
+  "about": "Economy drill, no enemy. A late base whose turret core stands in the old basic solar field: sixteen fusions, thirty advanced extractors, a full bank, advanced air and ground constructors. Mac plansync11 s2 (12-27): the advanced fusion was sited among fourteen basic solars, the ground refused it, 40-97 hands stood by and the metal bank stood full for three minutes. Read ebig/epick (the site), liveban-stat (refused def), standby, reclobs, nanowant sink=(planned), pn-end failed.",
+  "passes": "an advanced fusion stands inside four minutes and basic solars have been reclaimed for the ground",
   "map": "Comet Catcher Remake 1.8",
   "enemy": "none",
   "seconds": 240,
+  "modoptions": ["dev_stats=1", "apex_eco_only=1", "apex_threat_mul=0"],
   "units": [
     {"side": 0, "def": "armsolar", "n": 16, "at": ["s0", 0, 0], "spacing": 80, "order": "ai"},
-    {"side": 0, "def": "armnanotc", "n": 12, "at": ["s0", 200, 0], "spacing": 48, "order": "ai"},
-    {"side": 0, "def": "armfus", "n": 4, "at": ["s0", 250, 250], "spacing": 110, "order": "ai"},
-    {"side": 0, "def": "armmmkr", "n": 4, "at": ["s0", -250, 250], "spacing": 70, "order": "ai"},
-    {"side": 0, "def": "armmoho", "n": 10, "at": ["s0", 300, -300], "order": "spots"},
-    {"side": 0, "def": "armaap", "n": 1, "at": ["s0", 450, 0], "order": "ai"},
-    {"side": 0, "def": "armalab", "n": 1, "at": ["s0", 450, 250], "order": "ai"},
-    {"side": 0, "def": "armaca", "n": 8, "at": ["s0", 100, 150], "spacing": 60, "order": "ai"},
-    {"side": 0, "def": "armack", "n": 3, "at": ["s0", 100, 250], "spacing": 60, "order": "ai"},
-    {"side": 0, "def": "armca", "n": 6, "at": ["s0", -100, 150], "spacing": 60, "order": "ai"}
+    {"side": 0, "def": "armnanotc", "n": 24, "at": ["s0", 260, 0], "spacing": 48, "order": "ai"},
+    {"side": 0, "def": "armfus", "n": 16, "at": ["s0", 300, 450], "spacing": 110, "order": "ai"},
+    {"side": 0, "def": "armmmkr", "n": 12, "at": ["s0", -300, 300], "spacing": 70, "order": "ai"},
+    {"side": 0, "def": "armmoho", "n": 30, "at": ["s0", 300, -300], "order": "spots"},
+    {"side": 0, "def": "armaap", "n": 1, "at": ["s0", 700, 0], "order": "ai"},
+    {"side": 0, "def": "armalab", "n": 1, "at": ["s0", 700, 300], "order": "ai"},
+    {"side": 0, "def": "armaca", "n": 12, "at": ["s0", 100, 200], "spacing": 60, "order": "ai"},
+    {"side": 0, "def": "armack", "n": 4, "at": ["s0", 100, 320], "spacing": 60, "order": "ai"},
+    {"side": 0, "def": "armca", "n": 8, "at": ["s0", -100, 200], "spacing": 60, "order": "ai"}
   ],
   "expect": [
-    {"placed:armafus": [">=", 1], "lost:armsolar": [">=", 4]}
+    {"have:armafus": [">=", 1], "have:armsolar": ["<=", 12]}
   ]
 }

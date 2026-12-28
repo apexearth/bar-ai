@@ -17,7 +17,7 @@ dev_combat_log.lua's.
 Spec keys: about, passes, map, seconds, units, expect; optional enemy (an AI
 spec or "none" for NullAI), commanders (remove|park|keep), los (global|normal),
 window_s (trickle window, default 4), spawn_frame, sides ("Armada,Armada" default; a Legion side turns the faction on),
-stock {def: n} (units of that def spawn with n stockpiled shots).
+stock {def: n} (units of that def spawn with n stockpiled shots), modoptions ["k=v", ...].
 A unit group: side 0 (us) or 1 (them), def, n, at [ref, x, z], spacing,
 order (ai|spots|allyspots|hold|guard|fight|move; spots: n extractors on the free metal spots nearest the point; allyspots: the same, owned by the idle holder on that side, so our AI is left the spots not taken), to [ref, x, z] for fight/move. ref is c
 (map centre), s0 or s1 (an ally's start); x points from ally 0 toward ally 1.
@@ -31,8 +31,10 @@ deaths that moved under 40 elmos in the last 3 s), contacted (our mobile units
 that came within weapon reach of theirs), trickle (of those, arrivals later than
 window_s after the first), nofire (our dead that never damaged an enemy),
 first_kill_s, first_loss_s, killed:<def>, lost:<def>, started:<def> (planner
-starts), placed:<def> (frames of ours put down, any build path; an economy
-drill spawns a base with enemy "none" and expects on these). `judge` re-reads a run
+starts), placed:<def> (frames of ours put down after the first 1000 frames,
+any build path), have:<def> (ours standing in the last BARAI_STATS row, needs
+--modoption dev_stats=1; an economy drill spawns a base with enemy "none" and
+expects on these). `judge` re-reads a run
 with the current file's expect. Runs land in matches/scenario-dev/.
 """
 from __future__ import annotations
@@ -140,6 +142,8 @@ def launch(spec: dict, args, slot: int) -> tuple[subprocess.Popen, Path]:
            "--modoption", f"dev_scenario_los={spec.get('los', 'global')}",
            "--modoption", f"dev_maxgameminutes={end_frame / FPS / 60:.4f}",
            "--modoption", f"debugcommands={end_frame + 3 * FPS}:quitforce"]
+    for kv in spec.get("modoptions", []):
+        cmd += ["--modoption", kv]
     if spec.get("stock"):
         cmd += ["--modoption", "dev_scenario_stock=" + ",".join(f"{d}:{int(n)}" for d, n in spec["stock"].items())]
     if spec.get("wrecks"):
@@ -181,6 +185,15 @@ def parse(text: str) -> dict:
                     d["errors"].append(line.strip())
                 else:
                     d["head"] = kv
+        elif "[BARAI_STATS] team=0 " in line:
+            m = re.search(r" unitCount=(\S+)", line)
+            if m:
+                for k in [k for k in d["started"] if k.startswith("have:")]:
+                    del d["started"][k]
+                for ent in m.group(1).split(","):
+                    name, _, n = ent.partition(":")
+                    if n.isdigit():
+                        d["started"]["have:" + name] = int(n)
         elif "[BARAI_DEATH]" in line:
             kv = dict(KV.findall(line))
             d["bdeath"][kv.get("uid")] = kv
@@ -200,7 +213,7 @@ def parse(text: str) -> dict:
                 if m:
                     k = "started:" + m.group(1)
                     d["started"][k] = d["started"].get(k, 0) + 1
-            if tag == "placed" and " t=0 " in line:
+            if tag == "placed" and " t=0 " in line and not re.search(r"\[f=0*(\d{1,3})\]", line):
                 m = re.search(r" placed t=0 ([a-z0-9_]+) ", line)
                 if m:
                     k = "placed:" + m.group(1)
