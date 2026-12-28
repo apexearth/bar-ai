@@ -668,6 +668,7 @@ void HandRefresh()
 	gHandVal.resize(Catalog::gDefCount + 1);
 	for (uint i = 0; i < gHandVal.length(); ++i)
 		gHandVal[i] = -1.f;
+	string hv = "";
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 		CCircuitUnit@ f = Factory::gFacUnits[fi];
 		if ((f is null) || (f.circuitDef is null))
@@ -684,14 +685,22 @@ void HandRefresh()
 				continue;
 			const float v = HandValue(d);
 			gHandVal[d] = v;
+			if (ai.frame >= gHandValLogAt)
+				hv += " " + Catalog::Def(d).GetName() + "=" + formatFloat(v * 1000.f, "", 0, 2) + "(bp" + int(Catalog::gBuildPower[d])
+					+ ",sp" + int(Catalog::gSpeed[d]) + ")";
 			if (v > gHandBestAny)
 				gHandBestAny = v;
 			if (ReachesCeiling(d) && (v > gHandBestCeil))
 				gHandBestCeil = v;
 		}
 	}
+	if ((hv.length() > 0) && (ai.frame >= gHandValLogAt)) {
+		gHandValLogAt = ai.frame + 120 * SECOND;
+		AiLog("apex: hand-val t=" + ai.teamId + " step=" + int(gSpotStep) + hv);
+	}
 }
 
+int gHandValLogAt = 0;
 float HandBest(bool ceiling)
 {
 	HandRefresh();
@@ -3398,7 +3407,9 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				if ((Brain::gFQPendDef[pi] !is null) && (int(Brain::gFQPendDef[pi].id) == d))
 					++pendD;
 			}
-			if ((gOwnCount[uint(d)] + pendD == 0) && (Catalog::Def(d).maxThisUnit > 0)) {
+			// the best-valued hand that opens it, not each type in list order: a vehicle plant ordered one amphibious and
+			// one plain constructor for the same advanced solar (Isthmus 12-27)
+			if ((gOwnCount[uint(d)] + pendD == 0) && (Catalog::Def(d).maxThisUnit > 0) && HandIsBest(d, false)) {
 				AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
 					+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()
 					+ " (first hand that opens " + Catalog::Def(OpensNewBuilding(d)).GetName() + ")");
