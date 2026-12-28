@@ -6478,6 +6478,46 @@ void PnLog()
 		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " use=" + formatFloat(gPnArmyUse, "", 0, 2) + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
+	{
+		array<string> hk;
+		array<int> hn;
+		int adv = 0;
+		for (uint i = 0; i < gWorkers.length(); ++i) {
+			CCircuitUnit@ u = gWorkers[i];
+			if ((u is null) || (u.circuitDef is null))
+				continue;
+			const int ud = int(u.circuitDef.id);
+			if (!Catalog::gMobile[ud] || !Catalog::gAdvHand[ud])
+				continue;
+			++adv;
+			IUnitTask@ t = u.task;
+			string k;
+			if ((t is null) || (t.GetType() == Task::Type::IDLE))
+				k = "idle";
+			else if (t.GetType() != Task::Type::BUILDER)
+				k = "type" + int(t.GetType());
+			else if (t.buildDef !is null)
+				k = t.buildDef.GetName() + ((t.target is null) ? "(noframe)" : "");
+			else
+				k = "job" + int(t.GetBuildType());
+			int at = -1;
+			for (uint j = 0; (j < hk.length()) && (at < 0); ++j) {
+				if (hk[j] == k)
+					at = int(j);
+			}
+			if (at < 0) {
+				hk.insertLast(k);
+				hn.insertLast(1);
+			} else
+				++hn[at];
+		}
+		if (adv > 0) {
+			string s = "";
+			for (uint j = 0; j < hk.length(); ++j)
+				s += " " + hk[j] + "=" + hn[j];
+			AiLog(Factory::T() + "apex: pn-advhands t=" + ai.teamId + " n=" + adv + s);
+		}
+	}
 	if ((techD > 0) && (ai.frame >= gPnTraceAt)) {
 		gPnTraceAt = ai.frame + 60 * SECOND;
 		gLadderTrace = true;
