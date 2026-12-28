@@ -1,0 +1,194 @@
+--- a/tools/gameview.html
++++ b/tools/gameview.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html><head><meta charset="utf-8"><title>gameview</title>
++<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>gameview</title>
+ <style>
+ html,body{margin:0;height:100%;background:#111;color:#ddd;font:12px/1.35 -apple-system,Helvetica,sans-serif;overflow:hidden}
+ #wrap{display:flex;height:100%}
+@@ -9,8 +9,8 @@
+ #hdr{padding:6px 8px 0}
+ #teams{clear:both;overflow-y:scroll;max-height:38vh;min-height:40px;margin-top:4px}
+ #tgrip{height:7px;cursor:ns-resize;border-top:1px solid #333;border-bottom:1px solid #333;background:#222}#tgrip:hover{background:#345}
+-#hdr .t{display:flex;gap:6px;align-items:center;margin:2px 0}
+-#hdr .sw{width:10px;height:10px;border-radius:2px;display:inline-block}
++#hdr{display:flow-root}#teams{padding:0 8px}#teams .t{display:flex;gap:6px;align-items:center;margin:2px 0}
++#teams .sw{width:10px;height:10px;border-radius:2px;display:inline-block}
+ #ctl{padding:6px 8px;border-bottom:1px solid #333;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+ #ctl input[type=range]{width:100%}
+ #ctl button,#ctl select,#ctl input[type=text]{background:#222;color:#ddd;border:1px solid #444;border-radius:3px;padding:2px 6px;font:inherit}
+@@ -41,24 +41,58 @@
+ #eco .m{color:#c8c8c8}#eco .e{color:#e8d44d}#eco .use{color:#999}
+ #tip{position:absolute;pointer-events:none;background:#000c;padding:3px 6px;border-radius:3px;display:none;white-space:nowrap}
+ #time{font-size:15px;font-weight:600}
+-</style></head><body>
++#cv{touch-action:none}
++.phone{display:none!important}
++@media (max-width:760px),(max-height:500px){
++ .phone{display:revert!important}
++ html,body{height:100dvh;overscroll-behavior:none;font-size:13px;-webkit-text-size-adjust:100%}
++ #wrap{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 48dvh auto auto minmax(0,1fr)}
++ #side{display:contents}
++ #hdr{order:1;padding:8px 10px;background:#181818}#hdr a{padding:6px 0}
++ #mapbox{order:2;overflow:hidden}
++ #ctl{order:3;padding:6px 10px;background:#181818}
++ #ctl button,#ctl select,#ctl input[type=text]{font-size:16px;min-height:38px;padding:4px 9px}
++ #ctl select{padding:4px 2px}#ctl{gap:6px}
++ #ctl input[type=range]{height:30px;margin:0;touch-action:none}
++ #ctl label{padding:6px 0}#ctl input[type=checkbox],#hdr input[type=checkbox]{width:18px;height:18px;vertical-align:-4px}
++ body:not(.opts) #ctl .opt,body:not(.opts) #hdr label{display:none}#hdr{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
++ #tabs{order:4;display:flex!important;border-bottom:1px solid #333;background:#181818}
++ #tabs button{flex:1;min-height:40px;background:none;color:#999;border:0;border-bottom:2px solid transparent;font:inherit;font-size:14px}
++ #tabs button.on{color:#fff;border-bottom-color:#68a}
++ #tgrip{display:none}
++ #teams,#eco,#feed{order:5;display:none;width:auto;height:auto!important;max-height:none!important;min-height:0;overflow:auto;border:0;padding:6px 10px;margin:0;-webkit-overflow-scrolling:touch}
++ body[data-tab=teams] #teams,body[data-tab=eco] #eco,body[data-tab=feed] #feed{display:block}
++ #teams .t{min-height:30px}#feed{font-size:12px}#feed div{padding:5px 0}
++ #eco{font-size:12px}#units .hd button{min-height:32px;padding:0 10px}#units tr.tg td{padding-top:6px;padding-bottom:6px}
++ #tip{font-size:13px;max-width:80%;white-space:normal}
++}
++@media (max-height:500px) and (min-width:501px){
++ #wrap{grid-template-columns:minmax(0,1fr) minmax(280px,42%);grid-template-rows:auto auto auto minmax(0,1fr)}
++ #mapbox{grid-column:1;grid-row:1/-1}#hdr,#ctl,#tabs,#teams,#eco,#feed{grid-column:2}
++ #ctl{padding:2px 8px}#ctl button,#ctl select{min-height:32px;padding:2px 6px;font-size:14px}#tabs button{min-height:32px}
++}
++</style></head><body data-tab="teams">
+ <div id="wrap">
+  <div id="eco"><div id="ecoT"></div><div id="units"></div><div id="cannons"></div></div>
+  <div id="mapbox"><canvas id="cv"></canvas><div id="tip"></div></div>
+  <div id="side">
+-  <div id="hdr"><a href="/" style="color:#8ab;text-decoration:none">← games</a> &nbsp;<span id="time">--:--</span> <span id="mapn" style="color:#888"></span><label style="float:right;color:#aaa;cursor:pointer"><input type="checkbox" id="teamcol"> team colours</label><div id="teams"></div></div>
++  <div id="hdr"><a href="/" style="color:#8ab;text-decoration:none">← games</a> &nbsp;<span id="time">--:--</span> <span id="mapn" style="color:#888"></span><label style="float:right;color:#aaa;cursor:pointer"><input type="checkbox" id="teamcol"> team colours</label></div>
++  <div id="teams"></div>
+   <div id="tgrip" title="drag to resize the bot list"></div>
+   <div id="ctl">
+    <button id="play">▶</button>
++   <button class="phone" id="back" aria-label="back 10 seconds">−10s</button><button class="phone" id="fwd" aria-label="forward 10 seconds">+10s</button>
+    <select id="speed"><option>1</option><option>2</option><option>5</option><option selected>10</option><option>30</option><option>60</option></select>×
+    <label><input type="checkbox" id="live" checked> live</label>
+-   <label><input type="checkbox" id="showT" checked> thoughts on map</label>
+-   <label><input type="checkbox" id="showC" checked> constructors</label>
+-   <label title="each Apex bot's main base (anchor and build radius) and its outposts"><input type="checkbox" id="showB" checked> bases</label>
++   <button class="phone" id="more">⋯</button>
++   <label class="opt"><input type="checkbox" id="showT" checked> thoughts on map</label>
++   <label class="opt"><input type="checkbox" id="showC" checked> constructors</label>
++   <label class="opt" title="each Apex bot's main base (anchor and build radius) and its outposts"><input type="checkbox" id="showB" checked> bases</label>
+    <input type="range" id="slider" min="0" max="0" value="0">
+-   <input type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
+-   <span id="tfilter"></span>
++   <input class="opt" type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
++   <span class="opt" id="tfilter"></span>
+   </div>
++  <div id="tabs" class="phone"><button data-t="teams" class="on">Players</button><button data-t="eco">Economy</button><button data-t="feed">Thoughts</button></div>
+   <div id="feed"></div>
+  </div>
+ </div>
+@@ -426,15 +460,40 @@
+   draw();side();requestAnimationFrame(loop);
+ }
+ 
+-let drag=null;
++let drag=null,touched=false;     // touched: moved by hand, so a turned phone keeps the view
+ cv.onmousedown=e=>drag=[e.clientX,e.clientY,cam.x,cam.y];
+ window.onmouseup=()=>drag=null;
+ window.onmousemove=e=>{
+   if(drag){cam.x=drag[2]-(e.clientX-drag[0])/cam.z;cam.y=drag[3]-(e.clientY-drag[1])/cam.z;tip.style.display='none';return}
+-  const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;let best=null,bd=1e9;
+-  for(const d of drawn){const dd=Math.hypot(d[0]-mx,d[1]-my);if(dd<d[2]*0.6&&dd<bd){bd=dd;best=d}}
+-  if(best){tip.style.display='block';tip.style.left=(mx+12)+'px';tip.style.top=(my+12)+'px';
+-    tip.innerHTML=`<span style="color:${col(best[4])}">■</span> ${best[3]}${best[5]!=null?' · '+best[5]+'% hp':''}`}else tip.style.display='none'};
++  pick(e.clientX,e.clientY,0)};
++// the unit under a point, named beside it; slack: how far off a finger may be
++function pick(cx,cy,slack){
++  const r=cv.getBoundingClientRect(),mx=cx-r.left,my=cy-r.top;let best=null,bd=1e9;
++  for(const d of drawn){const dd=Math.hypot(d[0]-mx,d[1]-my);if(dd<Math.max(d[2]*0.6,slack)&&dd<bd){bd=dd;best=d}}
++  if(best){tip.style.display='block';
++    tip.innerHTML=`<span style="color:${col(best[4])}">■</span> ${best[3]}${best[5]!=null?' · '+best[5]+'% hp':''}`;
++    tip.style.left=Math.max(0,Math.min(mx+12,r.width-tip.offsetWidth-4))+'px';tip.style.top=Math.max(0,Math.min(my+12,r.height-tip.offsetHeight-4))+'px'}else tip.style.display='none'}
++// touch: one finger moves the map, two zoom it, a tap names a unit, a double tap shows the whole map
++let tch=null,moved=false,lastTap=0;
++function grab(ts){const r=cv.getBoundingClientRect(),p=[...ts].slice(0,2).map(t=>[t.clientX-r.left,t.clientY-r.top]);
++  if(!p.length)return null;const m=p.length>1?[(p[0][0]+p[1][0])/2,(p[0][1]+p[1][1])/2]:p[0];
++  return {n:p.length,x:m[0],y:m[1],d:p.length>1?Math.max(10,Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1])):0}}
++cv.addEventListener('touchstart',e=>{e.preventDefault();if(!tch)moved=false;if(e.touches.length>1)moved=true;tch=grab(e.touches);tch.x0=tch.x;tch.y0=tch.y},{passive:false});
++cv.addEventListener('touchmove',e=>{e.preventDefault();const g=grab(e.touches);if(!g||!tch)return;
++  if(!moved&&Math.hypot(g.x-tch.x0,g.y-tch.y0)<8)return;
++  moved=true;touched=true;tip.style.display='none';
++  if(g.n===tch.n){const [wx,wy]=toW(tch.x,tch.y);if(g.n>1)cam.z=Math.max(0.02,Math.min(3,cam.z*g.d/tch.d));cam.x=wx-g.x/cam.z;cam.y=wy-g.y/cam.z}
++  g.x0=tch.x0;g.y0=tch.y0;tch=g},{passive:false});
++cv.addEventListener('touchend',e=>{e.preventDefault();if(e.touches.length){tch=grab(e.touches);tch.x0=tch.x;tch.y0=tch.y;return}
++  tch=null;if(moved)return;const t=e.changedTouches[0],now=performance.now();
++  if(now-lastTap<300){lastTap=0;touched=false;tip.style.display='none';fit()}else{lastTap=now;pick(t.clientX,t.clientY,24)}},{passive:false});
++cv.addEventListener('touchcancel',()=>{tch=null});
++const step=d=>{document.getElementById('live').checked=false;F=Math.max(0,Math.min(maxF,F+d))};
++document.getElementById('back').onclick=()=>step(-300);document.getElementById('fwd').onclick=()=>step(300);
++document.getElementById('more').onclick=()=>document.body.classList.toggle('opts');
++function tab(t){document.body.dataset.tab=t;for(const b of document.querySelectorAll('#tabs button'))b.classList.toggle('on',b.dataset.t===t);localStorage.setItem('gv_tab',t)}
++document.getElementById('tabs').onclick=e=>{const b=e.target.closest('button');if(b)tab(b.dataset.t)};
++if(['teams','eco','feed'].includes(localStorage.getItem('gv_tab')))tab(localStorage.getItem('gv_tab'));
+ cv.onwheel=e=>{e.preventDefault();const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;
+   const [wx,wy]=toW(mx,my);cam.z*=Math.exp(-e.deltaY*0.0015);cam.z=Math.max(0.02,Math.min(3,cam.z));cam.x=wx-mx/cam.z;cam.y=wy-my/cam.z};
+ cv.ondblclick=()=>fit();
+@@ -443,7 +502,8 @@
+ window.onkeydown=e=>{if(e.target.tagName==='INPUT'&&e.target.type==='text')return;
+   if(e.code==='Space'){e.preventDefault();document.getElementById('play').click()}
+   if(e.code==='ArrowRight')F=Math.min(maxF,F+300);if(e.code==='ArrowLeft')F=Math.max(0,F-300)};
+-window.onresize=()=>{resize()};
++const small=matchMedia('(max-width:760px),(max-height:500px)');
++new ResizeObserver(()=>{resize();if(small.matches&&!touched)fit()}).observe(document.getElementById('mapbox'));
+ 
+ (async()=>{
+   meta=await (await fetch('/meta?g='+G)).json();icons=meta.icons;
+--- a/tools/gameview_index.html
++++ b/tools/gameview_index.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html><head><meta charset="utf-8"><title>games</title>
++<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>games</title>
+ <style>
+ body{margin:0;background:#111;color:#ddd;font:13px/1.4 -apple-system,Helvetica,sans-serif}
+ header{padding:10px 14px;border-bottom:1px solid #333;display:flex;gap:10px;align-items:center;position:sticky;top:0;background:#111}
+@@ -11,6 +11,21 @@
+ a.btn,button{background:#243;color:#dfd;border:1px solid #475;border-radius:3px;padding:3px 10px;font:inherit;cursor:pointer;text-decoration:none}button.stop{background:#422;color:#fdd;border-color:#744;padding:1px 8px;margin-left:8px}.err{color:#e55;margin-left:6px}
+ .live{color:#4c4;font-weight:600}.A{color:#3b7bff}.B{color:#ff4a3d}.draw{color:#aaa}.softA{color:#3b7bff;opacity:.6;font-style:italic}.softB{color:#ff4a3d;opacity:.6;font-style:italic}.bad{color:#e33}
+ td.batch{color:#999}
++@media (max-width:760px){
++ body{font-size:14px;-webkit-text-size-adjust:100%}
++ header{flex-wrap:wrap;gap:8px;z-index:2}header input{order:5;flex:1 1 100%;width:auto;font-size:16px;padding:8px;box-sizing:border-box}
++ a.btn{padding:7px 12px}button.stop{padding:6px 14px}
++ table,tbody{display:block}thead{display:none}
++ tr.g{display:flex;flex-wrap:wrap;gap:2px 12px;padding:10px 14px;border-bottom:1px solid #2a2a2a}
++ tr.g td{border:0;padding:0;white-space:normal;overflow-wrap:anywhere}tr.g td:empty{display:none}
++ tr.g td:nth-child(1){order:0}tr.g td:nth-child(4){order:1;font-weight:600}tr.g td:nth-child(11){order:2;margin-left:auto;color:#999}
++ tr.g td:nth-child(5),tr.g td:nth-child(6){order:3;flex:1 1 100%}
++ tr.g td:nth-child(5)::before{content:'A  ';color:#3b7bff;font-weight:600}tr.g td:nth-child(6)::before{content:'B  ';color:#ff4a3d;font-weight:600}
++ tr.g td:nth-child(8){order:4}tr.g td:nth-child(8)::before{content:'winner ';color:#999}
++ tr.g td:nth-child(9){order:5}tr.g td:nth-child(9)::after{content:' min'}tr.g td:nth-child(10){order:6}
++ tr.g td:nth-child(7){order:7;color:#999}tr.g td:nth-child(7)::before{content:'patch '}
++ tr.g td:nth-child(2),tr.g td:nth-child(3){order:8;color:#888;font-size:12px}
++}
+ </style></head><body>
+ <header><b>Games</b><input id="q" placeholder="filter: batch, map, AI, name…"><span id="n" style="color:#888"></span><span style="flex:1"></span><a class="btn" href="/new">New match</a></header>
+ <table><thead><tr><th></th><th>batch</th><th>game</th><th>map</th><th>A</th><th>B</th><th title="highest local Apex patch in the AI's scripts when the match started">patch</th><th>winner</th><th>min</th><th>end</th><th>when</th></tr></thead><tbody id="rows"></tbody></table>
+--- a/tools/gameview_new.html
++++ b/tools/gameview_new.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html><head><meta charset="utf-8"><title>new match</title>
++<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>new match</title>
+ <style>
+ body{margin:0;background:#111;color:#ddd;font:13px/1.4 -apple-system,Helvetica,sans-serif}
+ header{padding:10px 14px;border-bottom:1px solid #333;display:flex;gap:14px;align-items:center}
+@@ -26,6 +26,11 @@
+ #runs{margin:6px 0}#runs .run{padding:2px 4px;border-left:3px solid transparent}#runs .run.on{border-left-color:#68a;background:#1c1c1c}
+ #runs .rs{display:inline-block;min-width:150px;color:#aaa}#runs .rs.l{color:#6c6}#runs .rs.s{color:#dc6}#runs a{margin-right:8px}
+ #status pre{background:#181818;border:1px solid #333;border-radius:3px;padding:8px;max-height:260px;overflow:auto;font:12px Consolas,monospace;white-space:pre-wrap}
++@media (max-width:760px){
++ body{font-size:14px;-webkit-text-size-adjust:100%}.grid,.cols{grid-template-columns:minmax(0,1fr)}.grid{gap:4px}.grid>label{margin-top:8px}
++ input,select,textarea{font-size:16px;min-height:38px}input[type=checkbox]{width:20px;height:20px;min-height:0}
++ #bar{flex-wrap:wrap}button{min-height:42px}#status pre{overflow-wrap:anywhere}
++}
+ </style></head><body>
+ <header><b>New match</b><a href="/">← games</a></header>
+ <main>

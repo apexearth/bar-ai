@@ -1,0 +1,4 @@
+ExternalAI/Interface/*.h and System/{ExportDefines,MainDefines}.h: copied unchanged from RecoilEngine tag 2026.09.03
+(https://github.com/beyond-all-reason/RecoilEngine, rts/ExternalAI/Interface and rts/System), the engine BAR runs as
+recoil_2026.09.03. Byte-identical to the same files at commit 01b3161a (the old project's vendor/engine).
+Licence: GPL v2 or later, as each file's header says.

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BARLearned training</title>
+<style>
+:root{color-scheme:dark;--bg:#111;--panel:#191919;--line:#2e2e2e;--text:#efefef;--dim:#9c9c9c;--s1:#338ced;--old:#6b6b6b;--good:#0aac23;--warn:#d28e05}
+*{box-sizing:border-box}body{margin:0 auto;max-width:1100px;padding:16px;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-text-size-adjust:100%}
+header{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;margin-bottom:14px}h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
+#state{font-weight:600}#age{color:var(--dim);margin-left:auto;font-size:13px}a{color:#7db8f5}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile,.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.tile .k{color:var(--dim);font-size:13px}.tile .v{font-size:25px;font-weight:600}.tile .n{color:var(--dim);font-size:13px}
+.panel{margin-top:12px}.sub{color:var(--dim);font-size:13px;margin:2px 0 6px}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:12px;margin-top:12px}.charts .panel{margin:0}
+.plot{position:relative;touch-action:pan-y}.plot svg{display:block;width:100%;height:230px}.plot text{fill:var(--dim);font-size:12px}
+.tip{position:absolute;top:4px;pointer-events:none;background:#000d;border:1px solid #444;border-radius:6px;padding:6px 9px;font-size:13px;display:none;white-space:nowrap;z-index:2}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--dim)}.legend i{display:inline-block;width:16px;height:0;border-top:2px solid;vertical-align:4px;margin-right:6px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:5px 8px;border-bottom:1px solid var(--line)}th{color:var(--dim);font-weight:500}th:first-child,td:first-child{text-align:left}
+summary{cursor:pointer}
+</style></head><body>
+<header><h1>BARLearned training</h1><span id="state">loading…</span><span id="age"></span></header>
+<div class="tiles" id="tiles"></div>
+<div class="legend" style="margin-top:12px" id="span"></div>
+<div class="charts">
+ <div class="panel"><h2>Error on games it has never seen</h2><div class="sub">How far off it is from what the player did. Lower is better. Each kind of choice counts as often as it comes up. Each dashed line is a restart: the test changes a little there, so the line is joined up.</div><div class="legend" id="l1"></div><div class="plot" id="c1"></div></div>
+ <div class="panel"><h2>Error with the commander under fire</h2><div class="sub">Only at moments the commander is being shot at. Rough: until the next restart, rare choices swing it a lot.</div><div class="legend" id="l2"></div><div class="plot" id="c2"></div></div>
+ <div class="panel"><h2>Error in the first 10 minutes</h2><div class="sub">Only at the start of games. Rough in the same way.</div><div class="legend" id="l3"></div><div class="plot" id="c3"></div></div>
+ <div class="panel"><h2>Error while practising</h2><div class="sub">On the games it trains on, every 500 steps. Jumpy, but updates soonest. Not comparable with the other charts.</div><div class="plot" id="c4"></div></div>
+</div>
+<div class="panel"><h2>Test games</h2><div class="sub" id="gl"></div><div class="scroll"><table id="games"></table></div></div>
+<div class="panel"><h2>What it gets better at</h2><div class="sub">Error by part of an order, at this run's first and newest check.</div><div class="scroll"><table id="parts"></table></div></div>
+<div class="panel"><details><summary>All checks as numbers</summary><div class="scroll"><table id="checks"></table></div></details></div>
+<script>
+const $=i=>document.getElementById(i),NS='http://www.w3.org/2000/svg';
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const sv=(t,a,x)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(x!=null)e.textContent=x;return e};
+const f1=x=>x==null?'–':x.toFixed(2),mins=m=>m<60?Math.round(m)+' min':Math.floor(m/60)+' h '+Math.round(m%60)+' min';
+let D=null,last=0,SPAN=0;
+function tile(k,v,n){const t=el('div','tile');t.append(el('div','k',k),el('div','v',v),el('div','n',n||''));return t}
+function table(id,head,rows){const t=$(id);t.replaceChildren();const h=el('tr');head.forEach(x=>h.append(el('th','',x)));t.append(h);
+  for(const r of rows){const tr=el('tr');r.forEach(x=>tr.append(x instanceof Node?(()=>{const d=el('td');d.append(x);return d})():el('td','',x)));t.append(tr)}}
+// series: [{name,color,dash,pts:[[minute,value]]}]
+function chart(box,leg,series,marks=[],from=0){series=series.filter(s=>s.pts.length);const b=$(box);
+  if(leg){$(leg).replaceChildren(...series.map(s=>{const e=el('span'),i=el('i');i.style.borderTopColor=s.color;i.style.borderTopStyle=s.dash?'dashed':'solid';e.append(i,s.name);return e}))}
+  b.replaceChildren();if(!series.length){b.append(el('div','sub','No numbers yet.'));return}
+  const w=b.clientWidth||400,h=230,L=38,R=12,T=10,B=26,all=series.flatMap(s=>s.pts),x0=from,xm=Math.max(10,...all.map(p=>p[0]-x0));
+  let lo=Math.min(...all.map(p=>p[1])),hi=Math.max(...all.map(p=>p[1]));const pad=Math.max((hi-lo)*.12,.1);lo-=pad;hi+=pad;
+  const X=m=>L+(m-x0)/xm*(w-L-R),Y=v=>T+(hi-v)/(hi-lo)*(h-T-B),s=sv('svg',{viewBox:`0 0 ${w} ${h}`,role:'img'});
+  const st=[.1,.2,.5,1,2,5,10].find(q=>(hi-lo)/q<=5)||20;
+  for(let v=Math.ceil(lo/st)*st;v<=hi;v+=st)s.append(sv('line',{x1:L,x2:w-R,y1:Y(v),y2:Y(v),stroke:'#2a2a2a'}),sv('text',{x:L-6,y:Y(v)+4,'text-anchor':'end'},v.toFixed(st<1?1:0)));
+  const xs=[5,10,15,30,60,120,240,480].find(q=>xm/q<=6)||960;for(let m=Math.ceil(x0/xs)*xs;m<=x0+xm;m+=xs)s.append(sv('text',{x:X(m),y:h-7,'text-anchor':X(m)<L+16?'start':X(m)>w-R-22?'end':'middle'},m?(xs>=60?m/60+' h':m+' min'):'start'));
+  for(const k of marks)if(k.at>x0)s.append(sv('line',{x1:X(k.at),x2:X(k.at),y1:T,y2:h-B,stroke:'#666','stroke-dasharray':'3 4'}));
+  for(const q of series){s.append(sv('polyline',{points:q.pts.map(p=>X(p[0])+','+Y(p[1])).join(' '),fill:'none',stroke:q.color,'stroke-width':2,'stroke-dasharray':q.dash||'','stroke-linejoin':'round'}));
+    const e=q.pts[q.pts.length-1];s.append(sv('circle',{cx:X(e[0]),cy:Y(e[1]),r:4,fill:q.color,stroke:'#191919','stroke-width':2}))}
+  const c=sv('line',{y1:T,y2:h-B,stroke:'#777',visibility:'hidden'});s.append(c);const tip=el('div','tip');b.append(s,tip);
+  const ms=[...new Set(all.map(p=>p[0]))].sort((a,b)=>a-b);
+  b.onpointermove=b.onpointerdown=e=>{const r=b.getBoundingClientRect(),m=x0+(e.clientX-r.left-L)/(w-L-R)*xm,n=ms.reduce((a,x)=>Math.abs(x-m)<Math.abs(a-m)?x:a);
+    c.setAttribute('x1',X(n));c.setAttribute('x2',X(n));c.setAttribute('visibility','visible');tip.replaceChildren(el('div','',n?mins(n):'at the start'));
+    for(const q of series){const p=q.pts.find(p=>p[0]===n);if(p)tip.append(el('div','',q.name+': '+p[1].toFixed(2)))}
+    const k=marks.filter(k=>k.at<=n).pop();if(k)tip.append(el('div','sub',k.name));
+    tip.style.display='block';tip.style.left=Math.max(0,Math.min(X(n)+10,w-tip.offsetWidth-2))+'px'};
+  b.onpointerleave=()=>{c.setAttribute('visibility','hidden');tip.style.display='none'}}
+function show(){const d=D,r=d.runs[0];if(!r)return;const s=$('state');
+  s.textContent=r.live?'● training':'■ stopped';s.style.color=r.live?'var(--good)':'var(--warn)';
+  const c=r.checks,n=c[c.length-1],a=c[0],nx=r.next!=null&&r.live?'next check in about '+mins(Math.max(0,r.next)):'';
+  const g=d.machine||{};
+  $('tiles').replaceChildren(
+   tile('This run',mins(r.minutes),r.about?r.about+' ('+r.name+')':r.name),
+   tile('Practice steps',r.step.toLocaleString(),r.rate?Math.round(r.rate)+' a minute':''),
+   tile('Error now',f1(n&&n[1]),n&&n!==a&&a[1]!=null?'started at '+f1(a[1])+(nx?' · '+nx:''):nx),
+   tile('Commander under fire',f1(n&&n[2]),n&&n!==a?'started at '+f1(a[2]):''),
+   tile('Graphics card',g.gpu!=null?g.gpu+'%':'–',g.gpu!=null?g.temp+' °C · '+(g.vram/1024).toFixed(1)+' of '+(g.vram_all/1024).toFixed(0)+' GB':''),
+   tile('Games running',g.engines!=null?String(g.engines):'–',g.free!=null?Math.round(g.free)+' GB memory free':''));
+  const H=d.history||[],marks=H.map(q=>({at:q.from,name:(q.about?q.about.slice(0,70)+(q.about.length>70?'…':''):'')+' ('+q.name+')'})),end=H.length?H[H.length-1].to:0;
+  const from=SPAN?Math.max(0,end-SPAN*60):0,cut=p=>p.filter(x=>x[0]>=from);
+  const S=i=>[{name:'error',color:'var(--s1)',pts:cut(H.flatMap(q=>q.checks.filter(p=>p[i]!=null).map(p=>[p[0],p[i]])))}];
+  chart('c1',null,S(1),marks,from);chart('c2',null,S(2),marks,from);chart('c3',null,S(3),marks,from);chart('c4',null,[{name:'error',color:'var(--s1)',pts:cut(H.flatMap(q=>q.steps))}],marks,from);
+  $('span').replaceChildren('Trained '+mins(end)+' in all, '+H.length+' runs. Show: ',...[[0,'everything'],[12,'last 12 h'],[3,'last 3 h']].map(([n,t])=>{const a=el('a','',t);a.href='#';a.style.fontWeight=n===SPAN?700:400;a.onclick=e=>{e.preventDefault();SPAN=n;show()};return a}));
+  const site=location.protocol+'//'+location.hostname+':8770/';const gl=$('gl');gl.replaceChildren();const w=el('a','','Open the replay site');w.href=site;gl.append(w);
+  table('games',['Map','A','B','Winner','Minutes'],(d.games||[]).map(x=>{const k=el('a','',x.map||x.name);k.href=site+'view?g='+x.id;return [k,x.a||'',x.b||'',x.live?'● playing now':x.winner||'',x.min?(+x.min).toFixed(1):'']}));
+  table('parts',['Part','First check','Newest','Change'],r.parts.map(p=>[p[0],p[1].toFixed(2),p[2].toFixed(2),(p[2]-p[1]>0?'+':'')+(p[2]-p[1]).toFixed(2)]));
+  table('checks',['Run','Minute','Unseen games','Under fire','First 10 min'],d.runs.flatMap(q=>q.checks.map(p=>[q.name,p[0]?String(p[0]):'start',f1(p[1]),f1(p[2]),f1(p[3])])));}
+async function load(){try{D=await (await fetch('/data')).json();last=Date.now();show()}catch(e){console.error(e)}setTimeout(load,15000)}
+setInterval(()=>{const s=(Date.now()-last)/1000;$('age').textContent=last?(s>50?'no answer for '+Math.round(s)+' s':'updated '+Math.round(s)+' s ago'):''},1000);
+let rt;onresize=()=>{clearTimeout(rt);rt=setTimeout(()=>D&&show(),150)};load();
+</script></body></html>

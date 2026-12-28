@@ -1,0 +1,16 @@
+--- /tmp/gv_before.py	2026-12-23 23:28:21.449852500 -0800
++++ gameview.py	2026-12-23 23:28:21.543818900 -0800
+@@ -809,6 +809,13 @@
+             found[tok(e["out"])] = ("live", e["out"], e["wd"])
+             if e["exe"].startswith("spring-headless"):
+                 headless.add(tok(e["out"]))
++        # a live game whose engine has just ended stays listed until its result is written (up to 3 min): it used to drop off the list
++        now = time.time()
++        ended = getattr(self, "ended", {})
++        for t, v in self.paths.items():
++            if v[0] == "live" and t not in found and v[1].is_dir() and now - ended.setdefault(t, now) < 180:
++                found[t] = v
++        self.ended = {t: w for t, w in ended.items() if t in found and found[t][0] == "live" and now - w < 180}
+         with self.lock:
+             self.paths, self.scanned, self.headless = found, time.time(), headless
+ 

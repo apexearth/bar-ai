@@ -1,0 +1,186 @@
+--- a/tools/gameview.py
++++ b/tools/gameview.py
+@@ -49,6 +49,33 @@
+ PT_SQUAD = re.compile(r"squad-net t=(\d+) f=(\d+) .*?id=(\d+) n=(\d+) pow=\S+ at=(-?\d+),(-?\d+) own=(-?\d+),(-?\d+) net=(-?\d+),(-?\d+)")
+ 
+ 
++# lanes (bar-learned, Apexsquad squad_lane): each bot's part of the front, its army and theirs in it, where it waits, units handed over
++LN = re.compile(r"apex: lane t=(\d+) f=(\d+) part=\d+ of=\d+ pts=([-\d,;]*)")
++LN_AT = re.compile(r"squad-gather t=(\d+) f=(\d+) at=(-?\d+),(-?\d+)")
++LN_PUSH = re.compile(r"lane-push t=(\d+) f=(\d+) go=(\d) have=(\d+)")
++LN_FREE = re.compile(r"lane-free t=(\d+) f=(\d+) from=(-?\d+),(-?\d+) to=(-?\d+),(-?\d+)")
++LN_BASE = re.compile(r"lane-base t=(\d+) f=(\d+) at=(-?\d+),(-?\d+)")
++LN_STATE = re.compile(r"lane-state t=(\d+) f=(\d+) have=(\d+) foe=(\d+)")
++LN_LEND = re.compile(r"squad-lend t=(\d+) f=(\d+) to=(\d+) why=(\w+) n=(\d+) metal=(\d+)")
++
++
++def lane_ev(line, out):
++    if "lane" not in line and "squad-gather" not in line and "squad-lend" not in line:
++        return
++    m = LN.search(line)
++    if m:
++        out.append(["ln", int(m[2]), int(m[1]), [[int(v) for v in p.split(",")] for p in m[3].split(";") if p]])
++        return
++    for k, rx in (("lf", LN_FREE), ("lp", LN_PUSH), ("lb", LN_BASE), ("lg", LN_AT), ("ls", LN_STATE)):
++        m = rx.search(line)
++        if m:
++            out.append([k, int(m[2]), int(m[1]), int(m[3]), int(m[4])])
++            return
++    m = LN_LEND.search(line)
++    if m:
++        out.append(["ld", int(m[2]), int(m[1]), int(m[3]), m[4], int(m[5]), int(m[6])])
++
++
+ def pointer_ev(line, out):
+     """Where the pointer network wants the side to go ("pt") and where a squad was sent, beside BARb's own pick ("sq")."""
+     if "pointer" not in line and "squad-net" not in line:
+@@ -165,6 +192,7 @@
+         for line in (ln for t in self.logs for ln in t.lines()):
+             if "[BARAI_" not in line:
+                 pointer_ev(line, out)
++                lane_ev(line, out)
+                 # A finished game keeps no per-seat bot logs; its base and outpost lines are in the infolog.
+                 j = -1 if self.live else line.find("apex: ")
+                 if j >= 0 and ("apex: outpost t=" in line or "apex: base-grow t=" in line):
+@@ -245,6 +273,7 @@
+                     continue
+                 text = line[j + 6:].strip()
+                 pointer_ev(text, out)
++                lane_ev("apex: " + text, out)
+                 base_ev(text, int(mf.group(1)), team, out)
+                 if NOISY.match(text):
+                     continue
+--- a/tools/gameview.html
++++ b/tools/gameview.html
+@@ -88,6 +88,7 @@
+    <label class="opt"><input type="checkbox" id="showT" checked> thoughts on map</label>
+    <label class="opt"><input type="checkbox" id="showC" checked> constructors</label>
+    <label class="opt" title="each Apex bot's main base (anchor and build radius) and its outposts"><input type="checkbox" id="showB" checked> bases</label>
++   <label class="opt" id="showLL" style="display:none" title="each bot's part of the front in its own colour; the house: its base, where most of its buildings are; the ring: where its army waits; our army against what is known of theirs in the lane (metal); arrows: units handed to a team mate"><input type="checkbox" id="showL" checked> lanes</label>
+    <label class="opt" id="showPL" style="display:none" title="squares: where each bot's model wants to attack (orange), expects trouble (blue), would send army (white). Lines: where each squad was sent; dashed grey: where BARb alone would have sent it"><input type="checkbox" id="showP" checked> model's picks</label>
+    <input type="range" id="slider" min="0" max="0" value="0">
+    <input class="opt" type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
+@@ -120,7 +121,7 @@
+     const s=(by[a]=by[a]||{n:0,m:0,e:0,army:0,eco:0,def:0,mex:0,armed:0,cons:0,t:t});s.n++;
+     const v=incomeNum(t,F);if(v){s.m+=v.m;s.e+=v.e}
+     const o=statAt(t,F);if(o){s.army+=+(o.mArmy||0);s.eco+=+(o.mEco||0);s.def+=+(o.mDefence||0);s.mex+=+(o.mex||0)}
+-    for(const m of Object.values(mob))if(m.team==t&&mobPos(m,F)){if(m.con)s.cons++;else s.armed++}}
++    for(const m of Object.values(mob))if(owner(m,F)==t&&mobPos(m,F)){if(m.con)s.cons++;else s.armed++}}
+   const keys=Object.keys(by).sort();if(keys.length<2||keys.every(k=>by[k].n<2))return '';
+   const tot=k=>by[k];let h='<div style="border-bottom:1px solid #333;padding-bottom:6px;margin-bottom:6px">';
+   for(const k of keys){const s=tot(k),r=x=>Math.round(x).toLocaleString();
+@@ -203,6 +204,37 @@
+ const ptr={},sqd={},PT_COL={go:'#ffffff',attack:'#ff9a3c',trouble:'#5cc8ff'},PT_CELL=512;
+ function ordered(a,x){let i=a.length;while(i&&a[i-1][0]>x[0])i--;a.splice(i,0,x)}   // two logs feed one list
+ function hasPtr(){document.getElementById('showPL').style.display=''}
++// lanes[seat]={p:[[f,points]],at:[[f,x,z]],st:[[f,have,foe]]}; loans=[[f,from,to,why,n,metal]]
++const lanes={},loans=[];
++function lane(t){document.getElementById('showLL').style.display='';return lanes[t]=lanes[t]||{p:[],at:[],st:[],b:[],go:[],fr:[]}}
++function drawLanes(){
++  if(!document.getElementById('showL').checked)return;
++  const last=(a)=>{const i=bsearchLE(a,F,x=>x[0]);return i<0?null:a[i]};
++  ctx.save();ctx.font='bold 12px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
++  const text=(s,x,y,c)=>{ctx.lineWidth=3;ctx.strokeStyle='#000c';ctx.setLineDash([]);ctx.strokeText(s,x,y);ctx.fillStyle=c;ctx.fillText(s,x,y)};
++  const [x0,y0]=toS(0,0),mid={};
++  ctx.save();ctx.beginPath();ctx.rect(x0,y0,W*cam.z,H*cam.z);ctx.clip();
++  for(const t in lanes){const q=last(lanes[t].p);if(!q||!q[1].length)continue;const pts=q[1],n=pts.length/2;
++    // its part of the front: the far end of both sides, cut to the map
++    const c=playerCol(t),A=pts[n-1],B=pts[n],cl=(p,q)=>{let k=1;for(const [i,m] of [[0,W],[1,H]]){const d=p[i]-q[i];if(p[i]<0&&d)k=Math.min(k,(0-q[i])/d);if(p[i]>m&&d)k=Math.min(k,(m-q[i])/d)}k=Math.max(0,k);return [q[0]+k*(p[0]-q[0]),q[1]+k*(p[1]-q[1])]},a=cl(A,B),b=cl(B,A);mid[t]=[(a[0]+b[0])/2,(a[1]+b[1])/2];
++    if(teamOn[t]===false)continue;
++    ctx.beginPath();pts.forEach((p,i)=>{const [x,y]=toS(p[0],p[1]);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.closePath();
++    ctx.fillStyle=ctx.strokeStyle=c;ctx.globalAlpha=0.13;ctx.fill();ctx.globalAlpha=0.8;ctx.lineWidth=1.5;ctx.setLineDash([8,5]);ctx.stroke();ctx.setLineDash([]);
++    ctx.globalAlpha=1;ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(...toS(a[0],a[1]));ctx.lineTo(...toS(b[0],b[1]));ctx.stroke()}
++  ctx.restore();
++  for(const t in lanes){if(teamOn[t]===false||!mid[t])continue;const L=lanes[t],c=playerCol(t),g=last(L.at),s=last(L.st),h=last(L.b),fr=last(L.fr);
++    if(fr){const [x,y]=toS(fr[1],fr[2]),[X,Y]=toS(fr[3],fr[4]);ctx.strokeStyle='#fff9';ctx.lineWidth=1.5;ctx.setLineDash([3,7]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.stroke();ctx.setLineDash([])}
++    if(h){const [x,y]=toS(h[1],h[2]);ctx.fillStyle=c;ctx.strokeStyle='#000c';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-9,y+7);ctx.lineTo(x-9,y-2);ctx.lineTo(x,y-10);ctx.lineTo(x+9,y-2);ctx.lineTo(x+9,y+7);ctx.closePath();ctx.fill();ctx.stroke()}
++    if(g){const [x,y]=toS(g[1],g[2]);ctx.strokeStyle='#000a';ctx.lineWidth=5;ctx.beginPath();ctx.arc(x,y,11,0,7);ctx.stroke();ctx.strokeStyle=c;ctx.lineWidth=2.5;ctx.stroke();mid[t]=[g[1],g[2]]}
++    const go=last(L.go);if(go&&go[1]){const [x,y]=toS(mid[t][0],mid[t][1]);text('PUSH '+go[2],x,y+20,'#ffe45c')}
++    if(s){const [x,y]=toS(mid[t][0],mid[t][1]);text('bot '+(+t+1)+': '+s[1]+(s[2]?' vs '+s[2]:''),x,y-20,s[2]>s[1]?'#ff7a66':c)}}
++  for(let i=bsearchLE(loans,F,x=>x[0]);i>=0&&loans[i][0]>F-300;i--){const [,t,to,why,n,m]=loans[i],a=mid[t],b=mid[to];if(!a||!b||teamOn[t]===false)continue;   // shown for 10 s
++    const [ax,ay]=toS(a[0],a[1]),[bx,by]=toS(b[0],b[1]),w=Math.atan2(by-ay,bx-ax);
++    ctx.strokeStyle=ctx.fillStyle=playerCol(t);ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.stroke();
++    ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(bx-14*Math.cos(w-0.4),by-14*Math.sin(w-0.4));ctx.lineTo(bx-14*Math.cos(w+0.4),by-14*Math.sin(w+0.4));ctx.fill();
++    text((why==='back'?'back: ':why==='nolane'?'no lane: ':'help: ')+n+' units, '+m,(ax+bx)/2,(ay+by)/2,'#fff')}
++  ctx.restore();
++}
+ function drawPicks(pos){
+   if(!document.getElementById('showP').checked)return;
+   ctx.save();ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+@@ -228,7 +260,8 @@
+   for(const e of ev){
+     const k=e[0],f=e[1];if(f>maxF)maxF=f;
+     if(k==='u'||k==='c'){const t=e[2],con=k==='c',sk=con?'c'+t:t;latestSnap[sk]=Math.max(latestSnap[sk]||0,f);
+-      for(const u of e[3]){let m=mob[u[0]];if(!m)m=mob[u[0]]={name:u[1],team:t,tr:[],dead:null,con,sk};
++      for(const u of e[3]){let m=mob[u[0]];if(!m)m=mob[u[0]]={name:u[1],team:t,tr:[],dead:null,con,sk,ow:[[f,t]]};
++        const w=m.ow[m.ow.length-1];if(w[1]!==t&&f>w[0]){m.ow.push([f,t]);m.team=t;m.sk=sk}   // given to a team mate, or back
+         const tr=m.tr;if(!tr.length||tr[tr.length-1][0]<f)tr.push([f,u[2],u[3],u[4],u[5]])}}
+     else if(k==='b'){bld[e[3]]={name:e[4],team:e[2],x:e[5],z:e[6],f0:f,f1:null}}
+     else if(k==='d'){deaths.push(e);if(bld[e[3]])bld[e[3]].f1=f;if(mob[e[3]])mob[e[3]].dead=f}
+@@ -241,6 +274,13 @@
+     else if(k==='op'){const o=base(e[2]).op,id=e[4];
+       if(e[3]==='found')o.push({id,x:e[5],z:e[6],f0:f,f1:null,tech:[[f,e[7]]],isle:e[8]});
+       else{const p=o.filter(q=>q.id===id&&q.f1==null).pop();if(p){if(e[3]==='end'||e[3]==='home')p.f1=f;else p.tech.push([f,2])}}}
++    else if(k==='ln')ordered(lane(e[2]).p,[f,e[3]]);
++    else if(k==='lg')ordered(lane(e[2]).at,[f,e[3],e[4]]);
++    else if(k==='lf')ordered(lane(e[2]).fr,[f,e[3],e[4],e[5],e[6]]);
++    else if(k==='lp')ordered(lane(e[2]).go,[f,e[3],e[4]]);
++    else if(k==='lb')ordered(lane(e[2]).b,[f,e[3],e[4]]);
++    else if(k==='ls')ordered(lane(e[2]).st,[f,e[3],e[4]]);
++    else if(k==='ld'){if(!loans.some(q=>q[0]===f&&q[1]===e[2]&&q[2]===e[3]))ordered(loans,[f,...e.slice(2)])}
+     else if(k==='pt'){const o=ptr[e[2]]=ptr[e[2]]||{};ordered(o[e[3]]=o[e[3]]||[],[f,e[4],e[5],e[6]]);hasPtr()}
+     else if(k==='sq'){ordered(sqd[e[3]]=sqd[e[3]]||[],[f,e[2],...e.slice(4)]);hasPtr()}
+     else if(k==='w'){pushMade(e[2],f,e[3],e[4])}
+@@ -251,6 +291,7 @@
+ 
+ function bsearchLE(arr,f,key){let lo=0,hi=arr.length-1,r=-1;while(lo<=hi){const m=(lo+hi)>>1;if(key(arr[m])<=f){r=m;lo=m+1}else hi=m-1}return r}
+ 
++const owner=(m,f)=>{let t=m.ow[0][1];for(const w of m.ow)if(w[0]<=f)t=w[1];return t};   // who had it then
+ function mobPos(m,f){
+   const tr=m.tr;if(!tr.length||tr[0][0]>f)return null;
+   if(m.dead!=null&&m.dead<=f)return null;
+@@ -274,21 +315,23 @@
+   if(mapImg)ctx.drawImage(mapImg,x0,y0,W*cam.z,H*cam.z);else{ctx.fillStyle='#223';ctx.fillRect(x0,y0,W*cam.z,H*cam.z)}
+   drawn=[];
+   const isz=Math.max(10,Math.min(28,14*Math.sqrt(cam.z/0.12)));
+-  const put=(name,team,x,z,hp,extra,con)=>{
++  const put=(name,team,x,z,hp,extra,con,first)=>{
+     if(teamOn[team]===false)return;
+     const [sx,sy]=toS(x,z);if(sx<-40||sy<-40||sx>r.width+40||sy>r.height+40)return;
+     const ic=icons[name],s=isz*(ic?Math.min(2.2,Math.max(0.7,ic[1])):1)*(con?0.8:1),im=iconFor(name,team);
+     if(con){ctx.strokeStyle='#fffc';ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy,s*0.62,0,7);ctx.stroke()}
+     if(im)ctx.drawImage(im,sx-s/2,sy-s/2,s,s);else{ctx.fillStyle=col(team);ctx.beginPath();ctx.arc(sx,sy,s/3,0,7);ctx.fill()}
++    if(first!=null&&first!==team){const c=playerCol(first),h=s*0.62;ctx.setLineDash([]);ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.strokeRect(sx-h,sy-h,2*h,2*h);ctx.strokeStyle=c;ctx.lineWidth=2;ctx.strokeRect(sx-h,sy-h,2*h,2*h)}   // given away: a box in the colour of who made it
+     if(hp!=null&&hp<100){ctx.fillStyle='#000a';ctx.fillRect(sx-s/2,sy+s/2,s,3);ctx.fillStyle=hp>50?'#4c4':hp>25?'#dc3':'#e33';ctx.fillRect(sx-s/2,sy+s/2,s*hp/100,3)}
+     if(extra){ctx.strokeStyle='#ff0';ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy,s*0.7,0,7);ctx.stroke()}
+-    drawn.push([sx,sy,s,name,team,hp]);
++    drawn.push([sx,sy,s,name,team,hp,first]);
+   };
++  drawLanes();
+   drawBases();
+   for(const id in bld){const b=bld[id];if(b.f0<=F&&(b.f1==null||b.f1>F))put(b.name,b.team,b.x,b.z,null)}
+   const pos={};
+   const showC=document.getElementById('showC').checked;
+-  for(const id in mob){const m=mob[id];if(m.con&&!showC)continue;const p=mobPos(m,F);if(p){pos[id]=p;put(m.name,m.team,p[0],p[1],p[2],p[3],m.con)}}
++  for(const id in mob){const m=mob[id];if(m.con&&!showC)continue;const p=mobPos(m,F);if(p){pos[id]=p;put(m.name,owner(m,F),p[0],p[1],p[2],p[3],m.con,m.ow[0][1])}}
+   drawPicks(pos);
+   // deaths: flash for 6 game-seconds
+   const di=bsearchLE(deaths,F,d=>d[1]);
+@@ -459,7 +502,7 @@
+   for(const t of Object.keys(teams).sort((a,b)=>a-b)){const tm=teams[t],st=stats[t];let s='';
+     const inc=incomeAt(t,F);s=inc;
+     if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];s=`${inc}army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
+-    const live=Object.values(mob).filter(m=>m.team==t&&mobPos(m,F)),n=live.filter(m=>!m.con).length,nc=live.length-n;
++    const live=Object.values(mob).filter(m=>owner(m,F)==t&&mobPos(m,F)),n=live.filter(m=>!m.con).length,nc=live.length-n;
+     h+=`<div class="t"><input type="checkbox" data-t="${t}" ${teamOn[t]===false?'':'checked'}><span class="sw" style="background:${col(t)}"></span><b>${(tm.name||'team '+t).replace(/</g,'&lt;')}</b>${tm.patch?` <span style="color:#9bd" title="highest local Apex patch in this bot's scripts when the match started">p${tm.patch}</span>`:''}${tm.bonus!=null?` <span style="color:#9c9" title="resource bonus">+${Math.round(tm.bonus)}%</span>`:''}</div><div style="color:#aaa;margin-left:30px">${n} armed units${nc?' · '+nc+' constructors':''} · ${s}</div>`}
+   const te=document.getElementById('teams');if(te.dataset.h!==h){te.innerHTML=h;te.dataset.h=h;
+     te.querySelectorAll('input[data-t]').forEach(c=>c.onchange=()=>{teamOn[c.dataset.t]=c.checked;lastFeedKey=''});}
+@@ -499,7 +542,7 @@
+   const r=cv.getBoundingClientRect(),mx=cx-r.left,my=cy-r.top;let best=null,bd=1e9;
+   for(const d of drawn){const dd=Math.hypot(d[0]-mx,d[1]-my);if(dd<Math.max(d[2]*0.6,slack)&&dd<bd){bd=dd;best=d}}
+   if(best){tip.style.display='block';
+-    tip.innerHTML=`<span style="color:${col(best[4])}">■</span> ${best[3]}${best[5]!=null?' · '+best[5]+'% hp':''}`;
++    tip.innerHTML=`<span style="color:${col(best[4])}">■</span> ${best[3]}${best[5]!=null?' · '+best[5]+'% hp':''}${best[6]!=null&&best[6]!==best[4]?' · given by <span style="color:'+playerCol(best[6])+'">■</span> '+((teams[best[6]]||{}).name||'team '+best[6]).replace(/</g,'&lt;'):''}`;
+     tip.style.left=Math.max(0,Math.min(mx+12,r.width-tip.offsetWidth-4))+'px';tip.style.top=Math.max(0,Math.min(my+12,r.height-tip.offsetHeight-4))+'px'}else tip.style.display='none'}
+ // touch: one finger moves the map, two zoom it, a tap names a unit, a double tap shows the whole map
+ let tch=null,moved=false,lastTap=0;

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Public replays of strong players, for learning army control (todo/learn-army-from-replays.md).
 
-    python tools/public_replays.py pick [--preset duel|team] [--pages 20] [--min-os 30] [--min-minutes 6] [--max-minutes 60]
-    python tools/public_replays.py fetch [--limit N]          demos, then missing maps and game versions
+    python tools/public_replays.py pick [--preset duel|team] [--pages 20] [--min-os 30] [--min-minutes 6] [--max-minutes 60] [--after 2026-11-21 [--until 2026-11-27]]
+    python tools/public_replays.py fetch [--limit N] [--preset duel] [--after 2026-11-21]          demos, then missing maps and game versions
     python tools/public_replays.py record [--workers 3] [--limit N] [--preset duel|team] [--by-skill]
     python tools/public_replays.py status
 
@@ -23,6 +23,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -147,32 +148,52 @@ def save(rows):
     os.replace(tmp, MANIFEST)
 
 
-def pick(preset, pages, min_os, min_minutes, max_minutes):
+KNOWN_LOW = 6
+
+
+def known_low(rows, floor):
+    """Players whose newest known rating is KNOWN_LOW or more under the floor (12-26: 11,700 duels to judge, a request each)."""
+    last = {}
+    for r in sorted(rows, key=lambda r: r["start"] or ""):
+        last.update({p["name"]: p["os"] for t in r["teams"] for p in t["players"] if p["os"] is not None})
+    return {n for n, v in last.items() if v < floor - KNOWN_LOW}
+
+
+def pick(preset, pages, min_os, min_minutes, max_minutes, after="", until=""):
+    """until (with after): only days before it, by the service's date filter; it pages through 10,000 games at most (200 pages). after: stop at the first page that ends before this day, however many pages; a duel with a player known to be far too weak is then not asked for."""
     ROOT.mkdir(parents=True, exist_ok=True)
     rows = load()
-    seen = {r["id"] for r in rows}
-    kept = 0
-    for page in range(1, pages + 1):
-        q = {"page": page, "limit": 50, "preset": preset, "hasBots": "false"}
-        data = get(API + "?" + urllib.parse.urlencode(q)).get("data") or []
-        if not data:
-            break
-        new = 0
-        for row in data:
-            if row["id"] in seen:
-                continue
-            minutes = (row.get("durationMs") or 0) / 60000
-            if not min_minutes <= minutes <= max_minutes:
-                continue
-            d = get(API + "/" + row["id"])
-            ln = line_of(d, judge(d, min_os, min_minutes, max_minutes))
-            rows.append(ln)
-            seen.add(row["id"])
-            kept += ln["keep"]
-            new += 1
-            time.sleep(0.3)
-        save(rows)
-        print("page %d: %d judged, %d kept so far" % (page, new, kept), flush=True)
+    seen, kept, skipped = {r["id"] for r in rows}, 0, 0
+
+    def ask(row):
+        d = get(API + "/" + row["id"])
+        time.sleep(0.3)
+        return line_of(d, judge(d, min_os, min_minutes, max_minutes))
+
+    with ThreadPoolExecutor(3) as pool:
+        for page in range(1, (2000 if after else pages) + 1):
+            q = {"page": page, "limit": 50, "preset": preset, "hasBots": "false", **({"date": [after, until]} if until else {})}
+            data = get(API + "?" + urllib.parse.urlencode(q, doseq=True)).get("data") or []
+            if not data:
+                break
+            low, low_long, todo = known_low(rows, min_os), known_low(rows, min(min_os, LONG_OS)), []
+            for row in data:
+                minutes = (row.get("durationMs") or 0) / 60000
+                if row["id"] in seen or not min_minutes <= minutes <= max_minutes or row["startTime"] < after:
+                    continue
+                names = {p.get("name") for a in row.get("AllyTeams") or [] for p in a.get("Players") or []}
+                if after and len(names) == 2 and names & (low_long if minutes > LONG_MIN else low):
+                    skipped += 1
+                    continue
+                todo.append(row)
+                seen.add(row["id"])
+            new = list(pool.map(ask, todo))
+            rows += new
+            kept += sum(r["keep"] for r in new)
+            save(rows)
+            print("page %d (to %s): %d judged, %d kept so far, %d not asked (a player known to be weak)" % (page, data[-1]["startTime"][:10], len(new), kept, skipped), flush=True)
+            if data[-1]["startTime"] < after:
+                break
     print("manifest %d games, %d kept" % (len(rows), sum(r["keep"] for r in rows)))
 
 
@@ -183,9 +204,8 @@ def prd(args):
                           env={**os.environ, **PRD_ENV}, check=False).returncode
 
 
-def fetch(limit=None):
-    rows = load()
-    kept = [r for r in rows if r["keep"]]
+def fetch(limit=None, preset=None, after=""):
+    kept = [r for r in load() if r["keep"] and (preset is None or r["preset"] == preset) and r["start"] >= after]
     (ROOT / "demos").mkdir(parents=True, exist_ok=True)
     n = 0
     for r in kept:
@@ -258,9 +278,9 @@ def main(a):
         return a[a.index(name) + 1] if name in a else default
     if a[:1] == ["pick"]:
         pick(opt("--preset", "duel"), int(opt("--pages", "20")), float(opt("--min-os", "30")),
-             float(opt("--min-minutes", "6")), float(opt("--max-minutes", "60")))
+             float(opt("--min-minutes", "6")), float(opt("--max-minutes", "60")), opt("--after", ""), opt("--until", ""))
     elif a[:1] == ["fetch"]:
-        fetch(int(opt("--limit", "0")) or None)
+        fetch(int(opt("--limit", "0")) or None, opt("--preset", None), opt("--after", ""))
     elif a[:1] == ["record"]:
         record(int(opt("--workers", "3")), int(opt("--limit", "0")) or None, opt("--preset", None),
                "--by-skill" in a)

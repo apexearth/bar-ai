@@ -2,6 +2,7 @@
 runtime/
 matches/
 data/
+!native/data/
 models/
 vendor/
 

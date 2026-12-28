@@ -1,0 +1,110 @@
+--- a/tools/gameview.py	2026-12-27 09:55:39.976552800 -0800
++++ b/tools/gameview.py	2026-12-27 09:55:40.002167700 -0800
+@@ -43,6 +43,33 @@
+                    r"facexit|joinarrive|com-pos )")
+ XY = re.compile(r"(?:\bat[= ]|task=|\bto[= ])(\d+),(\d+)")
+ UID = re.compile(r"#(\d+)")
++# the small pointer network (bar-learned, Apexsquad squad_net 4): its likeliest places each minute, one of them every 10 s, and each squad's choice
++PT_ALL = re.compile(r"\[BARLearned\] pointer f(\d+) of f\d+: go (-?\d+),(-?\d+):([\d.]+) attack (-?\d+),(-?\d+):([\d.]+) trouble (-?\d+),(-?\d+):([\d.]+)")
++PT_ONE = re.compile(r"side-pointer t=(\d+) f=(\d+) seen=\d+ (attack|trouble) squares=\d+ top=(-?\d+),(-?\d+):([\d.]+)")
++PT_SQUAD = re.compile(r"squad-net t=(\d+) f=(\d+) .*?id=(\d+) n=(\d+) pow=\S+ at=(-?\d+),(-?\d+) own=(-?\d+),(-?\d+) net=(-?\d+),(-?\d+)")
++
++
++def pointer_ev(line, out):
++    """Where the pointer network wants the side to go ("pt") and where a squad was sent, beside BARb's own pick ("sq")."""
++    if "pointer" not in line and "squad-net" not in line:
++        return
++    m = PT_ALL.search(line)
++    if m:
++        f = int(m[1])
++        seat, odd = divmod(f % 300 - 1, 7)      # the line names no seat; each looks 7 frames after the one before (ai.cpp, AI::point)
++        if not odd and seat >= 0:
++            for i, k in enumerate(("go", "attack", "trouble")):
++                if int(m[2 + 3 * i]) >= 0:
++                    out.append(["pt", f, seat, k, int(m[2 + 3 * i]), int(m[3 + 3 * i]), float(m[4 + 3 * i])])
++        return
++    m = PT_ONE.search(line)
++    if m:
++        out.append(["pt", int(m[2]), int(m[1]), m[3], int(m[4]), int(m[5]), float(m[6])])
++        return
++    m = PT_SQUAD.search(line)
++    if m:
++        out.append(["sq", int(m[2]), int(m[1])] + [int(m[i]) for i in range(3, 11)])
++
+ LINE_F = re.compile(r"\[f=(-?\d+)\]")
+ KV = re.compile(r"(\w+)=(\S+)")
+ BASE_AT = re.compile(r"base frame anchor=(-?\d+),(-?\d+)")
+@@ -137,6 +164,7 @@
+         out = []
+         for line in (ln for t in self.logs for ln in t.lines()):
+             if "[BARAI_" not in line:
++                pointer_ev(line, out)
+                 # A finished game keeps no per-seat bot logs; its base and outpost lines are in the infolog.
+                 j = -1 if self.live else line.find("apex: ")
+                 if j >= 0 and ("apex: outpost t=" in line or "apex: base-grow t=" in line):
+@@ -216,6 +244,7 @@
+                 if j < 0 or not mf or int(mf.group(1)) < 0:
+                     continue
+                 text = line[j + 6:].strip()
++                pointer_ev(text, out)
+                 base_ev(text, int(mf.group(1)), team, out)
+                 if NOISY.match(text):
+                     continue
+--- a/tools/gameview.html	2026-12-27 09:55:40.024167800 -0800
++++ b/tools/gameview.html	2026-12-27 09:55:40.079224300 -0800
+@@ -88,6 +88,7 @@
+    <label class="opt"><input type="checkbox" id="showT" checked> thoughts on map</label>
+    <label class="opt"><input type="checkbox" id="showC" checked> constructors</label>
+    <label class="opt" title="each Apex bot's main base (anchor and build radius) and its outposts"><input type="checkbox" id="showB" checked> bases</label>
++   <label class="opt" id="showPL" style="display:none" title="squares: where each bot's model wants to attack (orange), expects trouble (blue), would send army (white). Lines: where each squad was sent; dashed grey: where BARb alone would have sent it"><input type="checkbox" id="showP" checked> model's picks</label>
+    <input type="range" id="slider" min="0" max="0" value="0">
+    <input class="opt" type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
+    <span class="opt" id="tfilter"></span>
+@@ -198,6 +199,30 @@
+   ctx.restore();
+   function label(s,x,y,c){ctx.lineWidth=3;ctx.strokeStyle='#000c';ctx.setLineDash([]);ctx.strokeText(s,x,y);ctx.fillStyle=c;ctx.fillText(s,x,y)}
+ }
++// the pointer network: ptr[seat][go|attack|trouble]=[[f,x,z,chance]...]; sqd[squad]=[[f,seat,n,atx,atz,ownx,ownz,netx,netz]...]
++const ptr={},sqd={},PT_COL={go:'#ffffff',attack:'#ff9a3c',trouble:'#5cc8ff'},PT_CELL=512;
++function ordered(a,x){let i=a.length;while(i&&a[i-1][0]>x[0])i--;a.splice(i,0,x)}   // two logs feed one list
++function hasPtr(){document.getElementById('showPL').style.display=''}
++function drawPicks(pos){
++  if(!document.getElementById('showP').checked)return;
++  ctx.save();ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
++  const text=(s,x,y,c)=>{ctx.lineWidth=3;ctx.strokeStyle='#000c';ctx.setLineDash([]);ctx.strokeText(s,x,y);ctx.fillStyle=c;ctx.fillText(s,x,y)};
++  const at={},s=PT_CELL*cam.z;
++  for(const t in ptr){if(teamOn[t]===false)continue;for(const k in ptr[t]){const a=ptr[t][k],i=bsearchLE(a,F,x=>x[0]);if(i<0||a[i][0]<F-2700)continue;   // a pick older than 90 s is not shown
++    const [,x,z,p]=a[i],c=at[k+x+','+z]=at[k+x+','+z]||{k,x,z,t:[],p:0};c.t.push(+t+1);c.p=Math.max(c.p,p)}}
++  const row={};
++  for(const q of Object.values(at)){const [sx,sy]=toS(q.x,q.z),n=row[q.x+','+q.z]=(row[q.x+','+q.z]||0)+1,g=2*(n-1);
++    ctx.strokeStyle=PT_COL[q.k];ctx.fillStyle=PT_COL[q.k];ctx.lineWidth=1+q.t.length;ctx.setLineDash([]);
++    ctx.globalAlpha=0.12;ctx.fillRect(sx-s/2,sy-s/2,s,s);ctx.globalAlpha=1;ctx.strokeRect(sx-s/2-g,sy-s/2-g,s+2*g,s+2*g);
++    const y=sy-s/2+8+24*(n-1);text((q.k==='go'?'army':q.k)+' '+Math.round(100*q.p)+'%',sx,y,PT_COL[q.k]);if(Object.keys(ptr).length>1)text('bot '+q.t.join(' '),sx,y+12,PT_COL[q.k])}
++  for(const id in sqd){const a=sqd[id],i=bsearchLE(a,F,x=>x[0]);if(i<0||a[i][0]<F-600)continue;const q=a[i];if(teamOn[q[1]]===false||(mob[id]&&mob[id].dead!=null&&mob[id].dead<=F))continue;   // a squad's last choice, for 20 s
++    const u=pos[id]||[q[3],q[4]],[ux,uy]=toS(u[0],u[1]),[nx,ny]=toS(q[7],q[8]);
++    if(q[5]>=0&&Math.hypot(q[5]-q[7],q[6]-q[8])>1000){const [ox,oy]=toS(q[5],q[6]);ctx.strokeStyle='#bbb';ctx.globalAlpha=0.7;ctx.lineWidth=1.2;ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(ux,uy);ctx.lineTo(ox,oy);ctx.stroke()}
++    ctx.globalAlpha=0.9;ctx.setLineDash([]);ctx.strokeStyle=ctx.fillStyle='#ffd84a';ctx.lineWidth=Math.min(5,1+q[2]/4);ctx.beginPath();ctx.moveTo(ux,uy);ctx.lineTo(nx,ny);ctx.stroke();
++    const w=Math.atan2(ny-uy,nx-ux);ctx.beginPath();ctx.moveTo(nx,ny);ctx.lineTo(nx-10*Math.cos(w-0.4),ny-10*Math.sin(w-0.4));ctx.lineTo(nx-10*Math.cos(w+0.4),ny-10*Math.sin(w+0.4));ctx.fill();
++    ctx.globalAlpha=1;if(q[2]>1)text(q[2]+' units',(ux+nx)/2,(uy+ny)/2,'#ffd84a')}
++  ctx.restore();
++}
+ function ingest(ev){
+   const newT=[];
+   for(const e of ev){
+@@ -216,6 +241,8 @@
+     else if(k==='op'){const o=base(e[2]).op,id=e[4];
+       if(e[3]==='found')o.push({id,x:e[5],z:e[6],f0:f,f1:null,tech:[[f,e[7]]],isle:e[8]});
+       else{const p=o.filter(q=>q.id===id&&q.f1==null).pop();if(p){if(e[3]==='end'||e[3]==='home')p.f1=f;else p.tech.push([f,2])}}}
++    else if(k==='pt'){const o=ptr[e[2]]=ptr[e[2]]||{};ordered(o[e[3]]=o[e[3]]||[],[f,e[4],e[5],e[6]]);hasPtr()}
++    else if(k==='sq'){ordered(sqd[e[3]]=sqd[e[3]]||[],[f,e[2],...e.slice(4)]);hasPtr()}
+     else if(k==='w'){pushMade(e[2],f,e[3],e[4])}
+     else if(k==='t'){newT.push(e)}
+   }
+@@ -262,6 +289,7 @@
+   const pos={};
+   const showC=document.getElementById('showC').checked;
+   for(const id in mob){const m=mob[id];if(m.con&&!showC)continue;const p=mobPos(m,F);if(p){pos[id]=p;put(m.name,m.team,p[0],p[1],p[2],p[3],m.con)}}
++  drawPicks(pos);
+   // deaths: flash for 6 game-seconds
+   const di=bsearchLE(deaths,F,d=>d[1]);
+   for(let i=di;i>=0&&deaths[i][1]>F-180;i--){const d=deaths[i];if(teamOn[d[2]]===false)continue;
