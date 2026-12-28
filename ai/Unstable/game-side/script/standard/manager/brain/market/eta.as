@@ -675,15 +675,19 @@ float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f, float se
 	// 45 E/s, got 5, and stood 99 s against the 10 expected while a solar needing no energy waited (Comet +50, 12-15)
 	if (handBP > 0.f) {
 		const float handDraw = costE * handBP / ((Catalog::gBuildTime[d] > 1.f) ? Catalog::gBuildTime[d] : 1.f);
-		float left = inc - SmallerStepsE(handDraw);
+		// THE BANK PAYS AT THE BUILD'S OWN DRAW until it is empty, then the income left over does. Spread over the
+		// lookahead as a trickle, an extractor due in 6 s on a 650 bank read 477 s, the commander left it at 4% and no
+		// extractor stood for two minutes (plansync24 s1)
+		const float net = inc - SmallerStepsE(handDraw);
+		if (draw <= net)
+			return bt;
+		const float f = ((selfE > 0.f) && (selfE < costE)) ? (selfE / costE) : 1.f;
 		const float bankFree = Eco::ECur() - gPnOwedE + ((selfE > 0.f) ? selfE : 0.f);
-		if (bankFree > 0.f) {
-			const float look = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
-			left += bankFree / ((look > 1.f) ? look : 30.f);
-		}
-		if (left < 1.f)
-			left = 1.f;
-		return (draw > left) ? (bt * draw / left) : bt;
+		const float t1 = (bankFree > 0.f) ? (bankFree / (draw - net)) : 0.f;
+		if (t1 >= bt * f)
+			return bt;
+		const float rest = costE * f - draw * t1;
+		return (t1 + rest / ((net > 1.f) ? net : 1.f)) / f;
 	}
 	const float x = 1.f + (draw - eAvail) / inc;
 	return (x > 1.f) ? (bt * x) : bt;
