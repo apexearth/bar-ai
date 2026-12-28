@@ -86,6 +86,22 @@ the army in our base; BARb lost 0 of 24 and 0 of 12.
   minute 22 25.8k/16.9k, 22.5k/14.7k, 36.2k/20.7k, 29.6k/17.6k against 32.8k/23.2k, 26.4k/22.1k, 32.9k/15.3k,
   36.6k/24.3k; income the same. Flat at four games; not kept. The C++ half of the posting was still in.
 
+### Against the release itself, and the air plant on every seat (12-28)
+
+- plansync40 vs rc0529c (4v4 Comet +0, eight games, Mac): 0 W 6 L 2 cap, losses at 28.9-37.3 min. Finished lost/killed
+  before minute 10 39.1k/33.9k and before minute 20 248k/216k (1.15 to 1 both): the fights are about even. Standing
+  at minute 26 384k/933k, income m20 1122/1702, constructors at minute 10 37-48 to its 51-75. Against the release the
+  gap is growth, and hands first.
+- Two counts of hands disagree in one seat: the plan line read `cons=6.8/4.7` (enough) while the lab's own ranking
+  read `cons=13/40` (27 short) a minute later (Isthmus 8v8, seat 5, minute 7.7). Open.
+- Every seat places an air plant by minute 10 in an 8v8 (8 of 8, twice; PC, Isthmus seed 2 +50). Two of its
+  prices were the team's, counted on every seat: the fighter shortfall and the one best strike cell. Both are now
+  net of what team mates' air plants make (8be0ed6c) and read 0 on a seat whose mate has a plant. The count moved
+  8 -> 7 -> 6 (one game each, not resolved): the plants left are bought for the army line's unserved spend
+  (`plantdup armap lineNeed=18.9 con=1.3`), an air plant chosen over a turret at the lab or a second lab. Open: what
+  the air plant costs the army line against a turret on the lab that stands.
+- Planes: bombers built/lost 226/226 and 239/217, fighters 232/232 and 110/97 over eight 4v4 games.
+
 ## The first ten minutes at +0 (4v4 Comet vs BARb hard; v0.5.29 as the yardstick, four games each, Mac)
 
 **Instrument trap found here.** The stats gadget's lost and killed metal (`mLostReal`, `mKillReal`, what

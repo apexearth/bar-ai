@@ -832,6 +832,12 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 | 2026-12-16 | [Carrot +50 40 min, committed build (44c4f275): no gantry in 4 games](t2-lab-timing/2026-12-16-carrot-50-40-min-committed-build-44c4f275-no-gantry-in-4-gam.md) | 4 | 0-0 | 4-0 | x1.58 | 4 timeouts; no gantry in any game (22-24 minutes at 200+ m/s without one); metal spilled 21-36%; 4-8 fusions; income at 20 261 vs 168. |
 | 2026-12-16 | [Advanced lab weighed against building it later](t2-lab-timing/2026-12-16-advanced-lab-weighed-against-building-it-later.md) | 20 | 0-0 | 3-17 | x0.58 | Lab by minute 10 in 10 of 20 games (15 of 20 before). The later path charged the lab's whole cost to its first upgrade, so it never took the lab; spread next. |
 
+## team-bisect
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-28 | [4v4 Comet +0 vs BARb hard to minute 22 on the PC: the branch, planner off, army post off, unit worth 1, and v0.5.29](team-bisect/2026-12-28-4v4-comet-0-vs-barb-hard-to-minute-22-on-the-pc-the-branch-p.md) | 20 | 0-1 | 3-16 | x0.47 | Planner off is worse (income at minute 22 ours/theirs 15/321, 195/176, 21/240, one seat set dead; finished lost/killed 143k/58k over four) than planner on (e 373/740 summed, 129k/85k; w 457/802, 127k/88k). v0.5.29: 463/618, 100k/69k. Army post off: flat. Unit worth 1: flat here and not repeated on the Mac. Four games an arm does not split e, w and a; the Mac 16-game calibration decides. |
+
 ## team-lab
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
