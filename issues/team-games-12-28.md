@@ -92,8 +92,9 @@ the army in our base; BARb lost 0 of 24 and 0 of 12.
   before minute 10 39.1k/33.9k and before minute 20 248k/216k (1.15 to 1 both): the fights are about even. Standing
   at minute 26 384k/933k, income m20 1122/1702, constructors at minute 10 37-48 to its 51-75. Against the release the
   gap is growth, and hands first.
-- Two counts of hands disagree in one seat: the plan line read `cons=6.8/4.7` (enough) while the lab's own ranking
-  read `cons=13/40` (27 short) a minute later (Isthmus 8v8, seat 5, minute 7.7). Open.
+- The plan reads its hands as about enough while the release holds half again as many: `cons=13.7/15.2` on an
+  Isthmus seat at minute 7.7, 6.8/4.7 on a Comet seat at minute 5 (the `13/40` in the lab's ranking line is the
+  constructor fleet over the resurrection-fleet limit, not a need). Open: what the release's extra hands do.
 - Every seat places an air plant by minute 10 in an 8v8 (8 of 8, twice; PC, Isthmus seed 2 +50). Two of its
   prices were the team's, counted on every seat: the fighter shortfall and the one best strike cell. Both are now
   net of what team mates' air plants make (8be0ed6c) and read 0 on a seat whose mate has a plant. The count moved
