@@ -49,15 +49,37 @@ holds 2-10 in the middle. BARb's standing army was 0.65-1.0 times the release's 
 
 So the gap to the release is not the building plan's first ten minutes alone: it is that the army does not
 survive. The military script differs from v0.5.29 by 5,700 lines removed and 1,000 added (withdraw, gather,
-flank guard, the hunt and raid decisions removed 12-17; `StockFight.inl` +370), all by his directives; which of
-those the survival hangs on is not yet measured. A larger army holding (`apex_army_eco_s` 66 -> 100, four PC games)
-changed nothing in metal built as army, so either the setting did not reach the game or the holding is not what
-sizes the plan's army; void as a test.
+flank guard, the hunt and raid decisions removed 12-17; `StockFight.inl` +370); the bisect below says which
+of it matters. A larger army holding (`apex_army_eco_s` 66 -> 100, four PC games) changed nothing in metal
+built as army: the holding is not what sizes the plan's army.
 
 Not a feed, by the numbers: resurrection bots. Two PC games to minute 22: 31 and 48 built (4.0k, 6.2k), 28 and 36
 died, and they took in 13.4k and 19.0k of metal, three times their price. Bombers returned 0.46 and 1.16 of their
 price in damage and lived 52-56 s; fighters 0.7, 38-45 s. Our constructors: 27 of 51 and 15 of 61 died, at home, to
 the army in our base; BARb lost 0 of 24 and 0 of 12.
+
+### Bisect: where the gap to the release is (plansync39, 4v4 Comet vs BARb hard +0, eight Mac games each, cut at 26 min)
+
+| arm | lost by m26 | income m10, m20 (ours/theirs) | finished lost/killed before m10, m20 | standing at m26, ahead |
+|---|---|---|---|---|
+| plansync39 | 0 | 500/705, 999/1587 | 52.1k/21.2k (2.46), 247k/126k (1.96) | 167k/1208k, 0 of 8 |
+| planner off (`apex_planner=0`) | 6 (from 17.7 min) | 497/823, 418/1436 over the six still alive | 64.4k/25.1k (2.57), 283k/102k (2.79) | -125k/1170k, 0 of 8 |
+| `apex_worth_cost=1` (the release's) | 1 | 620/721, 654/1261 | 46.8k/33.8k (1.38), 234k/153k (1.53) | 236k/983k, 0 of 8 |
+| v0.5.29, four games, for scale | - | 394/317, 609/542 | m20 105k/92k (1.14) | 326k/390k, 2 of 4 |
+
+- The planner is not the gap: with it off the branch loses sooner and trades worse (the PC agrees, four games to
+  minute 22: income at 22 15/321, 195/176, 21/240, dead; planner on 37/206, 196/169, 64/177, 76/188; the release
+  131/138, 45/202, 166/111, 121/167).
+- `TUNE_WORTH_COST` 2 was unmeasured and is back at 1 (ebd2c04a): raiders built by minute 20 698 -> 452.
+- Both builds run the stock fight code (the release's withdraw, hunt, gather and flank layers stand down under
+  `apex_stock_army`), so the removed script layers are not the difference. What differs under the planner: the C++
+  defend pool waits at the seat's stretch of the middle line and takes anything on our side of it (12-21), the
+  guard task's leash, `TUNE_COM_BOLD` 1 (the release plays 0; not published to the gadget, so untested), and the
+  fight census: the release grows its defend pools to 4.9-7.5k by minute 12-20 and fields raid tasks of 0.4-2.0k in
+  4-7 parties; ours stay at 1.2-2.9k with raid 54-189.
+- Skipping the middle-line post (script side only, a temporary edit, four PC games): finished lost/killed before
+  minute 22 25.8k/16.9k, 22.5k/14.7k, 36.2k/20.7k, 29.6k/17.6k against 32.8k/23.2k, 26.4k/22.1k, 32.9k/15.3k,
+  36.6k/24.3k; income the same. Flat at four games; not kept. The C++ half of the posting was still in.
 
 ## The first ten minutes at +0 (4v4 Comet vs BARb hard; v0.5.29 as the yardstick, four games each, Mac)
 
