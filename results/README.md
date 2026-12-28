@@ -371,6 +371,12 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 |---|---|---|---|---|---|---|
 | 2026-11-29 | [Non-economy seats and the advanced lab, his lobby settings, 8 seats against idle opponents](early-t2/2026-11-29-non-economy-seats-and-the-advanced-lab-his-lobby-settings-8-.md) | 4 | 1-0 | 3-0 | x915.65 | Non-economy seats (12 per arm, 2 seeds): lab start 5.2 -> 6.4 min, earliest 3.4 -> 5.4; army when it starts 870 -> 2,155; seats under 1,000 army at the start 9 of 12 -> 1 of 12; army at minute 8 5,050 -> 6,460; extractors at 8 28.9 -> 30.6. Economy seats unchanged (2-4 min) |
 
+## eco-drill
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-28 | [One-seat Isthmus economy game, the plant chain in the ladder (567e7339)](eco-drill/2026-12-28-one-seat-isthmus-economy-game-the-plant-chain-in-the-ladder-.md) | 8 | 0-0 | 0-0 | - | 8 games of 567e7339 at +50: 191, 710, 165, 338, 418, 348, 361, 357 metal/s at minute 20, a land or air plant first in all, no hover platform; the build before (4 games): 142, 59, 142, 151 with the floating hover platform first in three. Still far from the 750 aim in seven of eight; the first plant's minute (0.6 to 3.9) is the spread. |
+
 ## eco-pricing
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |

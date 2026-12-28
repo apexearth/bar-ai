@@ -81,6 +81,17 @@ per frame at the worst minute (budget 0.417).
    commander pacing a 56-elmo pocket of its own wind turbines; the wall a penned unit names was offered only to
    the old election, never to the plan's hands; and a wall once spared a second after the verdict is never asked
    again. The ladder still has no rung for ground only one lab's constructor reaches (offshore extractors).
+   **After 567e7339** (PC, +50, seeds 1-4 twice): 191, 710, 165, 338, 418, 348, 361, 357 metal/s at minute 20
+   against 142, 59, 142, 151 before; a land or air plant first in all eight, no hover platform. The second four
+   ran with the cut-off seat's first-plant rule removed, which changed no candidate (the naval lead's rule below
+   drops the same plants), so they are the same build; the removal is not kept. Page:
+   `results/eco-drill/2026-12-28-one-seat-isthmus-economy-game-the-plant-chain-in-the-ladder-.md`.
+   **Open, his to decide:** a lone seat on a water map is both cut off from the enemy and the naval lead, and two
+   standing rules in `ProposePlant` then offer it only plants that cross water (vehicles for the amphibious
+   constructor, hover, air, yard): the bot lab is never a candidate after the first 20 seconds. The one game where
+   the commander took the bot lab before the rules applied made 710. Both are orders, not prices.
+   The Mac's drill is not this game: its idle allies' extractors pen the start (`penned=1` in every run), which
+   no change of ours can open; it is dropped from the Mac queue.
 9. **Lanes library on the Mac.** `cpp/src/circuit/SquadNet.inc` includes `<windows.h>` unguarded; the Mac carries
    its own patch.
 
