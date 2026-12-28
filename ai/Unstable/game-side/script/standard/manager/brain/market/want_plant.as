@@ -1942,6 +1942,39 @@ bool HandsDominated(int d, int con)
 	return false;
 }
 
+// THE PART OF A PLANT'S HANDS WE DO NOT ALREADY MAKE: against a standing plant that reaches as far, only the speed its
+// constructor adds over that plant's best counts. Counted whole unless matched or beaten, a hover plant at minute 1.8
+// and an air plant at 4 were bought for their constructors beside a bot lab, on 17 metal/s; all eight seats built an
+// air plant and five held three or more plant types by minute 14 (Supreme Isthmus 8v8, 12-28)
+float HandsExcess(int d, int con)
+{
+	if (!Catalog::ValidId(con))
+		return 1.f;
+	const float myReach = PlantReachOf(d);
+	const float myMob = MobilityMult(con);
+	float held = 0.f;
+	for (uint ci = 0; ci < ComLen(); ++ci) {
+		const int rd = gComDef[ci];
+		if ((rd == d) || (Catalog::gBuildsList[rd].length() == 0) || (PlantReachOf(rd) < myReach))
+			continue;
+		if ((gComState[ci] != CS_FINISHED)
+			&& ((gComTask[ci] is null) || (Requests::Workers(gComTask[ci]) == 0)))
+			continue;
+		const array<int>@ ps = Catalog::gBuildsList[rd];
+		for (uint q = 0; q < ps.length(); ++q) {
+			const int pd = ps[q];
+			if (!Catalog::gAvailable[pd] || !Catalog::gMobile[pd] || !Catalog::gBuilder[pd] || (DefTier(pd) < DefTier(con)))
+				continue;
+			const float m = MobilityMult(pd);
+			if (m > held)
+				held = m;
+		}
+	}
+	if ((held <= 0.f) || (myMob <= 0.f))
+		return 1.f;
+	return (myMob > held) ? ((myMob - held) / myMob) : 0.f;
+}
+
 int HandKinOf(int d, int con)
 {
 	if (!Catalog::ValidId(con))
@@ -2569,7 +2602,8 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// The team lab's handouts already bring part of an advanced plant's constructors (teamtech.as): seats
 		// bought their own through this kind at full price.
 		const float claimMul = hands ? ClaimRateMul(d, uid) : 1.f;
-		const float conHalf = (dominated || overD) ? 0.f : ((pipeT + expTerm) * rateMul * claimMul * TeamTechMul(d, true));
+		const float conHalf = (dominated || overD) ? 0.f
+				: ((pipeT + expTerm) * rateMul * claimMul * TeamTechMul(d, true) * (hands ? HandsExcess(d, bestCon) : 1.f));
 		float cFeed = (cThr < spareFeed) ? cThr : spareFeed;
 		if (cFeed > gapLeft)
 			cFeed = gapLeft;
