@@ -5760,6 +5760,7 @@ float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
 	// ...and energy-bound, it rises at the energy it gets, hand or no hand: priced at its lathe the commander stood 158 s
 	// on an extractor due in 6 beside a lab drawing the income, while solars it could raise on metal alone waited
 	// (Red Comet +0, 12-15)
+	const float tLathe = tOn;
 	if (Catalog::gCostE[d] > 0.f) {
 		const float eNet = PnENet();
 		// ...on both sides, with the same hands: the walkers join either way, and a frame left to them still rises only
@@ -5796,6 +5797,12 @@ float PnStay(PnProj@ p, CCircuitUnit@ u, PnProj@ q)
 		if (s < p.sv)
 			s = p.sv;
 		whole = (left > 0.05f) ? (s / left) : (s / 0.05f);
+		// ...DELIVERED WHEN ITS ENERGY LETS IT STAND, not at its lathe: the worth is the project's over its time, and a
+		// frame the income cannot feed pays that much later. Priced on time, the commander stood 100-140 s on an
+		// extractor at 42-73% beside the lab's first constructor on 30 E/s, 270 s expected against 10 for a solar that
+		// needs no energy, stay 1.8 against 1.0 (plansync20, the three most stalled of 12 openings)
+		if (tOn > tLathe)
+			whole *= ((tLathe > 1.f) ? tLathe : 1.f) / ((tOn > 1.f) ? tOn : 1.f);
 	}
 	if (lostWhole)
 		return whole;
@@ -5998,7 +6005,15 @@ float PnLeaveGain(CCircuitUnit@ u, PnProj@ p, PnProj@ q, float alt)
 	float qLeft = 1.f;
 	if ((q.t !is null) && !q.t.IsDead())
 		qLeft = 1.f - Requests::Progress(q.t);
-	const float qBuild = Catalog::gBuildTime[qd] * qLeft / myBP;
+	float qBuild = Catalog::gBuildTime[qd] * qLeft / myBP;
+	// the other job is delivered when its own energy lets it stand, the same as the frame it is weighed against
+	if (Catalog::gCostE[qd] > 0.f) {
+		const float qFed = qLeft * EnergyShareSec(qd, Catalog::gBuildTime[qd] / myBP, PnENet(), myBP, Catalog::gCostE[qd] * qLeft);
+		if (qFed > qBuild) {
+			alt *= ((qBuild > 1.f) ? qBuild : 1.f) / ((qFed > 1.f) ? qFed : 1.f);
+			qBuild = qFed;
+		}
+	}
 	const float tLeave = u.GetPos(ai.frame).distance2D(q.w.pos) / sp + qBuild;
 	const float tStay = gStayOnS + p.w.pos.distance2D(q.w.pos) / sp + qBuild;
 	gLvTStay = tStay;
