@@ -6321,6 +6321,23 @@ int PnHandOf(int uid)
 
 int gPnAdvNoneAt = 0;
 int gPnHandMiss = 0, gPnHandMissAt = 0;
+// A hand taken off the project it stopped on and given its next best; the project keeps its other hands.
+IUnitTask@ PnRehand(CCircuitUnit@ unit, IUnitTask@ t)
+{
+	if ((unit is null) || (t is null))
+		return null;
+	const int uid = int(unit.id);
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ p = gPn[i];
+		if (!(p.t is t))
+			continue;
+		const int h = p.hands.find(uid);
+		if (h >= 0)
+			p.hands.removeAt(h);
+		PnExclude(p, uid);
+	}
+	return PlannerAssign(unit);
+}
 IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 {
 	if (gPnRound == 0)

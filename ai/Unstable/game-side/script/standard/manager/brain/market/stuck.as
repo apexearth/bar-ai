@@ -1,5 +1,7 @@
 namespace Market {
 
+int gStuckMoved = 0;
+
 // A BUILDER HOLDING A BUILD TASK IS EITHER WALKING TO ITS SITE OR BUILDING.
 // Neither, for long enough, is stuck. Watched 2026-09-06: the commander was
 // sent to an LLT, stopped 240 elmos short of it, and stood on one coordinate
@@ -241,6 +243,19 @@ void UpdateStuckBuilds()
 		StuckDrop(i);
 	}
 	for (uint i = 0; i < freed.length(); ++i) {
+		// ONE HAND STOPPED IS NOT THE TASK STOPPED: the abort takes the frame and every other hand with it. An advanced
+		// lab at 3% with five hands lathing was aborted for a sixth standing 555 off, framed again 1,300 from the base
+		// and stood at minute 11.2 instead of about 8.5 (plansync28 s2, minute 20 at 360 metal a second)
+		if (Requests::Workers(freedTask[i]) > 1) {
+			IUnitTask@ nt = PlannerOn() ? PnRehand(freed[i], freedTask[i]) : null;
+			if ((nt !is null) && !(nt is freedTask[i])) {
+				aiBuilderMgr.AssignTask(freed[i], nt);
+				++gStuckMoved;
+			}
+			AiLog("apex: stuck-one " + freed[i].circuitDef.GetName() + " #" + freed[i].id + " off " + freedTask[i].buildDef.GetName()
+				+ " crew=" + Requests::Workers(freedTask[i]) + " moved=" + (((nt !is null) && !(nt is freedTask[i])) ? 1 : 0) + " n=" + gStuckMoved);
+			continue;
+		}
 		DebtNote(freed[i], freedTask[i]);   // before Abort: the task holds the frame
 		freedTask[i].Abort();
 	}
