@@ -1983,6 +1983,15 @@ def reactor_over_better_extractor(s: Seat):
     return float(n)
 
 
+def energy_unused_late_minutes(s: Seat):
+    """A seat turns its spare energy into metal instead of letting it spill. Minutes after minute 10 in which more than a
+    quarter of the energy income was used by nothing, converters included, per 10 minutes."""
+    rows = [r for r in s.stats if r["frame"] >= 10 * 1800 and float(r.get("eInc", 0) or 0) > 1000]
+    if len(rows) < 3:
+        return None
+    return 10.0 * sum(1 for r in rows if float(r["ePull"]) < 0.75 * float(r["eInc"])) / len(rows)
+
+
 LONG_GUNS = ("armbrtha", "corint", "leglrpc")
 
 
@@ -2293,6 +2302,7 @@ CHECKS = [
     ("long-range cannons after the first (neg)", long_guns_after_first_neg, "mean", 0.5, None),
     ("large sites open, seconds of income", large_sites_open_s, "mean", 10.0, None),
     ("reactor taken over a better-priced extractor, before min 15", reactor_over_better_extractor, "mean", 0.25, 0.0),
+    ("over a quarter of energy unused, min per 10 after min 10", energy_unused_late_minutes, "mean", 1.0, 0.0),
     ("same costly building started again unpaid /10min", unpaid_duplicate_sites, "mean", 0.25, 0.0),
     ("extractor share, team game, min 8-20 (neg)", extractor_share_neg, "mean", 0.03, None),
     ("their basic towers killed /10min (neg)", basic_towers_killed_neg, "mean", 0.5, None),

@@ -320,7 +320,8 @@ Runs: `matches/eco/watch-v0530-20261227-140801` (+0: 556 metal/s at minute 20, t
 
 Run: `matches/eco/watch-v0530-b50-20261227-141126` (+50: 1,151 metal/s and 62,572 energy/s at minute 20).
 
-- [ ] `ProposeConvert` multiplies the yield by `1 - MFullW()`, so a full metal bank prices every converter at 0. The bank
+- [ ] Fixed, not tested: `ProposeConvert` multiplied the yield by `1 - MFullW()`, so a full metal bank priced every converter
+  at 0. `MRealizeShare` a few lines below already charges it, so the factor (812c33f9, not in v0.5.29) is gone. The bank
   was full from about 14:00; the last converter finished in minute 14 (capacity 4,870 E/s) and none came after.
 - [ ] Reactors were still bought: 9 advanced, 3 cloaked and 6 ordinary fusions finished from minute 15 on, with
   47,000 E/s spare at the end. 47% of all energy made was wasted (5.9M of 12.5M), and 15% of the metal.
