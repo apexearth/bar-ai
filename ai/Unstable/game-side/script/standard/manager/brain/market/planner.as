@@ -2489,6 +2489,14 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 		return s;
 	const float fM = PnFedM(d, sec, p.sv);
 	float fE = PnFedE(d, sec, p.sv);
+	// THE WAIT THE HAND WOULD BE CHARGED FOR STAYING IS CHARGED FOR STARTING: read on PnFedE alone, the commander started a
+	// vehicle lab at 2.40 and left it at 4% seconds later on a stay of 0.35, the frame died and the next lab was another
+	// type (Isthmus 12-27, game 7; the advanced labs left at 1-3% on Comet)
+	if (Catalog::gCostE[d] > 0.f) {
+		const float onS = EnergyShareSec(d, sec, PnENet(), myBP, Catalog::gCostE[d]);
+		if ((onS > sec) && (sec / onS < fE))
+			fE = sec / onS;
+	}
 	// A GENERATOR REPAYS ITS OWN ENERGY BILL to the running work it draws from: what it makes over the horizon after
 	// it stands covers the bill the left feed does not, as the market prices a generator's bill at the conversion floor
 	// and never at the stall premium. Read as unfed, an advanced solar's 5,000 E never started while energy was short
