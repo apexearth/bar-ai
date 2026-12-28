@@ -983,6 +983,10 @@ void PnPriceIn(PnProj@ p)
 		gPnSelfId = p.id;
 		gPnLastFg = 0.f;
 		float ag = (p.w.kind == WK_NANO) ? PnNanoArmyGain(p.w) : PnArmyGain(int(p.w.def.id));
+		// the economy-only test makes no army, so a plant buys none there: left priced, its army worth swung 0.13 to 0.87 in
+		// a minute and the advanced lab was started and left three times, six plants stood (Mac economy game, 12-27)
+		if (EcoOnly())
+			ag = 0.f;
 		gPnSelfId = -1;
 		gPnArmyCap += ownRun;
 		const float ag0 = ag;
