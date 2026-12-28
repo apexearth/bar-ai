@@ -28,8 +28,10 @@ per frame at the worst minute (budget 0.417).
 1. **The front collapses.** In most 8v8s three to five of our eight seats fall under 10 metal/s by minute 20-30 and
    never stand an advanced plant; BARb's seats rarely fall under 11. We lose 2-3 times the metal BARb does. PC 8v8
    (b08f06c0, ours +50): 61k of the 93k metal of finished units lost by minute 20 died on their half of the map.
-   Whole game: 674 scout bots, 360 pawns and 108 rovers died, most to their T2 (Sumo, Thud, Grunt); 137 fighters
-   and 48 bombers. Not changed. Two feeds are known:
+   Whole game: 674 scout bots, 360 pawns and 108 rovers died, most to their T2 (Sumo, Thud, Grunt). Aircraft: 261
+   bombers and 170 fighters lost in the next game (208212ab), 140 and 131 with the bomber's worth bounded by what
+   its bombs destroy (7369c7df, one game each); the model still reads 250-520 metal of damage a bomber after
+   waves of which none came home. Two more feeds are known and not changed:
    - the scout line on the eco seats' first lab (a named play of his, 10-24): 440 of the 675 scout bots came from
      the two eco seats, about 9k metal, for 0-260 metal killed by minute 20. A question for him, not changed.
    - pawns are ordered for the raid pack's gap after the army target is met (`prodrank ... gap=0 ... armpw ...
@@ -45,6 +47,13 @@ per frame at the worst minute (budget 0.417).
    900 s until the first one dies; the medic rule stations them at the army's front (`ffFront=0.8`). Not changed.
 4. **A seat overrun never grows again.** Mac plansync24 against BARb s7, seat 1: held spots 26 -> 0 from minute 6;
    army's share of spending rose 0.28 -> 0.70 and economy's fell to 0.12-0.16 on 5-13 metal/s. Not changed.
+   PC 8v8 (7369c7df, seed 2) seat 0: 18 metal/s at minute 10, 44 at 20, energy 565-589 the whole time, no
+   construction turret, 23 light towers, 78% of its metal in army. `budget army=0.34/0.61 ... eco=0.16/0.15` on
+   17 metal/s while `prodrank ... gap=0 aT=751 aV=938`: the spending share asks for 61% army while the holding
+   already stands over its target, and the army it buys dies at the rate it is built (`armyM/min=420`, 4,325
+   lost by minute 10). The two readings of the army (a share of spending in `Brain::RawTarget`, a holding in
+   `Market::ArmyTarget`) are not reconciled; the multipliers on the share (loss, stance, protect, territory) never
+   see the holding. A design question for him before it is changed.
 5. **Eco seat.** One eco seat a game in the Mac 8v8s (two in the PC games); none in a 4v4. At +0 it makes 40-87
    metal/s at minute 30, usually among our top two and level with BARb's best seat. PC watch: 51% of its metal in
    build power by minute 20; after a389c498 34%.
