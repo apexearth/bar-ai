@@ -1015,13 +1015,15 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 			s0 = LatticeFit(def, ClearOfSpots(s0, 180.f));
 		if (doorway && OnMap(s0))
 			s0 = LatticeFit(def, ClearExitLane(s0));
-		if (OnMap(s0) && !NearBlockedFor(s0, did) && ReachableBy(mover, s0) && LatheDepthOk(did, plant, s0)
+		if (OnMap(s0) && !NearBlockedFor(s0, did) && ReachableBy(mover, s0) && (!plant || LatheDepthOk(did, plant, s0))
 			&& (s0.distance2D(Base::gAnchor) <= leash) && !Builder::PastFront(s0)
 			&& !(doorway && (ClearExitLane(s0).distance2D(s0) > 1.f))) {
 			best = s0;
 			bestStand = RingBPAt(s0);
 			bestRoom = RoomBPAt(did, nanoDef, due, s0);
 			bestBP = (bestStand + bestRoom) / float(1 + RisingNear(s0, NanoRange()));
+			if (!plant)
+				bestBP *= StreamSurvival(s0);
 			interiorBP = bestBP;
 		}
 	}
@@ -1066,7 +1068,7 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 			++fwdRefused;
 			continue;
 		}
-		if (!LatheDepthOk(did, plant, s)) {
+		if (plant && !LatheDepthOk(did, plant, s)) {
 			++gLatheDepthRefused;
 			continue;
 		}
@@ -1081,7 +1083,13 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 		float room = RoomBPAt(did, nanoDef, due, s);
 		if (_tR > 0.0)
 			_lsRoom += ai.ClockUs() - _tR;
-		const float bp = (stand + room) / float(1 + RisingNear(s, r));
+		// A GENERATOR'S GROUND IS WORTH ITS LATHE TIMES ITS CHANCE OF STANDING: refused anywhere in front of the turrets'
+		// middle, a fusion took ground 2-6 turrets reach of the 21-78 standing (400-1,200 build power, 38-88 s a
+		// fusion against 13) and held 5-9 of 16-23 advanced hands off the extractor upgrades (plansync21 s3: 102
+		// sites refused for depth by minute 17, metal bank 94-100%). The enemy's reach is the cost of the front.
+		float bp = (stand + room) / float(1 + RisingNear(s, r));
+		if (!plant)
+			bp *= StreamSurvival(s);
 		if (fromBlock)
 			why += " " + int(gOwnNanoPos[i].x) + "," + int(gOwnNanoPos[i].z) + ":block-fit@"
 				+ int(s.x) + "," + int(s.z) + "/" + int(bp);
