@@ -1967,6 +1967,22 @@ def unpaid_duplicate_sites(s: Seat):
     return n * 18000.0 / max(s.stats[-1]["frame"], 18000)
 
 
+REACTOR_OVER_MEX = re.compile(
+    r"decide t=\d+ \w+ #\d+ -> energy/energy:(\w+) v=([\d.]+) .*? over metal/mex v=([\d.]+)")
+
+
+def reactor_over_better_extractor(s: Seat):
+    """A seat short of metal raises its metal income before it buys a reactor. Times before minute 15 a builder was sent
+    to a generator of 2,000+ metal while the extractor or extractor upgrade it passed over was priced higher."""
+    if not s.stats or s.stats[-1]["frame"] < 10 * 1800:
+        return None
+    n = 0
+    for f, b in s.lines["decide t="]:
+        if f < 15 * 1800 and (m := REACTOR_OVER_MEX.match(b)) and float(m[3]) > float(m[2]) and _unit_metal(m[1]) >= 2000:
+            n += 1
+    return float(n)
+
+
 LONG_GUNS = ("armbrtha", "corint", "leglrpc")
 
 
@@ -2276,6 +2292,7 @@ CHECKS = [
     ("factories ordered with no metal for them, per seat", plant_while_broke, "mean", 0.25, 0.0),
     ("long-range cannons after the first (neg)", long_guns_after_first_neg, "mean", 0.5, None),
     ("large sites open, seconds of income", large_sites_open_s, "mean", 10.0, None),
+    ("reactor taken over a better-priced extractor, before min 15", reactor_over_better_extractor, "mean", 0.25, 0.0),
     ("same costly building started again unpaid /10min", unpaid_duplicate_sites, "mean", 0.25, 0.0),
     ("extractor share, team game, min 8-20 (neg)", extractor_share_neg, "mean", 0.03, None),
     ("their basic towers killed /10min (neg)", basic_towers_killed_neg, "mean", 0.5, None),

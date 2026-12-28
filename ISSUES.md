@@ -333,6 +333,10 @@ Run: `matches/eco/watch-v0530-b50-20261227-141126` (+50: 1,151 metal/s and 62,57
   second of walking and building. Gain is in the numerator, so a large slow reactor can beat a quick solar, and the metal
   the build waits for is not in its seconds. It made 97 of the candidates' 210 fusion orders before minute 15 and 71 of
   v0.5.29's 177 (Mac Comet 4v4, `tools/fusfirst.py`). The rest come from ordinary pricing: find those too.
+- [ ] Built, not tested: in an energy stall the generator is taken only when it is the best-priced want. An extractor's price
+  now carries the energy its metal would wait for, so it drops in a real energy shortage and is whole when metal is the
+  tighter feed. The soonest-generator pick counts the wait for its metal. The stall interrupt weighs upgrades too.
+  Watch for: longer energy stalls in the opening, where extractors are priced far above a solar.
 - Ruled out: the turret saving of efb2169f (`RingSave`). Switched off (`trial-noring`, 91380c61), Comet 4v4 +50, 16 games:
   1-4 and 3 at the cap vs v0.5.29, 2-4 and 2 at the cap vs v0.5.30; first fusion about 2 minutes earlier, not later.
 - Not explained yet: income at minute 20 is about level with v0.5.29 in these games. The map and team size of the game

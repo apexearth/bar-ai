@@ -1207,7 +1207,7 @@ Want@ ProposeFieldMex(CCircuitUnit@ unit)
 		if (rawAddM <= 0.f)
 			continue;
 		float gain = rawAddM * (1.f + mxGrowK * rawAddM / ((mxPower > rawAddM) ? mxPower : rawAddM));
-		const float real = MRealizeShare(rawAddM, walkSec + Catalog::BuildSecondsAt(d, mxBP));
+		const float real = ExtractRealize(rawAddM, walkSec + Catalog::BuildSecondsAt(d, mxBP));
 		gain *= real;
 		const float accel = IncomeAccelM(rawAddM) * real;
 		gain += accel;
@@ -1337,7 +1337,7 @@ Want@ ProposeMex(CCircuitUnit@ unit)
 		gain *= surv * (1.f - risk) * pOpen;
 		// Metal we cannot spend scales nothing, so it is not priced as though
 		// it did -- the twin of the share energy has always had to prove.
-		const float mxReal = MRealizeShare(rawAddM, walkSec + Catalog::BuildSecondsAt(d, mxBP));
+		const float mxReal = ExtractRealize(rawAddM, walkSec + Catalog::BuildSecondsAt(d, mxBP));
 		gain *= mxReal;
 		const float accel = IncomeAccelM(rawAddM) * surv * (1.f - risk) * pOpen * mxReal;
 		gain += accel;
@@ -1355,7 +1355,7 @@ Want@ ProposeMex(CCircuitUnit@ unit)
 				+ " spot=" + int(pos.x) + "," + int(pos.z)
 				+ " inc=" + formatFloat(spotIncome * Catalog::gExtractsM[d], "", 0, 2)
 				+ " grow=" + formatFloat(1.f + mxGrowK * rawAddM / ((mxPower > rawAddM) ? mxPower : rawAddM), "", 0, 2)
-				+ " real=" + formatFloat(MRealizeShare(rawAddM, walkSec + Catalog::BuildSecondsAt(d, mxBP)), "", 0, 2)
+				+ " real=" + formatFloat(ExtractRealize(rawAddM, walkSec + Catalog::BuildSecondsAt(d, mxBP)), "", 0, 2)
 				+ " surv=" + formatFloat(surv, "", 0, 2)
 				+ " cover=" + formatFloat(CoverAt(pos), "", 0, 0)
 				+ " threat=" + formatFloat(ThreatAt(pos), "", 0, 0)

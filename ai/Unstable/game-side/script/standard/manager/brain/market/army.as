@@ -3185,6 +3185,9 @@ void StallWatch()
 		Want@ mx = MemoPropose(8, u);
 		if ((mx !is null) && (mx.value > e.value))
 			continue;
+		Want@ mu = MemoPropose(6, u);
+		if ((mu !is null) && (mu.value > e.value))
+			continue;
 		picks.insertLast(u);
 		if (e.def !is null)
 			deficit -= Catalog::gMakeE[int(e.def.id)];

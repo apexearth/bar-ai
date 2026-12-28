@@ -449,7 +449,11 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			// A stalled economy shares its income across every build, so an
 			// energy-costing rung builds slower, not never: bSec carries that
 			// (EStretch), and a bill income cannot pay at all is `barred`.
-			float wait = walkSec + ((bSec > c.buildSec) ? bSec : c.buildSec);
+			float wait = (bSec > c.buildSec) ? bSec : c.buildSec;
+			const float unpaid = Catalog::gCostM[d] - Eco::MCur();
+			if ((unpaid > 0.f) && (Eco::MInc() > 0.01f) && (unpaid / Eco::MInc() > wait))
+				wait = unpaid / Eco::MInc();
+			wait += walkSec;
 			const float closes = (Catalog::gMakeE[d] < stallDef) ? Catalog::gMakeE[d] : stallDef;
 			const float close = closes / ((wait > 1.f) ? wait : 1.f);
 			wins = (close > bestClose);

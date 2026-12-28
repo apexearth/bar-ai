@@ -452,7 +452,7 @@ Want@ ProposeMexUp(CCircuitUnit@ unit)
 			delta *= upBoost;
 			// An upgrade is extraction too: same share, or the discount on
 			// plain mexes would simply be arbitraged into mohos.
-			const float realF = MRealizeShare(rawUpM, walkSecU + Catalog::BuildSecondsAt(d, upBP));
+			const float realF = ExtractRealize(rawUpM, walkSecU + Catalog::BuildSecondsAt(d, upBP));
 			delta *= realF;
 			const float accelU = IncomeAccelM(rawUpM) * realF;
 			delta += accelU;

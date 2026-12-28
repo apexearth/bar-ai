@@ -2606,54 +2606,9 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			break;
 		}
 	}
-	// A HARD E-STALL IS NOT A LOTTERY (apexearth: "if we are e-stalling...
-	// MAKE A BASIC SOLAR. There's no question about it"). The stall interrupt
-	// aborts a builder on the strength of a dry-run that says his top want is
-	// energy -- and then the roulette re-rolled the freed builder onto
-	// whatever else held a ticket: measured, a commander pulled off a
-	// nearly-finished mex walk who then bought an armllt at home six times in
-	// a row while the stall kept re-interrupting him (the tower is not an
-	// ENERGY task, so it was never exempt). Mid-HARD-stall the energy want
-	// takes the election outright; the roulette resumes when the bank does.
-	//
-	// ONE SOLAR ANSWERS "MAKE A BASIC SOLAR". With a generator already on
-	// the way the question is answered, and hoisting every further builder
-	// onto the same site adds hands to a job that is waiting on metal, not
-	// on lathes: measured, 14 of 17 opening elections were this hoist, all of
-	// them joining one solar, while three mexes stood without a gun. Energy
-	// keeps its ticket in the draw below like anything else.
-	// ...AND ALWAYS FOR A BUILDER THE INTERRUPT JUST FREED: it was taken off a
-	// standing frame on the promise of this answer, so handing it back to the
-	// draw makes the abort pure loss.
+	// In a hard energy stall the generator is taken without the lottery when it is the best-priced want. Its price
+	// carries what the stall costs, and an extractor's carries the energy its metal would wait for (EPairShare).
 	const bool owedE = StallFreedOwed(unit);
-	// ONE SOLAR USED TO CALL OFF THE EMERGENCY. The gate was
-	// `EMakeInFlight() <= 0`, and EMakeInFlight is energy-per-second on the way,
-	// not a count -- so the instant ONE builder started a 20 e/s solar the hoist
-	// switched off for every other builder, and they all went back to mexes
-	// while the stall continued. apexearth, watching Supreme Isthmus 2026-09-08:
-	// "I just see a lot of e-stalling and only 1 con is making any effort to fix
-	// that. All it'd take to 3-4x our energy growth would be the commander
-	// focusing on improving that situation for a few minutes."
-	//
-	// Measured in that game at minute 6: income 226 e/s against a pull of 313,
-	// bank 25 of 1500, and the builders held 17 mex tasks against 7 energy ones
-	// -- and a mex makes the stall WORSE, because it costs energy to build and
-	// then adds metal income that needs energy to spend.
-	//
-	// Keep hoisting while what is ORDERED still does not cover the deficit, and
-	// stop by itself when it does: the deficit itself, so the hoist fires for every
-	// builder, not only the ones the interrupt had freed.
-	// The interrupt's own bar ("above 400 we probably don't need it"): one
-	// bar for both by-fiat answers to a stall.
-	// ...except with the metal bank full: then the stall is not a transient
-	// in the pull, it is income being thrown away (apexearth, watching:
-	// "overflowing metal like crazy... we should just have loads of guys
-	// making solars").
-	// No income bar: the deficit is the fleet's ask against what we make,
-	// and it was 1,950 e/s at 773 e/s of income with the hoist switched off
-	// by the 400 bar while the metal bank sat full for twelve minutes
-	// (Isthmus seed 13, 2026-09-08). Above the bar the market's energy price
-	// lost 6 draws in 12 minutes to 37 radars and 36 mexes.
 	const bool hoistWorth = true;
 	if (!aaPanic && hoistWorth && HardEStall() && ((EnergyDeficitNowE() > 0.f) || owedE)
 		) {
@@ -2662,35 +2617,12 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		// Catcher (2026-09-15): the hoist put up a second and a third fusion
 		// while the first crawled, and all three then starved on one moho.
 		const bool ordered = (EnergyDeficitNowE() - EMakeOrderedE() <= 0.f);
-		// A stall wants energy SOON: the generator that delivers fastest, never one that cannot
-		// stand within the payback horizon (his 10-15: a T2 con sent to a 9-minute AFUS at v=0.00
-		// on 23 m/s, over a 132-value want).
-		int fastE = -1;
-		float fastRate = 0.f;
-		if (!ordered) {
-			const float hz = (PayH() > 1.f) ? PayH() : 900.f;
-			for (uint rj = 0; rj < ranked.length(); ++rj) {
-				if (ranked[rj].kind != WK_ENERGY)
-					continue;
-				const float s = ranked[rj].walkSec + ranked[rj].buildSec;
-				if ((s <= 0.f) || (s > hz))
-					continue;
-				const float rate = ranked[rj].gain / s;
-				if (rate > fastRate) {
-					fastRate = rate;
-					fastE = int(rj);
-				}
-			}
-		}
 		for (uint ri = 0; ri < ranked.length(); ++ri) {
 			if (ordered) {
 				if (ranked[ri].kind != WK_ASSIST)
 					continue;
-			} else if (int(ri) != fastE) {
-				// "MAKE A BASIC SOLAR" -- not a 900-metal geothermal
-				// (watched on Altored: the hoist sent the opening's cons to
-				// the vents while the mexes stood unclaimed).
-				continue;
+			} else if (ranked[ri].kind != WK_ENERGY) {
+				break;
 			}
 			if (ri > 0) {
 				Want@ ew = ranked[ri];

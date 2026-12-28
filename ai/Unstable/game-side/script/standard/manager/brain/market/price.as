@@ -723,6 +723,24 @@ float MRealizeShare(float addM, float buildSec)
 	return share;
 }
 
+// New metal is spent only with energy beside it: the share of it the lathes could run on over `sec`, which is 1 while
+// metal is the tighter feed.
+float EPairShare(float sec)
+{
+	const float mPull = Eco::MPull();
+	const float ePull = Eco::EPull();
+	if ((mPull <= 0.01f) || (ePull <= 0.01f))
+		return 1.f;
+	const float h = (sec > gPrELookahead) ? sec : ((gPrELookahead > 1.f) ? gPrELookahead : 30.f);
+	float mShare = (Eco::MInc() + Eco::MCur() / h) / mPull;
+	if (mShare > 1.f)
+		mShare = 1.f;
+	const float eShare = (Eco::EInc() + EMakeInFlight() + Eco::ECur() / h) / ePull;
+	return ((mShare <= 0.f) || (eShare >= mShare)) ? 1.f : (eShare / mShare);
+}
+
+float ExtractRealize(float addM, float sec) { return MRealizeShare(addM, sec) * EPairShare(sec); }
+
 // HOW MUCH LONGER AN ENERGY-COSTING BUILD REALLY TAKES WHILE ENERGY IS SHORT.
 // A lathe gets the share of income its drain is of the pull, so the build
 // runs at income/pull speed: a 90-second advanced solar is minutes in a
