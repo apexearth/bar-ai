@@ -147,3 +147,15 @@ the open frames are waiting for.
 
 plansync14-16 (5 seeds each, metal a second at minute 20): 511, 382, 325 against plansync11's 550. 15 and 16 carry
 the test-mode zero on a plant's army worth and their advanced lab is 2-4 min late; 17 removes it.
+
+## Converters burn the energy the fusions need while metal overflows (12-27, plansync18 s4)
+
+Minutes 16-20: metal bank 100% full, about 280 metal a second overflowing, energy income 4,700. Three advanced
+converters draw 1,800 E/s (39% of income, `eUseTop=armmmkr:1800`) for 31 metal a second that overflows. A fusion
+costs 21,000 E and stands in 28 s once started (`pn-end armfus took=28`), and two were started in four minutes;
+income sat at 334-370 from minute 16 to 20. The game runs converters whenever the energy bank is over its
+conversion level (0.75) and the script has no command to switch a unit off (no on/off binding in InitScript.cpp).
+A player lowers conversion when metal overflows. Needs a C++ binding; not built.
+
+Opening, plansync18 against 17: 12 six-minute games each, stall 30% against 40%, lab at 0.15 gone; 5 long games
+each, minute 20 443 against 523 with 4 of 5 stalled 54-59%. Not resolved; 24 more short games running.
