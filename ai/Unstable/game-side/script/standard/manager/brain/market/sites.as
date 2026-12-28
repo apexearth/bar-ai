@@ -642,6 +642,18 @@ AIFloat3 LatticeFit(CCircuitDef@ def, const AIFloat3& in raw)
 array<int> gLSDefs;
 array<AIFloat3> gLSPos;
 array<int> gLSAt;
+
+// Where the last frame of this def was sited: the ground its next one is due on.
+bool LatheSiteLast(int d, AIFloat3 &out pos)
+{
+	for (uint i = 0; i < gLSDefs.length(); ++i) {
+		if ((gLSDefs[i] == d) && OnMap(gLSPos[i])) {
+			pos = gLSPos[i];
+			return true;
+		}
+	}
+	return false;
+}
 array<AIFloat3> gLSFrom;
 // What of ours stands within r of a point, the three commonest defs -- the
 // answer to "no room" being terrain or our own T1 clutter.

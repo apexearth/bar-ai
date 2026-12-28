@@ -320,7 +320,9 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 		for (uint pi = 0; pi < PnListLen(); ++pi) {
 			int bd = -1;
 			AIFloat3 sp3;
-			if (!PnUnstartedFrame(pi, bd, sp3) || !NanoSinkWorthy(bd))
+			AIFloat3 listed;
+			// the plan lists a generator at the farm's point; the executor puts it where the lathe is (LatheSite)
+			if (!PnUnstartedFrame(pi, bd, listed) || !NanoSinkWorthy(bd) || !LatheSiteLast(bd, sp3))
 				continue;
 			const float sdens = (Catalog::gBuildTime[bd] > 1.f) ? (Catalog::gCostM[bd] / Catalog::gBuildTime[bd]) : (7.f / 80.f);
 			const float ringEat = RingBPAt(sp3) * sdens;
