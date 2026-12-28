@@ -2160,6 +2160,12 @@ bool ConEcoCovers(int a, int b)
 
 // a plant's plan read by the constructors it adds; ETA_BIG when it makes none a standing plant does not
 int gEtaOldLogAt = 0;
+array<float> gEtaPlantShare;
+float EtaPlantShare(int d)
+{
+	return ((d > 0) && (d < int(gEtaPlantShare.length())) && (gEtaPlantShare[d] > 0.f)) ? gEtaPlantShare[d] : 1.f;
+}
+
 float EtaPlantCons(Want@ w, float crewBP = 0.f)
 {
 	if ((w is null) || (w.def is null) || (w.kind != WK_PLANT))
@@ -2210,6 +2216,14 @@ float EtaPlantCons(Want@ w, float crewBP = 0.f)
 		oM += rf * Catalog::gCostM[c];
 		oE += rf * Catalog::gCostE[c];
 	}
+	{
+		const float nbp = Catalog::gBuildPower[d];
+		const float ns = Catalog::BuildSecondsAt(conD, (nbp > 1.f) ? nbp : 1.f);
+		const float nR = (ns > 0.1f) ? (1.f / ns) : 0.f;
+		if (int(gEtaPlantShare.length()) <= Catalog::gDefCount)
+			gEtaPlantShare.resize(Catalog::gDefCount + 1);
+		gEtaPlantShare[d] = (oR + nR > 0.f) ? (nR / (oR + nR)) : 1.f;
+	}
 	float oldSaves = 0.f;
 	if (oR > 0.f) {
 		const float base = EtaWith(0, 0.f, 0.f, false);
@@ -2234,7 +2248,7 @@ float EtaPlantCons(Want@ w, float crewBP = 0.f)
 		gEtaOldLogAt = ai.frame + 30 * SECOND;
 		AiLog(Factory::T() + "apex: plant-stream t=" + ai.teamId + " " + w.def.GetName() + " con=" + Catalog::Def(conD).GetName()
 			+ " oldRate=" + formatFloat(oR, "", 0, 3) + " oldBP=" + int((oR > 0.f) ? (oBP / oR) : 0.f)
-			+ " oldSaves=" + int(oldSaves) + " eta=" + int(r));
+			+ " oldSaves=" + int(oldSaves) + " share=" + formatFloat(EtaPlantShare(d), "", 0, 2) + " eta=" + int(r));
 	}
 	return r;
 }
