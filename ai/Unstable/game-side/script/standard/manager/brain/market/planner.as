@@ -6218,6 +6218,7 @@ int PnHandOf(int uid)
 }
 
 int gPnAdvNoneAt = 0;
+int gPnHandMiss = 0, gPnHandMissAt = 0;
 IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 {
 	if (gPnRound == 0)
@@ -6308,8 +6309,23 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 			return null;
 		}
 		if (s <= PnHandV(unit)) {
-			++gPnHand;
-			return null;
+			// HAND WORK WINS ONLY WHEN IT IS GIVEN: sent away with nothing, the hand got neither the lab it was priced
+			// against nor the project, and stood by or patrolled. 13-22 of 18-26 advanced constructors guarded or
+			// patrolled for three minutes beside 62 open extractor upgrades and 7 fusions at 0.9-1.0 with both banks
+			// over 90%, 85-93 such refusals a half minute (plansync23 s3: 312 metal/s at minute 20, the batch's others
+			// 579-802; plansync19 s5 the same)
+			Want@ hw = ProposeStep(13, unit);
+			IUnitTask@ ht = ((hw !is null) && !IsAssistEco(hw) && (hw.value > 0.f)) ? ExecuteWant(unit, hw) : null;
+			if (ht !is null) {
+				++gPnHand;
+				return ht;
+			}
+			++gPnHandMiss;
+			if (ai.frame >= gPnHandMissAt) {
+				gPnHandMissAt = ai.frame + 10 * SECOND;
+				AiLog(Factory::T() + "apex: pn-handmiss t=" + ai.teamId + " " + unit.circuitDef.GetName() + " s=" + formatFloat(s, "", 0, 3)
+					+ " handV=" + formatFloat(PnHandV(unit), "", 0, 3) + " to=" + p.w.def.GetName() + " n=" + gPnHandMiss);
+			}
 		}
 		IUnitTask@ t = PnGive(unit, p, help, s);
 		if (t !is null)
