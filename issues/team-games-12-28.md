@@ -4,13 +4,19 @@ Branch `brain-exp-plansync`. What the team games show, with the evidence, and wh
 
 ## Standing
 
-Mac, all at +0, learned army off. No win in 41 games across two builds.
+Mac, all at +0, learned army off. No win in 81 games across four builds; three games ended at the cap ahead.
+Plant kinds a seat by minute 10 in the 8v8: p33 2.44, p34 1.78, p35 2.22 (BARb 1.0-1.1). In the 8v8 two of the four
+worst seats of p35 fell under 15 metal/s at minute 7 having lost 130-155 metal: they never grew, they were not killed.
+The one-seat Isthmus economy game on the PC (+50) is unsettled: 13 to 487 metal/s at minute 20 across builds and
+seeds, first plant from 3.2 to 7.8 min; p34 built no plant in it. The Mac runs it on four seeds a build.
 
 | Build | 4v4 Comet vs BARb hard | 4v4 Comet vs v0.5.29 | 8v8 Isthmus vs BARb hard |
 |---|---|---|---|
 | plansync32 (d70fd36f) | 0 W 8 L; income m10 556/717, m20 597/1476 | 0 W 7 L 1 cap; m10 716/978, m20 857/1911 | 1 game, lost at 39 min |
 | plansync33 (d78fdad4) | 0 W 5 L 3 cap behind; m10 576/671, m20 544/1317, m30 735/2155; lost 1.17M/0.44M | 0 W 7 L 1 cap ahead; m10 735/801, m20 1080/1616, m30 868/2583; lost 1.49M/0.73M | lanes off 0 W of 4 (cap, behind): m10 515/556, m20 1050/1089, m30 1312/2270, lost 645k/286k; lanes on 0 W of 4: m10 552/580, m20 899/999, m30 1245/2264, lost 771k/242k |
-| plansync34 (b08f06c0) | queued | queued | queued |
+| plansync34 (b08f06c0) | 0 W 6 L 2 cap behind; m10 566/746, m20 1011/1295, m30 883/3195; lost 1.55M/0.46M | 0 W 6 L 2 cap (1 ahead); m10 763/867, m20 1145/1699, m30 1001/2919; lost 1.73M/0.89M | lanes off 0 W of 4 (cap, 1 ahead): m10 559/585, m20 991/956, m30 1927/2361, lost 577k/315k; seats under 15 metal/s at m30 11 of 32 |
+| plansync35 (208212ab) | 0 W 7 L 1 cap; m10 650/714, m20 632/1395, m30 568/2684; lost 1.23M/0.40M | 0 W 8 L; m10 841/882, m20 954/1704, m30 411/3743; lost 1.59M/0.71M | 0 W of 4 (cap, behind): m10 749/585, m20 1039/1033, m30 1480/2007, lost 577k/304k; under 15 at m30 10 of 32 |
+| plansync36 (28e4bd16) | queued | queued | queued |
 
 Reports: Mac `matches/brain-real/report-plansync32.txt`, `report-plansync33.txt`.
 
