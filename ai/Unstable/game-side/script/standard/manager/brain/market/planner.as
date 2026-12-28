@@ -1000,9 +1000,6 @@ void PnPriceIn(PnProj@ p)
 		gPnSelfId = p.id;
 		gPnLastFg = 0.f;
 		float ag = (p.w.kind == WK_NANO) ? PnNanoArmyGain(p.w) : PnArmyGain(int(p.w.def.id));
-		// the economy-only test makes no army, so a plant buys none there and stands on its constructors alone
-		if (EcoOnly())
-			ag = 0.f;
 		gPnSelfId = -1;
 		gPnArmyCap += ownRun;
 		const float ag0 = ag;
