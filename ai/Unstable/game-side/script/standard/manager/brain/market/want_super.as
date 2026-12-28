@@ -1308,7 +1308,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		gain *= PlanMul(sc);
 		// the seat's war comes in with its ramp -- but not the team's T3 it builds (EcoSeatT3): at the ramp's square
 		// the gantry lost to the seat's T2 air plant every election (37 vs 44) and none was built in 3 games
-		if (noLines && !((sc == SC_GANTRY) && EcoSeatT3()))
+		// the eco seat's ramp holds back what it owes the war; a missile shield keeps its own economy standing
+		if (noLines && !((sc == SC_GANTRY) && EcoSeatT3()) && (sc != SC_ANTINUKE))
 			gain *= EcoRoleRamp();
 		// THE GANTRY IS A PRODUCTION LINE, NOT A GUN. Affordability alone
 		// rewards being CHEAP -- (budget-bill)/budget is near zero for the
@@ -1401,6 +1402,8 @@ Want@ ProposeSuper(CCircuitUnit@ unit)
 		const float walkSec = (speed > 1.f) ? (here.distance2D(at) / speed) : 60.f;
 		Want c;
 		ValueOf(d, gain, walkSec, Catalog::gBuildPower[uid], c);
+		if (sc == SC_ANTINUKE)
+			c.keptM = gain;
 		if (sc == SC_GANTRY)
 			{ NotePlantAsk(d, gain, c.value); gGantryWhy = "priced"; gGantryV = c.value; }
 		if (((sc == SC_TACTICAL) || (sc == SC_JUNO)) && (ai.frame >= gNextSiegeLog[sc - SC_TACTICAL])) {

@@ -423,7 +423,13 @@ float EvPlantProdYield(int d, float fillSec)
 	float ftr = 0.f;
 	float look = 0.f;
 	const bool ftrOwned = EvOwnMakes(true);
-	const bool lookOwned = EvOwnMakes(false);
+	// what one seat's scout sees the whole team sees: a look a team mate's air plant can fly adds none here (all eight
+	// seats had an air plant by minute 9, Supreme Isthmus 8v8 12-28)
+	bool lookOwned = EvOwnMakes(false);
+	array<Id>@ lookMates = ai.GetTeamIds();
+	for (uint i = 0; !lookOwned && (lookMates !is null) && (i < lookMates.length()); ++i)
+		if ((int(lookMates[i]) != ai.teamId) && (ai.ReadTeamValue(int(lookMates[i]), "airplants", 0.f) > 0.f))
+			lookOwned = true;
 	for (uint q = 0; q < prods.length(); ++q) {
 		const int p = prods[q];
 		if (!Catalog::gAvailable[p])

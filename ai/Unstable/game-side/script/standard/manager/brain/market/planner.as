@@ -85,6 +85,7 @@ int PnGroup(int kind, int sc = -1)
 // is worth less than its row.
 float gPnArmyCap = 0.f;
 float gPnArmyNeed = 0.f;
+float gPnArmyShare = 0.f;
 float gPnArmyLathe = 0.f;
 float gPnArmyUse = 1.f;
 array<int> gPnPlantLateAt(2, 0);
@@ -193,7 +194,8 @@ float PnArmyRowMult()
 	{
 		const float full = ArmyTargetFull();
 		const float held = (full > 1.f) ? (ArmyTarget() / full) : 1.f;
-		gPnArmyNeed = Brain::TargetShare(Brain::ARMY) * Eco::MInc() * ((held < 1.f) ? held : 1.f);
+		gPnArmyShare = Brain::TargetShare(Brain::ARMY) * ((held < 1.f) ? held : 1.f);
+		gPnArmyNeed = gPnArmyShare * Eco::MInc();
 	}
 	// income a filling bank does not spend is lost when it tops out (Carrot 12-13: 1,300 of 1,300 for 13 minutes on
 	// one lab that mostly made constructors); the lathe rate of a lab is not what it spends
@@ -521,7 +523,10 @@ float PnArmyGainAt(int d, float rateFull)
 	float unmet = gPnArmyNeed - gPnArmyCap;
 	if (unmet < 0.f)
 		unmet = 0.f;
-	unmet += gPnArmySpare;
+	// army's share of the metal going spare, not all of it: the economy rows spend the same surplus. Counted whole, a
+	// hover plant was started at minute 2 on the opening bank beside a bot lab (Supreme Isthmus 8v8 12-28: plants took
+	// 19-37% of our seats' metal by minute 10, BARb's 4-10%)
+	unmet += gPnArmySpare * gPnArmyShare;
 	if (unmet < 0.f)
 		unmet = 0.f;
 	// ...AND ONLY AS FAST AS THE ENERGY LEFT CAN FEED IT: metal banked for want of energy is no army a new lab can

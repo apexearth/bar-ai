@@ -1967,17 +1967,19 @@ float SlackFrac()
 	if (ai.frame - gSlackAt >= SECOND) {
 		gSlackAt = ai.frame;
 		const float inc = Eco::MInc();
+		// the overdraw is averaged with the dips, then cut at zero: cut first, every dip in pull counted as waste and no
+		// overdraw against it, so a seat pulling 185 on 127 income read 0.30 slack and kept ordering constructors
+		// (the eco seat: 51% of its metal in build power at minute 20, Supreme Isthmus 8v8 12-28)
 		float f = 0.f;
-		if (inc > 0.1f) {
-			const float slack = inc - Eco::MPull();
-			if (slack > 0.f)
-				f = slack / inc;
-		}
+		if (inc > 0.1f)
+			f = (inc - Eco::MPull()) / inc;
 		if (f > 1.f)
 			f = 1.f;
+		if (f < -1.f)
+			f = -1.f;
 		gSlackEma = 0.9f * gSlackEma + 0.1f * f;
 	}
-	return gSlackEma;
+	return (gSlackEma > 0.f) ? gSlackEma : 0.f;
 }
 
 // WHAT THE ETA CAN HONESTLY PRICE. Economic power is extraction plus generation,
@@ -1992,7 +1994,8 @@ bool EtaRanks(Want@ w)
 		return false;
 	return (w.kind == WK_MEX) || (w.kind == WK_MEXUP) || (w.kind == WK_ENERGY)
 			|| (w.kind == WK_GEO) || (w.kind == WK_NANO) || (w.kind == WK_TECH)
-			|| (w.kind == WK_CONVERT) || ((w.kind == WK_PROTECT) && (w.keptM > 0.f));
+			|| (w.kind == WK_CONVERT) || ((w.kind == WK_PROTECT) && (w.keptM > 0.f))
+			|| ((w.kind == WK_SUPER) && (w.spotId == SC_ANTINUKE) && (w.keptM > 0.f));
 }
 
 // The first move's contribution to ECONOMIC POWER, read from the catalog rather
@@ -2010,6 +2013,11 @@ float DPowerOf(Want@ w, int d)
 	// lost a game by minute 10, 85% with no tower near)
 	if (w.kind == WK_PROTECT)
 		return (w.keptM > 0.f) ? (w.keptM * gEtaKeptK) : 0.f;
+	// A MISSILE SHIELD ADDS WHAT IT KEEPS, as a guard does: ranked off the plan, against the economy's best market value
+	// (a wind's reclaim read 545 to its 8), seats priced one for seven minutes and started none; two of eight had one at
+	// minute 26 against six of BARb's eight (Supreme Isthmus 8v8 12-28)
+	if (w.kind == WK_SUPER)
+		return (w.keptM > 0.f) ? w.keptM : 0.f;
 	if (w.kind == WK_MEX)
 		return (w.gain > 0.f) ? w.gain : SpotM();
 	if (w.kind == WK_MEXUP) {
