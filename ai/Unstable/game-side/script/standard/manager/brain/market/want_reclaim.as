@@ -416,12 +416,6 @@ float ReclaimHandMul(CCircuitUnit@ unit)
 
 // lostM: metal the victim's output would have made before its replacement
 // stands -- a one-shot, amortized like the refund.
-float RetireEShort()
-{
-	const float pull = (Eco::EPull() - ConvUseE()) * ai.GetTunable("apex_e_headroom", TUNE_E_HEADROOM);
-	return ((pull > 1.f) && (pull > Eco::EInc())) ? (1.f - Eco::EInc() / pull) : 0.f;
-}
-
 float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.f)
 {
 	const int cells = (Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1;
@@ -480,14 +474,13 @@ float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.
 	const bool dwarfed = !PnBuysDef(d) && ((Catalog::gMakeE[d] > 0.f) ? GenDwarfedByStanding(d)
 			: ((Catalog::gConvCapacity[d] > 0.f) ? ConvObsoleteOnArrival(d)
 				: LatheObsoleteOnArrival(d)));
-	// ...EXCEPT THE ENERGY WE ARE SHORT OF: for the share of the pull the income does not cover, its output is energy
-	// no denser generator is making yet, at the spot price. As a ban on every generator while the pull with headroom
-	// passed the income, 41 dwarfed generators stood beside the turrets until minute 21 of a game making 12,000
-	// energy a second (his 12-27 economy watch)
-	const float trickle = dwarfed ? (Catalog::gMakeE[d] * ePM * RetireEShort())
-			: (Catalog::gMakeE[d] * ePM
-				+ Catalog::gConvCapacity[d] * Catalog::gConvRatio[d]   // the metal it converts
-				+ LatheCellBP(d) * float(cells) * (7.f / 80.f));
+	// ...AND A GENERATOR'S ENERGY IS ENERGY WHATEVER DWARFS IT, at the spot price: what dwarfing changes is what the
+	// ground could make instead, and that is the upside above. Credited only for the share we were short of, with the
+	// refusal gone, the first solars were reclaimed at minute 4.7-8.4, 2-17 stood at minute 14 and minute 20 fell
+	// from 567 to 480 metal a second (plansync26, 8 games)
+	const float trickle = Catalog::gMakeE[d] * ePM
+			+ (dwarfed ? 0.f : (Catalog::gConvCapacity[d] * Catalog::gConvRatio[d]   // the metal it converts
+				+ LatheCellBP(d) * float(cells) * (7.f / 80.f)));
 	// The build side charges a converter its BlastCollateralM; standing, it
 	// still carries that expected loss, and retiring it stops the bill.
 	// METAL HANDED BACK TO A BANK THAT SPILLS BUYS NOTHING, and all of it counts where metal is what we are short of
