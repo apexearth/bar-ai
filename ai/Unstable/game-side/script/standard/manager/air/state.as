@@ -628,6 +628,55 @@ float OneWayBlend(int d, float prior, int who)
 // The model half of MarginalGain, for a prize the caller names. n is the held wing in BomberMass units, soaked at
 // the owned wing's own health per unit, and the candidate adds its own (issue #10: n Dragons read for n T2s priced the
 // Dragon at almost nothing); sameType: n counts planes of d itself.
+// WHAT ONE PLANE'S BOMBS CAN DESTROY: a volley a sortie, at the metal a point of health of the game's buildings costs,
+// for the sorties it lives through or can fly in the payback window. Without it a wing past their anti-air was worth
+// everything they own: 2,000-13,000 metal a 150-metal bomber after waves that never came home, 261 bombers and 170
+// fighters lost by our eight seats in one game (Supreme Isthmus 8v8, 12-28)
+float gStructMph = 0.f;
+float StructMetalPerHp()
+{
+	if (gStructMph > 0.f)
+		return gStructMph;
+	float m = 0.f, h = 0.f;
+	for (int i = 1; i <= Catalog::gDefCount; ++i) {
+		if (!Catalog::ValidId(i) || !Catalog::gAvailable[i] || Catalog::gMobile[i] || (Catalog::gCostM[i] <= 0.f)
+			|| (Catalog::gHealth[i] <= 0.f))
+			continue;
+		m += Catalog::gCostM[i];
+		h += Catalog::gHealth[i];
+	}
+	if (h > 0.f)
+		gStructMph = m / h;
+	return gStructMph;
+}
+
+int gBombCapLogAt = 0;
+float BombDeliverM(int d, float through)
+{
+	const float vol = (Catalog::gVolSurf[d] > 0.f) ? Catalog::gVolSurf[d] : Catalog::gVolAlpha[d];
+	const float mph = StructMetalPerHp();
+	if ((vol <= 0.f) || (mph <= 0.f))
+		return -1.f;
+	float runs = (through < 0.999f) ? (1.f / (1.f - through)) : 1000.f;
+	float sortie = 0.f;
+	AIFloat3 foe = Front::FoeAnchor();
+	if (!OnMap(foe))
+		foe = aiEnemyMgr.GetEnemyPos();
+	if (Builder::gHomeSet && OnMap(foe) && (Catalog::gSpeed[d] > 1.f)) {
+		sortie = 2.f * Builder::gHomePos.distance2D(foe) / Catalog::gSpeed[d];
+		const float H = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+		if ((sortie > 1.f) && (H > 1.f) && (H / sortie < runs))
+			runs = H / sortie;
+	}
+	if (ai.frame >= gBombCapLogAt) {
+		gBombCapLogAt = ai.frame + 120 * SECOND;
+		AiLog(Factory::T() + "apex: bomb-deliver def=" + Catalog::Def(d).GetName() + " volley=" + int(vol)
+			+ " mPerHp=" + formatFloat(mph, "", 0, 3) + " through=" + formatFloat(through, "", 0, 2)
+			+ " sortieS=" + int(sortie) + " runs=" + formatFloat(runs, "", 0, 1) + " m=" + int(vol * mph * runs));
+	}
+	return vol * mph * runs;
+}
+
 float PrizeGain(int d, int n, float prize, bool sameType = false)
 {
 	if ((d < 0) || (prize <= 0.f))
@@ -635,8 +684,12 @@ float PrizeGain(int d, int n, float prize, bool sameType = false)
 	const float aa = StrikeAACost();
 	const float soak = ai.GetTunable("apex_air_aa_soak", TUNE_AIR_AA_SOAK);
 	const float s = Catalog::gHealth[d] * soak;
-	if ((aa <= 0.f) || (s <= 0.f))
-		return (n < ScaledBombers()) ? prize : 0.f;
+	if ((aa <= 0.f) || (s <= 0.f)) {
+		if (n >= ScaledBombers())
+			return 0.f;
+		const float c0 = BombDeliverM(d, 1.f);
+		return ((c0 >= 0.f) && (c0 < prize)) ? c0 : prize;
+	}
 	float sRef = s;
 	if (!sameType) {
 		float r = BomberHpPerUnit() * soak;
@@ -648,7 +701,9 @@ float PrizeGain(int d, int n, float prize, bool sameType = false)
 	const float held = float(n) * sRef;
 	const float now = held / (held + aa);
 	const float next = (held + s) / (held + s + aa);
-	return prize * (next - now);
+	const float g = prize * (next - now);
+	const float c = BombDeliverM(d, next);
+	return ((c >= 0.f) && (c < g)) ? c : g;
 }
 
 bool MarginalWorth(int d, int n)
