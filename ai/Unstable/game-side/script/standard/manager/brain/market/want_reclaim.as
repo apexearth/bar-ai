@@ -490,7 +490,8 @@ float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.
 				+ LatheCellBP(d) * float(cells) * (7.f / 80.f));
 	// The build side charges a converter its BlastCollateralM; standing, it
 	// still carries that expected loss, and retiring it stops the bill.
-	return (Catalog::gCostM[d] + SpaceRentM(at, cells) + room
+	// METAL HANDED BACK TO A BANK THAT SPILLS BUYS NOTHING, and all of it counts where metal is what we are short of
+	return (Catalog::gCostM[d] * (1.f - MFullW()) + SpaceRentM(at, cells) + room
 				+ RetireBlastM(tgt, d, at) - lostM) / hz
 			+ upside
 			- trickle;
@@ -528,10 +529,10 @@ bool EconReplaced(int d)
 		const float idle = ConvCapE() - ConvUseE() - ClaimedConvE();
 		return idle >= Catalog::gConvCapacity[d];
 	}
-	if (Catalog::gMakeE[d] > 0.f) {
-		const float spare = Eco::EInc() - Eco::EPull();
-		return spare >= Catalog::gMakeE[d] * ((mult > 0.f) ? mult : 1.f);
-	}
+	// A GENERATOR'S OUTPUT WHILE WE ARE SHORT IS ALREADY ITS PRICE (RetireGain's trickle, at the spot price for the
+	// short share). Refused as well whenever the pull reached the income, which a growing economy's always does, no
+	// generator was priced before minute 15-18: 20 dwarfed of 40 standing at minute 11.8 and none priced, 32-42 basic
+	// solars still standing at minute 20 (plansync23 s3)
 	return true;
 }
 

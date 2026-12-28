@@ -5419,6 +5419,20 @@ float PnHandV(CCircuitUnit@ unit)
 	return (ref > 0.f) ? (gPnMult[g] * aw.value / ref) : 0.f;
 }
 
+// Retiring an obsolete building, on the projects' scale the same way.
+int gPnReclaimN = 0, gPnReclaimLogAt = 0;
+float PnReclaimV(CCircuitUnit@ unit, Want@ &out rw)
+{
+	@rw = ProposeStep(9, unit);
+	if ((rw is null) || (rw.kind != WK_RECLAIM) || (rw.def is null) || (rw.value <= 0.f))
+		return 0.f;
+	const int g = int(Brain::ECONOMY);
+	float ref = gPnBest[g];
+	for (int k = 0; (ref <= 0.f) && (k < PN_GROUPS); ++k)
+		ref = (gPnBest[k] > ref) ? gPnBest[k] : ref;
+	return (ref > 0.f) ? (gPnMult[g] * rw.value / ref) : 0.f;
+}
+
 // Anti-air while air is over us goes to the hand the election's own emergency claims.
 bool PnAaEmerg()
 {
@@ -6307,6 +6321,25 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 					+ " zero=" + nZero + " pos=" + nPos + " ups=" + nUp + " runSv=" + formatFloat(gPnRunSv, "", 0, 2) + " |" + upWhy);
 			}
 			return null;
+		}
+		// RETIRING AN OLD BUILDING IS A JOB THE PLAN'S HANDS WEIGH TOO: it reached a hand only when the plan had nothing
+		// for it, so with every hand on a project the old generators stood (first reclaim at minute 15)
+		{
+			Want@ rw;
+			const float rv = PnReclaimV(unit, rw);
+			if ((rv > s) && (rv >= PnHandV(unit))) {
+				IUnitTask@ rt = ExecuteWant(unit, rw);
+				if (rt !is null) {
+					++gPnReclaimN;
+					if (ai.frame >= gPnReclaimLogAt) {
+						gPnReclaimLogAt = ai.frame + 10 * SECOND;
+						AiLog(Factory::T() + "apex: pn-reclaim t=" + ai.teamId + " " + unit.circuitDef.GetName() + " -> "
+							+ rw.def.GetName() + " rv=" + formatFloat(rv, "", 0, 3) + " s=" + formatFloat(s, "", 0, 3)
+							+ " over=" + p.w.def.GetName() + " n=" + gPnReclaimN);
+					}
+					return rt;
+				}
+			}
 		}
 		if (s <= PnHandV(unit)) {
 			// HAND WORK WINS ONLY WHEN IT IS GIVEN: sent away with nothing, the hand got neither the lab it was priced
