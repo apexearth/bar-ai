@@ -55,6 +55,15 @@ We won it on nuclear missiles; the army was worse than BARb's throughout. Each l
 - The planner rebuilds its whole plan too often: keep a standing plan and extend it unless something large changed.
 - Lanes on froze the game (0 freezes off, 26 on, same seed headless).
 
+- A base under attack: answer first. Enemy air hit one seat for 5-10 minutes with no anti-air finished; one
+  anti-air tower over what is being hit, given priority, ends it. No nano turret started on energy we do not have.
+  While attacked, only defence and the economy that pays for it; rez bots then reclaim what we killed.
+- Watch games run with lanes on. Each seat's army holds its own lane; a seat was besieged while its army stood
+  mid-map, and the bottom of the map is never retaken.
+- The commander takes the early extractors toward the front; we are slow on extractors and quick on turrets.
+- Air plants cost the ground army; the towers built inside the base belong on the ground we take, as soon as we
+  take it.
+
 ## Unresolved, his headline complaints
 
 - **The army model flies the aircraft badly** (12-09, a watch game, r1 at 60k with the zone model flying the air against the installed build, Flats and Forests 4v4): planes go in a few at a time, with no massing before a strike and no grouping into wings; they fly into known anti-air without weighing their own loss; they attack cheap small units over valuable ones; they die to fighters and anti-air having killed little. The fix is a design change, not tuning: the rules air is the guide. It keeps holding, the strike roster, recall, re-arm and each bomber's aim. A model scores the WAIT/GO and target choice it already makes (expected kill and expected loss per wing and target), and `--zone-air` is deleted. Contract checks: `air metal lost, share of air trade`, `air kills worth less than the plane`, `strike wing size at first contact`, `aircraft metal lost to fighters, none of ours near`, `strike metal lost in known anti-air, wing outweighed`. In that game the zone-air side was worse than the rules-air side on four of the five; the rules air also loses most of the metal it flies. Open.

@@ -1013,7 +1013,11 @@ bool CDefendTask::StockFindTarget()
 		if (lane < 0.f) {
 			continue;
 		}
-		float sqDist = pos.SqDistance2D(ePos) * lane;
+		// apex: what stands inside our own base reads nearer by how deep it stands (a pool mid-map chose the nearer
+		// outpost while its lab, commander and nanos fell, Comet 4v4 12-28)
+		const float own = ((sqEBDist < sqBaseRange) && (circuit->GetTunable("apex_own_ground", 1.f) > 0.f))
+				? (sqEBDist / sqBaseRange) : 1.f;
+		float sqDist = pos.SqDistance2D(ePos) * lane * own;
 		if (minSqDist > sqDist) {
 			minSqDist = sqDist;
 			bestTarget = enemy;

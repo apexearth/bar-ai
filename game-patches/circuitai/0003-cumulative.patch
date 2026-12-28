@@ -11210,7 +11210,7 @@ index e56339eb..665fdf09 100644
  	Handlers1 finishedHandler;
  	Handlers1 idleHandler;
 diff --git a/src/circuit/module/MilitaryManager.cpp b/src/circuit/module/MilitaryManager.cpp
-index a44c20b0..b325f33c 100644
+index a44c20b0..08b5faf7 100644
 --- a/src/circuit/module/MilitaryManager.cpp
 +++ b/src/circuit/module/MilitaryManager.cpp
 @@ -14,28 +14,39 @@
@@ -11899,7 +11899,7 @@ index a44c20b0..b325f33c 100644
  void CMilitaryManager::MarkPorc(CCircuitUnit* unit, int defPointId)
  {
  	porcToPoint[unit] = defPointId;
-@@ -1063,98 +1201,646 @@ void CMilitaryManager::ClearScoutPosition(IUnitTask* task)
+@@ -1063,98 +1201,662 @@ void CMilitaryManager::ClearScoutPosition(IUnitTask* task)
  	scoutTasks.erase(it);
  }
  
@@ -12497,6 +12497,22 @@ index a44c20b0..b325f33c 100644
 +	};
 +
 +	CSetupManager* setupMgr = circuit->GetSetupManager();
++	// apex: THE SEAT'S OWN POST IS A WAITING POINT. A cluster counts only when every spot in it is this seat's; four
++	// seats share clusters, so 69 of 69 searches found none and each pool waited at the base point (Comet 4v4 12-28).
++	if (stock && circuit->HasFrontPos() && (circuit->GetTunable("apex_post_wait", 1.f) > 0.f)) {
++		const AIFloat3& post = circuit->GetFrontPos();
++		const float thr = threatMap->GetThreatAt(post);
++		const bool ok = terrainMgr->CanMoveToPos(area, post) && ((power < 0.f) || (thr < power));
++		if ((power >= 0.f) && (circuit->GetLastFrame() >= waitLogAt)) {
++			waitLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
++			circuit->LOG("apex: wait-post t=%i power=%.1f post=%.0f,%.0f thr=%.1f ok=%i",
++					circuit->GetTeamId(), power, post.x, post.z, thr, ok ? 1 : 0);
++		}
++		if (ok) {
++			outPositions.push_back(post);
++			return;
++		}
++	}
 +	int index = metalMgr->FindNearestCluster(setupMgr->GetLanePos(), predicate);
 +
 +	if (index >= 0) {
@@ -12605,7 +12621,7 @@ index a44c20b0..b325f33c 100644
  	const std::array<IFighterTask::FightType, 2> types = {IFighterTask::FightType::ATTACK, IFighterTask::FightType::DEFEND};
  	for (IFighterTask::FightType type : types) {
  		const std::set<IFighterTask*>& atkTasks = GetTasks(type);
-@@ -1335,6 +2021,175 @@ float CMilitaryManager::ClampMobileCostRatio() const
+@@ -1335,6 +2037,175 @@ float CMilitaryManager::ClampMobileCostRatio() const
  	return (enemyMobileCost > armyCost) ? (armyCost / enemyMobileCost) : 1.f;
  }
  
@@ -12781,7 +12797,7 @@ index a44c20b0..b325f33c 100644
  void CMilitaryManager::UpdateDefenceTasks()
  {
  	/*
-@@ -1346,6 +2201,38 @@ void CMilitaryManager::UpdateDefenceTasks()
+@@ -1346,6 +2217,38 @@ void CMilitaryManager::UpdateDefenceTasks()
  		)
  	}
  
@@ -12820,7 +12836,7 @@ index a44c20b0..b325f33c 100644
  	/*
  	 * Defend expansion
  	 */
-@@ -1356,6 +2243,9 @@ void CMilitaryManager::UpdateDefenceTasks()
+@@ -1356,6 +2259,9 @@ void CMilitaryManager::UpdateDefenceTasks()
  //	const CMetalData::Metals& spots = mm->GetSpots();
  	const CMetalData::Clusters& clusters = mm->GetClusters();
  //	const std::vector<CEnemyManager::SEnemyGroup>& enemyGroups = circuit->GetEnemyManager()->GetEnemyGroups();
@@ -12830,7 +12846,7 @@ index a44c20b0..b325f33c 100644
  	for (IFighterTask* task : tasks) {
  		CDefendTask* dt = static_cast<CDefendTask*>(task);
  //		if (dt->GetTarget() != nullptr) {
-@@ -1394,7 +2284,7 @@ void CMilitaryManager::UpdateDefenceTasks()
+@@ -1394,7 +2300,7 @@ void CMilitaryManager::UpdateDefenceTasks()
  //		if (groupIdx >= 0) {
  //			dt->SetMaxPower(std::max(minAttackers, enemyGroups[groupIdx].threat));
  //		}
@@ -12839,7 +12855,7 @@ index a44c20b0..b325f33c 100644
  	}
  
  	/*
-@@ -1429,8 +2319,13 @@ void CMilitaryManager::UpdateDefence()
+@@ -1429,8 +2335,13 @@ void CMilitaryManager::UpdateDefence()
  		if (frame >= defElem.second) {
  			CCircuitDef* buildDef = defElem.first;
  			if (buildDef->IsAvailable(frame)) {
@@ -12854,7 +12870,7 @@ index a44c20b0..b325f33c 100644
  			}
  			ibd->second.pop_back();
  		}
-@@ -1446,20 +2341,42 @@ void CMilitaryManager::UpdateDefence()
+@@ -1446,20 +2357,42 @@ void CMilitaryManager::UpdateDefence()
  	}
  }
  
@@ -12909,7 +12925,7 @@ index a44c20b0..b325f33c 100644
  }
  
  void CMilitaryManager::AddSensorDefs(const std::set<CCircuitDef*>& buildDefs)
-@@ -1574,7 +2491,25 @@ CEnemyInfo* CMilitaryManager::FindBCombatTarget(CCircuitUnit* unit, const AIFloa
+@@ -1574,7 +2507,25 @@ CEnemyInfo* CMilitaryManager::FindBCombatTarget(CCircuitUnit* unit, const AIFloa
  			targetCat = edef->GetCategory();
  			if (((targetCat & canTargetCat) == 0)
  				|| circuit->GetCircuitDef(edef->GetId())->IsIgnore()
@@ -12936,7 +12952,7 @@ index a44c20b0..b325f33c 100644
  			{
  				continue;
  			}
-@@ -1665,11 +2600,29 @@ IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)
+@@ -1665,11 +2616,29 @@ IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)
  		if (it != types.end()) {
  			switch (it->second) {
  				case IFighterTask::FightType::RAID: {
@@ -12971,7 +12987,7 @@ index a44c20b0..b325f33c 100644
  						}
  					}
  					if (task == nullptr) {
-@@ -1688,14 +2641,44 @@ IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)
+@@ -1688,14 +2657,44 @@ IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)
  				case IFighterTask::FightType::DEFEND: {
  					const std::set<IFighterTask*>& guards = GetTasks(IFighterTask::FightType::GUARD);
  					for (IFighterTask* t : guards) {
@@ -13019,7 +13035,7 @@ index a44c20b0..b325f33c 100644
  					}
  				} break;
  				case IFighterTask::FightType::SUPER: {
-@@ -1717,18 +2700,650 @@ IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)
+@@ -1717,18 +2716,650 @@ IUnitTask* CMilitaryManager::DefaultMakeTask(CCircuitUnit* unit)
  	return task;
  }
  
@@ -13671,7 +13687,7 @@ index a44c20b0..b325f33c 100644
  }
  
  void CMilitaryManager::AddArmyCost(CCircuitUnit* unit)
-@@ -1842,4 +3457,20 @@ CDefenceData::SDefPoint* CMilitaryManager::FindClosestDefPoint(int cluster, cons
+@@ -1842,4 +3473,20 @@ CDefenceData::SDefPoint* CMilitaryManager::FindClosestDefPoint(int cluster, cons
  	return closestPoint;
  }
  
@@ -32461,10 +32477,10 @@ index a058d598..7f6f2df7 100644
  } // namespace circuit
 diff --git a/src/circuit/task/fighter/StockFight.inl b/src/circuit/task/fighter/StockFight.inl
 new file mode 100644
-index 00000000..01295f8c
+index 00000000..5f145d24
 --- /dev/null
 +++ b/src/circuit/task/fighter/StockFight.inl
-@@ -0,0 +1,1768 @@
+@@ -0,0 +1,1772 @@
 +#include <numeric>
 +#include <random>
 +/*
@@ -33480,7 +33496,11 @@ index 00000000..01295f8c
 +		if (lane < 0.f) {
 +			continue;
 +		}
-+		float sqDist = pos.SqDistance2D(ePos) * lane;
++		// apex: what stands inside our own base reads nearer by how deep it stands (a pool mid-map chose the nearer
++		// outpost while its lab, commander and nanos fell, Comet 4v4 12-28)
++		const float own = ((sqEBDist < sqBaseRange) && (circuit->GetTunable("apex_own_ground", 1.f) > 0.f))
++				? (sqEBDist / sqBaseRange) : 1.f;
++		float sqDist = pos.SqDistance2D(ePos) * lane * own;
 +		if (minSqDist > sqDist) {
 +			minSqDist = sqDist;
 +			bestTarget = enemy;

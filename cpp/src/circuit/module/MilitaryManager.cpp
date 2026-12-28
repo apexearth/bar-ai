@@ -1739,6 +1739,22 @@ void CMilitaryManager::FillFrontPos(CCircuitUnit* unit, F3Vec& outPositions, flo
 	};
 
 	CSetupManager* setupMgr = circuit->GetSetupManager();
+	// apex: THE SEAT'S OWN POST IS A WAITING POINT. A cluster counts only when every spot in it is this seat's; four
+	// seats share clusters, so 69 of 69 searches found none and each pool waited at the base point (Comet 4v4 12-28).
+	if (stock && circuit->HasFrontPos() && (circuit->GetTunable("apex_post_wait", 1.f) > 0.f)) {
+		const AIFloat3& post = circuit->GetFrontPos();
+		const float thr = threatMap->GetThreatAt(post);
+		const bool ok = terrainMgr->CanMoveToPos(area, post) && ((power < 0.f) || (thr < power));
+		if ((power >= 0.f) && (circuit->GetLastFrame() >= waitLogAt)) {
+			waitLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
+			circuit->LOG("apex: wait-post t=%i power=%.1f post=%.0f,%.0f thr=%.1f ok=%i",
+					circuit->GetTeamId(), power, post.x, post.z, thr, ok ? 1 : 0);
+		}
+		if (ok) {
+			outPositions.push_back(post);
+			return;
+		}
+	}
 	int index = metalMgr->FindNearestCluster(setupMgr->GetLanePos(), predicate);
 
 	if (index >= 0) {

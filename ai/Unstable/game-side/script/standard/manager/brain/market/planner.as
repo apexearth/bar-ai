@@ -1689,6 +1689,16 @@ float PnContactShareAt(PnProj@ p, int g, const float dist)
 	return (slack >= ready) ? 0.f : (1.f - slack / ready);
 }
 
+// THE ROW WEIGHT SAYS HOW MUCH DEFENCE IS OWED, NOT THAT THIS ITEM FILLS IT: on the ladder every gun and fort nano is
+// 600-2,000 s from the target, so each scored the row weight alone; a nano keeping 0.05 m/s read 0.74 to an open
+// extractor's 0.58 and 22.7 defence starts a game beat an open extractor before minute 6 (18 games, 12-28).
+float PnWorthInRow(PnProj@ p, int g)
+{
+	// a fort nano is read against the best gun: it stands in a gun's place, and a radar's value is another scale
+	const float bk = gPnBestK[CAT_DEFENCE];
+	return ((bk > 0.f) && (p.w.value < bk)) ? (p.w.value / bk) : 1.f;
+}
+
 void PnScaleOne(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
@@ -1703,7 +1713,7 @@ void PnScaleOne(PnProj@ p)
 		// a gun's site ranks by the stream it keeps, which is the time its plan saves (DPowerOf)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta)
-				: ((g == int(Brain::DEFENCE)) ? (p.rowM * PnEtaRef(0.f) / p.eta)
+				: ((g == int(Brain::DEFENCE)) ? (p.rowM * PnEtaRef(0.f) / p.eta * PnWorthInRow(p, g))
 					: (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) + p.svA));
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
@@ -3382,6 +3392,33 @@ void PnGunNanos()
 // inside its reach, at the raid rate there, times the share of the raid its fire stops. Every tower the market offers
 // is read on it, so a wall gun and a guard compete on one scale (v0.5.28's Punishers stood on wall slots at 0.55 of
 // the way across; here wall guns came in keeping nothing, scored 0.17-0.44 to a guard's 1.09 and none stood).
+// GROUND WE CAN CLAIM IS KEPT AS GROUND WE HOLD (his 12-28: take it, hold it, fortify it). The ladder counts every
+// claimable spot as income to come; a gun read only the extractors already standing in its reach, so a spot they kept
+// killing, or one just cleared of them, was worth nothing to guard: a home light tower kept 0.18 m/s and one on the
+// far row 0.08, and 20 of 40 tower starts stood at home.
+array<AIFloat3> gPnOpenSpot;
+int gPnOpenSpotAt = -100000;
+float PnOpenStreamM(const AIFloat3& in at, float reach)
+{
+	if (ai.frame - gPnOpenSpotAt >= 5 * SECOND) {
+		gPnOpenSpotAt = ai.frame;
+		gPnOpenSpot.resize(0);
+		// only a spot a hand of ours is on its way to or building: every open spot counted, the far rows set the
+		// tower scale in the opening and defence by minute 4 fell from 631 to 128 metal with 1,758 lost to 468
+		for (uint i = 0; i < gPn.length(); ++i) {
+			PnProj@ q = gPn[i];
+			if ((q.w.kind == WK_MEX) && (q.t !is null) && !q.t.IsDead())
+				gPnOpenSpot.insertLast(q.w.pos);
+		}
+	}
+	float m = 0.f;
+	for (uint i = 0; i < gPnOpenSpot.length(); ++i) {
+		if (gPnOpenSpot[i].distance2D(at) < reach)
+			m += SpotM();
+	}
+	return m;
+}
+
 float PnGunKeptAt(int gd, const AIFloat3& in at)
 {
 	const int lightD = PnGuardDef();
@@ -3397,7 +3434,8 @@ float PnGunKeptAt(int gd, const AIFloat3& in at)
 	const float held = PnHeldAt(at, lightD, lightR);
 	const float lost = (1.f - PnBareKeep(at, mexDefs[0], float(ai.frame) / float(SECOND), H, SpotM())) * held;
 	const float rG = (Catalog::gLandRange[gd] > 0.f) ? Catalog::gLandRange[gd] : lightR;
-	const float sG = MexStreamM(at, rG) / MexWorthHorizon();
+	const float sG = MexStreamM(at, rG) / MexWorthHorizon()
+			+ ((ai.GetTunable("apex_open_kept", 1.f) > 0.f) ? PnOpenStreamM(at, rG) : 0.f);
 	const float bldG = PnBldRaidM(at, rG, mexDefs[0]) * BareMexHzAt(at) * held;
 	return (sG * lost + bldG) * PnGunStop(gd);
 }
@@ -4883,6 +4921,46 @@ float PnPlantEco(const PnProj@ p, float ref, float baseT, float t)
 	return w * ((f < 1.f) ? f : 1.f);
 }
 
+// THE SPOT THEY REACH WHILE THIS HAND IS BUSY ELSEWHERE: P(open) was read for the walk to a spot alone, so work taken
+// first cost that spot nothing; our extractors stood 12.6 to BARb's 17.4 at minute 4 (18 games, 12-28). In plan seconds.
+int gPnGoAt = -1, gPnGoUnit = -1, gPnGoSpot = -1, gPnGoLogAt = 0;
+float gPnGoY = 0.f, gPnGoTF = 0.f, gPnGoWalk = 0.f;
+float PnSpotGoingS(CCircuitUnit@ unit, const AIFloat3 &in at, float speed, PnProj@ p, float busyS)
+{
+	if (!ExpandFarOn() || (gPnBuildM <= 0.f) || (busyS <= 0.f) || (speed <= 1.f))
+		return 0.f;
+	if ((gPnGoAt != ai.frame) || (gPnGoUnit != int(unit.id))) {
+		gPnGoAt = ai.frame;
+		gPnGoUnit = int(unit.id);
+		gPnGoSpot = -1;
+		float best = 0.f;
+		XfEnsure();
+		for (uint i = 0; i < gPn.length(); ++i) {
+			PnProj@ q = gPn[i];
+			const int s = q.w.spotId;
+			if ((q.w.kind != WK_MEX) || (s < 0) || (uint(s) >= gXfTF.length()) || (gXfTF[s] <= 0.f)
+					|| ((q.t !is null) && !q.t.IsDead()) || !unit.circuitDef.CanBuild(q.w.def))
+				continue;
+			const float wq = at.distance2D(q.w.pos) / speed;
+			const float y = (((uint(s) < gAllSpotInc.length()) && (gAllSpotInc[s] > 0.f))
+					? (gAllSpotInc[s] * IncomeMult() * Catalog::gExtractsM[int(q.w.def.id)]) : SpotM()) * SpotTeamShare(s, wq);
+			const float rate = y * gXfTF[s] / ((gXfTF[s] + wq) * (gXfTF[s] + wq));
+			if (rate > best) {
+				best = rate;
+				gPnGoSpot = s;
+				gPnGoY = y;
+				gPnGoTF = gXfTF[s];
+				gPnGoWalk = wq;
+			}
+		}
+	}
+	if ((gPnGoSpot < 0) || ((p.w.kind == WK_MEX) && (p.w.spotId == gPnGoSpot)))
+		return 0.f;
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float gone = gPnGoTF / (gPnGoTF + gPnGoWalk) - gPnGoTF / (gPnGoTF + gPnGoWalk + busyS);
+	return gPnGoY * ((hRaw > 1.f) ? hRaw : 900.f) * gone / gPnBuildM;
+}
+
 float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart)
 {
 	Want@ w = p.w;
@@ -4934,6 +5012,15 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 		hM = (hM > 0.f) ? (hM / gPnBuildM) : 0.f;
 		hE = (hE > 0.f) ? (hE / gPnBuildE) : 0.f;
 		float hold = (hM > hE) ? hM : hE;
+		const float goS = PnSpotGoingS(unit, at, speed, p, walk + buildS);
+		hold += goS;
+		if ((goS > 0.f) && unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && (ai.frame >= gPnGoLogAt)) {
+			gPnGoLogAt = ai.frame + 10 * SECOND;
+			AiLog(Factory::T() + "apex: pn-going t=" + ai.teamId + " row=" + w.def.GetName() + " busy=" + int(walk + buildS)
+				+ " spot=" + gPnGoSpot + " y=" + formatFloat(gPnGoY, "", 0, 2) + " tF=" + int(gPnGoTF) + " walk=" + int(gPnGoWalk)
+				+ " holdS=" + formatFloat(goS, "", 0, 1) + " spill=" + int((gEExcessEma > gESurplusEma) ? gEExcessEma : gESurplusEma)
+				+ " eMade=" + int(Eco::EInc()));
+		}
 		// ...and a hand whose step is larger than the working lines' waits for what they leave, past the shared wait
 		// the plan reads (EnergyShareSec): the commander's extractor beside a lab making fleas (Red Comet +0, 12-15)
 		if (Catalog::gCostE[sd] > 0.f) {

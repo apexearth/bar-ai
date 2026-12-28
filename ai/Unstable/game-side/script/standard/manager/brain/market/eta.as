@@ -2132,8 +2132,19 @@ float PlanPowerOf(Want@ w, int d)
 		const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
 		return y * PnBareKeep(w.pos, d, float(ai.frame) / float(SECOND), (hRaw > 1.f) ? hRaw : 900.f, y);
 	}
-	if (((w.kind == WK_ENERGY) || (w.kind == WK_GEO)) && (Catalog::gMakeE[d] > 0.f))
-		return DPowerOf(w, d) + PaceLiftM(Catalog::gMakeE[d]);
+	if (((w.kind == WK_ENERGY) || (w.kind == WK_GEO)) && (Catalog::gMakeE[d] > 0.f)) {
+		// ENERGY IS POWER AT THE RATE WE DRAW WHAT WE ALREADY MAKE (the converter rung's spill): made 534, used 299 at
+		// minute 4, and each further solar still read whole; four commanders started 26 solars to 6 extractors (12-28)
+		float spill = (gEExcessEma > gESurplusEma) ? gEExcessEma : gESurplusEma;
+		spill -= ConvCapInFlight();
+		if (PlannerOn()) {
+			const float lkC = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+			spill -= gPnOwedE / ((lkC > 1.f) ? lkC : 30.f);
+		}
+		const float made = Eco::EInc();
+		const float drawn = ((spill > 0.f) && (made > 0.f)) ? ((spill < made) ? (1.f - spill / made) : 0.f) : 1.f;
+		return Catalog::gMakeM[d] + (DPowerOf(w, d) - Catalog::gMakeM[d]) * drawn + PaceLiftM(Catalog::gMakeE[d]);
+	}
 	return DPowerOf(w, d);
 }
 
@@ -2267,6 +2278,11 @@ bool ConEcoCovers(int a, int b)
 	for (uint i = 0; i < lb.length(); ++i) {
 		const int e = lb[i];
 		if (Catalog::gMobile[e] || ((Catalog::gExtractsM[e] <= 0.f) && (Catalog::gMakeE[e] <= 0.f)) || !Catalog::gAvailable[e])
+			continue;
+		// a building the ladder has no rung for is no economy added: the air constructor's underwater geothermal
+		// made every air plant new hands, credited whole (0.7-0.97) on a plan slower than the one without it
+		if (((Catalog::gSub[e] || Catalog::gFloater[e] || Catalog::gNeedWater[e]) && !MapHasWater())
+			|| (Catalog::gNeedGeo[e] && (aiEconomyMgr.OpenGeoSpotCount() <= 0)))
 			continue;
 		if (la.find(e) < 0)
 			return false;
