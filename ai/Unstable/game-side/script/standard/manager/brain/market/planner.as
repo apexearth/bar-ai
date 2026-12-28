@@ -1003,8 +1003,8 @@ void PnPriceIn(PnProj@ p)
 		gPnSelfId = -1;
 		gPnArmyCap += ownRun;
 		// the economy-only test's labs turn out no army, so one more plant buys none there (Isthmus 12-27: a second
-		// advanced lab at minute 14, then a hover plant, on an army need no line was filling); the tier's plant keeps its price
-		if (EcoOnly() && (p.w.kind == WK_PLANT) && (Factory::gFacUnits.length() > 0))
+		// advanced lab at minute 14, a hover platform and a shipyard, on an army need no line was filling); a new tier is priced on the economy it unlocks
+		if (EcoOnly() && ((p.w.kind == WK_TECH) || ((p.w.kind == WK_PLANT) && (Factory::gFacUnits.length() > 0))))
 			ag = 0.f;
 		if ((ag > 0.f) && (p.w.kind != WK_NANO) && ((p.t is null) || p.t.IsDead()) && !Catalog::gMobile[int(p.w.def.id)])
 			ag *= PnPlantFedE(int(p.w.def.id));
