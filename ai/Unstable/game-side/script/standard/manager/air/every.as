@@ -427,15 +427,34 @@ float EvPlantProdYield(int d, float fillSec)
 	// seats had an air plant by minute 9, Supreme Isthmus 8v8 12-28)
 	bool lookOwned = EvOwnMakes(false);
 	array<Id>@ lookMates = ai.GetTeamIds();
-	for (uint i = 0; !lookOwned && (lookMates !is null) && (i < lookMates.length()); ++i)
-		if ((int(lookMates[i]) != ai.teamId) && (ai.ReadTeamValue(int(lookMates[i]), "airplants", 0.f) > 0.f))
+	// ...and the wing and the fighters a team mate's air plant makes in the window are not this plant's: every seat prices
+	// the team's one shortfall, and five of five seats read placed an air plant between minute 4.9 and 8.1, one on a
+	// fighter yield of 0.85 m/s against 150 metal of their air with two mates' plants standing (Isthmus 8v8 12-28)
+	float matePlants = 0.f;
+	for (uint i = 0; (lookMates !is null) && (i < lookMates.length()); ++i) {
+		if (int(lookMates[i]) == ai.teamId)
+			continue;
+		const float n = ai.ReadTeamValue(int(lookMates[i]), "airplants", 0.f);
+		matePlants += n;
+		if (n > 0.f)
 			lookOwned = true;
+	}
+	if ((matePlants > 0.f) && (gPlant1 !is null)) {
+		const float mateS = EvPlantStrikeOf(int(gPlant1.id));
+		if (mateS > owned) {
+			strike = EvPlantStrikeOf(d) - mateS;
+			if (strike < 0.f)
+				strike = 0.f;
+		}
+	}
 	for (uint q = 0; q < prods.length(); ++q) {
 		const int p = prods[q];
 		if (!Catalog::gAvailable[p])
 			continue;
 		if (!ftrOwned && IsFighterDef(p)) {
-			const float g = EveryFighterGainFor(p, fs);
+			float g = EveryFighterGainFor(p, fs);
+			if (FtrTeamOn() && (matePlants > 0.f))
+				g -= matePlants * Catalog::gCostM[p] / Catalog::BuildSecondsAt(p, Catalog::gBuildPower[d]);
 			if (g > ftr)
 				ftr = g;
 		}
@@ -603,13 +622,17 @@ void EvNoteSkip(int kind, const string &in why)
 
 int gEvStatAt = 0;
 
+int gEvPubAt = 0;
 void EveryStat()
 {
+	if (ai.frame >= gEvPubAt) {
+		gEvPubAt = ai.frame + 5 * SECOND;
+		ResolveDefs();
+		ai.PublishTeamValue("airplants", float(Have(gPlant1) + Have(gPlant2)));
+	}
 	if (ai.frame < gEvStatAt)
 		return;
 	gEvStatAt = ai.frame + 60 * SECOND;
-	ResolveDefs();
-	ai.PublishTeamValue("airplants", float(Have(gPlant1) + Have(gPlant2)));
 	int seats = 0, mates = 0;
 	if (gMatesCache is null)
 		@gMatesCache = ai.GetTeamIds();
