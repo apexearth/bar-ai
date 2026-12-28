@@ -21,7 +21,7 @@ local options = {
 		desc    = 'On: this bot\'s armed mobile units are commanded by the BAR Learned model; building, economy, the commander and constructors stay with the AI. Off: the AI\'s own army control. Windows hosts only; needs the learned folder beside the AI.',
 		type    = 'list',
 		section = 'play',
-		def     = '1',
+		def     = '0',
 		items   = {
 			{ key = '1', name = 'On', desc = 'The model commands the army.' },
 			{ key = '0', name = 'Off', desc = 'The AI commands its own army.' },
