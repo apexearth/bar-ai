@@ -61,12 +61,12 @@ first (11 metal a second at minute 4).
   more; basic converters the market priced at 0.00-0.02 (metal bank full) had a median of 0.98, basic solars 0.97.
   With worth that flat, the walk decides, and hands leave a lab for whatever is nearer. A build that does not bring
   the target nearer than standing idle for the same seconds is worth nothing; the scale should read the seconds a
-  build saves against that, relative to the best. Trial 8eabf336 does this (plansync8, not played); an earlier
+  build saves against that, relative to the best. Tried twice (below) and reverted; an earlier
   attempt to gate on beating the no-start plan (12-12) starved the base because that plan pays no walk.
   Needs a full Mac check before brain. 65a19702 stops crediting a converter with metal the bank cannot hold.
   plansync8 (8eabf336, seconds saved on the hand's score too) starved: metal at minute 20 314/269/305 against
   plansync7's 560/521/484, the hand's walk and wait outweighing every start. 91809649 (plansync9) keeps the seconds
-  saved for ranking only.
+  saved for ranking only and starved too (minute 20 300-403); reverted in 6fae20c4. The plan with no start is not a fair reference: it pays no walk, queue or hold.
 - [ ] **The road factor read the old market's gain.** plansync7 seed 1, minutes 22-24: 43 advanced air constructors,
   20+ fusion sites open, 14-16 starts a window, 150-200 hands given nothing, 620-800 of ~1,000 metal a second
   overflowing. A fusion start scored 0.9 before the road factor and 0.02 after: the factor is the build's market
