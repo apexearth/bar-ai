@@ -817,21 +817,23 @@ float PnEtaRef(float wait)
 // weight is 1, where this is ref over the time as before.
 float PnRowTime(float rowM, float ref, float base, float time)
 {
-	if (!(base < ETA_BIG) || (base <= 0.f))
+	if ((rowM == 1.f) || !(base < ETA_BIG) || (base <= 0.f))
 		return rowM * ref / time;
-	if (rowM == 1.f) {
-		// THE ECONOMY'S WORTH IS THE SECONDS IT SAVES over starting nothing, against the best start's: as whole time
-		// over whole time, with the target 1,300 s off, 62-86% of economy starts read 0.9 or more, a converter priced
-		// at nothing 0.98, and the nearer walk decided (Mac economy games, 12-27)
-		if (base - ref <= 1.f)
-			return ref / time;
-		const float sv = (base - time) / (base - ref);
-		return (sv > 0.f) ? sv : 0.f;
-	}
 	// ...and on the time it costs: read at weight 1, a tower that put the target 54 s later still scored 0.83 and was
 	// built while energy was short, 59 guns by minute 10 to v0.5.29's 30 with nothing attacking (NullAI, 12-27)
 	const float s = 1.f + rowM * (base / time - 1.f);
 	return (s > 0.f) ? ((ref / base) * s) : 0.f;
+}
+// AN ECONOMY PROJECT RANKS BY THE SECONDS ITS PLAN SAVES over starting nothing, against the best start's: as whole
+// time over whole time, with the target 1,300 s off, 62-86% of economy starts read 0.9 or more, a converter priced at
+// nothing 0.98, and the nearer walk decided (Mac economy games, 12-27). The hand's own walk and wait stay on the whole
+// time: on the seconds saved they outweighed every start and the base stood idle (metal at minute 20 down 40-48%).
+float PnSavedK(const PnProj@ p)
+{
+	if ((p.rowM != 1.f) || !(gPnEtaBase < ETA_BIG) || !(gPnEtaMin < ETA_BIG) || (gPnEtaBase - gPnEtaMin <= 1.f) || (p.eta <= 0.f))
+		return 1.f;
+	const float sv = (gPnEtaBase - p.eta) / (gPnEtaBase - gPnEtaMin);
+	return (sv > 0.f) ? (sv * p.eta / gPnEtaMin) : 0.f;
 }
 const uint PN_KINDS = uint(CAT_N);
 // A shield stops shells, so it is read on the guns' scale, not on the sensors' it is filed with: a radar at 3,516 per metal set it
@@ -1591,7 +1593,7 @@ void PnScaleOne(PnProj@ p)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta)
 				: ((g == int(Brain::DEFENCE)) ? (p.rowM * PnEtaRef(0.f) / p.eta)
-					: (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) + p.svA));
+					: (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) * PnSavedK(p) + p.svA));
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
@@ -4597,7 +4599,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	const float armyS = armyG ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
 	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS))
-			: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS)) + armyS + p.dep)
+			: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS) * PnSavedK(p)) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
 	if (!help) {
 		// A START SLOWS THE WORK ALREADY OPEN by the part of its bill the bank does not cover, over what the
@@ -4657,7 +4659,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 		}
 		if (onLadder)
 			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS))
-					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep);
+					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS) * PnSavedK(p)) + armyS + p.dep);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
 		const float late = (baseS + gPnQueueS) / (baseS + gPnQueueS + hold);
@@ -6302,7 +6304,7 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
 			bool hq = false;
 			const float sq = PnScore(q, unit, at, speed, myBP, hq);
 			const float wq = ((speed > 1.f) ? (at.distance2D(q.w.pos) / speed) : 60.f) + gPnQueueS;
-			const float s0q = PnRowTime(q.rowM, PnEtaRef(wq), gPnEtaBase + wq, q.eta + wq);
+			const float s0q = PnRowTime(q.rowM, PnEtaRef(wq), gPnEtaBase + wq, q.eta + wq) * PnSavedK(q);
 			mx += " [" + int(q.w.pos.x) + "," + int(q.w.pos.z) + " s=" + formatFloat(sq, "", 0, 3) + " s0=" + formatFloat(s0q, "", 0, 3)
 				+ " wait=" + int(wq) + " q=" + int(gPnQueueS) + " d=" + int(at.distance2D(q.w.pos))
 				+ " eta=" + int(q.eta) + " rowM=" + formatFloat(q.rowM, "", 0, 2) + " sv=" + formatFloat(q.sv, "", 0, 2)
