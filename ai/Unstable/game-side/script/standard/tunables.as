@@ -904,7 +904,7 @@ const float TUNE_WORTH_RANGE = 0.f;
 const float TUNE_WORTH_AOE = 0.f;
 
 // COST IS A CHOICE OF LANCHESTER LAW. See docs/tunables.md.
-const float TUNE_WORTH_COST = 2.f;
+const float TUNE_WORTH_COST = 1.f;
 
 // 1 = print the exponents and field means once; 2 = also dump the ranked
 //   field. See docs/tunables.md.
