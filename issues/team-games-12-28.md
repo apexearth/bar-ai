@@ -103,6 +103,34 @@ the army in our base; BARb lost 0 of 24 and 0 of 12.
   the air plant costs the army line against a turret on the lab that stands.
 - Planes: bombers built/lost 226/226 and 239/217, fighters 232/232 and 110/97 over eight 4v4 games.
 
+### Where the metal goes: the branch against the release (PC, 4v4 Comet vs BARb hard +0, 12-28)
+
+Cumulative metal built by class, our four seats summed, mean a game (`BARAI_STATS`; 8 branch games on 9ecf9100 and
+ebd2c04a, 4 of v0.5.29). Lost is the gadget's figure, frames included (S69), so read it as a difference only.
+
+| minute | build | built | economy | army | defence | build power | lost | adv solars | converters | rez bots |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 8 | release | 22.7k | 6.9k | 14.5k | 1.3k | 3.1k | 2.1k | 4.5 | 5 | 0.2 |
+| 8 | branch | 23.5k | 6.6k | 16.0k | 2.6k | 3.9k | 3.4k | 0.4 | 8 | 4.4 |
+| 12 | release | 32.9k | 11.2k | 18.2k | 3.6k | 6.0k | 8.3k | 10 | 11.5 | 1.2 |
+| 12 | branch | 36.6k | 10.8k | 21.1k | 5.3k | 7.6k | 11.4k | 4.4 | 14.8 | 16.8 |
+| 16 | release | 48.9k | 16.1k | 23.6k | 6.0k | 9.7k | 17.0k | 18.2 | 19 | 4.8 |
+| 16 | branch | 53.4k | 15.1k | 27.5k | 8.8k | 11.8k | 27.2k | 12.2 | 24.9 | 26.8 |
+
+The branch out-builds the release (53k to 49k by minute 16) and still ends behind it: less of it is economy, 3.9k
+more is army, 2.9k more defence, 2.1k more build power, and 10k more is lost. Standing extractors (`story.py`): the
+branch is ahead to minute 8 (22-25 to 13-21) and then stands at 23-28 to minute 12 while the release goes on to 31-35
+and its income doubles (45 -> 86, 69 -> 115); ours is flat (62 -> 66, 64 -> 63). Early fights: BARb stands 12/28/65
+light towers at minute 4/6/10 against the branch and 2/9/44 against the release; finished units lost/killed before
+minute 10 are 3.7-5.1k/2.4-5.6k for the branch and 2.3-3.8k/1.2-3.3k for the release. The release spends less on the
+first ten minutes of fighting and defence and has the advanced solars the converters need (18 to 12 at minute 16).
+
+The budget's own targets differ the same way though the code is the same: army 0.29 of spend against the release's
+0.20 at minute 8-12, economy 0.44 against 0.52. The army target rises with what is lost, so the losses feed it.
+
+Not yet known: which of the extra army, the extra defence and the resurrection bots (27 to 5, 3.5k metal; wreck
+metal taken in 3.5k to 1.0k) the loss hangs on. The Mac calibration is asked for the same table.
+
 ## The first ten minutes at +0 (4v4 Comet vs BARb hard; v0.5.29 as the yardstick, four games each, Mac)
 
 **Instrument trap found here.** The stats gadget's lost and killed metal (`mLostReal`, `mKillReal`, what
