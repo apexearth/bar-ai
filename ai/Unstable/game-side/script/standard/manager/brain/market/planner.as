@@ -999,6 +999,7 @@ void PnScaleBegin()
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestKN[k] = 0.f;
 	gPnBestAllN = 0.f;
+	gPnBestGunN = 0.f;
 	gPnEtaD.resize(0);
 	gPnEtaG.resize(0);
 	gPnEtaE.resize(0);
@@ -1089,6 +1090,8 @@ void PnPriceIn(PnProj@ p)
 	const int g = PnGroup(p.w.kind, p.w.spotId);
 	if ((g != int(Brain::ARMY)) && (p.w.value > gPnBestAllN))
 		gPnBestAllN = p.w.value;
+	if ((g == int(Brain::DEFENCE)) && (p.w.keptM > 0.f) && (p.w.value > gPnBestGunN))
+		gPnBestGunN = p.w.value;
 	if (p.w.value > gPnBestN[g])
 		gPnBestN[g] = p.w.value;
 	const int pc = PnCat(p.w);
@@ -1204,6 +1207,7 @@ void PnScaleEnd()
 	for (uint k = 0; k < PN_KINDS; ++k)
 		gPnBestK[k] = gPnBestKN[k];
 	gPnBestAll = gPnBestAllN;
+	gPnBestGun = gPnBestGunN;
 	gPnEtaMin = gPnEtaMinN;
 	gPnEtaBase = gPnEtaBaseN;
 	for (uint i = 0; i < gPn.length(); ++i)
@@ -1692,10 +1696,12 @@ float PnContactShareAt(PnProj@ p, int g, const float dist)
 // THE ROW WEIGHT SAYS HOW MUCH DEFENCE IS OWED, NOT THAT THIS ITEM FILLS IT: on the ladder every gun and fort nano is
 // 600-2,000 s from the target, so each scored the row weight alone; a nano keeping 0.05 m/s read 0.74 to an open
 // extractor's 0.58 and 22.7 defence starts a game beat an open extractor before minute 6 (18 games, 12-28).
+float gPnBestGun = 0.f, gPnBestGunN = 0.f;
 float PnWorthInRow(PnProj@ p, int g)
 {
-	// a fort nano is read against the best gun: it stands in a gun's place, and a radar's value is another scale
-	const float bk = gPnBestK[CAT_DEFENCE];
+	// against the best gun that keeps something: a radar, or a wall slot keeping nothing 6,400 away at v12.3, is
+	// another scale (it read a home extractor guard at 0.08 and no gun stood by minute 6)
+	const float bk = gPnBestGun;
 	return ((bk > 0.f) && (p.w.value < bk)) ? (p.w.value / bk) : 1.f;
 }
 
