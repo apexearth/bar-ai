@@ -700,14 +700,22 @@ float SmallerStepsE(float step)
 		gSmallStepDraw.resize(0);
 		for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 			CCircuitUnit@ f = Factory::gFacUnits[fi];
-			if ((f is null) || (f.circuitDef is null) || !LineWorking(f))
+			if ((f is null) || (f.circuitDef is null))
+				continue;
+			// A PLANT JUST STOOD, OR BETWEEN TWO UNITS, DRAWS FOR ITS NEXT ONE WITHIN SECONDS: read as idle, the commander
+			// took a 500 E extractor the second the lab was done, the lab's first constructor drew the 30 E/s ahead of it
+			// and the extractor stood 136 s for the 12 expected; that seed stalled 49-55% of its first four minutes and
+			// made 422-434 metal a second at minute 20 to the other seeds' 538-815 (Mac economy games, 12-27)
+			const bool working = LineWorking(f);
+			if (!working && (Brain::FQIndex(f.id) >= 0) && !LineHeld(f))
 				continue;
 			const int fd = int(f.circuitDef.id);
 			const array<int>@ pr = Catalog::BuildsOf(fd);
 			float lo = -1.f;
 			for (uint q = 0; q < pr.length(); ++q) {
 				const int pd = pr[q];
-				if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (f.CountQueued(Catalog::Def(pd)) <= 0))
+				if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f)
+					|| (working ? (f.CountQueued(Catalog::Def(pd)) <= 0) : (!Catalog::gBuilder[pd] || !Catalog::gAvailable[pd])))
 					continue;
 				const float e = Catalog::gBuildPower[fd] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
 				if ((lo < 0.f) || (e < lo))
