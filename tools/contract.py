@@ -67,7 +67,7 @@ class Seat:
         self.con_killed: list[tuple[int, str, float, float, float]] = []  # (frame, unit, x, z, cost), mobile builders an enemy killed
 
 
-KEEP = ("exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
+KEEP = ("dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
         "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
@@ -1050,6 +1050,14 @@ def com_lost_any(s: Seat):
     ground for a job or a chase, or going back to work at home when long-range units have only left his sight. 1 when
     the seat's commander died anywhere, else 0."""
     return float(any(COM_DIED.search(b) for _, b in s.lines["unit-destroyed "]))
+
+
+def com_lost_no_dgun_energy(s: Seat):
+    """12-28, his watch: a commander at home died to two light units with the energy bank near zero, his D-gun held
+    for lack of its 500 energy. A bank under the D-gun's cost leaves him his light gun only. 1 when the seat's
+    commander died within 10 s of a D-gun held for energy, else 0."""
+    held = [f for f, b in s.lines["dgun held t="] if "why=energy" in b]
+    return float(any(any(0 <= f - h <= 300 for h in held) for f, _ in s.lines["com-death t="]))
 
 
 def frozen_minutes(s: Seat):
@@ -3968,6 +3976,7 @@ CHECKS = [
     ("com minutes on their half", com_their_half_minutes, "mean", 0.5, None),  # "the com got caught out in danger"
     ("com lost on their half", com_lost_their_half, "mean", 0.05, 0.0),
     ("commander lost anywhere", com_lost_any, "mean", 0.05, 0.0),
+    ("commander lost with no energy for his D-gun", com_lost_no_dgun_energy, "mean", 0.02, 0.0),
     ("commander about-turns, minutes 0-10", com_about_turns, "mean", 1.0, None),
     ("-commander forward share, min 4-10", com_forward_neg, "mean", 0.05, None),
     ("minute the commander first stood a quarter of the way out", com_first_out, "mean", 1.0, None),

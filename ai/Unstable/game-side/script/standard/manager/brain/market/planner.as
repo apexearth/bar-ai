@@ -2591,8 +2591,24 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 	const float sec = Catalog::BuildSecondsAt(d, myBP);
 	if (sec <= 0.1f)
 		return s;
-	const float fM = PnFedM(d, sec, p.sv);
+	float fM = PnFedM(d, sec, p.sv);
 	float fE = PnFedE(d, sec, p.sv);
+	// A GENERATOR'S METAL IS FED PER ENERGY DELIVERED, not per frame: the same energy raised the dearer way is as many
+	// small frames, each read fed on its own. Four basic solars (620 metal, 80 E) each read 1.00 where one advanced
+	// solar (370 metal, 80 E) read 0.00: 7.7 advanced solars stood at minute 16 to v0.5.29's 19.4 and 20.3 with the
+	// planner off, 0.6 to 6.2 at minute 8 (4v4 Comet, 16 games an arm, 12-28; his watch the same day)
+	if ((fM < 1.f) && (Catalog::gMakeE[d] > 0.f) && (Catalog::gCostM[d] > 0.f)) {
+		const float perE = Catalog::gCostM[d] / Catalog::gMakeE[d];
+		for (uint g = 0; g < gBuildGenD.length(); ++g) {
+			const int o = gBuildGenD[g];
+			if ((o == d) || (Catalog::gMakeE[o] <= 0.f) || (Catalog::gCostM[o] < perE * Catalog::gMakeE[o]))
+				continue;
+			const float oSec = Catalog::BuildSecondsAt(o, myBP);
+			const float oM = (oSec > 0.1f) ? PnFedM(o, oSec, p.sv) : 0.f;
+			if (oM > fM)
+				fM = oM;
+		}
+	}
 	// THE WAIT THE HAND WOULD BE CHARGED FOR STAYING IS CHARGED FOR STARTING: read on PnFedE alone, the commander started a
 	// vehicle lab at 2.40 and left it at 4% seconds later on a stay of 0.35, the frame died and the next lab was another
 	// type (Isthmus 12-27, game 7; the advanced labs left at 1-3% on Comet)
@@ -4540,6 +4556,18 @@ string PnSrcCount()
 	}
 	return "mex" + m + "/up" + u + "/ask" + a + "/run" + r;
 }
+int gPnKey = -1, gPnSameN = 0, gPnKeyN = 0;
+int PnPlanKey()
+{
+	int k = 0;
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		const int d = own[i];
+		if (!Catalog::gMobile[d] || Catalog::gBuilder[d])
+			k += gOwnCount[d] * (d * 31 + 7);
+	}
+	return k;
+}
 void PlannerWork()
 {
 	if ((gPnRound > 0) && ((ai.frame + ai.skirmishAIId) % PN_SLICE_EVERY != 0))
@@ -4554,6 +4582,11 @@ void PlannerWork()
 					return;
 				gPnRoundAt = ai.frame;
 				++gPnRound;
+				const int pk = PnPlanKey();
+				++gPnKeyN;
+				if (pk == gPnKey)
+					++gPnSameN;
+				gPnKey = pk;
 				gPnAskSeen.deleteAll();
 			}
 			double _p = Perf::T0();
@@ -4661,7 +4694,7 @@ void PlannerWork()
 				gPnCur = 0;
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
-						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + PnWalkLog());
+						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + " same=" + gPnSameN + "/" + gPnKeyN + PnWalkLog());
 				PnLog();
 			}
 			Perf::Add("pn.release", _p);

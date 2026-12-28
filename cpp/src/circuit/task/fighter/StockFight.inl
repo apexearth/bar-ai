@@ -915,6 +915,18 @@ bool CDefendTask::StockFindTarget()
 	CMilitaryManager* militaryMgr = circuit->GetMilitaryManager();
 	const bool shellOn = militaryMgr->ShellAnswerOn();
 
+	// apex: OUR SIDE OF THE LINE IS THIS POOL'S TO ANSWER (his 12-17, 12-28). Stock answers only what stands in our
+	// defend influence, so an extractor and a tower they put on our half was nobody's; the script answered it with a
+	// second order to the same units every two seconds, a move and a fight in turn (his 12-28 watch). The line is the
+	// script's (front pos, the point across, the focus on the line); stock's own strength test below still decides.
+	const AIFloat3 linePost = circuit->GetFrontPos();
+	const AIFloat3 lineAcross = circuit->GetSetupManager()->GetEnemyBoxCentre();
+	const AIFloat3 lineAt = militaryMgr->GetFocusPos();
+	AIFloat3 lineDir(lineAcross.x - linePost.x, 0.f, lineAcross.z - linePost.z);
+	const float lineLen = std::sqrt(lineDir.x * lineDir.x + lineDir.z * lineDir.z);
+	const bool lined = circuit->HasFrontPos() && (lineAcross.x >= 0.f) && (lineAt.x >= 0.f) && (lineLen > 1.f)
+			&& (circuit->GetTunable("apex_our_half", 1.f) > 0.f);
+
 	CEnemyInfo* bestTarget = nullptr;
 	float minSqDist = std::numeric_limits<float>::max();
 	int fixedPassed = 0;
@@ -938,7 +950,8 @@ bool CDefendTask::StockFindTarget()
 
 		const AIFloat3& ePos = enemy->GetPos();
 		const bool sheller = shellOn && militaryMgr->IsSheller(enemy->GetId());
-		if ((!sheller && (inflMap->GetAllyDefendInflAt(ePos) < INFL_EPS))
+		const bool ourHalf = lined && (((ePos.x - lineAt.x) * lineDir.x + (ePos.z - lineAt.z) * lineDir.z) < 0.f);
+		if ((!sheller && !ourHalf && (inflMap->GetAllyDefendInflAt(ePos) < INFL_EPS))
 			|| !terrainMgr->CanMoveToPos(area, ePos))
 		{
 			continue;

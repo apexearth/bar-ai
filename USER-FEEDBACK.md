@@ -41,6 +41,20 @@ We won it on nuclear missiles; the army was worse than BARb's throughout. Each l
   Not decided.
 - Main and v0.5.29 merged into the branch (df2a9fb5); DLL build and first game owed.
 
+## The planner build, 4v4 Comet watch games (12-28)
+
+- Army orders come from two places: units get a move and then a fight seconds apart. Fight changes must work inside
+  BARb's own logic (what it may target, where it falls back) and issue no orders of their own; understand the code
+  fully before changing it. Lanes matter to him and must come in the same way.
+- Push the enemy out of ground that should be ours; one light tower holds it for them and they take the metal.
+- Towers stand in the middle of the base; they should be forward, holding territory.
+- Advanced solars early: after five or six basic solars, a short energy stall accepted. Too many basic solars on
+  this map; where many stand, reclaim them to pay for the advanced ones. Keep the metal for army.
+- A commander died at home with no energy for his D-gun: low energy is a large risk.
+- Not enough army against the other team.
+- The planner rebuilds its whole plan too often: keep a standing plan and extend it unless something large changed.
+- Lanes on froze the game (0 freezes off, 26 on, same seed headless).
+
 ## Unresolved, his headline complaints
 
 - **The army model flies the aircraft badly** (12-09, a watch game, r1 at 60k with the zone model flying the air against the installed build, Flats and Forests 4v4): planes go in a few at a time, with no massing before a strike and no grouping into wings; they fly into known anti-air without weighing their own loss; they attack cheap small units over valuable ones; they die to fighters and anti-air having killed little. The fix is a design change, not tuning: the rules air is the guide. It keeps holding, the strike roster, recall, re-arm and each bomber's aim. A model scores the WAIT/GO and target choice it already makes (expected kill and expected loss per wing and target), and `--zone-air` is deleted. Contract checks: `air metal lost, share of air trade`, `air kills worth less than the plane`, `strike wing size at first contact`, `aircraft metal lost to fighters, none of ours near`, `strike metal lost in known anti-air, wing outweighed`. In that game the zone-air side was worse than the rules-air side on four of the five; the rules air also loses most of the metal it flies. Open.

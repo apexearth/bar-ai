@@ -99,7 +99,23 @@ void ArcFrontUpdate()
 	const float myS = sumS / wS;
 	const float tr = (myS < tMin) ? tMin : ((myS > tMax) ? tMax : myS);
 	const AIFloat3 onLine(M.x + lat.x * tr, 0.f, M.z + lat.z * tr);
-	AIFloat3 stand(onLine.x - ax.x * ARC_BACK, 0.f, onLine.z - ax.z * ARC_BACK);
+	// ...AND WHERE WE ARE NOT OUTWEIGHED: the line is geometry, and a seat of theirs that starts beside it has its base
+	// and towers in reach of the post. The post steps back toward our base row until what we hold there is at least
+	// what they do (the test the wounded already use for their heal post): one seat stood 6 of its units, 1,200 of
+	// 2,000 metal of army, 600 from their bottom-middle base all game (Comet 4v4 12-28, his watch)
+	float back = ARC_BACK;
+	const float rowBack = (onLine.x - me.x) * ax.x + (onLine.z - me.z) * ax.z;
+	float net = 0.f;
+	for (;;) {
+		AIFloat3 q(onLine.x - ax.x * back, 0.f, onLine.z - ax.z * back);
+		q.x = (q.x < 0.f) ? 0.f : ((q.x > W) ? W : q.x);
+		q.z = (q.z < 0.f) ? 0.f : ((q.z > H) ? H : q.z);
+		net = ai.GetNetInflAt(q);
+		if ((net >= 0.f) || (back + 300.f >= rowBack))
+			break;
+		back += 300.f;
+	}
+	AIFloat3 stand(onLine.x - ax.x * back, 0.f, onLine.z - ax.z * back);
 	const float halfAx = 0.5f * axLen;
 	AIFloat3 across(onLine.x + ax.x * halfAx, 0.f, onLine.z + ax.z * halfAx);
 	stand.x = (stand.x < 0.f) ? 0.f : ((stand.x > W) ? W : stand.x);
@@ -121,7 +137,8 @@ void ArcFrontUpdate()
 		gArcLogAt = ai.frame + 20 * SECOND;
 		AiLog(Factory::T() + "apex: front-line t=" + ai.teamId + " mid=" + int(M.x) + "," + int(M.z)
 			+ " dir=" + formatFloat(ax.x, "", 0, 2) + "," + formatFloat(ax.z, "", 0, 2) + " seats=" + hx.length()
-			+ " stand=" + int(stand.x) + "," + int(stand.z) + " across=" + int(across.x) + "," + int(across.z));
+			+ " stand=" + int(stand.x) + "," + int(stand.z) + " across=" + int(across.x) + "," + int(across.z)
+			+ " back=" + int(back) + " net=" + formatFloat(net, "", 0, 1));
 	}
 }
 
