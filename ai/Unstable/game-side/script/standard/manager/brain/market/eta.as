@@ -1279,6 +1279,20 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		// the fleet (gLadderTierBP, set by the tech first move).
 		const bool tierRung = p.mob[c] && !rCan[c] && (gLadderTierBP > 0.f);
 		const float tierMade = gLadderTierRate * ((t > gLadderTierT0) ? (t - gLadderTierT0) : 0.f);
+		// ...OR WHEN THE LIST OWES NO MORE HANDS: a seat holding 53 hands for a list that needed 27 stood a second, third
+		// and fourth advanced air plant for the constructors each would add (8v8 Isthmus 12-28)
+		if ((conFrozen < 0.f) && (gLadderConRate > 0.f) && (gEtaConOwed >= 0.f) && (gLadderConBP > 1.f)
+			&& (gLadderConRate * t * gLadderConBP >= gEtaConOwed))
+		{
+			conFrozen = gEtaConOwed / gLadderConBP;
+			P += gLadderConCutP;
+			mL += gLadderConCutM;
+			eL += gLadderConCutE;
+			gEbF += gLadderConCutE;
+			eAvail = EbSpend(0.f, 0.f);
+			if (gLadderTrace)
+				gLadderTraceS += " owed" + int(conFrozen) + "@" + int(t);
+		}
 		const float conMade = (conFrozen >= 0.f) ? conFrozen : (gLadderConRate * t);
 		const float rbp = p.mob[c]
 				? (tierRung ? (gLadderTierBP + tierMade * gLadderTierConBP) : (bpMob + conMade * gLadderConBP))
@@ -1375,6 +1389,7 @@ int gEtaPlantConD = -1;
 AIFloat3 gEtaPlantConAt;
 float gEtaOldRate = 0.f, gEtaOldBP = 0.f, gEtaOldM = 0.f, gEtaOldE = 0.f;
 float gLadderConRate = 0.f;
+float gEtaConOwed = -1.f;   // build power of hands the plan's list still owes; under 0 = not measured
 float gLadderConCutP = 0.f, gLadderConCutM = 0.f, gLadderConCutE = 0.f;
 float gLadderConBP = 0.f;
 
@@ -1822,7 +1837,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			gEtaDeferConE = Catalog::gCostE[dc];
 		}
 	}
-	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, gEbB, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, gLadderConBP, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f, ((deferLab > 0) && (gEtaDeferPreD > 0) && !PlantLeadsToPool(d)) ? float(gEtaDeferPreD) : 0.f};
+	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, gEbB, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, gLadderConBP, gEtaConOwed, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f, ((deferLab > 0) && (gEtaDeferPreD > 0) && !PlantLeadsToPool(d)) ? float(gEtaDeferPreD) : 0.f};
 	float tail = -1.f;
 	const int stamp = gEtaSnapOn ? -gSnId : ai.frame;
 	if (gTailAt != stamp) {

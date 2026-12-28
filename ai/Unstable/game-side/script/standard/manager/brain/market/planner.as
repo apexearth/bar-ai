@@ -1817,8 +1817,10 @@ int PnConsNeed()
 				con = d;
 		}
 	}
-	if ((con < 0) || !Builder::gHomeSet)
+	if ((con < 0) || !Builder::gHomeSet) {
+		gEtaConOwed = -1.f;
 		return 0;
+	}
 	const float bpc = Catalog::gBuildPower[con];
 	const float spd = (Catalog::gSpeed[con] > 1.f) ? Catalog::gSpeed[con] : 1.f;
 	// THE WORK THE PLAN BUYS BEFORE ITS TARGET, best first: averaged over every open ask, 20,000 m of plants and labs it
@@ -1972,8 +1974,10 @@ int PnConsNeed()
 			needWA = walkA / tk;
 		}
 	}
-	if (m <= 1.f)
+	if (m <= 1.f) {
+		gEtaConOwed = 0.f;
 		return 0;
+	}
 	gPnConNeedH = need;
 	float have = 0.f;
 	if ((bodies > 0.f) && (need > 0.f)) {
@@ -1981,6 +1985,7 @@ int PnConsNeed()
 		have = bodies * wf + bodyBP * (1.f - wf);
 	}
 	gPnConHaveH = have;
+	gEtaConOwed = (need > have) ? ((need - have) * bpc) : 0.f;
 	float bodiesA = 0.f, bodyBPA = 0.f;
 	if (needA > 0.f) {
 		for (uint oi = 0; oi < own.length(); ++oi) {

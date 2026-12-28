@@ -16,12 +16,58 @@ seeds, first plant from 3.2 to 7.8 min; p34 built no plant in it. The Mac runs i
 | plansync33 (d78fdad4) | 0 W 5 L 3 cap behind; m10 576/671, m20 544/1317, m30 735/2155; lost 1.17M/0.44M | 0 W 7 L 1 cap ahead; m10 735/801, m20 1080/1616, m30 868/2583; lost 1.49M/0.73M | lanes off 0 W of 4 (cap, behind): m10 515/556, m20 1050/1089, m30 1312/2270, lost 645k/286k; lanes on 0 W of 4: m10 552/580, m20 899/999, m30 1245/2264, lost 771k/242k |
 | plansync34 (b08f06c0) | 0 W 6 L 2 cap behind; m10 566/746, m20 1011/1295, m30 883/3195; lost 1.55M/0.46M | 0 W 6 L 2 cap (1 ahead); m10 763/867, m20 1145/1699, m30 1001/2919; lost 1.73M/0.89M | lanes off 0 W of 4 (cap, 1 ahead): m10 559/585, m20 991/956, m30 1927/2361, lost 577k/315k; seats under 15 metal/s at m30 11 of 32 |
 | plansync35 (208212ab) | 0 W 7 L 1 cap; m10 650/714, m20 632/1395, m30 568/2684; lost 1.23M/0.40M | 0 W 8 L; m10 841/882, m20 954/1704, m30 411/3743; lost 1.59M/0.71M | 0 W of 4 (cap, behind): m10 749/585, m20 1039/1033, m30 1480/2007, lost 577k/304k; under 15 at m30 10 of 32 |
-| plansync36 (28e4bd16) | running | running | 0 W of 4 (cap, behind): m10 779/542, m20 1046/998, m30 1444/2265, lost 709k/235k; under 15 at m30 14 of 32; kinds of plant by m10 2.06; bombers built 175 (p35 203, p34 230), fighters 372 (531, 343) |
+| plansync36 (28e4bd16) | 0 W 7 L 1 cap; m10 517/751, m20 931/1358, m30 450/2353; lost 1.01M/0.41M | 0 W 7 L 1 cap; m10 645/942, m20 797/1796, m30 1055/3766 | 0 W of 4 (cap, behind): m10 779/542, m20 1046/998, m30 1444/2265, lost 709k/235k; under 15 at m30 14 of 32; kinds of plant by m10 2.06; bombers built 175 (p35 203, p34 230), fighters 372 (531, 343) |
+| plansync37 (567e7339) | 0 W 5 L 3 cap behind, the losses early (minute 21.8-25.1 in four); m10 497/796, m20 597/1523 | 0 W 4 L 4 cap behind; m10 746/955, m20 1009/1696 | 0 W of 4 (cap, 1 ahead): m10 552/601, m20 1075/1026, m30 2112/2213; standing value at the cap 859k/1092k (p36 405k/1175k, p34 747k/759k); under 15 at m30 7 of 32 (p36 14); first plant a hover platform 0 of 32 seats; kinds of plant by m10 2.19; bombers built/lost 212/145, fighters 589/494 |
 
 Reports: Mac `matches/brain-real/report-plansync32.txt`, `report-plansync33.txt`.
 
 Lanes do not help in the 8v8 at +0: better in one seed of four, 20% more metal lost. Frame time 0.42-0.75 ms per AI
 per frame at the worst minute (budget 0.417).
+
+## The first ten minutes at +0 (4v4 Comet vs BARb hard; v0.5.29 as the yardstick, four games each, Mac)
+
+**Instrument trap found here.** The stats gadget's lost and killed metal (`mLostReal`, `mKillReal`, what
+`spendsplit.py` and every "lost a/b" figure on this page print) count an unfinished frame at its full price, and
+count our own reclaims. On a PC 4v4 our side read 13.1k lost by minute 10; finished units lost to an enemy were
+6.7k, and the 42 frames that ended held 638 metal. Every lost figure above this section is inflated on our side by
+frames placed and dropped. Read finished deaths from `BARAI_DEATH built=1` (scratch scripts `deaths10.py`,
+`frames10.py`; not yet a tool).
+
+Finished units lost to the enemy before minute 10, commanders left out: the release 3.2, 7.1, 5.0, 7.7k; plansync37
+4.8, 8.7, 6.2, 8.1k. Killed: the release 5.0, 4.6, 7.0, 4.5k; plansync37 4.1, 4.2, 5.2, 2.9k. So the release trades
+about even with BARb and we trade 1.7 to 1. Almost nothing of either dies in BARb's third of the map.
+
+Where the two builds differ, same total spend (20-25k a team by minute 10):
+
+| | v0.5.29 | plansync37 |
+|---|---|---|
+| light towers standing, minute 4 / 6 / 10 | 10-19 / 18-28 / 30-48 | 2-5 / 7-20 / 18-38 |
+| constructors standing, minute 6 / 10 | 20-29 / 34-58 | 16-22 / 18-35 |
+| extractors standing, minute 10 | 45-50 | 34-44 |
+| metal income, minute 10 | 89-121 | 64-90 |
+| energy income, minute 10 | 1,400-2,500 | 1,000-1,600 |
+| metal banked, minute 6 | 600-1,100 (one game 2,300) | 1,200-2,000 |
+| resurrection bots built by minute 10 | 0.1-0.9k | 1.4-2.3k (0.5-1.2k of them lost) |
+| army metal built by minute 10 | 4.7-6.1k | 5.4-7.3k |
+| frames ended unfinished | 23-31, 8-13 with no attacker | 27-47, 16-33 with no attacker |
+
+Only the planner leaves frames standing unbuilt for 1.5-5 minutes (converters 105-271 s, solars 83-314 s) and drops
+resurrection bots six seconds into their build.
+
+What the plan's own lines say (plansync37, two games): from minute 3-4 three of four seats have light towers as
+every one of their ten best rows and the defence weight at its upper bound of 2, yet 2-5 towers stand at minute 4;
+the plan reads its hands as enough (6.9 held for 3.9 needed) while those rows wait and metal banks. Before the
+first enemy arrives (minute 2-3) the measured attack rate is zero, the defence target is zero and the weight sits at
+its lower bound of 0.35; after it, the defence held is 340-785 metal against a target of 3,600-9,600 and one tower a
+minute is started of 40-50 offered.
+
+Costs the plan does not see, in the order found:
+1. The hands a list needs are sized on the rate metal arrives; metal already banked is not counted, so a seat with
+   500 banked and ten towers owed reads four hands as enough. (Being tried: `bankhands`, PC 4v4 to minute 11.)
+2. The defence weight is bounded at 2 while the defence held is a tenth of its target: the plan weighs defence as a
+   share of spending, the target is a holding. Same question as problem 4 below; his to decide.
+3. A tower's row counts the extractor stream it keeps; it leaves out the raid it kills (the release's towers and
+   army killed 1.2k more of BARb by minute 10) and the constructors and army that die beside an unguarded spot.
 
 ## What is wrong
 
@@ -90,6 +136,9 @@ per frame at the worst minute (budget 0.417).
    standing rules in `ProposePlant` then offer it only plants that cross water (vehicles for the amphibious
    constructor, hover, air, yard): the bot lab is never a candidate after the first 20 seconds. The one game where
    the commander took the bot lab before the rules applied made 710. Both are orders, not prices.
+   **Measured, both rules lifted** (experiment, not kept; four games): 298, 365, 149, 179, bots first in three
+   and the floating hover platform back in the fourth. No better than with the rules, so the first plant's kind is
+   not what spreads these games; its minute is (0.7 to 4.0).
    The Mac's drill is not this game: its idle allies' extractors pen the start (`penned=1` in every run), which
    no change of ours can open; it is dropped from the Mac queue.
 9. **Lanes library on the Mac.** `cpp/src/circuit/SquadNet.inc` includes `<windows.h>` unguarded; the Mac carries
