@@ -1236,6 +1236,22 @@ float LadderRun(Pool@ p, float P, float bank, float bp, float bpMob, float eAvai
 		if ((deferHead > 0.f) && !rCan[c]) {
 			// ...priced as the tech first move prices its own head, at the income the plan has reached by then
 			const int dl = gEtaDeferLab;
+			if ((gEtaDeferPreD > 0) && !PlantLeadsToPool(consumed)) {
+				const int pd = gEtaDeferPreD;
+				if (!gEtaDeferPreOwned) {
+					const float pS = StepSec(pd, Catalog::gCostM[pd], P, bank, gEtaDeferBP1, eAvail);
+					t += pS;
+					eAvail = EbSpend(pS, Catalog::gCostE[pd]);
+					bank = BankAfter(pd, 1, bank);
+				}
+				if (gEtaDeferPreConD > 0) {
+					const float fbp = Catalog::gBuildPower[pd];
+					const float cS = StepSec(gEtaDeferPreConD, Catalog::gCostM[gEtaDeferPreConD], P, bank, (fbp > 1.f) ? fbp : 1.f, eAvail);
+					t += cS;
+					eAvail = EbSpend(cS, Catalog::gCostE[gEtaDeferPreConD]);
+					bank = BankAfter(gEtaDeferPreConD, 1, bank);
+				}
+			}
 			const float lS = StepSec(dl, Catalog::gCostM[dl], P, bank, gEtaDeferBP1, eAvail);
 			t += lS / gEtaDeferSurv;
 			eAvail = EbSpend(lS, Catalog::gCostE[dl]);
@@ -1806,7 +1822,7 @@ float EtaWithN(int d, float gainM, float addBP, bool tech, int k, float firstBP)
 			gEtaDeferConE = Catalog::gCostE[dc];
 		}
 	}
-	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, gEbB, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, gLadderConBP, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f};
+	const array<float> key = {float(tech ? -d : d), P, bank, bp, bpMob, eAvail, gEbB, target, mL, eL, rS, gLadderTierBP, gLadderAddBP, gLadderConRate, gLadderConBP, float(deferLab), (deferLab > 0) ? gEtaDeferHead : 0.f, ((deferLab > 0) && (gEtaDeferPreD > 0) && !PlantLeadsToPool(d)) ? float(gEtaDeferPreD) : 0.f};
 	float tail = -1.f;
 	const int stamp = gEtaSnapOn ? -gSnId : ai.frame;
 	if (gTailAt != stamp) {
@@ -2109,6 +2125,84 @@ float PlanPowerOf(Want@ w, int d)
 // The first move is walked to: a 26-metal claim two minutes down the road is
 // not a 5-second rung, and priced as one it sent every hand across the map
 // while the bank sat full.
+// A LAB OPENS THE ADVANCED POOL ONLY WHEN ITS CONSTRUCTORS BUILD THE BEST EXTRACTOR OUR TREE HAS, or a better
+// converter than our hands do. Every lab the tech proposal offered was walked with the whole pool behind it, and a
+// floating hover platform offered for the offshore extractor its constructor adds read as an advanced lab: the plan
+// with it first reached the target in 1,300 s against 7,500-10,700 without, on a constructor that builds nothing
+// advanced (Isthmus economy game, 12-28: the platform first in ten games of twelve). Such a lab is walked on
+// today's pool; the ground only its constructor reaches is not in the ladder (issues/team-games-12-28.md).
+array<int> gLabOpens;
+int gLabOpensStamp = -1;
+bool LabOpensPool(int d)
+{
+	if ((gLabOpensStamp != gOwnStamp) || (int(gLabOpens.length()) <= Catalog::gDefCount)) {
+		gLabOpensStamp = gOwnStamp;
+		gLabOpens.resize(0);
+		gLabOpens.resize(Catalog::gDefCount + 1);
+	}
+	if (gLabOpens[d] == 0)
+		gLabOpens[d] = LabOpensPoolRaw(d) ? 1 : -1;
+	return gLabOpens[d] > 0;
+}
+
+// WHAT OUR HANDS MUST FIRST STAND TO BUILD THAT LAB WHEN NONE OF THEM CAN: a plant and its constructor. A seat with
+// only its commander had no advanced lab in any plan, so a first plant brought the target no nearer than a wind
+// turbine did and none was built for 16 minutes (Isthmus economy game, 12-28). A plan whose first move is a plant
+// that leads to such a lab has paid for it already.
+int gEtaDeferPreD = 0;
+int gEtaDeferPreConD = -1;
+bool gEtaDeferPreOwned = false;
+array<int> gPlantLeads;
+int gPlantLeadsStamp = -1;
+bool PlantLeadsToPool(int d)
+{
+	if (d <= 0)
+		return false;
+	if ((gPlantLeadsStamp != gOwnStamp) || (int(gPlantLeads.length()) <= Catalog::gDefCount)) {
+		gPlantLeadsStamp = gOwnStamp;
+		gPlantLeads.resize(0);
+		gPlantLeads.resize(Catalog::gDefCount + 1);
+	}
+	if (gPlantLeads[d] != 0)
+		return gPlantLeads[d] > 0;
+	gPlantLeads[d] = -1;
+	const array<int>@ fp = Catalog::gBuildsList[d];
+	for (uint q = 0; (q < fp.length()) && (gPlantLeads[d] < 0); ++q) {
+		const int c = fp[q];
+		if (!Catalog::gAvailable[c] || !Catalog::gMobile[c] || !Catalog::gBuilder[c])
+			continue;
+		const array<int>@ cb = Catalog::gBuildsList[c];
+		for (uint r = 0; r < cb.length(); ++r) {
+			const int l = cb[r];
+			if (Catalog::gAvailable[l] && !Catalog::gMobile[l] && (Catalog::gBuildsList[l].length() > 0) && LabOpensPool(l)) {
+				gPlantLeads[d] = 1;
+				break;
+			}
+		}
+	}
+	return gPlantLeads[d] > 0;
+}
+
+bool LabOpensPoolRaw(int d)
+{
+	const float ceil = BestExtract();
+	const float conv = OwnConvCeil();
+	const array<int>@ prods = Catalog::gBuildsList[d];
+	for (uint p = 0; p < prods.length(); ++p) {
+		const int pd = prods[p];
+		if (!Catalog::gMobile[pd] || !Catalog::gBuilder[pd])
+			continue;
+		const array<int>@ pb = Catalog::gBuildsList[pd];
+		for (uint q = 0; q < pb.length(); ++q) {
+			if ((ceil > 0.f) && Catalog::gAvailable[pb[q]] && (Catalog::gExtractsM[pb[q]] >= ceil))
+				return true;
+		}
+		if (ConvRatioReach(pb) > conv)
+			return true;
+	}
+	return false;
+}
+
 float EtaOfWant(Want@ w, float crewBP = 0.f)
 {
 	if (!EtaRanks(w))
@@ -2125,8 +2219,15 @@ float EtaOfWant(Want@ w, float crewBP = 0.f)
 		// TUNE_TEAM_TECH: handouts already bring part of what the lab saves; it keeps the rest.
 		const float m = TeamTechMul(d, false);
 		const float b = (m < 1.f) ? EtaBaseThisFrame() : 0.f;
-		const float e = EtaWith(d, 0.f, 0.f, true, crewBP);
+		// ...a lab that does not open the pool is a plant, walked as one (its constructors and what they cost): as a
+		// tech row it paid for no constructor and read 140 s sooner than the vehicle plant beside it
+		const bool opens = LabOpensPool(d);
+		const float pe = opens ? ETA_BIG : EtaPlantCons(w, crewBP);
+		gEtaCrewDecided = crewBP > 1.f;
+		const float e = EtaWith(d, 0.f, 0.f, opens, crewBP);
 		r = ((m < 1.f) && (e < b) && (b < ETA_BIG)) ? (w.walkSec + b - (b - e) * m) : (w.walkSec + e);
+		if (!opens && (pe < ETA_BIG))
+			r = pe;
 	} else {
 		r = w.walkSec + EtaWith(d, PlanPowerOf(w, d), 0.f, false, crewBP);
 	}
@@ -2168,7 +2269,7 @@ float EtaPlantShare(int d)
 
 float EtaPlantCons(Want@ w, float crewBP = 0.f)
 {
-	if ((w is null) || (w.def is null) || (w.kind != WK_PLANT))
+	if ((w is null) || (w.def is null) || ((w.kind != WK_PLANT) && (w.kind != WK_TECH)))
 		return ETA_BIG;
 	const int d = int(w.def.id);
 	int conD = -1;

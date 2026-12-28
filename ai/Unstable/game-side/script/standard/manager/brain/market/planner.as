@@ -869,16 +869,96 @@ array<float> gPnBestK(PN_KINDS, 0.f);
 array<float> gPnBestKN(PN_KINDS, 0.f);
 // the advanced lab a plan may take later: the unstarted one that stands soonest, its head the lab and its first
 // constructor at the lab's lathe (eta.as gEtaDeferLab)
+int gDcStamp = -1, gDcLab = 0, gDcPlant = 0, gDcCon = -1;
+bool gDcOwned = false;
+// the cheapest plant, constructor and pool-opening lab our mobile hands lead to, in metal
+void PnDeferChain()
+{
+	if (gDcStamp != gOwnStamp) {
+		gDcStamp = gOwnStamp;
+		gDcLab = 0;
+		gDcPlant = 0;
+		gDcCon = -1;
+		gDcOwned = false;
+		float bestM = -1.f;
+		const array<int>@ own = OwnedDefs();
+		for (uint oi = 0; oi < own.length(); ++oi) {
+			const uint b = uint(own[oi]);
+			if ((gOwnCount[b] <= 0) || !Catalog::gMobile[int(b)] || !Catalog::gBuilder[int(b)])
+				continue;
+			const array<int>@ pl = Catalog::gBuildsList[int(b)];
+			for (uint pi = 0; pi < pl.length(); ++pi) {
+				const int p1 = pl[pi];
+				if (!Catalog::gAvailable[p1] || Catalog::gMobile[p1] || (Catalog::gBuildsList[p1].length() == 0)
+					|| (Catalog::gFloater[p1] && !MapHasWater()))
+					continue;
+				const bool have = gOwnCount[uint(p1)] > 0;
+				const array<int>@ cl = Catalog::gBuildsList[p1];
+				for (uint ci = 0; ci < cl.length(); ++ci) {
+					const int c = cl[ci];
+					if (!Catalog::gAvailable[c] || !Catalog::gMobile[c] || !Catalog::gBuilder[c] || (Catalog::gBuildPower[c] <= 0.f))
+						continue;
+					const array<int>@ ll = Catalog::gBuildsList[c];
+					for (uint li = 0; li < ll.length(); ++li) {
+						const int l2 = ll[li];
+						if (!Catalog::gAvailable[l2] || Catalog::gMobile[l2] || (Catalog::gBuildsList[l2].length() == 0)
+							|| (Catalog::gFloater[l2] && !MapHasWater()) || !LabOpensPool(l2))
+							continue;
+						const float m = (have ? 0.f : Catalog::gCostM[p1]) + Catalog::gCostM[c] + Catalog::gCostM[l2];
+						if ((bestM < 0.f) || (m < bestM)) {
+							bestM = m;
+							gDcLab = l2;
+							gDcPlant = p1;
+							gDcCon = c;
+							gDcOwned = have;
+						}
+					}
+				}
+			}
+		}
+	}
+	if (gDcLab <= 0)
+		return;
+	const int d = gDcLab;
+	float h = EtaHeadSec(d, 0.f);
+	int conD = -1;
+	const array<int>@ fp = Catalog::gBuildsList[d];
+	for (uint q = 0; q < fp.length(); ++q) {
+		if (Catalog::gMobile[fp[q]] && Catalog::gBuilder[fp[q]]
+			&& ((conD < 0) || (Catalog::gCostM[fp[q]] < Catalog::gCostM[conD])))
+			conD = fp[q];
+	}
+	if (conD > 0)
+		h += Catalog::BuildSecondsAt(conD, (Catalog::gBuildPower[d] > 1.f) ? Catalog::gBuildPower[d] : 1.f);
+	if (!(h > 0.f))
+		return;
+	gEtaDeferLab = d;
+	gEtaDeferHead = h;
+	gEtaDeferConBP = (conD > 0) ? Catalog::gBuildPower[conD] : 0.f;
+	gEtaDeferConD = conD;
+	const float bp = (gSnBp > 1.f) ? gSnBp : 1.f;
+	gEtaDeferBP1 = RungBP(d, bp);
+	gEtaDeferSurv = TechSurvival(d, bp);
+	if (gEtaDeferSurv < 0.05f)
+		gEtaDeferSurv = 0.05f;
+	gEtaDeferPreD = gDcPlant;
+	gEtaDeferPreConD = gDcCon;
+	gEtaDeferPreOwned = gDcOwned;
+}
+
 void PnDeferLab()
 {
 	gEtaDeferLab = 0;
+	gEtaDeferPreD = 0;
+	gEtaDeferPreConD = -1;
+	gEtaDeferPreOwned = false;
 	gEtaDeferHead = 0.f;
 	gEtaDeferConBP = 0.f;
 	gEtaDeferConD = -1;
 	float best = ETA_BIG;
 	for (uint i = 0; i < gPn.length(); ++i) {
 		PnProj@ p = gPn[i];
-		if ((p.w.kind != WK_TECH) || ((p.t !is null) && !p.t.IsDead()))
+		if ((p.w.kind != WK_TECH) || ((p.t !is null) && !p.t.IsDead()) || !LabOpensPool(int(p.w.def.id)))
 			continue;
 		const int d = int(p.w.def.id);
 		float h = EtaHeadSec(d, p.crewP);
@@ -904,6 +984,8 @@ void PnDeferLab()
 				gEtaDeferSurv = 0.05f;
 		}
 	}
+	if (gEtaDeferLab == 0)
+		PnDeferChain();
 }
 
 void PnScaleBegin()
@@ -929,11 +1011,15 @@ void PnScaleBegin()
 	gEtaSnapOn = false;
 	if (ai.frame >= gPnBaseChkAt) {
 		gPnBaseChkAt = ai.frame + 30 * SECOND;
+		gLadderTrace = true;
+		gLadderTraceS = "";
 		const float live = EtaWith(0, 0.f, 0.f, false);
+		gLadderTrace = false;
 		AiLog("apex: pn-basechk t=" + ai.teamId + " snap=" + int(gPnEtaBaseN) + " live=" + int(live) + " P=" + formatFloat(gSnP, "", 0, 1)
 			+ "/" + formatFloat(EcoPowerM(), "", 0, 1) + " mInc=" + formatFloat(gSnMInc, "", 0, 1) + " eL=" + int(gSnEL) + " eA=" + int(gSnEA)
 			+ "/" + int(EtaEnergyNet()) + " bank=" + int(gSnBank) + " bp=" + int(gSnBp) + " mob=" + formatFloat(gSnMob, "", 0, 2)
-			+ " owedM=" + int(gPnOwedM) + " owedE=" + int(gPnOwedE) + " incSrc=" + PnIncSrc());
+			+ " owedM=" + int(gPnOwedM) + " owedE=" + int(gPnOwedE) + " incSrc=" + PnIncSrc() + " |" + gLadderTraceS);
+		gLadderTraceS = "";
 	}
 }
 int gPnBaseChkAt = 0;
@@ -5550,6 +5636,14 @@ int gPnReclaimN = 0, gPnReclaimLogAt = 0;
 float PnReclaimV(CCircuitUnit@ unit, Want@ &out rw)
 {
 	@rw = ProposeStep(9, unit);
+	if ((rw !is null) && (rw.kind == WK_RECLAIM) && (rw.def !is null) && PnBuysDef(int(rw.def.id)))
+		@rw = null;   // retired and bought again
+	// ...or the wall that pens a unit of ours (step 11), whichever is worth more: only the election offered it, so
+	// under the planner a commander walled in by its own wind turbines never ate one (Isthmus economy game, 12-28)
+	Want@ pw = ProposeStep(11, unit);
+	if ((pw !is null) && (pw.kind == WK_RECLAIM) && (pw.def !is null)
+		&& ((rw is null) || (rw.kind != WK_RECLAIM) || (rw.def is null) || (pw.value > rw.value)))
+		@rw = pw;
 	if ((rw is null) || (rw.kind != WK_RECLAIM) || (rw.def is null) || (rw.value <= 0.f))
 		return 0.f;
 	const int g = int(Brain::ECONOMY);
@@ -6473,7 +6567,7 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		{
 			Want@ rw;
 			const float rv = PnReclaimV(unit, rw);
-			if ((rv > s) && (rv >= PnHandV(unit)) && !PnBuysDef(int(rw.def.id))) {
+			if ((rv > s) && (rv >= PnHandV(unit))) {
 				IUnitTask@ rt = ExecuteWant(unit, rw);
 				if (rt !is null) {
 					++gPnReclaimN;

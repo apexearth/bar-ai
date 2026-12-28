@@ -529,12 +529,28 @@ int gTechDiagAt = 0;
 // The cheapest plant this builder can make whose products reach a better
 // extractor or a better converter than anything we own -- the first move the
 // tech ladder is measured with. 0 when there is none.
+// THE CEILING A TECH LAB MUST BEAT IS WHAT THE ASKER ALREADY BUILDS, not only what our plants' constructors do: with
+// no plant standing that read 0, every basic lab's constructors beat it, the cheapest (the floating hover platform)
+// was offered as the tech step and the ladder credited it with the whole advanced pool (lab@78 s then an advanced
+// extractor at 91 s on 21 metal/s). The commander walked into the water for it in every Isthmus economy game, and a
+// vehicle plant 10% built was left for it (12-28).
+float AskerCeil(CCircuitUnit@ unit)
+{
+	float c = PlantCeil();
+	const array<int>@ b = (unit !is null) ? Catalog::BuildsOf(int(unit.circuitDef.id)) : null;
+	for (uint i = 0; (b !is null) && (i < b.length()); ++i) {
+		if (Catalog::gAvailable[b[i]] && (Catalog::gExtractsM[b[i]] > c))
+			c = Catalog::gExtractsM[b[i]];
+	}
+	return c;
+}
+
 int CheapestAdvancedPlant(CCircuitUnit@ unit)
 {
 	const array<int>@ builds = Catalog::BuildsOf(int(unit.circuitDef.id));
 	if (builds is null)
 		return 0;
-	const float ownCeil = PlantCeil();
+	const float ownCeil = AskerCeil(unit);
 	const float ownConv = OwnConvCeil();
 	int best = 0;
 	for (uint i = 0; i < builds.length(); ++i) {
@@ -699,7 +715,7 @@ Want@ ProposeTech(CCircuitUnit@ unit)
 	// Dedup is PER DEF: a T1 rebuild in flight must not zero the T2 lab's
 	// price.
 	const int uid = int(unit.circuitDef.id);
-	const float ownCeil = PlantCeil();   // our own production, not a gifted hand
+	const float ownCeil = AskerCeil(unit);   // our own production and the asker's own list, not a gifted hand
 	// Best mobility among owned ceiling-reaching cons: a plant whose con
 	// flies (T2 air) is an upgrade even when extraction reach ties.
 	float ownMob = 0.f;

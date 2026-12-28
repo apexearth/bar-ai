@@ -70,7 +70,17 @@ per frame at the worst minute (budget 0.417).
    it is released and restarted every tick (`released=1-3`, `starts=2-4`). Where the platform does get framed
    (9.7-12.3 min on the Mac, 5.1-7.8 on the PC) income grows after it. The good games (395-487 at minute 20) stand a
    vehicle plant at 3.2-3.8 min. The Mac's drill also pens the seat with allied extractors (`penned=1`), the PC
-   game does not (`penned=0`). Not fixed. This is what makes single economy games unreadable.
+   game does not (`penned=0`). This is what makes single economy games unreadable.
+   **Cause found (PC, `pn-basechk` now prints the ladder's walk):** with no plant standing the tech proposal's
+   ceiling read 0, so every basic lab counted as a tech lab, the cheapest was offered, and with a water unlock the
+   floating hover platform stayed on offer after that was closed. A tech row is walked with the whole advanced pool
+   behind it, so the plan read `lab@78 armmohox1@91` (an advanced extractor 91 s in, on 21 metal/s) and reached its
+   target in 1,000-3,200 s with the platform against 7,500-10,700 without. Every row is scored against that base,
+   which flips between the two readings as the platform's task starts and dies, and a vehicle plant 10% built was
+   left at `sv=0.32` in one of them. Three more faults sat under it: the pen watch's 48-elmo stillness missed a
+   commander pacing a 56-elmo pocket of its own wind turbines; the wall a penned unit names was offered only to
+   the old election, never to the plan's hands; and a wall once spared a second after the verdict is never asked
+   again. The ladder still has no rung for ground only one lab's constructor reaches (offshore extractors).
 9. **Lanes library on the Mac.** `cpp/src/circuit/SquadNet.inc` includes `<windows.h>` unguarded; the Mac carries
    its own patch.
 

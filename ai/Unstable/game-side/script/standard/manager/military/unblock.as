@@ -676,6 +676,20 @@ void PenDiag()
 		+ " shut=" + gPenShut + " not-penned=" + gPenOpen + " blind=" + gPenBlind);
 }
 
+// STANDING STILL IS NOT HAVING WALKED: the distance the move test below asks of a free unit in its wait. A fixed 48
+// elmos read a commander pacing a 56-elmo pocket of its own wind turbines as moving, and it was never tested: 80
+// stuck re-elections and 13 metal/s at minute 20 (Isthmus economy game, 12-28).
+float WalkBar(const CCircuitUnit@ u)
+{
+	if (PennedBefore(u.id))
+		return UNBLOCK_REACH * 0.5f;
+	const int wait = int(ai.GetTunable("apex_unblock_test_wait", float(UNBLOCK_TEST_WAIT)));
+	float walked = 0.5f * Catalog::gSpeed[int(u.circuitDef.id)] * float(wait) / float(SECOND);
+	if (walked > UNBLOCK_REACH * 0.5f)
+		walked = UNBLOCK_REACH * 0.5f;
+	return (walked < UNBLOCK_EPS) ? UNBLOCK_EPS : walked;
+}
+
 void UpdateUnblock()
 {
 	SweepPenVerdicts();
@@ -712,7 +726,7 @@ void UpdateUnblock()
 		// Confined, not motionless, once a unit has been penned: a two-cell pocket lets it shuffle 170
 		// elmos, and at UNBLOCK_EPS that reset the clock for 8.5 minutes (10-12 watch game, commander
 		// re-penned). For everything else the wide circle tested working builders and home pools.
-		if (at.distance2D(gPenPos[i]) > (PennedBefore(u.id) ? UNBLOCK_REACH : UNBLOCK_EPS)) {
+		if (at.distance2D(gPenPos[i]) > (PennedBefore(u.id) ? UNBLOCK_REACH : WalkBar(u))) {
 			gPenPos[i] = at;
 			gPenMoved[i] = frame;
 			continue;
@@ -734,7 +748,7 @@ void UpdateUnblock()
 		return;
 	CCircuitUnit@ c = ai.GetTeamUnit(gCandId);
 	if ((c !is null) && (c.GetPos(frame).distance2D(gCandAt)
-			<= (PennedBefore(c.id) ? UNBLOCK_REACH : UNBLOCK_EPS))) {
+			<= (PennedBefore(c.id) ? UNBLOCK_REACH : WalkBar(c)))) {
 		if (StartMoveTest(c, gCandAt))
 			gNextProbe = frame + int(ai.GetTunable("apex_unblock_period", float(UNBLOCK_PROBE_PERIOD)));
 		else
@@ -761,13 +775,7 @@ void UpdateMoveTests()
 		const AIFloat3 at = u.GetPos(frame);
 		// Half the walk a free unit makes in the wait, up to half the ordered distance: inside a two-cell
 		// pocket a penned unit covers more than UNBLOCK_EPS and read as free.
-		float walked = 0.5f * Catalog::gSpeed[int(u.circuitDef.id)] * float(wait) / float(SECOND);
-		if (walked > UNBLOCK_REACH * 0.5f)
-			walked = UNBLOCK_REACH * 0.5f;
-		if (walked < UNBLOCK_EPS)
-			walked = UNBLOCK_EPS;
-		if (PennedBefore(gTestId[i]))
-			walked = UNBLOCK_REACH * 0.5f;
+		const float walked = WalkBar(u);
 		if (at.distance2D(gTestFrom[i]) > walked) {
 			MarkPenMoved(gTestId[i], at);   // it walked; it was parked, not penned
 			DropTest(i);
