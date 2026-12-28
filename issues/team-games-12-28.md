@@ -4,34 +4,53 @@ Branch `brain-exp-plansync`. What the team games show, with the evidence, and wh
 
 ## Standing
 
-- Mac, 4v4 Comet +0, d70fd36f (learned army off): 0 wins of 8 against BARb hard, 0 of 8 against v0.5.29 (7 lost, 1 at
-  the cap behind). Team income ours/theirs against BARb: m10 556/717, m20 597/1476, m30 505/2019; metal lost
-  1.21M/0.34M. Report: Mac `matches/brain-real/report-plansync32.txt` (copy in `matches/eco/`).
-- Mac, 8v8 Supreme Isthmus +0 against BARb hard, d78fdad4, one game each: lanes off, behind at the cap (income m10
-  110/137, m20 230/304, m30 350/712); lanes on, behind at the cap but income ahead (192/142, 282/219, 539/517).
+Mac, all at +0, learned army off. No win in 41 games across two builds.
+
+| Build | 4v4 Comet vs BARb hard | 4v4 Comet vs v0.5.29 | 8v8 Isthmus vs BARb hard |
+|---|---|---|---|
+| plansync32 (d70fd36f) | 0 W 8 L; income m10 556/717, m20 597/1476 | 0 W 7 L 1 cap; m10 716/978, m20 857/1911 | 1 game, lost at 39 min |
+| plansync33 (d78fdad4) | 0 W 5 L 3 cap behind; m10 576/671, m20 544/1317, m30 735/2155; lost 1.17M/0.44M | 0 W 7 L 1 cap ahead; m10 735/801, m20 1080/1616, m30 868/2583; lost 1.49M/0.73M | lanes off 0 W of 4 (cap, behind): m10 515/556, m20 1050/1089, m30 1312/2270, lost 645k/286k; lanes on 0 W of 4: m10 552/580, m20 899/999, m30 1245/2264, lost 771k/242k |
+| plansync34 (b08f06c0) | queued | queued | queued |
+
+Reports: Mac `matches/brain-real/report-plansync32.txt`, `report-plansync33.txt`.
+
+Lanes do not help in the 8v8 at +0: better in one seed of four, 20% more metal lost. Frame time 0.42-0.75 ms per AI
+per frame at the worst minute (budget 0.417).
 
 ## What is wrong
 
-1. **Plants of many kinds.** 8v8 watch (b469aa20, ours +50): plants took 19-37% of our seats' metal by minute 10,
-   BARb's 4-10%; 3.25 kinds a seat against 1.25. After a389c498, same seed: 17% and 2.88 kinds. Still open: every
-   seat starts an air plant between minutes 2 and 6. The plan's row is valued on the air constructors (`con=0.61`)
-   and on a metal bank standing near full at minute 4 while energy is owed (`bank=999/1350`, `owedE=6155`).
-2. **Rez bots walk to the enemy.** 4v4 Comet against BARb (plansync32 s1): 11 rez bots lost by minute 10, at
-   forward fraction 0.47-0.78, 29% of the mobile metal lost. Their price counts repair of the army at the army gap
-   (`rezlife-stat medic=18912` for a 130-metal bot at minute 6) and a life of 900 s until the first one dies; the
-   medic rule stations them at the army's front (`ffFront=0.8`). Not changed.
-3. **A seat overrun never grows again.** Mac plansync24 against BARb s7, seat 1: held spots 26 -> 0 from minute 6;
-   army's share of spending rose 0.28 -> 0.70 and economy's fell to 0.12-0.16 on 5-13 metal/s. Lanes lending is the
-   candidate answer; not measured in 4v4.
-4. **Eco seat.** 8v8 watch: the eco seat had 51% of its metal in build power by minute 20 (93 constructors and 47
-   turrets built, 120 metal/s at +50), 173 scout bots from its old lab's spam line. After a389c498: 34%, 168
-   metal/s. The spam line on an eco seat is not changed.
-5. **No anti-nuke.** 8v8 watch at minute 26: 2 of our 8 seats had one, 6 of BARb's 8. After a389c498: 5 of 8 by
-   minute 25.
-6. **Unfinished frames removed.** 41 frames across four seats by minute 10 in the 4v4 (`frame-orphan ... done=0.00`).
+1. **The front collapses.** In most 8v8s three to five of our eight seats fall under 10 metal/s by minute 20-30 and
+   never stand an advanced plant; BARb's seats rarely fall under 11. We lose 2-3 times the metal BARb does. PC 8v8
+   (b08f06c0, ours +50): 61k of the 93k metal of finished units lost by minute 20 died on their half of the map.
+   Whole game: 674 scout bots, 360 pawns and 108 rovers died, most to their T2 (Sumo, Thud, Grunt); 137 fighters
+   and 48 bombers. Not changed. Two feeds are known:
+   - the scout line on the eco seats' first lab (a named play of his, 10-24): 440 of the 675 scout bots came from
+     the two eco seats, about 9k metal, for 0-260 metal killed by minute 20. A question for him, not changed.
+   - pawns are ordered for the raid pack's gap after the army target is met (`prodrank ... gap=0 ... armpw ...
+     G702`): the gap is the pack wanted less the raiders alive, so it reopens as they die, at their cost, with
+     nothing for what the raid takes. The stored record does not condemn pawns (0.69 damage dealt over own health
+     in 8,571 deaths, bar 0.53; 0.43 in this game, 0.29 against T2). Not changed.
+2. **Plants of many kinds.** 8v8 watch (b469aa20, ours +50): plants took 19-37% of our seats' metal by minute 10,
+   BARb's 4-10%; 3.25 kinds a seat against 1.25. b08f06c0, same seed: 15% and 2.00 kinds (BARb 17% and 1.5).
+   Unproven until the Mac's +0 games. Mac p33 4v4s: an air plant by minute 15 on 37 of 64 seats.
+3. **Rez bots walk to the enemy.** 4v4 Comet against BARb (plansync32 s1): 11 rez bots lost by minute 10 at forward
+   fraction 0.47-0.78, 29% of the mobile metal lost; PC 8v8: 57 lost by minute 20 (7.4k metal). Their price counts
+   repair of the army at the army gap (`rezlife-stat medic=18912` for a 130-metal bot at minute 6) and a life of
+   900 s until the first one dies; the medic rule stations them at the army's front (`ffFront=0.8`). Not changed.
+4. **A seat overrun never grows again.** Mac plansync24 against BARb s7, seat 1: held spots 26 -> 0 from minute 6;
+   army's share of spending rose 0.28 -> 0.70 and economy's fell to 0.12-0.16 on 5-13 metal/s. Not changed.
+5. **Eco seat.** One eco seat a game in the Mac 8v8s (two in the PC games); none in a 4v4. At +0 it makes 40-87
+   metal/s at minute 30, usually among our top two and level with BARb's best seat. PC watch: 51% of its metal in
+   build power by minute 20; after a389c498 34%.
+6. **No anti-nuke.** 8v8 watch at minute 26: 2 of our 8 seats had one, 6 of BARb's 8. After a389c498: 5 to 7 of 8
+   by minute 25 in three PC games.
+7. **Unfinished frames removed.** 41 frames across four seats by minute 10 in the 4v4 (`frame-orphan ... done=0.00`).
    Most hold no metal; the stats line counts them at full cost. Not looked into.
+8. **Lanes library on the Mac.** `cpp/src/circuit/SquadNet.inc` includes `<windows.h>` unguarded; the Mac carries
+   its own patch.
 
 ## Instruments
 
-`tools/seatcounts.py`, `tools/spendsplit.py` (both sides, per seat); contract checks: share of metal in plants by
-minute 10, kinds of plant by minute 10, share of metal in build power by minute 20, no anti-nuke by minute 25.
+`tools/seatcounts.py`, `tools/spendsplit.py` (both sides, per seat); `tools/record.py <match>` (deaths by type and
+killer); contract checks: share of metal in plants by minute 10, kinds of plant by minute 10, share of metal in
+build power by minute 20, no anti-nuke by minute 25.
