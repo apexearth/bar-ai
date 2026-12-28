@@ -30,7 +30,9 @@ alone (our mobile deaths with no armed friend within 400), still (our mobile
 deaths that moved under 40 elmos in the last 3 s), contacted (our mobile units
 that came within weapon reach of theirs), trickle (of those, arrivals later than
 window_s after the first), nofire (our dead that never damaged an enemy),
-first_kill_s, first_loss_s, killed:<def>, lost:<def>. `judge` re-reads a run
+first_kill_s, first_loss_s, killed:<def>, lost:<def>, started:<def> (planner
+starts), placed:<def> (frames of ours put down, any build path; an economy
+drill spawns a base with enemy "none" and expects on these). `judge` re-reads a run
 with the current file's expect. Runs land in matches/scenario-dev/.
 """
 from __future__ import annotations
@@ -197,6 +199,11 @@ def parse(text: str) -> dict:
                 m = re.search(r" starts [a-z]+:([a-z0-9_]+)", line)
                 if m:
                     k = "started:" + m.group(1)
+                    d["started"][k] = d["started"].get(k, 0) + 1
+            if tag == "placed" and " t=0 " in line:
+                m = re.search(r" placed t=0 ([a-z0-9_]+) ", line)
+                if m:
+                    k = "placed:" + m.group(1)
                     d["started"][k] = d["started"].get(k, 0) + 1
             if tag == "order-src":
                 m = re.search(r" fightwalk=(\d+)/", line)
