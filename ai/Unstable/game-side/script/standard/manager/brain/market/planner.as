@@ -1002,6 +1002,8 @@ void PnPriceIn(PnProj@ p)
 		float ag = (p.w.kind == WK_NANO) ? PnNanoArmyGain(p.w) : PnArmyGain(int(p.w.def.id));
 		gPnSelfId = -1;
 		gPnArmyCap += ownRun;
+		if ((ag > 0.f) && (p.w.kind != WK_NANO) && ((p.t is null) || p.t.IsDead()) && !Catalog::gMobile[int(p.w.def.id)])
+			ag *= PnPlantFedE(int(p.w.def.id));
 		const float ag0 = ag;
 		float headT = 0.f;
 		// ARMY THAT COMES LATE IS WORTH LESS NOW: a plant makes nothing until the economy has stood it, so its army is
@@ -4572,6 +4574,41 @@ float PnShortShare()
 	}
 	gPnShort = u;
 	return u;
+}
+
+// A LINE WITH NO ENERGY TO RUN ON MAKES NO ARMY: the lab was credited a fed line's army at second 6, the commander
+// left his first solar for it, the lab took the starting bank and every frame after it waited on 25 E/s. 74% of the
+// first four minutes stalled and 6.6 metal a second at minute 4, against 0-30% and 15-28 where a solar or an
+// extractor stood first (Mac, 12 six-minute economy games, 12-27). The share of its cheapest unit's draw that is
+// free once the plant's own bill has left the bank.
+int gPnPlantFedAt = 0;
+float PnPlantFedE(int d)
+{
+	const array<int>@ pr = Catalog::BuildsOf(d);
+	float draw = -1.f;
+	for (uint q = 0; q < pr.length(); ++q) {
+		const int pd = pr[q];
+		if (!Catalog::gMobile[pd] || !Catalog::gAvailable[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (Catalog::gCostE[pd] <= 0.f))
+			continue;
+		const float e = Catalog::gBuildPower[d] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
+		if ((draw < 0.f) || (e < draw))
+			draw = e;
+	}
+	if (draw <= 0.f)
+		return 1.f;
+	const float lkR = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float lk = (lkR > 1.f) ? lkR : 30.f;
+	const float bank = Eco::ECur() - gPnOwedE;
+	const float own = Catalog::gCostE[d];
+	const float taken = (bank > 0.f) ? ((bank < own) ? bank : own) : 0.f;
+	const float free = PnENet() - taken / lk;
+	const float fed = (free <= 0.f) ? 0.f : ((free >= draw) ? 1.f : (free / draw));
+	if ((fed < 1.f) && (ai.frame >= gPnPlantFedAt)) {
+		gPnPlantFedAt = ai.frame + 10 * SECOND;
+		AiLog(Factory::T() + "apex: pn-plant-fed t=" + ai.teamId + " " + Catalog::Def(d).GetName() + " fed=" + formatFloat(fed, "", 0, 2)
+			+ " free=" + formatFloat(free, "", 0, 1) + " draw=" + formatFloat(draw, "", 0, 1) + " bank=" + int(bank) + " own=" + int(own));
+	}
+	return fed;
 }
 
 // A PLANT IS RANKED ON ITS ARMY AND ON THE CONSTRUCTORS IT ADDS (PnScaleOne), AND A HAND SCORES IT ON BOTH: scored on
