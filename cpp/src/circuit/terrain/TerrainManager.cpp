@@ -661,6 +661,37 @@ AIFloat3 CTerrainManager::GetBusPos(CCircuitDef* facDef, const AIFloat3& pos, in
 	return pos;
 }
 
+bool CTerrainManager::SiteSafe(CCircuitDef* cdef, const AIFloat3& pos)
+{
+	if (circuit->GetThreatMap()->GetBuilderThreatAt(pos) > THREAT_MIN) {
+		++siteStat.threat;
+		return false;
+	}
+	if (!CanBeBuiltAt(cdef, pos)) {
+		++siteStat.ground;
+		return false;
+	}
+	return true;
+}
+
+bool CTerrainManager::SiteOpen(CCircuitDef* cdef, UnitDef* unitDef, CMap* map, const AIFloat3& pos, int facing,
+		const TerrainPredicate* preTest)
+{
+	if ((preTest != nullptr) && !(*preTest)(pos)) {
+		++siteStat.task;
+		return false;
+	}
+	if (!map->IsPossibleToBuildAt(unitDef, pos, facing)) {
+		++siteStat.engine;
+		return false;
+	}
+	if (ZoneRefuses(cdef, pos, facing)) {
+		++siteStat.zone;
+		return false;
+	}
+	return true;
+}
+
 AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
 		float searchRadius, int facing, bool isIgnore, bool isHighRes)
 {
@@ -729,12 +760,13 @@ AIFloat3 CTerrainManager::FindBuildSite(CCircuitDef* cdef, const AIFloat3& pos,
 		int2 s1(cornerX1 + ofs[so].dx, cornerZ1 + ofs[so].dy);
 		int2 s2(    s1.x + xsize,          s1.y + zsize);
 		if (!blockingMap.IsInBounds(s1, s2) || !isOpenSite(s1, s2)) {
+			++siteStat.taken;
 			continue;
 		}
 
 		probePos.x = (s1.x + s2.x) * SQUARE_SIZE;
 		probePos.z = (s1.y + s2.y) * SQUARE_SIZE;
-		if (CanBeBuiltAtSafe(cdef, probePos) && ((preTest == nullptr) || (*preTest)(probePos)) && map->IsPossibleToBuildAt(unitDef, probePos, facing) && !ZoneRefuses(cdef, probePos, facing)) {
+		if (SiteSafe(cdef, probePos) && SiteOpen(cdef, unitDef, map, probePos, facing, preTest)) {
 			probePos.y = map->GetElevationAt(probePos.x, probePos.z);
 			if (predicate(probePos)) {
 				return probePos;
@@ -1446,12 +1478,13 @@ AIFloat3 CTerrainManager::FindBuildSiteLow(CCircuitDef* cdef, const AIFloat3& po
 			int2 s1(cornerX1 + ofs[so].dx, cornerZ1 + ofs[so].dy);
 			int2 s2(    s1.x + xsize,          s1.y + zsize);
 			if (!blockingMap.IsInBounds(s1, s2) || !isOpenSite(s1, s2)) {
+				++siteStat.taken;
 				continue;
 			}
 
 			probePos.x = (s1.x + s2.x) * SQUARE_SIZE;
 			probePos.z = (s1.y + s2.y) * SQUARE_SIZE;
-			if (CanBeBuiltAtSafe(cdef, probePos) && ((preTest == nullptr) || (*preTest)(probePos)) && map->IsPossibleToBuildAt(unitDef, probePos, facing) && !ZoneRefuses(cdef, probePos, facing)) {
+			if (SiteSafe(cdef, probePos) && SiteOpen(cdef, unitDef, map, probePos, facing, preTest)) {
 				probePos.y = map->GetElevationAt(probePos.x, probePos.z);
 				if (predicate(probePos)) {
 					return probePos;
@@ -1536,7 +1569,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMask(CCircuitDef* cdef, const AIFloat3&
 																										\
 		probePos.x = (s1.x + s2.x) * SQUARE_SIZE;														\
 		probePos.z = (s1.y + s2.y) * SQUARE_SIZE;														\
-		if (!CanBeBuiltAtSafe(cdef, probePos)) {														\
+		if (!SiteSafe(cdef, probePos)) {														\
 			continue;																					\
 		}																								\
 																										\
@@ -1546,10 +1579,11 @@ AIFloat3 CTerrainManager::FindBuildSiteByMask(CCircuitDef* cdef, const AIFloat3&
 		blockingMap.Bound(m1, m2);																		\
 		om = m1 - om;																					\
 		if (!testName(m1, m2, om)) {																	\
+			++siteStat.taken;	\
 			continue;																					\
 		}																								\
 																										\
-		if (((preTest == nullptr) || (*preTest)(probePos)) && map->IsPossibleToBuildAt(unitDef, probePos, facing) && !ZoneRefuses(cdef, probePos, facing)) {	\
+		if (SiteOpen(cdef, unitDef, map, probePos, facing, preTest)) {	\
 			probePos.y = map->GetElevationAt(probePos.x, probePos.z);									\
 			if (predicate(probePos)) {																	\
 				return probePos;																		\
@@ -1660,7 +1694,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMaskLow(CCircuitDef* cdef, const AIFloa
 																												\
 		probePos.x = (low.x * 2 + 1) * SQUARE_SIZE * GRID_RATIO_LOW;											\
 		probePos.z = (low.y * 2 + 1) * SQUARE_SIZE * GRID_RATIO_LOW;											\
-		if (!CanBeBuiltAtSafe(cdef, probePos)) {																\
+		if (!SiteSafe(cdef, probePos)) {																\
 			continue;																							\
 		}																										\
 																												\
@@ -1674,7 +1708,7 @@ AIFloat3 CTerrainManager::FindBuildSiteByMaskLow(CCircuitDef* cdef, const AIFloa
 																												\
 			probePos.x = (s1.x + s2.x) * SQUARE_SIZE;															\
 			probePos.z = (s1.y + s2.y) * SQUARE_SIZE;															\
-			if (!CanBeBuiltAtSafe(cdef, probePos)) {															\
+			if (!SiteSafe(cdef, probePos)) {															\
 				continue;																						\
 			}																									\
 																												\
@@ -1684,10 +1718,11 @@ AIFloat3 CTerrainManager::FindBuildSiteByMaskLow(CCircuitDef* cdef, const AIFloa
 			blockingMap.Bound(m1, m2);																			\
 			om = m1 - om;																						\
 			if (!testName(m1, m2, om)) {																		\
+				++siteStat.taken;	\
 				continue;																						\
 			}																									\
 																												\
-			if (((preTest == nullptr) || (*preTest)(probePos)) && map->IsPossibleToBuildAt(unitDef, probePos, facing) && !ZoneRefuses(cdef, probePos, facing)) {		\
+			if (SiteOpen(cdef, unitDef, map, probePos, facing, preTest)) {		\
 				probePos.y = map->GetElevationAt(probePos.x, probePos.z);										\
 				if (predicate(probePos)) {																		\
 					return probePos;																			\

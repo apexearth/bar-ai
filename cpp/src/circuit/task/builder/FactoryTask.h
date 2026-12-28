@@ -35,9 +35,23 @@ public:
 private:
 	virtual void FindBuildSite(CCircuitUnit* builder, const springai::AIFloat3& pos, float searchRadius) override;
 	// One placement attempt at a given self-clearance; false means no facing
-	// could be placed. Run twice, the second time with the clearance dropped.
-	bool TryBuildSite(CCircuitUnit* builder, const springai::AIFloat3& pos,
-			float searchRadius, float selfBar, const springai::AIFloat3& builderPos);
+	// could be placed. Run twice, the second time on the ground under the builder.
+	struct SStanding {
+		static constexpr float BIN = 256.f;
+		struct SBody { float x, z, half; };
+		struct SDoor { SBody body; float fx, fz; };
+		std::vector<std::vector<SBody>> bins;
+		std::vector<SDoor> doors;
+		float x0 = 0.f, z0 = 0.f, maxHalf = 0.f;
+		int dim = 0;
+		// 0 unasked, 1 open, 2 refused, by footprint turn: cells the builder reaches off every street, and cells the
+		// engine would build on (its answer does not depend on the facing beyond the footprint's turn)
+		mutable std::vector<char> ground[2], engine[2];
+		int Bin(float v, float from) const { return std::max(0, std::min(dim - 1, int((v - from) / BIN))); }
+	};
+	SStanding GatherStanding(const springai::AIFloat3& pos, float searchRadius) const;
+	bool TryBuildSite(CCircuitUnit* builder, const springai::AIFloat3& pos, float searchRadius,
+			float selfClear, bool underfoot, const springai::AIFloat3& builderPos, const SStanding& standing);
 
 	virtual bool Load(std::istream& is) override;
 	virtual void Save(std::ostream& os) const override;

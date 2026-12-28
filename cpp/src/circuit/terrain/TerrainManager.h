@@ -38,6 +38,12 @@ class CCircuitUnit;
 class CTerrainManager final {  // <=> RAI's cBuilderPlacement
 public:
 	using TerrainPredicate = std::function<bool (const springai::AIFloat3& p)>;
+	// Cells of the site searches since the last clear, by the first test that refused each.
+	struct SSiteStat {
+		int taken = 0, threat = 0, ground = 0, task = 0, engine = 0, zone = 0;
+		int self = 0, sense = 0, lane = 0, door = 0, lava = 0, reach = 0;  // parts of task
+	};
+	SSiteStat siteStat;
 
 	CTerrainManager(CCircuitAI* circuit, terrain::CTerrainData* terrainData);
 	~CTerrainManager();
@@ -106,6 +112,10 @@ public:
 //	springai::AIFloat3 FindSpringBuildSite(CCircuitDef* cdef, const springai::AIFloat3& pos, float searchRadius, int facing);
 	void DoLineOfDef(const springai::AIFloat3& start, const springai::AIFloat3& end, CCircuitDef* buildDef,
 			std::function<void (const springai::AIFloat3& pos, CCircuitDef* buildDef)> exec) const;  // FillRowOfBuildPos
+
+	bool SiteSafe(CCircuitDef* cdef, const springai::AIFloat3& pos);
+	bool SiteOpen(CCircuitDef* cdef, springai::UnitDef* unitDef, CMap* map, const springai::AIFloat3& pos, int facing,
+			const TerrainPredicate* preTest);
 
 	const SBlockingMap& GetBlockingMap();
 	bool IsZoneAlly(const springai::AIFloat3& pos) const;

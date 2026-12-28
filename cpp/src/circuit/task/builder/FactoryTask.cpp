@@ -92,20 +92,66 @@ void CBFactoryTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, fl
 	// a factory that can only stand here still stands here.
 	const float selfClear = SelfClearance(builder, buildDef);
 	const AIFloat3 builderPos = builder->GetPos(circuit->GetLastFrame());
-	if (!TryBuildSite(builder, pos, searchRadius, selfClear, builderPos)
+	circuit->GetTerrainManager()->siteStat = {};
+	const SStanding standing = GatherStanding(pos, searchRadius);
+	if (!TryBuildSite(builder, pos, searchRadius, selfClear, false, builderPos, standing)
 		&& (selfClear > 0.f))
 	{
-		TryBuildSite(builder, pos, searchRadius, 0.f, builderPos);
+		TryBuildSite(builder, pos, searchRadius, selfClear, true, builderPos, standing);
 	}
 }
 
+// Nothing moves within a frame: the friendly buildings are read once a search, not once a cell.
+CBFactoryTask::SStanding CBFactoryTask::GatherStanding(const AIFloat3& pos, float searchRadius) const
+{
+	CCircuitAI* circuit = manager->GetCircuit();
+	const float reach = searchRadius + 1000.f;   // the longest door and lane tested from the outermost cell
+	SStanding st;
+	st.x0 = pos.x - reach;
+	st.z0 = pos.z - reach;
+	st.dim = int(reach * 2.f / SStanding::BIN) + 1;
+	st.bins.resize(st.dim * st.dim);
+	circuit->UpdateFriendlyUnits();
+	auto& units = circuit->GetCallback()->GetFriendlyUnitsIn(pos, reach);
+	for (springai::Unit* u : units) {
+		auto [cand, isTeam] = circuit->GetTeamOrAllyUnit(u);
+		CCircuitDef* cd = (cand == nullptr) ? nullptr : cand->GetCircuitDef();
+		if ((cd == nullptr) || cd->IsMobile()) {
+			continue;
+		}
+		SStanding::SBody b;
+		const AIFloat3& up = cand->GetPos(circuit->GetLastFrame());
+		b.x = up.x;
+		b.z = up.z;
+		b.half = std::max(cd->GetDef()->GetXSize(), cd->GetDef()->GetZSize()) * SQUARE_SIZE * 0.5f;
+		st.maxHalf = std::max(st.maxHalf, b.half);
+		const int bx = utils::clamp(int((b.x - st.x0) / SStanding::BIN), 0, st.dim - 1);
+		const int bz = utils::clamp(int((b.z - st.z0) / SStanding::BIN), 0, st.dim - 1);
+		st.bins[bz * st.dim + bx].push_back(b);
+		if (cd->IsBuilder()) {
+			SStanding::SDoor d{b, 0.f, 0.f};
+			switch (u->GetBuildingFacing()) {
+				default:
+				case UNIT_FACING_SOUTH: d.fz = 1.f; break;
+				case UNIT_FACING_EAST:  d.fx = 1.f; break;
+				case UNIT_FACING_NORTH: d.fz = -1.f; break;
+				case UNIT_FACING_WEST:  d.fx = -1.f; break;
+			}
+			st.doors.push_back(d);
+		}
+	}
+	utils::free(units);
+	return st;
+}
+
+// underfoot: only the ground the first attempt left out, within selfClear of the builder.
 bool CBFactoryTask::TryBuildSite(CCircuitUnit* builder, const AIFloat3& pos,
-		float searchRadius, float selfBar, const AIFloat3& builderPos)
+		float searchRadius, float selfClear, bool underfoot, const AIFloat3& builderPos, const SStanding& standing)
 {
 	CCircuitAI* circuit = manager->GetCircuit();
 	CMap* map = circuit->GetMap();
-	auto clearsBuilder = [selfBar, &builderPos](const AIFloat3& p) {
-		return (selfBar <= 0.f) || (p.SqDistance2D(builderPos) >= SQUARE(selfBar));
+	auto clearsBuilder = [selfClear, underfoot, &builderPos](const AIFloat3& p) {
+		return (selfClear <= 0.f) || ((p.SqDistance2D(builderPos) >= SQUARE(selfClear)) != underfoot);
 	};
 	// apex: THE DOOR MUST OPEN ONTO GROUND ITS UNITS CAN DRIVE (his watched game
 	// 2026-09-28: a hover lab faced into a mountain and nothing got out). The
@@ -118,7 +164,7 @@ bool CBFactoryTask::TryBuildSite(CCircuitUnit* builder, const AIFloat3& pos,
 	// 2026-09-28: a gantry placed facing its own two advanced solars, 128
 	// elmos out). Two footprints ahead, the factory's width, at the facing
 	// the engine will actually build with.
-	auto laneClear = [this, circuit, exitStep](const AIFloat3& bp) {
+	auto laneClear = [this, &standing, exitStep](const AIFloat3& bp) {
 		AIFloat3 fwd(0.f, 0.f, 0.f);
 		switch (facing) {
 			default:
@@ -128,34 +174,27 @@ bool CBFactoryTask::TryBuildSite(CCircuitUnit* builder, const AIFloat3& pos,
 			case UNIT_FACING_WEST:  fwd.x = -1.f; break;
 		}
 		const float half = exitStep * 0.5f;
-		const AIFloat3 mid = bp + fwd * (half + exitStep * 0.75f);
-		circuit->UpdateFriendlyUnits();
-		auto& units = circuit->GetCallback()->GetFriendlyUnitsIn(mid, exitStep * 1.5f + 64.f);
-		bool clear = true;
-		for (springai::Unit* u : units) {
-			if (!clear) {
-				break;
-			}
-			auto [cand, isTeam] = circuit->GetTeamOrAllyUnit(u);
-			if (cand == nullptr) {
-				continue;
-			}
-			CCircuitDef* cd = cand->GetCircuitDef();
-			if ((cd == nullptr) || cd->IsMobile()) {
-				continue;
-			}
-			const AIFloat3& up = cand->GetPos(circuit->GetLastFrame());
-			const float uh = std::max(cd->GetDef()->GetXSize(), cd->GetDef()->GetZSize()) * SQUARE_SIZE * 0.5f;
-			const float rx = up.x - bp.x;
-			const float rz = up.z - bp.z;
-			const float ahead = rx * fwd.x + rz * fwd.z;
-			const float side = std::fabs(rx * fwd.z - rz * fwd.x);
-			if ((ahead + uh > half) && (ahead - uh < 2.f * exitStep) && (side - uh < half)) {
-				clear = false;
+		const float pad = standing.maxHalf;
+		const AIFloat3 a = bp + fwd * half, z = bp + fwd * (2.f * exitStep);
+		const float sx = std::fabs(fwd.z) * half + pad, sz = std::fabs(fwd.x) * half + pad;
+		const int bx1 = standing.Bin(std::min(a.x, z.x) - sx, standing.x0);
+		const int bx2 = standing.Bin(std::max(a.x, z.x) + sx, standing.x0);
+		const int bz1 = standing.Bin(std::min(a.z, z.z) - sz, standing.z0);
+		const int bz2 = standing.Bin(std::max(a.z, z.z) + sz, standing.z0);
+		for (int bz = bz1; bz <= bz2; ++bz) {
+			for (int bx = bx1; bx <= bx2; ++bx) {
+				for (const SStanding::SBody& b : standing.bins[bz * standing.dim + bx]) {
+					const float rx = b.x - bp.x;
+					const float rz = b.z - bp.z;
+					const float ahead = rx * fwd.x + rz * fwd.z;
+					const float side = std::fabs(rx * fwd.z - rz * fwd.x);
+					if ((ahead + b.half > half) && (ahead - b.half < 2.f * exitStep) && (side - b.half < half)) {
+						return false;
+					}
+				}
 			}
 		}
-		utils::free(units);
-		return clear;
+		return true;
 	};
 	// apex: ...AND IT STANDS IN NOBODY ELSE'S WAY (his 10-22 hosted game: an unused T1 lab in an ally's open lane).
 	// The commit exempted factories from the street test every other building passes (IsFixedSite), and laneClear
@@ -171,62 +210,36 @@ bool CBFactoryTask::TryBuildSite(CCircuitUnit* builder, const AIFloat3& pos,
 				AIFloat3(bp.x - hx, bp.y, bp.z + hz), AIFloat3(bp.x + hx, bp.y, bp.z + hz)};
 		for (const AIFloat3& q : pts) {
 			if (circuit->IsInBaseLane(q)) {
+				++circuit->GetTerrainManager()->siteStat.lane;
 				return true;
 			}
 		}
 		return false;
 	};
-	auto othersClear = [this, circuit, othersOn, &onLanes](const AIFloat3& bp) {
+	auto othersClear = [this, &standing, othersOn](const AIFloat3& bp) {
 		if (!othersOn) {
 			return true;
-		}
-		if (onLanes(bp)) {
-			return false;
 		}
 		const bool turned = (facing == UNIT_FACING_EAST) || (facing == UNIT_FACING_WEST);
 		const float hx = (turned ? buildDef->GetDef()->GetZSize() : buildDef->GetDef()->GetXSize()) * SQUARE_SIZE * 0.5f;
 		const float hz = (turned ? buildDef->GetDef()->GetXSize() : buildDef->GetDef()->GetZSize()) * SQUARE_SIZE * 0.5f;
-		circuit->UpdateFriendlyUnits();
-		auto& units = circuit->GetCallback()->GetFriendlyUnitsIn(bp, 700.f);
-		bool clear = true;
-		for (springai::Unit* u : units) {
-			if (!clear) {
-				break;
-			}
-			auto [cand, isTeam] = circuit->GetTeamOrAllyUnit(u);
-			if (cand == nullptr) {
-				continue;
-			}
-			CCircuitDef* cd = cand->GetCircuitDef();
-			if ((cd == nullptr) || cd->IsMobile() || !cd->IsBuilder()) {
-				continue;
-			}
-			AIFloat3 fwd(0.f, 0.f, 0.f);
-			switch (u->GetBuildingFacing()) {
-				default:
-				case UNIT_FACING_SOUTH: fwd.z = 1.f; break;
-				case UNIT_FACING_EAST:  fwd.x = 1.f; break;
-				case UNIT_FACING_NORTH: fwd.z = -1.f; break;
-				case UNIT_FACING_WEST:  fwd.x = -1.f; break;
-			}
-			const float usz = std::max(cd->GetDef()->GetXSize(), cd->GetDef()->GetZSize()) * SQUARE_SIZE;
-			const float uh = usz * 0.5f;
-			const AIFloat3& up = cand->GetPos(circuit->GetLastFrame());
-			const float rx = bp.x - up.x;
-			const float rz = bp.z - up.z;
-			const float ahead = rx * fwd.x + rz * fwd.z;
-			const float side = std::fabs(rx * fwd.z - rz * fwd.x);
-			const float extAhead = (fwd.x != 0.f) ? hx : hz;
-			const float extSide = (fwd.x != 0.f) ? hz : hx;
-			if ((ahead + extAhead > uh) && (ahead - extAhead < uh + 2.f * usz) && (side - extSide < uh)) {
-				clear = false;
+		for (const SStanding::SDoor& d : standing.doors) {
+			const float rx = bp.x - d.body.x;
+			const float rz = bp.z - d.body.z;
+			const float ahead = rx * d.fx + rz * d.fz;
+			const float side = std::fabs(rx * d.fz - rz * d.fx);
+			const float extAhead = (d.fx != 0.f) ? hx : hz;
+			const float extSide = (d.fx != 0.f) ? hz : hx;
+			const float uh = d.body.half;
+			if ((ahead + extAhead > uh) && (ahead - extAhead < uh * 5.f) && (side - extSide < uh)) {
+				++manager->GetCircuit()->GetTerrainManager()->siteStat.door;
+				return false;
 			}
 		}
-		utils::free(units);
-		return clear;
+		return true;
 	};
 	auto exitOpen = [this, exitTerrain, &laneClear, &othersClear](const AIFloat3& bp) {
-		return laneClear(bp) && othersClear(bp) && exitTerrain->FactoryExitOpen(buildDef, bp, facing);
+		return othersClear(bp) && laneClear(bp) && exitTerrain->FactoryExitOpen(buildDef, bp, facing);
 	};
 	// apex: ...NOR ON A TEAMMATE'S EXIT PATH, AND ITS OWN DOOR LEADS OUT (crowd8: labs and air plants placed on other
 	// seats' exit paths by the handed-site branch below, which takes a site the engine accepts without the blocking
@@ -252,48 +265,62 @@ bool CBFactoryTask::TryBuildSite(CCircuitUnit* builder, const AIFloat3& pos,
 	if ((facing != UNIT_NO_FACING) && clearsBuilder(pos)
 		&& map->IsPossibleToBuildAt(buildDef->GetDef(), pos, facing)
 		&& !exitTerrain->ZoneRefuses(buildDef, pos, facing)   // held ground (apex zones)
-		&& !exitTerrain->FootprintOnSpot(buildDef, pos, facing) && exitOpen(pos) && leadsOut(pos)) {
+		&& !exitTerrain->FootprintOnSpot(buildDef, pos, facing) && !(othersOn && onLanes(pos)) && exitOpen(pos) && leadsOut(pos)) {
 		circuit->LOG("apex: fac-site-taken t=%i %s asked=%.0f,%.0f fails=%i at=%.0f,%.0f facing=%i",
 				circuit->GetTeamId(), buildDef->GetDef()->GetName(), position.x, position.z, buildFails, pos.x, pos.z, facing);
 		SetBuildPos(pos);
 		return true;
 	}
-	if ((facing != UNIT_NO_FACING) && (selfBar > 0.f)) {
+	if ((facing != UNIT_NO_FACING) && (selfClear > 0.f) && !underfoot) {
 		circuit->LOG("apex: fac-site-moved t=%i %s asked=%.0f,%.0f fails=%i at=%.0f,%.0f facing=%i clears=%i possible=%i spot=%i lane=%i exit=%i others=%i",
 				circuit->GetTeamId(), buildDef->GetDef()->GetName(), position.x, position.z, buildFails, pos.x, pos.z, facing,
 				clearsBuilder(pos) ? 1 : 0, map->IsPossibleToBuildAt(buildDef->GetDef(), pos, facing) ? 1 : 0,
 				exitTerrain->FootprintOnSpot(buildDef, pos, facing) ? 1 : 0, laneClear(pos) ? 1 : 0,
-				exitTerrain->FactoryExitOpen(buildDef, pos, facing) ? 1 : 0, othersClear(pos) ? 1 : 0);
+				exitTerrain->FactoryExitOpen(buildDef, pos, facing) ? 1 : 0, (othersClear(pos) && !(othersOn && onLanes(pos))) ? 1 : 0);
 	}
 
 	FindFacing(pos);
 
 	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
-	CTerrainManager::TerrainPredicate predicate;
-	if (reprDef == nullptr) {
-		predicate = [terrainMgr, builder, clearsBuilder, &exitOpen](const AIFloat3& p) {
-			return clearsBuilder(p)
-					&& terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance())
-					&& exitOpen(p);
-		};
-	} else {
-		CCircuitDef* reprDef = this->reprDef;
-		predicate = [terrainMgr, builder, reprDef, clearsBuilder, &exitOpen](const AIFloat3& p) {
-			return clearsBuilder(p)
-					&& terrainMgr->CanReachAtSafe(builder, p, builder->GetCircuitDef()->GetBuildDistance())
-					&& terrainMgr->CanBeBuiltAt(reprDef, p)
-					&& exitOpen(p);
-		};
-	}
-	// The two tests of the predicate that read only x and z, first: a failing lab search asked the engine whether
-	// 14,600 cells could take the building and the lane test then refused nearly all of them (98 ms in one frame).
-	// The predicate makes both tests too, so the site found is the same (31 of 31 searches, 11-24).
-	CTerrainManager::TerrainPredicate preTest = [&clearsBuilder, &onLanes, othersOn](const AIFloat3& p) {
-		return clearsBuilder(p) && !(othersOn && onLanes(p));
+	const float reachDist = builder->GetCircuitDef()->GetBuildDistance();
+	auto groundOpen = [this, terrainMgr, builder, reachDist, othersOn, &onLanes](const AIFloat3& p) {
+		return terrainMgr->CanReachAtSafe(builder, p, reachDist)
+				&& ((reprDef == nullptr) || terrainMgr->CanBeBuiltAt(reprDef, p))
+				&& !(othersOn && onLanes(p));
 	};
+	// Asked once a cell for the four facings and both attempts.
+	const int side = int(1000.f + searchRadius) * 2 / SQUARE_SIZE + 1;
+	auto kept = [this, side, &standing](std::vector<char>* table, const AIFloat3& p, auto&& ask) {
+		const bool turned = (facing == UNIT_FACING_EAST) || (facing == UNIT_FACING_WEST);
+		std::vector<char>& cells = table[turned && (buildDef->GetDef()->GetXSize() != buildDef->GetDef()->GetZSize()) ? 1 : 0];
+		if (cells.empty()) {
+			cells.resize(side * side, 0);
+		}
+		// cells of one footprint are 16 elmo apart, so each has its own 8-elmo entry
+		const int ix = int((p.x - standing.x0) / SQUARE_SIZE), iz = int((p.z - standing.z0) / SQUARE_SIZE);
+		if ((ix < 0) || (iz < 0) || (ix >= side) || (iz >= side)) {
+			return ask();
+		}
+		char& k = cells[iz * side + ix];
+		if (k == 0) {
+			k = ask() ? 1 : 2;
+		}
+		return k == 1;
+	};
+	CTerrainManager::TerrainPredicate predicate = [this, map, clearsBuilder, &standing, &kept, &groundOpen, &exitOpen](const AIFloat3& p) {
+		return clearsBuilder(p)
+				&& kept(standing.ground, p, [&] { return groundOpen(p); })
+				&& exitOpen(p)
+				&& kept(standing.engine, p, [&] { return map->IsPossibleToBuildAt(buildDef->GetDef(), p, facing); });
+	};
+	// The ground under the builder is all the second attempt has to look at.
+	const float radius = !underfoot ? searchRadius
+			: std::min(searchRadius, pos.distance2D(builderPos) + selfClear + SQUARE_SIZE * 4);
+	// The predicate reads x and z alone, so it is also asked before the engine's own test: a failing lab search asked
+	// the engine whether 14,600 cells could take the building and the lane test then refused nearly all of them.
 	const float testSize = std::max(buildDef->GetDef()->GetXSize(), buildDef->GetDef()->GetZSize()) * SQUARE_SIZE;
-	auto checkFacing = [this, map, terrainMgr, testSize, &predicate, &preTest, &pos, searchRadius, &exitOpen, &leadsOut]() {
-		AIFloat3 bp = terrainMgr->FindBuildSite(buildDef, pos, searchRadius, facing, predicate, false, false, &preTest);
+	auto checkFacing = [this, map, terrainMgr, testSize, &predicate, &pos, radius, &exitOpen, &leadsOut]() {
+		AIFloat3 bp = terrainMgr->FindBuildSite(buildDef, pos, radius, facing, predicate, false, false, &predicate);
 		if (!utils::is_valid(bp)) {
 			return false;
 		}
@@ -345,7 +372,7 @@ bool CBFactoryTask::TryBuildSite(CCircuitUnit* builder, const AIFloat3& pos,
 	// whether anything nearby is worth clearing; see CCircuitAI::NoteBuildBlocked.
 	// Not while we are only holding ground clear for our own builder: that pass
 	// falls through to the relaxed one, which reports for it.
-	if ((selfBar <= 0.f) && (testSize >= SQUARE_SIZE * 8)) {
+	if ((underfoot || (selfClear <= 0.f)) && (testSize >= SQUARE_SIZE * 8)) {
 		circuit->NoteBuildBlocked(pos, buildDef);
 	}
 	return false;

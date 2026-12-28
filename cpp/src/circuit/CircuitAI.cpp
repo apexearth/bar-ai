@@ -1236,15 +1236,15 @@ int CCircuitAI::Update(int frame)
 	perfFrameMaxUs = std::max(perfFrameMaxUs, perfUs);
 	FlushLog();
 	if (perfUs > 30000) {  // name any spike instantly: aligns (or not) with watched hitches
-		LOG("apex: perf SPIKE frame=%d ms=%.1f", frame, perfUs / 1000.f);
+		LOG("apex: perf SPIKE frame=%d ms=%.1f t=%i", frame, perfUs / 1000.f, teamId);
 	}
 	++perfFrameCalls;
 	if (frame >= perfFrameNextLog) {
 		perfFrameNextLog = frame + 1800;   // one game-minute at 30 fps
-		LOG("apex: perf AiFrame calls=%u totalMs=%.1f avgUs=%.0f maxMs=%.1f",
+		LOG("apex: perf AiFrame calls=%u totalMs=%.1f avgUs=%.0f maxMs=%.1f t=%i",
 				perfFrameCalls, perfFrameUs / 1000.f,
 				(perfFrameCalls > 0) ? float(perfFrameUs) / float(perfFrameCalls) : 0.f,
-				perfFrameMaxUs / 1000.f);
+				perfFrameMaxUs / 1000.f, teamId);
 		const uint64_t perfAccounted = perfAllyUs + perfJobsUs + perfActUs + perfScrUs;
 		LOG("apex: perf split allyMs=%.1f jobsMs=%.1f actMs=%.1f scrMs=%.1f otherMs=%.1f"
 				" evtMs=%.1f/%u",
