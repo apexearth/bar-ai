@@ -724,6 +724,29 @@ float SmallerStepsE(float step)
 			if (lo > 0.f)
 				gSmallStepDraw.insertLast(lo);
 		}
+		// ...and a plant still rising draws for its first unit before a step taken now is done: the commander took the
+		// extractor six seconds before the lab stood and it took 129 s for the 9 expected (Mac plansync14 s1, 78% of the
+		// first four minutes stalled)
+		for (uint li = 0; li < Requests::gLive.length(); ++li) {
+			IUnitTask@ lt = Requests::gLive[li];
+			if ((lt is null) || (lt.buildDef is null) || (lt.target is null))
+				continue;
+			const int fd = int(lt.buildDef.id);
+			if (Catalog::gMobile[fd] || (Catalog::gBuildsList[fd].length() == 0))
+				continue;
+			const array<int>@ pr = Catalog::BuildsOf(fd);
+			float lo = -1.f;
+			for (uint q = 0; q < pr.length(); ++q) {
+				const int pd = pr[q];
+				if (!Catalog::gMobile[pd] || (Catalog::gBuildTime[pd] <= 1.f) || !Catalog::gBuilder[pd] || !Catalog::gAvailable[pd])
+					continue;
+				const float e = Catalog::gBuildPower[fd] * Catalog::gCostE[pd] / Catalog::gBuildTime[pd];
+				if ((lo < 0.f) || (e < lo))
+					lo = e;
+			}
+			if (lo > 0.f)
+				gSmallStepDraw.insertLast(lo);
+		}
 		for (uint i = 0; i < gWorkers.length(); ++i) {
 			CCircuitUnit@ u = gWorkers[i];
 			if ((u is null) || (u.circuitDef is null))
