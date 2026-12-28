@@ -1612,7 +1612,7 @@ void PnScaleOne(PnProj@ p)
 	if (g == int(Brain::ARMY)) {
 		p.sv = (p.w.kind == WK_PLANT) ? (p.svA * PnContactShare(p, g)) : p.svA;
 		if ((p.w.kind == WK_PLANT) && (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))
-			p.sv += PnPlantEco(p, PnEtaRef(0.f), p.eta);
+			p.sv += PnPlantEco(p, PnEtaRef(0.f), gPnEtaBase, p.eta);
 	} else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
 		// a gun's site ranks by the stream it keeps, which is the time its plan saves (DPowerOf)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
@@ -4727,17 +4727,25 @@ float PnPlantFedE(int d)
 // A PLANT IS RANKED ON ITS ARMY AND ON THE CONSTRUCTORS IT ADDS (PnScaleOne), AND A HAND SCORES IT ON BOTH: scored on
 // the army row alone, with that row at nothing the lab stood top of the list at 1.00 and no hand ever started it,
 // no plant in 25 minutes, three games of three (Mac economy game with no army worth, 12-27)
-// ...THE CONSTRUCTORS AT THE PLANT'S SHARE OF THE STREAM OF SUCH HANDS (EtaPlantShare): a plant adds no power, and a
-// far target puts every cheap row within a few percent of the best, so a second plant whose constructors the first
-// already makes read 0.9-1.0 and every seat stood 3 kinds of plant by minute 10 to BARb's 1.4 (Supreme Isthmus
-// 8v8, 12-28). Read on the time saved against the plan with no start instead, the first lab of a game with no
-// army worth saved nothing and was never built (Isthmus economy game, 32 metal/s at minute 20).
-float PnPlantEco(const PnProj@ p, float ref, float t)
+// ...THE CONSTRUCTORS WHOLE WHEN NO STANDING PLANT MAKES HANDS THAT BUILD THE SAME ECONOMY, AND ON THE TIME THEY SAVE
+// WHEN ONE DOES (EtaPlantShare under 1): a plant adds no power, and a far target puts every cheap row within a few
+// percent of the best, so a second plant whose constructors the first already makes read 0.9-1.0 and every seat stood
+// 3 kinds of plant by minute 10 to BARb's 1.4 (Supreme Isthmus 8v8, 12-28). The first plant is not read on the time
+// saved: with no army worth the ladder showed none and no lab was built (Isthmus economy game, 30 metal/s at minute
+// 20), and in team games it came 0.6 min later. At the plant's share of the stream instead (one half for a second),
+// kinds of plant by minute 10 were 2.22 to the time saved's 1.78 (Mac 8v8 +0, four games each).
+float PnPlantEco(const PnProj@ p, float ref, float baseT, float t)
 {
 	if ((p.w.kind != WK_PLANT) || !(t < ETA_BIG) || (t <= 0.f))
 		return 0.f;
 	const int ge = int(Brain::ECONOMY);
-	return PnRowMultFor(ge, gPnRowC[ge]) * EtaPlantShare(int(p.w.def.id)) * ref / t;
+	const float w = PnRowMultFor(ge, gPnRowC[ge]);
+	if ((EtaPlantShare(int(p.w.def.id)) > 0.999f) || !(baseT < ETA_BIG))
+		return w * ref / t;
+	if ((baseT <= ref) || (t >= baseT))
+		return 0.f;
+	const float f = (baseT - t) / (baseT - ref);
+	return w * ((f < 1.f) ? f : 1.f);
 }
 
 float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart)
@@ -4770,7 +4778,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	const bool armyG = (gW == int(Brain::ARMY)) || (gW == int(Brain::DEFENCE));
 	const float armyS = armyG ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
-	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS) + PnPlantEco(p, PnEtaRef(wait), p.eta + wait + riskS))
+	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS))
 			: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS)) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
 	if (!help) {
@@ -4830,7 +4838,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 			}
 		}
 		if (onLadder)
-			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + PnPlantEco(p, PnEtaRef(wait), p.eta + wait + hold + dOpen + riskS))
+			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS))
 					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
