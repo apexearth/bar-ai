@@ -6008,6 +6008,7 @@ float PnLeaveGain(CCircuitUnit@ u, PnProj@ p, PnProj@ q, float alt)
 	return alt * (tStay - tLeave) / tStay;
 }
 
+int gPnStayLogAt = 0;
 void PnReleaseOne(uint i)
 {
 	{
@@ -6030,8 +6031,23 @@ void PnReleaseOne(uint i)
 			gLvTStay = 0.f;
 			alt = PnLeaveGain(u, p, q, alt);
 			// staying keeps the frame the pay this hand's lathe draws to it, as joining it would
-			if ((alt <= stay) || (alt <= PnShortShare() * p.sv))
+			if ((alt <= stay) || (alt <= PnShortShare() * p.sv)) {
+				if (ai.frame >= gPnStayLogAt) {
+					gPnStayLogAt = ai.frame + 5 * SECOND;
+					const int sd = int(p.w.def.id);
+					const float hd = Catalog::gCostE[sd] * Catalog::gBuildPower[int(u.circuitDef.id)]
+						/ ((Catalog::gBuildTime[sd] > 1.f) ? Catalog::gBuildTime[sd] : 1.f);
+					AiLog(Factory::T() + "apex: pn-stayed t=" + ai.teamId + " p=" + p.id + " u=" + u.id + " " + p.w.def.GetName()
+						+ " done=" + formatFloat(Requests::Progress(p.t), "", 0, 2) + " stay=" + formatFloat(stay, "", 0, 3)
+						+ " alt=" + formatFloat(alt, "", 0, 3) + " altFull=" + formatFloat(altFull, "", 0, 3)
+						+ " to=" + q.w.def.GetName() + " expOn=" + int(gStayOnS) + " expOff=" + int(gStayOffS)
+						+ " tStay=" + int(gLvTStay) + " tLeave=" + int(gLvTLeave) + " short=" + formatFloat(PnShortShare(), "", 0, 2)
+						+ " sv=" + formatFloat(p.sv, "", 0, 2) + " eInc=" + int(Eco::EInc()) + " eCur=" + int(Eco::ECur())
+						+ " owedE=" + int(gPnOwedE) + " eNet=" + int(PnENet()) + " handDraw=" + int(hd)
+						+ " smaller=" + int(SmallerStepsE(hd)));
+				}
 				continue;
+			}
 			if ((gStayRelief > 0.f) && (gLvTStay > 0.f) && (gStayOffS > gStayHandS)) {
 				const float tLate = gLvTLeave + gStayRelief;
 				const float altLater = (gLvTStay > tLate) ? (altFull * (gLvTStay - tLate) / gLvTStay) : 0.f;
