@@ -16,7 +16,7 @@ seeds, first plant from 3.2 to 7.8 min; p34 built no plant in it. The Mac runs i
 | plansync33 (d78fdad4) | 0 W 5 L 3 cap behind; m10 576/671, m20 544/1317, m30 735/2155; lost 1.17M/0.44M | 0 W 7 L 1 cap ahead; m10 735/801, m20 1080/1616, m30 868/2583; lost 1.49M/0.73M | lanes off 0 W of 4 (cap, behind): m10 515/556, m20 1050/1089, m30 1312/2270, lost 645k/286k; lanes on 0 W of 4: m10 552/580, m20 899/999, m30 1245/2264, lost 771k/242k |
 | plansync34 (b08f06c0) | 0 W 6 L 2 cap behind; m10 566/746, m20 1011/1295, m30 883/3195; lost 1.55M/0.46M | 0 W 6 L 2 cap (1 ahead); m10 763/867, m20 1145/1699, m30 1001/2919; lost 1.73M/0.89M | lanes off 0 W of 4 (cap, 1 ahead): m10 559/585, m20 991/956, m30 1927/2361, lost 577k/315k; seats under 15 metal/s at m30 11 of 32 |
 | plansync35 (208212ab) | 0 W 7 L 1 cap; m10 650/714, m20 632/1395, m30 568/2684; lost 1.23M/0.40M | 0 W 8 L; m10 841/882, m20 954/1704, m30 411/3743; lost 1.59M/0.71M | 0 W of 4 (cap, behind): m10 749/585, m20 1039/1033, m30 1480/2007, lost 577k/304k; under 15 at m30 10 of 32 |
-| plansync36 (28e4bd16) | queued | queued | queued |
+| plansync36 (28e4bd16) | running | running | 0 W of 4 (cap, behind): m10 779/542, m20 1046/998, m30 1444/2265, lost 709k/235k; under 15 at m30 14 of 32; kinds of plant by m10 2.06; bombers built 175 (p35 203, p34 230), fighters 372 (531, 343) |
 
 Reports: Mac `matches/brain-real/report-plansync32.txt`, `report-plansync33.txt`.
 
@@ -61,7 +61,17 @@ per frame at the worst minute (budget 0.417).
    by minute 25 in three PC games.
 7. **Unfinished frames removed.** 41 frames across four seats by minute 10 in the 4v4 (`frame-orphan ... done=0.00`).
    Most hold no metal; the stats line counts them at full cost. Not looked into.
-8. **Lanes library on the Mac.** `cpp/src/circuit/SquadNet.inc` includes `<windows.h>` unguarded; the Mac carries
+8. **The early stall in the one-seat Isthmus economy game is one fault with one signature.** PC seed 2 (208212ab,
+   13 metal/s at minute 20) and the Mac's drill (p33 three seeds of four, p36 one of four, 3.8-6.5 metal/s): from
+   minute 2-3 the plan holds `tech=armfhp ... running=1 unframed=1 ... crew=0/300`, `open mex=1` never done,
+   `plan-price ... RUSH:armlab/armpw=unreachable RUSH:armvp/armflash=unreachable`, and the commander stands at one
+   point switching between an extractor 970 away and a wind turbine 650 away (`stuck-com`, `com-job from=` fixed).
+   Every land plant reads unreachable, the floating hover platform is the one plant left, no hand frames it, and
+   it is released and restarted every tick (`released=1-3`, `starts=2-4`). Where the platform does get framed
+   (9.7-12.3 min on the Mac, 5.1-7.8 on the PC) income grows after it. The good games (395-487 at minute 20) stand a
+   vehicle plant at 3.2-3.8 min. The Mac's drill also pens the seat with allied extractors (`penned=1`), the PC
+   game does not (`penned=0`). Not fixed. This is what makes single economy games unreadable.
+9. **Lanes library on the Mac.** `cpp/src/circuit/SquadNet.inc` includes `<windows.h>` unguarded; the Mac carries
    its own patch.
 
 ## Instruments
