@@ -30,10 +30,41 @@ float EtaBankPower(float bank)
 	return ((H > 1.f) && (bank > 0.f)) ? (bank / H) : 0.f;
 }
 // The farther of a multiple of what we hold and the ground still ours to take.
+// THE GROUND AT WHAT IT CAN CARRY, not at the extractor we happen to hold: our open ground and every held spot under
+// the best extractor the game offers. Read at the basic extractor's yield, the target was reached without the advanced
+// lab on every map with ground left, its plan read 800-1,700 s against 450-770 without it, the lab's worth sat at
+// 0.4-1.3 beside a turret's 1.8-2.4, one hand started it and left it at 1% three times and it never stood
+// (plansync28 s5); started at minute 5.6-8.0 it stood at 8.9-11.2 in the seven other games
+float gGroundCeilM = 0.f;
+int gGroundCeilAt = -999999;
+float GroundCeilStream()
+{
+	if (ai.frame - gGroundCeilAt < 5 * SECOND)
+		return gGroundCeilM;
+	gGroundCeilAt = ai.frame;
+	float bestX = 0.f;
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		if (Catalog::gAvailable[d] && (Catalog::gExtractsM[d] > bestX))
+			bestX = Catalog::gExtractsM[d];
+	}
+	const int nowDef = ClaimExtractDef(null);
+	const float nowX = (nowDef > 0) ? Catalog::gExtractsM[nowDef] : 0.f;
+	float g = GroundStream();
+	if ((nowX > 0.f) && (bestX > nowX))
+		g *= bestX / nowX;
+	const float im = IncomeMult();
+	for (uint i = 0; i < gLSpot.length(); ++i) {
+		if ((gLExtract[i] > 0.f) && (bestX > gLExtract[i]))
+			g += gLIncome[i] * im * (bestX - gLExtract[i]);
+	}
+	gGroundCeilM = g;
+	return g;
+}
+
 float EtaTargetOf(float P, float bank)
 {
 	const float grow = (P + EtaBankPower(bank)) * EtaMul();
-	const float ground = P + GroundStream();
+	const float ground = P + GroundCeilStream();
 	return (ground > grow) ? ground : grow;
 }
 float gEtaTraceMul = 0.f;   // > 0 only inside eta-tech-trace: the same plans read to a farther target
@@ -2316,7 +2347,7 @@ void EtaLog(array<Want@>@ ranked, CCircuitUnit@ unit)
 	const float cheap = ServableUpDemand() + OpenSpotStream();
 	AiLog(Factory::T() + "apex: eta t=" + ai.teamId
 		+ " P=" + formatFloat(P, "", 0, 1)
-		+ " tgt=" + formatFloat(EtaTargetOf(P, Eco::MCur()), "", 0, 1) + " ground=" + formatFloat(GroundStream(), "", 0, 1)
+		+ " tgt=" + formatFloat(EtaTargetOf(P, Eco::MCur()), "", 0, 1) + " ground=" + formatFloat(GroundStream(), "", 0, 1) + " groundCeil=" + formatFloat(GroundCeilStream(), "", 0, 1)
 		+ " cheap=" + formatFloat(cheap, "", 0, 2)
 		+ " open=" + formatFloat(gPoolOpenW, "", 0, 1)
 		+ " base=" + formatFloat(EtaWith(0, 0.f, 0.f, false), "", 0, 0)
