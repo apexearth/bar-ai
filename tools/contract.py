@@ -518,6 +518,23 @@ def basic_plants_by_6(s: Seat):
                      and BASIC_PLANT.match(m.group(1))))
 
 
+HOVER_PLANT = re.compile(r"^(arm|cor|leg)f?hp$")
+
+
+def first_plant_is_hover(s: Seat):
+    """The seat's first plant is a hover platform: its constructors build nothing a bot or vehicle constructor does
+    not, cost more and lathe slower, and the floating one sends the commander into the water for it. 1 when the first
+    plant framed is a hover platform, 0 otherwise, None when the seat framed no plant."""
+    first = None
+    for f, b in s.lines["latency "]:
+        if (m := LAT_START.match(b)) and (BASIC_PLANT.match(m.group(1)) or HOVER_PLANT.match(m.group(1))):
+            if first is None or f < first[0]:
+                first = (f, m.group(1))
+    if first is None:
+        return None
+    return 1.0 if HOVER_PLANT.match(first[1]) else 0.0
+
+
 def no_aa_when_air_came(s: Seat):
     """His 12-14: anti-air should stand at the base's edge before enemy air shows up, not after the first bombing run.
     1 if no building of ours could shoot aircraft at the first snapshot after the enemy's first armed aircraft left its
@@ -3991,6 +4008,7 @@ CHECKS = [
     ("nano turrets started beside two open nano frames", nanos_started_beside_open, "mean", 1.0, None),
     ("minutes advanced plant frames stood unfinished by minute 25", adv_plant_frame_minutes, "mean", 1.0, None),
     ("basic plants framed by minute 6", basic_plants_by_6, "mean", 0.25, None),
+    ("seats whose first plant is a hover platform", first_plant_is_hover, "mean", 0.10, None),
     ("minutes with no radar standing (share of 3-25)", no_radar_share, "mean", 0.10, 0.0),
     ("plants of ours sent for reclaim", plant_reclaims, "mean", 0.25, None),
     ("buildings reclaimed and started again within 5 minutes", reclaimed_then_rebuilt, "mean", 1.0, None),
