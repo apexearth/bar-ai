@@ -2137,6 +2137,49 @@ def anti_absent_late_minutes(s: Seat):
     return sum(1 for r in rows if not _has(r, ANTI)) * step / 1800.0
 
 
+ANY_PLANT = re.compile(r"^(arm|cor|leg)(lab|vp|ap|hp|fhp|sy|alab|avp|aap|asy|amsub|shltx|gant|shltxuw|gantuw)$")
+
+
+def _row_at(s: Seat, minute: int):
+    rows = [r for r in s.stats if r["frame"] >= minute * 1800]
+    return rows[0] if rows else None
+
+
+def plant_metal_share_at_10(s: Seat):
+    """12-28, an 8v8 he watched: seats collect plants of several kinds when they should field a steady army from the
+    plants they have and grow the economy. Share of the metal this seat built by minute 10 that went into plants."""
+    r = _row_at(s, 10)
+    if r is None or r.get("mBuiltReal", 0) <= 0:
+        return None
+    return r.get("mFactories", 0) / r["mBuiltReal"]
+
+
+def plant_kinds_at_10(s: Seat):
+    """12-28: the same behaviour counted. Different kinds of plant this seat had built by minute 10."""
+    r = _row_at(s, 10)
+    if r is None:
+        return None
+    return float(sum(1 for k, v in _counts(r).items() if v > 0 and ANY_PLANT.match(k)))
+
+
+def build_power_share_at_20(s: Seat):
+    """12-28: a seat that is short of metal and energy keeps ordering constructors and construction turrets. Share of
+    the metal this seat built by minute 20 that went into build power."""
+    r = _row_at(s, 20)
+    if r is None or r.get("mBuiltReal", 0) <= 0:
+        return None
+    return r.get("mBP", 0) / r["mBuiltReal"]
+
+
+def no_anti_at_25(s: Seat):
+    """12-28: 26 minutes into an 8v8 most of our seats had no anti-nuke. 1 if this seat had built none by minute 25,
+    else 0; None when the game ended sooner."""
+    r = _row_at(s, 25)
+    if r is None:
+        return None
+    return 0.0 if _has(r, ANTI) else 1.0
+
+
 RAID_UNITS = re.compile(r" raid=\d+/(\d+)/")
 
 
@@ -3932,6 +3975,10 @@ CHECKS = [
     ("anti-nukes short of their volley for a minute", antis_short_of_volley, "mean", 0.25, 0.0),
     ("minutes past 30 with no anti-nuke", anti_absent_late_minutes, "mean", 1.0, 0.0),
     ("minutes 4-12 with nothing raiding", minutes_without_a_raid, "mean", 1.0, 0.0),
+    ("share of metal in plants by minute 10", plant_metal_share_at_10, "mean", 0.05, None),
+    ("kinds of plant built by minute 10", plant_kinds_at_10, "mean", 0.5, None),
+    ("share of metal in build power by minute 20", build_power_share_at_20, "mean", 0.05, None),
+    ("no anti-nuke built by minute 25", no_anti_at_25, "mean", 0.25, None),
     ("advanced solar and nano metal started by minute 5", early_advsol_nano_metal, "mean", 50.0, None),
     ("extractors short of the opponent at minute 5", mex_short_of_foe_at_5, "mean", 1.0, 0.0),
     ("extractor trips dropped by minute 5", mex_trips_dropped_by_5, "mean", 1.0, None),
