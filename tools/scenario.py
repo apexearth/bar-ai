@@ -19,7 +19,7 @@ spec or "none" for NullAI), commanders (remove|park|keep), los (global|normal),
 window_s (trickle window, default 4), spawn_frame, sides ("Armada,Armada" default; a Legion side turns the faction on),
 stock {def: n} (units of that def spawn with n stockpiled shots).
 A unit group: side 0 (us) or 1 (them), def, n, at [ref, x, z], spacing,
-order (ai|spots|hold|guard|fight|move; spots: n extractors on the free metal spots nearest the point), to [ref, x, z] for fight/move. ref is c
+order (ai|spots|allyspots|hold|guard|fight|move; spots: n extractors on the free metal spots nearest the point; allyspots: the same, owned by the idle holder on that side, so our AI is left the spots not taken), to [ref, x, z] for fight/move. ref is c
 (map centre), s0 or s1 (an ally's start); x points from ally 0 toward ally 1.
 Groups whose order is not ai belong to a NullAI holder on that side.
 expect is a list of alternatives; each maps a counter to [op, value] and

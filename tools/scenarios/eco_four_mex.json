@@ -1,0 +1,15 @@
+{
+  "about": "Economy drill, no enemy: a seat with four metal spots and no more, as on the back economy positions of Supreme Isthmus. The commander starts with four extractors; every other spot on the map is held by an idle ally, so growth has to come from energy and conversion. Read the BARAI_STATS rows (mInc, mMakeConv, eInc, eStall, mStall) and the planner line. The expectation is a first bar, to be reset from the first runs of the release and of the planner build.",
+  "passes": "the seat reaches a fusion and advanced converters inside twenty minutes on four spots",
+  "map": "Comet Catcher Remake 1.8",
+  "enemy": "none",
+  "commanders": "keep",
+  "seconds": 1200,
+  "units": [
+    {"side": 0, "def": "armmex", "n": 4, "at": ["s0", 0, 0], "order": "spots"},
+    {"side": 0, "def": "armmex", "n": 152, "at": ["s0", 0, 0], "order": "allyspots"}
+  ],
+  "expect": [
+    {"placed:armfus": [">=", 1], "placed:armmmkr": [">=", 1]}
+  ]
+}

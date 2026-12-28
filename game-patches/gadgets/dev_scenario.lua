@@ -198,7 +198,8 @@ local function spawnWrecks(spec)
 	end
 end
 
--- order "spots": the group's n extractors stand on the n free metal spots nearest its point (a late-game base)
+-- order "spots": the group's n extractors stand on the n free metal spots nearest its point (a late-game base);
+-- "allyspots": the same, owned by the side's idle holder, so our AI has only the spots left over
 local spotTaken = {}
 local function nearestSpots(cx, cz, n)
 	local list = GG and GG.resource_spot_finder and GG.resource_spot_finder.metalSpotsList
@@ -225,9 +226,9 @@ local function spawnAll()
 	spawnWrecks(modOptions.dev_scenario_wrecks)
 	for gi, g in ipairs(groups) do
 		local ud, mobile = defFacts(g.def)
-		local team = (g.order == "ai" or not mobile) and mainTeam[g.side] or holderTeam[g.side]
+		local team = ((g.order == "ai" or not mobile) and g.order ~= "allyspots") and mainTeam[g.side] or holderTeam[g.side]
 		local cx, cz = toWorld(g.ref, g.x, g.z)
-		local spots = (g.order == "spots") and nearestSpots(cx, cz, g.n) or nil
+		local spots = (g.order == "spots" or g.order == "allyspots") and nearestSpots(cx, cz, g.n) or nil
 		local tx, tz
 		if g.tref then
 			tx, tz = toWorld(g.tref, g.tx or 0, g.tz or 0)
