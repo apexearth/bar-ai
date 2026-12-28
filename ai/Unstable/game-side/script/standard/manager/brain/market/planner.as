@@ -86,6 +86,7 @@ int PnGroup(int kind, int sc = -1)
 float gPnArmyCap = 0.f;
 float gPnArmyNeed = 0.f;
 float gPnArmyShare = 0.f;
+float gPnArmyCapFull = 0.f;   // what the standing plants could field with their lathe fed
 float gPnArmyLathe = 0.f;
 float gPnArmyUse = 1.f;
 array<int> gPnPlantLateAt(2, 0);
@@ -160,6 +161,7 @@ float PnArmyRowMult()
 	gPnArmyConShare = Brain::FQConLatheShare();
 	gPnArmyLathe = cap;
 	gPnArmyCap = cap * (1.f - gPnArmyConShare);
+	gPnArmyCapFull = gPnArmyCap;
 	// WHAT THE LINES TURNED OUT, NOT WHAT THEIR LATHE COULD: every nano in reach counted whole (and again on the frames
 	// beside it) and no energy stall, two plants read 183-238 m/s of army while we spent 99 m/s in all, 250 m/s spilled
 	// and a second plant was priced at nothing (Carrot 12-14: 2 plants against v0.5.28's 8)
@@ -188,6 +190,7 @@ float PnArmyRowMult()
 		}
 	}
 	gPnArmyCap += gPnArmyRun;
+	gPnArmyCapFull += gPnArmyRun;
 	// the army the seat is asked to hold, not the share alone: an eco seat's target is cut and the economy-only test's is
 	// nothing, and on the share alone the plan bought plants for an army no line then made (Isthmus 12-27: a second
 	// advanced lab, a hover platform and a shipyard that built nothing)
@@ -520,7 +523,9 @@ float PnArmyGainAt(int d, float rateFull)
 	if (rate > rateFull)
 		rate = rateFull;
 	const float q = PnLineQ(d);
-	float unmet = gPnArmyNeed - gPnArmyCap;
+	// short of what the standing plants could field fed, not of what they field now: plants starved of metal read as
+	// too few plants, and a seat with three on 37 metal/s (need 12.9, fielding 5.5) started a fourth (8v8, 12-28)
+	float unmet = gPnArmyNeed - gPnArmyCapFull;
 	if (unmet < 0.f)
 		unmet = 0.f;
 	// army's share of the metal going spare, not all of it: the economy rows spend the same surplus. Counted whole, a
@@ -1009,11 +1014,13 @@ void PnPriceIn(PnProj@ p)
 		// a started frame is not its own competition
 		const float ownRun = ((p.t !is null) && !p.t.IsDead()) ? (PnLatheRate(p) * (1.f - gPnArmyConShare)) : 0.f;
 		gPnArmyCap -= ownRun;
+		gPnArmyCapFull -= ownRun;
 		gPnSelfId = p.id;
 		gPnLastFg = 0.f;
 		float ag = (p.w.kind == WK_NANO) ? PnNanoArmyGain(p.w) : PnArmyGain(int(p.w.def.id));
 		gPnSelfId = -1;
 		gPnArmyCap += ownRun;
+		gPnArmyCapFull += ownRun;
 		if ((ag > 0.f) && (p.w.kind != WK_NANO) && ((p.t is null) || p.t.IsDead()) && !Catalog::gMobile[int(p.w.def.id)])
 			ag *= PnPlantFedE(int(p.w.def.id));
 		const float ag0 = ag;
