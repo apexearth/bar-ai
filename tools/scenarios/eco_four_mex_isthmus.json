@@ -1,0 +1,49 @@
+{
+  "about": "Economy drill, no enemy: a seat with four free metal spots and no more, on the back economy positions of Supreme Isthmus. Nothing is built for it; every other spot holds an advanced extractor of an idle ally that never overflows, so growth has to come from energy and conversion.",
+  "passes": "the seat reaches a fusion and advanced converters inside twenty minutes on four spots",
+  "map": "Supreme Isthmus v2.1",
+  "enemy": "none",
+  "commanders": "keep",
+  "seconds": 1200,
+  "modoptions": [
+    "dev_stats=1",
+    "apex_eco_only=1",
+    "apex_threat_mul=0"
+  ],
+  "units": [
+    {
+      "side": 0,
+      "def": "armmex",
+      "n": 4,
+      "at": [
+        "s0",
+        0,
+        0
+      ],
+      "order": "keepspots"
+    },
+    {
+      "side": 0,
+      "def": "armmoho",
+      "n": 400,
+      "at": [
+        "s0",
+        0,
+        0
+      ],
+      "order": "allyspots"
+    }
+  ],
+  "expect": [
+    {
+      "have:armfus": [
+        ">=",
+        1
+      ],
+      "have:armmmkr": [
+        ">=",
+        1
+      ]
+    }
+  ]
+}

@@ -1002,9 +1002,9 @@ void PnPriceIn(PnProj@ p)
 		float ag = (p.w.kind == WK_NANO) ? PnNanoArmyGain(p.w) : PnArmyGain(int(p.w.def.id));
 		gPnSelfId = -1;
 		gPnArmyCap += ownRun;
-		// the economy-only test's labs turn out no army, so a copy of one buys none there (Isthmus 12-27: a second
-		// advanced lab at minute 14 on an army need no line was filling); the tier's first plant keeps its price
-		if (EcoOnly() && (p.w.kind == WK_PLANT) && (p.w.def.count > 0))
+		// the economy-only test's labs turn out no army, so one more plant buys none there (Isthmus 12-27: a second
+		// advanced lab at minute 14, then a hover plant, on an army need no line was filling); the tier's plant keeps its price
+		if (EcoOnly() && (p.w.kind == WK_PLANT) && (Factory::gFacUnits.length() > 0))
 			ag = 0.f;
 		if ((ag > 0.f) && (p.w.kind != WK_NANO) && ((p.t is null) || p.t.IsDead()) && !Catalog::gMobile[int(p.w.def.id)])
 			ag *= PnPlantFedE(int(p.w.def.id));
