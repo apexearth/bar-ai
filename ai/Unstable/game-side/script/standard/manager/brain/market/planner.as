@@ -983,6 +983,9 @@ void PnPriceIn(PnProj@ p)
 		gPnSelfId = p.id;
 		gPnLastFg = 0.f;
 		float ag = (p.w.kind == WK_NANO) ? PnNanoArmyGain(p.w) : PnArmyGain(int(p.w.def.id));
+		// the economy-only test makes no army, so a plant buys none there and stands on its constructors alone
+		if (EcoOnly())
+			ag = 0.f;
 		gPnSelfId = -1;
 		gPnArmyCap += ownRun;
 		const float ag0 = ag;
@@ -4557,6 +4560,17 @@ float PnShortShare()
 	return u;
 }
 
+// A PLANT IS RANKED ON ITS ARMY AND ON THE CONSTRUCTORS IT ADDS (PnScaleOne), AND A HAND SCORES IT ON BOTH: scored on
+// the army row alone, with that row at nothing the lab stood top of the list at 1.00 and no hand ever started it,
+// no plant in 25 minutes, three games of three (Mac economy game with no army worth, 12-27)
+float PnPlantW(const PnProj@ p)
+{
+	if (p.w.kind != WK_PLANT)
+		return p.rowM;
+	const int ge = int(Brain::ECONOMY);
+	return p.rowM + PnRowMultFor(ge, gPnRowC[ge]);
+}
+
 float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart)
 {
 	Want@ w = p.w;
@@ -4587,7 +4601,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	const bool armyG = (gW == int(Brain::ARMY)) || (gW == int(Brain::DEFENCE));
 	const float armyS = armyG ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
-	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS))
+	const float s0 = onLadder ? ((armyG ? (PnPlantW(p) * PnEtaRef(wait) / (p.eta + wait + riskS))
 			: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS)) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
 	if (!help) {
@@ -4647,7 +4661,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 			}
 		}
 		if (onLadder)
-			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS))
+			return PnStartFed(p, myBP, (armyG ? (PnPlantW(p) * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS))
 					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
