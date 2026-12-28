@@ -392,7 +392,7 @@ float DmLossShare()
 // loss spread over our probes, plus their seen army against ours over the
 // time the nearest of it needs to reach us.
 int gDmFlAt = -1;
-float gDmFloor = 0.f, gDmFlSpread = 0.f, gDmFlSeen = 0.f;
+float gDmFloor = 0.f, gDmFlSpread = 0.f, gDmFlSeen = 0.f, gDmFlUnwatched = 0.f;
 float DefMeasuredFloor()
 {
 	if (gDmFlAt == ai.frame)
@@ -415,7 +415,12 @@ float DefMeasuredFloor()
 		const float eta = (Military::gDgNearEta >= 0.f) ? Military::gDgNearEta : tau;
 		gDmFlSeen = (seen / (seen + ((ours > 0.f) ? ours : 0.f))) / (tau + eta);
 	}
-	gDmFloor = (gDmFlSpread + gDmFlSeen) * ThreatMul();
+	// THE WINDOW NOT YET WATCHED IS NOT A QUIET ONE: counts over a window the game has not yet run read zero until the
+	// first raid lands, the target was zero and four seats stood 2-5 light towers at minute 4 to v0.5.29's 10-19,
+	// trading 1.7 to 1 before minute 10 where it traded even (4v4 Comet +0 vs BARb, 12-28)
+	const float watched = float(ai.frame) / float(SECOND) / tau;
+	gDmFlUnwatched = (watched < 1.f) ? ((1.f - watched) / gDmH) : 0.f;
+	gDmFloor = (gDmFlSpread + gDmFlSeen + gDmFlUnwatched) * ThreatMul();
 	return gDmFloor;
 }
 
@@ -491,7 +496,7 @@ void DefMeasuredLog()
 		+ " siege=" + formatFloat(SiegeExpect(Builder::gHomePos), "", 0, 5)
 		+ " homeRate=" + formatFloat(homeM, "", 0, 5)
 		+ " meanRate=" + formatFloat(gDmMean, "", 0, 5)
-		+ " floor=" + formatFloat(gDmFlSpread, "", 0, 5) + "+" + formatFloat(gDmFlSeen, "", 0, 5)
+		+ " floor=" + formatFloat(gDmFlSpread, "", 0, 5) + "+" + formatFloat(gDmFlSeen, "", 0, 5) + "+" + formatFloat(gDmFlUnwatched, "", 0, 5)
 		+ " k=" + formatFloat(DefMeasuredPressure(gDmMean), "", 0, 3)
 		+ " share=" + formatFloat(DmLossShare(), "", 0, 3)   // 131
 		+ " target=" + int(gDmTgtRaw) + "->" + int(gDmTgtRaw * gDmTgtK)
