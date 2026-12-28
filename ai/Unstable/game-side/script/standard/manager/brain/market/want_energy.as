@@ -107,7 +107,24 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 	// ROOM IS LOCAL (protect_field.as on PfCrowd: the base-wide fill FALLS as
 	// the base grows, 0.024 in a full base against 0.15 at the site). The
 	// ground a reactor competes for is the ground around where it would stand.
-	const float genCrowdCell = PfCrowdAt(eSite, 400.f) * PfMetalPerCell()
+	// THE GROUND IN TURRET REACH IS WHAT THE BUILD POWER WORKS ON: a generator standing on it is charged the energy the
+	// densest generator this hand builds would make on the same cells, by how full that ground is. Uncharged, the plan
+	// took four fusions over an advanced fusion on build time alone: 26 fusions and no advanced fusion by minute 20
+	// (Isthmus 12-27, four games)
+	const float genCrowdAt = PfCrowdAt(eSite, 400.f);
+	float genBestEcell = 0.f;
+	{
+		const array<int>@ gb = Catalog::BuildsOf(uid);
+		for (uint gi = 0; gi < gb.length(); ++gi) {
+			const int gd = gb[gi];
+			if (!Catalog::gAvailable[gd] || (Catalog::gMakeE[gd] <= 0.f) || (Catalog::gAreaCells[gd] <= 0))
+				continue;
+			const float ec = Catalog::gMakeE[gd] / float(Catalog::gAreaCells[gd]);
+			if (ec > genBestEcell)
+				genBestEcell = ec;
+		}
+	}
+	const float genCrowdCell = genCrowdAt * PfMetalPerCell()
 			* ai.GetTunable("apex_room_worth", TUNE_ROOM_WORTH);
 	// A STALL IS ENDED BY WHAT ARRIVES SOONEST, not by the best rate of return:
 	// the growth premium scales with a generator's size, so an afus out-valued
@@ -414,9 +431,10 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 		// closes-soonest rule is a RATE, so a deficit past 3,000 e/s handed
 		// every stalled election to the advanced fusion (measured, 14 of 16),
 		// where the ladder's energy arm makes a 69,000 E bill wait its turn.
-		if (etaOn && !barred && (c.value > 0.f)) {
+		const float groundE = float((Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1) * genBestEcell * genCrowdAt;
+		if (etaOn && !barred && (c.value > 0.f) && (Catalog::gMakeE[d] > groundE)) {
 			const double _tEt = Perf::T0();
-			const float gM = Catalog::gMakeE[d] * ConvRate();
+			const float gM = (Catalog::gMakeE[d] - groundE) * ConvRate();
 			if (crewBP <= 0.f)
 				crewBP = GenCrewBP(uid, d, genNanoBP);
 			const float s = walkSec + EtaWithN(d, gM, 0.f, false, EtaBatchN(gM, etaP), crewBP);
@@ -447,6 +465,7 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			+ " | hz=" + int(genHorizonS)
 			+ " rentCell=" + formatFloat(genRentCell, "", 0, 2)
 			+ " crowdCell=" + formatFloat(genCrowdCell, "", 0, 2)
+			+ " bestEcell=" + formatFloat(genBestEcell, "", 0, 1)
 			+ " crowd=" + formatFloat(PfCrowd(), "", 0, 3)
 			+ " local=" + formatFloat(PfCrowdAt(eSite, 400.f), "", 0, 3)
 			+ " m/cell=" + formatFloat(PfMetalPerCell(), "", 0, 1));

@@ -294,6 +294,17 @@ void NanoReclaimAssist()
 			idle -= capD;
 			obs.insertLast(cv);
 		}
+		// ...AND OBSOLETE GENERATORS: one walking hand at a time left 45 of 105 winds standing at minute 19 inside the
+		// turret block, every one priced to go, with the turrets beside them idle (Isthmus 12-27)
+		for (uint i = 0; (i < gOwnGen.length()) && (obs.length() < OBS_PASS_MAX); ++i) {
+			CCircuitUnit@ g = gOwnGen[i];
+			if ((g is null) || (g.circuitDef is null) || ReclaimClaimed(g.id, g.id))
+				continue;
+			const int d = int(g.circuitDef.id);
+			if (PnBuysDef(d) || BuiltYoung(g) || !GenDwarfedByStanding(d) || (RetireGain(g, d, ePM, hz) <= 0.f))
+				continue;
+			obs.insertLast(g);
+		}
 		for (uint i = 0; i < obs.length(); ++i) {
 			const int d = int(obs[i].circuitDef.id);
 			const int k = ai.TurretsReclaim(obs[i], int((30.f + Catalog::gBuildTime[d] / 200.f) * float(SECOND)),
