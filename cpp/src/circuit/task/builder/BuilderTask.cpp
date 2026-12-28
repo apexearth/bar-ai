@@ -2101,23 +2101,7 @@ void IBuilderTask::FindBuildSite(CCircuitUnit* builder, const AIFloat3& pos, flo
 	// as before. Returning nothing here releases the builder to a FallbackTask,
 	// which is how forward defence quietly went unstaffed once already.
 	if ((selfClear > 0.f) && !utils::is_valid(site)) {
-<<<<<<< ours
-		site = search(0.f);
-=======
 		site = search(0.f, selfClear);   // every other cell was just refused
-	} else if ((selfClear > 0.f)
-		&& (pos.distance2D(builder->GetPos(circuit->GetLastFrame())) < selfClear + pos.distance2D(site)))
-	{
-		const AIFloat3 under = search(0.f);
-		if (utils::is_valid(under) && (under.SqDistance2D(site) > 1.f)
-			&& StepBeatsStrip(circuit, builder, buildDef, facing, under, site, selfClear))
-		{
-			circuit->LOG("apex: site-underfoot t=%i %s kept=%.0f,%.0f not=%.0f,%.0f",
-					circuit->GetTeamId(), buildDef->GetDef()->GetName(), under.x, under.z, site.x, site.z);
-			site = under;
-			selfClear = 0.f;
-		}
->>>>>>> theirs
 	}
 	// EVERY BUILD, not only the lattice walk: nano turrets and converter
 	// yards come through here and closed the commander's pocket in every
