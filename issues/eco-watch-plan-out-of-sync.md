@@ -101,3 +101,19 @@ first (11 metal a second at minute 4).
   guard whoever is working; ground constructors take starts a flier would reach sooner (94 starts for ~15 ground
   hands against 43 for ~110 fliers in game 5).
 - [ ] Basic converters still started after the advanced one is buildable (60 failed starts in game 3).
+
+## The advanced fusion is sited on the old solar field and refused (12-27, plansync11 s2)
+
+Minutes 20-23: metal bank 96-100% full, five to six advanced fusions open at worth 1.00, none started. The site named
+for them (784,5424) has fourteen basic solars within 260; the ground is refused for the def (`liveban-stat
+marks(armafus=1) refused(def=22)`), the batch offers the same cells again (`pn-batch ... new=0 open=5`), and 40-97
+hands stand by it (`standby ... by armafus`). The advanced plants then refuse constructors because advanced hands
+stand idle (`armaca:conidle`), while the basic air plant keeps buying on the wasting-metal path (209 -> 361 basic
+fliers, minutes 20-24). 32 basic solars still stand at minute 25. The plan's ask list (`PN_STEPS`) has no
+obsolete-reclaim step, and `reclobs` last logged at minute 10.
+
+Missing cost: a cell under a basic solar is priced as unavailable, when its price is the solar's remaining worth
+and the time to reclaim it. Drill: `tools/scenarios/eco_fusion_on_solars.json`.
+
+Turrets ahead of the frame (2ded4782, unplayed): a big frame had 12-26 of the 57-156 standing turrets in reach
+when it was put down; the turret want priced a frame only once it had a crew.
