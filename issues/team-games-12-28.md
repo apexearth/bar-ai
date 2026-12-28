@@ -18,11 +18,46 @@ seeds, first plant from 3.2 to 7.8 min; p34 built no plant in it. The Mac runs i
 | plansync35 (208212ab) | 0 W 7 L 1 cap; m10 650/714, m20 632/1395, m30 568/2684; lost 1.23M/0.40M | 0 W 8 L; m10 841/882, m20 954/1704, m30 411/3743; lost 1.59M/0.71M | 0 W of 4 (cap, behind): m10 749/585, m20 1039/1033, m30 1480/2007, lost 577k/304k; under 15 at m30 10 of 32 |
 | plansync36 (28e4bd16) | 0 W 7 L 1 cap; m10 517/751, m20 931/1358, m30 450/2353; lost 1.01M/0.41M | 0 W 7 L 1 cap; m10 645/942, m20 797/1796, m30 1055/3766 | 0 W of 4 (cap, behind): m10 779/542, m20 1046/998, m30 1444/2265, lost 709k/235k; under 15 at m30 14 of 32; kinds of plant by m10 2.06; bombers built 175 (p35 203, p34 230), fighters 372 (531, 343) |
 | plansync37 (567e7339) | 0 W 5 L 3 cap behind, the losses early (minute 21.8-25.1 in four); m10 497/796, m20 597/1523 | 0 W 4 L 4 cap behind; m10 746/955, m20 1009/1696 | 0 W of 4 (cap, 1 ahead): m10 552/601, m20 1075/1026, m30 2112/2213; standing value at the cap 859k/1092k (p36 405k/1175k, p34 747k/759k); under 15 at m30 7 of 32 (p36 14); first plant a hover platform 0 of 32 seats; kinds of plant by m10 2.19; bombers built/lost 212/145, fighters 589/494 |
+| plansync38 (3bba1e49) | 0 W 6 L 2 cap behind, losses at 22.1-35.2 min; m10 809/765, m20 1039/1860; finished units lost/killed before m10 51.2k/26.0k, before m20 247k/123k (p37 53.5k/31.2k, 257k/122k); towers at m4 mean 6.1 (p37 4.9) | not run | 0 W of 4 (cap, 1 ahead): m10 534/575, m20 1146/883, m30 1921/1857; standing value 669k/1011k; under 15 at m30 10 of 32; plants placed a team by m10/m20/m30 16-18/21-23/29-33 (p37 16-20/21-23/26-30); finished lost/killed before m20 177k/97k (p37 165k/107k) |
+| plansync39 (9ecf9100) | 0 W 8 L, losses at 25.7-39.1 min (none before 25); m10 500/705, m20 999/1587; finished lost/killed before m10 52.1k/21.2k, before m20 247k/126k; towers at m4 mean 9.3; commanders lost before m10 0 (p38 1, p37 3) | 0 W 7 L 1 cap behind, losses at 28.5-38.9 min; m10 1026/849 (ahead), m20 890/1811; finished lost/killed before m20 272k/198k | 0 W of 4 (cap, none ahead): m10 535/568, m20 903/1022, m30 2012/2276; standing value 656k/1197k; under 15 at m30 9 of 32; finished lost/killed before m20 181k/100k; plants placed 16-18/23-26/25-33; bombers built/lost 107/91 |
 
 Reports: Mac `matches/brain-real/report-plansync32.txt`, `report-plansync33.txt`.
 
 Lanes do not help in the 8v8 at +0: better in one seed of four, 20% more metal lost. Frame time 0.42-0.75 ms per AI
 per frame at the worst minute (budget 0.417).
+
+## The bar: the release against BARb hard at +0 (4v4 Comet, four games to minute 25, Mac)
+
+v0.5.29 is about even with BARb: ahead on standing value in 2 of 4, team income at minute 20 609 to BARb's 542
+summed, finished units lost/killed before minute 20 105k/92k (1.14 to 1). Plansync39 in the same seeds: ahead in 0 of
+4, income 393 to 767 (one spike left out), lost/killed 134k/65k (2.07 to 1). Against the release itself (eight
+games) plansync39 is ahead on income at minute 10 (1026/849) and at half by minute 20 (890/1811).
+
+Bucket by bucket (`story.py --bucket 120`, two games each), our side:
+
+| minute | release: income, extractors (middle), standing army, front | plansync39: the same |
+|---|---|---|
+| 8 | 65-89, 28-32 (3-6), 2.5-3.6k, 0.39-0.46 | 56-100, 21-26 (1-2), 2.6-2.9k, 0.34-0.38 |
+| 12 | 80-157, 35-41 (4-9), 4.3-6.6k, 0.36-0.55 | 53-71, 19-25 (0-3), 2.7-4.2k, 0.27-0.36 |
+| 16 | 96-184, 33-46 (2-10), 6.7-12.0k, 0.37-0.55 | 59-60, 20-22 (0-1), 4.5-4.8k, 0.25-0.31 |
+| 20 | 119-240, 34-45 (3-8), 12.2-14.2k, 0.36-0.54 | 43-73, 13-21 (0), 4.0-5.3k, 0.25-0.29 |
+
+Metal spent on army each two minutes is alike (1.0-3.5k to minute 14 in both). The release's army accumulates to
+12-14k by minute 20; ours stays at 4-5k: it is killed as it is made, further back (front 0.22-0.38 to the
+release's 0.31-0.56). Our extractors stop at 20-26 from minute 8 and the middle is gone by minute 14; the release
+holds 2-10 in the middle. BARb's standing army was 0.65-1.0 times the release's at minute 8 and 1.9-2.7 times ours.
+
+So the gap to the release is not the building plan's first ten minutes alone: it is that the army does not
+survive. The military script differs from v0.5.29 by 5,700 lines removed and 1,000 added (withdraw, gather,
+flank guard, the hunt and raid decisions removed 12-17; `StockFight.inl` +370), all by his directives; which of
+those the survival hangs on is not yet measured. A larger army holding (`apex_army_eco_s` 66 -> 100, four PC games)
+changed nothing in metal built as army, so either the setting did not reach the game or the holding is not what
+sizes the plan's army; void as a test.
+
+Not a feed, by the numbers: resurrection bots. Two PC games to minute 22: 31 and 48 built (4.0k, 6.2k), 28 and 36
+died, and they took in 13.4k and 19.0k of metal, three times their price. Bombers returned 0.46 and 1.16 of their
+price in damage and lived 52-56 s; fighters 0.7, 38-45 s. Our constructors: 27 of 51 and 15 of 61 died, at home, to
+the army in our base; BARb lost 0 of 24 and 0 of 12.
 
 ## The first ten minutes at +0 (4v4 Comet vs BARb hard; v0.5.29 as the yardstick, four games each, Mac)
 
