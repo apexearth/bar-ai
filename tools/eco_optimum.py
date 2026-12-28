@@ -54,6 +54,16 @@ BASE_ITEMS = ["solar", "advsol", "makr", "nano", "lab", "ap", "alab", "aap", "fu
 T2_ITEMS = {"fus", "afus", "mmkr"}
 HOP = 450.0          # elmos between one spot and the next
 CONV_LEVEL = 0.75
+BASE = (1000.0, 5400.0)      # our start on Comet Catcher Remake, from a game's first buildings
+WALK = 1.3                   # a walker's road over a flier's straight line
+GROUND_REACH = 12            # ground constructors that fit around one building site (build range 130-136)
+SPOTS = []
+
+
+def load_spots(path, n):
+    pts = [tuple(float(v) for v in w.split(",")) for w in open(path).read().split()]
+    pts.sort(key=lambda q: (q[0] - BASE[0]) ** 2 + (q[1] - BASE[1]) ** 2)
+    SPOTS[:] = pts[:n]
 
 
 class S:
@@ -61,7 +71,9 @@ class S:
         self.t = 0.0
         self.m, self.e = 1000.0, 1000.0
         self.n = {k: 0 for k in U if k != "idle"}
-        self.cons = [["com", 0.0]]            # type, busy until
+        self.cons = [["com", 0.0, BASE[0], BASE[1]]]   # type, busy until, where it stands
+        self.spot_st = [0] * len(SPOTS)       # 0 open, 2 extractor coming, 1 extractor, 3 upgrade coming, 4 upgraded
+        self.com_done = 0
         self.base = None                      # [item, work left, share paid]
         self.fac = {}                         # factory name -> [unit, work left] or None
         self.trips = []                       # [done at, item]
@@ -101,30 +113,44 @@ def free_cons(s):
 
 def expand(s):
     """Free constructors take the next open spot; advanced ones upgrade once the spots are taken."""
-    out = sum(1 for tr in s.trips if tr[1] == "mex")
-    up = sum(1 for tr in s.trips if tr[1] == "moho")
+    st = s.spot_st
     for c in s.cons:
         if c[1] > s.t:
             continue
         kind = c[0]
-        if kind == "com" and s.n["mex"] + out >= getattr(s, "com_mex", 4):
+        if kind == "com" and s.com_done >= getattr(s, "com_mex", 4):
             continue
-        if s.n["mex"] + s.n["moho"] + out < s.spots and kind in ("com", "ck", "ca"):
-            dur = HOP / SPEED[kind] + U["mex"][2] / BP[kind]
-            c[1] = s.t + dur
-            s.trips.append([s.t + dur, "mex", dur])
-            out += 1
-        elif kind in ("ack", "aca") and s.n["mex"] - up > 0:
-            dur = HOP / SPEED[kind] + U["moho"][2] / BP[kind]
-            c[1] = s.t + dur
-            s.trips.append([s.t + dur, "moho", dur])
-            up += 1
+        if kind in ("com", "ck", "ca"):
+            need, item = 0, "mex"
+        else:
+            need, item = 1, "moho"
+        best, bd = -1, 1e18
+        cx, cz = c[2], c[3]
+        for i in range(len(st)):
+            if st[i] != need:
+                continue
+            d = (SPOTS[i][0] - cx) ** 2 + (SPOTS[i][1] - cz) ** 2
+            if d < bd:
+                best, bd = i, d
+        if best < 0:
+            continue
+        # a walker's road is longer than the straight line a flier takes
+        road = bd ** 0.5 * (1.0 if kind in ("ca", "aca") else WALK)
+        dur = road / SPEED[kind] + U[item][2] / BP[kind]
+        st[best] = need + 2          # 2 = extractor on the way, 3 = upgrade on the way
+        c[1] = s.t + dur
+        c[2], c[3] = SPOTS[best]
+        s.trips.append([s.t + dur, item, dur, best])
+        if kind == "com":
+            s.com_done += 1
 
 
 def step(s, dt):
     stM, stE = s.stor()
     # what the lanes want this step
-    bp_base = 200.0 * s.n["nano"] + sum(BP[c[0]] for c in s.cons if c[1] <= s.t)
+    idle = [c[0] for c in s.cons if c[1] <= s.t]
+    ground = sorted((BP[k] for k in idle if k not in ("ca", "aca")), reverse=True)[:GROUND_REACH]
+    bp_base = 200.0 * s.n["nano"] + sum(ground) + sum(BP[k] for k in idle if k in ("ca", "aca"))
     want = []   # (item, work this step, lane ref)
     if s.base is not None:
         it = s.base[0]
@@ -169,6 +195,7 @@ def step(s, dt):
                 c[1] += dt * (1.0 - k)
     for tr in [tr for tr in s.trips if tr[0] <= s.t + dt]:
         s.trips.remove(tr)
+        s.spot_st[tr[3]] = 1 if tr[1] == "mex" else 4
         if tr[1] == "moho":
             s.n["mex"] -= 1
         s.n[tr[1]] += 1
@@ -196,7 +223,7 @@ def done(s, it):
     if it in FAC_BP and it not in s.fac:
         s.fac[it] = None
     if it in BP and it != "nano":
-        s.cons.append([it, 0.0])
+        s.cons.append([it, 0.0, BASE[0], BASE[1]])
 
 
 def conv_inc(s):
@@ -243,7 +270,7 @@ def default_fac(s, f):
     unit = {v: k for k, v in FAC_OF.items()}[f]
     cons = len(s.cons)
     if f in ("lab", "ap"):
-        open_spots = s.spots - s.n["mex"] - s.n["moho"]
+        open_spots = s.spot_st.count(0)
         have = s.n["ck"] + s.n["ca"]
         return unit if (have < 3 + open_spots // 8 and have < 14) else None
     have = s.n["ack"] + s.n["aca"]
@@ -407,7 +434,9 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--ban", default="", help="comma list of items the plan may not build, to price what each is worth")
     ap.add_argument("--compare", nargs="*", default=[])
+    ap.add_argument("--spot-file", default=str(__import__("pathlib").Path(__file__).with_name("eco_optimum_comet_spots.txt")))
     a = ap.parse_args()
+    load_spots(a.spot_file, a.spots)
     for b in [x for x in a.ban.split(",") if x]:
         BASE_ITEMS.remove(b)
     s, table = plan(a)
