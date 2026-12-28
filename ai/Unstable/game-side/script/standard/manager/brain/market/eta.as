@@ -19,7 +19,7 @@ namespace Market {
 // Reach this multiple of today's economic power. A target has to be far enough
 // away that a long build's delay is felt and near enough that the ladder still
 // terminates: 4x is about one era of this game, an opening economy to a mid one.
-const float ETA_TARGET_MUL = 4.f;
+const float ETA_TARGET_MUL = 12.f;
 // THE BANK IS ECONOMY WE HOLD (his 12-22): read as the flow it supplies over the payback horizon. A multiple of income
 // alone set the opening target at 12 m/s, the commander's own extractors reached it in 17-72 s, the lab read 106-475 s,
 // and every round one more extractor won while the 1,000 starting metal spilled; the lab came at 0.8-1.2 min to

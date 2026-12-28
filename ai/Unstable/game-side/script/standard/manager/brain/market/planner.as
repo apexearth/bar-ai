@@ -6439,7 +6439,7 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		{
 			Want@ rw;
 			const float rv = PnReclaimV(unit, rw);
-			if ((rv > s) && (rv >= PnHandV(unit))) {
+			if ((rv > s) && (rv >= PnHandV(unit)) && !PnBuysDef(int(rw.def.id))) {
 				IUnitTask@ rt = ExecuteWant(unit, rw);
 				if (rt !is null) {
 					++gPnReclaimN;
