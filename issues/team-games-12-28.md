@@ -26,6 +26,39 @@ Reports: Mac `matches/brain-real/report-plansync32.txt`, `report-plansync33.txt`
 Lanes do not help in the 8v8 at +0: better in one seed of four, 20% more metal lost. Frame time 0.42-0.75 ms per AI
 per frame at the worst minute (budget 0.417).
 
+## Calibration, 16 games an arm (4v4 Comet vs BARb hard, +0, cut at 26 min, Mac, 12-28): read this first
+
+| arm | lost by m26 | finished lost/killed before m20, per-game mean (SD) | share of standing at m26, mean (SD) | ahead |
+|---|---|---|---|---|
+| v0.5.29 (rc0529c) | 1 | 1.57 (0.54) | 0.30 (0.18) | 3 of 16 |
+| branch, planner on (plansync40) | 4 | 2.28 (0.58) | 0.07 (0.11) | 0 of 16 |
+| branch, planner off | 11 | 3.01 (0.95) | 0.02 (0.05) | 0 of 16 |
+
+- The release is not even with BARb at +0 (the four-game read below was a lucky draw); it holds 30% of standing.
+- Release to branch: 0.71 in trade (3.6 standard errors), 0.23 in share (4.3). Real.
+- Planner on to off: 0.73 in trade (2.6 standard errors), 4 lost to 11. The planner helps; the gap is under it.
+- Eight games do not split arms this close; use 16 and these two numbers.
+
+Metal by class at minute 16, four seats summed, mean a game (k): built / economy / army / defence / build power / lost,
+then standing advanced solars, basic solars, converters, nano turrets, resurrection bots:
+
+| arm | built | eco | army | def | bp | lost | adv sol | solar | conv | nano | rez |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| v0.5.29 | 54.9 | 19.1 | 26.5 | 7.0 | 12.1 | 21.6 | 19.4 | 46.2 | 22.1 | 8.1 | 13.2 |
+| planner on | 50.2 | 13.0 | 26.2 | 7.5 | 12.3 | 29.1 | 7.7 | 50.8 | 20.8 | 14.1 | 27.0 |
+| planner off | 48.5 | 15.4 | 23.6 | 3.3 | 11.5 | 29.5 | 20.3 | 28.9 | 8.4 | 8.4 | 15.5 |
+
+Army, defence and build power are the release's; the economy is 6.1k short, and it is the advanced solars: 7.7 to
+19.4, short from minute 8 (0.6 to 6.2), about 900 E/s by minute 16. With the planner off the same branch stands 20.3.
+At minute 20: built 62.3k to 76.0k, economy 15.8k to 26.9k, lost 45.7k to 35.6k.
+
+**The cost the plan misses (open, the next fix):** an advanced solar's row is charged the 5,000 energy it takes and
+is not credited with the energy-starved rows it would feed. Seen on a Comet seat at minute 7.4: the row stood 21st,
+`fM=0.00 fE=0.06`, score 0.006, with 10,900 energy owed to running frames on 313 E/s; the rows that outrank it are
+towers, converters (valued 31-37 to its 19-28 while their own energy is 41-58% fed) and basic solars, which cost
+no energy and so take every energy row until minute 9-10. His named issue, too many basic solars and too few
+advanced ones, in the plan's own numbers.
+
 ## The bar: the release against BARb hard at +0 (4v4 Comet, four games to minute 25, Mac)
 
 v0.5.29 is about even with BARb: ahead on standing value in 2 of 4, team income at minute 20 609 to BARb's 542
