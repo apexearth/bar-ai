@@ -66,6 +66,7 @@ public:
 	void UnitFinished(CCircuitUnit* unit);
 	void UnitGiven(CCircuitUnit* unit);
 	void UnitDestroyed(CCircuitUnit* unit);
+	void UnitGivenAway(CCircuitUnit* unit);  // a script without AiUnitGivenAway gets AiUnitDestroyed
 	void UnitDestroyedBy(CCircuitUnit* unit, CCircuitDef* attackerDef);
 	void EnemyDestroyed(CCircuitDef* edef, const springai::AIFloat3& pos, bool byUs);
 
@@ -107,6 +108,7 @@ private:
 		// Separate optional callbacks so older scripts keep their unchanged
 		// AiUnitDestroyed; both are invoked only with non-null defs.
 		asIScriptFunction* unitDestroyedBy = nullptr;
+		asIScriptFunction* unitGivenAway = nullptr;
 		asIScriptFunction* enemyDestroyed = nullptr;
 		asIScriptFunction* update = nullptr;
 		// apex: optional, every frame; lets the script spread its slow update over the frames

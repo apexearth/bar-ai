@@ -58,6 +58,8 @@ protected:
 	void ActivePath(float speed = NO_SPEED_LIMIT);
 	NSMicroPather::HitFunc GetHitTest() const;
 	void Attack(const int frame);
+	bool LaneLeash();  // trial: outside its lane it is on its way home; true: nothing else this update
+	int leashAt = -1;
 	void Attack(const int frame, const bool isGround);
 	void StockAttack(const int frame, const bool isGround);  // StockFight.inl
 	// one task update (1 s) plus the turn to walk away

@@ -318,6 +318,39 @@ void AiUnitFinished(CCircuitUnit@ unit)
 	Perf::Add("hk.finished", _t);
 }
 
+// A unit given to a team mate leaves the books as a dead one does, and is no loss: no trade, no loss ledger, no danger marked where it stood.
+// (ApexLanes: AiUnitDestroyed's bookkeeping lines, without its loss notes. Called by CCircuitAI::GiveUnits.)
+void AiUnitGivenAway(CCircuitUnit@ unit)
+{
+	if (unit is null)
+		return;
+	const int id = int(unit.id);
+	Market::NoteDead(unit);
+	Market::LiftNoteDead(unit);
+	Military::SpamNoteDeath(unit);
+	Market::CalibNoteGone(unit, false);
+	Market::ComUnitDead(unit);
+	Builder::ConSlotRelease(id);
+	Requests::RingFrameGone(id);
+	Military::PenForget(unit.id);
+	Market::DecideIdGone(id);
+	if ((id >= 0) && (id < int(Air::gLifeBorn.length()))) {
+		const int born = Air::gLifeBorn[id];
+		Air::gLifeBorn[id] = -1;
+		const int d = (unit.circuitDef is null) ? -1 : int(unit.circuitDef.id);
+		if ((born >= 0) && (d >= 0) && (d < int(Air::gLifeAlive.length()))) {
+			Air::gLifeAlive[d]--;
+			Air::gLifeBornSum[d] -= float(born);
+		}
+	}
+	Builder::TakeHistFor(id);
+	Military::TakeFightHistFor(id);
+	if ((id >= 0) && (id < int(gFinished.length())))
+		gFinished[id] = false;
+	if (gFinishedClearPending == id)
+		gFinishedClearPending = -1;
+}
+
 // A unit an ally (or a gadget) handed us: everything a finish does but credit a
 // factory order -- it never came off one of our lines.
 void AiUnitGiven(CCircuitUnit@ unit)

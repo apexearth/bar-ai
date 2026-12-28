@@ -542,6 +542,9 @@ private:
 	} raid;
 	unsigned int maxScouts = 0;
 	float minAttackers = 0.f;
+public:
+	float GetMinAttackers() const { return minAttackers; }  // trial: squad_hold
+private:
 	struct SThreatQuota {
 		float min;
 		float len;

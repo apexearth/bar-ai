@@ -27,6 +27,7 @@
 #include "task/PlayerTask.h"
 #include "task/IdleTask.h"
 #include "task/fighter/FighterTask.h"
+#include "task/fighter/DefendTask.h"
 #include "task/fighter/SquadTask.h"
 #include "task/static/ReclaimTask.h"
 #include "unit/CircuitUnit.h"
@@ -277,10 +278,12 @@ int CCircuitAI::HandleEvent(int topic, const void* data)
 {
 	if (topic != EVENT_INIT) {
 		LearnedArmyEvent(topic, data);
+		SquadNetEvent(topic, data);
 	}
 	const int ret = (this->*eventHandler)(topic, data);
 	if ((topic == EVENT_INIT) && (ret == 0)) {
 		LearnedArmyInit(static_cast<const struct SInitEvent*>(data)->callback);
+		SquadNetInit(static_cast<const struct SInitEvent*>(data)->callback);
 	}
 	return ret;
 }
@@ -1869,7 +1872,9 @@ int CCircuitAI::UnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
 	// (measured: one nano's id logged 2,350 times over three minutes, pos
 	// (1,1)) -- the set existed but nothing checked it. First call only.
 	const bool firstDeath = destroyed.insert(unit->GetId()).second;
-	if (firstDeath) {
+	if (firstDeath && isGiving) {
+		script->UnitGivenAway(unit);
+	} else if (firstDeath) {
 		NoteTrade(false, unit->GetCircuitDef());
 		RecordFold(unit, true, (attacker != nullptr) ? attacker->GetCircuitDef() : nullptr);
 		// Feeds the attack hotspot: where we are losing things is the best
@@ -1909,6 +1914,7 @@ int CCircuitAI::UnitGiven(ICoreUnit::Id unitId, int oldTeamId, int newTeamId)
 		return 0;  // signaling: OK
 	}
 
+	destroyed.erase(unitId);  // given away once and back: when it dies, that is its death
 	CCircuitUnit* unit = GetOrRegTeamUnit(unitId);
 	if (unit == nullptr) {
 		return ERROR_UNIT_GIVEN;
@@ -4607,7 +4613,9 @@ void CCircuitAI::GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId)
 	for (CCircuitUnit* unit : units) {
 		migrants.push_back(unit->GetUnit());
 		// Units only marked for deletion, should be safe
+		isGiving = true;
 		UnitDestroyed(unit, nullptr);
+		isGiving = false;
 		UnregisterTeamUnit(unit);
 	}
 	economy->SendUnits(migrants, newTeamId);
@@ -5075,3 +5083,5 @@ void CCircuitAI::PrepareAreaUpdate()
 #include "ArmyNetBridge.inc"
 // apex: the learned army (AI option "learned_army")
 #include "LearnedArmy.inc"
+// apex: lanes (AI options squad_lane, squad_lend, squad_push; BAR Learned's squad trial, 12-28)
+#include "SquadNet.inc"

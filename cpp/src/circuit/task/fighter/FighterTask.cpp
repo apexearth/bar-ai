@@ -6,6 +6,7 @@
  */
 
 #include "task/fighter/FighterTask.h"
+#include "task/fighter/DefendTask.h"
 #include "task/RetreatTask.h"
 #include "map/InfluenceMap.h"
 #include "map/ThreatMap.h"
@@ -182,8 +183,26 @@ void IFighterTask::OnUnitIdle(CCircuitUnit* unit)
 	}
 }
 
+bool IFighterTask::IsLaneBound() const
+{
+	if (!manager->GetCircuit()->IsLaneStrict() || units.empty() || (*units.begin())->GetCircuitDef()->IsAbleToFly()
+		|| (*units.begin())->GetCircuitDef()->IsRoleComm())
+	{
+		return false;
+	}
+	if (fightType == FightType::DEFEND) {
+		return static_cast<const CDefendTask*>(this)->GetPromote() != FightType::RAID;
+	}
+	return fightType == FightType::ATTACK;
+}
+
 void IFighterTask::SetScriptMove(const AIFloat3& pos, int until, bool fight)
 {
+	if (IsLaneBound() && (units.empty() || !manager->GetCircuit()->IsLaneOpen(pos, (*units.begin())->GetPos(manager->GetCircuit()->GetLastFrame())))) {
+		++manager->GetCircuit()->laneRefused[0];
+		scriptUntil = -1;
+		return;
+	}
 	if ((fight != scriptFight) || (pos.SqDistance2D(scriptPos) > SQUARE(64.f))) {
 		scriptIssued = -1;
 	}

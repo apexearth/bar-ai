@@ -18,6 +18,7 @@
 #include "terrain/path/PathFinder.h"
 #include "terrain/path/QueryPathSingle.h"
 #include "terrain/path/QueryCostMap.h"
+#include "spring/SpringMap.h"
 #include "terrain/TerrainManager.h"
 #include "unit/CircuitUnit.h"
 #include "unit/action/DGunAction.h"
@@ -33,6 +34,42 @@
 namespace circuit {
 
 using namespace springai;
+
+// trial (squad_lane 200): a damaged unit of the main army falls back down its own lane, not round through a team mate's
+static bool IsLaneRetreat(CCircuitAI* circuit, CCircuitUnit* unit)
+{
+	const CCircuitDef* d = unit->GetCircuitDef();
+	return circuit->IsLaneStrict() && circuit->IsCombatDef(d) && !d->IsAbleToFly() && !d->IsRoleRaider() && !d->IsRoleScout()
+		&& (circuit->IsOwnLane(unit->GetPos(circuit->GetLastFrame()), 600.f) || circuit->IsLaneFree(unit->GetPos(circuit->GetLastFrame()))) && (circuit->laneMe >= 0);
+}
+
+static void LaneRetreatPath(CCircuitAI* circuit, CCircuitUnit* unit, const std::shared_ptr<CPathInfo>& path, const AIFloat3& endPos)
+{
+	bool isOut = false;
+	for (const AIFloat3& p : path->posPath) {
+		isOut |= !circuit->IsOwnLane(p, 300.f);
+	}
+	if (!isOut) {
+		return;
+	}
+	path->Clear();
+	const AIFloat3& way = circuit->laneWay;
+	const AIFloat3& across = circuit->laneAcross;
+	const AIFloat3& pos = unit->GetPos(circuit->GetLastFrame());
+	const float from = pos.x * way.x + pos.z * way.z, to = endPos.x * way.x + endPos.z * way.z;
+	const int n = std::max(1, int(std::fabs(from - to) / 600.f));
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
+	for (int i = 1; i < n; ++i) {
+		const float u = from + (to - from) * i / n;
+		AIFloat3 p = across * circuit->LaneMid(circuit->laneMe, u) + way * u;
+		CTerrainManager::CorrectPosition(p);
+		if (terrainMgr->CanMoveToPos(unit->GetArea(), p)) {
+			path->PushPos(p, circuit->GetPathfinder());
+		}
+	}
+	path->PushPos(endPos, circuit->GetPathfinder());
+	++circuit->laneRefused[3];
+}
 
 CRetreatTask::CRetreatTask(ITaskModule* mgr, int timeout)
 		: IUnitTask(mgr, Priority::NORMAL, Type::RETREAT, timeout)
@@ -363,6 +400,10 @@ void CRetreatTask::Start(CCircuitUnit* unit)
 	// combat death bucket, 39.4k metal / 371 units in one 20m game ("solo
 	// dudes walking into enemy groups"). High mod, no ceiling: the path bends
 	// hard around danger but can never fail to exist.
+	if (IsLaneRetreat(circuit, unit) && !circuit->IsOwnLane(endPos, 300.f)) {
+		endPos = circuit->laneHome;
+		endPos.y = circuit->GetMap()->GetElevationAt(endPos.x, endPos.z);
+	}
 	retreatDest[unit] = std::make_pair(endPos, range);
 	std::shared_ptr<IPathQuery> query = pathfinder->CreatePathSingleQuery(
 			unit, circuit->GetThreatMap(),
@@ -841,6 +882,9 @@ void CRetreatTask::ApplyPath(const CQueryPathSingle* query)
 
 	if (pPath->posPath.empty()) {
 		pPath->PushPos(query->GetEndPos(), manager->GetCircuit()->GetPathfinder());
+	}
+	if (IsLaneRetreat(manager->GetCircuit(), unit)) {
+		LaneRetreatPath(manager->GetCircuit(), unit, pPath, query->GetEndPos());
 	}
 	if (unit->GetTravelAct() != nullptr) {  // null after ClearAct: path unwanted
 		unit->GetTravelAct()->SetPath(pPath);

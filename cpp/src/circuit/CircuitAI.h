@@ -169,6 +169,7 @@ public:
 	void TgtHoldAdd(CCircuitUnit* unit) { tgtHeld.insert(unit); }
 	void TgtHoldDel(CCircuitUnit* unit) { tgtHeld.erase(unit); }
 	void GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId);
+	bool isGiving = false;  // UnitDestroyed runs for a unit given away: it leaves the books, and is no loss
 	// apex: send metal/energy to an allied team. The engine command has always
 	// existed (COMMAND_SEND_RESOURCES) and CircuitAI already uses it when
 	// resigning, but it was never reachable from AngelScript -- so a team of
@@ -201,6 +202,76 @@ public:
 	}
 	// apex_stock_army: every combat unit runs stock BARb's fight code (docs/how-it-works.md, Army control layers)
 	bool IsStockArmy() const;
+	// trial: attack squads ask the BAR Learned network where to go (SquadNet.inc)
+	bool isSquadNet = false;
+	// squad_net 3: one map for the whole side, "over here", from the answers for a few of its units of the last 15 s; squads lean on it
+	struct SPointer { int frame; float metal; std::vector<float> places; };
+	std::vector<SPointer> sidePointers;
+	bool isSidePointer = false;
+	bool isSmallNet = false;    // squad_net 4: that map comes from the small pointer network, attack and trouble apart
+	int pointerAsked = -1, pointerAskedAt = 0, pointerNextAt = 0, pointerLogAt = 0;
+	void SidePointerStep(int frame);
+	bool isSquadLean = false;   // squad_net 2: the network leans on BARb's own choice; 1: it makes the choice
+	float squadLean = 3.f;      // squad_lean: how many times nearer, plus one, the target the network likes best counts
+	// squad_hold: a pool leaves to attack only as this share of the side's line army, all pools near it together; a wave worn down to half
+	// of that share, and not fighting, goes back to the pool. 0: stock BARb (one attack squad out, and every new unit walks after it alone)
+	float squadHold = 0.f;
+	float squadHoldFwd = 0.f;   // squad_fwd: and only when the network expects at least this share of a player's army over the middle
+	int holdLogAt = 0, holdWaves = 0, holdBacks = 0;
+	float SquadNetForward();    // that share, -1 when it has no answer
+	// squad_gather: squads with nothing to shoot wait where the small network has the side's army ("go"), not at the metal spot nearest the lane.
+	// One place a seat, kept until another is clearly likelier
+	bool isSquadGather = false;
+	springai::AIFloat3 gatherPos = springai::AIFloat3(-1.f, 0.f, -1.f);
+	int gatherSince = 0, gatherLookAt = 0, gatherMoves = 0;
+	bool SquadNetGather(springai::AIFloat3& out);
+	// The front shared out among the team's seats: a seat's stretch, across the way from the team's bases to the middle of the map.
+	// squad_lane: an enemy outside it counts this many times further, plus one; from 90 on attack squads leave it to the seat whose stretch it is in,
+	// and defence squads help there only while our own is quiet; from 200 on they never do
+	float squadLane = 0.f;
+	int laneAt = -1;
+	// the front, a line through the middle of the map, in equal parts, one a seat, in the order of their bases; a lane runs from the base to its part
+	struct SLaneSeat { int id; float a, u, front; };  // a across, u along laneWay: the base; front: the middle of its part
+	std::vector<SLaneSeat> laneSeats;
+	int laneMe = -1;
+	float laneFrontU = 0.f;
+	float laneFreeU = 1e9f;  // past this depth, half way from the front to where their bases are, lanes end: a squad that got there goes at anything there
+	std::string laneDrawn;
+	int laneStateAt = 0;
+	float LaneMid(int i, float u) const;
+	bool LaneHas(int i, const springai::AIFloat3& p, float slack) const;
+	void LaneEdges(int i, float u, float& lo, float& hi) const;
+	springai::AIFloat3 laneAcross = springai::AIFloat3(0.f, 0.f, 0.f);  // zero: no stretch, the whole map is ours
+	void SquadLaneUpdate();
+	// squad_gather 3: the network says how far forward the army waits, the lane where: straight out from the seat's own base, on our half
+	bool isLaneLine = false;
+	springai::AIFloat3 laneWay = springai::AIFloat3(0.f, 0.f, 0.f);  // from the team's bases to the middle, length 1
+	springai::AIFloat3 laneHome = springai::AIFloat3(-1.f, 0.f, -1.f);
+	float laneDeep = 0.f;  // from the seat's base to the middle of the map, along laneWay
+	float gatherDeep = -1.f;
+	bool SquadLineGather(const float* places, int n, float cell);
+	bool IsOwnLane(const springai::AIFloat3& p, float slack = 0.f);
+	bool IsLaneFree(const springai::AIFloat3& p) const { return p.x * laneWay.x + p.z * laneWay.z >= laneFreeU; }
+	bool IsLaneOpen(const springai::AIFloat3& p, const springai::AIFloat3& from, float slack = 0.f) { return IsOwnLane(p, slack) || (IsLaneFree(p) && IsLaneFree(from)); }
+	// squad_lane 200: the main army never leaves its lane. A squad outside goes home, whatever took it there; no script move, press or way round
+	// through another lane. Raids, scouts and aircraft are not asked
+	bool IsLaneStrict() const { return squadLane >= 200.f; }
+	bool IsLanePath(const std::vector<springai::AIFloat3>& path, const springai::AIFloat3& from);
+	springai::AIFloat3 LaneStand(const springai::AIFloat3& from);
+	int laneRefused[4] = {0, 0, 0, 0};  // script moves, ways round, squads sent home, (free)
+	int laneRefusedAt = 0;
+	float SquadLaneFactor(const springai::AIFloat3& p, bool isDefend = false, const springai::AIFloat3* from = nullptr);  // for squared distances; negative: not ours to take
+	// own lane first, then a team mate's: a defence squad may go to an ally's lane only while no armed enemy unit is known on our side of our own
+	int laneQuietAt = -1;
+	bool isLaneQuiet = true;
+	bool IsLaneQuiet();
+	// squad_lend: the lanes even out their strength by handing units over; the seat that has a unit answers for the lane it is in
+	bool isSquadLend = false;
+	int lendAt = 0, lendNext = 0, lendQuiet = -1, laneOutAt = 0;
+	void SquadLendUpdate(int frame);
+	void SquadNetInit(const struct SSkirmishAICallback* cb);
+	void SquadNetEvent(int topic, const void* data);
+	int SquadNetWhere(int unitId, float* places, int cap, int* seenAt, float* pGo, bool isDefend = false);
 	// apex: past this the order lag is a network's, not the probe's own ~1 s cadence (local games read 0.8-1.9 s)
 	static constexpr float ORDER_LAG_REAL_S = 2.f;
 	// apex: how late our orders land, sampled by CMoveAction (sent -> in the unit's queue), smoothed; 0 until measured

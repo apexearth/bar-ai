@@ -681,6 +681,10 @@ void CDefendTask::ApplyTargetPath(const CQueryPathMulti* query)
 {
 	pPath = query->GetPathInfo();
 
+	if (!pPath->posPath.empty() && !(!IsLaneBound() || manager->GetCircuit()->IsLanePath(pPath->posPath, leader->GetPos(manager->GetCircuit()->GetLastFrame())))) {
+		FallbackFrontPos();
+		return;
+	}
 	if (!pPath->posPath.empty()) {
 		ActivePath(lowestSpeed);
 	} else {

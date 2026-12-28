@@ -1697,6 +1697,13 @@ void CMilitaryManager::FillFrontPos(CCircuitUnit* unit, F3Vec& outPositions, flo
 
 	outPositions.clear();
 
+	// trial (squad_gather): where the network would have the army
+	AIFloat3 gather;
+	if (stock && (area != nullptr) && circuit->SquadNetGather(gather) && terrainMgr->CanMoveToPos(area, gather)) {
+		outPositions.push_back(gather);
+		return;
+	}
+
 	CInfluenceMap* inflMap = circuit->GetInflMap();
 	CMetalManager* metalMgr = circuit->GetMetalManager();
 	const CMetalData::Clusters& clusters = metalMgr->GetClusters();

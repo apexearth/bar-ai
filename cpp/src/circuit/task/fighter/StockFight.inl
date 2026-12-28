@@ -1,3 +1,5 @@
+#include <numeric>
+#include <random>
 /*
  * StockFight.inl (included by SquadTask.cpp: a new .cpp needs a cmake re-glob)
  *
@@ -39,6 +41,8 @@ namespace circuit {
 
 using namespace springai;
 using namespace terrain;
+
+bool IsLaneStanding(int aiId);  // SquadNet.inc: this seat's lane holds, so its pools do not leave in small parties
 
 void ISquadTask::StockAttack(const int frame, const bool isGround)
 {
@@ -128,9 +132,72 @@ void ISquadTask::StockAttack(const int frame, const bool isGround)
 	}
 }
 
+
+
+bool ISquadTask::LaneLeash()
+{
+	CCircuitAI* circuit = manager->GetCircuit();
+	if ((leader == nullptr) || !IsLaneBound()) {
+		return false;
+	}
+	const int frame = circuit->GetLastFrame();
+	const AIFloat3& pos = leader->GetPos(frame);
+	// out by more than a step before it turns, well in before it is free again
+	if (circuit->IsOwnLane(pos, (leashAt >= 0) ? -100.f : 50.f) || circuit->IsLaneFree(pos)) {
+		leashAt = -1;
+		return false;
+	}
+	if ((leashAt >= 0) && (frame < leashAt)) {
+		return true;
+	}
+	if (leashAt < 0) {
+		++circuit->laneRefused[2];
+	}
+	leashAt = frame + FRAMES_PER_SEC * 3;
+	SetTarget(nullptr);
+	scriptUntil = -1;
+	state = State::ROAM;
+	const AIFloat3 to = circuit->LaneStand(pos);
+	for (CCircuitUnit* unit : units) {
+		if (unit->GetTravelAct() != nullptr) {
+			unit->GetTravelAct()->StateWait();
+		}
+		TRY_UNIT(circuit, unit,
+			unit->CmdFightTo(to, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
+		)
+	}
+	return true;
+}
+
 void CAttackTask::StockUpdate()
 {
 	++updCount;
+
+	if ((manager->GetCircuit()->squadHold > 0.f) && (updCount % 32 == 9) && (State::ENGAGE != state) && (leader != nullptr)
+		&& !leader->GetCircuitDef()->IsAbleToFly())
+	{
+		// trial (squad_hold): what is left of a wave goes back to the pool
+		CCircuitAI* ai = manager->GetCircuit();
+		CMilitaryManager* militaryMgr = static_cast<CMilitaryManager*>(manager);
+		float all = 0.f;
+		for (IFighterTask* t : militaryMgr->GetTasks(FightType::ATTACK)) {
+			all += t->GetAttackPower();
+		}
+		for (IFighterTask* t : militaryMgr->GetTasks(FightType::DEFEND)) {
+			if (static_cast<CDefendTask*>(t)->GetPromote() == FightType::ATTACK) {
+				all += t->GetAttackPower();
+			}
+		}
+		if (attackPower < all * ai->squadHold * 0.5f) {
+			++ai->holdBacks;
+			IFighterTask* pool = militaryMgr->Enqueue(TaskF::Defend(FightType::ATTACK, std::max(all * ai->squadHold, 1.f)));
+			decltype(units) tmpUnits = units;
+			for (CCircuitUnit* unit : tmpUnits) {
+				manager->AssignTask(unit, pool);
+			}
+			return;
+		}
+	}
 
 	/*
 	 * Merge tasks if possible
@@ -140,6 +207,10 @@ void CAttackTask::StockUpdate()
 		units.clear();
 		// TODO: Deal with cowards?
 		manager->AbortTask(this);
+		return;
+	}
+
+	if (LaneLeash()) {
 		return;
 	}
 
@@ -211,7 +282,12 @@ void CAttackTask::StockUpdate()
 	if (GetTarget() == nullptr) {
 		AIFloat3 pressPos;
 		const char* why = "";
-		if ((circuit->GetTunable("apex_army_press", 1.f) > 0.f) && StockPressPos(pressPos, why)) {
+		const bool isNet = (netGo.x >= 0.f) && (leader->GetCircuitDef()->IsAbleToFly() || (circuit->SquadLaneFactor(netGo) > 0.f));
+		if (isNet) {
+			pressPos = netGo;
+			why = "net";
+		}
+		if (isNet || ((circuit->GetTunable("apex_army_press", 1.f) > 0.f) && StockPressPos(pressPos, why) && (leader->GetCircuitDef()->IsAbleToFly() || (circuit->SquadLaneFactor(pressPos) > 0.f)))) {
 			if (frame >= nextPressLog) {
 				nextPressLog = frame + FRAMES_PER_SEC * 30;
 				circuit->LOG("apex: atk-press t=%i lead=%s n=%i pow=%.0f to=%.0f,%.0f d=%.0f why=%s",
@@ -269,12 +345,23 @@ void CAttackTask::StockFindTarget()
 	float minSqDist = std::numeric_limits<float>::max();
 	bool hasGoodTarget = false;
 
+	// trial: every enemy this squad could take on, for the network's places
+	netGo.x = -1.f;
+	float places[3 * 128];
+	int seenAt = 0;
+	float pGo = 0.f;
+	const int nPlaces = circuit->SquadNetWhere(leader->GetId(), places, 128, &seenAt, &pGo);
+	std::vector<CEnemyInfo*> takeable;
+	const bool isLean = circuit->isSquadLean && (nPlaces > 0);
+	std::vector<std::pair<CEnemyInfo*, float>> scored;  // lean: BARb's own measure for each, before the network's say
+
 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
 	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
 	for (unsigned i = 0; i < groups.size(); ++i) {
 		const CEnemyManager::SEnemyGroup& group = groups[i];
 		const bool isOverpowered = maxPower * 0.125f > group.influence;
-		if (hasGoodTarget && isOverpowered) {
+		const bool isPassed = hasGoodTarget && isOverpowered;
+		if (isPassed && (nPlaces <= 0)) {
 			continue;
 		}
 		const float distBE = group.pos.distance2D(basePos);  // Base to Enemy distance
@@ -331,16 +418,165 @@ void CAttackTask::StockFindTarget()
 				}
 			}
 
-			float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale;  // Own to Enemy distance
+			const float lane = cdef->IsAbleToFly() ? 1.f : circuit->SquadLaneFactor(ePos, false, &pos);  // aircraft know no lanes
+			if (lane < 0.f) {
+				continue;
+			}
+			if (nPlaces > 0) {
+				takeable.push_back(enemy);
+			}
+			if (isPassed && !isLean) {
+				continue;
+			}
+			float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale * lane;  // Own to Enemy distance
 			const float unlock = UnlockAt(ePos);
 			if (unlock > 0.f) {
 				sqOEDist /= SQUARE(1.f + unlock / std::max(enemy->GetCost(), 1.f));
+			}
+			if (isLean) {
+				scored.emplace_back(enemy, sqOEDist);
+			}
+			if (isPassed) {
+				continue;
 			}
 			if (minSqDist > sqOEDist) {
 				minSqDist = sqOEDist;
 				bestTarget = enemy;
 				hasGoodTarget |= !isOverpowered;
 			}
+		}
+	}
+
+	// trial: the network's places, likeliest first; the first where there is a fight this squad can take, or safe ground, is where it goes.
+	// None: BARb's own choice stands
+	if (isLean) {
+		// how likely the network sends the squad to within its range of each enemy; the likeliest counts 1 + squadLean times nearer
+		// than BARb holds it, the others in proportion. BARb's strength check, its distances and its rules all stand
+		CEnemyInfo* const own = bestTarget;
+		std::vector<float> like(scored.size(), 0.f);
+		float most = 0.f;
+		for (size_t i = 0; i < scored.size(); ++i) {
+			const AIFloat3& e = scored[i].first->GetPos();
+			for (int j = 0; j < nPlaces; ++j) {
+				if (e.SqDistance2D(AIFloat3(places[3 * j], 0.f, places[3 * j + 1])) < SQUARE(std::max(256.f + highestRange, circuit->isSidePointer ? 1000.f : 0.f))) {
+					like[i] += places[3 * j + 2];
+				}
+			}
+			most = std::max(most, like[i]);
+		}
+		// the one chosen last, or what stands where it stood when it is gone from the list
+		const int now = circuit->GetLastFrame();
+		if ((leanId >= 0) && (now - leanAt < FRAMES_PER_SEC * 60)) {
+			int keep = -1;
+			float bestD = SQUARE(600.f);
+			for (size_t i = 0; i < scored.size(); ++i) {
+				if (scored[i].first->GetId() == leanId) {
+					keep = i;
+					break;
+				}
+				const float d = scored[i].first->GetPos().SqDistance2D(leanPos);
+				if (d < bestD) {
+					bestD = d;
+					keep = i;
+				}
+			}
+			if (keep >= 0) {
+				most = std::max(most, 1e-6f);
+				for (float& l : like) {
+					l *= 0.5f;  // a challenger the network likes best still has half its say
+				}
+				like[keep] = most;
+			}
+		}
+		float least = std::numeric_limits<float>::max();
+		float got = 0.f;
+		for (size_t i = 0; (i < scored.size()) && (most > 0.f); ++i) {
+			const float d = scored[i].second / SQUARE(1.f + circuit->squadLean * like[i] / most);
+			if (d < least) {
+				least = d;
+				got = like[i];
+				bestTarget = scored[i].first;
+			}
+		}
+		if (bestTarget != nullptr) {
+			if ((leanId < 0) || (now - leanAt >= FRAMES_PER_SEC * 60)
+				|| ((bestTarget->GetId() != leanId) && (bestTarget->GetPos().SqDistance2D(leanPos) > SQUARE(600.f))))
+			{
+				leanAt = now;
+			}
+			leanId = bestTarget->GetId();
+			leanPos = bestTarget->GetPos();
+		}
+		if ((netLogged != seenAt) && (bestTarget != nullptr) && (own != nullptr)) {
+			netLogged = seenAt;
+			const AIFloat3& a = own->GetPos();
+			const AIFloat3& b = bestTarget->GetPos();
+			circuit->LOG("apex: squad-net t=%i f=%i seen=%i lead=%s id=%i n=%i pow=%.0f at=%.0f,%.0f own=%.0f,%.0f net=%.0f,%.0f how=fight rank=0 p=%.3f pgo=%.2f takeable=%i",
+					circuit->GetTeamId(), circuit->GetLastFrame(), seenAt, cdef->GetDef()->GetName(), leader->GetId(), (int)units.size(), maxPower,
+					pos.x, pos.z, a.x, a.z, b.x, b.z, got, pGo, (int)scored.size());
+		}
+	} else if (nPlaces > 0) {
+		CEnemyInfo* const own = bestTarget;
+		const char* how = "none";
+		int k = 0;
+		// is there a fight this squad can take at p, or safe ground? Sets the target or the place
+		auto accept = [&](const AIFloat3& p) {
+			CEnemyInfo* closest = nullptr;
+			float best = SQUARE(256.f + highestRange);
+			for (CEnemyInfo* e : takeable) {
+				const float d = p.SqDistance2D(e->GetPos());
+				if (d < best) {
+					best = d;
+					closest = e;
+				}
+			}
+			if (closest != nullptr) {
+				bestTarget = closest;
+				how = "fight";
+				return true;
+			}
+			if ((inflMap->GetInfluenceAt(p) >= INFL_SAFE) && terrainMgr->CanMobileReachAt(area, p, highestRange)) {
+				bestTarget = nullptr;
+				netGo = p;
+				how = "go";
+				return true;
+			}
+			return false;
+		};
+		const int now = circuit->GetLastFrame();
+		const bool isHeld = (netHold.x >= 0.f) && (now - netHoldAt < FRAMES_PER_SEC * 60) && (pos.SqDistance2D(netHold) > SQUARE(400.f))
+				&& accept(netHold);
+		if (isHeld) {
+			k = -1;
+		} else {
+			// drawn by its chance, as a player's orders fall; a place refused is taken out and another drawn
+			static std::mt19937 rng(std::random_device{}());
+			std::vector<float> w(nPlaces);
+			for (int i = 0; i < nPlaces; ++i) {
+				w[i] = places[3 * i + 2];
+			}
+			netHold.x = -1.f;
+			for (int n = 0; n < nPlaces; ++n) {
+				k = std::discrete_distribution<int>(w.begin(), w.end())(rng);
+				const AIFloat3 p(places[3 * k], 0.f, places[3 * k + 1]);
+				if (accept(p)) {
+					netHold = p;
+					netHoldAt = now;
+					break;
+				}
+				w[k] = 0.f;
+				if (std::accumulate(w.begin(), w.end(), 0.f) <= 0.f) {
+					break;
+				}
+			}
+		}
+		if (netLogged != seenAt) {
+			netLogged = seenAt;
+			const AIFloat3 a = (own != nullptr) ? own->GetPos() : AIFloat3(-1.f, 0.f, -1.f);
+			const AIFloat3 b = (netGo.x >= 0.f) ? netGo : (bestTarget != nullptr) ? bestTarget->GetPos() : AIFloat3(-1.f, 0.f, -1.f);
+			circuit->LOG("apex: squad-net t=%i f=%i seen=%i lead=%s id=%i n=%i pow=%.0f at=%.0f,%.0f own=%.0f,%.0f net=%.0f,%.0f how=%s rank=%i p=%.3f pgo=%.2f takeable=%i",
+					circuit->GetTeamId(), circuit->GetLastFrame(), seenAt, cdef->GetDef()->GetName(), leader->GetId(), (int)units.size(), maxPower,
+					pos.x, pos.z, a.x, a.z, b.x, b.z, how, k, ((k >= 0) && (k < nPlaces)) ? places[3 * k + 2] : 0.f, pGo, (int)takeable.size());
 		}
 	}
 
@@ -355,7 +591,7 @@ void CAttackTask::StockApplyTargetPath(const CQueryPathSingle* query)
 {
 	pPath = query->GetPathInfo();
 
-	if (!pPath->posPath.empty()) {
+	if (!pPath->posPath.empty() && (!IsLaneBound() || manager->GetCircuit()->IsLanePath(pPath->posPath, leader->GetPos(manager->GetCircuit()->GetLastFrame())))) {
 		ActivePath(lowestSpeed);
 	} else {
 		StockFallbackFrontPos();
@@ -383,6 +619,9 @@ bool CAttackTask::StockPressPos(AIFloat3& out, const char*& why)
 			continue;   // the manager's seed group at the map centre
 		}
 		++real;
+		if (IsLaneBound() && !circuit->IsLaneOpen(g.pos, pos)) {
+			continue;  // another seat's
+		}
 		if ((maxPower <= g.influence) || !terrainMgr->CanMobileReachAt(area, g.pos, highestRange)) {
 			continue;
 		}
@@ -424,6 +663,13 @@ bool CAttackTask::StockPressPos(AIFloat3& out, const char*& why)
 		guess = AIFloat3(CTerrainManager::GetTerrainWidth() - home.x, 0.f, CTerrainManager::GetTerrainHeight() - home.z);
 		why = "mirror";
 	}
+	if (IsLaneBound() && !circuit->IsLaneOpen(guess, pos)) {
+		// as deep as our own base is on our side, down our own lane
+		const float u = 2.f * circuit->laneFrontU - circuit->laneSeats[circuit->laneMe].u;
+		guess = circuit->laneAcross * circuit->LaneMid(circuit->laneMe, u) + circuit->laneWay * u;
+		CTerrainManager::CorrectPosition(guess);
+		why = "lane";
+	}
 	if (!terrainMgr->CanMobileReachAt(area, guess, highestRange)) {
 		return false;
 	}
@@ -434,7 +680,7 @@ bool CAttackTask::StockPressPos(AIFloat3& out, const char*& why)
 void CAttackTask::StockApplyPressPos(const CQueryPathSingle* query)
 {
 	pPath = query->GetPathInfo();
-	if (!pPath->path.empty()) {
+	if (!pPath->path.empty() && (!IsLaneBound() || manager->GetCircuit()->IsLanePath(pPath->posPath, leader->GetPos(manager->GetCircuit()->GetLastFrame())))) {
 		if (pPath->path.size() > 2) {
 			ActivePath();
 		}
@@ -519,7 +765,49 @@ void CDefendTask::StockUpdate()
 	/*
 	 * Promote task if possible
 	 */
-	if (updCount % 32 == 1) {
+	CCircuitAI* const holdAI = manager->GetCircuit();
+	if ((updCount % 32 == 1) && (holdAI->squadHold > 0.f) && (promote == FightType::ATTACK) && (leader != nullptr)) {
+		// trial (squad_hold): the pools near this one leave together, and only as a real share of the line army
+		CMilitaryManager* militaryMgr = static_cast<CMilitaryManager*>(manager);
+		const int now = holdAI->GetLastFrame();
+		const AIFloat3 here = leader->GetPos(now);
+		float all = 0.f;
+		float group = 0.f;
+		std::vector<CDefendTask*> pools;
+		for (IFighterTask* t : militaryMgr->GetTasks(FightType::ATTACK)) {
+			all += t->GetAttackPower();
+		}
+		for (IFighterTask* t : militaryMgr->GetTasks(FightType::DEFEND)) {
+			CDefendTask* dt = static_cast<CDefendTask*>(t);
+			if ((dt->GetPromote() != FightType::ATTACK) || (dt->GetLeader() == nullptr)) {
+				continue;
+			}
+			all += dt->GetAttackPower();
+			if ((dt == this) || (dt->GetLeader()->GetPos(now).SqDistance2D(here) < SQUARE(1500.f))) {
+				group += dt->GetAttackPower();
+				pools.push_back(dt);
+			}
+		}
+		const float fwd = (holdAI->squadHoldFwd > 0.f) ? holdAI->SquadNetForward() : -1.f;
+		const bool isGo = (group >= std::min(maxPower, militaryMgr->GetMinAttackers())) && (group >= all * holdAI->squadHold) && ((fwd < 0.f) || (fwd >= holdAI->squadHoldFwd));
+		if (now >= holdAI->holdLogAt) {
+			holdAI->holdLogAt = now + FRAMES_PER_SEC * 30;
+			holdAI->LOG("apex: hold t=%i f=%i group=%.1f of=%.1f bar=%.1f pools=%i fwd=%.2f go=%i waves=%i backs=%i", holdAI->GetTeamId(), now,
+					group, all, maxPower, (int)pools.size(), fwd, isGo ? 1 : 0, holdAI->holdWaves, holdAI->holdBacks);
+		}
+		if (isGo) {
+			++holdAI->holdWaves;
+			IFighterTask* task = militaryMgr->Enqueue(TaskF::Common(promote));
+			std::vector<CCircuitUnit*> leaving;
+			for (CDefendTask* dt : pools) {
+				leaving.insert(leaving.end(), dt->GetAssignees().begin(), dt->GetAssignees().end());
+			}
+			for (CCircuitUnit* unit : leaving) {
+				manager->AssignTask(unit, task);
+			}
+			return;
+		}
+	} else if ((updCount % 32 == 1) && !(IsLaneBound() && IsLaneStanding(holdAI->GetSkirmishAIId()))) {
 		CMilitaryManager* militaryMgr = static_cast<CMilitaryManager*>(manager);
 		if ((attackPower >= maxPower) || !militaryMgr->GetTasks(check).empty()) {
 			IFighterTask* task = militaryMgr->Enqueue(TaskF::Common(promote));
@@ -539,6 +827,10 @@ void CDefendTask::StockUpdate()
 	if ((task != nullptr) && task->Merge(this)) {
 		units.clear();
 		manager->AbortTask(this);
+		return;
+	}
+
+	if (LaneLeash()) {
 		return;
 	}
 
@@ -627,6 +919,13 @@ bool CDefendTask::StockFindTarget()
 	float minSqDist = std::numeric_limits<float>::max();
 	int fixedPassed = 0;
 
+	// trial: with the side's map a defence squad leans on it too, among the enemies BARb would let it answer
+	float places[3 * 128];
+	int seenAt = 0;
+	float pGo = 0.f;
+	const int nPlaces = circuit->isSidePointer ? circuit->SquadNetWhere(leader->GetId(), places, 128, &seenAt, &pGo, true) : -1;
+	std::vector<std::pair<CEnemyInfo*, float>> scored;
+
 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
 	enemyPositions.clear();
 	threatMap->SetThreatType(leader);
@@ -696,12 +995,40 @@ bool CDefendTask::StockFindTarget()
 			}
 		}
 
-		float sqDist = pos.SqDistance2D(ePos);
+		// in our own base every seat answers, whoever's lane it is
+		const float lane = ((sqEBDist < sqBaseRange) || cdef->IsAbleToFly()) ? 1.f : circuit->SquadLaneFactor(ePos, true);
+		if (lane < 0.f) {
+			continue;
+		}
+		float sqDist = pos.SqDistance2D(ePos) * lane;
 		if (minSqDist > sqDist) {
 			minSqDist = sqDist;
 			bestTarget = enemy;
 		}
+		if (nPlaces > 0) {
+			scored.emplace_back(enemy, sqDist);
+		}
 		enemyPositions.push_back(ePos);
+	}
+	if (!scored.empty()) {
+		std::vector<float> like(scored.size(), 0.f);
+		float most = 0.f;
+		for (size_t i = 0; i < scored.size(); ++i) {
+			for (int j = 0; j < nPlaces; ++j) {
+				if (scored[i].first->GetPos().SqDistance2D(AIFloat3(places[3 * j], 0.f, places[3 * j + 1])) < SQUARE(1000.f)) {
+					like[i] += places[3 * j + 2];
+				}
+			}
+			most = std::max(most, like[i]);
+		}
+		float least = std::numeric_limits<float>::max();
+		for (size_t i = 0; (i < scored.size()) && (most > 0.f); ++i) {
+			const float d = scored[i].second / SQUARE(1.f + circuit->squadLean * like[i] / most);
+			if (d < least) {
+				least = d;
+				bestTarget = scored[i].first;
+			}
+		}
 	}
 
 	if (circuit->GetLastFrame() >= pickLogAt) {
@@ -720,6 +1047,10 @@ bool CDefendTask::StockFindTarget()
 		position = GetTarget()->GetPos();
 		if (shellOn && militaryMgr->IsSheller(bestTarget->GetId())) {
 			militaryMgr->NoteShellAnswer(true);
+		}
+		// trial: it walks to the one chosen; stock walks to whichever of them is cheapest to reach, and the choice counted for nothing
+		if ((circuit->squadLane > 0.f) || circuit->isSquadGather) {
+			enemyPositions.assign(1, position);
 		}
 	}
 	if (enemyPositions.empty()) {

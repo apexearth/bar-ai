@@ -52,6 +52,7 @@ public:
 	float GetAttackPower() const { return attackPower; }
 	void SetPowerMod(float m) { powerMod = m; }  // apex: SetAttackMod retunes running tasks
 	CEnemyInfo* GetTarget() const { return target; }
+	bool IsScriptMoved(int frame) const { return frame < scriptUntil; }
 	void ClearTarget() { target = nullptr; }  // Only for ~CEnemyUnit
 
 	const std::set<CCircuitUnit*>& GetShields() const { return shields; }
@@ -74,6 +75,7 @@ public:
 	// walks (fight false) or fight-walks (fight true) to pos, and the task's own targeting and travel wait.
 	void SetScriptMove(const springai::AIFloat3& pos, int until, bool fight);
 	bool ScriptMoveActive() const;
+	bool IsLaneBound() const;  // trial: a task of the main army on the ground, while lanes are strict
 	// ...and the defended point it decided not to take: targets inside the ring are not picked until `until`
 	void SetKeepOut(const springai::AIFloat3& pos, float r, int until) { keepPos = pos; keepR = r; keepUntil = until; }
 	bool InKeepOut(const springai::AIFloat3& p) const;

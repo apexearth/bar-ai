@@ -65,6 +65,13 @@ private:
 	bool StockPressPos(springai::AIFloat3& out, const char*& why);
 	void StockApplyPressPos(const CQueryPathSingle* query);
 	int nextPressLog = 0;
+	springai::AIFloat3 netGo = springai::AIFloat3(-1.f, 0.f, -1.f);  // trial: the network's place with no enemy to fight at it
+	int netLogged = -1;
+	springai::AIFloat3 netHold = springai::AIFloat3(-1.f, 0.f, -1.f);  // the place drawn, kept until reached, refused or a minute old
+	int netHoldAt = 0;
+	int leanId = -1;   // lean: the enemy chosen last, which keeps the network's full backing for a minute (BARb alone goes back and forth)
+	int leanAt = 0;
+	springai::AIFloat3 leanPos;
 	int pressStep = 0;   // which point of their start box the search is walking to
 	void RepairBreak(int frame);
 	bool tgtThreat = false;  // the target is a threat to our base: never traded for the army's

@@ -199,7 +199,7 @@ void CAttackTask::Update()
 {
 	if (IsStockTask()) {
 		StockUpdate();
-		if (!units.empty()) {
+		if (!units.empty() && !(manager->GetCircuit()->isSquadNet && !manager->GetCircuit()->isSquadLean)) {  // trial: the network alone says where an attack squad goes
 			ScriptMoveUpdate();  // apex: safetynet.as sends a stock pool to a gap or a breach; promotion and merge stay stock's
 		}
 		return;

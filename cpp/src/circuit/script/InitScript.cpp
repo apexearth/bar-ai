@@ -4102,6 +4102,7 @@ bool CInitScript::Init()
 	mainInfo.unitFinished = script->GetFunc(mod, "void AiUnitFinished(CCircuitUnit@)");
 	mainInfo.unitGiven = script->GetFunc(mod, "void AiUnitGiven(CCircuitUnit@)");
 	mainInfo.unitDestroyed = script->GetFunc(mod, "void AiUnitDestroyed(CCircuitUnit@)");
+	mainInfo.unitGivenAway = script->GetFunc(mod, "void AiUnitGivenAway(CCircuitUnit@)");
 	mainInfo.unitDestroyedBy = script->GetFunc(mod, "void AiUnitDestroyedBy(CCircuitUnit@, CCircuitDef@)");
 	mainInfo.enemyDestroyed = script->GetFunc(mod, "void AiEnemyDestroyed(CCircuitDef@, const AIFloat3& in, bool)");
 	asIScriptFunction* main = script->GetFunc(mod, "void AiMain()");
@@ -4199,6 +4200,18 @@ void CInitScript::UnitDestroyed(CCircuitUnit* unit)
 		return;
 	}
 	asIScriptContext* ctx = script->PrepareContext(mainInfo.unitDestroyed);
+	ctx->SetArgObject(0, unit);
+	script->Exec(ctx);
+	script->ReturnContext(ctx);
+}
+
+void CInitScript::UnitGivenAway(CCircuitUnit* unit)
+{
+	if (mainInfo.unitGivenAway == nullptr) {
+		UnitDestroyed(unit);
+		return;
+	}
+	asIScriptContext* ctx = script->PrepareContext(mainInfo.unitGivenAway);
 	ctx->SetArgObject(0, unit);
 	script->Exec(ctx);
 	script->ReturnContext(ctx);
