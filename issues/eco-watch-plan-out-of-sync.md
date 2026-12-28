@@ -55,6 +55,11 @@ first (11 metal a second at minute 4).
   stood at 9.6 (150 s for a 22 s job at its planned crew); a second advanced lab started at 11.6. 304-390 leaves a
   game, 236 of them in seed 1 for an advanced converter. Each hand prices its own leave as a small delay to the
   frame because the others are counted as staying.
+  plansync7 seed 1, same pattern: started at 5.5, 6.2 and 6.9, left each time, stood at 9.9. Its plan reads twice
+  as slow as the best (654 s against 317 at minute 6.2), so its economy worth is ~0.5; it is started when its army
+  worth swings up (0.13 at minute 5.3, 0.87 at 6.2, in a game with no army) and left when that swings back. The army
+  worth of a plant should not move sixfold in a minute; find what moves it before touching the leave price.
+  The same game stood six plants: lab, vehicle plant, air plant, advanced lab, advanced vehicle plant, advanced air.
 - [ ] **The plan's worth scale does not tell a useful build from a useless one.** An economy project's worth is the
   best plan's time over its own plan's time (`PnRowTime`, `PnScaleOne`). One build moves a plan of 500-1,500 s by a
   few seconds, so nearly everything reads 0.9-1.0: in plansync6 seed 2, 62-86% of economy starts stood at 0.9 or
