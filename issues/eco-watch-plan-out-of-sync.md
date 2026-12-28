@@ -135,3 +135,15 @@ counters is wrong and the solar half of the verdict is not to be trusted yet.
 
 Four-extractor drill, first runs (20 min, one each): plansync15 380 metal a second (341 converted), 30,185 energy;
 v0.5.29 266 (228), 18,722. Planner: 150 basic and 53 advanced air constructors, 34 fusions to 1 advanced.
+
+## Why the seconds-saved worth starved (plansync8 log, read 12-27)
+
+On seconds saved, every generator read 0.00 (`~energy:armsolar=0.00`, `~energy:armadvsol=0.00`) from minute 3 to
+12, a turret 1.9-2.9 and an extractor 0.07-2.1: the ladder's time to the target does not get shorter when a solar
+is added, even with the plan's frames waiting on energy. On the ratio scale the same items read 0.95 and the walk
+and the feed decided, which hid it; that scale also gives a building that adds nothing 0.96 (a converter at minute
+1.0 on 4 metal a second, plansync15 s2). The worth scale cannot be changed until the ladder charges the energy
+the open frames are waiting for.
+
+plansync14-16 (5 seeds each, metal a second at minute 20): 511, 382, 325 against plansync11's 550. 15 and 16 carry
+the test-mode zero on a plant's army worth and their advanced lab is 2-4 min late; 17 removes it.
