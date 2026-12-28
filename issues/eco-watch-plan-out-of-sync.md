@@ -64,6 +64,17 @@ first (11 metal a second at minute 4).
   build saves against that, relative to the best. Trial 8eabf336 does this (plansync8, not played); an earlier
   attempt to gate on beating the no-start plan (12-12) starved the base because that plan pays no walk.
   Needs a full Mac check before brain. 65a19702 stops crediting a converter with metal the bank cannot hold.
+  plansync8 (8eabf336, seconds saved on the hand's score too) starved: metal at minute 20 314/269/305 against
+  plansync7's 560/521/484, the hand's walk and wait outweighing every start. 91809649 (plansync9) keeps the seconds
+  saved for ranking only.
+- [ ] **The road factor read the old market's gain.** plansync7 seed 1, minutes 22-24: 43 advanced air constructors,
+  20+ fusion sites open, 14-16 starts a window, 150-200 hands given nothing, 620-800 of ~1,000 metal a second
+  overflowing. A fusion start scored 0.9 before the road factor and 0.02 after: the factor is the build's market
+  value after trip and exposure charges over its value before, and the market prices a generator near nothing with
+  energy to spare. aa99707a sets the loss against the build's plan power (plansync10, line `pn-roade`).
+- [ ] After the last extractor upgrade (minute 21) the plan lists 23-27 builds worth 10-20 s of income, and its
+  constructor need reads 3-40 hands against 230-250 held; the T1 air plant keeps making constructors that can start
+  none of it (83 basic air to 43 advanced at minute 23).
 - [ ] A plan round takes 9-17 s late in these games (2.5-3 s in a 4v4).
 - [ ] The opening is decided on unsettled readings. Game 6, first nine seconds: the commander is sent to a solar 796
   elmos away (frame 80), an extractor 654 away (140), another solar 819 away (181), then the lab 153 away (260),
