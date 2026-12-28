@@ -237,6 +237,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 	bool haveLine = (lineNeed > 0.f) && OnMap(linePos);
 	AIFloat3 sinkPos = AIFloat3(-1.f, 0.f, -1.f);
 	float sinkNeed = 0.f;
+	bool sinkPlanned = false;
 	// The free flow and the two shares are the same question for every site --
 	// they were re-asked once per live request.
 	const float snFree = FreeMetalFlow()
@@ -308,6 +309,44 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 		if (need > sinkNeed) {
 			sinkNeed = need;
 			sinkPos = sp3;
+		}
+	}
+	// A FRAME THE PLAN HOLDS IS A SINK BEFORE ITS FIRST HAND ARRIVES: priced only once it had a crew, the turrets came
+	// after the frame. The first advanced fusion was put down with lathe for 229 s in its reach and took 203, with the
+	// metal bank full for those three minutes and 12-26 of 57-156 turrets in reach of a big frame (Mac economy game,
+	// 12-27). Same law as a live frame, with no crew; the turret stands beside the footprint, on the asker's side.
+	if (PlannerOn()) {
+		const AIFloat3 from = unit.GetPos(ai.frame);
+		for (uint pi = 0; pi < PnListLen(); ++pi) {
+			int bd = -1;
+			AIFloat3 sp3;
+			if (!PnUnstartedFrame(pi, bd, sp3) || !NanoSinkWorthy(bd))
+				continue;
+			const float sdens = (Catalog::gBuildTime[bd] > 1.f) ? (Catalog::gCostM[bd] / Catalog::gBuildTime[bd]) : (7.f / 80.f);
+			const float ringEat = RingBPAt(sp3) * sdens;
+			float need = snFree - ringEat;
+			if ((Catalog::gBuildsList[bd].length() == 0) && !BigEcoDef(bd)) {
+				const float oneNano = 200.f * sdens;
+				const float sh = Catalog::gCostM[bd] / ((ringEat > oneNano) ? ringEat : oneNano) / ((snH > 1.f) ? snH : 900.f);
+				if (sh < 1.f)
+					need *= sh;
+			}
+			if (need <= sinkNeed)
+				continue;
+			const float half = 4.f * float(((Catalog::gFootX[bd] > Catalog::gFootZ[bd]) ? Catalog::gFootX[bd] : Catalog::gFootZ[bd]) + 3) + 16.f;
+			const float dx = from.x - sp3.x, dz = from.z - sp3.z;
+			const float dl = sqrt(dx * dx + dz * dz);
+			AIFloat3 beside = sp3;
+			if (dl > 1.f) {
+				beside.x += dx / dl * half;
+				beside.z += dz / dl * half;
+			} else
+				beside.x += half;
+			if (!OnMap(beside))
+				continue;
+			sinkNeed = need;
+			sinkPos = beside;
+			sinkPlanned = true;
 		}
 	}
 	// AN ARMY SHORTFALL IS NANO DEMAND (apexearth: "if we have need for more
@@ -502,7 +541,7 @@ Want@ ProposeNano(CCircuitUnit@ unit)
 			+ " line=" + formatFloat(lineNeed, "", 0, 1)
 			+ " shift=" + formatFloat(gLineShift, "", 0, 1)
 			+ " lathe=" + formatFloat(lathe0, "", 0, 1)
-			+ " sink=" + formatFloat(sinkNeed, "", 0, 1)
+			+ " sink=" + formatFloat(sinkNeed, "", 0, 1) + (sinkPlanned ? "(planned)" : "")
 			+ " army=" + formatFloat(armyNeed, "", 0, 1) + " delivered=" + formatFloat(gArmyLinesOut, "", 0, 1)
 			+ " waste=" + formatFloat(OverflowM(), "", 0, 1)
 			+ " idle=" + formatFloat(IdleNanoLatheM(), "", 0, 1)

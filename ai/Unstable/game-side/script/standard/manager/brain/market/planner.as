@@ -316,6 +316,23 @@ float PnNanoArmyGain(const Want@ w)
 	return (fd < 0) ? 0.f : PnArmyGainAt(fd, rate);
 }
 
+uint PnListLen()
+{
+	return gPn.length();
+}
+
+// A frame the plan holds that no hand has started: where it will stand and what it is.
+bool PnUnstartedFrame(uint i, int &out d, AIFloat3 &out pos)
+{
+	d = -1;
+	PnProj@ p = gPn[i];
+	if ((p is null) || p.gone || (p.t !is null) || (p.w is null) || (p.w.def is null) || !OnMap(p.w.pos))
+		return false;
+	d = int(p.w.def.id);
+	pos = p.w.pos;
+	return true;
+}
+
 // The metal a second of army a frame will lathe once it stands: a plant's own line, a turret's share of its lab's.
 float PnLatheRate(PnProj@ p)
 {
