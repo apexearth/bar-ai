@@ -71,6 +71,11 @@ the army in our base; BARb lost 0 of 24 and 0 of 12.
   minute 22: income at 22 15/321, 195/176, 21/240, dead; planner on 37/206, 196/169, 64/177, 76/188; the release
   131/138, 45/202, 166/111, 121/167).
 - `TUNE_WORTH_COST` 2 was unmeasured and is back at 1 (ebd2c04a): raiders built by minute 20 698 -> 452.
+  **It did not repeat.** The committed build (plansync40, the same seeds, 40 min): 0 W 6 L 2 cap, losses from 24.4
+  min, income m20 444/1728, finished lost/killed before m10 53.1k/27.6k (1.92), before m20 259k/133k (1.94),
+  standing at m26 55k/1250k. Two batches of one value differ by 1.38 to 1.92, and plansync39 to plansync40 differ
+  by five losses before minute 29, as much as planner on to off. Eight games do not split these arms; a
+  16-game calibration of the release, the branch and the branch with the planner off is running (12-28).
 - Both builds run the stock fight code (the release's withdraw, hunt, gather and flank layers stand down under
   `apex_stock_army`), so the removed script layers are not the difference. What differs under the planner: the C++
   defend pool waits at the seat's stretch of the middle line and takes anything on our side of it (12-21), the
