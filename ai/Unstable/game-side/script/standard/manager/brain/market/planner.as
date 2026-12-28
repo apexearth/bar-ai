@@ -4910,6 +4910,16 @@ float PnRoadRaw(CCircuitUnit@ unit, PnProj@ p)
 	}
 	Want@ c = WantCopy(p.w);
 	c.tripM = 0.f;
+	// THE TRIP'S LOSS IS SET AGAINST WHAT THE PLAN RANKS THE BUILD ON, the power it adds: against the market's gain, a
+	// fusion's with energy to spare, a site at home read 0.02-0.03 of its worth; 43 advanced air constructors started 14
+	// builds in a window with 20 fusion sites open and 800 of 1,050 metal a second overflowing (Mac economy game, 12-27)
+	if (EtaOn() && EtaRanks(c) && (c.def !is null)) {
+		const float pw = PlanPowerOf(c, int(c.def.id));
+		if ((pw > c.gain) && (c.mCost + c.tCost > 0.f)) {
+			c.gain = pw;
+			c.value = pw / (c.mCost + c.tCost);
+		}
+	}
 	const float v0 = c.value;
 	if (v0 <= 0.f)
 		return 0.f;
@@ -5165,6 +5175,7 @@ int gPnUnsafeLogAt = 0;
 int gPnRoadDbgAt = 0;
 int gPnRoadMexAt = 0;
 array<int> gPnRoadWhy(3, 0);
+int gPnRoadEAt = 0;
 PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly = false)
 {
 	for (int tries = 0; tries < 4; ++tries) {
@@ -5183,6 +5194,13 @@ PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly
 				+ " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " s=" + formatFloat(s, "", 0, 3) + " sv=" + formatFloat(p.sv, "", 0, 2)
 				+ " r=" + formatFloat(r, "", 0, 3) + " hot=" + (unit.HotRoadTo(p.w.pos) ? 1 : 0) + " pulled=" + (PnSitePulled(unit, p) ? 1 : 0)
 				+ " v0=" + formatFloat(v0 * 1000.f, "", 0, 2) + " trip=" + formatFloat(v1 * 1000.f, "", 0, 2) + " tripM=" + int(c.tripM)
+				+ " d=" + int(unit.GetPos(ai.frame).distance2D(p.w.pos)));
+		}
+		if ((p.w.kind == WK_ENERGY) && (ai.frame >= gPnRoadEAt)) {
+			gPnRoadEAt = ai.frame + 10 * SECOND;
+			AiLog(Factory::T() + "apex: pn-roade t=" + ai.teamId + " " + unit.circuitDef.GetName() + " " + p.w.def.GetName()
+				+ " s=" + formatFloat(s, "", 0, 3) + " r=" + formatFloat(r, "", 0, 3) + " gain=" + formatFloat(p.w.gain, "", 0, 2)
+				+ " plan=" + formatFloat(PlanPowerOf(p.w, int(p.w.def.id)), "", 0, 2) + " loss=" + formatFloat(ExpectedLossAt(p.w.pos, p.w.def.costM), "", 0, 3)
 				+ " d=" + int(unit.GetPos(ai.frame).distance2D(p.w.pos)));
 		}
 		if (r > 0.f) {
