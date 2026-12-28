@@ -1388,7 +1388,23 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 						needK[nFacs] = 1.f;
 						needSum += 1.f;
 					}
-					for (uint fi2 = 0; (fi2 < lines) && (left > 0); ++fi2) {
+					// THE WHOLE BATCH STANDS WHERE IT WAS PRICED, as its first turret does: bought for frames rising at the
+					// farm, the extras went round the plants, 116 of 159 turrets out of the farm's reach, and a fusion rose
+					// on 200-1,200 build power of 4,000-15,000 standing (plansync22, 5 games, median per game)
+					if (atWork && (left > 0)) {
+						array<AIFloat3> packW;
+						PackSlots(int(w.def.id), nSlot, nAnchor, left, packW);
+						walkLog += " work:ask" + left + "/got" + packW.length();
+						for (uint sw = 0; sw < packW.length(); ++sw) {
+							bool mk = false;
+							Requests::Take(null, w.def, Task::BuildType::NANO, Task::Priority::NORMAL, packW[sw], nCover, 0.f, mk, true);
+							if (mk) {
+								++opened;
+								--left;
+							}
+						}
+					}
+					for (uint fi2 = 0; (fi2 < lines) && (left > 0) && !atWork; ++fi2) {
 						AIFloat3 baseK = nSlot;
 						int anchorK = nAnchor;
 						int askK = left / int(lines - fi2);
