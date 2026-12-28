@@ -133,8 +133,9 @@ fusion's three times the output does not show.
 The drill's `have:` and `lost:` counts disagree for solars (16 standing, 6 lost, none started): one of the two
 counters is wrong and the solar half of the verdict is not to be trusted yet.
 
-Four-extractor drill, first runs (20 min, one each): plansync15 380 metal a second (341 converted), 30,185 energy;
-v0.5.29 266 (228), 18,722. Planner: 150 basic and 53 advanced air constructors, 34 fusions to 1 advanced.
+Every economy drill run before 12-27 evening had the scenario refill on (20,000 metal and 100,000 energy every second): no
+figure from them compares economies, and the fusion finding above was made with unlimited resources and is to be
+rechecked. Economy drills (enemy none) now run without the refill.
 
 ## Why the seconds-saved worth starved (plansync8 log, read 12-27)
 

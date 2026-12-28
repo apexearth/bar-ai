@@ -67,6 +67,7 @@ local ENDF = SPAWN + math.floor(LEN * 30)
 local COMS = tostring(modOptions.dev_scenario_coms or "remove")
 local LOS = tostring(modOptions.dev_scenario_los or "global")
 local CLEAR = tostring(modOptions.dev_scenario_clear or "1") == "1"
+local TOPUP = tostring(modOptions.dev_scenario_topup or "1") == "1"
 local TICK = 15
 local HIST = 6
 
@@ -298,7 +299,7 @@ local function clearStarters(frame)
 end
 
 local function topUp(frame)
-	for _, teamID in ipairs(Spring.GetTeamList() or {}) do
+	for _, teamID in ipairs(TOPUP and (Spring.GetTeamList() or {}) or {}) do
 		Spring.SetTeamResource(teamID, "es", 100000)
 		Spring.SetTeamResource(teamID, "ms", 20000)
 		Spring.SetTeamResource(teamID, "e", 100000)

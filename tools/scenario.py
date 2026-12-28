@@ -128,6 +128,7 @@ def launch(spec: dict, args, slot: int) -> tuple[subprocess.Popen, Path]:
     enemy = args.enemy or spec.get("enemy", ENEMY)
     if enemy == "none":
         enemy = HOLDER
+    topup = spec.get("topup", 0 if spec.get("enemy", ENEMY) == "none" else 1)
     coms = spec.get("commanders", "remove")
     cmd = [sys.executable, "-u", str(HERE / "run_match.py"),
            "--a", args.ai or default_ai(), "--b", enemy,
@@ -140,6 +141,7 @@ def launch(spec: dict, args, slot: int) -> tuple[subprocess.Popen, Path]:
            "--modoption", f"dev_scenario_len={spec['seconds']}",
            "--modoption", f"dev_scenario_coms={coms}",
            "--modoption", f"dev_scenario_los={spec.get('los', 'global')}",
+           "--modoption", f"dev_scenario_topup={int(topup)}",
            "--modoption", f"dev_maxgameminutes={end_frame / FPS / 60:.4f}",
            "--modoption", f"debugcommands={end_frame + 3 * FPS}:quitforce"]
     for kv in spec.get("modoptions", []):
