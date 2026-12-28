@@ -307,6 +307,12 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 |---|---|---|---|---|---|---|
 | 2026-12-04 | [Defence under the duplicate licence, 4v4 Carrot, fix against no fix](duplicate-sites/2026-12-04-defence-under-the-duplicate-licence-4v4-carrot-fix-against-n.md) | 4 | 1-1 | 1-1 | x0.97 | Direction only, 4 games: unpaid restarts of a 400+ metal building 0.35 against 0.68 per seat per 10 min; plasma cannons (armguard, corpun) 2 against 25; won 1, lost 1, 2 at the limit. Base lost per covered minute 20.9 against 7.1, within noise at this size and the thing to watch. Left: corhlt, corerad, armcir still open again unpaid, by a path not yet read. |
 
+## early-game
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-28 | [4v4 Comet +0 vs BARb hard, the first eleven minutes: towers before the first raid](early-game/2026-12-28-4v4-comet-0-vs-barb-hard-the-first-eleven-minutes-towers-bef.md) | 12 | 0-0 | 1-11 | x0.68 | Baseline 3bba1e49 (a1, c1, a3, a4): towers at minute 4 4,2,4,2; finished units lost before minute 10 6.2, 5.6, 7.2, 6.2k for 4.3, 3.0, 2.5, 3.2k killed; income at minute 10 57, 85, 103, 66. Bank counted in the hands a list needs (b1-b4, not kept): towers 5,3,4,2; lost 5.0, 3.7, 6.3, 7.8k; income 63, 82, 66, 59. Unwatched window read at the prior (d1-d4, kept as 9ecf9100): towers 8,9,7,8; lost 3.7, 3.8, 4.3, 3.8k for 4.0, 4.1, 2.5, 5.5k killed; income 82, 61, 61, 93. All stopped at the cap by design; lost and killed are finished units with an enemy attacker, commanders left out, not the gadget's figure (trap S69). |
+
 ## early-raids
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |

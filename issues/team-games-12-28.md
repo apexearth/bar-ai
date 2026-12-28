@@ -62,8 +62,16 @@ its lower bound of 0.35; after it, the defence held is 340-785 metal against a t
 minute is started of 40-50 offered.
 
 Costs the plan does not see, in the order found:
-1. The hands a list needs are sized on the rate metal arrives; metal already banked is not counted, so a seat with
-   500 banked and ten towers owed reads four hands as enough. (Being tried: `bankhands`, PC 4v4 to minute 11.)
+0. **Closed on the PC (9ecf9100), Mac pending as plansync39:** the measured attack rate read an unwatched window as
+   a quiet one, so the defence target was zero until the first raid landed. With the unwatched share read at the
+   prior: towers at minute 4 2-4 -> 7-9, finished losses before minute 10 5.6-7.2k -> 3.7-4.3k, kills 3.2k -> 4.0k,
+   income at minute 10 unchanged (four games each, no overlap in towers or losses). Page:
+   `results/early-game/2026-12-28-4v4-comet-0-vs-barb-hard-the-first-eleven-minutes-towers-bef.md`.
+1. The hands a list needs are sized on the rate metal arrives; metal already banked is not counted. Tried and not
+   kept: the list's clock is its longest single job (a far extractor's walk, 165 s; an advanced lab at one hand,
+   200 s), so the bank changed the count of hands by nothing and four games moved inside the noise. Still open:
+   700-3,400 metal banked at minute 6-10 with 31-36 constructors to the release's 34-58 and 44-48 extractor rows
+   open a seat.
 2. The defence weight is bounded at 2 while the defence held is a tenth of its target: the plan weighs defence as a
    share of spending, the target is a holding. Same question as problem 4 below; his to decide.
 3. A tower's row counts the extractor stream it keeps; it leaves out the raid it kills (the release's towers and
