@@ -154,6 +154,7 @@ void CRetreatTask::RemoveAssignee(CCircuitUnit* unit)
 {
 	healSpot.erase(unit);
 	retreatDest.erase(unit);
+	postState.erase(unit);
 	IUnitTask::RemoveAssignee(unit);
 	if (units.empty()) {
 		manager->DoneTask(this);
@@ -190,6 +191,10 @@ void CRetreatTask::Start(CCircuitUnit* unit)
 	}
 
 	const bool stock = circuit->IsStockCtl(unit);  // apex_stock_army: BARb's haven, no rally or heal post
+	const bool postOk = (postState.find(unit) == postState.end()) || (postState[unit] != 2);
+	if (postOk) {
+		postState[unit] = 0;
+	}
 	bool isNoEndPos = true;
 	if (repairer != nullptr) {
 		endPos = repairer->GetPos(frame);
@@ -222,7 +227,7 @@ void CRetreatTask::Start(CCircuitUnit* unit)
 		// The spot a unit chose is KEPT: the station moves with the front every 5 s, and re-aimed every other update a
 		// wounded unit walked a step, stopped, walked a step (his 10-24 watch). Re-chosen only when the kept spot stops
 		// being ours or nearer than the haven.
-		if (stock && (circuit->GetTunable("apex_stock_heal", 1.f) > 0.f)
+		if (stock && postOk && (circuit->GetTunable("apex_stock_heal", 1.f) > 0.f)
 			&& (utils::is_valid(circuit->GetHealPos()) || (healSpot.find(unit) != healSpot.end())))
 		{
 			const AIFloat3& here = unit->GetPos(frame);
@@ -251,6 +256,9 @@ void CRetreatTask::Start(CCircuitUnit* unit)
 				} else {
 					healSpot.erase(unit);
 				}
+			}
+			if (use) {
+				postState[unit] = 1;
 			}
 			struct Tally { int heal = 0, home = 0, logAt = 0; };
 			static std::map<const CCircuitAI*, Tally> tally;
@@ -301,7 +309,7 @@ void CRetreatTask::Start(CCircuitUnit* unit)
 			// rejected every candidate.
 			bool healPost = false;
 			const float behind = circuit->GetTunable("apex_retreat_behind", 600.f) * circuit->GetMilitaryManager()->GetRetreatMul();
-			if (behind > 0.f) {
+			if ((behind > 0.f) && postOk) {
 				const AIFloat3& front = circuit->GetFrontPos();
 				const AIFloat3& home = circuit->GetSetupManager()->GetBasePos();
 				if (utils::is_valid(front)) {
@@ -350,6 +358,9 @@ void CRetreatTask::Start(CCircuitUnit* unit)
 			// Retreats were the biggest source of unexplained movement on the map:
 			// every other mover pings its intent, so the wounded walk must too.
 			IntentPing(unit->GetPos(frame), healPost ? "RET heal" : "RET home");
+			if (healPost) {
+				postState[unit] = 1;
+			}
 			{
 				// apex: per AI, how many wounded went to the heal post vs home
 				struct Tally { int heal = 0, home = 0, logAt = 0; };
@@ -810,6 +821,28 @@ void CRetreatTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 	}
 	if (unit->GetTravelAct() != nullptr) {  // null after ClearAct: path unwanted
 		unit->GetTravelAct()->StateActivate();
+	}
+
+	// HIT WHILE STANDING AT A POST SHORT OF HOME: the post was taken as ground where the unit is repaired, and Start()
+	// chose it again every time, so the unit was re-sent to where it stood until it died (16 games 4v4 Comet, 12-29:
+	// 47% of the army metal lost on retreat died standing, median 1,400 from the map centre). It goes home instead.
+	{
+		CCircuitAI* circuit = manager->GetCircuit();
+		auto ps = postState.find(unit);
+		auto pd = retreatDest.find(unit);
+		if ((ps != postState.end()) && (ps->second == 1) && (pd != retreatDest.end())
+			&& (unit->GetPos(circuit->GetLastFrame()).SqDistance2D(pd->second.first) < SQUARE(pd->second.second + 300.f)))
+		{
+			ps->second = 2;
+			struct Hit { int n = 0, logAt = 0; };
+			static std::map<const CCircuitAI*, Hit> hits;
+			Hit& h = hits[circuit];
+			++h.n;
+			if (circuit->GetLastFrame() >= h.logAt) {
+				h.logAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
+				circuit->LOG("apex: retreat-post-hit t=%i n=%i", circuit->GetTeamId(), h.n);
+			}
+		}
 	}
 
 	Start(unit);

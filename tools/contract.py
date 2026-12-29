@@ -3980,6 +3980,26 @@ def shelled_without_dome(s: Seat):
     return max(0.0, (end - sh[0]) / 1800.0)
 
 
+ARMY_DEAD_E = re.compile(r"^unit-destroyed (\S+) acts=(\S*) .*? curTask=t(\d+)b\S* cost=(\d+) .*?mob=1")
+NOT_ARMY_E = re.compile(r"(?:ck|cv|ca|ch|cs|com|acsub)$|rectr|necro|fark|consul|rezbot|beaver|muskrat")
+
+
+def retreat_dies_standing(s: Seat):
+    """A wounded unit falls back to a post short of home, stops there and is killed where it stands. Share of the
+    army metal lost that died on a retreat order with its last orders all moves; None when no army was lost."""
+    lost = still = 0.0
+    for _f, b in s.lines["unit-destroyed "]:
+        m = ARMY_DEAD_E.search(b)
+        if not m or NOT_ARMY_E.search(m.group(1)):
+            continue
+        cost = float(m.group(4))
+        lost += cost
+        tags = [re.sub(r"^\d+", "", a) for a in m.group(2).split(">") if a]
+        if m.group(3) == "4" and len(tags) >= 2 and tags[-1] == "mov" and tags[-2] == "mov":
+            still += cost
+    return (still / lost) if lost > 0 else None
+
+
 AA_ORD_E = re.compile(r" ordered=\d+/(\d+)")
 
 
@@ -4007,6 +4027,7 @@ def light_guns_late(s: Seat):
 CHECKS = [
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
+    ("army lost on a retreat walk", retreat_dies_standing, "mean", 0.25, 0.40),
     ("shelled min w/o dome", shelled_without_dome, "mean", 1.0, 2.0),
     ("t2->1st moho (min)", t2_to_first_moho, "median", 0.5, None),
     ("t2->4th moho (min)", t2_to_four_moho, "median", 1.0, 3.0),     # "1x to 4x ... within three minutes"

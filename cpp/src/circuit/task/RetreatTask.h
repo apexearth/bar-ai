@@ -61,6 +61,8 @@ private:
 	std::map<CCircuitUnit*, springai::AIFloat3> healSpot;
 	// where Start() last sent each unit and how near counts as there: the idle handler goes to the same place
 	std::map<CCircuitUnit*, std::pair<springai::AIFloat3, float>> retreatDest;
+	// 1 = sent to a post short of home (heal spot, the step behind the front); 2 = hit while standing at it
+	std::map<CCircuitUnit*, int> postState;
 };
 
 } // namespace circuit
