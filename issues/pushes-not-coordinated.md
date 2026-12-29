@@ -37,3 +37,12 @@ is held lane by lane.
 3. If the instrument shows the squad's own power test turning squads back, the same missing value applies there: the
    power side is the pushing team's, not one squad's.
 Contract check drafted: share of a seat's push time with under half the team pushing (0.21 live, 0.21-0.29 4v4).
+
+## The stall, read from the code (12-29, second report: the army goes up to a point and rarely further)
+
+An attack squad with no target in sight asks `StockPressPos` (StockFight.inl:636) for a remembered enemy group; it
+drops groups outside its lane and every group whose influence is at or above this one squad's power, and with none
+left the squad walks to our own front (`StockFallbackFrontPos`). `apex: atk-press` fired 12 times in the whole 8v8.
+So a squad advances only while it sees something in its lane it outweighs alone; their base, which outweighs any one
+squad, sends it back to the front however large the team's army is. The `atk-pick` instrument (written, not built)
+counts this; the change it points to is the power side of that test being the army pushing with the squad.
