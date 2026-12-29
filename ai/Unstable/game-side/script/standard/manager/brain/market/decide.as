@@ -3905,6 +3905,10 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 			else
 				NoteJob(t, ranked[i]);
 			EcoSeatNoteJob(ranked[i]);
+			if ((ranked[i].kind == WK_RECLAIM) && ranked[i].retire && (ranked[i].value > 0.f)) {
+				Want@ ru = (i == 0) ? ((ranked.length() > 1) ? ranked[1] : null) : ranked[0];
+				RqForm(unit, ranked[i], (ru is null) ? 0.f : (ru.value / ranked[i].value));
+			}
 			StepWon(unit, ranked[i]);
 			DefRoleExecuted(unit, ranked[i]);
 			if ((ranked[i].kind == WK_MEX)

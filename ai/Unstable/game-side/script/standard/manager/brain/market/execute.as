@@ -1051,6 +1051,7 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 			tgt.CmdMoveTo(unit.GetPos(ai.frame));
 		IUnitTask@ rt = aiBuilderMgr.Enqueue(TaskB::Reclaim(Task::Priority::NORMAL, tgt));
 		if (rt !is null) {
+			++gReclaimExecN;
 			const int td = int(tgt.circuitDef.id);
 			if (w.retire && !Catalog::gMobile[td])
 				NoteDefRetired(td);

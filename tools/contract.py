@@ -4000,6 +4000,24 @@ def retreat_dies_standing(s: Seat):
     return (still / lost) if lost > 0 else None
 
 
+RECL_EXEC = re.compile(r"^exec t=\d+ \w+ #(\d+) reclaim:(\w+) pick=\d+ at=(-?\d+),(-?\d+)(.*)")
+
+
+def reclaim_decisions_per_building(s: Seat):
+    """A builder that takes down an old building of ours is asked what to do next after each one, though the same
+    pass had already approved more of them. Reclaim decisions (repeats on one building included) per building of
+    ours sent for reclaim; None with fewer than five."""
+    dec, seen = 0, set()
+    for _f, b in s.lines["exec t="]:
+        m = RECL_EXEC.match(b)
+        if not m:
+            continue
+        seen.add((m.group(2), m.group(3), m.group(4)))
+        if "chain=1" not in m.group(5):
+            dec += 1
+    return dec / len(seen) if len(seen) >= 5 else None
+
+
 AA_ORD_E = re.compile(r" ordered=\d+/(\d+)")
 
 
@@ -4028,6 +4046,7 @@ CHECKS = [
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
     ("army lost on a retreat walk", retreat_dies_standing, "mean", 0.25, 0.40),
+    ("reclaim decisions per building", reclaim_decisions_per_building, "mean", 0.7, 1.2),
     ("shelled min w/o dome", shelled_without_dome, "mean", 1.0, 2.0),
     ("t2->1st moho (min)", t2_to_first_moho, "median", 0.5, None),
     ("t2->4th moho (min)", t2_to_four_moho, "median", 1.0, 3.0),     # "1x to 4x ... within three minutes"

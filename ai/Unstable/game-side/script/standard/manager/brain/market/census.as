@@ -645,6 +645,7 @@ void NoteDead(CCircuitUnit@ unit)
 {
 	if (unit is null)
 		return;
+	RqDrop(unit.id);
 	WorkerGone(unit.id);
 	EscortGone(unit.id);
 	GuardGone(unit.id);

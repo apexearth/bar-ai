@@ -7062,6 +7062,12 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 			if ((rv > s) && (rv >= PnHandV(unit))) {
 				IUnitTask@ rt = ExecuteWant(unit, rw);
 				if (rt !is null) {
+					const float hv = PnHandV(unit);
+					if (rv > 0.f)
+						RqForm(unit, rw, ((s > hv) ? s : hv) / rv);
+					if (DecideLogOn())
+						AiLog("apex: exec t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
+							+ " reclaim:" + rw.def.GetName() + " pick=0 at=" + int(rw.pos.x) + "," + int(rw.pos.z) + " pn=1");
 					++gPnReclaimN;
 					if (ai.frame >= gPnReclaimLogAt) {
 						gPnReclaimLogAt = ai.frame + 10 * SECOND;

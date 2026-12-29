@@ -456,6 +456,12 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 			return held;
 	}
 
+	{
+		IUnitTask@ rq = Market::RqNext(unit);
+		if (rq !is null)
+			return rq;
+	}
+
 	// The arbiter. Empty market during the kill phase: Decide returns null
 	// and the constructor idles.
 	//

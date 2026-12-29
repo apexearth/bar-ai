@@ -108,6 +108,126 @@ float ClaimedConvE()
 	return gClaimedConvE;
 }
 
+// THE REST OF AN APPROVED RECLAIM PASS. The pass prices every old generator and converter and kept only the best; the
+// hand then came back for a full election per building (Baryon 8v8 12-29: 49 runs of 2-20 same-kind reclaims by one
+// hand, a median 28 priced victims waiting each time). The others that beat the election's runner-up wait here and
+// are re-priced one at a time when the hand returns.
+array<Id> gRqcId; array<int> gRqcDef; array<float> gRqcV; array<float> gRqcLost; array<AIFloat3> gRqcPos;
+int gRqcAt = -999999, gRqcAsk = -1;
+void RqCandBegin(CCircuitUnit@ unit)
+{
+	gRqcId.resize(0); gRqcDef.resize(0); gRqcV.resize(0); gRqcLost.resize(0); gRqcPos.resize(0);
+	gRqcAt = ai.frame;
+	gRqcAsk = int(unit.circuitDef.id);
+}
+void RqCand(Id id, int d, const AIFloat3& in p, float v, float lostM)
+{
+	gRqcId.insertLast(id); gRqcDef.insertLast(d); gRqcPos.insertLast(p); gRqcV.insertLast(v); gRqcLost.insertLast(lostM);
+}
+final class RqBatch {
+	Id worker; int until; float floorV; int took = 0; int stale = 0;
+	array<Id> id; array<int> def; array<float> lost; array<AIFloat3> pos;
+}
+array<RqBatch@> gRq;
+int gReclaimExecN = 0, gRqChained = 0, gRqStale = 0;
+void RqDrop(Id worker)
+{
+	for (uint i = 0; i < gRq.length(); ++i)
+		if (gRq[i].worker == worker) { gRq.removeAt(i); return; }
+}
+void RqForm(CCircuitUnit@ unit, Want@ w, float altShare)
+{
+	if ((unit is null) || (w is null) || (w.kind != WK_RECLAIM) || !w.retire || (w.target is null))
+		return;
+	RqDrop(unit.id);
+	if ((gRqcAsk != int(unit.circuitDef.id)) || (ai.frame - gRqcAt >= MemoTtl()))
+		return;
+	float v0 = 0.f;
+	for (uint i = 0; i < gRqcId.length(); ++i)
+		if (gRqcId[i] == w.target.id) { v0 = gRqcV[i]; break; }
+	if (v0 <= 0.f)
+		return;
+	RqBatch b;
+	b.worker = unit.id;
+	b.floorV = v0 * altShare;
+	b.until = ai.frame + int((60.f + Catalog::gCostM[int(w.target.circuitDef.id)] / 90.f) * SECOND);
+	for (uint i = 0; i < gRqcId.length(); ++i) {
+		if ((gRqcId[i] == w.target.id) || (gRqcV[i] < b.floorV) || ReclaimClaimed(gRqcId[i], unit.id))
+			continue;
+		b.id.insertLast(gRqcId[i]); b.def.insertLast(gRqcDef[i]); b.lost.insertLast(gRqcLost[i]); b.pos.insertLast(gRqcPos[i]);
+	}
+	if (b.id.length() == 0)
+		return;
+	gRq.insertLast(b);
+	AiLog(Factory::T() + "apex: reclaim-batch t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
+		+ " first=" + w.def.GetName() + " queued=" + b.id.length() + " of=" + gRqcId.length()
+		+ " floor=" + formatFloat(b.floorV * 1000.f, "", 0, 2) + " alt=" + formatFloat(altShare, "", 0, 2)
+		+ " clockS=" + ((b.until - ai.frame) / SECOND));
+}
+IUnitTask@ RqNext(CCircuitUnit@ unit)
+{
+	RqBatch@ b = null;
+	for (uint i = 0; i < gRq.length(); ++i)
+		if (gRq[i].worker == unit.id) { @b = gRq[i]; break; }
+	if (b is null)
+		return null;
+	IUnitTask@ t = null;
+	if (ai.frame < b.until) {
+		const AIFloat3 at = unit.GetPos(ai.frame);
+		const float ePM = EPrice();
+		const float wage = WageOf(unit);
+		const float hzR = ai.GetTunable("apex_reclaim_amort", TUNE_RECLAIM_AMORT);
+		const float hz = (hzR > 1.f) ? hzR : 300.f;
+		while ((t is null) && (b.id.length() > 0)) {
+			uint k = 0;
+			float kd = at.distance2D(b.pos[0]);
+			for (uint i = 1; i < b.id.length(); ++i) {
+				const float dd = at.distance2D(b.pos[i]);
+				if (dd < kd) { kd = dd; k = i; }
+			}
+			const Id vid = b.id[k];
+			const int d = b.def[k];
+			const float lostM = b.lost[k];
+			const AIFloat3 vp = b.pos[k];
+			b.id.removeAt(k); b.def.removeAt(k); b.lost.removeAt(k); b.pos.removeAt(k);
+			CCircuitUnit@ v = ai.GetTeamUnit(vid);
+			if ((v is null) || (v.circuitDef is null) || (int(v.circuitDef.id) != d) || ReclaimClaimed(vid, unit.id))
+				continue;
+			const bool still = !PnBuysDef(d) && ((Catalog::gMakeE[d] > 0.f) ? GenDwarfedByStanding(d) : ConvObsoleteOnArrival(d));
+			const float reach = still ? ReachVictimMul(unit, vp, d) : 0.f;
+			const float val = (reach > 0.f) ? RetireValue(unit, v, d, ePM, wage, hz, lostM) * reach : 0.f;
+			if (val < b.floorV) { ++b.stale; ++gRqStale; continue; }
+			Want w;
+			w.kind = WK_RECLAIM;
+			@w.def = Catalog::Def(d);
+			w.pos = vp;
+			w.spotId = int(vid);
+			w.gain = RetireGain(v, d, ePM, hz, lostM) * ReclaimHandMul(unit);
+			w.mCost = 1.f;
+			w.tCost = (WalkSecTo(unit, vp) + Catalog::gCostM[d] / 90.f) * wage;
+			w.value = val * ReclaimHandMul(unit);
+			@w.target = v;
+			w.retire = true;
+			@t = ExecuteWant(unit, w);
+			if (t is null)
+				continue;
+			++b.took; ++gRqChained;
+			MemoEvictKind(WK_RECLAIM);
+			NoteJob(t, w);
+			if (DecideLogOn())
+				AiLog("apex: exec t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
+					+ " reclaim:" + w.def.GetName() + " pick=0 at=" + int(vp.x) + "," + int(vp.z)
+					+ " chain=1 left=" + b.id.length() + " v=" + formatFloat(val * 1000.f, "", 0, 2));
+		}
+	}
+	if (t is null) {
+		AiLog(Factory::T() + "apex: reclaim-batch-end t=" + ai.teamId + " #" + unit.id + " took=" + b.took
+			+ " stale=" + b.stale + " left=" + b.id.length() + " why=" + ((ai.frame >= b.until) ? "clock" : "empty"));
+		RqDrop(unit.id);
+	}
+	return t;
+}
+
 bool BuiltYoung(CCircuitUnit@ tgt)
 {
 	const int born = BuiltFrameOf(tgt);
@@ -1386,6 +1506,7 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 {
 	Want w;
 	RefreshPlot();
+	RqCandBegin(unit);
 	{
 		float pv = 0.f, pg = 0.f;
 		CCircuitUnit@ pt = PlotVictim(unit, pv, pg);
@@ -1583,8 +1704,10 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			else
 				++gRgGain0;
 		}
-		if (v > 0.f)
+		if (v > 0.f) {
 			++nGenPriced;
+			RqCand(g.id, d, g.GetPos(ai.frame), v, 0.f);
+		}
 		if (v > bestGenV) {
 			bestGenV = v;
 			bestGenDef = d;
@@ -1661,8 +1784,10 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 		if (reach <= 0.f)
 			++nConvUnreach;
 		const float v = (reach > 0.f) ? RetireValue(unit, cv, d, ePM, wageR, hz, lostM) * reach : 0.f;
-		if (v > 0.f)
+		if (v > 0.f) {
 			++nConvPriced;
+			RqCand(cv.id, d, cv.GetPos(ai.frame), v, lostM);
+		}
 		if (v > bestConvV) {
 			bestConvV = v;
 			bestConvDef = d;
@@ -1740,7 +1865,8 @@ Want@ ProposeReclaimObsolete(CCircuitUnit@ unit)
 			+ " best=" + ((bestLatheDef >= 0) ? Catalog::Def(bestLatheDef).GetName() : "-")
 			+ ":" + formatFloat(bestLatheV * 1000.f, "", 0, 2)
 			+ " bestLcell=" + formatFloat(gBestLcell, "", 0, 2)
-			+ " busyBP=" + int(BusyNanoBP()));
+			+ " busyBP=" + int(BusyNanoBP())
+			+ " exec=" + gReclaimExecN + " chain=" + gRqChained + " chainStale=" + gRqStale);
 	}
 	// Defences: dominated by a much stronger one covering the same ground.
 	// Neighbours from a grid, not every tower against every other: the
