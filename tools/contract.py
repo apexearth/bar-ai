@@ -766,14 +766,14 @@ def con_metal_lost_their_half_by_20(s: Seat):
     return lost
 
 
-WALKER = re.compile(r"^(arm|cor|leg)(ck|cv|ca|ch|ack|acv|aca|necro|rectr)$")
+WALKER = re.compile(r"^(arm|cor|leg)(ck|cv|ca|ch|ack|acv|aca|necro|rectr|rezbot)$")
 
 
-def _walkers_lost_share(s: Seat, pat):
-    made = sum(1 for f, u, _fac in s.built if f <= 20 * 1800 and pat.match(u))
+def _walkers_lost_share(s: Seat, pat, until=20 * 1800):
+    made = sum(1 for f, u, _fac in s.built if f <= until and pat.match(u))
     if made < 4:
         return None
-    return sum(1 for f, u, _k in s.deaths if f <= 20 * 1800 and pat.match(u)) / made
+    return sum(1 for f, u, _k in s.deaths if f <= until and pat.match(u)) / made
 
 
 def walkers_lost_share_by_20(s: Seat):
@@ -785,7 +785,16 @@ def walkers_lost_share_by_20(s: Seat):
 
 def rez_bots_lost_share_by_20(s: Seat):
     """Same games: the resurrection bots alone, lost by minute 20 over produced."""
-    return _walkers_lost_share(s, re.compile(r"^(cornecro|armrectr)$"))
+    return _walkers_lost_share(s, REZ_WALKER)
+
+
+REZ_WALKER = re.compile(r"^(cornecro|armrectr|legrezbot)$")
+
+
+def rez_bots_lost_share(s: Seat):
+    """Resurrection bots walk into the enemy's guns one after another for the whole game. Those the seat lost over
+    those its plants produced, whole game; None under four produced."""
+    return _walkers_lost_share(s, REZ_WALKER, 10 ** 9)
 
 
 def rez_bot_share_of_plant_metal_by_20(s: Seat):
@@ -794,7 +803,7 @@ def rez_bot_share_of_plant_metal_by_20(s: Seat):
     tot = sum(s.cost.get(u, 0.0) for f, u, _fac in s.built if f <= 20 * 1800)
     if tot <= 0:
         return None
-    return sum(s.cost.get(u, 0.0) for f, u, _fac in s.built if f <= 20 * 1800 and u in ("cornecro", "armrectr")) / tot
+    return sum(s.cost.get(u, 0.0) for f, u, _fac in s.built if f <= 20 * 1800 and REZ_WALKER.match(u)) / tot
 
 
 def mex_short_of_foe_at_5(s: Seat):
@@ -4225,6 +4234,7 @@ CHECKS = [
     ("constructor metal the enemy killed on their half by minute 20", con_metal_lost_their_half_by_20, "mean", 60.0, None),
     ("constructors and resurrection bots lost by minute 20, share of those made", walkers_lost_share_by_20, "mean", 0.10, None),
     ("resurrection bots lost by minute 20, share of those made", rez_bots_lost_share_by_20, "mean", 0.10, None),
+    ("resurrection bots lost over the whole game, share of those made", rez_bots_lost_share, "mean", 0.25, 0.50),
     ("resurrection bots, share of plant metal by minute 20", rez_bot_share_of_plant_metal_by_20, "mean", 0.03, None),
     ("constructors owed an escort that hold one (neg)", lambda s: (None if (v := escorted_share(s)) is None else -v), "mean", 0.10, None),
     ("fusions short of the opponent at minute 20", fus_short_of_foe_at_20, "mean", 0.5, 0.0),
