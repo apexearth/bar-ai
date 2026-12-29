@@ -17,6 +17,7 @@ carries the engine version and the install notes say to match it.
 """
 import argparse
 import datetime as _dt
+import re
 import shutil
 import subprocess
 import sys
@@ -75,6 +76,20 @@ IMPORTANT
   - BAR engine updates wipe this folder. Reinstall after every update.
   - Close BAR before copying; Windows will not replace a loaded AI.
 """
+
+
+_OPTION_BLOCK = re.compile(rb"\t\{ -- \w+\r?\n(?:\t\t[^\n]*\n|\t\t\t[^\n]*\n)*?\t\},\r?\n")
+
+
+def _drop_learned_options(path: Path) -> None:
+    """A package without the model does not offer its lobby options: the learned_* blocks leave AIOptions.lua."""
+    if not path.exists():
+        return
+    raw = path.read_bytes()
+    out = _OPTION_BLOCK.sub(lambda m: b"" if b"key     = 'learned_" in m.group(0) else m.group(0), raw)
+    if b"learned_" in out:
+        raise SystemExit("package: a learned_* option survived in AIOptions.lua")
+    path.write_bytes(out)
 
 
 def main() -> int:
@@ -146,6 +161,8 @@ def main() -> int:
                 f = built_dll
             if f.exists():
                 shutil.copy2(f, target / name)
+        if not args.armynet:
+            _drop_learned_options(target / "AIOptions.lua")
         if args.so:
             so = Path(args.so)
             if not so.exists():
