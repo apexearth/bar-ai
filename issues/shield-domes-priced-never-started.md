@@ -63,3 +63,18 @@ Reading of the second test's s2 (7 seats counted as shelled, none domed after): 
 (`gainL` 0.07-0.44 on the reading lines), far under what a dome costs, and two of the seats were dead (income 0.5,
 1.6). The one seat with a large reading (t2, kept 189 at minute 30.7) had the dome started. So those seats were
 priced right; the count was wrong. Contract `shelled min w/o dome` now starts at the first reading worth 10 m/s.
+
+## Proof batch (Mac, 32 games)
+
+Supreme Isthmus recount on the 10 m/s definition, 3b7595fe vs add55f67: seats really shelled 6 vs 7; with a dome
+when or after the shelling began 2 of 6 vs 5 of 7 (four placed 1.1-2.4 minutes after the first reading, one already
+had five). Contract 2.05 vs 1.47.
+
+4v4 Comet Catcher vs BARb hard, +50, own starts, lanes on, cut m26, s1-16 an arm, 3b7595fe vs add55f67, mean (SD):
+m20 lost/killed 1.64 (0.54) vs 1.38 (0.32); standing share 0.378 vs 0.369; lost by m26 0 vs 0; extractors m10
+51.5/37.6 vs 52.6/38.2; constructors lost by m20 43.2 (13.2) vs 46.7 (9.8); guns placed by m20 109 vs 104; defence
+metal m20 25.7k vs 25.7k; frame time 0.586 vs 0.582 ms. `pn-unsafe` on guns 0 (was ~770 over 16 games). No cost
+measurable on the goal setting; the +34% constructor loss on four Isthmus games did not hold.
+
+Left: confirm in an online game. The plan's danger test still drops extractor sites (about 200 a game) that the
+builder would take on reach alone; exempting them needs a reach-only test per hand, which is not bound to script.
