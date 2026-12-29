@@ -35,3 +35,8 @@ arrives (less time out of the fight), or our metal in its blast where it dies on
 metal that died on a retreat order on our half; about 0.29 today), needs `blast=` on the death line.
 Open: the price of time out of the fight has no derivation yet; straight-line walk, not the path; hidden enemies add
 no fire; self-destruct on arrival not included; commanders are not on this path and must stay off it.
+
+Also to cover (12-29): unit packs add others (the scavenger pack's Epic Tyrannus). The blast of such a unit over our
+own base is the larger loss, so the home side of the comparison must charge our metal inside the blast where a hurt
+unit stands or is repaired, even when the walk home arrives; and where a hurt one waits should be clear of our
+buildings. Read from the def's blast, so pack units need no entry.
