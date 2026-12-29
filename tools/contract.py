@@ -69,7 +69,7 @@ class Seat:
 
 KEEP = ("dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
-        "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
+        "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
         "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
@@ -4046,7 +4046,7 @@ def nano_requests_expired_unmanned(s: Seat):
     return sum(1 for m in ends if m[1] == "dropped" and m[2] == "0") / len(ends)
 
 
-CON_DEAD_SCR = re.compile(r"^unit-destroyed (?:arm|cor|leg)a?c(?:k|v|a|s|h|sa|sub)\w* .*? cost=(\d+) .*? scr=([\d.]+) built=1 mob=1")
+CON_DEAD_SCR = re.compile(r"^unit-destroyed (?:arm|cor|leg)a?c(?:k|v|a|s|h|sa|sub)\w* .*? cost=(\d+) .*? scr=([\d.]+) (?:blast=\S+ )?built=1 mob=1")
 
 
 def con_metal_lost_ahead_of_army(s: Seat):
@@ -4057,6 +4057,66 @@ def con_metal_lost_ahead_of_army(s: Seat):
     if not rows and not any(" scr=" in b for _f, b in s.lines["unit-destroyed "]):
         return None
     return sum(float(m[1]) for m in rows if float(m[2]) < 0.25)
+
+
+BOMB_DROP_E = re.compile(r"^bomb drop t=\d+ f=\d+ u=\d+ def=\S+ on=(-?\d+) ondef=\S+ n=(\d+)")
+
+
+def bomb_second_pass(s: Seat):
+    """A bomber that has dropped comes round to drop on the same target again when what lies ahead on its heading
+    was worth more. Share of the seat's bomb salvos that were a second or later one by that plane on that target;
+    None under ten salvos."""
+    rows = [m for _f, b in s.lines["bomb drop "] if (m := BOMB_DROP_E.match(b)) and m[1] != "-1"]
+    if len(rows) < 10:
+        return None
+    return sum(1 for m in rows if int(m[2]) > 1) / len(rows)
+
+
+BLAST_DEAD = re.compile(r"^unit-destroyed (\S+) .*? curTask=t(\d+)b\d+f\d+ cost=(\d+) fwd=([\d.-]+) .*? blast=(\d+)x(\d+) built=1 mob=1")
+
+
+def blast_lost_retreating_home(s: Seat):
+    """A unit whose death explosion is large is walked home hurt and dies among our own buildings, where the
+    explosion lands on us instead of on them. Metal of the seat's non-commander units with a death blast of 2,000
+    damage or more that died on a retreat order on our half of the map; None when no such unit died at all."""
+    rows = [m for _f, b in s.lines["unit-destroyed "] if (m := BLAST_DEAD.search(b))
+            and int(m[5]) >= 2000 and "com" not in m[1][3:]]
+    if not rows:
+        return None
+    return sum(float(m[3]) for m in rows if m[2] == "4" and float(m[4]) < 0.5)
+
+
+def guns_behind_forward_extractors(s: Seat):
+    """The row of guns stays at the middle of the map while our extractors stand past it. Over the building snapshots
+    of minutes 12-26, the mean distance, along the line from our starts to theirs, by which the side's furthest
+    extractor past the middle leads its furthest gun that hits ground (0 when a gun stands level with it or ahead);
+    None when the side never holds an extractor past the middle."""
+    side = [s] + list(s.mates)
+    ours = [o.start for o in side if o.start is not None]
+    theirs = [o.start for o in s.foes if o.start is not None]
+    if not ours or not theirs or not s.bld_snaps:
+        return None
+    bx, bz = sum(p[0] for p in ours) / len(ours), sum(p[1] for p in ours) / len(ours)
+    fx, fz = sum(p[0] for p in theirs) / len(theirs), sum(p[1] for p in theirs) / len(theirs)
+    L = ((fx - bx) ** 2 + (fz - bz) ** 2) ** 0.5
+    if L < 1.0:
+        return None
+    ax, az, mx, mz = (fx - bx) / L, (fz - bz) / L, (bx + fx) / 2, (bz + fz) / 2
+    leads = []
+    for f in sorted(s.bld_snaps):
+        if not (12 * 1800 <= f <= 26 * 1800):
+            continue
+        mex = gun = None
+        for o in side:
+            for n, x, z in o.bld_snaps.get(f, ()):
+                d = (x - mx) * ax + (z - mz) * az
+                if "mex" in n or "moho" in n:
+                    mex = d if mex is None or d > mex else mex
+                elif _air(n)[1] > 0:
+                    gun = d if gun is None or d > gun else gun
+        if mex is not None and mex > 0:
+            leads.append(max(0.0, mex - (gun if gun is not None else -L / 2)))
+    return sum(leads) / len(leads) if leads else None
 
 
 AA_ORD_E = re.compile(r" ordered=\d+/(\d+)")
@@ -4092,6 +4152,9 @@ CHECKS = [
     ("seat with no factory at minute 5", no_plant_at_minute_5, "mean", 0.0, 0.05),
     ("turret requests expired with no builder", nano_requests_expired_unmanned, "mean", 0.05, 0.15),
     ("constructor metal lost ahead of the army", con_metal_lost_ahead_of_army, "mean", 150.0, 400.0),
+    ("bomb salvos that are a second pass on the same target", bomb_second_pass, "mean", 0.10, 0.25),
+    ("big-blast unit metal lost retreating on our half", blast_lost_retreating_home, "mean", 0.0, 5000.0),
+    ("furthest extractor ahead of the furthest gun", guns_behind_forward_extractors, "mean", 300.0, 500.0),
     ("shelled min w/o dome", shelled_without_dome, "mean", 1.0, 2.0),
     ("t2->1st moho (min)", t2_to_first_moho, "median", 0.5, None),
     ("t2->4th moho (min)", t2_to_four_moho, "median", 1.0, 3.0),     # "1x to 4x ... within three minutes"

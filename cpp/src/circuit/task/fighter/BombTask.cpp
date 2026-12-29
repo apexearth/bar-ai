@@ -170,6 +170,29 @@ void CBombTask::Start(CCircuitUnit* unit)
 
 void CBombTask::Update()
 {
+	{
+		CCircuitAI* ai = manager->GetCircuit();
+		const int now = ai->GetLastFrame();
+		for (CCircuitUnit* u : units) {
+			const int rf = u->GetWeaponReloadFrame();
+			if (rf <= now) {
+				continue;
+			}
+			auto seen = dropSeen.find(u->GetId());
+			if ((seen != dropSeen.end()) && (seen->second == rf)) {
+				continue;
+			}
+			dropSeen[u->GetId()] = rf;
+			auto am = aims.find(u->GetId());
+			CEnemyInfo* on = (am != aims.end()) ? ai->GetEnemyInfo(am->second) : GetTarget();
+			const ICoreUnit::Id onId = (on != nullptr) ? on->GetId() : -1;
+			const int n = ++dropOn[std::make_pair(u->GetId(), onId)];
+			const AIFloat3& p = u->GetPos(now);
+			ai->LOG("apex: bomb drop t=%i f=%i u=%i def=%s on=%i ondef=%s n=%i at=%.0f,%.0f", ai->GetTeamId(), now, u->GetId(),
+					u->GetCircuitDef()->GetDef()->GetName(), onId,
+					((on != nullptr) && (on->GetCircuitDef() != nullptr)) ? on->GetCircuitDef()->GetDef()->GetName() : "-", n, p.x, p.z);
+		}
+	}
 	if (IsStockTask()) {
 		StockUpdate();
 		return;

@@ -53,3 +53,17 @@ in this game squads were not sent back for lack of a target they outweigh; the r
 confirmed here. This game is not the reported case (a side at 3x their army): the log needs a game we are winning,
 and the sample is taken only when the target search runs, so a squad standing at the front between searches is not
 seen. Next: log the squad's state and depth with the push state every 20 s whether or not a search ran.
+
+## Where the attack metal stood (the watched 8v8, `army-jobs` and `lane-push` of all eight seats, 12-29)
+
+Team metal by job, 5-minute means: minutes 35-40 attack 246k, heavy-unit guard at home 72k, artillery 73k, on retreat
+47k; 45-50 attack 571k / guard 132k / retreat 86k; 55-60 attack 709k / guard 188k / artillery 132k / retreat 240k.
+The guard held 11-16% of the army at home from minute 30 to 60 with every seat's push on.
+
+Per seat from minute 35 (push on in every sample of seven seats): the attack squads' centre stood at or behind the
+lane post (x 4,720) in most 5-minute means (3,200-5,400; past 6,000 in three of forty), with 10-88% of their metal
+standing at the post itself. So the squads with the push on walk to the post and wait there.
+
+`apex: atk-state` (every 20 s per attack squad: units, metal, power, position, state, target, where it is sent)
+is in to read why. First 4v4 (PC, 26 min): 63 samples, 33 roaming with no target, 14 roaming with one, 6 engaged,
+10 regrouping. Needs a long 8v8 in which we lead.

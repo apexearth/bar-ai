@@ -523,6 +523,7 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
 		+ " fwd=" + formatFloat(Military::ForwardFraction(at), "", 0, 2)
 		+ " thr=" + formatFloat(deathThr, "", 0, 2)
 		+ " scr=" + (OnMap(at) ? formatFloat(Market::ArmyScreen(at), "", 0, 2) : "-")
+		+ " blast=" + (((cdef !is null) && Catalog::ValidId(int(cdef.id))) ? (int(Catalog::gBlastD[int(cdef.id)]) + "x" + int(Catalog::gBlastR[int(cdef.id)])) : "-")
 		+ " built=" + (WasFinished(int(unit.id)) ? 1 : 0)
 		+ " mob=" + (((cdef !is null) && cdef.IsMobile()) ? 1 : 0)
 		+ " hist=[" + hist + "]"

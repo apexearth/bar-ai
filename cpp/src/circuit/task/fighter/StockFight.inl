@@ -189,6 +189,27 @@ bool ISquadTask::LaneLeash()
 void CAttackTask::StockUpdate()
 {
 	++updCount;
+	if ((leader != nullptr) && (manager->GetCircuit()->GetLastFrame() >= atkStateLogAt)) {
+		CCircuitAI* ai = manager->GetCircuit();
+		atkStateLogAt = ai->GetLastFrame() + FRAMES_PER_SEC * 20;
+		float metal = 0.f;
+		for (CCircuitUnit* u : units) {
+			metal += u->GetCircuitDef()->GetCostM();
+		}
+		const AIFloat3& lp = leader->GetPos(ai->GetLastFrame());
+		float with = 0.f;
+		for (IFighterTask* t : static_cast<CMilitaryManager*>(manager)->GetTasks(FightType::ATTACK)) {
+			ISquadTask* sq = static_cast<ISquadTask*>(t);
+			if ((sq->GetLeader() != nullptr) && (sq->GetLeader()->GetPos(ai->GetLastFrame()).SqDistance2D(lp) < SQUARE(1000.f))) {
+				with += t->GetAttackPower();
+			}
+		}
+		ai->LOG("apex: atk-state t=%i f=%i n=%i metal=%.0f pow=%.0f at=%.0f,%.0f state=%i target=%i to=%.0f,%.0f bound=%i freed=%i"
+				" press=%s groups=%i plane=%i ppow=%i preach=%i need=%.0f with=%.0f",
+				ai->GetTeamId(), ai->GetLastFrame(), (int)units.size(), metal, attackPower * powerMod, lp.x, lp.z, (int)state,
+				(GetTarget() != nullptr) ? 1 : 0, position.x, position.z, IsLaneBound() ? 1 : 0, isLaneFreed ? 1 : 0,
+				(GetTarget() != nullptr) ? "-" : pressWhy, pressReal, pressLane, pressPow, pressReach, pressNeed, with * powerMod);
+	}
 
 	if ((manager->GetCircuit()->squadHold > 0.f) && (updCount % 32 == 9) && (State::ENGAGE != state) && (leader != nullptr)
 		&& !leader->GetCircuitDef()->IsAbleToFly())
@@ -645,15 +666,28 @@ bool CAttackTask::StockPressPos(AIFloat3& out, const char*& why)
 	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
 	float best = std::numeric_limits<float>::max();
 	int real = 0;
+	pressLane = pressPow = pressReach = 0;
+	pressNeed = 0.f;
+	pressWhy = "front";
 	for (const CEnemyManager::SEnemyGroup& g : groups) {
 		if (g.units.empty()) {
 			continue;   // the manager's seed group at the map centre
 		}
 		++real;
+		pressReal = real;
 		if (IsLaneBound() && !circuit->IsLaneOpen(g.pos, pos)) {
+			++pressLane;
 			continue;  // another seat's
 		}
-		if ((maxPower <= g.influence) || !terrainMgr->CanMobileReachAt(area, g.pos, highestRange)) {
+		if (!terrainMgr->CanMobileReachAt(area, g.pos, highestRange)) {
+			++pressReach;
+			continue;
+		}
+		if (maxPower <= g.influence) {
+			++pressPow;
+			if ((pressNeed <= 0.f) || (g.influence < pressNeed)) {
+				pressNeed = g.influence;
+			}
 			continue;
 		}
 		const float d = pos.SqDistance2D(g.pos);
@@ -662,8 +696,10 @@ bool CAttackTask::StockPressPos(AIFloat3& out, const char*& why)
 			out = g.pos;
 		}
 	}
+	pressReal = real;
 	if (best < std::numeric_limits<float>::max()) {
 		why = "remembered";
+		pressWhy = why;
 		return true;
 	}
 	if (real > 0) {
@@ -705,6 +741,7 @@ bool CAttackTask::StockPressPos(AIFloat3& out, const char*& why)
 		return false;
 	}
 	out = guess;
+	pressWhy = why;
 	return true;
 }
 

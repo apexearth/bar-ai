@@ -3825,6 +3825,8 @@ const string TV_FL_HOLD = "flhold";
 array<Id>@ gFlMates = null;
 bool gPnFrontOk = false;
 array<AIFloat3> gPnFrontSlots;
+uint gPnFrontFwdFrom = 0;
+int gPnFwdGuns = 0;
 bool PnFrontSlotAt(const AIFloat3& in p)
 {
 	for (uint i = 0; i < gPnFrontSlots.length(); ++i)
@@ -3981,6 +3983,78 @@ void PnFrontLine()
 	array<float> seatA;
 	for (uint m = 0; m < seatX.length(); ++m)
 		seatA.insertLast((seatX[m] - mid.x) * across.x + (seatZ[m] - mid.z) * across.z);
+	// THE LINE GROWS FORWARD WITH THE ARMY: both rows stop at the middle and a slot is worth only the income behind the
+	// middle, so what we hold past it was worth nothing to any row (4v4 Comet 12-29, minutes 16-20: 26-31% of the army
+	// and 2-4 extractors past the middle, no gun; 8v8: 3 of 344 guns past it). A third row stands at the depth past the
+	// middle where our extractors between the middle and the row, times the share of our army level with the row or
+	// ahead of it, come to the most; its slots share that.
+	const uint fwdFrom = slots.length();
+	float fwdShare = 0.f, fwdInc = 0.f, fwdScr = 0.f, fwdU = 0.f;
+	int fwdMine = 0;
+	{
+		float armyAll = 0.f;
+		for (uint i = 0; i < gScrPm.length(); ++i)
+			armyAll += gScrPm[i];
+		const float span = foe.distance2D(mid);
+		array<float> cu, cv, ci, cs;
+		for (float u = pitch; (armyAll > 0.f) && (u < span); u += pitch) {
+			float inc = 0.f, ahead = 0.f;
+			for (uint q = 0; q < rows.length(); ++q) {
+				const AIFloat3 mp = gLPos[uint(rows[q])];
+				const float dq = (mp.x - mid.x) * ax.x + (mp.z - mid.z) * ax.z;
+				if ((dq >= 0.f) && (dq <= u))
+					inc += gLIncome[uint(rows[q])] * IncomeMult() * gLExtract[uint(rows[q])];
+			}
+			if (inc <= 0.f)
+				continue;
+			for (uint i = 0; i < gScrPm.length(); ++i)
+				if ((gScrPx[i] - mid.x) * ax.x + (gScrPz[i] - mid.z) * ax.z >= u - 0.5f * pitch)
+					ahead += gScrPm[i];
+			if (ahead <= 0.f)
+				continue;
+			cu.insertLast(u);
+			cv.insertLast(inc * ahead / armyAll);
+			ci.insertLast(inc);
+			cs.insertLast(ahead / armyAll);
+		}
+		// the best depth that has ground of ours to build on
+		while (fwdMine == 0) {
+			int bi = -1;
+			for (uint i = 0; i < cv.length(); ++i)
+				if ((cv[i] > 0.f) && ((bi < 0) || (cv[i] > cv[uint(bi)])))
+					bi = int(i);
+			if (bi < 0)
+				break;
+			const AIFloat3 c = mid + ax * cu[uint(bi)];
+			for (int side = -1; side <= 1; side += 2) {
+				for (int k = (side < 0) ? 0 : 1; k < 64; ++k) {
+					const AIFloat3 p = c + across * (float(side * k) * pitch);
+					if (!OnMap(p))
+						break;
+					const float a = (p.x - mid.x) * across.x + (p.z - mid.z) * across.z;
+					const float my = abs(a - seatA[0]);
+					bool mine = true;
+					for (uint m = 1; mine && (m < seatA.length()); ++m) {
+						const float om = abs(a - seatA[m]);
+						if ((om < my) || ((om == my) && (seatT[m] < ai.teamId)))
+							mine = false;
+					}
+					if (mine && (con !is null) && ai.CanDefReach(con, home, p)) {
+						slots.insertLast(p);
+						++fwdMine;
+					}
+				}
+			}
+			if (fwdMine > 0) {
+				fwdU = cu[uint(bi)];
+				fwdInc = ci[uint(bi)];
+				fwdScr = cs[uint(bi)];
+				fwdShare = cv[uint(bi)] / float(fwdMine);
+			}
+			cv[uint(bi)] = 0.f;
+		}
+	}
+	gPnFrontFwdFrom = fwdFrom;
 	for (uint s = 0; s < slots.length(); ++s) {
 		const AIFloat3 at = slots[s];
 		const float a = (at.x - mid.x) * across.x + (at.z - mid.z) * across.z;
@@ -4010,7 +4084,7 @@ void PnFrontLine()
 		if (waveK <= 0.f)
 			continue;
 		const float hold = standK / (standK + waveK);
-		if ((minHold < 0.f) || (hold < minHold))
+		if ((s < fwdFrom) && ((minHold < 0.f) || (hold < minHold)))
 			minHold = hold;
 		const float leak = waveK / (coverK + waveK);
 		// THE OPEN GROUND IT HOLDS (his 12-21: territory, cut them off from most of the map): a gun keeps the open spots
@@ -4051,13 +4125,13 @@ void PnFrontLine()
 			// nothing was offered from minute 20 to 25 of a Tangerine 1v1 (12-19) with their wave growing 1.5k -> 4k
 			float reachN = 0.f;
 			for (uint s2 = 0; s2 < slots.length(); ++s2)
-				if (slots[s2].distance2D(at) <= Catalog::gLandRange[g])
+				if (((s2 < fwdFrom) == (s < fwdFrom)) && (slots[s2].distance2D(at) <= Catalog::gLandRange[g]))
 					reachN += 1.f;
 			float openG = 0.f;
 			for (uint q = 0; q < openD.length(); ++q)
 				if (openD[q] <= Catalog::gLandRange[g])
 					openG += openY[q];
-			const float gain = (share * ((reachN > 1.f) ? reachN : 1.f) * lost + openG) * (leak - waveK / (coverK + kG + waveK))
+			const float gain = (((s < fwdFrom) ? share : fwdShare) * ((reachN > 1.f) ? reachN : 1.f) * lost + openG) * (leak - waveK / (coverK + kG + waveK))
 					* (1.f - PnOutShare(g)) * TeamObsShare(g);
 			if (gain <= 0.f)
 				continue;
@@ -4102,7 +4176,8 @@ void PnFrontLine()
 		gPnFrontLogAt = ai.frame + 30 * SECOND;
 		AiLog("apex: pn-front t=" + ai.teamId + " seats=" + seatX.length() + " slots=" + slots.length() + " mine=" + nMine + " offered=" + n + " our=" + nOur
 				+ " behind=" + formatFloat(behind, "", 0, 1) + " share=" + formatFloat(share, "", 0, 2) + " wave=" + int(waveM) + " waveK=" + int(waveK) + " guns=" + guns.length() + " gun=" + bestGun + " top=" + topGun + ":" + formatFloat(topV, "", 0, 3)
-				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCovK=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z));
+				+ " bestGain=" + formatFloat(bestG, "", 0, 2) + " bestCovK=" + int(bestCov) + " hold=" + formatFloat(gPnFrontHold, "", 0, 2) + " mid=" + int(mid.x) + "," + int(mid.z)
+				+ " fwd=" + int(fwdU) + " fwdInc=" + formatFloat(fwdInc, "", 0, 1) + " fwdArmy=" + formatFloat(fwdScr, "", 0, 2) + " fwdSlots=" + fwdMine + " fwdShare=" + formatFloat(fwdShare, "", 0, 2));
 	}
 }
 
@@ -5042,12 +5117,18 @@ float PnENet()
 // THE LOSS RATE IS WHAT HAS DIED THERE, NOT WHAT STANDS THERE: an extractor 64 from their heavy laser tower, up four
 // minutes, read 0.65 per thousand a second and the commander died on the way in (Comet 4v4 12-25). The guns in reach
 // of the site take the hand's health for the build, and what is built stands only as long as its own health lasts.
+int gPnHandRiskLogAt = 0;
 float PnHandRiskM(PnProj@ p, int ud, float secs, float buildS)
 {
 	if (ai.frame - p.handPsAt >= 3 * SECOND) {
 		p.handPsAt = ai.frame;
 		const bool on = OnMap(p.w.pos);
-		p.handPs = on ? ExpectedLossAt(p.w.pos, 1.f) : 0.f;
+		p.handPs = on ? HandLossAt(p.w.pos) : 0.f;
+		if (on && (gHandLossPlain >= 0.f) && (gHandLossScr > gHandLossPlain)) {
+			gPnHandRiskLogAt = ai.frame + 30 * SECOND;
+			AiLog(Factory::T() + "apex: hand-risk t=" + ai.teamId + " " + ((p.w.def !is null) ? p.w.def.GetName() : "-") + " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z)
+				+ " scr=" + formatFloat(ArmyScreen(p.w.pos), "", 0, 2) + " plain=" + formatFloat(gHandLossPlain * 1000.f, "", 0, 2) + " screened=" + formatFloat(gHandLossScr * 1000.f, "", 0, 2));
+		}
 		p.siteDps = on ? ai.GetEnemyStaticDpsAt(p.w.pos, -1) : 0.f;
 	}
 	float m = p.handPs * Catalog::gCostM[ud] * secs;
@@ -6005,6 +6086,15 @@ IUnitTask@ PnGive(CCircuitUnit@ unit, PnProj@ p, bool help, float s)
 		p.w.pos = t.GetBuildPos();
 	++gPnStart;
 	gPnUsed = true;
+	if (p.w.kind == WK_PROTECT) {
+		for (uint fs = gPnFrontFwdFrom; fs < gPnFrontSlots.length(); ++fs) {
+			if (gPnFrontSlots[fs].distance2D(p.w.pos) < 200.f) {
+				AiLog(Factory::T() + "apex: fwd-gun t=" + ai.teamId + " " + p.w.def.GetName() + " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z)
+					+ " by=" + unit.circuitDef.GetName() + " n=" + (++gPnFwdGuns));
+				break;
+			}
+		}
+	}
 	ai.LearnedBuildAsk(unit, p.w.def);
 	bool shared = false;
 	for (uint k = 0; k < gPn.length(); ++k) {

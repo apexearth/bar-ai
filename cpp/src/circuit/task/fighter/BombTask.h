@@ -75,6 +75,8 @@ private:
 	// The order each bomber is flying: a re-issued attack restarts its run.
 	std::map<ICoreUnit::Id, std::pair<ICoreUnit::Id, int>> issued;
 	int nRetarget = 0;
+	std::map<ICoreUnit::Id, int> dropSeen;  // our bomber -> the reload frame of its last counted salvo
+	std::map<std::pair<ICoreUnit::Id, ICoreUnit::Id>, int> dropOn;  // (bomber, their unit) -> salvos on it
 	int nGone = 0;   // aims dropped because their entry was hidden (looked at and empty, dead or dying)
 
 	// Past the point where going home costs more AA than reaching the cell.

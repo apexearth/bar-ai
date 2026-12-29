@@ -856,6 +856,10 @@ float ApproachP(const AIFloat3& in pos, float defended)
 
 float HazardWith(const AIFloat3& in pos, float cover)
 {
+	return HazardArmy(pos, cover, gRkOurArmy);
+}
+float HazardArmy(const AIFloat3& in pos, float cover, float army)
+{
 	const float stake = StakeAt(pos, gRkThreatR);
 	float p = 0.f;
 	if (stake > 1.f)
@@ -868,7 +872,7 @@ float HazardWith(const AIFloat3& in pos, float cover)
 	// between a guarded core and an outlying mex. ARRIVAL RATE RISES TOWARD
 	// THEM: their strength against what defends this ground says how badly
 	// it goes; the gradient says how OFTEN it happens at all.
-	const float defended = gRkOurArmy + cover;
+	const float defended = army + cover;
 	if (gRkFoeMass > 0.f) {
 		const float pres = GradAt(pos) * gRkFoeMass
 				/ (gRkFoeMass + ((defended > 0.f) ? defended : 0.f));
@@ -961,13 +965,20 @@ float ThreatGradient(const AIFloat3& in pos)
 const int SCREEN_N = 16;
 array<float> gScrBand(SCREEN_N, 0.f);
 array<float> gScrAhead(SCREEN_N + 1, 1.f);
+array<float> gScrPx, gScrPz, gScrPm;
 void ScreenBegin()
 {
+	gScrPx.resize(0);
+	gScrPz.resize(0);
+	gScrPm.resize(0);
 	for (int k = 0; k < SCREEN_N; ++k)
 		gScrBand[k] = 0.f;
 }
 void ScreenAdd(const AIFloat3& in p, float m)
 {
+	gScrPx.insertLast(p.x);
+	gScrPz.insertLast(p.z);
+	gScrPm.insertLast(m);
 	RiskFill();
 	const int k = int(GradAt(p) * float(SCREEN_N));
 	gScrBand[(k >= SCREEN_N) ? (SCREEN_N - 1) : ((k < 0) ? 0 : k)] += m;
@@ -1251,6 +1262,21 @@ float ExpectedLossAt(const AIFloat3& in pos, float valueM)
 	const float cover = CoverAt(pos);
 	return valueM * HazardWith(pos, cover)
 			* ShortWith(pos, cover, ThreatAt(pos));
+}
+
+// THE LOSS STREAM ON A CONSTRUCTOR AT A SITE, per metal of it: a hand was charged the site's loss with the whole army
+// counted as defending it wherever the army stood, so a site ahead of every unit we own read as safe as one behind
+// them (8v8 12-29: 100 of 138 constructor deaths before minute 35 ahead of the army). Only the army standing level
+// with the site or further toward them is between it and them.
+float gHandLossPlain = 0.f, gHandLossScr = 0.f;
+float HandLossAt(const AIFloat3& in pos)
+{
+	RiskFill();
+	const float cover = CoverAt(pos);
+	const float sh = ShortWith(pos, cover, ThreatAt(pos));
+	gHandLossPlain = (ai.frame >= gPnHandRiskLogAt) ? (HazardArmy(pos, cover, gRkOurArmy) * sh) : -1.f;
+	gHandLossScr = HazardArmy(pos, cover, gRkOurArmy * ArmyScreen(pos)) * sh;
+	return gHandLossScr;
 }
 
 // The risk field as the AI sees it: the most exposed standing mex, and the

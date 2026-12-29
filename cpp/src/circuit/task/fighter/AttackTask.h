@@ -17,6 +17,12 @@ namespace circuit {
 class CAttackTask: public ISquadTask {
 public:
 	int atkPickLogAt = 0;
+	int atkStateLogAt = 0;
+	// the last search for ground to press: groups known, refused as another lane's / for power / out of reach, the
+	// weakest one refused for power, and what was chosen ("front" = none, the squad went to the front post)
+	int pressReal = -1, pressLane = 0, pressPow = 0, pressReach = 0;
+	float pressNeed = 0.f;
+	const char* pressWhy = "-";
 	CAttackTask(ITaskModule* mgr, float minPower, float powerMod);
 	virtual ~CAttackTask();
 

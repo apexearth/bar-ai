@@ -38,3 +38,11 @@ Checked (`InfluenceMap.cpp:155-165, 362-440`): our influence sums mobile armed u
 every unarmed building at 2; theirs counts only enemies seen. So ours/(ours+theirs) reads 1 beside a lone forward
 extractor on quiet ground and does not say whether the army is near. The stand term needs our mobile power within
 reach against the wave expected there (`Military::UnitCoverAt` against `ThreatM`), not the influence ratio.
+
+Applied (unproven): a third row in `PnFrontLine` at the depth past the middle where (our extractor income between the
+middle and the row) x (share of our army level with the row or ahead) is largest among depths with ground of ours to
+build on; its slots share that value. `pn-front` carries `fwd= fwdInc= fwdArmy= fwdSlots= fwdShare=`; a gun started on
+it logs `apex: fwd-gun`. Contract row "furthest extractor ahead of the furthest gun" (568-1,109 on four games before;
+the release 180 and 25). PC: one game we led had the row in 50 of 176 samples and 7 guns past the middle (0 on that
+seed twice before), two seats picking a depth with no ground (fixed); one game we lost never held an extractor past
+the middle, so no row.

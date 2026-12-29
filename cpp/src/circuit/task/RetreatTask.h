@@ -16,6 +16,7 @@
 namespace circuit {
 
 class CQueryCostMap;
+class CCircuitAI;
 
 class CRetreatTask: public IUnitTask {
 public:
@@ -63,6 +64,10 @@ private:
 	std::map<CCircuitUnit*, std::pair<springai::AIFloat3, float>> retreatDest;
 	// 1 = sent to a post short of home (heal spot, the step behind the front); 2 = hit while standing at it
 	std::map<CCircuitUnit*, int> postState;
+	// for the death line: when the unit joined, how often its walk was planned, how often by the lane's middle
+	struct SWalkLog { int since = 0, starts = 0, paths = 0, lane = 0, hits = 0; float hp0 = 0.f; };
+	static void WalkStat(CCircuitAI* circuit, int what, float metal);  // 0 joined, 1 recovered, 2 died, 3 died within 3 s of joining
+	std::map<CCircuitUnit*, SWalkLog> walkLog;
 };
 
 } // namespace circuit

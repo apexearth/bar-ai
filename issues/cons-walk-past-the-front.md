@@ -37,3 +37,8 @@ them (`ArmyScreen`, filled in `ArmyCoverSample`); the death line carries `scr=`.
 constructor deaths, 26 where under a quarter of the army stood level or ahead (281 m a seat on the contract row).
 No baseline with the reading yet; whether picks moved is not shown. Next: the same reading on the Mac batch before
 and after, extractors by minute 10, then step 2 (the hazard term).
+
+Step 2 applied to the planner only (unproven): a hand's loss rate at a site (`HandLossAt`) counts the army level with
+the site or ahead instead of all of it; buildings keep the old reading. `apex: hand-risk` shows a forward tower site
+with none of the army ahead priced 5x (0.71 -> 3.53 per 1000) and a home extractor unchanged. Contract row on three
+PC games: 281, 468, 1,021 (different speeds and outcomes; no comparison yet).

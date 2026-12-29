@@ -37,3 +37,8 @@ shape; the cell follows the wing when it leaves it. Needs first: a drop log line
 batch, then contract checks (share of drops that are a second pass on the same target; strike metal lost within a
 reload of the plane's own drop). Open: the way home is not priced, so a wing could chain inward with empty racks;
 threat units along a route are unverified; the choice is per plane and can fan a wave out.
+
+`apex: bomb drop` (one line per salvo: plane, target, the count of salvos by that plane on that target) and the
+contract row "bomb salvos that are a second pass on the same target" are in. First PC game (4v4 Comet, 26 min, basic
+bombers): 90 salvos, 4 second passes (0.03). The reported case is late game against shielded targets; needs a long
+game with advanced bombers before the pass order is changed.
