@@ -1,0 +1,36 @@
+# Old light turrets crowd the base late; heavy defence is thin
+
+Online 8v8 on Hooked 1.1.1, 12-29, beta lane build (ef01fd43), read at minute 45. The other online games of that
+evening (Cells, Koom Valley 3) are further examples; Koom is in gameview, `matches/online/`.
+
+## What the logs show
+
+Guns each seat placed over 45 minutes (`apex: placed`):
+
+| seat | light and T1.5 | heavier |
+|---|---|---|
+| t8 | armbeamer 24, armllt 22, armguard 5 | armpb 2, armamb 2 |
+| t9 | armllt 32, armguard 19, armbeamer 15 | armpb 3, armamb 2 |
+| t10 | corllt 20, corhllt 6 | cortoast 4, corvipe 1 |
+| t11 | armbeamer 26, armllt 23, armguard 4 | armamb 5, armpb 2 |
+| t12 | armguard 16, armllt 12, armbeamer 9 | armpb 1, armhlt 1, armamb 1 |
+| t15 | corhllt 38, corllt 8 | cortoast 5 |
+
+No seat placed a T3 gun. Defence stood at a tenth of its target: `have=6965 target=69503` on t8 at minute 26.6.
+
+Old guns are kept by a rule, not a price: `apex: reclaim-def-kept ... why=short have=6965 target=69503`, 97 kept to
+6 reclaimed on t8. While the defence total is short of target no old gun may go, and with light guns the total
+never reaches it, so the ground they stand on is never freed.
+
+## Questions
+
+1. What does an old light gun cost where it stands (ground a heavy gun or a plant needs, the reclaim metal) against
+   what it still stops of the army they field now? That comparison should decide, not the shortfall test.
+2. Why does the defence row buy light guns at minute 30-45 with the target ten times what stands: is a heavy gun's
+   kept figure read at the same site, and can the hands that are there build it?
+3. T3 guns: are they candidates at all on these seats (hands, unlock), and what do they score?
+
+## To do
+
+Contract check first (light guns placed after the first advanced constructor; old guns standing inside the base
+at minute 40), then the fix. Reproduce on a long 8v8.

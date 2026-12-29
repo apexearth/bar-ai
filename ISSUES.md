@@ -10,6 +10,8 @@ unproven. `python tools/trial_report.py` after his games.
 
 | Issue | Since | In one line |
 |---|---|---|
+| [shield-domes-priced-never-started](issues/shield-domes-priced-never-started.md) | 12-29 | Under long-range fire six of eight seats priced a dome for 12 minutes and started none: the planner read every dome as 1e9 s from the target; fix written (kept figure on the ladder), untested |
+| [old-turrets-stand-heavy-defence-thin](issues/old-turrets-stand-heavy-defence-thin.md) | 12-29 | At minute 45 seats have placed 20-40 light and T1.5 guns each to 2-5 heavier and no T3; old guns are kept by a shortfall rule (97 kept, 6 reclaimed) and crowd the base |
 | [hooked-ships-air-no-land-army](issues/hooked-ships-air-no-land-army.md) | 12-29 | Hooked 8v8 online: five of eight seats build only shipyards and air plants, anti-air is up to half a seat's army on an inflated enemy-air figure, and a basic lab idles with every unit ruled out; to reproduce and test |
 | [team-games-12-28](issues/team-games-12-28.md) | 12-28 | planner branch in team games: 0 of 16 4v4s at +0; plants of many kinds, rez bots walking to the enemy, an overrun seat never growing again, the eco seat's build power, no anti-nuke |
 | [beta-carries-release-issues](issues/beta-carries-release-issues.md) | 12-27 | six of the release's late-game issues read present on the beta (old generators standing, energy full with metal short, no advanced fusion, T1 bombers, hover plants on Comet, constructors late); the planner-side fixes are to do |

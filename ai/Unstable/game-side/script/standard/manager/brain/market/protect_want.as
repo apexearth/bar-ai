@@ -1003,6 +1003,8 @@ Want@ ProposeProtectHalf(CCircuitUnit@ unit, int half)
 			@w.def = Catalog::Def(d);
 			w.pos = at;
 			w.spotId = cls;
+			if (cls == PROT_SHIELD)
+				w.keptM = gain;
 		}
 		// The best gun THIS hand can place, for the shortfall below.
 		if ((cls == PROT_DEF) && (c.value > own.value)

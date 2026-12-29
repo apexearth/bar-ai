@@ -1508,7 +1508,8 @@ void PnDeps()
 		// metal was owed, and 20 extractors a game fell after minute 10 to 3 guns started)
 		if ((p.w.kind == WK_MEX) || (p.w.kind == WK_MEXUP))
 			mAdd = DPowerOf(p.w, d);
-		else if ((p.w.kind == WK_PROTECT) || ((p.w.kind == WK_NANO) && (p.w.spotId == NS_FORT)))
+		else if ((p.w.kind == WK_PROTECT) || ((p.w.kind == WK_NANO) && (p.w.spotId == NS_FORT))
+				|| ((p.w.kind == WK_SENSE) && (p.w.spotId == PROT_SHIELD)))
 			mAdd = p.w.keptM;
 		else if (p.w.kind == WK_CONVERT) {
 			mAdd = DPowerOf(p.w, d);

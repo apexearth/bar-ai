@@ -1,0 +1,30 @@
+# Shield domes are priced and never started
+
+Online 8v8 on Hooked 1.1.1, 12-29, eight seats of the beta lane build (ef01fd43), read at minute 45.
+
+## What the logs show
+
+- Every seat priced a dome from minute 32.5 on (`apex: shield-cannon`, `shield-lrpc`, `shield-front`): their
+  long-range guns in reach (`guns=4`), gains from 6.5 to 504 metal/s kept.
+- Domes placed by minute 45: two seats placed two each (t10 at minutes 34 and 38, t15), six seats none.
+- The planner row for every dome, on every seat (`apex: pn-prot`):
+  `armgate@?:d1925=sv0.02/v1.1/r2.04/e1000000000/k0.00/g504.16` beside
+  `armamb@?:d5054=sv1.38/v1.7/r2.04/e3276/k7.98/g7.98`. Same market value as the gun, 1/60 of its plan score.
+- Their side stood domes (`apex: unlock kind=shield n=4 ... blocksOurs=27190`).
+
+## Cause
+
+The dome is a sense want (`WK_SENSE`, `PROT_SHIELD`) in the planner's defence group. A gun is ranked on the ladder
+by the stream it keeps (`keptM`); the dome carried no kept figure, `EtaRanks` did not admit it, its time to target
+stayed 1e9 and it was scored against the economy's best market value. The same fault the missile shield had on 12-28.
+
+## Change
+
+The dome's kept figure is its gain (the metal the shells would have destroyed, per second); `EtaRanks`,
+`DPowerOf` and the planner's power-added line read it. Contract check `shelled min w/o dome`.
+
+## To test
+
+A long 8v8 where their long-range guns come up (Supreme Isthmus or Hooked to minute 40): minutes from the first
+`shield-cannon` reading to the first dome placed, domes per seat, and that domes do not stack past what the shells
+justify (the gain falls as each dome's capacity is added). Not yet run.

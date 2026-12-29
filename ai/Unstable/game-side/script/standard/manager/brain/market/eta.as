@@ -2052,6 +2052,7 @@ bool EtaRanks(Want@ w)
 	return (w.kind == WK_MEX) || (w.kind == WK_MEXUP) || (w.kind == WK_ENERGY)
 			|| (w.kind == WK_GEO) || (w.kind == WK_NANO) || (w.kind == WK_TECH)
 			|| (w.kind == WK_CONVERT) || ((w.kind == WK_PROTECT) && (w.keptM > 0.f))
+			|| ((w.kind == WK_SENSE) && (w.spotId == PROT_SHIELD) && (w.keptM > 0.f))
 			|| ((w.kind == WK_SUPER) && (w.spotId == SC_ANTINUKE) && (w.keptM > 0.f));
 }
 
@@ -2074,6 +2075,11 @@ float DPowerOf(Want@ w, int d)
 	// (a wind's reclaim read 545 to its 8), seats priced one for seven minutes and started none; two of eight had one at
 	// minute 26 against six of BARb's eight (Supreme Isthmus 8v8 12-28)
 	if (w.kind == WK_SUPER)
+		return (w.keptM > 0.f) ? w.keptM : 0.f;
+	// A DOME ADDS THE METAL IT KEEPS STANDING UNDER SHELLS, as the missile shield does: off the plan every dome read
+	// 1e9 s to the target and 0.01-0.03 beside a gun's 1.4 at the same market value; six of eight seats priced one for
+	// 12 minutes under long-range fire and started none (Hooked 8v8 online, 12-29)
+	if ((w.kind == WK_SENSE) && (w.spotId == PROT_SHIELD))
 		return (w.keptM > 0.f) ? w.keptM : 0.f;
 	if (w.kind == WK_MEX)
 		return (w.gain > 0.f) ? w.gain : SpotM();

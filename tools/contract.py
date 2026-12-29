@@ -73,7 +73,7 @@ KEEP = ("dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
         "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
-        "stockarmy-stat ", "elect ", "pn-expect t=", "spots t=", "pn-real t=")
+        "stockarmy-stat ", "elect ", "pn-expect t=", "spots t=", "pn-real t=", "shield-cannon t=", "shield-lrpc t=")
 
 
 CONS_LINE = re.compile(r"\[BARAI_CONS\] frame=(\d+) team=(\d+) n=\d+ part=\S+ (.*)")
@@ -3959,7 +3959,23 @@ def sight_units_neg(s: Seat):
 
 # (name, measure, aggregate, noise margin, his stated aim or None). A regression past the margin FAILS the batch; the
 # aim is his words made a number, reported as "short of aim" and never gating (his words are intent, not thresholds).
+DOME_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)f?gate\w* ")
+
+
+def shelled_without_dome(s: Seat):
+    """Their long-range guns shell the base and no shield dome is started: the dome is priced for the rest of the game
+    and never built. Minutes from the first reading of their guns landing on us to our first dome placed (to the last
+    reading when none was); None when we were never under them."""
+    sh = sorted(f for k in ("shield-cannon t=", "shield-lrpc t=") for f, _ in s.lines[k])
+    if not sh:
+        return None
+    domes = sorted(f for f, b in s.lines["placed t="] if DOME_E.match(b))
+    end = domes[0] if domes else sh[-1]
+    return max(0.0, (end - sh[0]) / 1800.0)
+
+
 CHECKS = [
+    ("shelled min w/o dome", shelled_without_dome, "mean", 1.0, 2.0),
     ("t2->1st moho (min)", t2_to_first_moho, "median", 0.5, None),
     ("t2->4th moho (min)", t2_to_four_moho, "median", 1.0, 3.0),     # "1x to 4x ... within three minutes"
     ("lab-job leaves/job", lab_job_leaves, "median", 0.10, 0.0),     # "no good reason it should walk away"
