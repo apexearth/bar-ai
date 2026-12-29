@@ -69,7 +69,7 @@ class Seat:
 
 KEEP = ("dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
-        "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
+        "unit-destroyed ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
         "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
@@ -3980,6 +3980,17 @@ def shelled_without_dome(s: Seat):
     return max(0.0, (end - sh[0]) / 1800.0)
 
 
+AA_ORD_E = re.compile(r" ordered=\d+/(\d+)")
+
+
+def eco_seat_mobile_aa(s: Seat):
+    """The economy seat spends its lab on mobile anti-air that does not stand where its base is hit, on top of the
+    answer the fighting seats already divide between them. Metal of mobile anti-air it ordered; None on other seats."""
+    if not eco_seat(s):
+        return None
+    return float(sum(int(m.group(1)) for _f, b in s.lines["aathreat-stat "] for m in [AA_ORD_E.search(b)] if m))
+
+
 LIGHT_GUN_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:llt|hllt|beamer|hlt|guard|pun|mg|lupara|claw|maw|dtl) ")
 
 
@@ -3995,6 +4006,7 @@ def light_guns_late(s: Seat):
 
 CHECKS = [
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
+    ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
     ("shelled min w/o dome", shelled_without_dome, "mean", 1.0, 2.0),
     ("t2->1st moho (min)", t2_to_first_moho, "median", 0.5, None),
     ("t2->4th moho (min)", t2_to_four_moho, "median", 1.0, 3.0),     # "1x to 4x ... within three minutes"

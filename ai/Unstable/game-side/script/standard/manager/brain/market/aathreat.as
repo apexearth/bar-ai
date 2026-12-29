@@ -746,7 +746,9 @@ void AatUpdate()
 		// ...AND OUR SHARE OF IT, as the defence target takes (RiskFill): each seat sized the team's whole answer
 		// against their whole air, so eight seats built eight answers (his 10-18 8v8: 131 AA bots against
 		// 2,200-2,900 m of their air).
-		float whole = (gAatAirMem * AnswerShare() - ownMob) / tMob;
+		// the fighting seats leave the economy seat out of their split, so they already field the whole answer; its
+		// own share was a second one on top (12,750 m of armjeth by minute 20, Glacial Gap 8v8 12-29)
+		float whole = (gAatAirMem * (gEcoRole ? 0.f : AnswerShare()) - ownMob) / tMob;
 		whole = (whole > 0.f) ? whole : 0.f;
 		if (gAatGroundShort > whole) {
 			gAatGroundShort = whole;
