@@ -24,6 +24,11 @@ never reaches it, so the ground they stand on is never freed.
 
 Placed after minute 25, same game: t8 13 beamers; t9 14 beamers, 13 armguard, 11 light towers; t15 20 corpun, 20 corhllt. Also after minute 25: t8 73 basic construction turrets to 9 advanced, t15 45 to 13, t9 36 to 17, which crowd the base the same way.
 
+First reading on question 2 (t15, minute 40.2, `apex: pn-prot`): `corhllt@?:d2899=.../v24.6/.../k5.03` beside
+`cortoast@?:d529=.../v1.5/.../k2.27`. A gun's plan worth is the extractor stream it keeps, and a light tower is
+credited as much stream as a heavy gun at a fraction of the metal, whatever army they field by then. The kept
+figure does not ask whether the gun survives or stops what would arrive at minute 40.
+
 ## Questions
 
 1. What does an old light gun cost where it stands (ground a heavy gun or a plant needs, the reclaim metal) against
