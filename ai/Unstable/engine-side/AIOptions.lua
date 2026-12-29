@@ -28,6 +28,18 @@ local options = {
 		},
 	},
 	{ -- list
+		key     = 'lanes',
+		name    = 'Lanes',
+		desc    = 'On: each bot of a team holds its own stretch of one front line and lends army where it is needed.',
+		type    = 'list',
+		section = 'play',
+		def     = '1',
+		items   = {
+			{ key = '1', name = 'On', desc = 'Each bot holds its lane of the front.' },
+			{ key = '0', name = 'Off', desc = 'No lanes.' },
+		},
+	},
+	{ -- list
 		key     = 'learned_build',
 		name    = 'Learned building lean (experimental)',
 		desc    = 'What the BAR Learned model would build is asked each time the planner starts a building. Log: written to the game log only. Lean: the planner favours the buildings the model would choose, by the boost below times the model\'s confidence. Needs the learned folder beside the AI.',
