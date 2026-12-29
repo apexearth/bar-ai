@@ -1005,7 +1005,7 @@ float TripShare()
 float TripRiskWith(const AIFloat3& in pos, float share)
 {
 	RiskFill();
-	const float g = GradAt(pos) * (1.f - share * ArmyScreen(pos));
+	const float g = GradAt(pos) * (1.f - share);
 	const float sM = Military::JsSuspectM(pos, Military::FoeReach());
 	if (sM <= 0.f)
 		return g * ThreatMul();
