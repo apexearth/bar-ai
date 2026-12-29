@@ -1,6 +1,6 @@
 # Shield domes are priced and never started
 
-Online 8v8 on Hooked 1.1.1, 12-29, eight seats of the beta lane build (ef01fd43), read at minute 45.
+Online 8v8 on Baryon Tar Lake v1.1, 12-29, eight seats of the beta lane build (ef01fd43), read at minute 45.
 
 ## What the logs show
 
@@ -25,6 +25,6 @@ The dome's kept figure is its gain (the metal the shells would have destroyed, p
 
 ## To test
 
-A long 8v8 where their long-range guns come up (Supreme Isthmus or Hooked to minute 40): minutes from the first
+A long 8v8 where their long-range guns come up (Supreme Isthmus or Baryon Tar Lake to minute 40): minutes from the first
 `shield-cannon` reading to the first dome placed, domes per seat, and that domes do not stack past what the shells
 justify (the gain falls as each dome's capacity is added). Not yet run.

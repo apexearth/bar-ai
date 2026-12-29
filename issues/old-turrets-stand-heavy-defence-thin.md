@@ -1,6 +1,6 @@
 # Old light turrets crowd the base late; heavy defence is thin
 
-Online 8v8 on Hooked 1.1.1, 12-29, beta lane build (ef01fd43), read at minute 45. The other online games of that
+Online 8v8 on Baryon Tar Lake v1.1, 12-29, beta lane build (ef01fd43), read at minute 45. The other online games of that
 evening (Cells, Koom Valley 3) are further examples; Koom is in gameview, `matches/online/`.
 
 ## What the logs show

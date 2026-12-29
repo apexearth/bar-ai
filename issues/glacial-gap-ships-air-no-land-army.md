@@ -1,8 +1,8 @@
-# Hooked 8v8: seats go ships and air, almost no land army (2026-12-29)
+# Glacial Gap 8v8: seats go ships and air, almost no land army (2026-12-29)
 
-His online game on Hooked 1.1.1, eight Apexbeta seats (teams 8-15, lane-beta at ef01fd43, +25) against eight
+An online game on Glacial Gap v1.1, eight Apexbeta seats (teams 8-15, lane-beta at ef01fd43, +25) against eight
 players. Read from the seats' live logs at minute 30. The side played the map wrong and did poorly on land and
-at sea alike. To do: reproduce headless on Hooked (8v8 and 4v4) and test before changing anything.
+at sea alike. To do: reproduce headless on Glacial Gap (8v8 and 4v4) and test before changing anything.
 
 ## What the logs show
 

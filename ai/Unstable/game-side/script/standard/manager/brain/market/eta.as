@@ -2078,7 +2078,7 @@ float DPowerOf(Want@ w, int d)
 		return (w.keptM > 0.f) ? w.keptM : 0.f;
 	// A DOME ADDS THE METAL IT KEEPS STANDING UNDER SHELLS, as the missile shield does: off the plan every dome read
 	// 1e9 s to the target and 0.01-0.03 beside a gun's 1.4 at the same market value; six of eight seats priced one for
-	// 12 minutes under long-range fire and started none (Hooked 8v8 online, 12-29)
+	// 12 minutes under long-range fire and started none (Baryon Tar Lake 8v8 online, 12-29)
 	if ((w.kind == WK_SENSE) && (w.spotId == PROT_SHIELD))
 		return (w.keptM > 0.f) ? w.keptM : 0.f;
 	if (w.kind == WK_MEX)
