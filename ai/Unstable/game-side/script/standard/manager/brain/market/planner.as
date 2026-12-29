@@ -6860,6 +6860,13 @@ IUnitTask@ PnRehand(CCircuitUnit@ unit, IUnitTask@ t)
 // that round and unpriced, and walked back for the lab (two to three seats of four, Comet 4v4 12-28). The wait is the
 // rest of the round.
 int gPnWaitPrice = 0, gPnWaitPriceLogAt = 0;
+// the hand that waits is held, not handed to the market's election: unheld, each wait ran a whole election (builder
+// elections 17,039 -> 28,632 and 8.3 -> 14.9 s in a 20-minute 4v4)
+int gPnHoldUid = -1, gPnHoldAt = -1;
+bool PnHeld(CCircuitUnit@ unit)
+{
+	return (gPnHoldAt == ai.frame) && (gPnHoldUid == int(unit.id));
+}
 bool PnUnpricedNearer(CCircuitUnit@ unit, PnProj@ pick)
 {
 	if (((gPnPhase == 0) && (gPnSub == 0)) || (ai.GetTunable("apex_pick_priced", 1.f) <= 0.f))
@@ -6917,6 +6924,8 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		PnProj@ p = PnPick(unit, s, help);
 		if ((tries == 0) && (p !is null) && !help && PnUnpricedNearer(unit, p)) {
 			++gPnWaitPrice;
+			gPnHoldUid = int(unit.id);
+			gPnHoldAt = ai.frame;
 			if (ai.frame >= gPnWaitPriceLogAt) {
 				gPnWaitPriceLogAt = ai.frame + 30 * SECOND;
 				AiLog("apex: pn-waitprice t=" + ai.teamId + " n=" + gPnWaitPrice + " by=" + unit.circuitDef.GetName()

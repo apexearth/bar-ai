@@ -2400,6 +2400,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		Perf::Add("dec.plan", _tPn);
 		if (pj !is null)
 			return pj;
+		if (PnHeld(unit))
+			return null;
 	} else if (planHand && !ElecPending(unit)) {
 		const double _tBp = Perf::T0();
 		BasePlanStep();
