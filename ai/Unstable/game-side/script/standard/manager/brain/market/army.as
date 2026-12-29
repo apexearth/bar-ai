@@ -2688,6 +2688,7 @@ float gArmyHold = 0.f;
 float gArmyTgtFull = 0.f;
 int gArmyTgtAt = -999999;
 int gArmyTgtStamp = -1;
+int gArmyRateLogAt = 0;
 
 float ArmyTargetBase()
 {
@@ -2710,7 +2711,18 @@ float ArmyTargetFull()
 	// eight labs idle and 750 m/s spilling. The lines keep one fill of the military's flow ahead of the army standing:
 	// its share of income, or everything the economy leaves unspent, whichever is more.
 	const float fillS = ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
-	gArmyTgtFull = ArmyValue() + ArmySpendFlow() * ((fillS > 1.f) ? fillS : 180.f) * (1.f + MapShareGap());
+	// ...AHEAD BY WHAT THE FLOW HAS NOT YET SPENT: one whole fill ahead whatever the lines had drawn, the gap never
+	// closed, the labs ran flat out and the army took 48-50% of the metal spent against a 27% share while towers were
+	// refused for metal the plan counted as theirs (defence 3-13% of spend against 20%, Comet 4v4 12-28, PC and Mac)
+	const float flow = ArmySpendFlow();
+	const float spent = Brain::ArmyFlow();
+	const float left = ((flow > 0.f) && (ai.GetTunable("apex_army_rate", 1.f) > 0.f)) ? ((spent < flow) ? (1.f - spent / flow) : 0.f) : 1.f;
+	gArmyTgtFull = ArmyValue() + flow * left * ((fillS > 1.f) ? fillS : 180.f) * (1.f + MapShareGap());
+	if (ai.frame >= gArmyRateLogAt) {
+		gArmyRateLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: army-rate t=" + ai.teamId + " flow=" + formatFloat(flow, "", 0, 1) + " spent=" + formatFloat(spent, "", 0, 1)
+			+ " left=" + formatFloat(left, "", 0, 2) + " value=" + int(ArmyValue()) + " tgt=" + int(gArmyTgtFull));
+	}
 	return gArmyTgtFull;
 }
 
