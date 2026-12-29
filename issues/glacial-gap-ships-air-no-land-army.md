@@ -50,3 +50,15 @@ the basic lab's units `:losing` or `:outgrown`. The army target is one pool. Shi
 stood at 8-12 times its role target on t9 (`r7=7500/596`), so something outside the role target buys it.
 
 Open: what a seat's air plant is priced on against a land lab on this map, and what buys anti-air past its target.
+
+## What buys the anti-air (Mac s1, seat t0, minutes 8-22)
+
+t0 is the eco seat: its bot lab drops every army unit (`:ecoseat`, army target 198-405) and orders only armjeth
+(`armjeth=128.40(... G20 ...)`), 12,750 metal by minute 20. Mobile anti-air is bought on its own gap, outside the
+army target, and that gap is raised to what is held plus the ground shortfall where their air is hitting us
+(`AASplit`, `AatGroundShortM`), limited by this seat's share of their remembered air (`AnswerShare`). The other
+seats leave the eco seat's income out of the team sum, so their shares already add to one; the eco seat still
+takes a share of its own on top, sized by the biggest income on the team. Side-wide the fighting seats hold 3-5
+times their anti-air role target (`r7=3125/1022`, `7585/2004`) against 4,000-8,000 of their air.
+
+Open policy: whether the eco seat answers their air with mobile anti-air at all, or only with static.
