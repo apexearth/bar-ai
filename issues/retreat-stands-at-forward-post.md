@@ -58,3 +58,7 @@ died within 3 s, with metal; `hp0=` on the death line is health when the order w
 
 If it holds at 6x, the cost the order does not see is that a unit which cannot leave their reach before it dies gives
 up its remaining fire for nothing; and the contract row should count only deaths later than 3 s after joining.
+
+At speed 6 (PC, 4v4 Comet s3, `retreat-stat`): 922 retreats, 336 recovered, 561 died, 372 of those within 3 s of the
+order (median 1 s, no path applied at the median). So the reading holds at a realistic speed: two thirds of the
+deaths on a retreat order are units ordered out in their last seconds of a fight.
