@@ -46,8 +46,8 @@ def convert(demo, out, logs=None, timeout=5400):
     demo, out = Path(demo), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="online-") as tmp:
-        meta = replay_extract.extract(demo, Path(tmp) / demo.stem[:40], timeout)
-        events = (Path(tmp) / demo.stem[:40] / "replay_events.txt").read_text(encoding="utf-8", errors="replace")
+        meta = replay_extract.extract(demo, Path(tmp) / demo.stem[:40].strip(), timeout)
+        events = (Path(tmp) / demo.stem[:40].strip() / "replay_events.txt").read_text(encoding="utf-8", errors="replace")
     (out / "infolog.txt").write_text(ai_names(events, meta), encoding="utf-8")
     (out / "script.txt").write_text(replay_extract.demo_script(demo), encoding="utf-8")
     frames = [int(m) for m in re.findall(r"\[BARAI_RESULT\][^\n]*?frame=(\d+)", events)]
