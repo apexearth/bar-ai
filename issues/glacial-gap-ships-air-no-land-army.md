@@ -62,3 +62,13 @@ takes a share of its own on top, sized by the biggest income on the team. Side-w
 times their anti-air role target (`r7=3125/1022`, `7585/2004`) against 4,000-8,000 of their air.
 
 Open policy: whether the eco seat answers their air with mobile anti-air at all, or only with static.
+
+## e1fb694a on the Mac (Glacial Gap 8v8 x2 to m30, against the pair before it)
+
+Clean. The economy seat's lab no longer makes only basic anti-air: its mobile anti-air by m20 fell (14.75k -> 2.6k,
+10.5k -> 7.1k) and the lab built army and constructors instead (non-AA mobile at m30 17.6k -> 36.4k, 11.7k -> 51.5k).
+By m30 its anti-air is back near the old level as advanced units, so the contract row barely moves (17.7k/10.2k ->
+15.1k/15.3k against an aim of 1,000): the count by m30 is not what changed. Side land army standing at m30: 4.4k and
+3.2k before, 21.0k and 52.4k after; mobile anti-air built about level. Economy seats' losses to aircraft not worse
+(m30 all metal: 1.97/1.62/1.00/0.12k before, 0.51/0.45/1.00/0.28k after). Frame time 0.54 -> 0.57 ms. Kept.
+Left: why the seat still fields 15-20k of mobile anti-air by m30.
