@@ -29,3 +29,10 @@ at sea alike. To do: reproduce headless on Glacial Gap (8v8 and 4v4) and test be
 The seats' logs are in the AI data dir (`Apexbeta/lane-beta/apex-t8..15.log`) until two more games overwrite
 them; copy them to `matches/online/<demo stem>/` and convert the replay with `tools/online_game.py` once the
 game has ended.
+
+## Reproduced (3b7595fe, Glacial Gap v1.1 8v8 vs BARb hard +50, 2 games to minute 30, Mac)
+
+14 of 16 seats build a sea plant; 6 never build a bot lab or vehicle plant (a hover plant at the front, or none).
+Side metal standing, land / ships / air / mobile anti-air, thousands: s1 m20 9.0/24.9/1.6/12.1, m30 4.4/2.2/0.6/11.2;
+s2 m20 7.3/25.1/0.5/15.2, m30 3.2/17.8/1.3/16.6. Mobile anti-air outweighs the land army in both: one seat built
+12,750 of armjeth by minute 20 against 1,200 of land units.

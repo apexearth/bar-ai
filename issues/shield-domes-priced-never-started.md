@@ -42,3 +42,7 @@ dropped guns: sampled `pn-unsafe` lines in two online games name 331 armbeamer, 
 
 Second change (add55f67): rows built as defence (guns, anti-air, domes) skip that test in the plan. To test: the
 same four games, plus guns placed, defence metal standing and constructors lost against the first test.
+
+Baryon Tar Lake v1.1 (3b7595fe, 2 games to minute 40): s1 shelled only from minute 36-39 on every seat; by minute
+38-40 dome frames stand on four seats (rows marked started, kept 34-116), contract 1.76. s2 never shelled, no domes,
+late rows sv 0.00-0.10. No stacking in either. Worst-minute frame time 1.04 and 1.00 ms per AI.
