@@ -211,7 +211,22 @@ void CThreatMap::SetEnemyUnitThreat(CEnemyUnit* e) const
 		int x, z;
 		PosToXZ(e->GetPos(), x, z);
 		const float healthMod = sqrtf(health + shieldArray[z * width + x] * SHIELD_MOD);  // / unit->GetUnit()->GetMaxHealth();
-		e->SetThrHealth(healthMod);
+		float thrMod = healthMod;
+		// A TOWER OF THEIRS TRADES AS WE COUNT OURS TO: read at face value, a squad went in at even odds and lost two
+		// for one under their towers while more than twice their army (27.2k lost to 13.9k killed in four minutes,
+		// 57-94% of the army lost on their half already on a retreat order; Comet 4v4 12-28). Their armed buildings
+		// are weighed by the trade we credit our own with (apex_def_trade).
+		const CCircuitDef* tdef = e->GetCircuitDef();
+		if ((tdef != nullptr) && !tdef->IsMobile() && tdef->HasSurfToLand()) {
+			CCircuitAI* ai = manager->GetCircuit();
+			if (ai->GetTunable("apex_foe_tower_trade", 1.f) > 0.f) {
+				const float trade = ai->GetTunable("apex_def_trade", 2.f);
+				if (trade > 1.f) {
+					thrMod *= trade;
+				}
+			}
+		}
+		e->SetThrHealth(thrMod);
 		e->SetInfluence(e->GetDefDamage() * healthMod);
 	} else {
 		e->ClearThreat();

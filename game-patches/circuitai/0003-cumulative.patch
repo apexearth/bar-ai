@@ -8011,7 +8011,7 @@ index ad4cc3e6..5230ad5a 100644
  	CEnemyManager::EnemyUnits hostileUnits;
  	CEnemyManager::EnemyUnits peaceUnits;
 diff --git a/src/circuit/map/ThreatMap.cpp b/src/circuit/map/ThreatMap.cpp
-index 8efe2468..75a6d169 100644
+index 8efe2468..308ff0e4 100644
 --- a/src/circuit/map/ThreatMap.cpp
 +++ b/src/circuit/map/ThreatMap.cpp
 @@ -19,6 +19,7 @@
@@ -8031,7 +8031,31 @@ index 8efe2468..75a6d169 100644
  }
  
  void CThreatMap::SetEnemyUnitRange(CEnemyUnit* e) const
-@@ -386,6 +387,9 @@ void CThreatMap::AddEnemyAir(const float threat, float* drawAirThreat,
+@@ -210,7 +211,22 @@ void CThreatMap::SetEnemyUnitThreat(CEnemyUnit* e) const
+ 		int x, z;
+ 		PosToXZ(e->GetPos(), x, z);
+ 		const float healthMod = sqrtf(health + shieldArray[z * width + x] * SHIELD_MOD);  // / unit->GetUnit()->GetMaxHealth();
+-		e->SetThrHealth(healthMod);
++		float thrMod = healthMod;
++		// A TOWER OF THEIRS TRADES AS WE COUNT OURS TO: read at face value, a squad went in at even odds and lost two
++		// for one under their towers while more than twice their army (27.2k lost to 13.9k killed in four minutes,
++		// 57-94% of the army lost on their half already on a retreat order; Comet 4v4 12-28). Their armed buildings
++		// are weighed by the trade we credit our own with (apex_def_trade).
++		const CCircuitDef* tdef = e->GetCircuitDef();
++		if ((tdef != nullptr) && !tdef->IsMobile() && tdef->HasSurfToLand()) {
++			CCircuitAI* ai = manager->GetCircuit();
++			if (ai->GetTunable("apex_foe_tower_trade", 1.f) > 0.f) {
++				const float trade = ai->GetTunable("apex_def_trade", 2.f);
++				if (trade > 1.f) {
++					thrMod *= trade;
++				}
++			}
++		}
++		e->SetThrHealth(thrMod);
+ 		e->SetInfluence(e->GetDefDamage() * healthMod);
+ 	} else {
+ 		e->ClearThreat();
+@@ -386,6 +402,9 @@ void CThreatMap::AddEnemyAir(const float threat, float* drawAirThreat,
  	const int endX   = std::min(int(posx + range    ),  width);
  	const int beginZ = std::max(int(posz - range + 1),      0);
  	const int endZ   = std::min(int(posz + range    ), height);
@@ -8041,7 +8065,7 @@ index 8efe2468..75a6d169 100644
  
  	for (int z = beginZ; z < endZ; ++z) {
  		const int dzSq = SQUARE(posz - z);
-@@ -427,6 +431,9 @@ void CThreatMap::AddEnemyAmphConst(const float threatSurf, const float threatWat
+@@ -427,6 +446,9 @@ void CThreatMap::AddEnemyAmphConst(const float threatSurf, const float threatWat
  	const int endX   = std::min(int(posx + range    ),  width);
  	const int beginZ = std::max(int(posz - range + 1),      0);
  	const int endZ   = std::min(int(posz + range    ), height);
@@ -8051,7 +8075,7 @@ index 8efe2468..75a6d169 100644
  
  	for (int z = beginZ; z < endZ; ++z) {
  		const int dzSq = SQUARE(posz - z);
-@@ -477,6 +484,9 @@ void CThreatMap::AddEnemyAmphGradient(const float threatSurf, const float threat
+@@ -477,6 +499,9 @@ void CThreatMap::AddEnemyAmphGradient(const float threatSurf, const float threat
  	const int endX   = std::min(int(posx + range    ),  width);
  	const int beginZ = std::max(int(posz - range + 1),      0);
  	const int endZ   = std::min(int(posz + range    ), height);
@@ -8061,7 +8085,7 @@ index 8efe2468..75a6d169 100644
  
  	for (int z = beginZ; z < endZ; ++z) {
  		const int dzSq = SQUARE(posz - z);
-@@ -529,6 +539,9 @@ void CThreatMap::AddDecloaker(float* drawCloakThreat, const SEnemyData& e)
+@@ -529,6 +554,9 @@ void CThreatMap::AddDecloaker(float* drawCloakThreat, const SEnemyData& e)
  	const int endX   = std::min(int(posx + rangeCloak    ),  width);
  	const int beginZ = std::max(int(posz - rangeCloak + 1),      0);
  	const int endZ   = std::min(int(posz + rangeCloak    ), height);
@@ -8071,7 +8095,7 @@ index 8efe2468..75a6d169 100644
  
  	for (int z = beginZ; z < endZ; ++z) {
  		const int dzSq = SQUARE(posz - z);
-@@ -559,6 +572,9 @@ void CThreatMap::AddShield(float* drawShieldArray, const SEnemyData& e)
+@@ -559,6 +587,9 @@ void CThreatMap::AddShield(float* drawShieldArray, const SEnemyData& e)
  	const int endX   = std::min(int(posx + rangeShield    ),  width);
  	const int beginZ = std::max(int(posz - rangeShield + 1),      0);
  	const int endZ   = std::min(int(posz + rangeShield    ), height);
@@ -8081,7 +8105,7 @@ index 8efe2468..75a6d169 100644
  
  	for (int z = beginZ; z < endZ; ++z) {
  		const int rrz = rangeShieldSq - SQUARE(posz - z);
-@@ -607,6 +623,7 @@ std::shared_ptr<IMainJob> CThreatMap::AirDrawer(CCircuitDef::RoleT role)
+@@ -607,6 +638,7 @@ std::shared_ptr<IMainJob> CThreatMap::AirDrawer(CCircuitDef::RoleT role)
  	SThreatData& threatData = *GetNextThreatData();
  	SRoleThreat& roleThreat = threatData.roleThreats[role];
  	std::fill(roleThreat.airThreat.begin(), roleThreat.airThreat.end(), THREAT_BASE);
@@ -8089,7 +8113,7 @@ index 8efe2468..75a6d169 100644
  	float* drawAirThreat = roleThreat.airThreat.data();
  
  	for (const SEnemyData* e : airDraws) {
-@@ -630,6 +647,7 @@ std::shared_ptr<IMainJob> CThreatMap::AmphDrawer(CCircuitDef::RoleT role)
+@@ -630,6 +662,7 @@ std::shared_ptr<IMainJob> CThreatMap::AmphDrawer(CCircuitDef::RoleT role)
  	std::fill(roleThreat.surfThreat.begin(), roleThreat.surfThreat.end(), THREAT_BASE);
  	std::fill(roleThreat.amphThreat.begin(), roleThreat.amphThreat.end(), THREAT_BASE);
  	std::fill(roleThreat.swimThreat.begin(), roleThreat.swimThreat.end(), THREAT_BASE);
@@ -8097,7 +8121,7 @@ index 8efe2468..75a6d169 100644
  	float* drawSurfThreat = roleThreat.surfThreat.data();
  	float* drawAmphThreat = roleThreat.amphThreat.data();
  	float* drawSwimThreat = roleThreat.swimThreat.data();
-@@ -664,19 +682,29 @@ std::shared_ptr<IMainJob> CThreatMap::Update(CEnemyManager* enemyMgr, CScheduler
+@@ -664,19 +697,29 @@ std::shared_ptr<IMainJob> CThreatMap::Update(CEnemyManager* enemyMgr, CScheduler
  		AddEnemyUnit(const_cast<SEnemyData&>(e));
  	}
  
