@@ -33,3 +33,8 @@ ours plus theirs at the site). Contract check drafted: how far the furthest extr
 furthest gun (673, 871, 389 on the three games). Open: the army's post stays 400 behind the middle, so a forward row
 stands ahead of where the army waits unless the post follows it; what the influence reading counts must be checked
 before the stand term is trusted.
+
+Checked (`InfluenceMap.cpp:155-165, 362-440`): our influence sums mobile armed units and guns at their power and
+every unarmed building at 2; theirs counts only enemies seen. So ours/(ours+theirs) reads 1 beside a lone forward
+extractor on quiet ground and does not say whether the army is near. The stand term needs our mobile power within
+reach against the wave expected there (`Military::UnitCoverAt` against `ThreatM`), not the influence ratio.
