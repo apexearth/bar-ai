@@ -36,3 +36,17 @@ game has ended.
 Side metal standing, land / ships / air / mobile anti-air, thousands: s1 m20 9.0/24.9/1.6/12.1, m30 4.4/2.2/0.6/11.2;
 s2 m20 7.3/25.1/0.5/15.2, m30 3.2/17.8/1.3/16.6. Mobile anti-air outweighs the land army in both: one seat built
 12,750 of armjeth by minute 20 against 1,200 of land units.
+
+## Reading of the online game's logs (12-29, seats t8-t15)
+
+Plants that ordered (`apex: prodrank fac=`): t9 air, advanced air, two shipyards, hover, one line from its bot lab;
+t12 air, two shipyards, hover, two lines from a vehicle plant; t10 and t15 bot labs only; t8 seven plants (bot,
+advanced bot, vehicle, advanced vehicle, hover, air, advanced shipyard). So the missing land army is first a plant
+choice on four or five seats, and one seat spreads over seven plants.
+
+Where a land lab stands it is often idle: t8's labs read `gap=0 ... aT=5317 aV=5317` with every army unit `:gap0`,
+the basic lab's units `:losing` or `:outgrown`. The army target is one pool. Ships have their own share of it
+(`NavyShare`); aircraft do not, so metal in bombers and gunships closes the gap a land lab reads. Mobile anti-air
+stood at 8-12 times its role target on t9 (`r7=7500/596`), so something outside the role target buys it.
+
+Open: what a seat's air plant is priced on against a land lab on this map, and what buys anti-air past its target.
