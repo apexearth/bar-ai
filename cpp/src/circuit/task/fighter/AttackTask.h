@@ -23,6 +23,7 @@ public:
 	int pressReal = -1, pressLane = 0, pressPow = 0, pressReach = 0;
 	float pressNeed = 0.f;
 	const char* pressWhy = "-";
+	const char* atkExit = "-";  // where the last update left off
 	CAttackTask(ITaskModule* mgr, float minPower, float powerMod);
 	virtual ~CAttackTask();
 

@@ -205,10 +205,10 @@ void CAttackTask::StockUpdate()
 			}
 		}
 		ai->LOG("apex: atk-state t=%i f=%i n=%i metal=%.0f pow=%.0f at=%.0f,%.0f state=%i target=%i to=%.0f,%.0f bound=%i freed=%i"
-				" press=%s groups=%i plane=%i ppow=%i preach=%i need=%.0f with=%.0f",
+				" press=%s groups=%i plane=%i ppow=%i preach=%i need=%.0f with=%.0f exit=%s",
 				ai->GetTeamId(), ai->GetLastFrame(), (int)units.size(), metal, attackPower * powerMod, lp.x, lp.z, (int)state,
 				(GetTarget() != nullptr) ? 1 : 0, position.x, position.z, IsLaneBound() ? 1 : 0, isLaneFreed ? 1 : 0,
-				(GetTarget() != nullptr) ? "-" : pressWhy, pressReal, pressLane, pressPow, pressReach, pressNeed, with * powerMod);
+				(GetTarget() != nullptr) ? "-" : pressWhy, pressReal, pressLane, pressPow, pressReach, pressNeed, with * powerMod, atkExit);
 	}
 
 	if ((manager->GetCircuit()->squadHold > 0.f) && (updCount % 32 == 9) && (State::ENGAGE != state) && (leader != nullptr)
@@ -249,6 +249,7 @@ void CAttackTask::StockUpdate()
 	}
 
 	if (LaneLeash()) {
+		atkExit = "leash";
 		return;
 	}
 
@@ -258,6 +259,7 @@ void CAttackTask::StockUpdate()
 	bool wasRegroup = (State::REGROUP == state);
 	bool mustRegroup = IsMustRegroup();
 	if (State::REGROUP == state) {
+		atkExit = "regroup";
 		if (mustRegroup) {
 			CCircuitAI* circuit = manager->GetCircuit();
 			int frame = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
@@ -308,15 +310,18 @@ void CAttackTask::StockUpdate()
 			if (GetHitTest()(int2(xs, ys), int2(xe, ye))) {
 				state = State::ENGAGE;
 				Attack(frame);
+				atkExit = "engage";
 				return;
 			}
 		}
 	}
 
 	if (!IsQueryReady(leader)) {
+		atkExit = "query";
 		return;
 	}
 
+	atkExit = (GetTarget() == nullptr) ? "notarget" : "path";
 	if (GetTarget() == nullptr) {
 		AIFloat3 pressPos;
 		const char* why = "";

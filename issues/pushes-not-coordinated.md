@@ -70,3 +70,8 @@ is in to read why. First 4v4 (PC, 26 min): 63 samples, 33 roaming with no target
 
 Limit, not being worked: lanes, push state and every team value live in one host's process; AIs of another host and
 human teammates are not counted, so each host's AIs divide the whole front among themselves.
+
+`atk-state` on a 60-minute 8v8 (PC, lost, share 0.44): 582 samples; in the 201 with no target the press search
+(`StockPressPos`) had never run for that squad (`groups=-1`), and `atk-press` logged nothing all game. So a squad with
+no target leaves the update before the press search. `exit=` on `atk-state` now names where (leash, regroup, engage,
+query, notarget, path). One 4v4 since (lost early, 9 samples) says nothing; needs a game with standing attack squads.
