@@ -137,11 +137,28 @@ void ISquadTask::StockAttack(const int frame, const bool isGround)
 bool ISquadTask::LaneLeash()
 {
 	CCircuitAI* circuit = manager->GetCircuit();
-	if ((leader == nullptr) || !IsLaneBound()) {
+	if (leader == nullptr) {
 		return false;
 	}
 	const int frame = circuit->GetLastFrame();
 	const AIFloat3& pos = leader->GetPos(frame);
+	// A SQUAD THAT REACHED THE END OF ITS LANE could only take what also stood past that line, so it waited there
+	// beside enemies a step back in the next lane (8v8 12-29: 44k of one seat at the far end, then home)
+	if (isLaneFreed) {
+		if (!circuit->IsLaneFree(pos) && circuit->IsOwnLane(pos, -100.f)) {
+			isLaneFreed = false;
+		}
+	} else if (IsLaneBound() && circuit->IsLaneFree(pos)) {
+		isLaneFreed = true;
+		float metal = 0.f;
+		for (CCircuitUnit* u : units) {
+			metal += u->GetCircuitDef()->GetCostM();
+		}
+		circuit->LOG("apex: lane-freed t=%i f=%i n=%i metal=%.0f at=%.0f,%.0f", circuit->GetTeamId(), frame, (int)units.size(), metal, pos.x, pos.z);
+	}
+	if (!IsLaneBound()) {
+		return false;
+	}
 	// out by more than a step before it turns, well in before it is free again
 	if (circuit->IsOwnLane(pos, (leashAt >= 0) ? -100.f : 50.f) || circuit->IsLaneFree(pos)) {
 		leashAt = -1;
@@ -357,6 +374,8 @@ void CAttackTask::StockFindTarget()
 
 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
 	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
+	int pickWeak = 0, pickLane = 0;
+	float pickWeakMax = 0.f;
 	for (unsigned i = 0; i < groups.size(); ++i) {
 		const CEnemyManager::SEnemyGroup& group = groups[i];
 		const bool isOverpowered = maxPower * 0.125f > group.influence;
@@ -372,6 +391,10 @@ void CAttackTask::StockFindTarget()
 				&& !UnlockPays(group.units, group.cost, maxPower, group.influence * scale))
 			|| !terrainMgr->CanMobileReachAt(area, group.pos, highestRange))
 		{
+			if (maxPower <= group.influence * scale) {
+				++pickWeak;
+				pickWeakMax = std::max(pickWeakMax, group.influence * scale);
+			}
 			continue;
 		}
 
@@ -418,8 +441,9 @@ void CAttackTask::StockFindTarget()
 				}
 			}
 
-			const float lane = cdef->IsAbleToFly() ? 1.f : circuit->SquadLaneFactor(ePos, false, &pos);  // aircraft know no lanes
+			const float lane = (cdef->IsAbleToFly() || isLaneFreed) ? 1.f : circuit->SquadLaneFactor(ePos, false, &pos);  // aircraft know no lanes
 			if (lane < 0.f) {
+				++pickLane;
 				continue;
 			}
 			if (nPlaces > 0) {
@@ -445,6 +469,13 @@ void CAttackTask::StockFindTarget()
 				hasGoodTarget |= !isOverpowered;
 			}
 		}
+	}
+
+	if (circuit->GetLastFrame() >= atkPickLogAt) {
+		atkPickLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
+		circuit->LOG("apex: atk-pick t=%i f=%i n=%i pow=%.0f at=%.0f,%.0f target=%i groups=%i weak=%i weakMax=%.0f lane=%i freed=%i",
+				circuit->GetTeamId(), circuit->GetLastFrame(), (int)units.size(), maxPower, pos.x, pos.z, (bestTarget != nullptr) ? 1 : 0,
+				(int)groups.size(), pickWeak, pickWeakMax, pickLane, isLaneFreed ? 1 : 0);
 	}
 
 	// trial: the network's places, likeliest first; the first where there is a fight this squad can take, or safe ground, is where it goes.

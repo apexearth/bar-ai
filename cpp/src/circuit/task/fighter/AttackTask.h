@@ -16,6 +16,7 @@ namespace circuit {
 
 class CAttackTask: public ISquadTask {
 public:
+	int atkPickLogAt = 0;
 	CAttackTask(ITaskModule* mgr, float minPower, float powerMod);
 	virtual ~CAttackTask();
 
