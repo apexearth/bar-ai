@@ -46,3 +46,10 @@ left the squad walks to our own front (`StockFallbackFrontPos`). `apex: atk-pres
 So a squad advances only while it sees something in its lane it outweighs alone; their base, which outweighs any one
 squad, sends it back to the front however large the team's army is. The `atk-pick` instrument (written, not built)
 counts this; the change it points to is the power side of that test being the army pushing with the squad.
+
+`atk-pick` on its first 8v8 (vs BARb hard, 40 min): 174 samples, every one with a target; groups refused for power
+6 in total; enemies outside the lane refused in 173 of 174 samples (39k refusals summed); `atk-press` never ran. So
+in this game squads were not sent back for lack of a target they outweigh; the reading of the stall above is not
+confirmed here. This game is not the reported case (a side at 3x their army): the log needs a game we are winning,
+and the sample is taken only when the target search runs, so a squad standing at the front between searches is not
+seen. Next: log the squad's state and depth with the push state every 20 s whether or not a search ran.

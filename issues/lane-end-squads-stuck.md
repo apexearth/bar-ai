@@ -15,3 +15,6 @@ until it stands inside its own lane short of the line again. `apex: lane-freed`.
 freed count, where freed squads go, buildings lost in the seat's own lane while it is away.
 Also seen, not changed: a unit retreating from past the line outside its lane is routed sideways to its lane's
 middle first (`LaneRetreatPath`).
+
+First 8v8 (PC, Baryon Tar Lake vs BARb hard, 40 min, b18836df): clean; `lane-freed` twice, one seat (2 units 14.9k
+at minute 35, 12 units 23.7k at minute 38). Too few to judge; this opponent kept the armies on our half.
