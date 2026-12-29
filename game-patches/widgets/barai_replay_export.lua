@@ -7,7 +7,8 @@
 -- from. Played back headless (tools/replay_extract.py), this widget -- a
 -- spectator with full view, unsynced, so the replay stays valid -- writes the
 -- same [BARAI_*] lines tools/decisions.py reads: PROD, BUILD, DEATH, DMG,
--- WASTE, STATS and RESULT, for every team.
+-- WASTE, STATS and RESULT, for every team; and what tools/gameview.py draws:
+-- ARMY and CONS (unit positions every 10 game seconds), ECO, NAME and START.
 --------------------------------------------------------------------------------
 
 function widget:GetInfo()
@@ -36,6 +37,10 @@ local isStatic = {}
 local mobileArmed = {}
 local isComm = {}
 local comms = {}        -- ally -> commanders alive
+local isCons, armed, isMex, costOf = {}, {}, {}, {}
+local lastShot = {}     -- unitID -> last frame it damaged an enemy
+local killM, lostM = {}, {}   -- team -> mobile army metal killed / lost
+local CHUNK = 20        -- units per line: gui_chat's line split is quadratic in a line's length
 local resultSeen = false
 
 local function ally(team)
@@ -65,6 +70,29 @@ function widget:Initialize()
 		isStatic[id] = ud.isBuilding or ((ud.speed or 0) == 0)
 		mobileArmed[id] = (not isStatic[id]) and (#(ud.weapons or {}) > 0)
 		isComm[id] = (ud.customParams or {}).iscommander ~= nil
+		isCons[id] = (not isStatic[id]) and ((ud.buildSpeed or 0) > 0) and (#(ud.buildOptions or {}) > 0)
+		armed[id] = #(ud.weapons or {}) > 0
+		isMex[id] = (ud.extractsMetal or 0) > 0
+		costOf[id] = ud.metalCost or 0
+	end
+	for _, team in ipairs(Spring.GetTeamList()) do
+		if team ~= Spring.GetGaiaTeamID() then
+			local _, leader, _, isAI = GetTeamInfo(team, false)
+			local name
+			if isAI then
+				local _, aiName, _, short = Spring.GetAIInfo(team)
+				name = short or aiName
+			elseif leader then
+				name = Spring.GetPlayerInfo(leader, false)
+			end
+			if name then
+				echo(string.format("[BARAI_NAME] team=%d name=%s", team, name))
+			end
+			local sx, _, sz = Spring.GetTeamStartPosition(team)
+			if sx and sx > 0 then
+				echo(string.format("[BARAI_START] team=%d x=%d z=%d", team, sx, sz))
+			end
+		end
 	end
 	for _, u in ipairs(Spring.GetAllUnits()) do
 		local def = Spring.GetUnitDefID(u)
@@ -119,6 +147,9 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weap
 	local v = d(unitTeam)
 	if vs then v.rs = v.rs + eff else v.rm = v.rm + eff end
 	if attackerTeam ~= nil and attackerTeam ~= unitTeam then
+		if attackerID ~= nil then
+			lastShot[attackerID] = GetGameFrame()
+		end
 		local a = d(attackerTeam)
 		if vs then a.ds = a.ds + eff else a.dm = a.dm + eff end
 	end
@@ -128,6 +159,13 @@ function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerD
 	local ud = UnitDefs[unitDefID]
 	local x, _, z = GetUnitPosition(unitID)
 	fromFactory[unitID] = nil
+	lastShot[unitID] = nil
+	if mobileArmed[unitDefID] and not isComm[unitDefID] then
+		lostM[unitTeam] = (lostM[unitTeam] or 0) + (costOf[unitDefID] or 0)
+		if attackerTeam ~= nil and attackerTeam ~= unitTeam then
+			killM[attackerTeam] = (killM[attackerTeam] or 0) + (costOf[unitDefID] or 0)
+		end
+	end
 	if isComm[unitDefID] then
 		local a = ally(unitTeam)
 		comms[a] = (comms[a] or 1) - 1
@@ -155,7 +193,73 @@ function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerD
 		isStatic[unitDefID] and 1 or 0, unitID, attackerID or -1))
 end
 
+local function unitLines(tag, f, team, out)
+	local parts = math.ceil(#out / CHUNK)
+	for p = 1, parts do
+		echo(string.format("[BARAI_%s] frame=%d team=%d n=%d part=%d/%d %s", tag, f, team, #out, p, parts,
+			table.concat(out, ",", (p - 1) * CHUNK + 1, math.min(p * CHUNK, #out))))
+	end
+end
+
+-- what a team stands on, in metal: mobile army, armed buildings, every other building; and its extractors
+local function census(f, team)
+	local army, cons = {}, {}
+	local mArmy, mDef, mEco, mex = 0, 0, 0, 0
+	for _, uid in ipairs(Spring.GetTeamUnits(team) or {}) do
+		local def = Spring.GetUnitDefID(uid)
+		local _, prog = Spring.GetUnitIsBeingBuilt(uid)
+		if def and not ((prog ~= nil) and (prog < 1)) then
+			local c = costOf[def] or 0
+			if isStatic[def] then
+				if armed[def] then mDef = mDef + c else mEco = mEco + c end
+				if isMex[def] then mex = mex + 1 end
+			elseif mobileArmed[def] and not isComm[def] and not isCons[def] then
+				mArmy = mArmy + c
+			end
+			if (mobileArmed[def] or isCons[def]) and not isStatic[def] then
+				local x, _, z = GetUnitPosition(uid)
+				local hp, maxhp = Spring.GetUnitHealth(uid)
+				if x and hp and maxhp and maxhp > 0 then
+					local shot = lastShot[uid]
+					local tok = string.format("%d:%s:%d:%d:%d:%d", uid, UnitDefs[def].name, x, z,
+						math.floor(hp / maxhp * 100 + 0.5), (shot ~= nil and f - shot <= 300) and 1 or 0)
+					if mobileArmed[def] then army[#army + 1] = tok else cons[#cons + 1] = tok end
+				end
+			end
+		end
+	end
+	return army, cons, mArmy, mDef, mEco, mex
+end
+
 function widget:GameFrame(f)
+	if f % 150 == 0 then
+		for _, team in ipairs(Spring.GetTeamList()) do
+			if team ~= Spring.GetGaiaTeamID() then
+				local m, ms, _, mi, mu = GetTeamResources(team, "metal")
+				local e, es, _, ei, eu = GetTeamResources(team, "energy")
+				if m ~= nil and e ~= nil then
+					echo(string.format("[BARAI_ECO] frame=%d team=%d ally=%d m=%d ms=%d mi=%.1f mu=%.1f e=%d es=%d ei=%d eu=%d",
+						f, team, ally(team), m, ms, mi, mu, e, es, ei, eu))
+				end
+			end
+		end
+	end
+	if f % 300 == 0 then
+		for _, team in ipairs(Spring.GetTeamList()) do
+			if team ~= Spring.GetGaiaTeamID() then
+				local army, cons, mArmy, mDef, mEco, mex = census(f, team)
+				unitLines("ARMY", f, team, army)
+				unitLines("CONS", f, team, cons)
+				if f % 1800 == 0 then
+					local _, _, _, mInc = GetTeamResources(team, "metal")
+					local w = waste[team]
+					echo(string.format("[BARAI_STATS] team=%d ally=%d frame=%d mReclaim=0 mInc=%.1f mArmy=%d mEco=%d mDefence=%d mex=%d mKillMobile=%d mLostMobile=%d metalProduced=%d energyProduced=%d",
+						team, ally(team), f, mInc or 0, mArmy, mEco, mDef, mex, killM[team] or 0, lostM[team] or 0,
+						w and w.mI or 0, w and w.eI or 0))
+				end
+			end
+		end
+	end
 	if f % 30 == 0 then
 		for _, team in ipairs(Spring.GetTeamList()) do
 			if team ~= Spring.GetGaiaTeamID() then
@@ -184,7 +288,6 @@ function widget:GameFrame(f)
 		for team, w in pairs(waste) do
 			echo(string.format("[BARAI_WASTE] frame=%d team=%d mWaste=%.0f mMade=%.0f eWaste=%.0f eMade=%.0f",
 				f, team, w.mW, w.mI, w.eW, w.eI))
-			echo(string.format("[BARAI_STATS] team=%d ally=%d frame=%d mReclaim=0", team, ally(team), f))
 		end
 	end
 end

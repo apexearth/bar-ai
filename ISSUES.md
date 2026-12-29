@@ -10,6 +10,7 @@ unproven. `python tools/trial_report.py` after his games.
 
 | Issue | Since | In one line |
 |---|---|---|
+| [hooked-ships-air-no-land-army](issues/hooked-ships-air-no-land-army.md) | 12-29 | Hooked 8v8 online: five of eight seats build only shipyards and air plants, anti-air is up to half a seat's army on an inflated enemy-air figure, and a basic lab idles with every unit ruled out; to reproduce and test |
 | [team-games-12-28](issues/team-games-12-28.md) | 12-28 | planner branch in team games: 0 of 16 4v4s at +0; plants of many kinds, rez bots walking to the enemy, an overrun seat never growing again, the eco seat's build power, no anti-nuke |
 | [beta-carries-release-issues](issues/beta-carries-release-issues.md) | 12-27 | six of the release's late-game issues read present on the beta (old generators standing, energy full with metal short, no advanced fusion, T1 bombers, hover plants on Comet, constructors late); the planner-side fixes are to do |
 | [zone-memory-forgets-buildings-off-grid](issues/zone-memory-forgets-buildings-off-grid.md) | 12-09 | the installed zone helper forgets an enemy building seen between 10-s building samples once it leaves sight (16% of known buildings by min 15 in his Seven Rivers); fix is the `--absent-grid` flag for grid-trained models, 192 keeps the old rule |
