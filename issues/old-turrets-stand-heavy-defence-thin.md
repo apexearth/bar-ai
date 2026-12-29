@@ -29,6 +29,16 @@ First reading on question 2 (t15, minute 40.2, `apex: pn-prot`): `corhllt@?:d289
 credited as much stream as a heavy gun at a fraction of the metal, whatever army they field by then. The kept
 figure does not ask whether the gun survives or stops what would arrive at minute 40.
 
+Second reading (same seat). Hands at minute 23: 17 basic construction bots and 3 basic vehicles to 7 advanced, so
+most elections can only place a basic gun. Where an advanced hand ranks them (`apex: defrank by=corack`), the
+heaviest guns are candidates and score lowest: `cordoom=0.0013/kill695/ok0.23`, `armanni=0.0005/kill394/ok0.17`
+beside `cortoast=0.0025/ok0.70`, `armamb=0.0006/ok0.83`; 27 of 35 such lines late have every gun refused before
+pricing (-1). `apex: pn-guntrace` at one site (raid there 444 metal): `armpb m689 v0.82`, `armguard m1116 v0.74`,
+`armbeamer m194 v0.63`, `armamb m2516 v0.56`, `armanni m3516 v0.20-0.51`. A gun is priced by the share of the raid
+seen at its site per metal, with the surplus over that raid counted as overkill (`ok`), so the biggest gun scores
+worst and a beamer ties a heavy gun. Not priced: the ground each gun takes, and what the army they field at minute
+40 (29,000 seen) does to a beamer compared with a gun that outranges it.
+
 ## Questions
 
 1. What does an old light gun cost where it stands (ground a heavy gun or a plant needs, the reclaim metal) against
