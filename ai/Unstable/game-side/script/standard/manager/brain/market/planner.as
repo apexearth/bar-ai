@@ -19,6 +19,10 @@ final class PnProj {
 	int seenRound = 0;  // the census that last offered it
 	bool gone = false;  // off the list
 	bool movedLog = false;
+	int born = 0;       // the round that listed it; unpriced until that round's pricing ends
+	int nearAt = -100000; // PnOtherDoneS: the two hands that would have it standing soonest, and when
+	int nearU = -1;
+	float nearS = -1.f, nearS2 = -1.f;
 	int started = -1;
 	int askUd = -1;
 	int askStep = -1;
@@ -1228,6 +1232,7 @@ void PnScaleEnd()
 		PnScaleOne(gPn[i]);
 	PnQueue();
 	PnDeps();
+	PnPlantDeps();
 	PnOrder();
 }
 
@@ -1425,6 +1430,50 @@ float PnFinishS(float owed, float feed, float add, float head)
 		return owed / f;
 	const float after = f + add;
 	return head + (owed - f * head) / ((after > 0.01f) ? after : 0.01f);
+}
+
+// THE PLANT WAITING FOR ENERGY IS WORK A GENERATOR RELEASES: only started frames counted as waiting, so while the first
+// lab stood unstarted at 4% fed a solar beside it carried none of its worth, the commander took an extractor 1,100
+// out and walked back for the lab (three of four seats, Comet 4v4 12-28). A generator not yet started carries each
+// such plant's worth by the share of its line's draw the generator covers.
+int gPnPlantDepLogAt = 0;
+void PnPlantDeps()
+{
+	if (ai.GetTunable("apex_plant_dep", 1.f) <= 0.f)
+		return;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ q = gPn[i];
+		if (((q.w.kind != WK_PLANT) && (q.w.kind != WK_TECH)) || ((q.t !is null) && !q.t.IsDead()) || (q.sv <= 0.f)
+				|| Catalog::gMobile[int(q.w.def.id)])
+			continue;
+		float draw = 0.f;
+		const float fed = PnPlantFedDraw(int(q.w.def.id), draw);
+		if ((fed >= 1.f) || (fed <= 0.01f) || (draw <= 0.f))
+			continue;
+		// a generator already started keeps its share, or the hand walking to it drops it for the next job; what the
+		// started ones cover is not owed to a second one
+		float got = fed;
+		for (uint pass = 0; pass < 2; ++pass)
+		for (uint k = 0; k < gPn.length(); ++k) {
+			PnProj@ e = gPn[k];
+			const int ed = int(e.w.def.id);
+			const bool run = (e.t !is null) && !e.t.IsDead();
+			if (((e.w.kind != WK_ENERGY) && (e.w.kind != WK_GEO)) || (run != (pass == 0)) || (Catalog::gMakeE[ed] <= 0.f) || (got >= 1.f))
+				continue;
+			const float up = Catalog::gMakeE[ed] / draw;
+			const float gain = q.sv * ((got + up < 1.f) ? up : (1.f - got));
+			if (run)
+				got += up;
+			e.dep += gain;
+			e.sv += gain;
+			if (ai.frame >= gPnPlantDepLogAt) {
+				gPnPlantDepLogAt = ai.frame + 20 * SECOND;
+				AiLog("apex: pn-plantdep t=" + ai.teamId + " plant=" + q.w.def.GetName() + " fed=" + formatFloat(fed, "", 0, 2)
+					+ " draw=" + formatFloat(draw, "", 0, 1) + " gen=" + e.w.def.GetName() + " gain=" + formatFloat(gain, "", 0, 2)
+					+ " sv=" + formatFloat(e.sv, "", 0, 2) + " plantSv=" + formatFloat(q.sv, "", 0, 2));
+			}
+		}
+	}
 }
 
 void PnDeps()
@@ -2375,6 +2424,7 @@ void PnOffer(Want@ w, int src, int ud, int step)
 		p.seenRound = gPnRound;
 	p.askUd = ud;
 	p.askStep = step;
+	p.born = gPnRound;
 	gPn.insertLast(p);
 	PnSpotSet(p);
 }
@@ -4955,9 +5005,58 @@ float PnHandRiskM(PnProj@ p, int ud, float secs, float buildS)
 	return m;
 }
 
+// A START IS WORTH TO A HAND WHAT IT BRINGS FORWARD OF THE HAND THAT WOULD HAVE IT STANDING FIRST: each hand scored
+// a job as if no other could take it, so the commander at the line took a solar 2,684 away at 0.55 and a converter
+// 1,933 away at 0.17 with constructors standing beside both sites, and was home from minute 6 (Comet 4v4 12-28).
+// When another hand's job in hand, walk and lathe end sooner than this hand's walk and lathe, the score falls by how
+// much later this hand is, to nothing at twice as late.
+float PnOtherDoneS(PnProj@ p, int uid)
+{
+	if (ai.frame - p.nearAt > 2 * SECOND) {
+		p.nearAt = ai.frame;
+		p.nearU = -1;
+		p.nearS = -1.f;
+		p.nearS2 = -1.f;
+		const int d = int(p.w.def.id);
+		for (uint k = 0; k < gPnHU.length(); ++k) {
+			const int hd = gPnHD[k];
+			if ((Catalog::gSpeed[hd] <= 1.f) || !Catalog::Def(hd).CanBuild(p.w.def))
+				continue;
+			const float busy = gPnHE[k] - float(ai.frame - gPnHF[k]) / float(SECOND);
+			const float done = ((busy > 0.f) ? busy : 0.f) + gPnHP[k].distance2D(p.w.pos) / Catalog::gSpeed[hd]
+				+ Catalog::BuildSecondsAt(d, Catalog::gBuildPower[hd]);
+			if ((p.nearS < 0.f) || (done < p.nearS)) {
+				p.nearS2 = p.nearS;
+				p.nearS = done;
+				p.nearU = gPnHU[k];
+			} else if ((p.nearS2 < 0.f) || (done < p.nearS2))
+				p.nearS2 = done;
+		}
+	}
+	return (uid == p.nearU) ? p.nearS2 : p.nearS;
+}
+
+int gPnNearN = 0, gPnNearZero = 0, gPnNearLogAt = 0;
 float PnScore(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float speed, float myBP, bool &out help, bool asStart = false)
 {
 	float s = PnScoreRaw(p, unit, at, speed, myBP, help, asStart);
+	if ((s > 0.f) && !help && (p.t is null) && (speed > 1.f) && (ai.GetTunable("apex_near_hand", 1.f) > 0.f)) {
+		const float other = PnOtherDoneS(p, int(unit.id));
+		const float mine = at.distance2D(p.w.pos) / speed + Catalog::BuildSecondsAt(int(p.w.def.id), myBP);
+		if ((other > 0.f) && (mine > other)) {
+			const float f = 2.f - mine / other;
+			++gPnNearN;
+			if (f <= 0.f)
+				++gPnNearZero;
+			if (ai.frame >= gPnNearLogAt) {
+				gPnNearLogAt = ai.frame + 30 * SECOND;
+				AiLog("apex: pn-nearhand t=" + ai.teamId + " n=" + gPnNearN + " zero=" + gPnNearZero + " by=" + unit.circuitDef.GetName()
+					+ " " + p.w.def.GetName() + " mine=" + int(mine) + " other=" + int(other) + " s=" + formatFloat(s, "", 0, 3)
+					+ " f=" + formatFloat((f > 0.f) ? f : 0.f, "", 0, 2));
+			}
+			s *= (f > 0.f) ? f : 0.f;
+		}
+	}
 	if ((s > 0.f) && (PnGroup(p.w.kind, p.w.spotId) == int(Brain::BUILDPOWER)))
 		s *= PnBPFedShare(int(p.w.def.id));
 	if ((s > 0.f) && (p.siteDps > 0.f)) {
@@ -5005,8 +5104,13 @@ float PnShortShare()
 int gPnPlantFedAt = 0;
 float PnPlantFedE(int d)
 {
+	float draw = 0.f;
+	return PnPlantFedDraw(d, draw);
+}
+float PnPlantFedDraw(int d, float &out draw)
+{
 	const array<int>@ pr = Catalog::BuildsOf(d);
-	float draw = -1.f;
+	draw = -1.f;
 	for (uint q = 0; q < pr.length(); ++q) {
 		const int pd = pr[q];
 		if (!Catalog::gMobile[pd] || !Catalog::gAvailable[pd] || (Catalog::gBuildTime[pd] <= 1.f) || (Catalog::gCostE[pd] <= 0.f))
@@ -6672,7 +6776,8 @@ bool PnOwnsTask(IUnitTask@ t)
 }
 
 // instrument: what a constructor of ours was doing when it died (its task, the last planner job it was sent on)
-array<int> gPnHU, gPnHK, gPnHF;
+array<int> gPnHU, gPnHK, gPnHF, gPnHD;
+array<float> gPnHE;
 array<AIFloat3> gPnHP;
 void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 {
@@ -6681,11 +6786,14 @@ void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 		gPnHU.insertLast(int(unit.id));
 		gPnHK.insertLast(0);
 		gPnHF.insertLast(0);
+		gPnHD.insertLast(int(unit.circuitDef.id));
+		gPnHE.insertLast(0.f);
 		gPnHP.insertLast(p.w.pos);
 		k = int(gPnHU.length()) - 1;
 	}
 	gPnHK[k] = p.w.kind;
 	gPnHF[k] = ai.frame;
+	gPnHE[k] = (p.expDoneS > 0.f) ? p.expDoneS : 0.f;
 	gPnHP[k] = p.w.pos;
 }
 
@@ -6711,6 +6819,8 @@ void PnNoteHandDead(CCircuitUnit@ unit)
 		gPnHU.removeAt(k);
 		gPnHK.removeAt(k);
 		gPnHF.removeAt(k);
+		gPnHD.removeAt(k);
+		gPnHE.removeAt(k);
 		gPnHP.removeAt(k);
 	}
 }
@@ -6744,6 +6854,27 @@ IUnitTask@ PnRehand(CCircuitUnit@ unit, IUnitTask@ t)
 	}
 	return PlannerAssign(unit);
 }
+// A ROW THE ROUND HAS LISTED AND NOT YET PRICED IS NOT A ROW TO WALK PAST: until the round's pricing ends a new row
+// scores nothing, so a hand asking mid-round chose among the rows left from the round before. The commander, his
+// first solar done at second 11, took an extractor 2,000-2,900 away at 0.15-0.35 with the extractors beside him listed
+// that round and unpriced, and walked back for the lab (two to three seats of four, Comet 4v4 12-28). The wait is the
+// rest of the round.
+int gPnWaitPrice = 0, gPnWaitPriceLogAt = 0;
+bool PnUnpricedNearer(CCircuitUnit@ unit, PnProj@ pick)
+{
+	if (((gPnPhase == 0) && (gPnSub == 0)) || (ai.GetTunable("apex_pick_priced", 1.f) <= 0.f))
+		return false;
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	const float d = at.distance2D(pick.w.pos);
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ q = gPn[i];
+		if ((q.born == gPnRound) && (q.t is null) && !q.gone && unit.circuitDef.CanBuild(q.w.def) && OnMap(q.w.pos)
+				&& (at.distance2D(q.w.pos) < d))
+			return true;
+	}
+	return false;
+}
+
 IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 {
 	if (gPnRound == 0)
@@ -6784,6 +6915,15 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		float s = 0.f;
 		bool help = false;
 		PnProj@ p = PnPick(unit, s, help);
+		if ((tries == 0) && (p !is null) && !help && PnUnpricedNearer(unit, p)) {
+			++gPnWaitPrice;
+			if (ai.frame >= gPnWaitPriceLogAt) {
+				gPnWaitPriceLogAt = ai.frame + 30 * SECOND;
+				AiLog("apex: pn-waitprice t=" + ai.teamId + " n=" + gPnWaitPrice + " by=" + unit.circuitDef.GetName()
+					+ " pick=" + p.w.def.GetName() + " s=" + formatFloat(s, "", 0, 3) + " d=" + int(unit.GetPos(ai.frame).distance2D(p.w.pos)));
+			}
+			return null;
+		}
 		if (tries == 0) {
 			float aR = 0.f, aD = 0.f;
 			CCircuitUnit@ lab = PnAssistLab(unit, aR, aD);
