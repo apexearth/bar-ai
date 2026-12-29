@@ -8,13 +8,6 @@
 #include <map>
 #include <random>
 #include <string>
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
 
 namespace {
 struct SqLib {
@@ -120,20 +113,21 @@ void CCircuitAI::SquadNetInit(const struct SSkirmishAICallback* cb)
 		std::string dir = (cfg != nullptr) ? cfg : "";
 		while (!dir.empty() && ((dir.back() == '/') || (dir.back() == '\\'))) dir.pop_back();
 		dir += "/learned";
-		for (char& c : dir) if (c == '/') c = '\\';
-		gSqModel = dir + "\\model";
-		gSqOrt = dir + "\\onnxruntime.dll";
-		if (isSmallNet) gSqPointer = dir + "\\pointer.onnx";  // one mode for all seats of a game
-		HMODULE h = LoadLibraryExA((dir + "\\SkirmishAI.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+		for (char& c : dir) if ((c == '/') || (c == '\\')) c = LA_SEP;
+		gSqModel = dir + LA_SEP + "model";
+		gSqOrt = dir + LA_SEP + LA_ORT;
+		if (isSmallNet) gSqPointer = dir + LA_SEP + "pointer.onnx";  // one mode for all seats of a game
+		std::string err;
+		void* h = LaOpen(dir + LA_SEP + LA_LIB, err);
 		if (h == nullptr) {
-			LOG("apex: squad-net t=%i cannot load %s: %i", teamId, dir.c_str(), (int)GetLastError());
+			LOG("apex: squad-net t=%i cannot load %s: %s", teamId, dir.c_str(), err.c_str());
 		} else {
-			gSq.init = (decltype(gSq.init))(void*)GetProcAddress(h, "init");
-			gSq.release = (decltype(gSq.release))(void*)GetProcAddress(h, "release");
-			gSq.event = (decltype(gSq.event))(void*)GetProcAddress(h, "handleEvent");
-			gSq.ask = (decltype(gSq.ask))(void*)GetProcAddress(h, "bl_advise_where");
-			gSq.where = (decltype(gSq.where))(void*)GetProcAddress(h, "bl_where");
-			gSq.pointer = (decltype(gSq.pointer))(void*)GetProcAddress(h, "bl_pointer");
+			gSq.init = (decltype(gSq.init))LaSym(h, "init");
+			gSq.release = (decltype(gSq.release))LaSym(h, "release");
+			gSq.event = (decltype(gSq.event))LaSym(h, "handleEvent");
+			gSq.ask = (decltype(gSq.ask))LaSym(h, "bl_advise_where");
+			gSq.where = (decltype(gSq.where))LaSym(h, "bl_where");
+			gSq.pointer = (decltype(gSq.pointer))LaSym(h, "bl_pointer");
 		}
 	}
 	if (!gSq.init || !gSq.release || !gSq.event || !gSq.ask || !gSq.where || (isSmallNet && !gSq.pointer)) {

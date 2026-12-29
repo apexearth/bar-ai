@@ -6845,17 +6845,33 @@ void PnNoteHand(CCircuitUnit@ unit, PnProj@ p)
 		k = int(gPnHU.length()) - 1;
 	}
 	gPnHK[k] = p.w.kind;
+	gPnHD[k] = int(unit.circuitDef.id);
 	gPnHF[k] = ai.frame;
 	gPnHE[k] = (p.expDoneS > 0.f) ? p.expDoneS : 0.f;
 	gPnHP[k] = p.w.pos;
 }
 
+void PnDropHand(int k)
+{
+	gPnHU.removeAt(k);
+	gPnHK.removeAt(k);
+	gPnHF.removeAt(k);
+	gPnHD.removeAt(k);
+	gPnHE.removeAt(k);
+	gPnHP.removeAt(k);
+}
+
 void PnNoteHandDead(CCircuitUnit@ unit)
 {
-	if ((unit is null) || (unit.circuitDef is null) || !unit.circuitDef.IsBuilder() || !unit.circuitDef.IsMobile()
-			|| unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || unit.circuitDef.IsAbleToFly() || (Catalog::gSpeed[int(unit.circuitDef.id)] <= 0.f))
+	if (unit is null)
 		return;
 	const int k = gPnHU.find(int(unit.id));
+	if ((unit.circuitDef is null) || !unit.circuitDef.IsBuilder() || !unit.circuitDef.IsMobile()
+			|| unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || unit.circuitDef.IsAbleToFly() || (Catalog::gSpeed[int(unit.circuitDef.id)] <= 0.f)) {
+		if (k >= 0)
+			PnDropHand(k);
+		return;
+	}
 	IUnitTask@ t = unit.task;
 	const AIFloat3 at = unit.GetPos(ai.frame);
 	string task = (t is null) ? "none" : ("" + int(t.GetType()));
@@ -6868,14 +6884,8 @@ void PnNoteHandDead(CCircuitUnit@ unit)
 		+ " fwd=" + formatFloat(Military::ForwardFraction(at), "", 0, 2) + " at=" + int(at.x) + "," + int(at.z));
 	if ((k >= 0) && ((gPnHK[k] == WK_MEX) || (gPnHK[k] == WK_MEXUP)))
 		gPnMexHandLostM += Catalog::gCostM[int(unit.circuitDef.id)];
-	if (k >= 0) {
-		gPnHU.removeAt(k);
-		gPnHK.removeAt(k);
-		gPnHF.removeAt(k);
-		gPnHD.removeAt(k);
-		gPnHE.removeAt(k);
-		gPnHP.removeAt(k);
-	}
+	if (k >= 0)
+		PnDropHand(k);
 }
 
 // The project this hand was sent to, or -1 (instrument: a planner hand reaching another path of the election).
