@@ -625,9 +625,9 @@ float WaterUncontested()
 
 // A land plant whose whole fighting line (AA aside) crosses water: the hover
 // lab. Where our land is cut off it is a way onto the water.
-bool CrosserLine(int d)
+bool LineAllCrossers(int d)
 {
-	if (!LandLocked() || (PlantClass(d) == PC_WATER))
+	if (PlantClass(d) == PC_WATER)
 		return false;
 	bool any = false;
 	const array<int>@ prods = Catalog::gBuildsList[d];
@@ -643,6 +643,10 @@ bool CrosserLine(int d)
 		any = true;
 	}
 	return any;
+}
+bool CrosserLine(int d)
+{
+	return LandLocked() && LineAllCrossers(d);
 }
 
 int OwnedCrosserPlants()
@@ -1571,15 +1575,21 @@ bool LandLocked()
 	const bool was = gLandLocked;
 	gLandLocked = false;
 	int by = -1;
-	for (int d = 1; (d <= Catalog::gDefCount) && !gLandLocked; ++d) {
+	// cut off means no walking line reaches them. One dead line was enough before: a seat whose bots could walk out
+	// and whose hovers could not read as cut off, was offered only the hover lab, and built no plant in 42 minutes
+	// (8v8 Baryon Tar Lake 12-29, the economy seat: 204k made, 25k spent)
+	bool walks = false;
+	for (int d = 1; (d <= Catalog::gDefCount) && !walks; ++d) {
 		if (!Catalog::gAvailable[d] || Catalog::gMobile[d]
 			|| (Catalog::gBuildsList[d].length() == 0) || (LineTier(d) != 1)
-			|| (PlantClass(d) != PC_LAND) || !Producible(d))
+			|| (PlantClass(d) != PC_LAND) || !Producible(d) || LineAllCrossers(d))
 			continue;
-		gLandLocked = !LineReaches(d);
-		if (gLandLocked)
+		if (LineReaches(d))
+			walks = true;
+		else
 			by = d;
 	}
+	gLandLocked = !walks && (by > 0);
 	if (gLandLocked != was)
 		AiLog("apex: landlocked t=" + ai.teamId + " " + (gLandLocked ? 1 : 0)
 			+ " by=" + ((by > 0) ? Catalog::Def(by).GetName() : "-"));

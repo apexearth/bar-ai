@@ -4018,6 +4018,22 @@ def reclaim_decisions_per_building(s: Seat):
     return dec / len(seen) if len(seen) >= 5 else None
 
 
+def side_metal_spilled_whole_game(s: Seat):
+    """A full bank spills to teammates before it is lost, so one seat reads nothing until every bank on the side is
+    full. Share of the metal the whole side produced over the game that left a full bank unspent."""
+    side = [s] + list(s.mates)
+    made = sum(o.stats[-1].get("metalProduced", 0.0) for o in side if o.stats)
+    lost = sum(o.stats[-1].get("metalExcess", 0.0) for o in side if o.stats)
+    return lost / made if made >= 5000 else None
+
+
+def no_plant_at_minute_5(s: Seat):
+    """A seat with no factory has no hands and cannot spend what it earns. 1 when the seat's first stats row at or
+    after minute 5 counts no factory."""
+    row = next((r for r in s.stats if r["frame"] >= 5 * 1800), None)
+    return None if row is None or "facCount" not in row else float(row["facCount"] == 0)
+
+
 AA_ORD_E = re.compile(r" ordered=\d+/(\d+)")
 
 
@@ -4047,6 +4063,8 @@ CHECKS = [
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
     ("army lost on a retreat walk", retreat_dies_standing, "mean", 0.25, 0.40),
     ("reclaim decisions per building", reclaim_decisions_per_building, "mean", 0.7, 1.2),
+    ("side metal spilled, whole game", side_metal_spilled_whole_game, "mean", 0.02, 0.04),
+    ("seat with no factory at minute 5", no_plant_at_minute_5, "mean", 0.0, 0.05),
     ("shelled min w/o dome", shelled_without_dome, "mean", 1.0, 2.0),
     ("t2->1st moho (min)", t2_to_first_moho, "median", 0.5, None),
     ("t2->4th moho (min)", t2_to_four_moho, "median", 1.0, 3.0),     # "1x to 4x ... within three minutes"
