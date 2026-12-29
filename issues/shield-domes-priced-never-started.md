@@ -46,3 +46,15 @@ same four games, plus guns placed, defence metal standing and constructors lost 
 Baryon Tar Lake v1.1 (3b7595fe, 2 games to minute 40): s1 shelled only from minute 36-39 on every seat; by minute
 38-40 dome frames stand on four seats (rows marked started, kept 34-116), contract 1.76. s2 never shelled, no domes,
 late rows sv 0.00-0.10. No stacking in either. Worst-minute frame time 1.04 and 1.00 ms per AI.
+
+## Second test (add55f67, same four Supreme Isthmus games, Mac)
+
+Against the first test, 4-game sums: domes 18 vs 6; shelled seats that placed a dome after the first shelling 5 of
+18 vs 1 of 12; no stacking (most 5 on one seat, none 4 within 400). `pn-unsafe` on guns 0 vs 835, on domes 0 vs 2.
+Guns placed 1,315 vs 1,139; defence metal standing m20 94.8k vs 95.3k, m30 317.8k vs 305.7k, m40 730.3k vs 541.9k.
+Constructors lost by m20/m30/m40: 760/1,638/2,808 vs 568/1,450/2,648. Contract `shelled min w/o dome`: 7.07, 4.52,
+n/a, 1.47. Frame time 0.55-0.82 ms per AI. Four games an arm and the shelling differs game to game, so none of this
+separates from noise yet.
+
+Open: 13 of 18 shelled seats still have no dome (hands that can build one, or something else dropping the row);
+whether constructors die more on the goal setting (16-seed 4v4 Comet batch, both arms, requested).
