@@ -5831,7 +5831,11 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 		}
 		// ...nor one the executor refuses it on arrival (its reach-and-threat test, BuilderTask "unreach-safe"): the
 		// same ships' extractors that passed the reach test still died the frame they were made, 192 of 202 (12-18)
-		if ((s > bestS) && (p.t is null) && OnMap(p.w.pos) && !ai.BuildSiteSafe(unit, p.w.pos)) {
+		// (a gun, an anti-air post or a dome is built as defence, which that test passes on reach alone: the fire
+		// on its ground is what it is priced for. Isthmus 8v8 12-29: a dome at sv 11.7 dropped here, thr=462)
+		const bool asDefence = (p.w.kind == WK_PROTECT) || (p.w.kind == WK_AIRDEF)
+			|| ((p.w.kind == WK_SENSE) && ((p.w.spotId == PROT_SHIELD) || (p.w.spotId == PROT_DEF) || (p.w.spotId == PROT_AA)));
+		if ((s > bestS) && (p.t is null) && !asDefence && OnMap(p.w.pos) && !ai.BuildSiteSafe(unit, p.w.pos)) {
 			++gPnUnsafeN;
 			if (ai.frame >= gPnUnsafeLogAt) {
 				gPnUnsafeLogAt = ai.frame + 10 * SECOND;
