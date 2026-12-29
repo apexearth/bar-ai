@@ -4105,11 +4105,62 @@ void PnFrontLine()
 	}
 }
 
+// THE HANDS A STANDING PLANT OF OURS MAKES COUNT AS HANDS THE PLAN CAN HAVE: an upgrade only they can start was no
+// project until one of them stood, the plan's need for advanced hands is counted from those projects, so the finished
+// advanced lab priced its first constructor at 0 (prodrank armack:cut g0.000 with 413 m/s of upgrades open), ordered
+// nothing for 1.7 min and the first upgrade started 3.8 min after the lab (Comet eco game 12-28, bank full 87%).
+array<int> gPnMake;
+void PnMakeable()
+{
+	gPnMake.resize(0);
+	if (ai.GetTunable("apex_plan_makehands", 1.f) <= 0.f)
+		return;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null))
+			continue;
+		const array<int>@ pr = Catalog::BuildsOf(int(f.circuitDef.id));
+		for (uint q = 0; q < pr.length(); ++q) {
+			const int d = pr[q];
+			if (!Catalog::gAvailable[d] || !Catalog::gMobile[d] || !Catalog::gBuilder[d] || (Catalog::gBuildPower[d] <= 0.f)
+				|| (gOwnCount[d] > 0) || (gPnMake.find(d) >= 0))
+				continue;
+			gPnMake.insertLast(d);
+		}
+	}
+}
+
+// The best build power among the builder types our plants make and we do not yet own that can start d.
+float PnMakeBP(int d, float &out costM)
+{
+	float bp = 0.f;
+	costM = 0.f;
+	CCircuitDef@ dd = Catalog::Def(d);
+	for (uint i = 0; i < gPnMake.length(); ++i) {
+		if (!Catalog::Def(gPnMake[i]).CanBuild(dd))
+			continue;
+		if (Catalog::gBuildPower[gPnMake[i]] > bp) {
+			bp = Catalog::gBuildPower[gPnMake[i]];
+			costM = Catalog::gCostM[gPnMake[i]];
+		}
+	}
+	return bp;
+}
+
 void PnExtractors(array<int>& out defs)
 {
 	defs.resize(0);
 	for (uint i = 0; i < gPnUd.length(); ++i) {
 		const array<int>@ b = Catalog::BuildsOf(gPnUd[i]);
+		for (uint k = 0; k < b.length(); ++k) {
+			const int d = b[k];
+			if (Catalog::gAvailable[d] && (Catalog::gExtractsM[d] > 0.f) && (defs.find(d) < 0))
+				defs.insertLast(d);
+		}
+	}
+	PnMakeable();
+	for (uint i = 0; i < gPnMake.length(); ++i) {
+		const array<int>@ b = Catalog::BuildsOf(gPnMake[i]);
 		for (uint k = 0; k < b.length(); ++k) {
 			const int d = b[k];
 			if (Catalog::gAvailable[d] && (Catalog::gExtractsM[d] > 0.f) && (defs.find(d) < 0))
@@ -4471,7 +4522,9 @@ void PnUp(const array<int>@ mexDefs, uint from, uint to)
 			if ((Catalog::gExtractsM[d] <= gLExtract[li]) || !Catalog::StandsAt(d, pos))
 				continue;
 			float conM = 0.f;
-			const float bp = PnStartBP(d, conM);
+			float bp = PnStartBP(d, conM);
+			if (bp <= 0.f)
+				bp = PnMakeBP(d, conM);
 			if (bp <= 0.f)
 				continue;
 			const float raw = gLIncome[li] * incMul * (Catalog::gExtractsM[d] - gLExtract[li]);
