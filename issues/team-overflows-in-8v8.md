@@ -31,3 +31,8 @@ pulling under income; turret requests expired with no builder.
 Wind turbines still standing at minute 60 (reported 12-29): all on the economy seat without a plant. It placed 30
 and lost 2; its reclaim pass priced 37 old generators every minute (`reclobs gen=48/37/37/37 best=corsolar:2.56`)
 with no hands to send (`handBP=0`). The other seven seats had cleared theirs (placed = gone on each). Same cause as 1.
+
+Turret batches (cause 2), changed: the hand that opens a batch takes its unmanned requests in turn while the bank
+pays for the next (`NbNext`, `apex: nano-chain`). One PC game (4v4 Comet s2, 26 min) against the same seed before:
+turrets finished 81 vs 38, requests expired unmanned 2 vs 7 (contract 0.03 vs 0.12). To measure on an 8v8: metal
+spilled, turrets, frame time.

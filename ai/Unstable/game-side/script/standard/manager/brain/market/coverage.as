@@ -955,6 +955,46 @@ float ThreatGradient(const AIFloat3& in pos)
 // their start with no army is a dead con; the same spot with an army as big
 // as the base is a coin flip. No line anywhere -- this replaces the
 // past-front veto on mex claims.
+// WHERE THE ARMY STANDS: its metal by depth toward them, filled on the pass that already walks it. The trip risk
+// was discounted by the whole army wherever it stood, so ground ahead of the army read as safe as ground behind it
+// (4v4 Comet 12-29: 16 of 30 constructor deaths past the line; 8v8: 100 of 138 before minute 35 ahead of the army)
+const int SCREEN_N = 16;
+array<float> gScrBand(SCREEN_N, 0.f);
+array<float> gScrAhead(SCREEN_N + 1, 1.f);
+void ScreenBegin()
+{
+	for (int k = 0; k < SCREEN_N; ++k)
+		gScrBand[k] = 0.f;
+}
+void ScreenAdd(const AIFloat3& in p, float m)
+{
+	RiskFill();
+	const int k = int(GradAt(p) * float(SCREEN_N));
+	gScrBand[(k >= SCREEN_N) ? (SCREEN_N - 1) : ((k < 0) ? 0 : k)] += m;
+}
+void ScreenEnd()
+{
+	float all = 0.f, run = 0.f;
+	for (int k = 0; k < SCREEN_N; ++k)
+		all += gScrBand[k];
+	gScrAhead[SCREEN_N] = 0.f;
+	for (int k = SCREEN_N - 1; k >= 0; --k) {
+		run += gScrBand[k];
+		gScrAhead[k] = (all > 1.f) ? (run / all) : 1.f;
+	}
+}
+// the share of our army standing level with `pos` or further toward them
+float ArmyScreen(const AIFloat3& in pos)
+{
+	RiskFill();
+	float f = GradAt(pos) * float(SCREEN_N);
+	if (f < 0.f)
+		f = 0.f;
+	const int k = (f >= float(SCREEN_N)) ? (SCREEN_N - 1) : int(f);
+	const float fr = (f - float(k) > 1.f) ? 1.f : (f - float(k));
+	return gScrAhead[k] + (gScrAhead[k + 1] - gScrAhead[k]) * fr;
+}
+
 float TripShare()
 {
 	const float army = ArmyValue();
@@ -965,7 +1005,7 @@ float TripShare()
 float TripRiskWith(const AIFloat3& in pos, float share)
 {
 	RiskFill();
-	const float g = GradAt(pos) * (1.f - share);
+	const float g = GradAt(pos) * (1.f - share * ArmyScreen(pos));
 	const float sM = Military::JsSuspectM(pos, Military::FoeReach());
 	if (sM <= 0.f)
 		return g * ThreatMul();

@@ -4034,6 +4034,31 @@ def no_plant_at_minute_5(s: Seat):
     return None if row is None or "facCount" not in row else float(row["facCount"] == 0)
 
 
+NANO_END = re.compile(r"^latency \w*nanotc (dropped|done)=\d+ workers=(\d+)")
+
+
+def nano_requests_expired_unmanned(s: Seat):
+    """A construction turret that was decided and never given a builder is build power priced and not bought.
+    Share of the seat's ended turret requests that expired with no builder on them; None under five."""
+    ends = [m for _f, b in s.lines["latency "] if (m := NANO_END.match(b))]
+    if len(ends) < 5:
+        return None
+    return sum(1 for m in ends if m[1] == "dropped" and m[2] == "0") / len(ends)
+
+
+CON_DEAD_SCR = re.compile(r"^unit-destroyed (?:arm|cor|leg)a?c(?:k|v|a|s|h|sa|sub)\w* .*? cost=(\d+) .*? scr=([\d.]+) built=1 mob=1")
+
+
+def con_metal_lost_ahead_of_army(s: Seat):
+    """Constructors are sent to build further toward the enemy than our own army stands, and are killed there.
+    Metal of the seat's constructors that died where under a quarter of its army metal stood level with them or
+    further toward the enemy; None when the log does not carry the reading."""
+    rows = [m for _f, b in s.lines["unit-destroyed "] if (m := CON_DEAD_SCR.search(b))]
+    if not rows and not any(" scr=" in b for _f, b in s.lines["unit-destroyed "]):
+        return None
+    return sum(float(m[1]) for m in rows if float(m[2]) < 0.25)
+
+
 AA_ORD_E = re.compile(r" ordered=\d+/(\d+)")
 
 
@@ -4065,6 +4090,8 @@ CHECKS = [
     ("reclaim decisions per building", reclaim_decisions_per_building, "mean", 0.7, 1.2),
     ("side metal spilled, whole game", side_metal_spilled_whole_game, "mean", 0.02, 0.04),
     ("seat with no factory at minute 5", no_plant_at_minute_5, "mean", 0.0, 0.05),
+    ("turret requests expired with no builder", nano_requests_expired_unmanned, "mean", 0.05, 0.15),
+    ("constructor metal lost ahead of the army", con_metal_lost_ahead_of_army, "mean", 150.0, 400.0),
     ("shelled min w/o dome", shelled_without_dome, "mean", 1.0, 2.0),
     ("t2->1st moho (min)", t2_to_first_moho, "median", 0.5, None),
     ("t2->4th moho (min)", t2_to_four_moho, "median", 1.0, 3.0),     # "1x to 4x ... within three minutes"

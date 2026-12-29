@@ -59,6 +59,7 @@ void ArmyCoverSample()
 	if (Builder::gHomeSet) {
 		RefreshPostLife();
 		const float leash = ai.GetTunable("apex_eco_leash", TUNE_ECO_LEASH);
+		Market::ScreenBegin();
 		for (uint i = 0; i < gCombatId.length(); ++i) {
 			CCircuitUnit@ u = ai.GetTeamUnit(Id(gCombatId[i]));
 			if ((u is null) || (u.circuitDef is null))
@@ -70,6 +71,8 @@ void ArmyCoverSample()
 			const float m = Catalog::gCostM[d];
 			IUnitTask@ t = u.task;
 			const bool fleeing = (t !is null) && (t.GetType() == Task::Type::RETREAT);
+			if (!fleeing)
+				Market::ScreenAdd(p, m);
 			const float r = PostReach(d);
 			if (fleeing || (p.distance2D(Builder::gHomePos) > leash + r)) {
 				fieldM += m;
@@ -81,6 +84,7 @@ void ArmyCoverSample()
 			ms.insertLast(m);
 			rs.insertLast(r);
 		}
+		Market::ScreenEnd();
 	}
 	// THE COMMANDER GUARDS WHERE HE IS GOING, NOT WHERE HE STANDS: a gun is worth the base he leaves, bought before he
 	// walks (his 12-13: no turret while he stays home; one or two as soon as he is about to leave)

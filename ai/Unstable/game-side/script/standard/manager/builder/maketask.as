@@ -460,6 +460,9 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 		IUnitTask@ rq = Market::RqNext(unit);
 		if (rq !is null)
 			return rq;
+		IUnitTask@ nb = Market::NbNext(unit);
+		if (nb !is null)
+			return nb;
 	}
 
 	// The arbiter. Empty market during the kill phase: Decide returns null

@@ -555,6 +555,46 @@ bool PlantCopyRefusable(int d)
 }
 
 int gRezSiteRefused = 0;
+// THE HAND THAT OPENED A TURRET BATCH BUILDS IT. The extras stood unmanned for whoever next won a turret election,
+// and while they stood they were netted off the next batch as bought, so nobody did: 8v8 Baryon Tar Lake 12-29,
+// turret requests expired unmanned / turrets built 107/98, 145/72, 85/69, 121/98 by seat, with metal spilling.
+array<Id> gNbWorker; array<int> gNbDef;
+int gNbChained = 0, gNbLogAt = 0;
+void NbDrop(Id worker)
+{
+	for (uint i = 0; i < gNbWorker.length(); ++i)
+		if (gNbWorker[i] == worker) { gNbWorker.removeAt(i); gNbDef.removeAt(i); return; }
+}
+void NbNote(Id worker, int d)
+{
+	NbDrop(worker);
+	gNbWorker.insertLast(worker);
+	gNbDef.insertLast(d);
+}
+IUnitTask@ NbNext(CCircuitUnit@ unit)
+{
+	int d = -1;
+	for (uint i = 0; i < gNbWorker.length(); ++i)
+		if (gNbWorker[i] == unit.id) { d = gNbDef[i]; break; }
+	if (d < 0)
+		return null;
+	CCircuitDef@ def = Catalog::Def(d);
+	// the batch was sized on the bank; it goes on while the bank still pays for the next one
+	IUnitTask@ o = ((def !is null) && (Eco::MCur() >= Catalog::gCostM[d])) ? Requests::OrphanOf(def) : null;
+	if (o is null) {
+		NbDrop(unit.id);
+		return null;
+	}
+	++gNbChained;
+	if (ai.frame >= gNbLogAt) {
+		gNbLogAt = ai.frame + 30 * SECOND;
+		const AIFloat3 op = o.GetBuildPos();
+		AiLog(Factory::T() + "apex: nano-chain t=" + ai.teamId + " " + unit.circuitDef.GetName() + " #" + unit.id
+			+ " " + def.GetName() + " at=" + int(op.x) + "," + int(op.z) + " n=" + gNbChained + " open=" + int(Requests::InFlight(def)));
+	}
+	return o;
+}
+
 IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 {
 	if ((w.def !is null) && (w.kind != WK_RECLAIM) && (w.kind != WK_ASSIST) && PlotImportant(int(w.def.id)))
@@ -1467,6 +1507,8 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 								+ ((refused > 0) ? (":" + lastRef) : "");
 					}
 					Perf::Add("xw.nanobatch", _tBatch);
+					if (opened > 0)
+						NbNote(unit.id, int(w.def.id));
 					if ((opened > 0) || (ai.frame >= gNextNanoBatchLog)) {
 						gNextNanoBatchLog = ai.frame + 30 * SECOND;
 						AiLog("apex: nano batch t=" + ai.teamId

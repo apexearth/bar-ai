@@ -31,3 +31,9 @@ raises the hand risk of the first forward extractors and of the commander; it mu
 10, the commander's forward minutes and defence share. The screen is depth only, so an army deep in one lane screens
 the same depth in another; teammates' armies are not counted. Contract check drafted: constructor metal killed while
 under a quarter of the seat's army stood level with it or further forward.
+
+Step 1 applied: the trip risk's army share counts only army metal standing level with the site or further toward
+them (`ArmyScreen`, filled in `ArmyCoverSample`); the death line carries `scr=`. First PC game (4v4 Comet s2): 53
+constructor deaths, 26 where under a quarter of the army stood level or ahead (281 m a seat on the contract row).
+No baseline with the reading yet; whether picks moved is not shown. Next: the same reading on the Mac batch before
+and after, extractors by minute 10, then step 2 (the hazard term).
