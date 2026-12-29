@@ -196,7 +196,8 @@ IUnitTask@ RqNext(CCircuitUnit@ unit)
 			const bool still = !PnBuysDef(d) && ((Catalog::gMakeE[d] > 0.f) ? GenDwarfedByStanding(d) : ConvObsoleteOnArrival(d));
 			const float reach = still ? ReachVictimMul(unit, vp, d) : 0.f;
 			const float val = (reach > 0.f) ? RetireValue(unit, v, d, ePM, wage, hz, lostM) * reach : 0.f;
-			if (val < b.floorV) { ++b.stale; ++gRqStale; continue; }
+			// the price moved since the pass (the first victim is gone): the rest are a fresh election's to judge
+			if (val < b.floorV) { ++b.stale; ++gRqStale; b.id.resize(0); b.def.resize(0); b.lost.resize(0); b.pos.resize(0); break; }
 			Want w;
 			w.kind = WK_RECLAIM;
 			@w.def = Catalog::Def(d);
@@ -222,7 +223,7 @@ IUnitTask@ RqNext(CCircuitUnit@ unit)
 	}
 	if (t is null) {
 		AiLog(Factory::T() + "apex: reclaim-batch-end t=" + ai.teamId + " #" + unit.id + " took=" + b.took
-			+ " stale=" + b.stale + " left=" + b.id.length() + " why=" + ((ai.frame >= b.until) ? "clock" : "empty"));
+			+ " stale=" + b.stale + " left=" + b.id.length() + " why=" + ((ai.frame >= b.until) ? "clock" : ((b.stale > 0) ? "moved" : "empty")));
 		RqDrop(unit.id);
 	}
 	return t;
