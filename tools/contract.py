@@ -3974,7 +3974,21 @@ def shelled_without_dome(s: Seat):
     return max(0.0, (end - sh[0]) / 1800.0)
 
 
+LIGHT_GUN_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:llt|hllt|beamer|hlt|guard|pun|mg|lupara|claw|maw|dtl) ")
+
+
+def light_guns_late(s: Seat):
+    """Late in a long game the defence is still bought as basic light towers, which crowd the base and stop little of
+    what is fielded by then, while heavier guns stay few. Basic ground towers placed after minute 25; None when the
+    game ended before minute 30."""
+    last = max((f for f, _ in s.lines["placed t="]), default=0)
+    if last < 30 * 1800:
+        return None
+    return float(sum(1 for f, b in s.lines["placed t="] if f > 25 * 1800 and LIGHT_GUN_E.match(b)))
+
+
 CHECKS = [
+    ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
     ("shelled min w/o dome", shelled_without_dome, "mean", 1.0, 2.0),
     ("t2->1st moho (min)", t2_to_first_moho, "median", 0.5, None),
     ("t2->4th moho (min)", t2_to_four_moho, "median", 1.0, 3.0),     # "1x to 4x ... within three minutes"

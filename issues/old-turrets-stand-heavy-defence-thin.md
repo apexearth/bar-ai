@@ -22,6 +22,8 @@ Old guns are kept by a rule, not a price: `apex: reclaim-def-kept ... why=short 
 6 reclaimed on t8. While the defence total is short of target no old gun may go, and with light guns the total
 never reaches it, so the ground they stand on is never freed.
 
+Placed after minute 25, same game: t8 13 beamers; t9 14 beamers, 13 armguard, 11 light towers; t15 20 corpun, 20 corhllt. Also after minute 25: t8 73 basic construction turrets to 9 advanced, t15 45 to 13, t9 36 to 17, which crowd the base the same way.
+
 ## Questions
 
 1. What does an old light gun cost where it stands (ground a heavy gun or a plant needs, the reclaim metal) against
@@ -32,5 +34,4 @@ never reaches it, so the ground they stand on is never freed.
 
 ## To do
 
-Contract check first (light guns placed after the first advanced constructor; old guns standing inside the base
-at minute 40), then the fix. Reproduce on a long 8v8.
+Contract check `light guns after m25` is in; then the fix. Reproduce on a long 8v8.
