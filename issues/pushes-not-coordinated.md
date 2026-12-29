@@ -67,3 +67,6 @@ standing at the post itself. So the squads with the push on walk to the post and
 `apex: atk-state` (every 20 s per attack squad: units, metal, power, position, state, target, where it is sent)
 is in to read why. First 4v4 (PC, 26 min): 63 samples, 33 roaming with no target, 14 roaming with one, 6 engaged,
 10 regrouping. Needs a long 8v8 in which we lead.
+
+Limit, not being worked: lanes, push state and every team value live in one host's process; AIs of another host and
+human teammates are not counted, so each host's AIs divide the whole front among themselves.
