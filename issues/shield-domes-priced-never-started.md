@@ -28,3 +28,17 @@ The dome's kept figure is its gain (the metal the shells would have destroyed, p
 A long 8v8 where their long-range guns come up (Supreme Isthmus or Baryon Tar Lake to minute 40): minutes from the first
 `shield-cannon` reading to the first dome placed, domes per seat, and that domes do not stack past what the shells
 justify (the gain falls as each dome's capacity is added). Not yet run.
+
+## First test (3b7595fe, Supreme Isthmus 8v8 vs BARb hard +50, 4 games to minute 40, Mac)
+
+The price moved, the decision did not. 430 dome rows, all with a finite ladder time and kept > 0, sv 1-12 under
+fire; six domes in all, none stacked; of 12 shelled seats one placed a dome after its first shelling. Contract
+`shelled min w/o dome`: 3.70, 1.51, n/a, 1.31 (aim 2.00).
+
+Why: `apex: pn-unsafe t=2 corgate by=corack sv=11.67 thr=462` (s1, minute 28). The plan's pick tested the site's
+danger (`ai.BuildSiteSafe`) for every row; the builder runs defence on reach alone. The one hand that could build
+the dome was refused the row for the shells the dome is for, and the basic hands cannot build it. The same test
+dropped guns: sampled `pn-unsafe` lines in two online games name 331 armbeamer, 122 corhllt, 67 armllt, 30 cortoast.
+
+Second change (add55f67): rows built as defence (guns, anti-air, domes) skip that test in the plan. To test: the
+same four games, plus guns placed, defence metal standing and constructors lost against the first test.
