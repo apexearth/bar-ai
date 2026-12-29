@@ -1507,8 +1507,6 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 								+ ((refused > 0) ? (":" + lastRef) : "");
 					}
 					Perf::Add("xw.nanobatch", _tBatch);
-					if (opened > 0)
-						NbNote(unit.id, int(w.def.id));
 					if ((opened > 0) || (ai.frame >= gNextNanoBatchLog)) {
 						gNextNanoBatchLog = ai.frame + 30 * SECOND;
 						AiLog("apex: nano batch t=" + ai.teamId
