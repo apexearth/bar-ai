@@ -16,6 +16,8 @@ unproven. `python tools/trial_report.py` after his games.
 | [cons-walk-past-the-front](issues/cons-walk-past-the-front.md) | 12-29 | constructors expand ahead of the front line and the army; check, then price the site |
 | [front-line-does-not-creep-forward](issues/front-line-does-not-creep-forward.md) | 12-29 | the tower line should follow ground the army takes |
 | [bombers-turn-back-to-rebomb](issues/bombers-turn-back-to-rebomb.md) | 12-29 | after a drop a wing comes round for a second pass instead of flying on to what lies ahead |
+| [lane-end-squads-stuck](issues/lane-end-squads-stuck.md) | 12-29 | a squad past the end of its lane may only take targets also past it and waits there; change written, unproven |
+| [exploding-units-retreat](issues/exploding-units-retreat.md) | 12-29 | units with a large death blast go home hurt instead of dying among their buildings |
 | [glacial-gap-ships-air-no-land-army](issues/glacial-gap-ships-air-no-land-army.md) | 12-29 | Glacial Gap 8v8 online: five of eight seats build only shipyards and air plants, anti-air is up to half a seat's army on an inflated enemy-air figure, and a basic lab idles with every unit ruled out; to reproduce and test |
 | [team-games-12-28](issues/team-games-12-28.md) | 12-28 | planner branch in team games: 0 of 16 4v4s at +0; plants of many kinds, rez bots walking to the enemy, an overrun seat never growing again, the eco seat's build power, no anti-nuke |
 | [beta-carries-release-issues](issues/beta-carries-release-issues.md) | 12-27 | six of the release's late-game issues read present on the beta (old generators standing, energy full with metal short, no advanced fusion, T1 bombers, hover plants on Comet, constructors late); the planner-side fixes are to do |
