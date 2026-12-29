@@ -3962,11 +3962,17 @@ def sight_units_neg(s: Seat):
 DOME_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)f?gate\w* ")
 
 
+# a reading counts once the metal the shells take would repay a dome in about five minutes
+SHELL_GAIN_E = re.compile(r"(?:best0|gainL|gainS)=([0-9.]+)")
+SHELL_GAIN_MIN = 10.0
+
+
 def shelled_without_dome(s: Seat):
     """Their long-range guns shell the base and no shield dome is started: the dome is priced for the rest of the game
     and never built. Minutes from the first reading of their guns landing on us to our first dome placed (to the last
     reading when none was); None when we were never under them."""
-    sh = sorted(f for k in ("shield-cannon t=", "shield-lrpc t=") for f, _ in s.lines[k])
+    sh = sorted(f for k in ("shield-cannon t=", "shield-lrpc t=") for f, b in s.lines[k]
+                if max((float(v) for v in SHELL_GAIN_E.findall(b)), default=0.0) >= SHELL_GAIN_MIN)
     if not sh:
         return None
     domes = sorted(f for f, b in s.lines["placed t="] if DOME_E.match(b))

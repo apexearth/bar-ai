@@ -58,3 +58,8 @@ separates from noise yet.
 
 Open: 13 of 18 shelled seats still have no dome (hands that can build one, or something else dropping the row);
 whether constructors die more on the goal setting (16-seed 4v4 Comet batch, both arms, requested).
+
+Reading of the second test's s2 (7 seats counted as shelled, none domed after): their dome rows keep 0.1-2.2 m/s
+(`gainL` 0.07-0.44 on the reading lines), far under what a dome costs, and two of the seats were dead (income 0.5,
+1.6). The one seat with a large reading (t2, kept 189 at minute 30.7) had the dome started. So those seats were
+priced right; the count was wrong. Contract `shelled min w/o dome` now starts at the first reading worth 10 m/s.
