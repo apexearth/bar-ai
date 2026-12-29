@@ -27,3 +27,7 @@ Energy is not the limit. Gantries on six seats from minute 26-30 (607k of T3 ord
 
 Contract: `side metal spilled, whole game`; `seat with no factory at minute 5`. Drafted, not added: bank full while
 pulling under income; turret requests expired with no builder.
+
+Wind turbines still standing at minute 60 (reported 12-29): all on the economy seat without a plant. It placed 30
+and lost 2; its reclaim pass priced 37 old generators every minute (`reclobs gen=48/37/37/37 best=corsolar:2.56`)
+with no hands to send (`handBP=0`). The other seven seats had cleared theirs (placed = gone on each). Same cause as 1.
