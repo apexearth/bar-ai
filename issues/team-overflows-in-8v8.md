@@ -36,3 +36,19 @@ Turret batches (cause 2), changed: the hand that opens a batch takes its unmanne
 pays for the next (`NbNext`, `apex: nano-chain`). One PC game (4v4 Comet s2, 26 min) against the same seed before:
 turrets finished 81 vs 38, requests expired unmanned 2 vs 7 (contract 0.03 vs 0.12). To measure on an 8v8: metal
 spilled, turrets, frame time.
+
+## Reading, a live 8v8 with the turret chain (beta lane, minute 30-45)
+
+- Turrets standing by seat at minute 42: 98, 35, 16, 60, 126, 106, 108, 188, against 23 on a seat at minute 60 of
+  the 8v8 before the chain. Mac 8v8 Isthmus (2 games): 85.6 a seat at minute 40 against 40-49, ahead 2/2 against
+  0/2. Pull is close to income on five of eight seats now; banks still sit at storage.
+- The seat still wasting most (income 553, pull 20-74): 57 advanced air constructors, one basic one, and the plan's
+  top rows are a radar, light guns and construction turrets, which an advanced air constructor cannot build
+  (`pn-topskip ... by=armaca can=0`, 12-13 times each). 44 of the 53 advanced hands assist the lab (`job22`) to
+  make more of themselves (`advGap=154`), and the basic air plant drops its constructor as `conidle`.
+- Cause 6: `ConStandsIdle` asked for the basic pool counted idle advanced hands of the same kind (air or ground),
+  so one idle advanced constructor stopped every basic one, on every seat (`:conidle` 24-49 times a seat). An idle
+  hand answers the need for another only if it can build what the other would. Changed: each pool counts its own
+  tier. Not yet run.
+- Cause 4 seen again: at lag 0.23-0.55 (sim speed 0.92-0.99) every factory ask is charged, and 3 to 8 of 9 to 13
+  asks a minute end in no order.

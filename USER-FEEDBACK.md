@@ -60,6 +60,7 @@ We won it on nuclear missiles; the army was worse than BARb's throughout. Each l
   While attacked, only defence and the economy that pays for it; rez bots then reclaim what we killed.
 - Watch games run with lanes on. Each seat's army holds its own lane; a seat was besieged while its army stood
   mid-map, and the bottom of the map is never retaken.
+- The early game is weak (12-29, online on the beta): more army early; plant time goes to constructors. Open, first topic of the next iteration.
 - The commander takes the early extractors toward the front; we are slow on extractors and quick on turrets.
 - Air plants cost the ground army; the towers built inside the base belong on the ground we take, as soon as we
   take it.
