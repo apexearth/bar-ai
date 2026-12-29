@@ -1017,7 +1017,12 @@ bool CDefendTask::StockFindTarget()
 		// outpost while its lab, commander and nanos fell, Comet 4v4 12-28)
 		const float own = ((sqEBDist < sqBaseRange) && (circuit->GetTunable("apex_own_ground", 1.f) > 0.f))
 				? (sqEBDist / sqBaseRange) : 1.f;
-		float sqDist = pos.SqDistance2D(ePos) * lane * own;
+		// apex: THE WALK TO A TARGET IS TIME THE OTHERS GO ON SHOOTING, so the answer goes where the most harm is
+		// stopped per second of walk: distance over what stands there can do to the ground. On distance alone three
+		// seats' pools followed anti-air vehicles (no ground weapon) along our back edge for minutes while the front
+		// of the base fell (Comet 4v4 12-28).
+		const float harm = (circuit->GetTunable("apex_harm_pick", 1.f) > 0.f) ? (1.f + eThr) : 1.f;
+		float sqDist = pos.SqDistance2D(ePos) * lane * own / SQUARE(harm);
 		if (minSqDist > sqDist) {
 			minSqDist = sqDist;
 			bestTarget = enemy;

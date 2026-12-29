@@ -226,8 +226,13 @@ void CRetreatTask::Start(CCircuitUnit* unit)
 			&& (utils::is_valid(circuit->GetHealPos()) || (healSpot.find(unit) != healSpot.end())))
 		{
 			const AIFloat3& here = unit->GetPos(frame);
+			// ...AND OUT OF WHAT IS SHOOTING: our own wounded standing at the station made it read as ours, so units
+			// retreated to the ground they were being hit on. The station is taken only where no enemy seen can reach it
+			// (the envelope the constructors are walked out of).
+			const bool reachOn = circuit->GetTunable("apex_heal_reach", 1.f) > 0.f;
 			auto ok = [&](const AIFloat3& s) {
 				return (here.SqDistance2D(s) < here.SqDistance2D(endPos))
+					&& (!reachOn || (circuit->GetEnemyReachSlack(s, 1.f, nullptr) >= 0.f))
 					&& (circuit->GetInflMap()->GetInfluenceAt(s) > circuit->GetInflMap()->GetEnemyInflAt(s))
 					&& circuit->GetTerrainManager()->CanMoveToPos(unit->GetArea(), s);
 			};

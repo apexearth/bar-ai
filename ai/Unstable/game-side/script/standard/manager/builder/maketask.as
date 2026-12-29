@@ -433,7 +433,7 @@ IUnitTask@ MakeTaskInner(CCircuitUnit@ unit)
 					const int xh = Market::ExpandFarHold(unit, held, live);
 					lgXh = xh;
 					lgLive = live ? 1 : 0;
-					letGo = (xh >= 0) ? (xh > 0) : (live && !EscortCovers(unit, at));
+					letGo = (xh >= 0) ? (xh > 0) : (live && !EscortCovers(unit, at) && TripLoses(unit, held, at));
 				}
 			}
 			if (letGo) {

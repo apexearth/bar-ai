@@ -476,6 +476,27 @@ bool SiteLiveHot(const AIFloat3& in where)
 	return ai.GetEnemyInflAt(where) > ai.GetAllyInflAt(where);
 }
 
+// THE TRIP IS CALLED OFF WHEN IT LOSES METAL, not when a foe can reach the site: at the measured loss rate there,
+// over the walk left and the build, the hand and the frame are lost with chance p and the building stands with
+// 1 - p. Called off on reach alone, 130 walkers in one 4v4 turned back from sites they were sent to.
+bool TripLosesDef(CCircuitUnit@ unit, int b, const AIFloat3& in at)
+{
+	const int ud = int(unit.circuitDef.id);
+	if (!Catalog::ValidId(b) || (Catalog::gSpeed[ud] <= 0.f) || (Catalog::gBuildPower[ud] <= 0.f))
+		return true;
+	const float secs = unit.GetPos(ai.frame).distance2D(at) / Catalog::gSpeed[ud]
+			+ Catalog::gBuildTime[b] / Catalog::gBuildPower[ud];
+	float pLoss = Market::ExpectedLossAt(at, 1.f) * secs;
+	pLoss = (pLoss > 1.f) ? 1.f : pLoss;
+	return pLoss * (Catalog::gCostM[ud] + Catalog::gCostM[b]) > (1.f - pLoss) * Catalog::gCostM[b];
+}
+
+bool TripLoses(CCircuitUnit@ unit, IUnitTask@ held, const AIFloat3& in at)
+{
+	CCircuitDef@ bd = held.buildDef;
+	return (bd is null) || TripLosesDef(unit, int(bd.id), at);
+}
+
 // A resurrect pays out only on completion, so a bot driven off one has nothing
 // to show for the time; reclaim credits metal continuously and can be abandoned
 // part-done. On ground we may not get to keep, take the one that banks as it

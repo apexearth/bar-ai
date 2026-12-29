@@ -1259,6 +1259,7 @@ void PnOrder()
 float gPnQueueS = 0.f;
 float gPnOwedM = 0.f;
 float gPnOwedE = 0.f;
+int gPnSpareLogAt = 0, gPnDrawLogAt = 0;
 float gPnBuildM = 1.f;   // the income the constructors may spend: all of it less the army's share
 float gPnBuildE = 1.f;
 float gPnOwedT = 0.f;   // build time the running frames still owe
@@ -1384,6 +1385,26 @@ void PnQueue()
 	gPnBuildE = PnBuildFeedE();
 	if (gPnBuildE < 1.f)
 		gPnBuildE = 1.f;
+	// WHAT NOTHING DRAWS IS FREE TO WHOEVER STARTS: the shares above are reserves for the lines and the converters, and
+	// income past everything's measured pull spills from a full store whoever it was kept for. Counted as kept, a seat
+	// spilling 3,900 E/s from a full store read its open frames as owed 65,000 E, 156 of 229 sampled tower jobs were
+	// refused as unfed, and defence took 3-6% of spend against a 20% share while the lines took 50% against 27%.
+	if (ai.GetTunable("apex_spare_feed", 1.f) > 0.f) {
+		const float stE = aiEconomyMgr.energy.storage, stM = aiEconomyMgr.metal.storage;
+		const float fillE = (stE > 1.f) ? Eco::ECur() / stE : 1.f, fillM = (stM > 1.f) ? Eco::MCur() / stM : 1.f;
+		const float spE = (Eco::EInc() - EPullSmooth()) * ((fillE < 1.f) ? fillE : 1.f);
+		const float spM = (Eco::MInc() - MPullSmooth()) * ((fillM < 1.f) ? fillM : 1.f);
+		const float runE = gPnRunESum, wasE = gPnBuildE, wasM = gPnBuildM;
+		if (spE + runE > gPnBuildE)
+			gPnBuildE = spE + runE;
+		if (spM > 0.f)
+			gPnBuildM += spM;
+		if (ai.frame >= gPnSpareLogAt) {
+			gPnSpareLogAt = ai.frame + 30 * SECOND;
+			AiLog("apex: pn-spare t=" + ai.teamId + " feedE=" + int(wasE) + "->" + int(gPnBuildE) + " feedM=" + NnF(wasM, 1) + "->"
+				+ NnF(gPnBuildM, 1) + " spE=" + int(spE) + " spM=" + NnF(spM, 1) + " fillE=" + NnF(fillE, 2) + " fillM=" + NnF(fillM, 2));
+		}
+	}
 	gPnQueueS = PnQueueSec();
 }
 
@@ -2542,6 +2563,8 @@ float PnFedShare(float cost, float sec, float feed, float bank)
 // led both opponents (4v4 Comet 12-25).
 array<float> gPnRunDrawM;
 array<float> gPnRunDrawE;
+float gPnRunBP = 0.f, gPnRunESum = 0.f;
+int gPnNanoFedLogAt = 0;
 float PnFedBySize(float cost, float sec, float income, const array<float>@ draws, float bank)
 {
 	if (cost <= 0.f)
@@ -2644,6 +2667,21 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 		const float back = mkE * ((h > sec) ? (h - sec) : 0.f) / Catalog::gCostE[d];
 		fE = (fE + back >= 1.f) ? 1.f : (fE + back);
 	}
+	// A NANO DRAWS FOR AS LONG AS IT STANDS: its lathe spends energy at the running work's rate per build power, and
+	// only the feed that work leaves can pay it. Read on its own frame's bill, two nanos started on 131 E/s against a
+	// pull of 366 and the guns beside them stopped firing (his 12-28 watch, seat t2)
+	if ((p.w.kind == WK_NANO) && (gPnRunBP > 0.f) && (gPnRunESum > 0.f)) {
+		const float draw = Catalog::gBuildPower[d] * gPnRunESum / gPnRunBP;
+		const float spare = gPnBuildE - gPnRunESum;
+		const float fN = (draw <= 0.f) ? 1.f : ((spare <= 0.f) ? 0.f : ((spare < draw) ? (spare / draw) : 1.f));
+		if ((fN < 1.f) && (ai.frame >= gPnNanoFedLogAt)) {
+			gPnNanoFedLogAt = ai.frame + 20 * SECOND;
+			AiLog("apex: pn-nanofed t=" + ai.teamId + " draw=" + int(draw) + " spare=" + int(spare) + " feed=" + int(gPnBuildE)
+				+ " run=" + int(gPnRunESum) + " fN=" + formatFloat(fN, "", 0, 2) + " fE=" + formatFloat(fE, "", 0, 2));
+		}
+		if (fN < fE)
+			fE = fN;
+	}
 	const float f = (fM < fE) ? fM : fE;
 	const float over = (p.sv > 0.f) ? (1.f - PnDisplacedSv(myBP) / p.sv) : 0.f;
 	return s * (f + (1.f - f) * ((over > 0.f) ? over : 0.f));
@@ -2712,6 +2750,30 @@ void PnCrews()
 			gPnRunDrawE.insertLast(Catalog::gCostE[qd] * ql / Catalog::gBuildTime[qd]);
 		}
 	}
+	// THE RUNNING FRAMES DRAW WHAT THEY PULL, not what their crews and rings could lathe: hands still walking and a ring
+	// of nanos on a frame nobody feeds read as full draws, their sum passed the constructors' feed, and 63 of 84 sampled
+	// tower jobs read unfed on metal while the lines took the metal those frames were not drawing. The draws are scaled
+	// to the constructors' measured pull: everything pulled less what the lines spent.
+	if (ai.GetTunable("apex_draw_real", 1.f) > 0.f) {
+		float nom = 0.f;
+		for (uint k = 0; k < gPnRunDrawM.length(); ++k)
+			nom += gPnRunDrawM[k];
+		const float real = MPullSmooth() - Brain::ArmyFlow() - Brain::LabBuilderFlow();
+		const float rk = (nom > 0.f) ? (((real > 0.f) ? real : 0.f) / nom) : 1.f;
+		if (rk < 1.f) {
+			for (uint k = 0; k < gPnRunDrawM.length(); ++k)
+				gPnRunDrawM[k] *= rk;
+		}
+		if (ai.frame >= gPnDrawLogAt) {
+			gPnDrawLogAt = ai.frame + 30 * SECOND;
+			AiLog("apex: pn-draw t=" + ai.teamId + " nominal=" + NnF(nom, 1) + " real=" + NnF(real, 1) + " feed=" + NnF(gPnBuildM, 1)
+				+ " frames=" + gPnRunDrawM.length() + " pull=" + NnF(MPullSmooth(), 1) + " lines=" + NnF(Brain::ArmyFlow() + Brain::LabBuilderFlow(), 1));
+		}
+	}
+	gPnRunBP = l;
+	gPnRunESum = 0.f;
+	for (uint k = 0; k < gPnRunDrawE.length(); ++k)
+		gPnRunESum += gPnRunDrawE[k];
 	for (int k = int(run.length()) - 1; k >= 0; --k) {
 		PnProj@ q = gPn[run[k]];
 		const float ql = PnCrewBP(q, null) + PnRingBP(q);
@@ -3391,6 +3453,68 @@ void PnGunNanos()
 		AiLog("apex: pn-gunnano t=" + ai.teamId + " nano=" + Catalog::Def(nd).GetName() + " offers=" + n + "/" + gKnX.length()
 			+ " waveM=" + int(waveM) + " D=" + int(D) + " best kept=" + formatFloat(bK, "", 0, 3) + " s0=" + formatFloat(bS0, "", 0, 2)
 			+ " s1=" + formatFloat(bS1, "", 0, 2) + " have=" + int(bHave) + " v=" + formatFloat(bV * 1000.f, "", 0, 1));
+	}
+}
+
+// THE LINE IS HELD BY WHAT STOPS THEM CROSSING IT. A gun on the seat's stretch of the line keeps the share of everything this seat
+// extracts behind it that raids take, times the share of the stretch its reach closes and of the raid its fire stops.
+// Read on the extractors in its own reach alone, a line site kept nothing and the towers stood in the base.
+int gPnLineLogAt = 0;
+void PnLineOffers()
+{
+	const AIFloat3 post = Military::gArcFront;
+	const int lightD = PnGuardDef();
+	array<int> mexDefs;
+	PnExtractors(mexDefs);
+	if (!OnMap(post) || (lightD < 0) || (mexDefs.length() == 0) || (Military::gArcLaneW <= 1.f)
+			|| (ai.GetTunable("apex_line_guns", 1.f) <= 0.f))
+		return;
+	const float lightR = Brain::LightTowerRange();
+	const float hRaw = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H);
+	const float H = (hRaw > 1.f) ? hRaw : 900.f;
+	const float behind = MexStreamM(Builder::gHomePos, 1000000.f) / MexWorthHorizon();
+	const AIFloat3 lat(-Military::gArcAx.z, 0.f, Military::gArcAx.x);
+	const array<int>@ guns = PnLineGuns();
+	int n = 0;
+	float bestK = 0.f;
+	for (int k = -1; k <= 1; ++k) {
+		const AIFloat3 at(post.x + lat.x * 2.f * lightR * float(k), 0.f, post.z + lat.z * 2.f * lightR * float(k));
+		if (!OnMap(at))
+			continue;
+		const float lost = (1.f - PnBareKeep(at, mexDefs[0], float(ai.frame) / float(SECOND), H, SpotM()))
+				* PnHeldAt(at, lightD, lightR);
+		if ((behind <= 0.f) || (lost <= 0.f))
+			continue;
+		Want@ best = null;
+		for (uint gi = 0; gi < guns.length(); ++gi) {
+			const int gd = guns[gi];
+			float hc = 0.f;
+			const float bp = PnStartBP(gd, hc);
+			const float rG = (Catalog::gLandRange[gd] > 0.f) ? Catalog::gLandRange[gd] : lightR;
+			const float close = 2.f * rG / Military::gArcLaneW;
+			const float kept = behind * lost * PnGunStop(gd) * ((close < 1.f) ? close : 1.f);
+			if ((bp <= 0.f) || (kept <= 0.f))
+				continue;
+			Want cg;
+			cg.kind = WK_PROTECT;
+			@cg.def = Catalog::Def(gd);
+			cg.pos = at;
+			ValueOf(gd, kept, 0.f, bp, cg, false);
+			cg.keptM = kept;
+			if ((cg.value > 0.f) && ((best is null) || (cg.value > best.value)))
+				@best = WantCopy(cg);
+		}
+		if (best is null)
+			continue;
+		if (best.keptM > bestK)
+			bestK = best.keptM;
+		PnOffer(best, PN_ASK, -1, PN_GUARD_STEP);
+		++n;
+	}
+	if (ai.frame >= gPnLineLogAt) {
+		gPnLineLogAt = ai.frame + 30 * SECOND;
+		AiLog("apex: pn-line t=" + ai.teamId + " post=" + int(post.x) + "," + int(post.z) + " laneW=" + int(Military::gArcLaneW)
+			+ " behind=" + formatFloat(behind, "", 0, 2) + " offers=" + n + " bestKept=" + formatFloat(bestK, "", 0, 2));
 	}
 }
 
@@ -4606,6 +4730,9 @@ string PnSrcCount()
 const int PN_STAND = 20 * SECOND;
 int gPnKey = -1, gPnSameN = 0, gPnKeyN = 0, gPnEndAt = -100000;
 int gPnKeptAt = -1;
+// a row taken, or a hand that found none, is a plan that needs its next rows (kept until a building changed, extractors
+// standing at minute 4 fell 15 to 10 on the PC and 15.8 to 11.0 on the Mac, where 8 of 16 games were then lost)
+bool gPnUsed = false;
 int PnPlanKey()
 {
 	int k = 0;
@@ -4630,7 +4757,7 @@ void PlannerWork()
 				if (ai.frame - gPnRoundAt < PN_TICK)
 					return;
 				const int pk = PnPlanKey();
-				if ((gPnRound > 1) && (pk == gPnKey) && (ai.frame - gPnEndAt < PN_STAND)) {
+				if ((gPnRound > 1) && (pk == gPnKey) && !gPnUsed && (ai.frame - gPnEndAt < PN_STAND)) {
 					if (gPnKeptAt != gPnRound) {
 						gPnKeptAt = gPnRound;
 						++gPnSameN;
@@ -4640,6 +4767,7 @@ void PlannerWork()
 				gPnRoundAt = ai.frame;
 				++gPnRound;
 				++gPnKeyN;
+				gPnUsed = false;
 				gPnKey = pk;
 				gPnAskSeen.deleteAll();
 			}
@@ -4662,6 +4790,7 @@ void PlannerWork()
 				}
 			} else if (gPnSub == 3) {
 				PnGunNanos();
+				PnLineOffers();
 				gPnSub = 4;
 			} else if (gPnSub == 4) {
 				PnFrontLine();
@@ -5018,7 +5147,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 		hM = (hM > 0.f) ? (hM / gPnBuildM) : 0.f;
 		hE = (hE > 0.f) ? (hE / gPnBuildE) : 0.f;
 		float hold = (hM > hE) ? hM : hE;
-		const float goS = PnSpotGoingS(unit, at, speed, p, walk + buildS);
+		const float goS = (ai.GetTunable("apex_spot_going", 0.f) > 0.f) ? PnSpotGoingS(unit, at, speed, p, walk + buildS) : 0.f;
 		hold += goS;
 		if ((goS > 0.f) && unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && (ai.frame >= gPnGoLogAt)) {
 			gPnGoLogAt = ai.frame + 10 * SECOND;
@@ -5281,7 +5410,9 @@ bool PnSitePulled(CCircuitUnit@ unit, PnProj@ p)
 		const AIFloat3 at = p.framed ? p.framePos : p.w.pos;
 		p.hot = Builder::InEnemyReach(at) ? 2 : (Builder::SiteLiveHot(at) ? 1 : 0);
 	}
-	return (p.hot > 0) && !Builder::EscortCovers(unit, p.framed ? p.framePos : p.w.pos);
+	const AIFloat3 site = p.framed ? p.framePos : p.w.pos;
+	return (p.hot > 0) && !Builder::EscortCovers(unit, site)
+		&& ((unit is null) || (p.w.def is null) || Builder::TripLosesDef(unit, int(p.w.def.id), site));
 }
 
 // A JOB FAR FROM HIS START IS ONE RAIDERS CHASE THE COMMANDER OFF, and then the walk and the job are lost: on our half
@@ -5711,6 +5842,7 @@ IUnitTask@ PnGive(CCircuitUnit@ unit, PnProj@ p, bool help, float s)
 	if (OnMap(t.GetBuildPos()))
 		p.w.pos = t.GetBuildPos();
 	++gPnStart;
+	gPnUsed = true;
 	ai.LearnedBuildAsk(unit, p.w.def);
 	bool shared = false;
 	for (uint k = 0; k < gPn.length(); ++k) {
@@ -6668,6 +6800,7 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 			PnAskNote(int(unit.circuitDef.id), false);
 		if (p is null) {
 			++gPnNone;
+			gPnUsed = true;
 			PnAskNote(int(unit.circuitDef.id), true);
 			if ((Catalog::gBuildPower[int(unit.circuitDef.id)] >= 150.f) && !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
 				&& (ai.frame >= gPnAdvNoneAt)) {

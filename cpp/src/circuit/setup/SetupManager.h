@@ -57,6 +57,7 @@ public:
 	const CSetupData::ModOptions& GetModOptions() const;
 	bool HasStartBoxes() const;
 	bool CanChooseStartPos() const;
+	bool PickOwnStart();
 
 	void PickStartPos(StartPosType type);
 	void SetStartPos(const springai::AIFloat3& pos) { startPos = basePos = pos; }

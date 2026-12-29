@@ -693,6 +693,12 @@ void ComAssess(CCircuitUnit@ u)
 	gCsHpTower = 0.f;
 	gCsTowersK = 0;
 	gCsBar = ComBar(u, gCsHp, gCsTier);
+	// LEAVING GIVES THEM WHAT STANDS HERE: 27 retreats and 33 dropped jobs by one commander in 13 minutes of a 4v4.
+	// The bar is the chance the estimate is wrong and he dies; he stays while that chance of losing him is under the
+	// chance of keeping what is in their reach, so the bar falls by the share the ground is of the two together.
+	const float csStake = StakeAt(here, r), csSelf = Catalog::gCostM[int(u.circuitDef.id)];
+	if ((csStake > 0.f) && (csSelf > 0.f) && (ai.GetTunable("apex_com_hold", 1.f) > 0.f))
+		gCsBar *= csSelf / (csSelf + csStake);
 	gCsWin = true;
 	// AN UNSEEN HIT IS PRICED BY ITS RATE (12-21): he leaves when, at the health it is taking per second, staying
 	// longer would cost him the walk out above his bar. Any scratch sent him home before -- 3% at 2.4 min, nothing in

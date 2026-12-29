@@ -14,6 +14,7 @@ int gArcLogAt = -999999;
 AIFloat3 gArcFront(-1.f, 0.f, -1.f);
 AIFloat3 gArcLine(-1.f, 0.f, -1.f);
 AIFloat3 gArcAx(0.f, 0.f, 0.f);
+float gArcLaneW = 0.f;
 
 bool ArcOurSide(const AIFloat3& in p)
 {
@@ -129,6 +130,7 @@ void ArcFrontUpdate()
 	ai.PublishTeamValue(TV_ARC_FZ, stand.z);
 	gArcLine = onLine;
 	gArcAx = ax;
+	gArcLaneW = (tMax - tMin) / float(hx.length());
 	gLaneAt = stand;
 	aiSetupMgr.SetLanePos(stand);
 	ai.SetFrontPos(stand);

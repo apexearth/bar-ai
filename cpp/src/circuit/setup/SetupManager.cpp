@@ -194,6 +194,95 @@ bool CSetupManager::CanChooseStartPos() const
 	return setupData->CanChooseStartPos();
 }
 
+// apex: THE START IS THE SPOT WITH THE MOST METAL A SHORT WALK AWAY ON GROUND A BASE FITS ON. Each extractor spot in
+// the box is a candidate; a spot near it counts at its income, less for the walk, shared with every seat of ours
+// that already chose within reach of it; the sum is scaled by the share of the ground around the candidate that is
+// dry and level with it. Seats choose one after another, so the second sees the first. Handed positions spread
+// evenly along the box put commanders on hilltops with no room to build.
+bool CSetupManager::PickOwnStart()
+{
+	CAllyTeam* allyTeam = circuit->GetAllyTeam();
+	const utils::CRegion& box = allyTeam->GetStartBox();
+	const CMetalData::Metals& spots = circuit->GetMetalManager()->GetSpots();
+	CMap* map = circuit->GetMap();
+	if (spots.empty()) {
+		return false;
+	}
+	static constexpr float REACH = 1200.f, ROOM = 480.f, STEP = 96.f, LEVEL = 40.f;
+	const float W = CTerrainManager::GetTerrainWidth(), H = CTerrainManager::GetTerrainHeight();
+	float best = 0.f;
+	AIFloat3 bestPos = -RgtVector;
+	for (const CMetalData::SMetal& c : spots) {
+		const AIFloat3& p = c.position;
+		if (!box.ContainsPoint(p)) {
+			continue;
+		}
+		const float h0 = map->GetElevationAt(p.x, p.z);
+		if (h0 <= 0.f) {
+			continue;
+		}
+		float metal = 0.f;
+		for (const CMetalData::SMetal& s : spots) {
+			const float d = p.distance2D(s.position);
+			if (d > REACH) {
+				continue;
+			}
+			int share = 1;
+			for (const AIFloat3& m : allyTeam->startPicks) {
+				if (m.distance2D(s.position) <= REACH) {
+					++share;
+				}
+			}
+			metal += s.income / (float(share) * (1.f + d / REACH));
+		}
+		int n = 0, ok = 0;
+		for (float dz = -ROOM; dz <= ROOM; dz += STEP) {
+			for (float dx = -ROOM; dx <= ROOM; dx += STEP) {
+				++n;
+				const float x = p.x + dx, z = p.z + dz;
+				if ((x < 0.f) || (z < 0.f) || (x >= W) || (z >= H)) {
+					continue;
+				}
+				const float h = map->GetElevationAt(x, z);
+				if ((h > 0.f) && (std::fabs(h - h0) <= LEVEL)) {
+					++ok;
+				}
+			}
+		}
+		const float score = metal * float(ok) / float(n);
+		if (score > best) {
+			best = score;
+			bestPos = p;
+		}
+	}
+	if (!utils::is_valid(bestPos)) {
+		return false;
+	}
+	// beside the spot, toward the level ground, so the extractor still fits on it
+	AIFloat3 pos = bestPos;
+	float bestDiff = std::numeric_limits<float>::max();
+	const float hSpot = map->GetElevationAt(bestPos.x, bestPos.z);
+	for (int k = 0; k < 8; ++k) {
+		const float a = float(k) * 0.7853982f;
+		const AIFloat3 q(bestPos.x + cosf(a) * 120.f, 0.f, bestPos.z + sinf(a) * 120.f);
+		if ((q.x < 0.f) || (q.z < 0.f) || (q.x >= W) || (q.z >= H) || !box.ContainsPoint(q)) {
+			continue;
+		}
+		const float h = map->GetElevationAt(q.x, q.z);
+		if ((h > 0.f) && (std::fabs(h - hSpot) < bestDiff)) {
+			bestDiff = std::fabs(h - hSpot);
+			pos = q;
+		}
+	}
+	allyTeam->startPicks.push_back(pos);
+	pos.y = map->GetElevationAt(pos.x, pos.z);
+	SetBasePos(pos);
+	circuit->GetGame()->SendStartPosition(false, pos);
+	circuit->LOG("apex: own-start t=%i at=%i,%i score=%.2f mates=%i", circuit->GetTeamId(), int(pos.x), int(pos.z),
+			best, int(allyTeam->startPicks.size()) - 1);
+	return true;
+}
+
 void CSetupManager::PickStartPos(StartPosType type)
 {
 	CAllyTeam* allyTeam = circuit->GetAllyTeam();
