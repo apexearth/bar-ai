@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>gameview</title>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>gameview</title>
 <style>
 html,body{margin:0;height:100%;background:#111;color:#ddd;font:12px/1.35 -apple-system,Helvetica,sans-serif;overflow:hidden}
 #wrap{display:flex;height:100%}
@@ -9,8 +9,8 @@ canvas{display:block}
 #hdr{padding:6px 8px 0}
 #teams{clear:both;overflow-y:scroll;max-height:38vh;min-height:40px;margin-top:4px}
 #tgrip{height:7px;cursor:ns-resize;border-top:1px solid #333;border-bottom:1px solid #333;background:#222}#tgrip:hover{background:#345}
-#hdr .t{display:flex;gap:6px;align-items:center;margin:2px 0}
-#hdr .sw{width:10px;height:10px;border-radius:2px;display:inline-block}
+#hdr{display:flow-root}#teams{padding:0 8px}#teams .t{display:flex;gap:6px;align-items:center;margin:2px 0}
+#teams .sw{width:10px;height:10px;border-radius:2px;display:inline-block}
 #ctl{padding:6px 8px;border-bottom:1px solid #333;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #ctl input[type=range]{width:100%}
 #ctl button,#ctl select,#ctl input[type=text]{background:#222;color:#ddd;border:1px solid #444;border-radius:3px;padding:2px 6px;font:inherit}
@@ -41,24 +41,60 @@ canvas{display:block}
 #eco .m{color:#c8c8c8}#eco .e{color:#e8d44d}#eco .use{color:#999}
 #tip{position:absolute;pointer-events:none;background:#000c;padding:3px 6px;border-radius:3px;display:none;white-space:nowrap}
 #time{font-size:15px;font-weight:600}
-</style></head><body>
+#cv{touch-action:none}
+.phone{display:none!important}
+@media (max-width:760px),(max-height:500px){
+ .phone{display:revert!important}
+ html,body{height:100dvh;overscroll-behavior:none;font-size:13px;-webkit-text-size-adjust:100%}
+ #wrap{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 48dvh auto auto minmax(0,1fr)}
+ #side{display:contents}
+ #hdr{order:1;padding:8px 10px;background:#181818}#hdr a{padding:6px 0}
+ #mapbox{order:2;overflow:hidden}
+ #ctl{order:3;padding:6px 10px;background:#181818}
+ #ctl button,#ctl select,#ctl input[type=text]{font-size:16px;min-height:38px;padding:4px 9px}
+ #ctl select{padding:4px 2px}#ctl{gap:6px}
+ #ctl input[type=range]{height:30px;margin:0;touch-action:none}
+ #ctl label{padding:6px 0}#ctl input[type=checkbox],#hdr input[type=checkbox]{width:18px;height:18px;vertical-align:-4px}
+ body:not(.opts) #ctl .opt,body:not(.opts) #hdr label{display:none}#hdr{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #tabs{order:4;display:flex!important;border-bottom:1px solid #333;background:#181818}
+ #tabs button{flex:1;min-height:40px;background:none;color:#999;border:0;border-bottom:2px solid transparent;font:inherit;font-size:14px}
+ #tabs button.on{color:#fff;border-bottom-color:#68a}
+ #tgrip{display:none}
+ #teams,#eco,#feed{order:5;display:none;width:auto;height:auto!important;max-height:none!important;min-height:0;overflow:auto;border:0;padding:6px 10px;margin:0;-webkit-overflow-scrolling:touch}
+ body[data-tab=teams] #teams,body[data-tab=eco] #eco,body[data-tab=feed] #feed{display:block}
+ #teams .t{min-height:30px}#feed{font-size:12px}#feed div{padding:5px 0}
+ #eco{font-size:12px}#units .hd button{min-height:32px;padding:0 10px}#units tr.tg td{padding-top:6px;padding-bottom:6px}
+ #tip{font-size:13px;max-width:80%;white-space:normal}
+}
+@media (max-height:500px) and (min-width:501px){
+ #wrap{grid-template-columns:minmax(0,1fr) minmax(280px,42%);grid-template-rows:auto auto auto minmax(0,1fr)}
+ #mapbox{grid-column:1;grid-row:1/-1}#hdr,#ctl,#tabs,#teams,#eco,#feed{grid-column:2}
+ #ctl{padding:2px 8px}#ctl button,#ctl select{min-height:32px;padding:2px 6px;font-size:14px}#tabs button{min-height:32px}
+}
+</style></head><body data-tab="teams">
 <div id="wrap">
  <div id="eco"><div id="ecoT"></div><div id="spend"></div><div id="units"></div><div id="cannons"></div></div>
  <div id="mapbox"><canvas id="cv"></canvas><div id="tip"></div></div>
  <div id="side">
-  <div id="hdr"><a href="/" style="color:#8ab;text-decoration:none">← games</a> &nbsp;<span id="time">--:--</span> <span id="mapn" style="color:#888"></span><label style="float:right;color:#aaa;cursor:pointer"><input type="checkbox" id="teamcol"> team colours</label><div id="teams"></div></div>
+  <div id="hdr"><a href="/" style="color:#8ab;text-decoration:none">← games</a> &nbsp;<span id="time">--:--</span> <span id="mapn" style="color:#888"></span><label style="float:right;color:#aaa;cursor:pointer"><input type="checkbox" id="teamcol"> team colours</label></div>
+  <div id="teams"></div>
   <div id="tgrip" title="drag to resize the bot list"></div>
   <div id="ctl">
    <button id="play">▶</button>
+   <button class="phone" id="back" aria-label="back 10 seconds">−10s</button><button class="phone" id="fwd" aria-label="forward 10 seconds">+10s</button>
    <select id="speed"><option>1</option><option>2</option><option>5</option><option selected>10</option><option>30</option><option>60</option></select>×
    <label><input type="checkbox" id="live" checked> live</label>
-   <label><input type="checkbox" id="showT" checked> thoughts on map</label>
-   <label><input type="checkbox" id="showC" checked> constructors</label>
-   <label title="each Apex bot's main base (anchor and build radius) and its outposts"><input type="checkbox" id="showB" checked> bases</label>
+   <button class="phone" id="more">⋯</button>
+   <label class="opt"><input type="checkbox" id="showT" checked> thoughts on map</label>
+   <label class="opt"><input type="checkbox" id="showC" checked> constructors</label>
+   <label class="opt" title="each Apex bot's main base (anchor and build radius) and its outposts"><input type="checkbox" id="showB" checked> bases</label>
+   <label class="opt" id="showLL" style="display:none" title="each bot's part of the front in its own colour; the house: its base, where most of its buildings are; the ring: where its army waits; our army against what is known of theirs in the lane (metal); arrows: units handed to a team mate"><input type="checkbox" id="showL" checked> lanes</label>
+   <label class="opt" id="showPL" style="display:none" title="squares: where each bot's model wants to attack (orange), expects trouble (blue), would send army (white). Lines: where each squad was sent; dashed grey: where BARb alone would have sent it"><input type="checkbox" id="showP" checked> model's picks</label>
    <input type="range" id="slider" min="0" max="0" value="0">
-   <input type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
-   <span id="tfilter"></span>
+   <input class="opt" type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
+   <span class="opt" id="tfilter"></span>
   </div>
+  <div id="tabs" class="phone"><button data-t="teams" class="on">Players</button><button data-t="eco">Economy</button><button data-t="feed">Thoughts</button></div>
   <div id="feed"></div>
  </div>
 </div>
@@ -85,7 +121,7 @@ function sideTotals(F){const by={};
     const s=(by[a]=by[a]||{n:0,m:0,e:0,army:0,eco:0,def:0,mex:0,armed:0,cons:0,t:t});s.n++;
     const v=incomeNum(t,F);if(v){s.m+=v.m;s.e+=v.e}
     const o=statAt(t,F);if(o){s.army+=+(o.mArmy||0);s.eco+=+(o.mEco||0);s.def+=+(o.mDefence||0);s.mex+=+(o.mex||0)}
-    for(const m of Object.values(mob))if(m.team==t&&mobPos(m,F)){if(m.con)s.cons++;else s.armed++}}
+    for(const m of Object.values(mob))if(owner(m,F)==t&&mobPos(m,F)){if(m.con)s.cons++;else s.armed++}}
   const keys=Object.keys(by).sort();if(keys.length<2||keys.every(k=>by[k].n<2))return '';
   const tot=k=>by[k];let h='<div style="border-bottom:1px solid #333;padding-bottom:6px;margin-bottom:6px">';
   for(const k of keys){const s=tot(k),r=x=>Math.round(x).toLocaleString();
@@ -164,12 +200,68 @@ function drawBases(){
   ctx.restore();
   function label(s,x,y,c){ctx.lineWidth=3;ctx.strokeStyle='#000c';ctx.setLineDash([]);ctx.strokeText(s,x,y);ctx.fillStyle=c;ctx.fillText(s,x,y)}
 }
+// the pointer network: ptr[seat][go|attack|trouble]=[[f,x,z,chance]...]; sqd[squad]=[[f,seat,n,atx,atz,ownx,ownz,netx,netz]...]
+const ptr={},sqd={},PT_COL={go:'#ffffff',attack:'#ff9a3c',trouble:'#5cc8ff'},PT_CELL=512;
+function ordered(a,x){let i=a.length;while(i&&a[i-1][0]>x[0])i--;a.splice(i,0,x)}   // two logs feed one list
+function hasPtr(){document.getElementById('showPL').style.display=''}
+// lanes[seat]={p:[[f,points]],at:[[f,x,z]],st:[[f,have,foe]]}; loans=[[f,from,to,why,n,metal]]
+const lanes={},loans=[];
+function lane(t){document.getElementById('showLL').style.display='';return lanes[t]=lanes[t]||{p:[],at:[],st:[],b:[],go:[],fr:[]}}
+function drawLanes(){
+  if(!document.getElementById('showL').checked)return;
+  const last=(a)=>{const i=bsearchLE(a,F,x=>x[0]);return i<0?null:a[i]};
+  ctx.save();ctx.font='bold 12px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  const text=(s,x,y,c)=>{ctx.lineWidth=3;ctx.strokeStyle='#000c';ctx.setLineDash([]);ctx.strokeText(s,x,y);ctx.fillStyle=c;ctx.fillText(s,x,y)};
+  const [x0,y0]=toS(0,0),mid={};
+  ctx.save();ctx.beginPath();ctx.rect(x0,y0,W*cam.z,H*cam.z);ctx.clip();
+  for(const t in lanes){const q=last(lanes[t].p);if(!q||!q[1].length)continue;const pts=q[1],n=pts.length/2;
+    // its part of the front: the far end of both sides, cut to the map
+    const c=playerCol(t),A=pts[n-1],B=pts[n],cl=(p,q)=>{let k=1;for(const [i,m] of [[0,W],[1,H]]){const d=p[i]-q[i];if(p[i]<0&&d)k=Math.min(k,(0-q[i])/d);if(p[i]>m&&d)k=Math.min(k,(m-q[i])/d)}k=Math.max(0,k);return [q[0]+k*(p[0]-q[0]),q[1]+k*(p[1]-q[1])]},a=cl(A,B),b=cl(B,A);mid[t]=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+    if(teamOn[t]===false)continue;
+    ctx.beginPath();pts.forEach((p,i)=>{const [x,y]=toS(p[0],p[1]);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.closePath();
+    ctx.fillStyle=ctx.strokeStyle=c;ctx.globalAlpha=0.13;ctx.fill();ctx.globalAlpha=0.8;ctx.lineWidth=1.5;ctx.setLineDash([8,5]);ctx.stroke();ctx.setLineDash([]);
+    ctx.globalAlpha=1;ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(...toS(a[0],a[1]));ctx.lineTo(...toS(b[0],b[1]));ctx.stroke()}
+  ctx.restore();
+  for(const t in lanes){if(teamOn[t]===false||!mid[t])continue;const L=lanes[t],c=playerCol(t),g=last(L.at),s=last(L.st),h=last(L.b),fr=last(L.fr);
+    if(fr){const [x,y]=toS(fr[1],fr[2]),[X,Y]=toS(fr[3],fr[4]);ctx.strokeStyle='#fff9';ctx.lineWidth=1.5;ctx.setLineDash([3,7]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.stroke();ctx.setLineDash([])}
+    if(h){const [x,y]=toS(h[1],h[2]);ctx.fillStyle=c;ctx.strokeStyle='#000c';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-9,y+7);ctx.lineTo(x-9,y-2);ctx.lineTo(x,y-10);ctx.lineTo(x+9,y-2);ctx.lineTo(x+9,y+7);ctx.closePath();ctx.fill();ctx.stroke()}
+    if(g){const [x,y]=toS(g[1],g[2]);ctx.strokeStyle='#000a';ctx.lineWidth=5;ctx.beginPath();ctx.arc(x,y,11,0,7);ctx.stroke();ctx.strokeStyle=c;ctx.lineWidth=2.5;ctx.stroke();mid[t]=[g[1],g[2]]}
+    const go=last(L.go);if(go&&go[1]){const [x,y]=toS(mid[t][0],mid[t][1]);text('PUSH '+go[2],x,y+20,'#ffe45c')}
+    if(s){const [x,y]=toS(mid[t][0],mid[t][1]);text('bot '+(+t+1)+': '+s[1]+(s[2]?' vs '+s[2]:''),x,y-20,s[2]>s[1]?'#ff7a66':c)}}
+  for(let i=bsearchLE(loans,F,x=>x[0]);i>=0&&loans[i][0]>F-300;i--){const [,t,to,why,n,m]=loans[i],a=mid[t],b=mid[to];if(!a||!b||teamOn[t]===false)continue;   // shown for 10 s
+    const [ax,ay]=toS(a[0],a[1]),[bx,by]=toS(b[0],b[1]),w=Math.atan2(by-ay,bx-ax);
+    ctx.strokeStyle=ctx.fillStyle=playerCol(t);ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(bx-14*Math.cos(w-0.4),by-14*Math.sin(w-0.4));ctx.lineTo(bx-14*Math.cos(w+0.4),by-14*Math.sin(w+0.4));ctx.fill();
+    text((why==='back'?'back: ':why==='nolane'?'no lane: ':'help: ')+n+' units, '+m,(ax+bx)/2,(ay+by)/2,'#fff')}
+  ctx.restore();
+}
+function drawPicks(pos){
+  if(!document.getElementById('showP').checked)return;
+  ctx.save();ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  const text=(s,x,y,c)=>{ctx.lineWidth=3;ctx.strokeStyle='#000c';ctx.setLineDash([]);ctx.strokeText(s,x,y);ctx.fillStyle=c;ctx.fillText(s,x,y)};
+  const at={},s=PT_CELL*cam.z;
+  for(const t in ptr){if(teamOn[t]===false)continue;for(const k in ptr[t]){const a=ptr[t][k],i=bsearchLE(a,F,x=>x[0]);if(i<0||a[i][0]<F-2700)continue;   // a pick older than 90 s is not shown
+    const [,x,z,p]=a[i],c=at[k+x+','+z]=at[k+x+','+z]||{k,x,z,t:[],p:0};c.t.push(+t+1);c.p=Math.max(c.p,p)}}
+  const row={};
+  for(const q of Object.values(at)){const [sx,sy]=toS(q.x,q.z),n=row[q.x+','+q.z]=(row[q.x+','+q.z]||0)+1,g=2*(n-1);
+    ctx.strokeStyle=PT_COL[q.k];ctx.fillStyle=PT_COL[q.k];ctx.lineWidth=1+q.t.length;ctx.setLineDash([]);
+    ctx.globalAlpha=0.12;ctx.fillRect(sx-s/2,sy-s/2,s,s);ctx.globalAlpha=1;ctx.strokeRect(sx-s/2-g,sy-s/2-g,s+2*g,s+2*g);
+    const y=sy-s/2+8+24*(n-1);text((q.k==='go'?'army':q.k)+' '+Math.round(100*q.p)+'%',sx,y,PT_COL[q.k]);if(Object.keys(ptr).length>1)text('bot '+q.t.join(' '),sx,y+12,PT_COL[q.k])}
+  for(const id in sqd){const a=sqd[id],i=bsearchLE(a,F,x=>x[0]);if(i<0||a[i][0]<F-600)continue;const q=a[i];if(teamOn[q[1]]===false||(mob[id]&&mob[id].dead!=null&&mob[id].dead<=F))continue;   // a squad's last choice, for 20 s
+    const u=pos[id]||[q[3],q[4]],[ux,uy]=toS(u[0],u[1]),[nx,ny]=toS(q[7],q[8]);
+    if(q[5]>=0&&Math.hypot(q[5]-q[7],q[6]-q[8])>1000){const [ox,oy]=toS(q[5],q[6]);ctx.strokeStyle='#bbb';ctx.globalAlpha=0.7;ctx.lineWidth=1.2;ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(ux,uy);ctx.lineTo(ox,oy);ctx.stroke()}
+    ctx.globalAlpha=0.9;ctx.setLineDash([]);ctx.strokeStyle=ctx.fillStyle='#ffd84a';ctx.lineWidth=Math.min(5,1+q[2]/4);ctx.beginPath();ctx.moveTo(ux,uy);ctx.lineTo(nx,ny);ctx.stroke();
+    const w=Math.atan2(ny-uy,nx-ux);ctx.beginPath();ctx.moveTo(nx,ny);ctx.lineTo(nx-10*Math.cos(w-0.4),ny-10*Math.sin(w-0.4));ctx.lineTo(nx-10*Math.cos(w+0.4),ny-10*Math.sin(w+0.4));ctx.fill();
+    ctx.globalAlpha=1;if(q[2]>1)text(q[2]+' units',(ux+nx)/2,(uy+ny)/2,'#ffd84a')}
+  ctx.restore();
+}
 function ingest(ev){
   const newT=[];
   for(const e of ev){
     const k=e[0],f=e[1];if(f>maxF)maxF=f;
     if(k==='u'||k==='c'){const t=e[2],con=k==='c',sk=con?'c'+t:t;latestSnap[sk]=Math.max(latestSnap[sk]||0,f);
-      for(const u of e[3]){let m=mob[u[0]];if(!m)m=mob[u[0]]={name:u[1],team:t,tr:[],dead:null,con,sk};
+      for(const u of e[3]){let m=mob[u[0]];if(!m)m=mob[u[0]]={name:u[1],team:t,tr:[],dead:null,con,sk,ow:[[f,t]]};
+        const w=m.ow[m.ow.length-1];if(w[1]!==t&&f>w[0]){m.ow.push([f,t]);m.team=t;m.sk=sk}   // given to a team mate, or back
         const tr=m.tr;if(!tr.length||tr[tr.length-1][0]<f)tr.push([f,u[2],u[3],u[4],u[5]])}}
     else if(k==='b'){bld[e[3]]={name:e[4],team:e[2],x:e[5],z:e[6],f0:f,f1:null}}
     else if(k==='d'){deaths.push(e);if(bld[e[3]])bld[e[3]].f1=f;if(mob[e[3]])mob[e[3]].dead=f}
@@ -182,6 +274,15 @@ function ingest(ev){
     else if(k==='op'){const o=base(e[2]).op,id=e[4];
       if(e[3]==='found')o.push({id,x:e[5],z:e[6],f0:f,f1:null,tech:[[f,e[7]]],isle:e[8]});
       else{const p=o.filter(q=>q.id===id&&q.f1==null).pop();if(p){if(e[3]==='end'||e[3]==='home')p.f1=f;else p.tech.push([f,2])}}}
+    else if(k==='ln')ordered(lane(e[2]).p,[f,e[3]]);
+    else if(k==='lg')ordered(lane(e[2]).at,[f,e[3],e[4]]);
+    else if(k==='lf')ordered(lane(e[2]).fr,[f,e[3],e[4],e[5],e[6]]);
+    else if(k==='lp')ordered(lane(e[2]).go,[f,e[3],e[4]]);
+    else if(k==='lb')ordered(lane(e[2]).b,[f,e[3],e[4]]);
+    else if(k==='ls')ordered(lane(e[2]).st,[f,e[3],e[4]]);
+    else if(k==='ld'){if(!loans.some(q=>q[0]===f&&q[1]===e[2]&&q[2]===e[3]))ordered(loans,[f,...e.slice(2)])}
+    else if(k==='pt'){const o=ptr[e[2]]=ptr[e[2]]||{};ordered(o[e[3]]=o[e[3]]||[],[f,e[4],e[5],e[6]]);hasPtr()}
+    else if(k==='sq'){ordered(sqd[e[3]]=sqd[e[3]]||[],[f,e[2],...e.slice(4)]);hasPtr()}
     else if(k==='w'){pushMade(e[2],f,e[3],e[4])}
     else if(k==='t'){newT.push(e)}
   }
@@ -190,6 +291,7 @@ function ingest(ev){
 
 function bsearchLE(arr,f,key){let lo=0,hi=arr.length-1,r=-1;while(lo<=hi){const m=(lo+hi)>>1;if(key(arr[m])<=f){r=m;lo=m+1}else hi=m-1}return r}
 
+const owner=(m,f)=>{let t=m.ow[0][1];for(const w of m.ow)if(w[0]<=f)t=w[1];return t};   // who had it then
 function mobPos(m,f){
   const tr=m.tr;if(!tr.length||tr[0][0]>f)return null;
   if(m.dead!=null&&m.dead<=f)return null;
@@ -213,21 +315,24 @@ function draw(){
   if(mapImg)ctx.drawImage(mapImg,x0,y0,W*cam.z,H*cam.z);else{ctx.fillStyle='#223';ctx.fillRect(x0,y0,W*cam.z,H*cam.z)}
   drawn=[];
   const isz=Math.max(10,Math.min(28,14*Math.sqrt(cam.z/0.12)));
-  const put=(name,team,x,z,hp,extra,con)=>{
+  const put=(name,team,x,z,hp,extra,con,first)=>{
     if(teamOn[team]===false)return;
     const [sx,sy]=toS(x,z);if(sx<-40||sy<-40||sx>r.width+40||sy>r.height+40)return;
     const ic=icons[name],s=isz*(ic?Math.min(2.2,Math.max(0.7,ic[1])):1)*(con?0.8:1),im=iconFor(name,team);
     if(con){ctx.strokeStyle='#fffc';ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy,s*0.62,0,7);ctx.stroke()}
     if(im)ctx.drawImage(im,sx-s/2,sy-s/2,s,s);else{ctx.fillStyle=col(team);ctx.beginPath();ctx.arc(sx,sy,s/3,0,7);ctx.fill()}
+    if(first!=null&&first!==team){const c=playerCol(first),h=s*0.62;ctx.setLineDash([]);ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.strokeRect(sx-h,sy-h,2*h,2*h);ctx.strokeStyle=c;ctx.lineWidth=2;ctx.strokeRect(sx-h,sy-h,2*h,2*h)}   // given away: a box in the colour of who made it
     if(hp!=null&&hp<100){ctx.fillStyle='#000a';ctx.fillRect(sx-s/2,sy+s/2,s,3);ctx.fillStyle=hp>50?'#4c4':hp>25?'#dc3':'#e33';ctx.fillRect(sx-s/2,sy+s/2,s*hp/100,3)}
     if(extra){ctx.strokeStyle='#ff0';ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy,s*0.7,0,7);ctx.stroke()}
-    drawn.push([sx,sy,s,name,team,hp]);
+    drawn.push([sx,sy,s,name,team,hp,first]);
   };
+  drawLanes();
   drawBases();
   for(const id in bld){const b=bld[id];if(b.f0<=F&&(b.f1==null||b.f1>F))put(b.name,b.team,b.x,b.z,null)}
   const pos={};
   const showC=document.getElementById('showC').checked;
-  for(const id in mob){const m=mob[id];if(m.con&&!showC)continue;const p=mobPos(m,F);if(p){pos[id]=p;put(m.name,m.team,p[0],p[1],p[2],p[3],m.con)}}
+  for(const id in mob){const m=mob[id];if(m.con&&!showC)continue;const p=mobPos(m,F);if(p){pos[id]=p;put(m.name,owner(m,F),p[0],p[1],p[2],p[3],m.con,m.ow[0][1])}}
+  drawPicks(pos);
   // deaths: flash for 6 game-seconds
   const di=bsearchLE(deaths,F,d=>d[1]);
   for(let i=di;i>=0&&deaths[i][1]>F-180;i--){const d=deaths[i];if(teamOn[d[2]]===false)continue;
@@ -424,7 +529,7 @@ function side(){
   for(const t of Object.keys(teams).sort((a,b)=>a-b)){const tm=teams[t],st=stats[t];let s='';
     const inc=incomeAt(t,F);s=inc;
     if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];s=`${inc}army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
-    const live=Object.values(mob).filter(m=>m.team==t&&mobPos(m,F)),n=live.filter(m=>!m.con).length,nc=live.length-n;
+    const live=Object.values(mob).filter(m=>owner(m,F)==t&&mobPos(m,F)),n=live.filter(m=>!m.con).length,nc=live.length-n;
     h+=`<div class="t"><input type="checkbox" data-t="${t}" ${teamOn[t]===false?'':'checked'}><span class="sw" style="background:${col(t)}"></span><b>${(tm.name||'team '+t).replace(/</g,'&lt;')}</b>${tm.patch?` <span style="color:#9bd" title="highest local Apex patch in this bot's scripts when the match started">p${tm.patch}</span>`:''}${tm.bonus!=null?` <span style="color:#9c9" title="resource bonus">+${Math.round(tm.bonus)}%</span>`:''}</div><div style="color:#aaa;margin-left:30px">${n} armed units${nc?' · '+nc+' constructors':''} · ${s}</div>`}
   const te=document.getElementById('teams');if(te.dataset.h!==h){te.innerHTML=h;te.dataset.h=h;
     te.querySelectorAll('input[data-t]').forEach(c=>c.onchange=()=>{teamOn[c.dataset.t]=c.checked;lastFeedKey=''});}
@@ -453,15 +558,40 @@ function loop(ts){
   draw();side();requestAnimationFrame(loop);
 }
 
-let drag=null;
+let drag=null,touched=false;     // touched: moved by hand, so a turned phone keeps the view
 cv.onmousedown=e=>drag=[e.clientX,e.clientY,cam.x,cam.y];
 window.onmouseup=()=>drag=null;
 window.onmousemove=e=>{
   if(drag){cam.x=drag[2]-(e.clientX-drag[0])/cam.z;cam.y=drag[3]-(e.clientY-drag[1])/cam.z;tip.style.display='none';return}
-  const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;let best=null,bd=1e9;
-  for(const d of drawn){const dd=Math.hypot(d[0]-mx,d[1]-my);if(dd<d[2]*0.6&&dd<bd){bd=dd;best=d}}
-  if(best){tip.style.display='block';tip.style.left=(mx+12)+'px';tip.style.top=(my+12)+'px';
-    tip.innerHTML=`<span style="color:${col(best[4])}">■</span> ${best[3]}${best[5]!=null?' · '+best[5]+'% hp':''}`}else tip.style.display='none'};
+  pick(e.clientX,e.clientY,0)};
+// the unit under a point, named beside it; slack: how far off a finger may be
+function pick(cx,cy,slack){
+  const r=cv.getBoundingClientRect(),mx=cx-r.left,my=cy-r.top;let best=null,bd=1e9;
+  for(const d of drawn){const dd=Math.hypot(d[0]-mx,d[1]-my);if(dd<Math.max(d[2]*0.6,slack)&&dd<bd){bd=dd;best=d}}
+  if(best){tip.style.display='block';
+    tip.innerHTML=`<span style="color:${col(best[4])}">■</span> ${best[3]}${best[5]!=null?' · '+best[5]+'% hp':''}${best[6]!=null&&best[6]!==best[4]?' · given by <span style="color:'+playerCol(best[6])+'">■</span> '+((teams[best[6]]||{}).name||'team '+best[6]).replace(/</g,'&lt;'):''}`;
+    tip.style.left=Math.max(0,Math.min(mx+12,r.width-tip.offsetWidth-4))+'px';tip.style.top=Math.max(0,Math.min(my+12,r.height-tip.offsetHeight-4))+'px'}else tip.style.display='none'}
+// touch: one finger moves the map, two zoom it, a tap names a unit, a double tap shows the whole map
+let tch=null,moved=false,lastTap=0;
+function grab(ts){const r=cv.getBoundingClientRect(),p=[...ts].slice(0,2).map(t=>[t.clientX-r.left,t.clientY-r.top]);
+  if(!p.length)return null;const m=p.length>1?[(p[0][0]+p[1][0])/2,(p[0][1]+p[1][1])/2]:p[0];
+  return {n:p.length,x:m[0],y:m[1],d:p.length>1?Math.max(10,Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1])):0}}
+cv.addEventListener('touchstart',e=>{e.preventDefault();if(!tch)moved=false;if(e.touches.length>1)moved=true;tch=grab(e.touches);tch.x0=tch.x;tch.y0=tch.y},{passive:false});
+cv.addEventListener('touchmove',e=>{e.preventDefault();const g=grab(e.touches);if(!g||!tch)return;
+  if(!moved&&Math.hypot(g.x-tch.x0,g.y-tch.y0)<8)return;
+  moved=true;touched=true;tip.style.display='none';
+  if(g.n===tch.n){const [wx,wy]=toW(tch.x,tch.y);if(g.n>1)cam.z=Math.max(0.02,Math.min(3,cam.z*g.d/tch.d));cam.x=wx-g.x/cam.z;cam.y=wy-g.y/cam.z}
+  g.x0=tch.x0;g.y0=tch.y0;tch=g},{passive:false});
+cv.addEventListener('touchend',e=>{e.preventDefault();if(e.touches.length){tch=grab(e.touches);tch.x0=tch.x;tch.y0=tch.y;return}
+  tch=null;if(moved)return;const t=e.changedTouches[0],now=performance.now();
+  if(now-lastTap<300){lastTap=0;touched=false;tip.style.display='none';fit()}else{lastTap=now;pick(t.clientX,t.clientY,24)}},{passive:false});
+cv.addEventListener('touchcancel',()=>{tch=null});
+const step=d=>{document.getElementById('live').checked=false;F=Math.max(0,Math.min(maxF,F+d))};
+document.getElementById('back').onclick=()=>step(-300);document.getElementById('fwd').onclick=()=>step(300);
+document.getElementById('more').onclick=()=>document.body.classList.toggle('opts');
+function tab(t){document.body.dataset.tab=t;for(const b of document.querySelectorAll('#tabs button'))b.classList.toggle('on',b.dataset.t===t);localStorage.setItem('gv_tab',t)}
+document.getElementById('tabs').onclick=e=>{const b=e.target.closest('button');if(b)tab(b.dataset.t)};
+if(['teams','eco','feed'].includes(localStorage.getItem('gv_tab')))tab(localStorage.getItem('gv_tab'));
 cv.onwheel=e=>{e.preventDefault();const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;
   const [wx,wy]=toW(mx,my);cam.z*=Math.exp(-e.deltaY*0.0015);cam.z=Math.max(0.02,Math.min(3,cam.z));cam.x=wx-mx/cam.z;cam.y=wy-my/cam.z};
 cv.ondblclick=()=>fit();
@@ -470,7 +600,8 @@ document.getElementById('slider').oninput=e=>{document.getElementById('live').ch
 window.onkeydown=e=>{if(e.target.tagName==='INPUT'&&e.target.type==='text')return;
   if(e.code==='Space'){e.preventDefault();document.getElementById('play').click()}
   if(e.code==='ArrowRight')F=Math.min(maxF,F+300);if(e.code==='ArrowLeft')F=Math.max(0,F-300)};
-window.onresize=()=>{resize()};
+const small=matchMedia('(max-width:760px),(max-height:500px)');
+new ResizeObserver(()=>{resize();if(small.matches&&!touched)fit()}).observe(document.getElementById('mapbox'));
 
 (async()=>{
   meta=await (await fetch('/meta?g='+G)).json();icons=meta.icons;

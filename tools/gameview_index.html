@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>games</title>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>games</title>
 <style>
 body{margin:0;background:#111;color:#ddd;font:13px/1.4 -apple-system,Helvetica,sans-serif}
 header{padding:10px 14px;border-bottom:1px solid #333;display:flex;gap:10px;align-items:center;position:sticky;top:0;background:#111}
@@ -11,6 +11,21 @@ tr.g{cursor:pointer}tr.g:hover{background:#1d1d1d}
 a.btn,button{background:#243;color:#dfd;border:1px solid #475;border-radius:3px;padding:3px 10px;font:inherit;cursor:pointer;text-decoration:none}button.stop{background:#422;color:#fdd;border-color:#744;padding:1px 8px;margin-left:8px}.err{color:#e55;margin-left:6px}
 .live{color:#4c4;font-weight:600}.A{color:#3b7bff}.B{color:#ff4a3d}.draw{color:#aaa}.softA{color:#3b7bff;opacity:.6;font-style:italic}.softB{color:#ff4a3d;opacity:.6;font-style:italic}.bad{color:#e33}
 td.batch{color:#999}
+@media (max-width:760px){
+ body{font-size:14px;-webkit-text-size-adjust:100%}
+ header{flex-wrap:wrap;gap:8px;z-index:2}header input{order:5;flex:1 1 100%;width:auto;font-size:16px;padding:8px;box-sizing:border-box}
+ a.btn{padding:7px 12px}button.stop{padding:6px 14px}
+ table,tbody{display:block}thead{display:none}
+ tr.g{display:flex;flex-wrap:wrap;gap:2px 12px;padding:10px 14px;border-bottom:1px solid #2a2a2a}
+ tr.g td{border:0;padding:0;white-space:normal;overflow-wrap:anywhere}tr.g td:empty{display:none}
+ tr.g td:nth-child(1){order:0}tr.g td:nth-child(4){order:1;font-weight:600}tr.g td:nth-child(11){order:2;margin-left:auto;color:#999}
+ tr.g td:nth-child(5),tr.g td:nth-child(6){order:3;flex:1 1 100%}
+ tr.g td:nth-child(5)::before{content:'A  ';color:#3b7bff;font-weight:600}tr.g td:nth-child(6)::before{content:'B  ';color:#ff4a3d;font-weight:600}
+ tr.g td:nth-child(8){order:4}tr.g td:nth-child(8)::before{content:'winner ';color:#999}
+ tr.g td:nth-child(9){order:5}tr.g td:nth-child(9)::after{content:' min'}tr.g td:nth-child(10){order:6}
+ tr.g td:nth-child(7){order:7;color:#999}tr.g td:nth-child(7)::before{content:'patch '}
+ tr.g td:nth-child(2),tr.g td:nth-child(3){order:8;color:#888;font-size:12px}
+}
 </style></head><body>
 <header><b>Games</b><input id="q" placeholder="filter: batch, map, AI, name…"><span id="n" style="color:#888"></span><span style="flex:1"></span><a class="btn" href="/new">New match</a></header>
 <table><thead><tr><th></th><th>batch</th><th>game</th><th>map</th><th>A</th><th>B</th><th title="highest local Apex patch in the AI's scripts when the match started">patch</th><th>winner</th><th>min</th><th>end</th><th>when</th></tr></thead><tbody id="rows"></tbody></table>
