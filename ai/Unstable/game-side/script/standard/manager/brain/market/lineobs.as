@@ -18,6 +18,8 @@ array<int> gLoMemoBy;
 
 int gLoAsk = 0, gLoCut = 0, gLoOrders = 0, gLoDefer = 0, gNextLoLog = 0;
 float gLoMin = 1.f;
+int gLoSpillN = 0;
+float gLoSpillSum = 0.f, gLoSpillM = 0.f;
 string gLoLast = "";
 
 bool LineObsOn()
@@ -161,6 +163,8 @@ void LineObsLog()
 		+ " ask=" + gLoAsk + " cut=" + gLoCut
 		+ " minShare=" + formatFloat(gLoMin, "", 0, 3)
 		+ " orders=" + gLoOrders + " defer=" + gLoDefer
+		+ " spillN=" + gLoSpillN + " spillMean=" + formatFloat((gLoSpillN > 0) ? gLoSpillSum / float(gLoSpillN) : 0.f, "", 0, 2)
+		+ " inc=" + int(Eco::MInc()) + " pull=" + int(Eco::MPull())
 		+ " last=" + gLoLast);
 }
 

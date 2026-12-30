@@ -2522,7 +2522,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// team fielded air where the enemy walked in with ground.
 		// A 1v1's lone player is the air lead by default and waits the same (his
 		// 2026-10-03: "we shouldn't be making an air lab early at all").
-		if (!evAir && (dClass == PC_AIR) && (!Air::IsAirLead() || ((Military::AllyCount() <= 1.f) && !LandLocked()))
+		if (!evAir && (dClass == PC_AIR) && !LandLocked() && (!Air::IsAirLead() || (Military::AllyCount() <= 1.f))
 			&& !gEcoRole && !Military::EnemyAfloat() && !AirOnlyOut()
 			&& (Eco::MInc()
 				< ai.GetTunable("apex_air_mandatory_income", TUNE_AIR_MANDATORY_INCOME)))

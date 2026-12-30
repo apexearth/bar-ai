@@ -1914,6 +1914,11 @@ bool EcoRoleActive()
 		gEcoRole = true;
 		return true;
 	}
+	// one tech seat per team: it is the economy seat, and no second seat stands its army down
+	if (TtOnly()) {
+		gEcoRole = TeamTechIsSeat();
+		return gEcoRole;
+	}
 	if (ai.GetTunable("apex_eco_role", TUNE_ECO_ROLE) < 0.5f) {
 		gEcoRole = false;
 		return false;

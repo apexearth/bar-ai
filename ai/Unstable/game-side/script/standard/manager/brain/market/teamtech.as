@@ -91,7 +91,8 @@ bool TtOnly()
 
 bool TtBarred(int d)
 {
-	return TtOnly() && (gTtSeat != ai.teamId) && (gTtLabState < 2) && TtAdvPlant(d);
+	return TtOnly() && (gTtSeat != ai.teamId) && TtAdvPlant(d)
+		&& ((gTtLabState < 2) || (Brain::ShareOf(Brain::ARMY) < Brain::TargetShare(Brain::ARMY)));
 }
 
 bool TeamTechIsSeat()

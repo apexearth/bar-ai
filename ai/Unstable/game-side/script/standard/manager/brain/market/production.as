@@ -4086,13 +4086,20 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		const float mStore = aiEconomyMgr.metal.storage;
 		const float mFill = (mStore > 1.f) ? Eco::MCur() / mStore : 0.f;
 		const float obsSpill = (Eco::MInc() > Eco::MPull()) ? ((mFill < 1.f) ? mFill : 1.f) : 0.f;
+		bool cutAny = false;
 		for (uint ci = 0; ci < candV.length(); ++ci) {
 			const float s0 = LineObsShare(candDef[ci], askTier);
 			const float s = s0 + (1.f - s0) * obsSpill;
+			if (s0 < 1.f)
+				cutAny = true;
 			if (loOn && (s < 1.f)) {
 				obsM += candV[ci] * (1.f - s);
 				candV[ci] *= s;
 			}
+		}
+		if (loOn && cutAny && (obsSpill > 0.f)) {
+			++gLoSpillN;
+			gLoSpillSum += obsSpill;
 		}
 		++gLoOrders;
 		LineObsLog();
