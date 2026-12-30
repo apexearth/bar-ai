@@ -298,7 +298,20 @@ void CBombTask::Update()
 
 	// A path around the AA from here only turns a committed wave in circles.
 	if (committed && utils::is_valid(position)) {
-		Fallback();
+		// by move, not fight: a flier on a fight order turns for and drops on whatever it passes
+		if ((commitMoveAt >= 0) && (frame < commitMoveAt + FRAMES_PER_SEC * 5)) {
+			return;
+		}
+		commitMoveAt = frame;
+		for (CCircuitUnit* unit : units) {
+			if (unit->GetTravelAct() != nullptr) {
+				unit->GetTravelAct()->StateWait();
+			}
+			TRY_UNIT(circuit, unit,
+				unit->CmdMoveTo(position, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60, CCircuitUnit::OrdSrc::ENGAGE);
+				unit->CmdWantedSpeed(lowestSpeed);
+			)
+		}
 		return;
 	}
 

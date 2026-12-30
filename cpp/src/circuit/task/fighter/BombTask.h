@@ -81,6 +81,7 @@ private:
 
 	// Past the point where going home costs more AA than reaching the cell.
 	bool committed = false;
+	int commitMoveAt = -1;
 	bool spent = false;  // committed, and the cell has nothing left to bomb
 	springai::AIFloat3 commitPos;
 	float commitR = 0.f;
