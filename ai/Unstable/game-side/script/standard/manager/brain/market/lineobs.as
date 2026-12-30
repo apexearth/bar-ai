@@ -165,6 +165,7 @@ void LineObsLog()
 		+ " orders=" + gLoOrders + " defer=" + gLoDefer
 		+ " spillN=" + gLoSpillN + " spillMean=" + formatFloat((gLoSpillN > 0) ? gLoSpillSum / float(gLoSpillN) : 0.f, "", 0, 2)
 		+ " inc=" + int(Eco::MInc()) + " pull=" + int(Eco::MPull())
+		+ " spamAsk=" + gSpamAsk + " spamYield=" + gSpamYield
 		+ " last=" + gLoLast);
 }
 

@@ -1899,8 +1899,27 @@ CCircuitDef@ ConOrderFor(CCircuitUnit@ fac, int line, int slot)
 	if ((own !is null) && (Catalog::gRezzer[int(own.id)] || Catalog::gBuilder[int(own.id)])
 		&& !OtherPlantMakes(fac, int(own.id)))
 		return own;
+	// FODDER DRAWS WHAT THE BETTER LINES LEAVE. Ordered flat out it took metal from the T2 lines whenever metal bound:
+	// minutes 16-24 of a 4v4 37-43% of army metal went to T1 fodder while the enemy built none. It keeps the share an
+	// outclassed unit keeps (LineObsShare), whole while the bank spills.
+	if (LineObsOn() && (ai.GetTunable("apex_spam_priced", TUNE_SPAM_PRICED) > 0.f)) {
+		const float s0 = LineObsShare(int(sp.id), 1);
+		const float mStore = aiEconomyMgr.metal.storage;
+		const float mFill = (mStore > 1.f) ? Eco::MCur() / mStore : 0.f;
+		const float spill = (Eco::MInc() > Eco::MPull()) ? ((mFill < 1.f) ? mFill : 1.f) : 0.f;
+		const float s = s0 + (1.f - s0) * spill;
+		uint h = uint(ai.frame) * 2654435761 + uint(fac.id) * 40503 + uint(slot) * 2246822519;
+		h ^= (h >> 13);
+		++gSpamAsk;
+		if (float(h % 10000) / 10000.f >= s) {
+			++gSpamYield;
+			gNoOrder = "spam-yield";
+			return null;
+		}
+	}
 	return sp;
 }
+int gSpamAsk = 0, gSpamYield = 0;
 
 // Another standing plant of ours makes what `own` is (a rez bot, or a constructor of its tier or lower): the spam lab
 // is not the only source (12-09 Altored: the vehicle plant made 41 constructors from minute 15 while the spam lab

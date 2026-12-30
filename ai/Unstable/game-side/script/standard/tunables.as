@@ -1938,6 +1938,7 @@ const float TUNE_AIR_FULL_LOSS = 0.f; // [toggle 0/1] air/nnair.as NaEval: a bom
 const float TUNE_WING_RULE = 1.f;    // apex-patch (local): on, so the net cannot send bombers on a strike the rule prices as losing. ACCEPTED: bombers may wait at home longer. Was: [toggle 0/1] air/nnair.as NaDecide: the net may not turn the bomber rule's WAIT into GO (his 11-07)
 const float TUNE_AIR_HOLD_HOME = 1.f; // [toggle 0/1] air/update.as HoldHome: a held strike plane away from home with no orders flies home
 const float TUNE_SPAM_SUICIDAL = 1.f;
+const float TUNE_SPAM_PRICED = 1.f;   // [toggle 0/1] production.as: late fodder is ordered at the share the better lines leave, whole while the bank spills
 
 // [seconds] -- A stuck unit already asked for unblocking is not re-asked for
 //   this long.
