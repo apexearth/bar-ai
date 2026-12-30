@@ -484,12 +484,21 @@ int NavHullDef()
 bool gNavLead = false;
 int gNavLeadAt = -999999;
 
+// Water this seat can put a yard in: a seat cut off on dry ground has none to take, and held to water plants only
+// it built no plant at all (a walled start on a hills map, 16 minutes).
+bool OwnShore()
+{
+	const int sd = NavShipyardDef();
+	return (sd > 0) && MapHasWater() && Builder::gHomeSet
+		&& OnMap(WetPlantSite(Catalog::Def(sd), Builder::gHomePos));
+}
+
 bool NavalLead()
 {
 	if (ai.frame < gNavLeadAt + 10 * SECOND)
 		return gNavLead;
 	gNavLeadAt = ai.frame;
-	if (LandLocked()) {
+	if (LandLocked() && OwnShore()) {
 		gNavLead = true;
 		return gNavLead;
 	}
@@ -2480,17 +2489,17 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// that makes one before any other land plant.
 		if ((dClass == PC_LAND) && MapHasWater() && NavalLead()
 			&& (OwnedWaterPlants() == 0) && !OwnWaterCon() && !PlantMakesWaterCon(d))
-			continue;
+			{ PlantSkipNote(unit, d, "watercon"); continue; }
 		// Hovers AND ships (his call 2026-09-28): once a yard stands, the next
 		// land plant is the hover lab, whose cons build the land economy too.
 		if (LandLocked() && (OwnedWaterPlants() > 0) && (OwnedCrosserPlants() == 0)
 			&& (dClass == PC_LAND) && !CrosserLine(d))
-			continue;
+			{ PlantSkipNote(unit, d, "hoverfirst"); continue; }
 		// Cut off from the enemy, the first plant is a way onto the water: a
 		// yard or a hover lab (his standing call, restated 2026-09-28).
-		if (LandLocked() && (Factory::gFacUnits.length() == 0) && !AnyPlantInFlight()
+		if (LandLocked() && OwnShore() && (Factory::gFacUnits.length() == 0) && !AnyPlantInFlight()
 			&& (dClass != PC_WATER) && !CrosserLine(d))
-			continue;
+			{ PlantSkipNote(unit, d, "cutoff"); continue; }
 		// An air line for a player who is neither the air lead nor the eco
 		// seat waits for his mandatory-air income, the same bar the air
 		// mandate keeps: this market bought one at 30 income for half a
