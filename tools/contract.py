@@ -67,7 +67,7 @@ class Seat:
         self.con_killed: list[tuple[int, str, float, float, float]] = []  # (frame, unit, x, z, cost), mobile builders an enemy killed
 
 
-KEEP = ("dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
+KEEP = ("front-line t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
         "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
@@ -544,6 +544,39 @@ def first_plant_standing_minute(s: Seat):
     done = [f for f, b in s.lines["latency "] if (m := LAT_DONE.match(b))
             and (BASIC_PLANT.match(m.group(1)) or HOVER_PLANT.match(m.group(1)))]
     return min(done) / 1800.0 if done else 5.0
+
+
+FRONT_STAND = re.compile(r"stand=(-?\d+),(-?\d+)")
+
+
+def front_line_in_own_base(s: Seat):
+    """The army waits, and falls back, on the front line, so that line belongs near the middle of the map between where
+    the two sides really started. Share of samples from minute 3 on where the seat's post stands in the quarter of the
+    way nearest our own starts; 1 when a seat that priced its plants never had a front line, None without either."""
+    ours = [x.start for x in [s, *s.mates] if x.start]
+    theirs = [x.start for x in s.foes if x.start]
+    if not ours or not theirs:
+        return None
+    pts = [tuple(map(float, m.groups())) for f, b in s.lines["front-line t="] if f >= 5400 and (m := FRONT_STAND.search(b))]
+    if not pts:
+        return 1.0 if s.lines["prodrank fac="] else None
+    ox, oz = (sum(p[i] for p in ours) / len(ours) for i in (0, 1))
+    fx, fz = (sum(p[i] for p in theirs) / len(theirs) for i in (0, 1))
+    dx, dz = fx - ox, fz - oz
+    way = max(dx * dx + dz * dz, 1.0)
+    return sum(((x - ox) * dx + (z - oz) * dz) / way < 0.25 for x, z in pts) / len(pts)
+
+
+ARRIVE = re.compile(r" n=(\d+) .*near=([\d.]+) .*with=(\d+)")
+
+
+def attacks_arriving_apart(s: Seat):
+    """An attack forms up and arrives together; units that reach the enemy one after another are killed one by one.
+    Share of first contacts where a unit came alone, or under 0.7 of the squad's metal was up with its leader."""
+    hits = [m for _f, b in s.lines["atk-arrive t="] if (m := ARRIVE.search(b))]
+    if not hits:
+        return None
+    return sum((int(m[1]) == 1 and int(m[3]) == 0) or float(m[2]) < 0.7 for m in hits) / len(hits)
 
 
 def no_aa_when_air_came(s: Seat):
@@ -4262,6 +4295,8 @@ CHECKS = [
     ("basic plants framed by minute 6", basic_plants_by_6, "mean", 0.25, None),
     ("seats whose first plant is a hover platform", first_plant_is_hover, "mean", 0.10, None),
     ("minute the first plant stood", first_plant_standing_minute, "mean", 0.3, 1.0),
+    ("front line standing in our own base", front_line_in_own_base, "mean", 0.10, 0.10),
+    ("attacks arriving a few units at a time", attacks_arriving_apart, "mean", 0.10, 0.30),
     ("minutes with no radar standing (share of 3-25)", no_radar_share, "mean", 0.10, 0.0),
     ("plants of ours sent for reclaim", plant_reclaims, "mean", 0.25, None),
     ("buildings reclaimed and started again within 5 minutes", reclaimed_then_rebuilt, "mean", 1.0, None),

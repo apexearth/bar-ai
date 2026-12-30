@@ -66,19 +66,81 @@ CSetupManager::CSetupManager(CCircuitAI* circuit, CSetupData* setupData)
 	circuit->GetScheduler()->RunJobEvery(findStart, 1, 0, "findStart");
 }
 
+// A hosted game's boxes need not be where the sides start: two gave top and bottom for sides that stood left and right,
+// and the whole map for one side. The front line then ran through our own base, or did not exist (12-30).
+const std::vector<utils::SBox>& CSetupManager::GetEnemyBoxes() const
+{
+	const int frame = circuit->GetLastFrame();
+	if ((enemyBoxesAt >= 0) && (frame < enemyBoxesAt + FRAMES_PER_SEC * 5)) {
+		return enemyBoxes;
+	}
+	enemyBoxesAt = std::max(frame, 0);
+	enemyBoxes.clear();
+	const int myAlly = setupData->FindAllyTeamOf(circuit->GetTeamId());
+	const utils::SBox* own = nullptr;
+	for (const auto& kv : setupData->GetStartBoxes()) {
+		if (kv.first == myAlly) {
+			own = &kv.second.GetBox();
+		} else {
+			enemyBoxes.push_back(kv.second.GetBox());
+		}
+	}
+	float x0 = std::numeric_limits<float>::max(), z0 = x0, x1 = -1.f, z1 = -1.f, sx = 0.f, sz = 0.f;
+	int n = 0;
+	if (circuit->GetAllyTeam() != nullptr) {
+		for (int t : circuit->GetAllyTeam()->GetTeamIds()) {
+			const float x = circuit->ReadTeamValue(t, "homex", -1.f), z = circuit->ReadTeamValue(t, "homez", -1.f);
+			if ((x < 0.f) || (z < 0.f)) {
+				continue;
+			}
+			x0 = std::min(x0, x); x1 = std::max(x1, x);
+			z0 = std::min(z0, z); z1 = std::max(z1, z);
+			sx += x; sz += z;
+			++n;
+		}
+	}
+	int kind = 0;
+	if ((n > 0) && !enemyBoxes.empty()) {
+		constexpr float SLACK = 600.f;
+		sx /= n; sz /= n;
+		if ((own != nullptr) && ((sx < own->left - SLACK) || (sx > own->right + SLACK) || (sz < own->top - SLACK) || (sz > own->bottom + SLACK))) {
+			kind = 1;
+		}
+		for (const utils::SBox& b : enemyBoxes) {
+			if ((own != nullptr) && (std::min(b.right, own->right) - std::max(b.left, own->left) > SLACK)
+				&& (std::min(b.bottom, own->bottom) - std::max(b.top, own->top) > SLACK))
+			{
+				kind = 2;
+			}
+		}
+		if (kind > 0) {
+			const float W = CTerrainManager::GetTerrainWidth(), H = CTerrainManager::GetTerrainHeight();
+			utils::SBox m = enemyBoxes.front();
+			m.left = std::max(W - x1 - SLACK, 0.f);
+			m.right = std::min(W - x0 + SLACK, W);
+			m.top = std::max(H - z1 - SLACK, 0.f);
+			m.bottom = std::min(H - z0 + SLACK, H);
+			enemyBoxes.assign(1, m);
+		}
+	}
+	if (kind != enemyBoxesKind) {
+		enemyBoxesKind = kind;
+		circuit->LOG("apex: enemy-box t=%i f=%i kind=%s homes=%i mean=%.0f,%.0f box=%.0f..%.0f,%.0f..%.0f", circuit->GetTeamId(), frame,
+				(kind == 0) ? "box" : (kind == 1) ? "mirror-outside" : "mirror-overlap", n, sx, sz,
+				enemyBoxes.empty() ? -1.f : enemyBoxes[0].left, enemyBoxes.empty() ? -1.f : enemyBoxes[0].right,
+				enemyBoxes.empty() ? -1.f : enemyBoxes[0].top, enemyBoxes.empty() ? -1.f : enemyBoxes[0].bottom);
+	}
+	return enemyBoxes;
+}
+
 AIFloat3 CSetupManager::GetEnemyBoxCentre() const
 {
 	if (foeBase.x >= 0.f) {
 		return foeBase;
 	}
-	const int myAlly = setupData->FindAllyTeamOf(circuit->GetTeamId());
 	AIFloat3 sum(ZeroVector);
 	int n = 0;
-	for (const auto& kv : setupData->GetStartBoxes()) {
-		if (kv.first == myAlly) {
-			continue;
-		}
-		const utils::SBox& b = kv.second.GetBox();
+	for (const utils::SBox& b : GetEnemyBoxes()) {
 		sum.x += 0.5f * (b.left + b.right);
 		sum.z += 0.5f * (b.top + b.bottom);
 		++n;
@@ -91,14 +153,9 @@ AIFloat3 CSetupManager::GetEnemyBoxCentre() const
 
 AIFloat3 CSetupManager::GetNearestEnemyBoxCentre(const AIFloat3& pos) const
 {
-	const int myAlly = setupData->FindAllyTeamOf(circuit->GetTeamId());
 	AIFloat3 best(-1.f, 0.f, -1.f);
 	float bestD = std::numeric_limits<float>::max();
-	for (const auto& kv : setupData->GetStartBoxes()) {
-		if (kv.first == myAlly) {
-			continue;
-		}
-		const utils::SBox& b = kv.second.GetBox();
+	for (const utils::SBox& b : GetEnemyBoxes()) {
 		const AIFloat3 c(0.5f * (b.left + b.right), 0.f, 0.5f * (b.top + b.bottom));
 		const float d = c.SqDistance2D(pos);
 		if (d < bestD) {
@@ -111,13 +168,8 @@ AIFloat3 CSetupManager::GetNearestEnemyBoxCentre(const AIFloat3& pos) const
 
 bool CSetupManager::GetNearestEnemyBox(const AIFloat3& pos, float& left, float& right, float& top, float& bottom) const
 {
-	const int myAlly = setupData->FindAllyTeamOf(circuit->GetTeamId());
 	float bestD = std::numeric_limits<float>::max();
-	for (const auto& kv : setupData->GetStartBoxes()) {
-		if (kv.first == myAlly) {
-			continue;
-		}
-		const utils::SBox& b = kv.second.GetBox();
+	for (const utils::SBox& b : GetEnemyBoxes()) {
 		const AIFloat3 c(0.5f * (b.left + b.right), 0.f, 0.5f * (b.top + b.bottom));
 		const float d = c.SqDistance2D(pos);
 		if (d < bestD) {
