@@ -29,3 +29,24 @@ Three builds (p56 / p57 / p58) agree, so one line each:
 In the lab's draw the constructor is cut and the resurrection bot carries about 1% of the weight (`prodrank` at
 minute 2.9: armck cut, armrectr 9,070 against armpw 629,973), so both are ordered by a path ahead of the draw. That
 path is where to look first.
+
+## Where the constructors come from, and what the lab is short of (three PC games, then 64 Mac seats)
+
+- Every early constructor is a forced order ahead of the lab's draw: 144 by the constructor floor and 12 as the first
+  hand of a kind, 1 through the draw, minutes 0-10 over three games. The split that weighs the army's shortfall
+  against the hands' (`prod-split`) never ran before minute 10: it reads the army against its share divided by the
+  constructor head's multiplier (5.5-7), about 5% of spend.
+- By the seats' own ledger the army took 0.16-0.29 of spend through minute 10 against a 0.33 target; the economy
+  0.32-0.58 against 0.27. BARb puts 33% of what it spends into army (4.7k of 14.3k by minute 10), we put 21% (3.3k of
+  15.6k).
+- The lab works alone. Ours against BARb over 64 seats: first nano turret at minute 6.1 (quartiles 4.9-8.2, 12 seats
+  none by minute 10) against 4.3 (3.9-5.1); constructors within 400 of the first lab 2.4 against 3.3. Our metal bank
+  climbs 444 -> 1,131 (78% of storage) from minute 2 to 6 with energy 82-94% full; the plan's draw falls to half its
+  feed over minutes 4-6. BARb banks as much metal but spends its energy (33-49% full at minutes 2-4).
+- What the few hands do meanwhile, one seat, minutes 2-6.5: 8 light towers, a radar, 4 solars, 4 extractors, an
+  advanced solar, a converter, an advanced lab; the turret at minute 5.4.
+- If builders took BARb's 28% of plant output for our 46%, the same lab time gives 4.4k of army by minute 10 for
+  3.3k (BARb 4.7k).
+
+First change under test (branch `exp-nanohands`): a turret beside a lab making owed constructors is priced for the
+hand-time it saves, as a hand guarding that lab already is. Not yet run.
