@@ -49,6 +49,13 @@ float gUsSparedM = 0.f;
 int gUsSiteDoor = 0;  // nano/converter cells refused for a ground plant's door lane past the old depth
 int gUsSiteCut = 0;   // ...for splitting the open ground around them
 array<Id> gUsSelfDAsked;
+Id gUsSparedLast = -1;
+void UsAsked(Id id)
+{
+	gUsSelfDAsked.insertLast(id);
+	if (gUsSelfDAsked.length() > 64)
+		gUsSelfDAsked.removeAt(0);
+}
 int gUsStatAt = 241;   // phase offset off the other minute lines
 
 void UsAdd(const AIFloat3& in at)
@@ -402,13 +409,11 @@ void UnstickSelfD(uint i)
 	const float ageS = float(ai.frame - gPenVerdictAt[i]) / float(SECOND);
 	if (trapped * ageS / hz <= wd.costM)
 		return;
-	gUsSelfDAsked.insertLast(wall.id);
-	if (gUsSelfDAsked.length() > 64)
-		gUsSelfDAsked.removeAt(0);
 	// EAT IT, DO NOT BLOW IT (his 10-31): turrets in reach take the wall with no blast and the metal back
 	const AIFloat3 wp = wall.GetPos(ai.frame);
 	const int eaters = Brain::NanosEat(wall, 1);
 	if (eaters > 0) {
+		UsAsked(wall.id);
 		++gUsEaten;
 		AiLog(Factory::T() + "apex: unstick-eat " + wd.GetName() + " #" + wall.id + " turrets=" + eaters
 			+ " cost=" + int(wd.costM) + " trapped=" + int(trapped) + " at=" + int(wp.x) + "," + int(wp.z));
@@ -418,6 +423,9 @@ void UnstickSelfD(uint i)
 	// what it would wreck of ours and our allies' is part of the wall's price
 	const float hurt = SelfDHurtM(wall, wp);
 	if (trapped * ageS / hz <= wd.costM + hurt) {
+		if (gUsSparedLast == wall.id)
+			return;
+		gUsSparedLast = wall.id;
 		++gUsSpared;
 		gUsSparedM += hurt;
 		AiLog(Factory::T() + "apex: unstick-spared " + wd.GetName() + " #" + wall.id + " cost=" + int(wd.costM)
@@ -425,6 +433,7 @@ void UnstickSelfD(uint i)
 			+ "," + int(wp.z));
 		return;
 	}
+	UsAsked(wall.id);
 	wall.SelfDestruct(true);
 	++gUsSelfD;
 	gUsSelfDM += wd.costM;

@@ -29,3 +29,18 @@ two seeds). Contract row: "minute the first plant stood" (2.33-2.85 on the old g
 Still open on this start: a plant job held with no engine order and dropped after 10-20 s (one seat lost 4 min), a
 commander penned by its own two solars for over a minute, a solar built where the commander stood while the planner
 read its project failed. Not yet reproduced on a start with no spot near.
+
+## 12-29: the lost plant jobs, traced (three removers, not one)
+
+- Late order lays a stray frame: an extractor order still in flight lands after the commander is on the plant job;
+  the frame is not the plant's, so `BuilderManager.cpp:581-595` reads it as lost and reassigns him to it with no log
+  line. Fix is C++: finish the frame as a repair job and keep the plant, and label the reassign.
+- Stuck watch aborts the plant (`stuck.as:160`, "no engine order, re-electing"), 10 s after the start, three times
+  on one seat. Why the engine holds no order is not known; the same commanders needed a build re-send on the solar
+  before. Needs a game with `apex_task_trace=1`.
+- A lone commander's small energy job is moved to where he stands (`EnergyTask.cpp:87-107`, stock), ignoring the
+  site the planner priced; two solars moved this way penned one commander in. The planner then reads such a project
+  as failed (done is counted within 96 of the asked spot only; `planner.as:4938`), though the building stands.
+- A wall that pens a unit is asked about once: the id was recorded before the blast-damage verdict, so a spared
+  solar was never weighed again as the wait grew. Fixed in the script (`unstick.as`), not yet run in a game.
+- Still unpriced: a penned commander is charged his own metal over 300 s, not the plant he owes.
