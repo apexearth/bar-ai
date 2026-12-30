@@ -91,7 +91,7 @@ bool TtOnly()
 
 bool TtBarred(int d)
 {
-	return TtOnly() && (gTtSeat != ai.teamId) && TtAdvPlant(d);
+	return TtOnly() && (gTtSeat != ai.teamId) && (gTtLabState < 2) && TtAdvPlant(d);
 }
 
 bool TeamTechIsSeat()
