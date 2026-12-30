@@ -36,3 +36,15 @@ winds on the same ground, which pay no such charge. 9 of 96 Isthmus seats are re
 
 Start side on Comet: with the same code, army at minute 20 is 36k v 22k from one side and 32k v 37k from the other. All
 16 older PC games were from the first side, so comparisons must hold the side fixed.
+
+## The army target read under the army held, fixed 12-30
+
+On a map with water the naval lead seats keep 75% of the army target for ships. The land labs took that share off the
+whole target, which is the army held plus what is still owed, so it read under the army standing and they ordered
+nothing: 44% of land lab decisions after minute 8, about 5 of 8 seats a game, 91% of them in seats with no yard; 5 of 29
+finished gantries never started a unit (12 Isthmus games). Now the share comes off what is still owed, and only once a
+yard stands. Contract row "land factory told enough army, target under the army held".
+
+Four games, sides alternating, against the 12 before: our army at minute 20 77, 83, 86, 83k (mean 82k) against 46-70k
+(mean 57k); BARb's 78k against 87k. At minute 16 51k against BARb's 28k. Metal income at minute 20 766 against 703.
+Comet has no water and is not touched. T3 finished in minutes 16-24 is still 20k against 46k.

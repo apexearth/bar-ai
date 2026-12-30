@@ -508,6 +508,19 @@ float WaterMapShare()
 	return (share > 0.f) ? share : 0.f;
 }
 
+// A water plant of ours stands: until one does, no line can spend the fleet's share.
+bool OwnYardStands()
+{
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		const int d = own[i];
+		if ((gOwnCount[uint(d)] > 0) && !Catalog::gMobile[d] && (Catalog::gBuildsList[d].length() > 0)
+				&& (PlantClass(d) == PC_WATER))
+			return true;
+	}
+	return false;
+}
+
 bool IsNavyDef(int d)
 {
 	return Catalog::gFloater[d] || Catalog::gSub[d];

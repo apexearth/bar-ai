@@ -2023,10 +2023,15 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				armyT0 = ArmyTargetFull() * navyShare;
 				armyVal0 = NavyValue();
 			} else {
-				armyT0 *= 1.f - navyShare;
+				// THE FLEET'S SHARE COMES OUT OF THE ARMY STILL TO BUILD, NOT THE ARMY STANDING, and only once a yard can
+				// spend it: the target is what we hold plus what is owed, and a quarter of the whole read under what stood in
+				// 44% of the land labs' decisions, nine in ten with no yard; finished gantries ordered nothing at 66 m/s
+				// (Supreme Isthmus 8v8, 12 games, 12-30)
+				const float owed = armyT0 - armyVal0;
 				armyVal0 -= NavyValue();
 				if (armyVal0 < 0.f)
 					armyVal0 = 0.f;
+				armyT0 = armyVal0 + owed * (OwnYardStands() ? (1.f - navyShare) : 1.f);
 			}
 		}
 	}

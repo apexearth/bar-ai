@@ -4239,6 +4239,17 @@ def raid_seconds_in_base(s: Seat):
     return sum(1 for v in n.values() if v >= 5) * step / 30.0
 
 
+PRODRANK_ARMY = re.compile(r"^prodrank fac=(?:arm|cor|leg)(?:lab|vp|alab|avp|gant|gantuw) .* aT=(-?\d+) aV=(-?\d+) ")
+
+
+def army_target_under_held(s: Seat):
+    """A finished land factory stands idle because the army target reads lower than the army the seat already has.
+    Share of the seat's land factory decisions after minute 8 where it did; None under five decisions."""
+    v = [int(m.group(1)) < int(m.group(2)) - 1 for f, b in s.lines["prodrank fac="]
+         if f > 8 * 1800 and (m := PRODRANK_ARMY.search(b))]
+    return sum(v) / len(v) if len(v) >= 5 else None
+
+
 NOT_ARMY = re.compile(r"^(arm|cor|leg)(com\w*|c[kvash]|cs|csa|ac[kvasbu]\w*|necro|rectr|rezsub|mlv|mls|fast|fark|freaker|consul|decoy\w*|"
                       r"spy|eyes|vader|roach|sktl|fmkr|vrad|srad|mark|seer|jamt|eter|aser|spybot|fink|peep|fav)$")
 
@@ -4266,6 +4277,7 @@ def army_never_leaves_home(s: Seat):
 
 
 CHECKS = [
+    ("land factory told enough army, target under the army held", army_target_under_held, "mean", 0.05, 0.15),
     ("army units that never leave home, made min 8-16", army_never_leaves_home, "mean", 0.10, None),
     ("raid seconds in our base, min 4-20", raid_seconds_in_base, "mean", 10.0, None),
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
