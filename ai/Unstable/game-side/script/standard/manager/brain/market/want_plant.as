@@ -2665,6 +2665,18 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		float prodOwn = evAir ? Air::EvPlantProdYield(d, fillS0)
 				: (padCopy ? (cFeed * padWorth + reRoute) * pipe : prodHalf * ((firstBest > 0.f) ? (BestLineUnitWorth(d) / firstBest) : 1.f))
 					* FoeTierPlantMul(d) * LineTerrainMul(d) * TeamLineMul(d) * RecordLineMul(d) * TeamFrontMul(d);
+		// WHAT A LINE FIELDS IS WORTH WHAT REACHES THEM. A seat no walking line leaves priced its bot lab's army at
+		// 0.88 and its air plant's at nothing once the constructors were covered: six of eight cut-off seats stood a
+		// bot lab whose every unit was refused for reach, and no air plant by minute 12 (Kings Assault 8v8, 12-30)
+		if (LandLocked()) {
+			if (evAir) {
+				const float asLine = prodHalf * ((firstBest > 0.f) ? (BestLineUnitWorth(d) / firstBest) : 1.f) * FoeTierPlantMul(d);
+				if (asLine > prodOwn)
+					prodOwn = asLine;
+			} else if (!LineReaches(d)) {
+				prodOwn = 0.f;
+			}
+		}
 		// A LINE WE CANNOT FEED ADDS NO THROUGHPUT, air too (his 10-19: "we still build the second T2 plant too
 		// early... I'd never do that until I have multiple fusion alive with energy converters"). The ground
 		// half is already capped at the metal nothing spends (prodTerm above); the air yield was not. Converted
