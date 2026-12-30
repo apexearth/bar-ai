@@ -767,6 +767,7 @@ int gNextPadCopyLog = 0;
 int gNextPlantLiftLog = 0;
 int gNextAdvCopyLog = 0;
 int gNextPlantCandLog = 0;
+int gNextPlantZeroLog = 0;
 int gNextAirPlantDropLog = 0;
 int gPlantHalvesNext = 0, gPlantHalvesAt = -1;
 int gNextWetReachLog = 0;
@@ -2324,8 +2325,13 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 	const float structInc = ((gIncEma > 0.f) ? gIncEma : Eco::MInc())
 			+ OverflowM();
 	const int supported = 1 + int(structInc / ((per > 1.f) ? per : 50.f));
-	const bool overLine = (Factory::gFactoryCount
-			+ Requests::LiveCountOf(int(Task::BuildType::FACTORY)) >= supported);
+	// Test mode's army seats: another line is fed when the army's share of income is more than the standing and
+	// coming lines can lathe, not at a fixed income per line (one basic lab turns 2-5 m/s into army; at 50 m/s a line
+	// the second lab came at minute 8 with the bank full from minute 3).
+	const bool overLine = (TtOnly() && !TeamTechIsSeat())
+			? (gPnArmyNeed <= gPnArmyCapFull)
+			: (Factory::gFactoryCount
+				+ Requests::LiveCountOf(int(Task::BuildType::FACTORY)) >= supported);
 	// ...except the FIRST way into the water. A shipyard is not a second copy
 	// of a land line -- it is the only production that reaches water mexes and
 	// the water half of the map, so owning a T1 lab must not price it out
@@ -2456,7 +2462,9 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		}
 		const int dClass = PlantClass(d);
 		if (StrikeHoldsPlant(d))
-			continue;   // his 10-24: no air lab in a rush; "stop making factories and just build army from what you have"
+			continue;
+		if (TtBarred(d))
+			{ PlantSkipNote(unit, d, "onet2"); continue; }   // his 10-24: no air lab in a rush; "stop making factories and just build army from what you have"
 		const bool evAir = evOn && (dClass == PC_AIR);
 		if ((anOwed > 0) && ((d != anOwed) || !anMine))
 			{ PlantSkipNote(unit, d, "an-first"); continue; }   // the owed anti-nuke plant first
@@ -2630,12 +2638,20 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		const float claimMul = hands ? ClaimRateMul(d, uid) : 1.f;
 		const float conHalf = (dominated || overD) ? 0.f
 				: ((pipeT + expTerm) * rateMul * claimMul * TeamTechMul(d, true) * (hands ? HandsExcess(d, bestCon) : 1.f));
+		// the income the plan withholds from the constructors for the army, past what the lines can lathe, is metal a
+		// new line draws: priced only on metal nobody asked for, a copy read nothing while the constructors asked for
+		// twice the income and the one lab took its slice of it
+		const float held = (TtOnly() && !TeamTechIsSeat() && (gPnArmyNeed > gPnArmyCapFull)) ? (gPnArmyNeed - gPnArmyCapFull) : 0.f;
 		float cFeed = (cThr < spareFeed) ? cThr : spareFeed;
 		if (cFeed > gapLeft)
 			cFeed = gapLeft;
+		if ((cFeed < held) && (held <= cThr))
+			cFeed = held;
+		else if (cFeed < cThr && held > cThr)
+			cFeed = cThr;
 		// A copy's pad and hands build only what free metal feeds them: the spare rate averages surpluses and reads
 		// 34 m/s on a seat spending 165 m/s over its income with 374 banked.
-		const float freeM = FreeMetalFlow();
+		const float freeM = (FreeMetalFlow() < held) ? held : FreeMetalFlow();
 		if (cFeed > freeM)
 			cFeed = freeM;
 		if (cFeed < 0.f)
@@ -2699,8 +2715,21 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 				+ " air=" + (evAir ? 1 : 0) + ") front=" + NnF(TeamFrontMul(d), 2) + " gain=" + NnF(gain, 3)
 				+ " aGap=" + int(aGap) + " lifeM=" + NnF(PlantLifeMInc(), 1));
 		}
-		if (gain <= 0.05f)
-			{ PlantSkipNote(unit, d, "s2060"); continue; }
+		if (gain <= 0.05f) {
+			if ((dClass == PC_LAND) && (ai.frame >= gNextPlantZeroLog)) {
+				gNextPlantZeroLog = ai.frame + 20 * SECOND;
+				AiLog(Factory::T() + "apex: plant-zero t=" + ai.teamId + " " + Catalog::Def(d).GetName()
+					+ " con=" + NnF(conHalf, 3) + " pipeT=" + NnF(pipeT, 3) + " exp=" + NnF(expTerm, 3)
+					+ " dom=" + (dominated ? 1 : 0) + " overD=" + (overD ? 1 : 0) + " hands=" + (hands ? 1 : 0)
+					+ " prod=" + NnF(prodOwn, 3) + " copy=" + (padCopy ? 1 : 0) + " cThr=" + NnF(cThr, 2)
+					+ " cFeed=" + NnF(cFeed, 2) + " spare=" + NnF(spareFeed, 2) + " gapLeft=" + NnF(gapLeft, 2)
+					+ " free=" + NnF(freeM, 2) + " padW=" + NnF(padWorth, 2) + " pipe=" + NnF(pipe, 2)
+					+ " prodHalf=" + NnF(prodHalf, 2) + " aGap=" + int(aGap) + " bank=" + int(Eco::MCur())
+					+ " inc=" + NnF(Eco::MInc(), 1) + " pull=" + NnF(Eco::MPull(), 1) + " fac=" + Factory::gFactoryCount);
+			}
+			PlantSkipNote(unit, d, "s2060");
+			continue;
+		}
 		// A DUPLICATE line is only parallel capacity: value divides per
 		// copy owned (watched: T1 air labs multiplying). And a plant whose
 		// cons reach the extraction ceiling outranks a T1 copy -- "we want

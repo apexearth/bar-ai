@@ -760,7 +760,7 @@ Want@ ProposeTech(CCircuitUnit@ unit)
 			continue;
 		if (Requests::LiveOfDef(Catalog::Def(d)))
 			continue;   // this def is already requested: help it, not double it
-		if (DuelAirTechHeld(d))
+		if (DuelAirTechHeld(d) || TtBarred(d))
 			continue;
 		// HIS RULING, same law as ProposePlant's copy-zero: a tech plant we
 		// already run unlocks nothing, and its throughput is the nano's job.

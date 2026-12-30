@@ -131,10 +131,14 @@ float RawBase(Cat c)
 {
 	if (c == ARMY) {
 		const float ov = ShareOverride("apex_share_army");
+		if ((ov < 0.f) && Market::TtOnly())
+			return Market::TeamTechIsSeat() ? 3.f : 10.f;
 		return (ov >= 0.f) ? ov : CurveAt(Targets::SPEND_ARMY);
 	}
 	if (c == DEFENCE) {
 		const float ov = ShareOverride("apex_share_defence");
+		if ((ov < 0.f) && Market::TtOnly() && !Market::TeamTechIsSeat())
+			return 1.f;
 		return (ov >= 0.f) ? ov : CurveAt(Targets::SPEND_DEFENCE);
 	}
 	if (c == AIRDEF) {
@@ -143,6 +147,8 @@ float RawBase(Cat c)
 	}
 	if (c == ECONOMY) {
 		const float ov = ShareOverride("apex_share_economy");
+		if ((ov < 0.f) && Market::TtOnly() && !Market::TeamTechIsSeat())
+			return 3.f;
 		return (ov >= 0.f) ? ov : CurveAt(Targets::SPEND_ECONOMY);
 	}
 	const float ov = ShareOverride("apex_share_buildpower");
@@ -255,10 +261,11 @@ float BudgetMult(Cat c)
 	// the ranking between them is unchanged because they all scale together.
 	const float have = ShareOf(c);
 	const float mult = target / ((have > 0.001f) ? have : 0.001f);
-	if (mult > BUDGET_MAX)
-		return BUDGET_MAX;
-	if (mult < BUDGET_MIN)
-		return BUDGET_MIN;
+	const bool wide = Market::TtOnly() && !Market::TeamTechIsSeat();
+	if (mult > (wide ? 4.f : BUDGET_MAX))
+		return wide ? 4.f : BUDGET_MAX;
+	if (mult < (wide ? 0.05f : BUDGET_MIN))
+		return wide ? 0.05f : BUDGET_MIN;
 	return mult;
 }
 
@@ -309,10 +316,11 @@ float BudgetHoldMult(Cat c)
 		tot += gBdhOrd[i];
 	const float have = (tot > 1.f) ? (gSpent[c] + gBdhOrd[c]) / tot : 0.f;
 	const float mult = target / ((have > 0.001f) ? have : 0.001f);
-	if (mult > BUDGET_MAX)
-		return BUDGET_MAX;
-	if (mult < BUDGET_MIN)
-		return BUDGET_MIN;
+	const bool wide = Market::TtOnly() && !Market::TeamTechIsSeat();
+	if (mult > (wide ? 4.f : BUDGET_MAX))
+		return wide ? 4.f : BUDGET_MAX;
+	if (mult < (wide ? 0.05f : BUDGET_MIN))
+		return wide ? 0.05f : BUDGET_MIN;
 	return mult;
 }
 

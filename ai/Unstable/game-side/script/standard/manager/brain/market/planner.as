@@ -2164,6 +2164,45 @@ CCircuitUnit@ PnAssistLab(CCircuitUnit@ unit, float &out ratio, float &out durS)
 	return best;
 }
 
+// A HAND ON A LAB MAKING ARMY MOVES METAL TO THE ARMY: short of metal, the game pays every builder in proportion to
+// what it asks, so the army's part of the income is its labs' part of the lathe. With the army's flow under its share
+// of income, a hand there is worth the share of the shortfall its lathe draws, on the army row's scale; a start
+// elsewhere asks for more of the same metal. (Test mode's army seats: 7 of 56 m/s reached the army at minute 10 on a
+// 0.52 share, the constructors asking 53-110 on 27-32.)
+CCircuitUnit@ PnAssistArmy(CCircuitUnit@ unit, float &out worth, float &out durS)
+{
+	worth = 0.f;
+	durS = 0.f;
+	if ((unit is null) || !TtOnly() || TeamTechIsSeat() || (gPnArmyNeed <= 0.f))
+		return null;
+	const float shortM = gPnArmyNeed - Brain::ArmyFlow();
+	const float myBP = Catalog::gBuildPower[int(unit.circuitDef.id)];
+	const float spd = Catalog::gSpeed[int(unit.circuitDef.id)];
+	if ((shortM <= 0.f) || (myBP <= 0.f) || (spd <= 1.f))
+		return null;
+	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float dur = (lk > 1.f) ? lk : 30.f;
+	const AIFloat3 at = unit.GetPos(ai.frame);
+	CCircuitUnit@ best = null;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null) || !LineWorkingArmy(f))
+			continue;
+		const int d = PnBestFighter(int(f.circuitDef.id));
+		if ((d < 0) || (Catalog::gBuildTime[d] <= 1.f))
+			continue;
+		const float dM = myBP * Catalog::gCostM[d] / Catalog::gBuildTime[d];
+		const float walk = at.distance2D(f.GetPos(ai.frame)) / spd;
+		const float w = PN_MULT_MAX * ((dM < shortM) ? dM : shortM) / gPnArmyNeed * dur / (dur + walk);
+		if (w > worth) {
+			worth = w;
+			durS = dur;
+			@best = f;
+		}
+	}
+	return best;
+}
+
 // ...AND ONLY AS FAR AS THE INCOME FEEDS IT: a hand on the lab draws the constructor's metal and energy at its own
 // power, and what the slack cannot pay makes nothing sooner, while the commander's own start was charged the same
 // shortage as a wait (PnScoreRaw's queue).
@@ -7094,6 +7133,7 @@ bool PnHeld(CCircuitUnit@ unit)
 float gPnPubP = 0.f, gPnPubLenS = 0.f;
 int gPnPubAt = -1;
 int gPnWaitStale = 0, gPnWaitStaleLogAt = 0;
+int gPnAssistArmyN = 0;
 bool PnPlanStale(CCircuitUnit@ unit, PnProj@ pick)
 {
 	if ((gPnPubLenS <= 0.f) || (gSnAt < 0) || (ai.GetTunable("apex_pick_priced", 1.f) <= 0.f))
@@ -7209,6 +7249,16 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 				gPnAssistW = aW;
 				gPnAssistS = (p is null) ? -1.f : s;
 				IUnitTask@ at = PnGiveAssist(unit, lab, aR, aD);
+				if (at !is null)
+					return at;
+			}
+			float mW = 0.f, mD = 0.f;
+			CCircuitUnit@ mLab = PnAssistArmy(unit, mW, mD);
+			if ((mLab !is null) && ((p is null) || (mW > s))) {
+				gPnAssistW = mW;
+				gPnAssistS = (p is null) ? -1.f : s;
+				++gPnAssistArmyN;
+				IUnitTask@ at = PnGiveAssist(unit, mLab, mW, mD);
 				if (at !is null)
 					return at;
 			}

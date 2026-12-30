@@ -82,6 +82,18 @@ bool TeamTechActive()
 	return TeamTechOn() && (gTtSeat >= 0) && (gTtRoster.length() >= 3);
 }
 
+// Test mode (apex_team_tech=2): one seat of the team goes up; the others are offered no advanced plant, weigh army
+// at 10 where the tech seat weighs it at 3, and get their advanced constructors from it.
+bool TtOnly()
+{
+	return TeamTechActive() && (ai.GetTunable("apex_team_tech", TUNE_TEAM_TECH) >= 2.f);
+}
+
+bool TtBarred(int d)
+{
+	return TtOnly() && (gTtSeat != ai.teamId) && TtAdvPlant(d);
+}
+
 bool TeamTechIsSeat()
 {
 	return TeamTechActive() && (gTtSeat == ai.teamId);
