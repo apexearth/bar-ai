@@ -11,3 +11,11 @@ their growth ends (the second at 23.5-24 min), the front seats `afford` (the gan
 50-100 m/s seat's own income, `TUNE_GANTRY_AFFORD_S`, and a (own/150)^2 host scale). The team gantry
 (teamgant.as, validation #91) loses the builder election on price. Waiting on his ruling: who hosts the
 team's first gantry and who pays for it.
+
+## T3 trade prior tried and reverted, 12-30
+
+`TierTrade` starts every tier at an even trade, so T3 is priced as our T2 until theirs has fought. Measured over 27
+Comet games: damage a minute per metal is the same at every tier, mean life is 377 s (T1), 872 s (T2), 2,735 s (T3).
+A T3 prior of 2.2 made 10-16k of T3 a game on Isthmus against 2k, first gantry about two minutes sooner, and did not
+help: army at minute 20 53k v 99k (4 games) against 49k v 75k (2 games) without, income lower; Comet 32k v 25k
+(4 games, one lost) against 38k v 24k (8 games). Seats that hold no front do not gain from a dearer plant.

@@ -1160,7 +1160,8 @@ void SettleStrike()
 		+ " surv=" + formatFloat(gObsSurv[d], "", 0, 2)
 		+ " lost=" + formatFloat(gObsLost[d], "", 0, 1)
 		+ " dmg/bomber=" + formatFloat(gObsDmg[d], "", 0, 0)
-		+ " plan=" + gRunPlan + " w=" + formatFloat(w, "", 0, 2));
+		+ " plan=" + gRunPlan + " w=" + formatFloat(w, "", 0, 2)
+		+ " got=" + formatFloat(per, "", 0, 0) + " prior=" + formatFloat(prior, "", 0, 0));
 }
 
 float ObsSurv(int defId)
