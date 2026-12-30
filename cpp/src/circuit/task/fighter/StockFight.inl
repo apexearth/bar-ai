@@ -400,6 +400,10 @@ void CAttackTask::StockFindTarget()
 
 	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
 	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
+	// a target costs the walk to it and the fire it takes to die: read on distance alone the pick moved to
+	// whatever stood nearest the leader and the building already hurt was left to be repaired
+	const bool killTimeOn = circuit->GetTunable("apex_kill_time", 0.f) > 0.f;
+	const SFire fire = killTimeOn ? SquadFire() : SFire();
 	int pickWeak = 0, pickLane = 0;
 	float pickWeakMax = 0.f;
 	for (unsigned i = 0; i < groups.size(); ++i) {
@@ -478,7 +482,15 @@ void CAttackTask::StockFindTarget()
 			if (isPassed && !isLean) {
 				continue;
 			}
-			float sqOEDist = group.vagueMetric * pos.SqDistance2D(ePos) * scale * lane;  // Own to Enemy distance
+			float sqOEDist = pos.SqDistance2D(ePos);
+			if (killTimeOn) {
+				const float dps = (edef != nullptr) ? FireAt(fire, edef) : fire.dpsSurf;
+				if (dps > 0.f) {
+					const float d = std::sqrt(sqOEDist) + lowestSpeed * EnemyHp(enemy) / dps;
+					sqOEDist = d * d;
+				}
+			}
+			sqOEDist *= group.vagueMetric * scale * lane;  // Own to Enemy distance
 			const float unlock = UnlockAt(ePos);
 			if (unlock > 0.f) {
 				sqOEDist /= SQUARE(1.f + unlock / std::max(enemy->GetCost(), 1.f));
