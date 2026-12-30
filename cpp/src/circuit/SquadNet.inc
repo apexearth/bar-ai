@@ -411,6 +411,12 @@ float CCircuitAI::SquadLaneFactor(const AIFloat3& p, bool isDefend, const AIFloa
 	if (squadLane < 90.f) {
 		return SQUARE(1.f + squadLane);
 	}
+	// their units on our side of the middle hold ground the whole team loses: another seat's squad may take one there
+	// at twice the distance. Refused outright, 220-340 of them were passed over at every pick while two seats lost
+	// 64 and 111 buildings (hosted 8-seat game, 12-30).
+	if ((GetTunable("apex_lane_home_lend", 1.f) > 0.f) && (p.x * laneWay.x + p.z * laneWay.z < laneFrontU)) {
+		return 4.f;
+	}
 	return (isDefend && (squadLane < 200.f) && IsLaneQuiet()) ? 16.f : -1.f;
 }
 
