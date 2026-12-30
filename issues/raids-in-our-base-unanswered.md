@@ -31,3 +31,10 @@ metal of the squad, brings that group nearer, and a fast enemy with a building i
 
 The two sets were not paired and games vary a lot; other maps and other opponents are not measured yet. Contract row:
 raid seconds in our base. Still open: raids in theirs run 28-45 seconds a game, so we are raided more than we raid.
+
+## Mac, 12-30 (935d8cbc with the fix, [416037f4 without], Comet 4v4, same seeds)
+
+v beta 12.29 W1 L2 T9 [W3 L1 T8]; v 12.28 W1 L0 T11 [W3 L3 T6]; v BARb hard 8 draws [8 draws]. Raid seconds in our
+bases, mean of four seats: v BARb 7.8 [24.7], v 12.29 7.1 [14.2], v 12.28 6.0 [6.2]; by seed as many rose as fell, two or
+three large raids went away. Lost per killed v BARb, whole game: 2.15 [1.69], our mobile kills 79.5k [91.1k]. Raids are
+shorter; no gain in results, and turning back may cost the front. Not on the beta lane.
