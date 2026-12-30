@@ -10,6 +10,7 @@ unproven. `python tools/trial_report.py` after his games.
 
 | Issue | Since | In one line |
 |---|---|---|
+| [army-arrives-piecemeal](issues/army-arrives-piecemeal.md) | 12-30 | attacks reach the enemy a few units at a time instead of formed up together |
 | [jammers-not-hunted](issues/jammers-not-hunted.md) | 12-29 | aircraft and raiders pass enemy jammers without attacking; what a jammer hides is never targeted |
 | [heavy-units-walk-into-dgun](issues/heavy-units-walk-into-dgun.md) | 12-29 | a heavy unit advances with nothing cheap ahead and is killed by a cloaked commander |
 | [attack-fire-spread-over-buildings](issues/attack-fire-spread-over-buildings.md) | 12-29 | an attacking group shoots many buildings at once; construction turrets repair them and little dies |
