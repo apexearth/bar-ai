@@ -44,6 +44,34 @@ def games(runs):
             yield from sorted(Path(x) for x in glob.glob(r) if (Path(x) / "result.json").is_file())
 
 
+KV = re.compile(r"(\w+)=(-?[\d.]+)")
+LEAD_MIN = 4
+
+
+def lead(lines):
+    """Who stood ahead when time ran out: the metal each side made over the last LEAD_MIN minutes and the army it had
+    standing, equal parts, as a log ratio (> 0 is side 0). One reading of income at the last moment called a game for
+    BARb by 5% that we led 2.9 to 1 in army and 1.7 to 1 in metal made over those minutes (Crater Islands, 12-30)."""
+    rows = defaultdict(dict)
+    for ln in lines:
+        if "[BARAI_STATS]" not in ln:
+            continue
+        k = {a: float(b) for a, b in KV.findall(ln)}
+        if k.get("ally") in (0.0, 1.0) and {"team", "frame", "metalProduced", "armyReal"} <= k.keys():
+            rows[(int(k["ally"]), int(k["team"]))][int(k["frame"])] = (k["metalProduced"], k["armyReal"])
+    if not rows:
+        return None
+    end = max(max(r) for r in rows.values())
+    made, army = [0.0, 0.0], [0.0, 0.0]
+    for (a, _t), r in rows.items():
+        first = min(r, key=lambda f: abs(f - (end - LEAD_MIN * 1800)))
+        made[a] += r[max(r)][0] - r[first][0]
+        army[a] += r[max(r)][1] if max(r) >= end - 1800 else 0.0
+    if min(made) <= 0 and min(army) <= 0:
+        return None
+    return 0.5 * (math.log((made[0] + 100) / (made[1] + 100)) + math.log((army[0] + 100) / (army[1] + 100)))
+
+
 def income(d: Path):
     last, at20 = {}, {}
     f = d / "infolog.txt"
@@ -77,7 +105,9 @@ def read_game(d: Path, us: str) -> dict:
     lane = [i for i in mine if "lane-" in teams[i]["spec"]]
     ally = lane[0] if lane else (mine[0] if mine else 0)
     w = r["result"].get("winners") or []
-    i20, iend = income(d)
+    i20, _ = income(d)
+    f = d / "infolog.txt"
+    iend = lead(f.open(encoding="utf-8", errors="replace")) if f.is_file() and not w else None
     if ally == 1:
         i20 = -i20 if i20 is not None else None
         iend = -iend if iend is not None else None

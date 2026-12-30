@@ -747,10 +747,10 @@ class Library:
         return s
 
     def _soft(self, g: Path, st: float) -> dict:
-        """A game with no winner is called for the side with more metal income at the end (ledger.py's w/l); the
-        infolog read is cached on disk by result.json's mtime."""
+        """A game with no winner is called for the side ahead when time ran out (ledger.py's lead); the infolog read is
+        cached on disk by result.json's mtime."""
         if not hasattr(self, "_softc"):
-            self._softf = self.cache / "soft.json"
+            self._softf = self.cache / "soft2.json"
             try:
                 self._softc = json.loads(self._softf.read_text())
             except (OSError, ValueError):
@@ -764,18 +764,8 @@ class Library:
         try:
             with open(g / "infolog.txt", "rb") as fh:
                 fh.seek(0, 2)
-                fh.seek(max(0, fh.tell() - (1 << 20)))
-                last = {}
-                for ln in fh.read().decode("utf-8", "replace").splitlines():
-                    h = ledger.STATS.search(ln)
-                    if h:
-                        last[h.group(1)] = (int(h.group(2)), float(h.group(4)))
-            side = [0.0, 0.0]
-            for a, v in last.values():
-                if a in (0, 1):
-                    side[a] += v
-            if side[0] > 0 and side[1] > 0:
-                iend = math.log(side[0] / side[1])
+                fh.seek(max(0, fh.tell() - (32 << 20)))
+                iend = ledger.lead(ln.decode("utf-8", "replace") for ln in fh if b"[BARAI_STATS]" in ln)
         except OSError:
             pass
         out = {"soft": "" if iend is None else ("A" if iend > 0 else "B"),
