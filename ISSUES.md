@@ -10,6 +10,7 @@ unproven. `python tools/trial_report.py` after his games.
 
 | Issue | Since | In one line |
 |---|---|---|
+| [heavy-units-walk-into-dgun](issues/heavy-units-walk-into-dgun.md) | 12-29 | a heavy unit advances with nothing cheap ahead and is killed by a cloaked commander |
 | [attack-fire-spread-over-buildings](issues/attack-fire-spread-over-buildings.md) | 12-29 | an attacking group shoots many buildings at once; construction turrets repair them and little dies |
 | [shield-domes-priced-never-started](issues/shield-domes-priced-never-started.md) | 12-29 | Under long-range fire six of eight seats priced a dome for 12 minutes and started none: the planner read every dome as 1e9 s from the target; fix written (kept figure on the ladder), untested |
 | [old-turrets-stand-heavy-defence-thin](issues/old-turrets-stand-heavy-defence-thin.md) | 12-29 | At minute 45 seats have placed 20-40 light and T1.5 guns each to 2-5 heavier and no T3; old guns are kept by a shortfall rule (97 kept, 6 reclaimed) and crowd the base |
