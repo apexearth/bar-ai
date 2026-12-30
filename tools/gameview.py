@@ -165,7 +165,7 @@ class Game:
             elif tag == "STATS":
                 self.team(kv["team"], ally=int(kv["ally"]))
                 out.append(["s", int(kv["frame"]), int(kv["team"]), {k: kv[k] for k in
-                            ("mArmy", "mEco", "mDefence", "mex", "mKillMobile", "mLostMobile", "mBuiltReal", "metalProduced", "energyProduced") if k in kv}])
+                            ("mArmy", "mEco", "mDefence", "mBP", "mFactories", "mex", "mKillMobile", "mLostMobile", "mBuiltReal", "metalProduced", "energyProduced") if k in kv}])
             elif tag == "ECO":
                 # dev_eco_view.lua, every 5 game seconds: bank, storage, income, spending for metal then energy
                 try:
