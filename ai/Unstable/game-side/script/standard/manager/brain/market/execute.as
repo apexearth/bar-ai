@@ -1589,8 +1589,11 @@ IUnitTask@ ExecuteWant(CCircuitUnit@ unit, Want@ w)
 		// in the back of the map, furthest from the enemy"). The farm sits in
 		// the rear of the base axis, which is that ground.
 		const bool floats = Catalog::gFloater[int(w.def.id)];
+		// The first small generator goes where it was priced: sent to the reactors' ground 700 back, it cost the
+		// commander an 18 s walk no price carried, and the first lab started at 45 s, not 22 (Isthmus, Carrot, Comet).
 		AIFloat3 slot = floats ? w.pos
-				: (gFarmSet ? FarmSlot(int(w.def.id), unit) : BigEnergySite());
+				: (gFarmSet ? FarmSlot(int(w.def.id), unit)
+					: (((Catalog::gMakeE[int(w.def.id)] < ai.GetTunable("apex_big_e", TUNE_BIG_E)) && OnMap(w.pos)) ? w.pos : BigEnergySite()));
 		// A DETERMINISTIC SLOT RE-ELECTED INTO REFUSED GROUND IS A DEADLOCK.
 		// FarmSlot is a pure function of the farm, so when the C++ reach-safe
 		// veto refuses that ground the next election computes the same answer
