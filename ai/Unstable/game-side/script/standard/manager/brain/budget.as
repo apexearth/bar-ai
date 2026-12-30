@@ -216,10 +216,8 @@ void NoteSpend(CCircuitUnit@ unit, Unit::UseAs usage)
 	// hold 100% of "spend" before anything had been built.
 	if (unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
 		return;
-	// A plant is capacity to produce, not holdings: counted as build power a
-	// gantry put the row over its share and braked the turrets it needs.
-	if (usage == Unit::UseAs::FACTORY)
-		return;
+	// A finished plant's metal is spent and is not army. Left out, eight seats put 14,850 metal into 19 plants by minute
+	// 10 against 8 of theirs and every share read near its target, with a third of their army (Supreme Isthmus 8v8).
 	const float m = unit.circuitDef.costM;
 	if (m <= 0.f)
 		return;
@@ -301,13 +299,21 @@ void BudgetHoldNoteOrder(float m, bool hands)
 	gBdhOrd[hands ? int(BUILDPOWER) : int(ARMY)] += m;
 }
 
+// Army and defence are one obligation: what the ground guns leave of their share is the army's to spend, not the
+// economy's.
+float ArmyOwedShare()
+{
+	const float left = TargetShare(DEFENCE) - ShareOf(DEFENCE);
+	return TargetShare(ARMY) + ((left > 0.f) ? left : 0.f);
+}
+
 float BudgetHoldMult(Cat c)
 {
 	if (!Market::OpenRaceOn())
 		return BudgetMult(c);
 	if (ai.GetTunable("apex_budget", TUNE_BUDGET) <= 0.f)
 		return 1.f;
-	const float target = TargetShare(c);
+	const float target = (c == ARMY) ? ArmyOwedShare() : TargetShare(c);
 	if (target <= 0.f)
 		return BUDGET_MIN;
 	BudgetDecay();
