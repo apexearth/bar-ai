@@ -18,13 +18,15 @@ Also at home and not covered by that: constructor escorts (20% of army metal at 
 
 Check: `contract.py`, "army units that never leave home".
 
-## Two changes, 12-30
+## Two changes, 12-30: decisions moved, the outcome did not
 
-1. The waiting point is the first ground back from the post that the pool can stand in: refused 64% -> 6%, but never
-   forward only 54% -> 47% (2 games). Not the main cause.
-2. `behaviour.json` gave Sumo, Mortar, Crasher, Samson and the Cortex anti-air hovercraft the `support` attribute, which
-   stock does not. Support units wait at the base until a squad opens within 1,000. Removed: never forward 47% -> 11%
-   on Isthmus (2 games), army at minute 20 60k v 68k against 53k v 99k (4 games before both). Comet 40k v 20k.
+1. The waiting point is the first ground back from the post that the pool can stand in: refused 64% -> 6%.
+2. `behaviour.json`: `support` removed from Sumo, Mortar, Crasher, Samson and the Cortex anti-air hovercraft, as in stock.
 
-Left: escorts 24% of army metal at home, anti-air 22%, raid 18%; Sumo itself still 33% never forward on Isthmus.
-Armada's Recluse (`armsptk`) has `support` as its only role where stock has raider and siege; not touched, not measured.
+Never forward, per Isthmus game: neither change 35, 17, 76, 86, 27, 58%; first only 15, 69%; both 10, 11, 41, 74%. The
+spread between games of one build is the size of the claimed effect. The commit that made the changes says 47% -> 11%;
+that was the first two games only and did not hold on the next two. Army at minute 20 with both, 4 Isthmus games: 56k v
+78k, against 49k v 75k (2 games) without; 4 Comet games 38k v 21k against 36k v 22k (8 games). No gain shown yet.
+
+The bad games are bad for every kind of unit at once (line units 80-86% never forward), so the label is not what
+separates them.
