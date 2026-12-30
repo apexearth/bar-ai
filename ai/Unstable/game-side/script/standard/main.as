@@ -425,6 +425,7 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
 	Market::CalibNoteGone(unit, false);
 	Market::PnNoteHandDead(unit);
 	Market::ComUnitDead(unit);
+	Builder::RezDeathLog(unit);
 	Builder::ConSlotRelease(int(unit.id));
 	Requests::RingFrameGone(int(unit.id));
 	Military::PenForget(unit.id);

@@ -24,3 +24,11 @@ Instrument added (not yet run): `apex: rez-death` with the job the bot held (med
 resurrect-or-eat 4, repair 5, idle stand 6, handed a neighbour's job 9), its age, where the job was, the army share
 level with the job when it was given, and the distance from the job to where it died. Contract row: resurrection
 bots lost over the whole game, share of those made (0.88 and 0.57 on two older games).
+
+## First read with the death log (8v8 Isthmus, 32 minutes, Cortex both sides)
+
+87 deaths. Job held at death: idle stand 29, front salvage 24, shared hand-off 23, other 11. The army's screen where
+the bot died was under 0.25 for 82% of deaths (median 0.04), and under 0.25 at the job's own target for 57%. The
+job is young at death (median 5 s), so for the idle-stand deaths the log shows the walk home, not the trip that took
+the bot out; the job before it is what the log needs next. Front salvage and hand-off targets with no army level
+with them are 47 of the 87.

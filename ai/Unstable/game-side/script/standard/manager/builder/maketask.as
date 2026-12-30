@@ -77,6 +77,50 @@ int gRzNoTask = 0;
 int gRzBots = 0;
 int gNextRzTimeLog = 0;
 array<int> gRzLastJobAt;
+array<int> gRzJobWhy;
+array<float> gRzJobX;
+array<float> gRzJobZ;
+array<float> gRzJobScr;
+void RzNoteJob(CCircuitUnit@ unit, int why, IUnitTask@ t)
+{
+	const int s = ConSlot(unit);
+	while (int(gRzJobWhy.length()) <= s) {
+		gRzJobWhy.insertLast(-1);
+		gRzJobX.insertLast(-1.f);
+		gRzJobZ.insertLast(-1.f);
+		gRzJobScr.insertLast(-1.f);
+	}
+	while (int(gRzLastJobAt.length()) <= s)
+		gRzLastJobAt.insertLast(ai.frame);
+	CCircuitUnit@ tg = t.target;
+	const AIFloat3 at = (tg !is null) ? tg.GetPos(ai.frame) : t.GetBuildPos();
+	gRzJobWhy[s] = why;
+	gRzJobX[s] = at.x;
+	gRzJobZ[s] = at.z;
+	gRzJobScr[s] = OnMap(at) ? Market::ArmyScreen(at) : -1.f;
+	gRzLastJobAt[s] = ai.frame;
+}
+void RezDeathLog(CCircuitUnit@ unit)
+{
+	const int id = int(unit.id);
+	if ((id < 0) || (id >= int(gConSlotOf.length())) || (gConSlotOf[id] < 0))
+		return;
+	const int s = gConSlotOf[id];
+	if ((s >= int(gRzJobWhy.length())) || (gRzJobWhy[s] < 0))
+		return;
+	const AIFloat3 here = unit.GetPos(ai.frame);
+	const AIFloat3 job(gRzJobX[s], 0.f, gRzJobZ[s]);
+	AiLog("apex: rez-death t=" + ai.teamId + " id=" + id + " why=" + gRzJobWhy[s]
+		+ " ageS=" + ((ai.frame - gRzLastJobAt[s]) / SECOND)
+		+ " job=" + int(job.x) + "," + int(job.z)
+		+ " jobScr=" + formatFloat(gRzJobScr[s], "", 0, 2)
+		+ " jobFwd=" + (OnMap(job) ? formatFloat(Military::ForwardFraction(job), "", 0, 2) : "-")
+		+ " d=" + (OnMap(job) ? int(here.distance2D(job)) : -1)
+		+ " at=" + int(here.x) + "," + int(here.z)
+		+ " scr=" + (OnMap(here) ? formatFloat(Market::ArmyScreen(here), "", 0, 2) : "-")
+		+ " hitS=" + ((s < int(gConHitUntil.length())) ? ((gConHitUntil[s] - ai.frame) / SECOND) : -1));
+	gRzJobWhy[s] = -1;
+}
 float gRzWorstS = 0.f;
 int gRzWorstId = -1;
 float gRzVetoFfSum = 0.f;
@@ -95,6 +139,7 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 		&& (unit.GetPos(ai.frame).distance2D(gRzSharedPos) <= WRECK_SEARCH))
 	{
 		++gRzHandOff;
+		RzNoteJob(unit, 9, gRzShared);
 		return gRzShared;
 	}
 	double _tR = Perf::T0();
@@ -131,7 +176,7 @@ IUnitTask@ RezzerChain(CCircuitUnit@ unit)
 	while (int(gRzLastJobAt.length()) <= slot)
 		gRzLastJobAt.insertLast(ai.frame);
 	if (t !is null) {
-		gRzLastJobAt[slot] = ai.frame;
+		RzNoteJob(unit, why, t);
 	} else {
 		IUnitTask@ held = unit.task;
 		if (held is null)
