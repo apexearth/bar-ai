@@ -18,6 +18,7 @@ unproven. `python tools/trial_report.py` after his games.
 | [bombers-turn-back-to-rebomb](issues/bombers-turn-back-to-rebomb.md) | 12-29 | after a drop a wing comes round for a second pass instead of flying on to what lies ahead |
 | [lane-end-squads-stuck](issues/lane-end-squads-stuck.md) | 12-29 | a squad past the end of its lane may only take targets also past it and waits there; change written, unproven |
 | [exploding-units-retreat](issues/exploding-units-retreat.md) | 12-29 | units with a large death blast go home hurt instead of dying among their buildings |
+| [eco-share-ignores-lobby-multipliers](issues/eco-share-ignores-lobby-multipliers.md) | 12-29 | economy spend does not follow the lobby resource multipliers (conversion 0.1, income 0.5) |
 | [early-game-army-thin](issues/early-game-army-thin.md) | 12-29 | the early game is weak: plant time goes to constructors, the army is thin |
 | [rez-bots-feed](issues/rez-bots-feed.md) | 12-29 | resurrection bots run into the enemy and die one after another (multiplayer, beta lane) |
 | [pushes-not-coordinated](issues/pushes-not-coordinated.md) | 12-29 | seats push alone; a team at 3x their army with every seat pushing got under halfway for 14 minutes |
