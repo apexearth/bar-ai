@@ -43,7 +43,7 @@ canvas{display:block}
 #time{font-size:15px;font-weight:600}
 </style></head><body>
 <div id="wrap">
- <div id="eco"><div id="ecoT"></div><div id="units"></div><div id="cannons"></div></div>
+ <div id="eco"><div id="ecoT"></div><div id="spend"></div><div id="units"></div><div id="cannons"></div></div>
  <div id="mapbox"><canvas id="cv"></canvas><div id="tip"></div></div>
  <div id="side">
   <div id="hdr"><a href="/" style="color:#8ab;text-decoration:none">← games</a> &nbsp;<span id="time">--:--</span> <span id="mapn" style="color:#888"></span><label style="float:right;color:#aaa;cursor:pointer"><input type="checkbox" id="teamcol"> team colours</label><div id="teams"></div></div>
@@ -255,6 +255,27 @@ function ecoRow(name,v,cls,sw){
   return `<tr class="${cls}"><td class="n" title="${name}">${sw}${name}</td>`+
     `<td class="m">+${v[2].toFixed(v[2]<100?1:0)} <span class="use">−${v[3].toFixed(v[3]<100?1:0)}</span></td><td>${ecoBar(v[0],v[1],'#7d8894')}</td>`+
     `<td class="e">+${kfmt(v[6])} <span class="use">−${kfmt(v[7])}</span></td><td>${ecoBar(v[4],v[5],'#8a7a1c')}</td></tr>`}
+// ---- what stands, by purpose: army, defence and economy as shares of each seat's and each side's standing metal ----
+const SPEND_COL={army:'#c0504d',def:'#d9a441',eco:'#4f8f5b'};
+function spendBar(a,d,e){const tot=a+d+e;if(tot<=0)return '<td colspan="2" style="color:#666;text-align:left">-</td>';
+  const pc=x=>Math.round(100*x/tot),seg=(x,c)=>`<i style="position:static;display:inline-block;height:12px;width:${(100*x/tot).toFixed(1)}%;background:${c}"></i>`;
+  return `<td><span class="bar" style="width:150px;white-space:nowrap;font-size:0">${seg(a,SPEND_COL.army)}${seg(d,SPEND_COL.def)}${seg(e,SPEND_COL.eco)}</span></td>`+
+    `<td><span style="color:${SPEND_COL.army}">${pc(a)}</span> <span style="color:${SPEND_COL.def}">${pc(d)}</span> <span style="color:${SPEND_COL.eco}">${pc(e)}</span> <span class="use">${kfmt(tot)}</span></td>`}
+function spendPanel(){
+  const el=document.getElementById('spend');let h='';
+  const byAlly={};
+  for(const t of Object.keys(teams).sort((a,b)=>a-b)){const a=teams[t].ally;if(a==null)continue;(byAlly[a]=byAlly[a]||[]).push(t)}
+  let any=false,body='';
+  for(const a of Object.keys(byAlly).sort((x,y)=>x-y)){
+    const sum=[0,0,0];let rows='';
+    for(const t of byAlly[a]){const o=statAt(t,F);const v=o?[+(o.mArmy||0),+(o.mDefence||0),+(o.mEco||0)]:[0,0,0];
+      if(o)any=true;for(let k=0;k<3;k++)sum[k]+=v[k];
+      const name=(teams[t].name||'team '+t).replace(/^\[[^\]]*\]\s*/,'').replace(/</g,'&lt;');
+      rows+=`<tr><td class="n" title="${name}">${name}</td>${spendBar(v[0],v[1],v[2])}</tr>`}
+    body+=`<tr class="tot"><td class="n"><span class="sw" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;background:${ALLY_COL[a%ALLY_COL.length]}"></span>Team ${+a+1}</td>${spendBar(sum[0],sum[1],sum[2])}</tr>`+rows}
+  if(any)h=`<div style="color:#888;margin:8px 0 2px">standing metal: <span style="color:${SPEND_COL.army}">army</span> · <span style="color:${SPEND_COL.def}">defence</span> · <span style="color:${SPEND_COL.eco}">economy</span> (%)</div><table>${body}</table>`;
+  if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
+}
 function ecoPanel(){
   const el=document.getElementById('ecoT');let h;
   if(!Object.keys(eco).length)h='<div style="color:#888;padding:8px 2px">no economy data in this game</div>';
@@ -390,7 +411,7 @@ function cannonsPanel(){
 }
 document.addEventListener('click',e=>{if(e.target.closest('#cannons .hd')){canOpen=!canOpen;localStorage.setItem('gv_canopen',canOpen?'1':'0');cannonsPanel()}});
 function side(){
-  ecoPanel();unitsPanel();cannonsPanel();
+  ecoPanel();spendPanel();unitsPanel();cannonsPanel();
   document.getElementById('time').textContent=fmt(F)+' / '+fmt(maxF);
   const sl=document.getElementById('slider');sl.max=maxF;if(document.activeElement!==sl)sl.value=F;
   let h=sideTotals(F);
