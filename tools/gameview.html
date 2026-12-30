@@ -25,9 +25,11 @@ canvas{display:block}
 #eco th{color:#888;font-weight:400}
 #eco td.n{text-align:left;max-width:84px;overflow:hidden;text-overflow:ellipsis}
 #eco tr.tot td{font-weight:700;border-top:1px solid #444;padding-top:3px}
-#eco .bar{position:relative;display:block;width:62px;height:12px;background:#2a2a2a;border-radius:2px;overflow:hidden}
-#eco .bar i{position:absolute;left:0;top:0;bottom:0}
-#eco .bar b{position:relative;font-weight:400;font-size:10px;line-height:12px;display:block;text-align:center;color:#eee}
+.bank{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;margin:1px 0 4px 30px;font-size:11px}
+.bank .e{margin-left:6px}.bank .m,.m{color:#c8c8c8}.bank .e{color:#e8d44d}.bank .use{color:#999}
+#eco .bar,.bank .bar{position:relative;display:block;width:62px;height:12px;background:#2a2a2a;border-radius:2px;overflow:hidden}
+#eco .bar i,.bank .bar i{position:absolute;left:0;top:0;bottom:0}
+#eco .bar b,.bank .bar b{position:relative;font-weight:400;font-size:10px;line-height:12px;display:block;text-align:center;color:#eee}
 #units,#cannons{margin-top:8px;border-top:1px solid #333;padding-top:5px}
 #cannons .hd{color:#aaa;margin-bottom:3px;cursor:pointer}#cannons td.n{max-width:120px}#cannons .ok{color:#6c6}#cannons .bad{color:#f76}#cannons tr.tot td{font-weight:700;border-top:1px solid #444}
 #units .hd{display:flex;align-items:center;gap:6px;margin-bottom:3px;color:#aaa}
@@ -65,6 +67,9 @@ canvas{display:block}
  #teams .t{min-height:30px}#feed{font-size:12px}#feed div{padding:5px 0}
  #eco{font-size:12px}#units .hd button{min-height:32px;padding:0 10px}#units tr.tg td{padding-top:6px;padding-bottom:6px}
  #tip{font-size:13px;max-width:80%;white-space:normal}
+ body.folded #wrap{grid-template-rows:auto minmax(0,1fr) auto auto 0}
+ body.folded #teams,body.folded #eco,body.folded #feed{display:none!important}
+ #tabs #fold{flex:0 0 52px;font-size:18px}
 }
 @media (max-height:500px) and (min-width:501px){
  #wrap{grid-template-columns:minmax(0,1fr) minmax(280px,42%);grid-template-rows:auto auto auto minmax(0,1fr)}
@@ -94,7 +99,7 @@ canvas{display:block}
    <input class="opt" type="text" id="filter" placeholder="filter thoughts (regex)" style="flex:1">
    <span class="opt" id="tfilter"></span>
   </div>
-  <div id="tabs" class="phone"><button data-t="teams" class="on">Players</button><button data-t="eco">Economy</button><button data-t="feed">Thoughts</button></div>
+  <div id="tabs" class="phone"><button data-t="teams" class="on">Players</button><button data-t="eco">Economy</button><button data-t="feed">Thoughts</button><button id="fold" aria-label="hide or show this panel" aria-expanded="true">▾</button></div>
   <div id="feed"></div>
  </div>
 </div>
@@ -355,6 +360,14 @@ function filterRe(){const v=document.getElementById('filter').value.trim();if(!v
 const kfmt=v=>{v=Math.round(v);return Math.abs(v)>=10000?(v/1000).toFixed(v>=100000?0:1)+'k':String(v)};
 function ecoBar(cur,stor,colr){const p=stor>0?Math.max(0,Math.min(100,100*cur/stor)):0;
   return `<span class="bar" title="${Math.round(cur)} / ${Math.round(stor)}"><i style="width:${p}%;background:${colr}"></i><b>${kfmt(cur)}/${kfmt(stor)}</b></span>`}
+// the newest bank / income / spending sample at or before F
+function ecoAt(t,F){const s=eco[t];if(!s)return null;const i=bsearchLE(s,F,x=>x[0]);return i>=0?s[i][1]:null}
+// an empty bank with more asked of it than comes in is a stall; a full one is income going to waste
+function bankNote(cur,stor,inc,use){if(!(stor>0))return '';if(cur<0.03*stor&&inc>0&&use>=0.9*inc)return ' <span style="color:#f76" title="bank empty: building waits for this">empty</span>';
+  return cur>0.97*stor?' <span style="color:#6c6" title="bank full: income above spending is lost">full</span>':''}
+function bankLine(t,F){const v=ecoAt(t,F);if(!v)return '';const n=x=>kfmt(x);
+  return `<div class="bank"><span class="m">M +${n(v[2])} <span class="use">−${n(v[3])}</span></span>${ecoBar(v[0],v[1],'#7d8894')}${bankNote(v[0],v[1],v[2],v[3])}`+
+    `<span class="e">E +${n(v[6])} <span class="use">−${n(v[7])}</span></span>${ecoBar(v[4],v[5],'#8a7a1c')}${bankNote(v[4],v[5],v[6],v[7])}</div>`}
 function ecoRow(name,v,cls,sw){
   if(!v)return `<tr class="${cls}"><td class="n">${sw}${name}</td><td colspan="4" style="text-align:center;color:#666">–</td></tr>`;
   return `<tr class="${cls}"><td class="n" title="${name}">${sw}${name}</td>`+
@@ -530,7 +543,7 @@ function side(){
     const inc=incomeAt(t,F);s=inc;
     if(st){const i=bsearchLE(st,F,x=>x[0]);if(i>=0){const o=st[i][1];s=`${inc}army ${o.mArmy||0}m · eco ${o.mEco||0}m · def ${o.mDefence||0}m · mex ${o.mex||0}`}}
     const live=Object.values(mob).filter(m=>owner(m,F)==t&&mobPos(m,F)),n=live.filter(m=>!m.con).length,nc=live.length-n;
-    h+=`<div class="t"><input type="checkbox" data-t="${t}" ${teamOn[t]===false?'':'checked'}><span class="sw" style="background:${col(t)}"></span><b>${(tm.name||'team '+t).replace(/</g,'&lt;')}</b>${tm.patch?` <span style="color:#9bd" title="highest local Apex patch in this bot's scripts when the match started">p${tm.patch}</span>`:''}${tm.bonus!=null?` <span style="color:#9c9" title="resource bonus">+${Math.round(tm.bonus)}%</span>`:''}</div><div style="color:#aaa;margin-left:30px">${n} armed units${nc?' · '+nc+' constructors':''} · ${s}</div>`}
+    h+=`<div class="t"><input type="checkbox" data-t="${t}" ${teamOn[t]===false?'':'checked'}><span class="sw" style="background:${col(t)}"></span><b>${(tm.name||'team '+t).replace(/</g,'&lt;')}</b>${tm.patch?` <span style="color:#9bd" title="highest local Apex patch in this bot's scripts when the match started">p${tm.patch}</span>`:''}${tm.bonus!=null?` <span style="color:#9c9" title="resource bonus">+${Math.round(tm.bonus)}%</span>`:''}</div><div style="color:#aaa;margin-left:30px">${n} armed units${nc?' · '+nc+' constructors':''} · ${s}</div>${bankLine(t,F)}`}
   const te=document.getElementById('teams');if(te.dataset.h!==h){te.innerHTML=h;te.dataset.h=h;
     te.querySelectorAll('input[data-t]').forEach(c=>c.onchange=()=>{teamOn[c.dataset.t]=c.checked;lastFeedKey=''});}
   const re=filterRe(),ti=bsearchLE(thoughts,F,t=>t[1]);const key=ti+'|'+(re?re.source:'')+'|'+JSON.stringify(teamOn);
@@ -550,8 +563,13 @@ async function poll(){
   setTimeout(poll,1000);
 }
 
+// arrow keys move the map while held, most of a screen a second; , and . step the time
+const PAN={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]},held=new Set();
+function panKeys(dt){if(!held.size)return;touched=true;const d=900*Math.min(dt,0.1)/cam.z;for(const k of held){cam.x+=PAN[k][0]*d;cam.y+=PAN[k][1]*d}
+  const r=cv.parentElement.getBoundingClientRect(),hw=r.width/2/cam.z,hh=r.height/2/cam.z;   // the middle of the view stays on the map
+  cam.x=Math.max(-hw,Math.min(W-hw,cam.x));cam.y=Math.max(-hh,Math.min(H-hh,cam.y))}
 function loop(ts){
-  const dt=lastT?(ts-lastT)/1000:0;lastT=ts;
+  const dt=lastT?(ts-lastT)/1000:0;lastT=ts;panKeys(dt);
   if(document.getElementById('live').checked)F=maxF;
   else if(playing){F=Math.min(maxF,F+dt*30*+document.getElementById('speed').value);if(F>=maxF)playing=false}
   document.getElementById('play').textContent=playing?'❚❚':'▶';
@@ -589,8 +607,11 @@ cv.addEventListener('touchcancel',()=>{tch=null});
 const step=d=>{document.getElementById('live').checked=false;F=Math.max(0,Math.min(maxF,F+d))};
 document.getElementById('back').onclick=()=>step(-300);document.getElementById('fwd').onclick=()=>step(300);
 document.getElementById('more').onclick=()=>document.body.classList.toggle('opts');
-function tab(t){document.body.dataset.tab=t;for(const b of document.querySelectorAll('#tabs button'))b.classList.toggle('on',b.dataset.t===t);localStorage.setItem('gv_tab',t)}
-document.getElementById('tabs').onclick=e=>{const b=e.target.closest('button');if(b)tab(b.dataset.t)};
+function tab(t){document.body.dataset.tab=t;for(const b of document.querySelectorAll('#tabs button[data-t]'))b.classList.toggle('on',b.dataset.t===t);localStorage.setItem('gv_tab',t)}
+function fold(on){document.body.classList.toggle('folded',on);const b=document.getElementById('fold');b.textContent=on?'▴':'▾';b.setAttribute('aria-expanded',!on);localStorage.setItem('gv_fold',on?'1':'')}
+document.getElementById('tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id==='fold')fold(!document.body.classList.contains('folded'));else{tab(b.dataset.t);fold(false)}};
+if(localStorage.getItem('gv_fold'))fold(true);
 if(['teams','eco','feed'].includes(localStorage.getItem('gv_tab')))tab(localStorage.getItem('gv_tab'));
 cv.onwheel=e=>{e.preventDefault();const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;
   const [wx,wy]=toW(mx,my);cam.z*=Math.exp(-e.deltaY*0.0015);cam.z=Math.max(0.02,Math.min(3,cam.z));cam.x=wx-mx/cam.z;cam.y=wy-my/cam.z};
@@ -599,7 +620,9 @@ document.getElementById('play').onclick=()=>{document.getElementById('live').che
 document.getElementById('slider').oninput=e=>{document.getElementById('live').checked=false;F=+e.target.value};
 window.onkeydown=e=>{if(e.target.tagName==='INPUT'&&e.target.type==='text')return;
   if(e.code==='Space'){e.preventDefault();document.getElementById('play').click()}
-  if(e.code==='ArrowRight')F=Math.min(maxF,F+300);if(e.code==='ArrowLeft')F=Math.max(0,F-300)};
+  if(PAN[e.code]&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();if(e.target!==document.body)e.target.blur();held.add(e.code);return}
+  if(e.key==='.')step(300);if(e.key===',')step(-300)};
+window.addEventListener('keyup',e=>held.delete(e.code));window.addEventListener('blur',()=>held.clear());
 const small=matchMedia('(max-width:760px),(max-height:500px)');
 new ResizeObserver(()=>{resize();if(small.matches&&!touched)fit()}).observe(document.getElementById('mapbox'));
 

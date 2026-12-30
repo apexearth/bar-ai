@@ -222,9 +222,17 @@ class Game:
                 self.team(kv["team"], ally=int(kv["ally"]))
                 out.append(["s", int(kv["frame"]), int(kv["team"]), {k: kv[k] for k in
                             ("mArmy", "mEco", "mDefence", "mBP", "mFactories", "mex", "mKillMobile", "mLostMobile", "mBuiltReal", "metalProduced", "energyProduced") if k in kv}])
+                # a game played without dev_eco_view.lua: the same eight numbers, once per STATS line (2 minutes)
+                if not self.meta.get("eco5s") and "mNow" in kv and "eNow" in kv:
+                    try:
+                        out.append(["e", int(kv["frame"]), int(kv["team"]), [float(kv.get(k, 0)) for k in
+                                    ("mNow", "mStore", "mInc", "mSpend", "eNow", "eStore", "eInc", "eSpend")]])
+                    except ValueError:
+                        pass
             elif tag == "ECO":
                 # dev_eco_view.lua, every 5 game seconds: bank, storage, income, spending for metal then energy
                 try:
+                    self.meta["eco5s"] = True
                     vals = [float(kv[k]) for k in ("m", "ms", "mi", "mu", "e", "es", "ei", "eu")]
                     self.team(kv["team"], ally=int(kv["ally"]))
                     out.append(["e", int(kv["frame"]), int(kv["team"]), vals])
