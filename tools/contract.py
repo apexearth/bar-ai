@@ -535,6 +535,17 @@ def first_plant_is_hover(s: Seat):
     return 1.0 if HOVER_PLANT.match(first[1]) else 0.0
 
 
+def first_plant_standing_minute(s: Seat):
+    """A seat with no plant makes no constructors and no army, so every second before the first plant stands is lost
+    by the whole seat; the commander should place it at the start before walking anywhere. Minute the seat's first
+    basic plant or hover platform was finished; 5 when none stood, None when the log carries no build timings."""
+    if not s.lines["latency "]:
+        return None
+    done = [f for f, b in s.lines["latency "] if (m := LAT_DONE.match(b))
+            and (BASIC_PLANT.match(m.group(1)) or HOVER_PLANT.match(m.group(1)))]
+    return min(done) / 1800.0 if done else 5.0
+
+
 def no_aa_when_air_came(s: Seat):
     """His 12-14: anti-air should stand at the base's edge before enemy air shows up, not after the first bombing run.
     1 if no building of ours could shoot aircraft at the first snapshot after the enemy's first armed aircraft left its
@@ -4235,6 +4246,7 @@ CHECKS = [
     ("minutes advanced plant frames stood unfinished by minute 25", adv_plant_frame_minutes, "mean", 1.0, None),
     ("basic plants framed by minute 6", basic_plants_by_6, "mean", 0.25, None),
     ("seats whose first plant is a hover platform", first_plant_is_hover, "mean", 0.10, None),
+    ("minute the first plant stood", first_plant_standing_minute, "mean", 0.3, 1.0),
     ("minutes with no radar standing (share of 3-25)", no_radar_share, "mean", 0.10, 0.0),
     ("plants of ours sent for reclaim", plant_reclaims, "mean", 0.25, None),
     ("buildings reclaimed and started again within 5 minutes", reclaimed_then_rebuilt, "mean", 1.0, None),

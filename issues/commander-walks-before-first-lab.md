@@ -17,3 +17,15 @@ To do first: contract rows for the minute the first lab is placed and the distan
 Same report, second part: a commander or constructor walks out, builds the light tower beside an extractor spot and
 leaves the spot itself unbuilt. And the general point: some games open very well and others open like this and
 never recover; the work is to raise the worst opening, not the average.
+
+## 12-29: the stale plan (76d11c36)
+
+Cause found for the far walk: the plan is repriced in rounds of about 8 s, and the commander's pick after his first
+extractor was made on a plan priced before that extractor paid (the lab read 1,098 s to the extractors' 398; one
+round later 770 to 1,107). A builder now waits for the next plan when the change in economic power times the walk
+exceeds the time to that plan. First plant standing, 4v4 Comet: 1.45-3.55 min before, 0.60-1.54 after (three games,
+two seeds). Contract row: "minute the first plant stood" (2.33-2.85 on the old games, 1.04-1.27 on the new).
+
+Still open on this start: a plant job held with no engine order and dropped after 10-20 s (one seat lost 4 min), a
+commander penned by its own two solars for over a minute, a solar built where the commander stood while the planner
+read its project failed. Not yet reproduced on a start with no spot near.
