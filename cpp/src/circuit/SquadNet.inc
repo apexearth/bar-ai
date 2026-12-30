@@ -326,7 +326,7 @@ void CCircuitAI::SquadLaneUpdate()
 	for (const SLaneSeat& s : laneSeats) {
 		baseU += s.u / laneSeats.size();
 	}
-	laneFreeU = laneFrontU + 0.5f * std::max(laneFrontU - baseU, 0.f);
+	laneFreeU = laneFrontU + 0.85f * std::max(laneFrontU - baseU, 0.f);
 	// for the replay site: down one side, back up the other
 	std::string left, right;
 	for (int k = 0; k <= 6; ++k) {

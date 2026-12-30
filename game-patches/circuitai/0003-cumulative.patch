@@ -6179,7 +6179,7 @@ index aeea9339..c936ba0d 100644
 +// apex: lanes (AI options squad_lane, squad_lend, squad_push; BAR Learned's squad trial, 12-28)
 +#include "SquadNet.inc"
 diff --git a/src/circuit/CircuitAI.h b/src/circuit/CircuitAI.h
-index b4f4f403..383a3c6a 100644
+index b4f4f403..38d337dc 100644
 --- a/src/circuit/CircuitAI.h
 +++ b/src/circuit/CircuitAI.h
 @@ -16,8 +16,15 @@
@@ -6312,7 +6312,7 @@ index b4f4f403..383a3c6a 100644
 +	std::vector<SLaneSeat> laneSeats;
 +	int laneMe = -1;
 +	float laneFrontU = 0.f;
-+	float laneFreeU = 1e9f;  // past this depth, half way from the front to where their bases are, lanes end: a squad that got there goes at anything there
++	float laneFreeU = 1e9f;  // past this depth, most of the way from the front to where their bases are, lanes end: a squad that got there goes at anything there
 +	std::string laneDrawn;
 +	int laneStateAt = 0;
 +	float LaneMid(int i, float u) const;
@@ -20733,7 +20733,7 @@ index a5d683d0..ed1fb46b 100644
  
  void CNilTask::Start(CCircuitUnit* unit)
 diff --git a/src/circuit/task/RetreatTask.cpp b/src/circuit/task/RetreatTask.cpp
-index 7c69263b..11f97aca 100644
+index 7c69263b..eeb0927e 100644
 --- a/src/circuit/task/RetreatTask.cpp
 +++ b/src/circuit/task/RetreatTask.cpp
 @@ -11,24 +11,66 @@
@@ -20803,7 +20803,34 @@ index 7c69263b..11f97aca 100644
  CRetreatTask::CRetreatTask(ITaskModule* mgr, int timeout)
  		: IUnitTask(mgr, Priority::NORMAL, Type::RETREAT, timeout)
  		, repairer(nullptr)
-@@ -80,9 +122,24 @@ void CRetreatTask::AssignTo(CCircuitUnit* unit)
+@@ -45,9 +87,26 @@ void CRetreatTask::ClearRelease()
+ 	IUnitTask::ClearRelease();
+ }
+ 
++void CRetreatTask::WalkStat(CCircuitAI* circuit, int what, float metal)
++{
++	struct S { int n[4] = {0, 0, 0, 0}; float m[4] = {0.f, 0.f, 0.f, 0.f}; int logAt = 0; };
++	static std::map<const CCircuitAI*, S> stats;
++	S& s = stats[circuit];
++	++s.n[what];
++	s.m[what] += metal;
++	if (circuit->GetLastFrame() >= s.logAt) {
++		s.logAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
++		circuit->LOG("apex: retreat-stat t=%i f=%i joined=%i/%.0f recovered=%i/%.0f died=%i/%.0f died3s=%i/%.0f", circuit->GetTeamId(),
++				circuit->GetLastFrame(), s.n[0], s.m[0], s.n[1], s.m[1], s.n[2], s.m[2], s.n[3], s.m[3]);
++	}
++}
++
+ void CRetreatTask::AssignTo(CCircuitUnit* unit)
+ {
+ 	IUnitTask::AssignTo(unit);
++	walkLog[unit].since = manager->GetCircuit()->GetLastFrame();
++	walkLog[unit].hp0 = unit->GetHealthPercent();
++	WalkStat(manager->GetCircuit(), 0, unit->GetCircuitDef()->GetCostM());
+ 
+ 	if (unit->HasDGun()) {
+ 		unit->PushDGunAct(new CDGunAction(unit, unit->GetDGunRange() * 0.9f));
+@@ -80,9 +139,24 @@ void CRetreatTask::AssignTo(CCircuitUnit* unit)
  	unit->PushTravelAct(travelAction);
  	unit->SetAllowedToJump(cdef->IsAbleToJump() && !cdef->IsAttrNoJump());
  
@@ -20829,16 +20856,18 @@ index 7c69263b..11f97aca 100644
  			unit->CmdSetFireState(CCircuitDef::FireType::RETURN);
  		)
  	}
-@@ -95,6 +152,8 @@ void CRetreatTask::AssignTo(CCircuitUnit* unit)
+@@ -95,6 +169,10 @@ void CRetreatTask::AssignTo(CCircuitUnit* unit)
  
  void CRetreatTask::RemoveAssignee(CCircuitUnit* unit)
  {
 +	healSpot.erase(unit);
 +	retreatDest.erase(unit);
++	postState.erase(unit);
++	walkLog.erase(unit);
  	IUnitTask::RemoveAssignee(unit);
  	if (units.empty()) {
  		manager->DoneTask(this);
-@@ -122,12 +181,15 @@ void CRetreatTask::Start(CCircuitUnit* unit)
+@@ -122,12 +200,19 @@ void CRetreatTask::Start(CCircuitUnit* unit)
  	AIFloat3 endPos;
  	float range;
  
@@ -20854,10 +20883,14 @@ index 7c69263b..11f97aca 100644
  	}
  
 +	const bool stock = circuit->IsStockCtl(unit);  // apex_stock_army: BARb's haven, no rally or heal post
++	const bool postOk = (postState.find(unit) == postState.end()) || (postState[unit] != 2);
++	if (postOk) {
++		postState[unit] = 0;
++	}
  	bool isNoEndPos = true;
  	if (repairer != nullptr) {
  		endPos = repairer->GetPos(frame);
-@@ -148,13 +210,211 @@ void CRetreatTask::Start(CCircuitUnit* unit)
+@@ -148,13 +233,218 @@ void CRetreatTask::Start(CCircuitUnit* unit)
  				endPos = circuit->GetSetupManager()->GetBasePos();
  			}
  		}
@@ -20873,7 +20906,7 @@ index 7c69263b..11f97aca 100644
 +		// The spot a unit chose is KEPT: the station moves with the front every 5 s, and re-aimed every other update a
 +		// wounded unit walked a step, stopped, walked a step (his 10-24 watch). Re-chosen only when the kept spot stops
 +		// being ours or nearer than the haven.
-+		if (stock && (circuit->GetTunable("apex_stock_heal", 1.f) > 0.f)
++		if (stock && postOk && (circuit->GetTunable("apex_stock_heal", 1.f) > 0.f)
 +			&& (utils::is_valid(circuit->GetHealPos()) || (healSpot.find(unit) != healSpot.end())))
 +		{
 +			const AIFloat3& here = unit->GetPos(frame);
@@ -20902,6 +20935,9 @@ index 7c69263b..11f97aca 100644
 +				} else {
 +					healSpot.erase(unit);
 +				}
++			}
++			if (use) {
++				postState[unit] = 1;
 +			}
 +			struct Tally { int heal = 0, home = 0, logAt = 0; };
 +			static std::map<const CCircuitAI*, Tally> tally;
@@ -20952,7 +20988,7 @@ index 7c69263b..11f97aca 100644
 +			// rejected every candidate.
 +			bool healPost = false;
 +			const float behind = circuit->GetTunable("apex_retreat_behind", 600.f) * circuit->GetMilitaryManager()->GetRetreatMul();
-+			if (behind > 0.f) {
++			if ((behind > 0.f) && postOk) {
 +				const AIFloat3& front = circuit->GetFrontPos();
 +				const AIFloat3& home = circuit->GetSetupManager()->GetBasePos();
 +				if (utils::is_valid(front)) {
@@ -21001,6 +21037,9 @@ index 7c69263b..11f97aca 100644
 +			// Retreats were the biggest source of unexplained movement on the map:
 +			// every other mover pings its intent, so the wounded walk must too.
 +			IntentPing(unit->GetPos(frame), healPost ? "RET heal" : "RET home");
++			if (healPost) {
++				postState[unit] = 1;
++			}
 +			{
 +				// apex: per AI, how many wounded went to the heal post vs home
 +				struct Tally { int heal = 0, home = 0, logAt = 0; };
@@ -21061,6 +21100,7 @@ index 7c69263b..11f97aca 100644
 +		endPos.y = circuit->GetMap()->GetElevationAt(endPos.x, endPos.z);
 +	}
 +	retreatDest[unit] = std::make_pair(endPos, range);
++	++walkLog[unit].starts;
  	std::shared_ptr<IPathQuery> query = pathfinder->CreatePathSingleQuery(
  			unit, circuit->GetThreatMap(),
 -			startPos, endPos, range/*, nullptr, minThreat*/);
@@ -21070,7 +21110,7 @@ index 7c69263b..11f97aca 100644
  	pathQueries[unit] = query;
  
  	pathfinder->RunQuery(circuit->GetScheduler().get(), query, [this](const IPathQuery* query) {
-@@ -162,6 +422,114 @@ void CRetreatTask::Start(CCircuitUnit* unit)
+@@ -162,6 +452,114 @@ void CRetreatTask::Start(CCircuitUnit* unit)
  	});
  }
  
@@ -21185,7 +21225,7 @@ index 7c69263b..11f97aca 100644
  void CRetreatTask::Update()
  {
  	CCircuitAI* circuit = manager->GetCircuit();
-@@ -170,18 +538,89 @@ void CRetreatTask::Update()
+@@ -170,18 +568,89 @@ void CRetreatTask::Update()
  	auto assignees = units;
  	for (CCircuitUnit* unit : assignees) {
  		const float healthPerc = unit->GetHealthPercent();
@@ -21279,7 +21319,7 @@ index 7c69263b..11f97aca 100644
  		{
  			Recovered(unit);
  		}
-@@ -214,7 +653,9 @@ void CRetreatTask::OnUnitIdle(CCircuitUnit* unit)
+@@ -214,7 +683,9 @@ void CRetreatTask::OnUnitIdle(CCircuitUnit* unit)
  			return;
  		}
  		if (unit->GetTravelAct() != nullptr) {
@@ -21290,7 +21330,7 @@ index 7c69263b..11f97aca 100644
  		}
  
  		unit->SetTaskFrame(frame);  // avoid UnitIdle on find_pad
-@@ -230,17 +671,71 @@ void CRetreatTask::OnUnitIdle(CCircuitUnit* unit)
+@@ -230,17 +701,71 @@ void CRetreatTask::OnUnitIdle(CCircuitUnit* unit)
  	if (!utils::is_valid(haven)) {
  		haven = circuit->GetSetupManager()->GetBasePos();
  	}
@@ -21365,7 +21405,7 @@ index 7c69263b..11f97aca 100644
  			&& (circuit->GetBuilderManager()->GetWorkerCount() <= 2))
  		{
  			Recovered(unit);
-@@ -248,7 +743,11 @@ void CRetreatTask::OnUnitIdle(CCircuitUnit* unit)
+@@ -248,7 +773,11 @@ void CRetreatTask::OnUnitIdle(CCircuitUnit* unit)
  		}
  
  		// TODO: push WaitAction into unit
@@ -21378,7 +21418,7 @@ index 7c69263b..11f97aca 100644
  			AIFloat3 pos = unitPos;
  			if (unit->GetUnit()->IsCloaked()) {
  				pos += AIFloat3(SQUARE_SIZE * 2, 0, SQUARE_SIZE * 2);  // don't move, but assist if required
-@@ -281,7 +780,9 @@ void CRetreatTask::OnUnitIdle(CCircuitUnit* unit)
+@@ -281,7 +810,9 @@ void CRetreatTask::OnUnitIdle(CCircuitUnit* unit)
  		}
  
  		if (unit->GetTravelAct() != nullptr) {
@@ -21389,7 +21429,15 @@ index 7c69263b..11f97aca 100644
  		}
  		state = State::REGROUP;
  	}
-@@ -307,7 +808,9 @@ void CRetreatTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
+@@ -289,6 +820,7 @@ void CRetreatTask::OnUnitIdle(CCircuitUnit* unit)
+ 
+ void CRetreatTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
+ {
++	++walkLog[unit].hits;
+ 	if (State::REGROUP != state) {
+ 		return;
+ 	}
+@@ -307,18 +839,70 @@ void CRetreatTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
  		unit->PushTravelAct(travelAction);
  		unit->SetAllowedToJump(cdef->IsAbleToJump() && !cdef->IsAttrNoJump());
  	}
@@ -21397,10 +21445,57 @@ index 7c69263b..11f97aca 100644
 +	if (unit->GetTravelAct() != nullptr) {  // null after ClearAct: path unwanted
 +		unit->GetTravelAct()->StateActivate();
 +	}
++
++	// HIT WHILE STANDING AT A POST SHORT OF HOME: the post was taken as ground where the unit is repaired, and Start()
++	// chose it again every time, so the unit was re-sent to where it stood until it died (16 games 4v4 Comet, 12-29:
++	// 47% of the army metal lost on retreat died standing, median 1,400 from the map centre). It goes home instead.
++	{
++		CCircuitAI* circuit = manager->GetCircuit();
++		auto ps = postState.find(unit);
++		auto pd = retreatDest.find(unit);
++		if ((ps != postState.end()) && (ps->second == 1) && (pd != retreatDest.end())
++			&& (unit->GetPos(circuit->GetLastFrame()).SqDistance2D(pd->second.first) < SQUARE(pd->second.second + 300.f)))
++		{
++			ps->second = 2;
++			struct Hit { int n = 0, logAt = 0; };
++			static std::map<const CCircuitAI*, Hit> hits;
++			Hit& h = hits[circuit];
++			++h.n;
++			if (circuit->GetLastFrame() >= h.logAt) {
++				h.logAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
++				circuit->LOG("apex: retreat-post-hit t=%i n=%i", circuit->GetTeamId(), h.n);
++			}
++		}
++	}
  
  	Start(unit);
  }
-@@ -319,6 +822,13 @@ void CRetreatTask::OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
+ 
+ void CRetreatTask::OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker)
+ {
++	{
++		CCircuitAI* circuit = manager->GetCircuit();
++		const int frame = circuit->GetLastFrame();
++		const AIFloat3 pos = unit->GetPos(frame);
++		const SWalkLog& wl = walkLog[unit];
++		auto rd = retreatDest.find(unit);
++		auto ps = postState.find(unit);
++		ITravelAction* ta = unit->GetTravelAct();
++		const int act = (ta == nullptr) ? -1 : (ta->IsFinished() ? 2 : (ta->IsActive() ? 1 : 0));
++		circuit->LOG("apex: retreat-death t=%i f=%i u=%i def=%s at=%.0f,%.0f onS=%i starts=%i paths=%i lane=%i hits=%i path=%i dest=%.0f post=%i act=%i state=%i stock=%i hp0=%.2f m=%.0f",
++				circuit->GetTeamId(), frame, unit->GetId(), unit->GetCircuitDef()->GetDef()->GetName(), pos.x, pos.z,
++				(frame - wl.since) / FRAMES_PER_SEC, wl.starts, wl.paths, wl.lane, wl.hits,
++				((ta != nullptr) && (ta->GetPath() != nullptr)) ? (int)ta->GetPath()->posPath.size() : -1,
++				(rd != retreatDest.end()) ? pos.distance2D(rd->second.first) : -1.f,
++				(ps != postState.end()) ? ps->second : -1, act, (int)state, circuit->IsStockCtl(unit) ? 1 : 0, wl.hp0,
++				unit->GetCircuitDef()->GetCostM());
++		WalkStat(circuit, 2, unit->GetCircuitDef()->GetCostM());
++		if (frame - wl.since <= FRAMES_PER_SEC * 3) {
++			WalkStat(circuit, 3, unit->GetCircuitDef()->GetCostM());
++		}
++	}
+ 	RemoveAssignee(unit);
+ }
  
  void CRetreatTask::CheckRepairer(CCircuitUnit* newRep)
  {
@@ -21414,7 +21509,15 @@ index 7c69263b..11f97aca 100644
  	CCircuitUnit* unit = *units.begin();
  	if (unit->GetCircuitDef()->IsRoleComm()) {
  		return;
-@@ -368,11 +878,22 @@ void CRetreatTask::ApplyPath(const CQueryPathSingle* query)
+@@ -361,6 +945,7 @@ void CRetreatTask::Recovered(CCircuitUnit* unit)
+ 		unit->CmdSetFireState(unit->GetCircuitDef()->GetFireState());
+ 	)
+ 
++	WalkStat(manager->GetCircuit(), 1, unit->GetCircuitDef()->GetCostM());
+ 	RemoveAssignee(unit);
+ }
+ 
+@@ -368,11 +953,25 @@ void CRetreatTask::ApplyPath(const CQueryPathSingle* query)
  {
  	const std::shared_ptr<CPathInfo>& pPath = query->GetPathInfo();
  	CCircuitUnit* unit = query->GetUnit();
@@ -21430,7 +21533,10 @@ index 7c69263b..11f97aca 100644
  	}
 -	unit->GetTravelAct()->SetPath(pPath);
 +	if (IsLaneRetreat(manager->GetCircuit(), unit)) {
++		++walkLog[unit].paths;
++		const int was = manager->GetCircuit()->laneRefused[3];
 +		LaneRetreatPath(manager->GetCircuit(), unit, pPath, query->GetEndPos());
++		walkLog[unit].lane += manager->GetCircuit()->laneRefused[3] - was;
 +	}
 +	if (unit->GetTravelAct() != nullptr) {  // null after ClearAct: path unwanted
 +		unit->GetTravelAct()->SetPath(pPath);
@@ -21438,7 +21544,7 @@ index 7c69263b..11f97aca 100644
  }
  
  CCircuitUnit* CRetreatTask::ValidateNewRepairer(const IPathQuery* query, int newRepId) const
-@@ -397,6 +918,12 @@ void CRetreatTask::ApplyCostMap(const CQueryCostMap* query, CCircuitUnit* newRep
+@@ -397,6 +996,12 @@ void CRetreatTask::ApplyCostMap(const CQueryCostMap* query, CCircuitUnit* newRep
  	const int frame = circuit->GetLastFrame();
  	CPathFinder* pathfinder = circuit->GetPathfinder();
  	CCircuitUnit* unit = query->GetUnit();
@@ -21452,10 +21558,10 @@ index 7c69263b..11f97aca 100644
  	float range;
  
 diff --git a/src/circuit/task/RetreatTask.h b/src/circuit/task/RetreatTask.h
-index d29f5821..5e12d58a 100644
+index d29f5821..ef4cd2ed 100644
 --- a/src/circuit/task/RetreatTask.h
 +++ b/src/circuit/task/RetreatTask.h
-@@ -11,6 +11,8 @@
+@@ -11,9 +11,12 @@
  #include "task/UnitTask.h"
  #include "util/Defines.h"
  
@@ -21464,7 +21570,11 @@ index d29f5821..5e12d58a 100644
  namespace circuit {
  
  class CQueryCostMap;
-@@ -43,6 +45,8 @@ public:
++class CCircuitAI;
+ 
+ class CRetreatTask: public IUnitTask {
+ public:
+@@ -43,6 +46,8 @@ public:
  	virtual void Dead();
  
  private:
@@ -21473,7 +21583,7 @@ index d29f5821..5e12d58a 100644
  	void Recovered(CCircuitUnit* unit);
  
  	void ApplyPath(const CQueryPathSingle* query);
-@@ -50,7 +54,13 @@ private:
+@@ -50,7 +55,19 @@ private:
  	void ApplyCostMap(const CQueryCostMap* query, CCircuitUnit* newRep);
  
  	CCircuitUnit* repairer;
@@ -21484,6 +21594,12 @@ index d29f5821..5e12d58a 100644
 +	std::map<CCircuitUnit*, springai::AIFloat3> healSpot;
 +	// where Start() last sent each unit and how near counts as there: the idle handler goes to the same place
 +	std::map<CCircuitUnit*, std::pair<springai::AIFloat3, float>> retreatDest;
++	// 1 = sent to a post short of home (heal spot, the step behind the front); 2 = hit while standing at it
++	std::map<CCircuitUnit*, int> postState;
++	// for the death line: when the unit joined, how often its walk was planned, how often by the lane's middle
++	struct SWalkLog { int since = 0, starts = 0, paths = 0, lane = 0, hits = 0; float hp0 = 0.f; };
++	static void WalkStat(CCircuitAI* circuit, int what, float metal);  // 0 joined, 1 recovered, 2 died, 3 died within 3 s of joining
++	std::map<CCircuitUnit*, SWalkLog> walkLog;
  };
  
  } // namespace circuit
@@ -27225,10 +27341,10 @@ index cd063e4d..f099dcde 100644
 +
  } // namespace circuit
 diff --git a/src/circuit/task/fighter/AttackTask.h b/src/circuit/task/fighter/AttackTask.h
-index 8585fc29..c06a247f 100644
+index 8585fc29..a7908899 100644
 --- a/src/circuit/task/fighter/AttackTask.h
 +++ b/src/circuit/task/fighter/AttackTask.h
-@@ -10,6 +10,8 @@
+@@ -10,10 +10,20 @@
  
  #include "task/fighter/SquadTask.h"
  
@@ -27237,7 +27353,19 @@ index 8585fc29..c06a247f 100644
  namespace circuit {
  
  class CAttackTask: public ISquadTask {
-@@ -26,16 +28,97 @@ public:
+ public:
++	int atkPickLogAt = 0;
++	int atkStateLogAt = 0;
++	// the last search for ground to press: groups known, refused as another lane's / for power / out of reach, the
++	// weakest one refused for power, and what was chosen ("front" = none, the squad went to the front post)
++	int pressReal = -1, pressLane = 0, pressPow = 0, pressReach = 0;
++	float pressNeed = 0.f;
++	const char* pressWhy = "-";
++	const char* atkExit = "-";  // where the last update left off
+ 	CAttackTask(ITaskModule* mgr, float minPower, float powerMod);
+ 	virtual ~CAttackTask();
+ 
+@@ -26,16 +36,97 @@ public:
  
  	virtual void OnUnitIdle(CCircuitUnit* unit) override;
  
@@ -27337,7 +27465,7 @@ index 8585fc29..c06a247f 100644
  
  } // namespace circuit
 diff --git a/src/circuit/task/fighter/BombTask.cpp b/src/circuit/task/fighter/BombTask.cpp
-index 9e6bfd88..05a9a830 100644
+index 9e6bfd88..d39fc71f 100644
 --- a/src/circuit/task/fighter/BombTask.cpp
 +++ b/src/circuit/task/fighter/BombTask.cpp
 @@ -5,6 +5,9 @@
@@ -27478,7 +27606,7 @@ index 9e6bfd88..05a9a830 100644
  	if (units.empty()) {
  		manager->AbortTask(this);
  	}
-@@ -82,12 +162,18 @@ void CBombTask::Start(CCircuitUnit* unit)
+@@ -82,12 +162,41 @@ void CBombTask::Start(CCircuitUnit* unit)
  		return;
  	}
  	if (!pPath->posPath.empty()) {
@@ -27491,6 +27619,29 @@ index 9e6bfd88..05a9a830 100644
  
  void CBombTask::Update()
  {
++	{
++		CCircuitAI* ai = manager->GetCircuit();
++		const int now = ai->GetLastFrame();
++		for (CCircuitUnit* u : units) {
++			const int rf = u->GetWeaponReloadFrame();
++			if (rf <= now) {
++				continue;
++			}
++			auto seen = dropSeen.find(u->GetId());
++			if ((seen != dropSeen.end()) && (seen->second == rf)) {
++				continue;
++			}
++			dropSeen[u->GetId()] = rf;
++			auto am = aims.find(u->GetId());
++			CEnemyInfo* on = (am != aims.end()) ? ai->GetEnemyInfo(am->second) : GetTarget();
++			const ICoreUnit::Id onId = (on != nullptr) ? on->GetId() : -1;
++			const int n = ++dropOn[std::make_pair(u->GetId(), onId)];
++			const AIFloat3& p = u->GetPos(now);
++			ai->LOG("apex: bomb drop t=%i f=%i u=%i def=%s on=%i ondef=%s n=%i at=%.0f,%.0f", ai->GetTeamId(), now, u->GetId(),
++					u->GetCircuitDef()->GetDef()->GetName(), onId,
++					((on != nullptr) && (on->GetCircuitDef() != nullptr)) ? on->GetCircuitDef()->GetDef()->GetName() : "-", n, p.x, p.z);
++		}
++	}
 +	if (IsStockTask()) {
 +		StockUpdate();
 +		return;
@@ -27498,7 +27649,7 @@ index 9e6bfd88..05a9a830 100644
  	++updCount;
  
  	/*
-@@ -116,26 +202,30 @@ void CBombTask::Update()
+@@ -116,26 +225,30 @@ void CBombTask::Update()
  	 * Merge tasks if possible
  	 */
  	ISquadTask* task = GetMergeTask();
@@ -27534,7 +27685,7 @@ index 9e6bfd88..05a9a830 100644
  				)
  			}
  		}
-@@ -145,7 +235,7 @@ void CBombTask::Update()
+@@ -145,7 +258,7 @@ void CBombTask::Update()
  	bool isExecute = (updCount % 4 == 0);
  	if (!isExecute) {
  		for (CCircuitUnit* unit : units) {
@@ -27543,7 +27694,7 @@ index 9e6bfd88..05a9a830 100644
  		}
  		if (!isExecute) {
  			if (wasRegroup && !pPath->posPath.empty()) {
-@@ -164,8 +254,28 @@ void CBombTask::Update()
+@@ -164,8 +277,28 @@ void CBombTask::Update()
  	state = State::ROAM;
  	if (GetTarget() != nullptr) {
  		state = State::ENGAGE;
@@ -27574,7 +27725,7 @@ index 9e6bfd88..05a9a830 100644
  		return;
  	}
  
-@@ -189,9 +299,142 @@ void CBombTask::Update()
+@@ -189,9 +322,142 @@ void CBombTask::Update()
  	});
  }
  
@@ -27717,7 +27868,7 @@ index 9e6bfd88..05a9a830 100644
  	if (units.empty()) {
  		return;
  	}
-@@ -199,11 +442,7 @@ void CBombTask::OnUnitIdle(CCircuitUnit* unit)
+@@ -199,11 +465,7 @@ void CBombTask::OnUnitIdle(CCircuitUnit* unit)
  	CCircuitAI* circuit = manager->GetCircuit();
  	const float maxDist = std::max<float>(lowestRange, circuit->GetPathfinder()->GetSquareSize());
  	if (position.SqDistance2D(leader->GetPos(circuit->GetLastFrame())) < SQUARE(maxDist)) {
@@ -27730,7 +27881,7 @@ index 9e6bfd88..05a9a830 100644
  	}
  
  	if (units.find(unit) != units.end()) {
-@@ -213,6 +452,9 @@ void CBombTask::OnUnitIdle(CCircuitUnit* unit)
+@@ -213,6 +475,9 @@ void CBombTask::OnUnitIdle(CCircuitUnit* unit)
  
  void CBombTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
  {
@@ -27740,7 +27891,7 @@ index 9e6bfd88..05a9a830 100644
  	// Do not retreat if bomber is close to target
  	if (GetTarget() == nullptr) {
  		ISquadTask::OnUnitDamaged(unit, attacker);
-@@ -224,6 +466,41 @@ void CBombTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
+@@ -224,6 +489,41 @@ void CBombTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
  	}
  }
  
@@ -27782,7 +27933,7 @@ index 9e6bfd88..05a9a830 100644
  void CBombTask::FindTarget()
  {
  	// TODO: 1) Bombers should constantly harass undefended targets and not suicide.
-@@ -236,7 +513,51 @@ void CBombTask::FindTarget()
+@@ -236,7 +536,51 @@ void CBombTask::FindTarget()
  	const bool notAW = !cdef->HasSurfToWater();
  	const AIFloat3& pos = leader->GetPos(circuit->GetLastFrame());
  	const float scale = (cdef->GetMinRange() > 300.0f) ? 4.0f : 1.0f;
@@ -27835,7 +27986,7 @@ index 9e6bfd88..05a9a830 100644
  //	const float maxAltitude = cdef->GetAltitude();
  	const float speed = cdef->GetSpeed() / 1.75f;
  	const int canTargetCat = cdef->GetTargetCategory();
-@@ -245,6 +566,9 @@ void CBombTask::FindTarget()
+@@ -245,6 +589,9 @@ void CBombTask::FindTarget()
  //								 cdef->GetLosRadius()) * 2;
  	const float sqRange = (GetTarget() != nullptr) ? pos.SqDistance2D(GetTarget()->GetPos()) + 1.f : SQUARE(2000.0f);
  	float minHealth = std::numeric_limits<float>::max();
@@ -27845,7 +27996,7 @@ index 9e6bfd88..05a9a830 100644
  
  	COOAICallback* callback = circuit->GetCallback();
  	const float trueAoe = cdef->GetAoe() + SQUARE_SIZE;
-@@ -258,21 +582,115 @@ void CBombTask::FindTarget()
+@@ -258,21 +605,115 @@ void CBombTask::FindTarget()
  		};
  	}
  
@@ -27963,7 +28114,7 @@ index 9e6bfd88..05a9a830 100644
  			continue;
  		}
  
-@@ -281,14 +699,34 @@ void CBombTask::FindTarget()
+@@ -281,14 +722,34 @@ void CBombTask::FindTarget()
  //		float altitude;
  		CCircuitDef* edef = enemy->GetCircuitDef();
  		if (edef != nullptr) {
@@ -27999,7 +28150,7 @@ index 9e6bfd88..05a9a830 100644
  				continue;
  			}
  			health = enemy->GetHealth();
-@@ -296,9 +734,15 @@ void CBombTask::FindTarget()
+@@ -296,9 +757,15 @@ void CBombTask::FindTarget()
  		} else {
  //			targetCat = ~noChaseCat;
  //			altitude = 0.f;
@@ -28015,7 +28166,7 @@ index 9e6bfd88..05a9a830 100644
  		if (/*enemy->IsInRadarOrLOS() && */((targetCat & noChaseCat) == 0)
  			/*&& (altitude < maxAltitude)*/
  			&& noAllies(ePos))
-@@ -318,26 +762,455 @@ void CBombTask::FindTarget()
+@@ -318,26 +785,455 @@ void CBombTask::FindTarget()
  //                }
  //				cost += ei->GetCost();
  //			}
@@ -28101,8 +28252,8 @@ index 9e6bfd88..05a9a830 100644
 +						const float disc = circuit->GetTunable("apex_bomb_revisit_disc", 0.2f);
 +						raw *= disc + (1.f - disc) * (sinceS / revisitS);
 +					}
- 				}
- 			}
++				}
++			}
 +			const Cand c{enemy, ePos, raw, raw / (1.f + dist / distScale), value, health, sqDist};
 +			if (enemy == curTarget) {
 +				curCand = c;
@@ -28115,15 +28266,15 @@ index 9e6bfd88..05a9a830 100644
 +				++nRoute;
 +				if (value >= minValue) {
 +					routeCands.push_back(c);
-+				}
+ 				}
 +				continue;
 +			}
 +			++nCell;
 +			bestCellRaw = std::max(bestCellRaw, raw);
 +			consider(c, false);
- 		}
- 	}
- 
++		}
++	}
++
 +	// ON THE WAY: off the cell, a target is taken only if it is worth at least
 +	// the best the cell offers on its own merits -- the detour is then pure
 +	// gain -- and it lies within sight of the route the wave actually flies
@@ -28150,10 +28301,10 @@ index 9e6bfd88..05a9a830 100644
 +			}
 +			if (onPath) {
 +				consider(c, true);
-+			}
-+		}
-+	}
-+
+ 			}
+ 		}
+ 	}
+ 
 +	// A target on a run is kept while it lives: a new one mid-approach sends
 +	// the planes round a full arc (apexearth).
 +	if (hasCur && (bestTarget != curTarget)) {
@@ -28479,7 +28630,7 @@ index 9e6bfd88..05a9a830 100644
  void CBombTask::ApplyTargetPath(const CQueryPathSingle* query)
  {
  	pPath = query->GetPathInfo();
-@@ -388,9 +1261,11 @@ void CBombTask::Fallback()
+@@ -388,9 +1284,11 @@ void CBombTask::Fallback()
  	CCircuitAI* circuit = manager->GetCircuit();
  	const int frame = circuit->GetLastFrame();
  	for (CCircuitUnit* unit : units) {
@@ -28494,7 +28645,7 @@ index 9e6bfd88..05a9a830 100644
  		)
  	}
 diff --git a/src/circuit/task/fighter/BombTask.h b/src/circuit/task/fighter/BombTask.h
-index 85b30616..fe7b8ae0 100644
+index 85b30616..bcbc8ec8 100644
 --- a/src/circuit/task/fighter/BombTask.h
 +++ b/src/circuit/task/fighter/BombTask.h
 @@ -9,9 +9,15 @@
@@ -28513,7 +28664,7 @@ index 85b30616..fe7b8ae0 100644
  class CBombTask: public ISquadTask {
  public:
  	CBombTask(ITaskModule* mgr, float powerMod);
-@@ -29,10 +35,53 @@ public:
+@@ -29,10 +35,55 @@ public:
  
  private:
  	void FindTarget();
@@ -28557,6 +28708,8 @@ index 85b30616..fe7b8ae0 100644
 +	// The order each bomber is flying: a re-issued attack restarts its run.
 +	std::map<ICoreUnit::Id, std::pair<ICoreUnit::Id, int>> issued;
 +	int nRetarget = 0;
++	std::map<ICoreUnit::Id, int> dropSeen;  // our bomber -> the reload frame of its last counted salvo
++	std::map<std::pair<ICoreUnit::Id, ICoreUnit::Id>, int> dropOn;  // (bomber, their unit) -> salvos on it
 +	int nGone = 0;   // aims dropped because their entry was hidden (looked at and empty, dead or dying)
 +
 +	// Past the point where going home costs more AA than reaching the cell.
@@ -29319,7 +29472,7 @@ index 90c3b71b..38d47015 100644
  
  } // namespace circuit
 diff --git a/src/circuit/task/fighter/FighterTask.cpp b/src/circuit/task/fighter/FighterTask.cpp
-index 0400f8d6..1f284541 100644
+index 0400f8d6..5c632ecd 100644
 --- a/src/circuit/task/fighter/FighterTask.cpp
 +++ b/src/circuit/task/fighter/FighterTask.cpp
 @@ -6,18 +6,24 @@
@@ -29439,7 +29592,7 @@ index 0400f8d6..1f284541 100644
  
 +bool IFighterTask::IsLaneBound() const
 +{
-+	if (!manager->GetCircuit()->IsLaneStrict() || units.empty() || (*units.begin())->GetCircuitDef()->IsAbleToFly()
++	if (isLaneFreed || !manager->GetCircuit()->IsLaneStrict() || units.empty() || (*units.begin())->GetCircuitDef()->IsAbleToFly()
 +		|| (*units.begin())->GetCircuitDef()->IsRoleComm())
 +	{
 +		return false;
@@ -29601,7 +29754,7 @@ index 0400f8d6..1f284541 100644
 +
  } // namespace circuit
 diff --git a/src/circuit/task/fighter/FighterTask.h b/src/circuit/task/fighter/FighterTask.h
-index e1d90c4f..8bc090d1 100644
+index e1d90c4f..2abd26f4 100644
 --- a/src/circuit/task/fighter/FighterTask.h
 +++ b/src/circuit/task/fighter/FighterTask.h
 @@ -19,7 +19,7 @@ class CEnemyInfo;
@@ -29613,7 +29766,7 @@ index e1d90c4f..8bc090d1 100644
  	using FT = std::underlying_type<FightType>::type;
  
  protected:
-@@ -34,18 +34,64 @@ public:
+@@ -34,18 +34,65 @@ public:
  
  	virtual void OnUnitIdle(CCircuitUnit* unit) override;
  	virtual void OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker) override;
@@ -29659,6 +29812,7 @@ index e1d90c4f..8bc090d1 100644
 +	void SetScriptMove(const springai::AIFloat3& pos, int until, bool fight);
 +	bool ScriptMoveActive() const;
 +	bool IsLaneBound() const;  // trial: a task of the main army on the ground, while lanes are strict
++	bool isLaneFreed = false;  // reached the far end of its lane: any lane is open to it until it stands in its own again
 +	// ...and the defended point it decided not to take: targets inside the ring are not picked until `until`
 +	void SetKeepOut(const springai::AIFloat3& pos, float r, int until) { keepPos = pos; keepR = r; keepUntil = until; }
 +	bool InKeepOut(const springai::AIFloat3& p) const;
@@ -29678,7 +29832,7 @@ index e1d90c4f..8bc090d1 100644
  	void SetTarget(CEnemyInfo* enemy);
  	void Attack(CCircuitUnit* unit, const int frame);
  
-@@ -63,6 +109,16 @@ protected:
+@@ -63,6 +110,16 @@ protected:
  
  	int attackFrame;
  
@@ -29695,7 +29849,7 @@ index e1d90c4f..8bc090d1 100644
  private:  // NOTE: Never assign directly, use SetTarget() to avoid access to a dead target
  	CEnemyInfo* target;
  
-@@ -70,6 +126,14 @@ private:  // NOTE: Never assign directly, use SetTarget() to avoid access to a d
+@@ -70,6 +127,14 @@ private:  // NOTE: Never assign directly, use SetTarget() to avoid access to a d
  public:
  	virtual void Log() override;
  #endif
@@ -32618,10 +32772,10 @@ index a058d598..7f6f2df7 100644
  } // namespace circuit
 diff --git a/src/circuit/task/fighter/StockFight.inl b/src/circuit/task/fighter/StockFight.inl
 new file mode 100644
-index 00000000..8d617761
+index 00000000..8d0ae1c2
 --- /dev/null
 +++ b/src/circuit/task/fighter/StockFight.inl
-@@ -0,0 +1,1777 @@
+@@ -0,0 +1,1850 @@
 +#include <numeric>
 +#include <random>
 +/*
@@ -32761,11 +32915,28 @@ index 00000000..8d617761
 +bool ISquadTask::LaneLeash()
 +{
 +	CCircuitAI* circuit = manager->GetCircuit();
-+	if ((leader == nullptr) || !IsLaneBound()) {
++	if (leader == nullptr) {
 +		return false;
 +	}
 +	const int frame = circuit->GetLastFrame();
 +	const AIFloat3& pos = leader->GetPos(frame);
++	// A SQUAD THAT REACHED THE END OF ITS LANE could only take what also stood past that line, so it waited there
++	// beside enemies a step back in the next lane (8v8 12-29: 44k of one seat at the far end, then home)
++	if (isLaneFreed) {
++		if (!circuit->IsLaneFree(pos) && circuit->IsOwnLane(pos, -100.f)) {
++			isLaneFreed = false;
++		}
++	} else if (IsLaneBound() && circuit->IsLaneFree(pos)) {
++		isLaneFreed = true;
++		float metal = 0.f;
++		for (CCircuitUnit* u : units) {
++			metal += u->GetCircuitDef()->GetCostM();
++		}
++		circuit->LOG("apex: lane-freed t=%i f=%i n=%i metal=%.0f at=%.0f,%.0f", circuit->GetTeamId(), frame, (int)units.size(), metal, pos.x, pos.z);
++	}
++	if (!IsLaneBound()) {
++		return false;
++	}
 +	// out by more than a step before it turns, well in before it is free again
 +	if (circuit->IsOwnLane(pos, (leashAt >= 0) ? -100.f : 50.f) || circuit->IsLaneFree(pos)) {
 +		leashAt = -1;
@@ -32796,6 +32967,27 @@ index 00000000..8d617761
 +void CAttackTask::StockUpdate()
 +{
 +	++updCount;
++	if ((leader != nullptr) && (manager->GetCircuit()->GetLastFrame() >= atkStateLogAt)) {
++		CCircuitAI* ai = manager->GetCircuit();
++		atkStateLogAt = ai->GetLastFrame() + FRAMES_PER_SEC * 20;
++		float metal = 0.f;
++		for (CCircuitUnit* u : units) {
++			metal += u->GetCircuitDef()->GetCostM();
++		}
++		const AIFloat3& lp = leader->GetPos(ai->GetLastFrame());
++		float with = 0.f;
++		for (IFighterTask* t : static_cast<CMilitaryManager*>(manager)->GetTasks(FightType::ATTACK)) {
++			ISquadTask* sq = static_cast<ISquadTask*>(t);
++			if ((sq->GetLeader() != nullptr) && (sq->GetLeader()->GetPos(ai->GetLastFrame()).SqDistance2D(lp) < SQUARE(1000.f))) {
++				with += t->GetAttackPower();
++			}
++		}
++		ai->LOG("apex: atk-state t=%i f=%i n=%i metal=%.0f pow=%.0f at=%.0f,%.0f state=%i target=%i to=%.0f,%.0f bound=%i freed=%i"
++				" press=%s groups=%i plane=%i ppow=%i preach=%i need=%.0f with=%.0f exit=%s",
++				ai->GetTeamId(), ai->GetLastFrame(), (int)units.size(), metal, attackPower * powerMod, lp.x, lp.z, (int)state,
++				(GetTarget() != nullptr) ? 1 : 0, position.x, position.z, IsLaneBound() ? 1 : 0, isLaneFreed ? 1 : 0,
++				(GetTarget() != nullptr) ? "-" : pressWhy, pressReal, pressLane, pressPow, pressReach, pressNeed, with * powerMod, atkExit);
++	}
 +
 +	if ((manager->GetCircuit()->squadHold > 0.f) && (updCount % 32 == 9) && (State::ENGAGE != state) && (leader != nullptr)
 +		&& !leader->GetCircuitDef()->IsAbleToFly())
@@ -32835,6 +33027,7 @@ index 00000000..8d617761
 +	}
 +
 +	if (LaneLeash()) {
++		atkExit = "leash";
 +		return;
 +	}
 +
@@ -32844,6 +33037,7 @@ index 00000000..8d617761
 +	bool wasRegroup = (State::REGROUP == state);
 +	bool mustRegroup = IsMustRegroup();
 +	if (State::REGROUP == state) {
++		atkExit = "regroup";
 +		if (mustRegroup) {
 +			CCircuitAI* circuit = manager->GetCircuit();
 +			int frame = circuit->GetLastFrame() + FRAMES_PER_SEC * 60;
@@ -32894,15 +33088,18 @@ index 00000000..8d617761
 +			if (GetHitTest()(int2(xs, ys), int2(xe, ye))) {
 +				state = State::ENGAGE;
 +				Attack(frame);
++				atkExit = "engage";
 +				return;
 +			}
 +		}
 +	}
 +
 +	if (!IsQueryReady(leader)) {
++		atkExit = "query";
 +		return;
 +	}
 +
++	atkExit = (GetTarget() == nullptr) ? "notarget" : "path";
 +	if (GetTarget() == nullptr) {
 +		AIFloat3 pressPos;
 +		const char* why = "";
@@ -32981,6 +33178,8 @@ index 00000000..8d617761
 +
 +	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
 +	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
++	int pickWeak = 0, pickLane = 0;
++	float pickWeakMax = 0.f;
 +	for (unsigned i = 0; i < groups.size(); ++i) {
 +		const CEnemyManager::SEnemyGroup& group = groups[i];
 +		const bool isOverpowered = maxPower * 0.125f > group.influence;
@@ -32996,6 +33195,10 @@ index 00000000..8d617761
 +				&& !UnlockPays(group.units, group.cost, maxPower, group.influence * scale))
 +			|| !terrainMgr->CanMobileReachAt(area, group.pos, highestRange))
 +		{
++			if (maxPower <= group.influence * scale) {
++				++pickWeak;
++				pickWeakMax = std::max(pickWeakMax, group.influence * scale);
++			}
 +			continue;
 +		}
 +
@@ -33042,8 +33245,9 @@ index 00000000..8d617761
 +				}
 +			}
 +
-+			const float lane = cdef->IsAbleToFly() ? 1.f : circuit->SquadLaneFactor(ePos, false, &pos);  // aircraft know no lanes
++			const float lane = (cdef->IsAbleToFly() || isLaneFreed) ? 1.f : circuit->SquadLaneFactor(ePos, false, &pos);  // aircraft know no lanes
 +			if (lane < 0.f) {
++				++pickLane;
 +				continue;
 +			}
 +			if (nPlaces > 0) {
@@ -33069,6 +33273,13 @@ index 00000000..8d617761
 +				hasGoodTarget |= !isOverpowered;
 +			}
 +		}
++	}
++
++	if (circuit->GetLastFrame() >= atkPickLogAt) {
++		atkPickLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
++		circuit->LOG("apex: atk-pick t=%i f=%i n=%i pow=%.0f at=%.0f,%.0f target=%i groups=%i weak=%i weakMax=%.0f lane=%i freed=%i",
++				circuit->GetTeamId(), circuit->GetLastFrame(), (int)units.size(), maxPower, pos.x, pos.z, (bestTarget != nullptr) ? 1 : 0,
++				(int)groups.size(), pickWeak, pickWeakMax, pickLane, isLaneFreed ? 1 : 0);
 +	}
 +
 +	// trial: the network's places, likeliest first; the first where there is a fight this squad can take, or safe ground, is where it goes.
@@ -33238,15 +33449,28 @@ index 00000000..8d617761
 +	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
 +	float best = std::numeric_limits<float>::max();
 +	int real = 0;
++	pressLane = pressPow = pressReach = 0;
++	pressNeed = 0.f;
++	pressWhy = "front";
 +	for (const CEnemyManager::SEnemyGroup& g : groups) {
 +		if (g.units.empty()) {
 +			continue;   // the manager's seed group at the map centre
 +		}
 +		++real;
++		pressReal = real;
 +		if (IsLaneBound() && !circuit->IsLaneOpen(g.pos, pos)) {
++			++pressLane;
 +			continue;  // another seat's
 +		}
-+		if ((maxPower <= g.influence) || !terrainMgr->CanMobileReachAt(area, g.pos, highestRange)) {
++		if (!terrainMgr->CanMobileReachAt(area, g.pos, highestRange)) {
++			++pressReach;
++			continue;
++		}
++		if (maxPower <= g.influence) {
++			++pressPow;
++			if ((pressNeed <= 0.f) || (g.influence < pressNeed)) {
++				pressNeed = g.influence;
++			}
 +			continue;
 +		}
 +		const float d = pos.SqDistance2D(g.pos);
@@ -33255,8 +33479,10 @@ index 00000000..8d617761
 +			out = g.pos;
 +		}
 +	}
++	pressReal = real;
 +	if (best < std::numeric_limits<float>::max()) {
 +		why = "remembered";
++		pressWhy = why;
 +		return true;
 +	}
 +	if (real > 0) {
@@ -33298,6 +33524,7 @@ index 00000000..8d617761
 +		return false;
 +	}
 +	out = guess;
++	pressWhy = why;
 +	return true;
 +}
 +

@@ -235,7 +235,7 @@ public:
 	std::vector<SLaneSeat> laneSeats;
 	int laneMe = -1;
 	float laneFrontU = 0.f;
-	float laneFreeU = 1e9f;  // past this depth, half way from the front to where their bases are, lanes end: a squad that got there goes at anything there
+	float laneFreeU = 1e9f;  // past this depth, most of the way from the front to where their bases are, lanes end: a squad that got there goes at anything there
 	std::string laneDrawn;
 	int laneStateAt = 0;
 	float LaneMid(int i, float u) const;
