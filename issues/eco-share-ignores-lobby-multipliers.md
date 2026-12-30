@@ -15,3 +15,8 @@ economy purchase returns.
 
 To run: one 4v4 Comet game with the four modoptions; read converters built, energy spilled, economy / army share of
 spend per five minutes, generators built after the last extractor.
+
+Second part of the report: with conversion near nothing the extractors are almost the whole income, so the ground
+they stand on decides the game. The spend freed from economy belongs in the army and towers that take and keep
+spots. To read in the test game as well: extractors held ours / theirs per five minutes, spots lost and retaken,
+and what an extractor spot is priced at against a generator.
