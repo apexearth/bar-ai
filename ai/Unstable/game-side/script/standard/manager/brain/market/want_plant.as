@@ -484,12 +484,28 @@ int NavHullDef()
 bool gNavLead = false;
 int gNavLeadAt = -999999;
 
+// Water this seat can put a yard in: a seat cut off on dry ground has none to take, and held to water plants only
+// it built no plant at all (a walled start on a hills map, 16 minutes).
+bool OwnShore()
+{
+	const int sd = NavShipyardDef();
+	return (sd > 0) && MapHasWater() && Builder::gHomeSet
+		&& OnMap(WetPlantSite(Catalog::Def(sd), Builder::gHomePos));
+}
+
+// No walking line reaches them and there is no water to cross: what flies is the only army this seat can field, so
+// the ground-before-air holds have no ground army to wait for.
+bool AirOnlyOut()
+{
+	return LandLocked() && !OwnShore();
+}
+
 bool NavalLead()
 {
 	if (ai.frame < gNavLeadAt + 10 * SECOND)
 		return gNavLead;
 	gNavLeadAt = ai.frame;
-	if (LandLocked()) {
+	if (LandLocked() && OwnShore()) {
 		gNavLead = true;
 		return gNavLead;
 	}
@@ -2480,17 +2496,17 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// that makes one before any other land plant.
 		if ((dClass == PC_LAND) && MapHasWater() && NavalLead()
 			&& (OwnedWaterPlants() == 0) && !OwnWaterCon() && !PlantMakesWaterCon(d))
-			continue;
+			{ PlantSkipNote(unit, d, "watercon"); continue; }
 		// Hovers AND ships (his call 2026-09-28): once a yard stands, the next
 		// land plant is the hover lab, whose cons build the land economy too.
 		if (LandLocked() && (OwnedWaterPlants() > 0) && (OwnedCrosserPlants() == 0)
 			&& (dClass == PC_LAND) && !CrosserLine(d))
-			continue;
+			{ PlantSkipNote(unit, d, "hoverfirst"); continue; }
 		// Cut off from the enemy, the first plant is a way onto the water: a
 		// yard or a hover lab (his standing call, restated 2026-09-28).
-		if (LandLocked() && (Factory::gFacUnits.length() == 0) && !AnyPlantInFlight()
+		if (LandLocked() && OwnShore() && (Factory::gFacUnits.length() == 0) && !AnyPlantInFlight()
 			&& (dClass != PC_WATER) && !CrosserLine(d))
-			continue;
+			{ PlantSkipNote(unit, d, "cutoff"); continue; }
 		// An air line for a player who is neither the air lead nor the eco
 		// seat waits for his mandatory-air income, the same bar the air
 		// mandate keeps: this market bought one at 30 income for half a
@@ -2499,7 +2515,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// A 1v1's lone player is the air lead by default and waits the same (his
 		// 2026-10-03: "we shouldn't be making an air lab early at all").
 		if (!evAir && (dClass == PC_AIR) && (!Air::IsAirLead() || ((Military::AllyCount() <= 1.f) && !LandLocked()))
-			&& !gEcoRole && !Military::EnemyAfloat()
+			&& !gEcoRole && !Military::EnemyAfloat() && !AirOnlyOut()
 			&& (Eco::MInc()
 				< ai.GetTunable("apex_air_mandatory_income", TUNE_AIR_MANDATORY_INCOME)))
 			{ PlantSkipNote(unit, d, "airincome"); continue; }
@@ -2508,7 +2524,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// ground army and defense to survive").
 		{
 			AIFloat3 smh;
-			if (!evAir && (dClass == PC_AIR) && !Air::IsAirLead() && !gEcoRole
+			if (!evAir && (dClass == PC_AIR) && !Air::IsAirLead() && !gEcoRole && !AirOnlyOut()
 				&& (ShelterMate(smh) < 0) && Military::TeamHasSheltered())
 				{ PlantSkipNote(unit, d, "frontseat"); continue; }
 		}
@@ -2831,11 +2847,11 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// The seat caution (an air army before the ground army fills, in a duel) holds the PRODUCTION half only:
 		// the air constructors are the hands that raise the turrets (his 10-20: "we don't have nano turrets because
 		// we don't have the air cons building them"). On the whole price it zeroed the plant while no army stood.
-		const float evCaution = evAir ? Air::EvSeatCaution() : 1.f;
+		const float evCaution = (evAir && !AirOnlyOut()) ? Air::EvSeatCaution() : 1.f;
 		// The pad copy's production half is already the one new line's own addition, so the copies do not share it.
 		const float prodDup = prodOwn * evCaution * ((evAir && !isCopy) ? 1.f : dupSubst);
 		// In the opening the constructor half is held with it: an air plant's hands are metal the ground army has not had.
-		const float conHeld = conSub * (evAir ? Air::EvOpeningCaution() : 1.f);
+		const float conHeld = conSub * ((evAir && !AirOnlyOut()) ? Air::EvOpeningCaution() : 1.f);
 		// A copy adds one pad, which builds constructors or army at any moment, not both: its worth is the better use.
 		float dupGain = padCopy ? ((conHeld / float(1 + dupKin) > prodDup) ? (conHeld / float(1 + dupKin)) : prodDup) : ((conHeld + prodDup) / float(1 + dupKin));
 		if (liveOther > 0)
@@ -2887,7 +2903,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// smaller.
 		const bool airUpgrade = evAir && unlockCap && (PlantTier(d) >= 2) && (OwnAirPlants() > 0)
 			&& (Eco::MCur() >= Catalog::gCostM[d]);
-		if (evAir && !airUpgrade && (Air::EvOpeningCaution() < 1.f))
+		if (evAir && !airUpgrade && !AirOnlyOut() && (Air::EvOpeningCaution() < 1.f))
 			{ PlantSkipNote(unit, d, "ground"); continue; }
 		// Plants stand at the base anchor -- the middle of what we own;
 		// a floating one stands at the water it was priced against. Priced
@@ -2922,7 +2938,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 					+ " plant=" + formatFloat(plantG, "", 0, 3)
 					+ " lift=" + formatFloat(liftG, "", 0, 3));
 		}
-		ValueOf(d, (plantG + liftG) * AirLineGroundMul(d) * BreachPlantMul(d, Catalog::gBuildPower[uid])
+		ValueOf(d, (plantG + liftG) * (AirOnlyOut() ? 1.f : AirLineGroundMul(d)) * BreachPlantMul(d, Catalog::gBuildPower[uid])
 				* Builder::PlantSiteOdds(d),
 				WalkSecTo(unit, lands), Catalog::gBuildPower[uid], c);
 		if ((isCopy || AirPlant(d)) && (PlantTier(d) >= 2) && (ai.frame >= gNextAdvCopyLog)) {
