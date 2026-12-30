@@ -10,7 +10,7 @@ unproven. `python tools/trial_report.py` after his games.
 
 | Issue | Since | In one line |
 |---|---|---|
-| [army-sits-at-home](issues/army-sits-at-home.md) | 12-30 | about half our army metal stands in the first fifth of the map from minute 12, BARb's a fifth; 80-90% in the worst Isthmus games |
+| [army-sits-at-home](issues/army-sits-at-home.md) | 12-30 | over half the army metal made on Isthmus never goes forward (Comet 12%, BARb 0%); each pool weighs the front alone and goes home |
 | [t1-bombers-cost-more-than-they-kill](issues/t1-bombers-cost-more-than-they-kill.md) | 12-30 | 14k metal of T1 bombers a game on Isthmus, 85% shot down, 0.62 of damage per metal |
 | [raids-in-our-base-unanswered](issues/raids-in-our-base-unanswered.md) | 12-30 | raiders stand in our bases 143 times in 12 games to our 40 in theirs, with 2.5-6k of the seat's army elsewhere |
 | [towers-piled-at-the-back](issues/towers-piled-at-the-back.md) | 12-30 | 93 of 315 towers in one game stood in the rear fifth of the base, most from the perimeter wall and extractor guards |

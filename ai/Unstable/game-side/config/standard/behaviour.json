@@ -1304,7 +1304,6 @@
 				"anti_air"
 			],
 			"attribute": [
-				"support",
 				"siege"
 			]
 		},
@@ -1620,9 +1619,6 @@
 		"corsumo": {
 			"role": [
 				"heavy"
-			],
-			"attribute": [
-				"support"
 			]
 		},
 		"corcan": {
@@ -1636,9 +1632,6 @@
 		"cormort": {
 			"role": [
 				"artillery"
-			],
-			"attribute": [
-				"support"
 			]
 		},
 		"corhrk": {
@@ -1790,7 +1783,6 @@
 				"anti_air"
 			],
 			"attribute": [
-				"support",
 				"siege"
 			]
 		},
@@ -2060,9 +2052,6 @@
 		"corah": {
 			"role": [
 				"anti_air"
-			],
-			"attribute": [
-				"support"
 			]
 		},
 		"corhal": {

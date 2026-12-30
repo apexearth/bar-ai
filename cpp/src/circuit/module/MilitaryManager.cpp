@@ -1742,16 +1742,31 @@ void CMilitaryManager::FillFrontPos(CCircuitUnit* unit, F3Vec& outPositions, flo
 	// apex: THE SEAT'S OWN POST IS A WAITING POINT. A cluster counts only when every spot in it is this seat's; four
 	// seats share clusters, so 69 of 69 searches found none and each pool waited at the base point (Comet 4v4 12-28).
 	if (stock && circuit->HasFrontPos() && (circuit->GetTunable("apex_post_wait", 1.f) > 0.f)) {
+		// From the post back toward the base, the first ground whose fire this pool can stand in: weighed at the post
+		// alone, eight weak pools each went all the way home and nobody stood on the front (Isthmus 8v8 12-30, 64%)
 		const AIFloat3& post = circuit->GetFrontPos();
-		const float thr = threatMap->GetThreatAt(post);
-		const bool ok = terrainMgr->CanMoveToPos(area, post) && ((power < 0.f) || (thr < power));
+		const AIFloat3& base = setupMgr->GetBasePos();
+		const float full = post.distance2D(base);
+		const float step = 2.f * threatMap->GetSquareSize();
+		const float postThr = threatMap->GetThreatAt(post);
+		AIFloat3 at(-1.f, 0.f, -1.f);
+		float back = 0.f;
+		for (; back < full; back += step) {
+			AIFloat3 p = post + (base - post) * (back / full);
+			CTerrainManager::CorrectPosition(p);
+			if (terrainMgr->CanMoveToPos(area, p) && ((power < 0.f) || (threatMap->GetThreatAt(p) < power))) {
+				at = p;
+				break;
+			}
+		}
+		const bool ok = at.x >= 0.f;
 		if ((power >= 0.f) && (circuit->GetLastFrame() >= waitLogAt)) {
 			waitLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
-			circuit->LOG("apex: wait-post t=%i power=%.1f post=%.0f,%.0f thr=%.1f ok=%i",
-					circuit->GetTeamId(), power, post.x, post.z, thr, ok ? 1 : 0);
+			circuit->LOG("apex: wait-post t=%i power=%.1f post=%.0f,%.0f thr=%.1f ok=%i back=%.0f of=%.0f",
+					circuit->GetTeamId(), power, post.x, post.z, postThr, ok ? 1 : 0, back, full);
 		}
 		if (ok) {
-			outPositions.push_back(post);
+			outPositions.push_back(at);
 			return;
 		}
 	}

@@ -4239,7 +4239,34 @@ def raid_seconds_in_base(s: Seat):
     return sum(1 for v in n.values() if v >= 5) * step / 30.0
 
 
+NOT_ARMY = re.compile(r"^(arm|cor|leg)(com\w*|c[kvash]|cs|csa|ac[kvasbu]\w*|necro|rectr|rezsub|mlv|mls|fast|fark|freaker|consul|decoy\w*|"
+                      r"spy|eyes|vader|roach|sktl|fmkr|vrad|srad|mark|seer|jamt|eter|aser|spybot|fink|peep|fav)$")
+
+
+def army_never_leaves_home(s: Seat):
+    """Half the army stands in the base and never goes to the front, which their army holds instead. Share of the
+    seat's ground combat units made at home in minutes 8-16 that never got three tenths of the way to the enemy
+    starts; None under ten such units or when the starts are not known."""
+    far = [f.start for f in s.foes if f.start is not None]
+    if s.start is None or not far or not s.army_snaps:
+        return None
+    ax, az = (sum(p[i] for p in far) / len(far) - s.start[i] for i in (0, 1))
+    sq = ax * ax + az * az
+    if sq <= 0:
+        return None
+    first, best = {}, {}
+    for f in sorted(s.army_snaps):
+        for uid, x, z, _q in s.army_snaps[f]:
+            u = ((x - s.start[0]) * ax + (z - s.start[1]) * az) / sq
+            first.setdefault(uid, (f, u))
+            best[uid] = max(best.get(uid, u), u)
+    made = [uid for uid, (f, u) in first.items() if 8 * 1800 <= f < 16 * 1800 and u <= 0.25
+            and not NOT_ARMY.match(s.army_def.get(uid, "?")) and not _air(s.army_def.get(uid, "?"))[0]]
+    return sum(1 for uid in made if best[uid] < 0.3) / len(made) if len(made) >= 10 else None
+
+
 CHECKS = [
+    ("army units that never leave home, made min 8-16", army_never_leaves_home, "mean", 0.10, None),
     ("raid seconds in our base, min 4-20", raid_seconds_in_base, "mean", 10.0, None),
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
