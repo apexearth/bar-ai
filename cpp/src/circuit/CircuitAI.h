@@ -231,9 +231,17 @@ public:
 	float squadLane = 0.f;
 	int laneAt = -1;
 	// the front, a line through the middle of the map, in equal parts, one a seat, in the order of their bases; a lane runs from the base to its part
-	struct SLaneSeat { int id; float a, u, front; };  // a across, u along laneWay: the base; front: the middle of its part
+	struct SLaneSeat { int id; float a, u, front, frontU; };  // a across, u along laneWay: the base; front, frontU: the middle of its part
 	std::vector<SLaneSeat> laneSeats;
 	int laneMe = -1;
+	std::shared_ptr<struct SWalkFront> walkFront;
+	int walkFrontAt = -1;
+	const SWalkFront* WalkFront();
+	float WalkFrontLen();  // 0: the sides are not joined by any way over the ground or water
+	springai::AIFloat3 WalkFrontAt(float share, const springai::AIFloat3& across);
+	springai::AIFloat3 WalkTowards(const springai::AIFloat3& from, float dist, bool isTheirs);
+	bool IsOurGround(const springai::AIFloat3& p);
+	float LaneShare(float share);
 	float laneFrontU = 0.f;
 	float laneFreeU = 1e9f;  // past this depth, most of the way from the front to where their bases are, lanes end: a squad that got there goes at anything there
 	std::string laneDrawn;

@@ -9,7 +9,9 @@
 #include "CircuitAI.h"
 #include "unit/ally/AllyTeam.h"
 #include "util/math/Region.h"
+#include "util/Inflate.h"
 #include "util/Utils.h"
+#include "json/json.h"
 
 #include "spring/SpringMap.h"
 
@@ -156,6 +158,77 @@ void CSetupData::Init(AllyMap&& ats, BoxMap&& bm, CGameSetup::StartPosType spt)
 	isInitialized = true;
 }
 
+static bool ReadLobbyJson(const CSetupData::ModOptions& options, const char* key, Json::Value& root)
+{
+	for (const auto& kv : options) {
+		std::string name = kv.first;
+		std::for_each(name.begin(), name.end(), [](char& c){ c = std::tolower(c); });
+		if ((name != key) || kv.second.empty()) {
+			continue;
+		}
+		const std::string raw = utils::Base64Decode(kv.second);
+		std::string text;
+		if (!utils::CInflate::Zlib(raw, text)) {
+			text = raw;
+		}
+		std::unique_ptr<Json::CharReader> reader(Json::CharReaderBuilder().newCharReader());
+		std::string err;
+		return reader->parse(text.data(), text.data() + text.size(), &root, &err) && root.isObject();
+	}
+	return false;
+}
+
+// The game takes its start boxes from these options (startbox_utilities.lua); the script's own rectangles can differ.
+static void ReadLobbyBoxes(const CSetupData::ModOptions& options, float width, float height, CSetupData::BoxMap& boxes)
+{
+	const int n = boxes.size();
+	Json::Value one, set;
+	const Json::Value* use = nullptr;
+	if (ReadLobbyJson(options, "mapmetadata_startbox_override", one) && one["startboxes"].isArray() && ((int)one["startboxes"].size() >= n)) {
+		use = &one;
+	} else if (ReadLobbyJson(options, "mapmetadata_startboxes_set", set)) {
+		int larger = 1 << 20, smaller = -1;
+		for (const std::string& k : set.getMemberNames()) {
+			const int v = std::atoi(k.c_str());
+			if (v >= n) {
+				larger = std::min(larger, v);
+			} else {
+				smaller = std::max(smaller, v);
+			}
+		}
+		const int v = (larger < (1 << 20)) ? larger : smaller;
+		if (v > 0) {
+			use = &set[std::to_string(v)];
+		}
+	}
+	if ((use == nullptr) || !use->isObject() || !(*use)["startboxes"].isArray()) {
+		return;
+	}
+	int i = 0;
+	for (auto& kv : boxes) {
+		if (i >= (int)(*use)["startboxes"].size()) {
+			kv.second = utils::CRegion(utils::SBox(0.f, width, 0.f, height));
+			continue;
+		}
+		const Json::Value& poly = (*use)["startboxes"][i++]["poly"];
+		if (!poly.isArray() || (poly.size() < 2)) {
+			continue;
+		}
+		std::vector<AIFloat3> verts;
+		for (const Json::Value& v : poly) {
+			verts.push_back(AIFloat3(v["x"].asFloat() / 200.f * width, 0.f, v["y"].asFloat() / 200.f * height));
+		}
+		if (verts.size() == 2) {
+			kv.second = utils::CRegion(utils::SBox(std::min(verts[0].x, verts[1].x), std::max(verts[0].x, verts[1].x),
+					std::min(verts[0].z, verts[1].z), std::max(verts[0].z, verts[1].z)));
+		} else {
+			std::vector<utils::CPolygon> polys;
+			polys.emplace_back(std::move(verts));
+			kv.second = utils::CRegion(std::move(polys));
+		}
+	}
+}
+
 CSetupData::BoxMap CSetupData::ReadStartBoxes(const std::string& script, CMap* map, Game* game)
 {
 	CSetupData::BoxMap boxes;
@@ -222,6 +295,7 @@ CSetupData::BoxMap CSetupData::ReadStartBoxes(const std::string& script, CMap* m
 
 			start = bodyEnd;
 		}
+		ReadLobbyBoxes(modoptions, width, height, boxes);
 	}
 
 	return boxes;

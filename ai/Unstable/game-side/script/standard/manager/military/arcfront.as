@@ -1,6 +1,7 @@
 namespace Military {
 
-// OUR SIDE OF THE LINE IS OURS (his 12-21). The line is the perpendicular bisector between our start box and theirs.
+// OUR SIDE OF THE LINE IS OURS (his 12-21). The line is the ground both sides have equally far to walk to (C++ WalkFront.inc);
+// where no way joins them, the perpendicular bisector between our start box and theirs.
 // Each army waits on the line straight across from its own base and aims straight across it; anything of theirs on our
 // side, unit or building, is a defend pool's target (C++ DefendTask), and the nearest seat pays the least walk. Equal
 // stretches per seat sent the two seats whose bases share a row walking diagonally to the middle stretches, and one
@@ -18,6 +19,8 @@ float gArcLaneW = 0.f;
 
 bool ArcOurSide(const AIFloat3& in p)
 {
+	if (ai.WalkFrontLen() > 0.f)
+		return ai.IsOurGround(p);
 	return OnMap(gArcLine) && ((p.x - gArcLine.x) * gArcAx.x + (p.z - gArcLine.z) * gArcAx.z < 0.f);
 }
 
@@ -99,16 +102,30 @@ void ArcFrontUpdate()
 	}
 	const float myS = sumS / wS;
 	const float tr = (myS < tMin) ? tMin : ((myS > tMax) ? tMax : myS);
-	const AIFloat3 onLine(M.x + lat.x * tr, 0.f, M.z + lat.z * tr);
+	AIFloat3 onLine(M.x + lat.x * tr, 0.f, M.z + lat.z * tr);
+	// the same share of the walkable front to either side of us as of the straight one, within our own lane's part of it:
+	// read on the bases alone, four seats stood within 500 of a front 4,200 long, two of them on one spot (Canis River)
+	const float walkW = ai.WalkFrontLen();
+	const bool isWalk = (walkW > 0.f) && (tMax > tMin);
+	if (isWalk) {
+		onLine = ai.WalkFrontAt(ai.LaneShare((tr - tMin) / (tMax - tMin)), lat);
+		const AIFloat3 a = ai.WalkTowards(onLine, ARC_BACK, false), b = ai.WalkTowards(onLine, ARC_BACK, true);
+		const AIFloat3 way = b - a;
+		const float wayLen = sqrt(way.SqLength2D());
+		if (wayLen > 1.f)
+			ax = way * (1.f / wayLen);
+	}
 	// ...AND WHERE WE ARE NOT OUTWEIGHED: the line is geometry, and a seat of theirs that starts beside it has its base
 	// and towers in reach of the post. The post steps back toward our base row until what we hold there is at least
 	// what they do (the test the wounded already use for their heal post): one seat stood 6 of its units, 1,200 of
 	// 2,000 metal of army, 600 from their bottom-middle base all game (Comet 4v4 12-28, his watch)
 	float back = ARC_BACK;
-	const float rowBack = (onLine.x - me.x) * ax.x + (onLine.z - me.z) * ax.z;
+	const float rowBack = isWalk ? onLine.distance2D(me) : (onLine.x - me.x) * ax.x + (onLine.z - me.z) * ax.z;
 	float net = 0.f;
 	for (;;) {
 		AIFloat3 q(onLine.x - ax.x * back, 0.f, onLine.z - ax.z * back);
+		if (isWalk)
+			q = ai.WalkTowards(onLine, back, false);
 		q.x = (q.x < 0.f) ? 0.f : ((q.x > W) ? W : q.x);
 		q.z = (q.z < 0.f) ? 0.f : ((q.z > H) ? H : q.z);
 		net = ai.GetNetInflAt(q);
@@ -119,6 +136,10 @@ void ArcFrontUpdate()
 	AIFloat3 stand(onLine.x - ax.x * back, 0.f, onLine.z - ax.z * back);
 	const float halfAx = 0.5f * axLen;
 	AIFloat3 across(onLine.x + ax.x * halfAx, 0.f, onLine.z + ax.z * halfAx);
+	if (isWalk) {
+		stand = ai.WalkTowards(onLine, back, false);
+		across = ai.WalkTowards(onLine, halfAx, true);
+	}
 	stand.x = (stand.x < 0.f) ? 0.f : ((stand.x > W) ? W : stand.x);
 	stand.z = (stand.z < 0.f) ? 0.f : ((stand.z > H) ? H : stand.z);
 	across.x = (across.x < 0.f) ? 0.f : ((across.x > W) ? W : across.x);
@@ -130,7 +151,7 @@ void ArcFrontUpdate()
 	ai.PublishTeamValue(TV_ARC_FZ, stand.z);
 	gArcLine = onLine;
 	gArcAx = ax;
-	gArcLaneW = (tMax - tMin) / float(hx.length());
+	gArcLaneW = (isWalk ? walkW : tMax - tMin) / float(hx.length());
 	gLaneAt = stand;
 	aiSetupMgr.SetLanePos(stand);
 	ai.SetFrontPos(stand);
@@ -140,7 +161,8 @@ void ArcFrontUpdate()
 		AiLog(Factory::T() + "apex: front-line t=" + ai.teamId + " mid=" + int(M.x) + "," + int(M.z)
 			+ " dir=" + formatFloat(ax.x, "", 0, 2) + "," + formatFloat(ax.z, "", 0, 2) + " seats=" + hx.length()
 			+ " stand=" + int(stand.x) + "," + int(stand.z) + " across=" + int(across.x) + "," + int(across.z)
-			+ " back=" + int(back) + " net=" + formatFloat(net, "", 0, 1));
+			+ " back=" + int(back) + " net=" + formatFloat(net, "", 0, 1)
+			+ " walk=" + int(walkW) + " line=" + int(onLine.x) + "," + int(onLine.z));
 	}
 }
 

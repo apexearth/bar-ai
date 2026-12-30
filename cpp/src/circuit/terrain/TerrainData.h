@@ -243,6 +243,7 @@ private:
 public:
 	virtual bool IsWalkable(int xSlope, int ySlope) const;  // x, y in slope map
 
+	const FloatVec& GetSlopeMap() const { return slopeMap; }
 	int GetConvertStoSM() const { return convertStoP / SLOPE_TILE; }  // sector to slope map
 	int GetConvertStoHM() const { return convertStoP / HEIGHT_TILE; }  // sector to height map
 

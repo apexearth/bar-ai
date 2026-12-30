@@ -325,6 +325,7 @@ public:
 	}
 
 	terrain::SAreaData* GetAreaData() const { return areaData; }
+	const terrain::CTerrainData* GetTerrainData() const { return terrainData; }
 	void UpdateAreaUsers(int interval);
 	void OnAreaUsersUpdated() { terrainData->OnAreaUsersUpdated(); }
 

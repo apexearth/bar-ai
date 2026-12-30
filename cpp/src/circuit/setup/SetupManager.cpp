@@ -99,6 +99,9 @@ const std::vector<utils::SBox>& CSetupManager::GetEnemyBoxes() const
 			++n;
 		}
 	}
+	if (own != nullptr) {
+		ownBox = *own;
+	}
 	int kind = 0;
 	if ((n > 0) && !enemyBoxes.empty()) {
 		constexpr float SLACK = 600.f;
@@ -121,6 +124,7 @@ const std::vector<utils::SBox>& CSetupManager::GetEnemyBoxes() const
 			m.top = std::max(H - z1 - SLACK, 0.f);
 			m.bottom = std::min(H - z0 + SLACK, H);
 			enemyBoxes.assign(1, m);
+			ownBox = utils::SBox(std::max(x0 - SLACK, 0.f), std::min(x1 + SLACK, W), std::max(z0 - SLACK, 0.f), std::min(z1 + SLACK, H));
 		}
 	}
 	if (kind != enemyBoxesKind) {

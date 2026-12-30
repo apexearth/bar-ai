@@ -244,7 +244,7 @@ static bool HasLane(const CCircuitAI* ai, int t)
 float CCircuitAI::LaneMid(int i, float u) const
 {
 	const SLaneSeat& s = laneSeats[i];
-	const float k = std::min(std::max((u - s.u) / std::max(laneFrontU - s.u, 1.f), 0.f), 1.f);
+	const float k = std::min(std::max((u - s.u) / std::max(s.frontU - s.u, 1.f), 0.f), 1.f);
 	return s.a + (s.front - s.a) * k;
 }
 
@@ -302,7 +302,7 @@ void CCircuitAI::SquadLaneUpdate()
 	laneFrontU = W * 0.5f * laneWay.x + H * 0.5f * laneWay.z;
 	for (const auto& kv : homes) {
 		const AIFloat3& h = kv.second;
-		laneSeats.push_back({kv.first, h.x * laneAcross.x + h.z * laneAcross.z, h.x * laneWay.x + h.z * laneWay.z, 0.f});
+		laneSeats.push_back({kv.first, h.x * laneAcross.x + h.z * laneAcross.z, h.x * laneWay.x + h.z * laneWay.z, 0.f, laneFrontU});
 	}
 	std::sort(laneSeats.begin(), laneSeats.end(), [](const SLaneSeat& a, const SLaneSeat& b) { return (a.a != b.a) ? (a.a < b.a) : (a.id < b.id); });
 	// the front line within the map, to either side of the middle
@@ -311,6 +311,11 @@ void CCircuitAI::SquadLaneUpdate()
 	const int n = laneSeats.size();
 	for (int i = 0; i < n; ++i) {
 		laneSeats[i].front = ctr - half + 2.f * half * (i + 0.5f) / n;
+		const AIFloat3 f = WalkFrontAt((i + 0.5f) / n, laneAcross);
+		if (f.x >= 0.f) {
+			laneSeats[i].front = f.x * laneAcross.x + f.z * laneAcross.z;
+			laneSeats[i].frontU = f.x * laneWay.x + f.z * laneWay.z;
+		}
 		if (laneSeats[i].id == teamId) {
 			laneMe = i;
 		}
@@ -319,9 +324,13 @@ void CCircuitAI::SquadLaneUpdate()
 		laneAcross = AIFloat3(0.f, 0.f, 0.f);
 		return;
 	}
+	laneFrontU = 0.f;
+	for (const SLaneSeat& s : laneSeats) {
+		laneFrontU += s.frontU / n;
+	}
 	const SLaneSeat& me = laneSeats[laneMe];
 	laneHome = laneAcross * me.a + laneWay * me.u;
-	laneDeep = laneFrontU - me.u;
+	laneDeep = me.frontU - me.u;
 	float baseU = 0.f;
 	for (const SLaneSeat& s : laneSeats) {
 		baseU += s.u / laneSeats.size();
@@ -343,6 +352,14 @@ void CCircuitAI::SquadLaneUpdate()
 		const AIFloat3 a = laneAcross * (ctr - W - H) + laneWay * laneFreeU, b = laneAcross * (ctr + W + H) + laneWay * laneFreeU;
 		LOG("apex: lane-free t=%i f=%i from=%i,%i to=%i,%i", teamId, lastFrame, (int)a.x, (int)a.z, (int)b.x, (int)b.z);
 	}
+}
+
+// A place on the front, as a share of its length along laneAcross, brought into this seat's own part of it
+float CCircuitAI::LaneShare(float share)
+{
+	SquadLaneUpdate();
+	const float n = laneSeats.size();
+	return (laneMe < 0) ? share : std::min(std::max(share, (laneMe + 0.25f) / n), (laneMe + 0.75f) / n);
 }
 
 bool CCircuitAI::IsOwnLane(const AIFloat3& p, float slack)
@@ -414,7 +431,7 @@ float CCircuitAI::SquadLaneFactor(const AIFloat3& p, bool isDefend, const AIFloa
 	// their units on our side of the middle hold ground the whole team loses: another seat's squad may take one there
 	// at twice the distance. Refused outright, 220-340 of them were passed over at every pick while two seats lost
 	// 64 and 111 buildings (hosted 8-seat game, 12-30).
-	if ((GetTunable("apex_lane_home_lend", 1.f) > 0.f) && (p.x * laneWay.x + p.z * laneWay.z < laneFrontU)) {
+	if ((GetTunable("apex_lane_home_lend", 1.f) > 0.f) && IsOurGround(p)) {
 		return 4.f;
 	}
 	return (isDefend && (squadLane < 200.f) && IsLaneQuiet()) ? 16.f : -1.f;
@@ -879,7 +896,7 @@ static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 		const float m = d->GetCostM();
 		if (d->IsMobile()) {
 			all += m;
-		} else if (q.x * ai->laneWay.x + q.z * ai->laneWay.z > ai->laneFrontU + 1500.f) {
+		} else if (q.x * ai->laneWay.x + q.z * ai->laneWay.z > ai->laneSeats[ai->laneMe].frontU + 1500.f) {
 			continue;
 		}
 		int n = 0;
@@ -889,10 +906,10 @@ static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 		inLane += ai->LaneHas(ai->laneMe, q, 0.f) ? m / std::max(n, 1) : 0.f;
 	}
 	// ground not looked at is not empty ground: the share of the lane from the front to their base out of sight for 90 s holds as much as a seat of ours has
-	const float depth = ai->laneFrontU - ai->laneSeats[ai->laneMe].u;
+	const float depth = ai->laneSeats[ai->laneMe].frontU - ai->laneSeats[ai->laneMe].u;
 	int nSeen = 0;
 	for (int k = 0; k < 6; ++k) {
-		const float u = ai->laneFrontU + depth * (k + 0.5f) / 6;
+		const float u = ai->laneSeats[ai->laneMe].frontU + depth * (k + 0.5f) / 6;
 		AIFloat3 q = ai->laneAcross * ai->LaneMid(ai->laneMe, u) + ai->laneWay * u;
 		CTerrainManager::CorrectPosition(q);
 		if (ai->GetMapManager()->IsInLOS(q)) {
