@@ -4104,6 +4104,20 @@ def bomb_second_pass(s: Seat):
     return sum(1 for m in rows if int(m[2]) > 1) / len(rows)
 
 
+RUN_SENT = re.compile(r" sent=(\d+) ")
+
+
+def bombers_lost_before_dropping(s: Seat):
+    """Bombers are sent through anti-air that kills them before they reach the target, so a wave flies in and bombs
+    nothing. Share of the bombers the seat sent on scored runs that never released a salvo on a target; None under
+    twenty sent."""
+    sent = sum(int(m[1]) for _f, b in s.lines["air run scored"] if (m := RUN_SENT.search(b)))
+    if sent < 20:
+        return None
+    planes = {b.split(" u=")[1].split()[0] for _f, b in s.lines["bomb drop "] if " u=" in b and " on=-1 " not in b}
+    return max(0.0, 1.0 - len(planes) / sent)
+
+
 BLAST_DEAD = re.compile(r"^unit-destroyed (\S+) .*? curTask=t(\d+)b\d+f\d+ cost=(\d+) fwd=([\d.-]+) .*? blast=(\d+)x(\d+) built=1 mob=1")
 
 
@@ -4185,6 +4199,7 @@ CHECKS = [
     ("turret requests expired with no builder", nano_requests_expired_unmanned, "mean", 0.05, 0.15),
     ("constructor metal lost ahead of the army", con_metal_lost_ahead_of_army, "mean", 150.0, 400.0),
     ("bomb salvos that are a second pass on the same target", bomb_second_pass, "mean", 0.10, 0.25),
+    ("bombers sent that never dropped on a target", bombers_lost_before_dropping, "mean", 0.10, 0.30),
     ("big-blast unit metal lost retreating on our half", blast_lost_retreating_home, "mean", 0.0, 5000.0),
     ("furthest extractor ahead of the furthest gun", guns_behind_forward_extractors, "mean", 300.0, 500.0),
     ("shelled min w/o dome", shelled_without_dome, "mean", 1.0, 2.0),

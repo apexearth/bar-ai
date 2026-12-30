@@ -822,9 +822,11 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	// ...as a number of planes, not a share: AA kills so many per pass, so a wing
 	// bigger than the measured run loses no more than it did (his 10-11: mass and rush)
 	if (obsSurv >= 0.f) {
-		float floorN = N * (1.f - obsSurv);
+		// ...and a run that lost its whole wing measured no limit: the count holds by the share that came home
+		const float shareN = N * (1.f - obsSurv);
+		float floorN = shareN;
 		if ((gNaObsLost >= 0.f) && (floorN > gNaObsLost))
-			floorN = gNaObsLost;
+			floorN = gNaObsLost + (shareN - gNaObsLost) * (1.f - obsSurv);
 		if (lossN < floorN)
 			lossN = floorN;
 	}

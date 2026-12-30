@@ -88,7 +88,9 @@ bool CBEnergyTask::Reevaluate(CCircuitUnit* unit)
 {
 	CCircuitAI* circuit = manager->GetCircuit();
 	const int frame = circuit->GetLastFrame();
-	if ((target == nullptr) && (cost.metal < 200.0f) && (units.size() == 1) && unit->GetCircuitDef()->IsRoleComm()) {
+	// a site the planner priced is kept: moved to where the commander stands, two solars penned him in
+	if ((circuit->GetTunable("apex_energy_site_keep", 1.f) <= 0.f) &&
+		(target == nullptr) && (cost.metal < 200.0f) && (units.size() == 1) && unit->GetCircuitDef()->IsRoleComm()) {
 		const AIFloat3& newPos = unit->GetPos(frame);
 		if (GetTaskPos().SqDistance2D(newPos) > SQUARE(unit->GetCircuitDef()->GetBuildDistance() + 128.f)) {
 			const float buildTime = buildDef->GetBuildTime() / unit->GetCircuitDef()->GetWorkerTime();

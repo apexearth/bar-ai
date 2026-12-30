@@ -590,6 +590,15 @@ int CBuilderManager::UnitCreated(CCircuitUnit* unit, CCircuitUnit* builder)
 #endif
 			taskB->UpdateTarget(unit);
 			MarkUnfinishedUnit(unit, taskB);
+		} else if ((taskB->GetBuildDef() != nullptr) && !(*taskB->GetBuildDef() == *unit->GetCircuitDef())
+			&& (taskB->GetTarget() == nullptr))
+		{
+			// a frame of another type is an earlier order that landed late: it is finished as its own job
+			const AIFloat3& sp = unit->GetPos(circuit->GetLastFrame());
+			circuit->LOG("apex: stray-frame t=%i #%i laid %s at=%i,%i on %s", circuit->GetTeamId(), builder->GetId(),
+				unit->GetCircuitDef()->GetDef()->GetName(), (int)sp.x, (int)sp.z,
+				taskB->GetBuildDef()->GetDef()->GetName());
+			Enqueue(TaskB::Repair(IBuilderTask::Priority::NORMAL, unit));
 		} else {
 			// reclaim lost unit
 			AssignTask(builder, Enqueue(TaskB::Reclaim(IBuilderTask::Priority::HIGH, unit)));
