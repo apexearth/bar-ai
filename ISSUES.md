@@ -10,6 +10,7 @@ unproven. `python tools/trial_report.py` after his games.
 
 | Issue | Since | In one line |
 |---|---|---|
+| [8v8-spend-minutes-16-24](issues/8v8-spend-minutes-16-24.md) | 12-30 | level army at minute 16, half of theirs at 20 on equal income: twice their energy spend, a quarter of their T3, twice their wasted energy |
 | [army-sits-at-home](issues/army-sits-at-home.md) | 12-30 | over half the army metal made on Isthmus never goes forward (Comet 12%, BARb 0%); each pool weighs the front alone and goes home |
 | [t1-bombers-cost-more-than-they-kill](issues/t1-bombers-cost-more-than-they-kill.md) | 12-30 | 14k metal of T1 bombers a game on Isthmus, 85% shot down, 0.62 of damage per metal |
 | [raids-in-our-base-unanswered](issues/raids-in-our-base-unanswered.md) | 12-30 | raiders stand in our bases 143 times in 12 games to our 40 in theirs, with 2.5-6k of the seat's army elsewhere |

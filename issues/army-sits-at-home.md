@@ -30,3 +30,7 @@ that was the first two games only and did not hold on the next two. Army at minu
 
 The bad games are bad for every kind of unit at once (line units 80-86% never forward), so the label is not what
 separates them.
+
+Tried and reverted, 12-30: a waiting pool counted every group of the team within 900 as standing with it. 4 Isthmus games:
+never forward 53, 21, 17, 26%, army at minute 20 62k v 87k (56k v 78k before), mobile lost 60k (54k). 4 Comet games: 33k v
+31k (42k v 24k before, same seeds), one collapse. As with the raid groups on 11-01, help that is near is not help that comes.
