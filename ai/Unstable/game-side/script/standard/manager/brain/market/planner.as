@@ -1214,6 +1214,10 @@ void PnScaleEnd()
 	gPnBestGun = gPnBestGunN;
 	gPnEtaMin = gPnEtaMinN;
 	gPnEtaBase = gPnEtaBaseN;
+	gPnPubP = gSnP;
+	if (gPnPubAt >= 0)
+		gPnPubLenS = float(ai.frame - gPnPubAt) / float(SECOND);
+	gPnPubAt = ai.frame;
 	for (uint i = 0; i < gPn.length(); ++i)
 		gPn[i].eta = gPn[i].etaN;
 	// the army row's weight is how much of the army share its best plant buys
@@ -7083,6 +7087,49 @@ bool PnHeld(CCircuitUnit@ unit)
 {
 	return (gPnHoldAt == ai.frame) && (gPnHoldUid == int(unit.id));
 }
+// A PLAN PRICED ON AN ECONOMY THAT HAS SINCE CHANGED IS WRONG BY ABOUT THAT CHANGE, and a start made on it costs its
+// walk of that error; waiting for the next plan costs the time to it. The commander, his
+// first extractor done 9 s before, chose an extractor 1,765 away on a plan priced before it paid (the lab read 1,098 s
+// to the extractors' 398; one round later 770 to 1,107) and placed his lab at minute 1.4-1.5 (7 of 12 seats)
+float gPnPubP = 0.f, gPnPubLenS = 0.f;
+int gPnPubAt = -1;
+int gPnWaitStale = 0, gPnWaitStaleLogAt = 0;
+bool PnPlanStale(CCircuitUnit@ unit, PnProj@ pick)
+{
+	if ((gPnPubLenS <= 0.f) || (gSnAt < 0) || (ai.GetTunable("apex_pick_priced", 1.f) <= 0.f))
+		return false;
+	// what the next round's reading would be: the same smoothing the plan's own reading takes (EtaSnapTake)
+	const float lk = ai.GetTunable("apex_e_lookahead", TUNE_E_LOOKAHEAD);
+	const float look = (lk > 1.f) ? lk : 30.f;
+	const float ran = float(ai.frame) / float(SECOND);
+	float w = float(ai.frame - gSnAt) / float(SECOND) / (((ran > 1.f) && (ran < look)) ? ran : look);
+	if (w > 1.f)
+		w = 1.f;
+	const float now = gSnP + (EcoPowerM() - gSnP) * w;
+	if (now <= 0.f)
+		return false;
+	float off = (now - gPnPubP) / ((now > gPnPubP) ? now : gPnPubP);
+	if (off < 0.f)
+		off = -off;
+	const int ud = int(unit.circuitDef.id);
+	const float sp = Catalog::gSpeed[ud];
+	// the walk is what a wrong start loses: the lathe it then spends still builds something the plan listed
+	const float tripS = (sp > 1.f) ? (unit.GetPos(ai.frame).distance2D(pick.w.pos) / sp) : 0.f;
+	// the wait is to the next plan, never less than the hand's own next ask
+	float restS = gPnPubLenS - float(ai.frame - gPnPubAt) / float(SECOND);
+	if (restS < 2.f)
+		restS = 2.f;
+	if (off * tripS <= restS)
+		return false;
+	++gPnWaitStale;
+	if (ai.frame >= gPnWaitStaleLogAt) {
+		gPnWaitStaleLogAt = ai.frame + 10 * SECOND;
+		AiLog(Factory::T() + "apex: pn-waitstale t=" + ai.teamId + " n=" + gPnWaitStale + " by=" + unit.circuitDef.GetName()
+			+ " pick=" + pick.w.def.GetName() + " off=" + formatFloat(off, "", 0, 2) + " trip=" + int(tripS) + " rest=" + int(restS)
+			+ " P=" + formatFloat(now, "", 0, 1) + " pubP=" + formatFloat(gPnPubP, "", 0, 1));
+	}
+	return true;
+}
 bool PnUnpricedNearer(CCircuitUnit@ unit, PnProj@ pick)
 {
 	if (((gPnPhase == 0) && (gPnSub == 0)) || (ai.GetTunable("apex_pick_priced", 1.f) <= 0.f))
@@ -7138,6 +7185,11 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		float s = 0.f;
 		bool help = false;
 		PnProj@ p = PnPick(unit, s, help);
+		if ((tries == 0) && (p !is null) && !help && PnPlanStale(unit, p)) {
+			gPnHoldUid = int(unit.id);
+			gPnHoldAt = ai.frame;
+			return null;
+		}
 		if ((tries == 0) && (p !is null) && !help && PnUnpricedNearer(unit, p)) {
 			++gPnWaitPrice;
 			gPnHoldUid = int(unit.id);
@@ -7274,22 +7326,28 @@ void PnNote(CCircuitUnit@ unit, PnProj@ p, float s, bool help)
 		AiLog(Factory::T() + "apex: pn-def t=" + ai.teamId + " " + p.w.def.GetName()
 			+ " at=" + int(p.w.pos.x) + "," + int(p.w.pos.z) + " fam=" + DefFamAt(p.w.pos)
 			+ " sv=" + formatFloat(p.sv, "", 0, 2) + " gain=" + formatFloat(p.w.gain, "", 0, 2));
-	if (!help && ((p.w.kind == WK_TECH) || ((p.w.kind == WK_PLANT) && (ai.frame > 8 * 60 * SECOND)) || (p.w.kind == WK_MEXUP))) {
+	if (!help && ((p.w.kind == WK_TECH) || ((p.w.kind == WK_PLANT) && (ai.frame > 8 * 60 * SECOND)) || (p.w.kind == WK_MEXUP)
+			|| (Factory::gFacUnits.length() == 0))) {
 		const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];
 		const float myBP = Catalog::gBuildPower[int(unit.circuitDef.id)];
 		const AIFloat3 at = unit.GetPos(ai.frame);
 		string alt = "";
-		int n = 0;
-		for (uint i = 0; (i < gPnOrd.length()) && (n < 6); ++i) {
+		int n = 0, nMex = 0;
+		for (uint i = 0; (i < gPnOrd.length()) && (n < 10); ++i) {
 			PnProj@ q = gPnOrd[i];
 			if (q.gone || (q is p) || ((q.t is null) && !unit.circuitDef.CanBuild(q.w.def)))
 				continue;
 			bool hq = false;
 			const float sq = PnScore(q, unit, at, speed, myBP, hq);
-			if (sq <= 0.f)
+			if ((sq <= 0.f) && (q.w.kind != WK_PLANT))
+				continue;
+			if ((q.w.kind == WK_MEX) && (++nMex > 3))
 				continue;
 			++n;
 			alt += " " + KindName(q.w.kind) + ":" + q.w.def.GetName() + (hq ? "+" : "") + "=" + formatFloat(sq, "", 0, 3)
+				+ "@" + int(q.w.pos.x) + "," + int(q.w.pos.z) + (PnExcluded(q, int(unit.id)) ? "X" : "")
+				+ (((q.t is null) && (RecentlyRefused(unit, q.w) || PlFailed(q.w))) ? "R" : "")
+				+ (FloorCanReach(unit, q.w.pos) ? "" : "U") + ((OnMap(q.w.pos) && !ai.BuildSiteSafe(unit, q.w.pos)) ? "S" : "")
 				+ "(eta" + int(q.eta) + ",rowM" + formatFloat(q.rowM, "", 0, 2) + ",svA" + formatFloat(q.svA, "", 0, 2) + ")";
 		}
 		AiLog(Factory::T() + "apex: pn-plantwhy t=" + ai.teamId + " " + unit.circuitDef.GetName() + " starts " + p.w.def.GetName()

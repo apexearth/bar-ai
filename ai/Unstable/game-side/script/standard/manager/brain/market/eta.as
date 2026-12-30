@@ -709,7 +709,7 @@ float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f, float se
 		// THE BANK PAYS AT THE BUILD'S OWN DRAW until it is empty, then the income left over does. Spread over the
 		// lookahead as a trickle, an extractor due in 6 s on a 650 bank read 477 s, the commander left it at 4% and no
 		// extractor stood for two minutes (plansync24 s1)
-		const float net = inc - SmallerStepsE(handDraw);
+		const float net = inc - SmallerStepsE(handDraw, d);
 		if (draw <= net)
 			return bt;
 		const float f = ((selfE > 0.f) && (selfE < costE)) ? (selfE / costE) : 1.f;
@@ -729,13 +729,16 @@ float EnergyShareSec(int d, float bt, float eAvail, float handBP = 0.f, float se
 
 int gSmallStepAt = -1;
 array<float> gSmallStepDraw;
+array<int> gSmallStepOf;
 // The energy per second of every step drawing now that is smaller than `step`: the working lines' products and the
-// hands standing at a frame.
-float SmallerStepsE(float step)
+// hands standing at a frame. A rising plant's first unit is not billed against that plant's own frame: it draws
+// nothing until the frame stands.
+float SmallerStepsE(float step, int notOf = -1)
 {
 	if (gSmallStepAt != ai.frame) {
 		gSmallStepAt = ai.frame;
 		gSmallStepDraw.resize(0);
+		gSmallStepOf.resize(0);
 		for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 			CCircuitUnit@ f = Factory::gFacUnits[fi];
 			if ((f is null) || (f.circuitDef is null))
@@ -759,8 +762,10 @@ float SmallerStepsE(float step)
 				if ((lo < 0.f) || (e < lo))
 					lo = e;
 			}
-			if (lo > 0.f)
+			if (lo > 0.f) {
 				gSmallStepDraw.insertLast(lo);
+				gSmallStepOf.insertLast(-1);
+			}
 		}
 		// ...and a plant still rising draws for its first unit before a step taken now is done: the commander took the
 		// extractor six seconds before the lab stood and it took 129 s for the 9 expected (Mac plansync14 s1, 78% of the
@@ -782,8 +787,10 @@ float SmallerStepsE(float step)
 				if ((lo < 0.f) || (e < lo))
 					lo = e;
 			}
-			if (lo > 0.f)
+			if (lo > 0.f) {
 				gSmallStepDraw.insertLast(lo);
+				gSmallStepOf.insertLast(fd);
+			}
 		}
 		for (uint i = 0; i < gWorkers.length(); ++i) {
 			CCircuitUnit@ u = gWorkers[i];
@@ -800,11 +807,12 @@ float SmallerStepsE(float step)
 			if (u.GetPos(ai.frame).distance2D(t.GetBuildPos()) > Catalog::gBuildDist[ud] + half + 32.f)
 				continue;
 			gSmallStepDraw.insertLast(Catalog::gBuildPower[ud] * Catalog::gCostE[bd] / Catalog::gBuildTime[bd]);
+			gSmallStepOf.insertLast(-1);
 		}
 	}
 	float s = 0.f;
 	for (uint i = 0; i < gSmallStepDraw.length(); ++i) {
-		if (gSmallStepDraw[i] < step)
+		if ((gSmallStepDraw[i] < step) && ((notOf < 0) || (gSmallStepOf[i] != notOf)))
 			s += gSmallStepDraw[i];
 	}
 	return s;
