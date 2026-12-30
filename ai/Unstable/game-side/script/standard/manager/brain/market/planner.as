@@ -2182,6 +2182,62 @@ float PnLabFedShare(int con, float myBP)
 	return (f > 0.f) ? f : 0.f;
 }
 
+// A TURRET BESIDE A LAB MAKING OWED CONSTRUCTORS lathes every one of them: with b on a lab of L each takes bt/(L+b) for
+// bt/L, so the i-th of those still owed when it stands comes i times that sooner. In hand-seconds gained for each one its
+// builder spends, as a hand on the lab is read (PnAssistLab). Unpriced, the first turret stood at minute 6.1 to BARb's
+// 4.3 with the metal bank 78% full, the lab alone, and 60% of BARb's army on the same metal spent (Comet 4v4, 64 seats).
+int gPnNanoHandsLogAt = 0;
+float PnNanoHandsRatio(const Want@ w, float myBP, float waitS)
+{
+	const int g = PnConsNeed();
+	const int nd = int(w.def.id);
+	const float b = Catalog::gBuildPower[nd];
+	if ((g <= 0) || (myBP <= 0.f) || (b <= 0.f))
+		return 0.f;
+	const float reach = Catalog::gBuildDist[nd];
+	float best = 0.f;
+	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
+		CCircuitUnit@ f = Factory::gFacUnits[fi];
+		if ((f is null) || (f.circuitDef is null) || (f.GetPos(ai.frame).distance2D(w.pos) > reach + 64.f))
+			continue;
+		const array<int>@ pr = Catalog::BuildsOf(int(f.circuitDef.id));
+		int con = -1;
+		for (uint q = 0; q < pr.length(); ++q) {
+			const int d = pr[q];
+			if (Catalog::gAvailable[d] && Catalog::gMobile[d] && Catalog::gBuilder[d] && (Catalog::gBuildPower[d] > 0.f)
+					&& !Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask) && ((con < 0) || (Catalog::gCostM[d] < Catalog::gCostM[con])))
+				con = d;
+		}
+		if (con < 0)
+			continue;
+		float lathe = Brain::LineBuildPower(f);
+		for (uint i = 0; i < gGuardBId.length(); ++i) {
+			if ((gGuardBId[i] == f.id) && (gGuardUnit[i] !is null) && (gGuardUnit[i].circuitDef !is null))
+				lathe += Catalog::gBuildPower[int(gGuardUnit[i].circuitDef.id)];
+		}
+		const float bt = Catalog::gBuildTime[con];
+		if ((lathe <= 0.f) || (bt <= 1.f))
+			continue;
+		const float gl = float(g) - waitS * lathe / bt;
+		if (gl <= 0.f)
+			continue;
+		const float saved = Catalog::gBuildPower[con] * (bt / lathe - bt / (lathe + b)) * gl * (gl + 1.f) * 0.5f;
+		const float spent = Catalog::gBuildTime[nd] + myBP * waitS;
+		const float fed = PnLabFedShare(con, b);
+		const float r = (spent > 0.f) ? (saved / spent * fed) : 0.f;
+		if (r > best)
+			best = r;
+		if ((r > 0.f) && (ai.frame >= gPnNanoHandsLogAt)) {
+			gPnNanoHandsLogAt = ai.frame + 10 * SECOND;
+			AiLog(Factory::T() + "apex: pn-nanohands t=" + ai.teamId + " " + f.circuitDef.GetName() + " owed=" + g + " left=" + formatFloat(gl, "", 0, 1)
+				+ " lathe=" + int(lathe) + " b=" + int(b) + " wait=" + int(waitS) + " saved=" + int(saved) + " spent=" + int(spent)
+				+ " fed=" + formatFloat(fed, "", 0, 2) + " ratio=" + formatFloat(r, "", 0, 2)
+				+ " worth=" + formatFloat(r * PnBuildShare() * gPnRunSv, "", 0, 2) + " mCur=" + int(Eco::MCur()) + " eCur=" + int(Eco::ECur()));
+		}
+	}
+	return best;
+}
+
 int gPnAssistN = 0, gPnAssistLogAt = 0;
 // A HAND MADE SOONER BUILDS ONLY ITS BUILDING SHARE OF THE PLAN'S SECONDS, and that work is worth what the running work
 // is worth: read as building all the time against a flat 1, the lab outbid every job the commander had and he stood on
@@ -5433,9 +5489,11 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 				hold += y * standS / gPnBuildM;
 			}
 		}
+		const float nanoH = ((w.kind == WK_NANO) && (w.spotId != NS_FORT))
+				? (PnNanoHandsRatio(w, myBP, walk + hold + dOpen) * PnBuildShare() * gPnRunSv) : 0.f;
 		if (onLadder)
 			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS))
-					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep);
+					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep + nanoH);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
 		const float late = (baseS + gPnQueueS) / (baseS + gPnQueueS + hold);
@@ -5449,7 +5507,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 				+ " q=" + int(gPnQueueS) + " base=" + int(baseS) + " late=" + formatFloat(late, "", 0, 3)
 				+ " bM=" + formatFloat(gPnBuildM, "", 0, 2) + " bE=" + formatFloat(gPnBuildE, "", 0, 2));
 		}
-		return PnStartFed(p, myBP, sOut);
+		return PnStartFed(p, myBP, sOut + nanoH);
 	}
 	if (p.t.IsDead() || (p.t.GetUnits() is null))
 		return 0.f;
