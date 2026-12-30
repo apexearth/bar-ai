@@ -1856,16 +1856,18 @@ AIFloat3 FirstPlantSite(CCircuitDef@ def, CCircuitUnit@ unit, const AIFloat3& in
 			continue;
 		openPos.insertLast(gAllSpots[si]);
 	}
-	const int n = int(reach / pitch) + 1;
 	array<AIFloat3> seen;
 	AIFloat3 best(-1.f, 0.f, -1.f);
 	float bestS = 0.f, bestD = 0.f, bestM = 0.f;
 	int bestF = -1, nCand = 0, nOk = 0;
+	// nothing free in his reach: the next ring out, not the nudge (five cells tried, then a site 577 away: Crater 12-30)
+	for (int ring = 1; (ring <= 4) && (bestF < 0); ++ring) {
+	const int n = int(reach * float(ring) / pitch) + 1;
 	for (int j = -n; j <= n; ++j) {
 		for (int i = -n; i <= n; ++i) {
 			const AIFloat3 c = ai.SnapToLattice(def, from + AIFloat3(float(i) * pitch, 0.f, float(j) * pitch));
 			const float dist = from.distance2D(c);
-			if (!OnMap(c) || (dist > reach) || (dist < selfBar))
+			if (!OnMap(c) || (dist > reach * float(ring)) || (dist < selfBar))
 				continue;
 			bool dup = false;
 			for (uint q = 0; !dup && (q < seen.length()); ++q)
@@ -1915,6 +1917,7 @@ AIFloat3 FirstPlantSite(CCircuitDef@ def, CCircuitUnit@ unit, const AIFloat3& in
 				bestF = f;
 			}
 		}
+	}
 	}
 	AiLog("apex: firstplant-site t=" + ai.teamId + " " + def.GetName()
 		+ " from=" + int(from.x) + "," + int(from.z)

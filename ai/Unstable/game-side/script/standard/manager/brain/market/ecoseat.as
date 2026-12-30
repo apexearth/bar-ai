@@ -14,6 +14,7 @@ void EcoSeatTick()
 	if (gEsAt == ai.frame)
 		return;
 	gEsAt = ai.frame;
+	AaHeldPublish();
 	if (gEsOn < 0)
 		gEsOn = (ai.GetTunable("apex_eco_seat_strict", TUNE_ECO_SEAT_STRICT) > 0.f) ? 1 : 0;
 	gEsGrow = EcoRoleGrowing();
@@ -26,9 +27,58 @@ bool EcoSeatStrict()
 	return gEsStrict;
 }
 
+// Anti-air held, published by every seat: what the eco seat makes goes to its allies within seconds (squad-lend), so
+// its own count read zero and it ordered 64 anti-air bots, 41,600 metal in eight minutes (Isthmus 8v8, 12-30)
+const string TV_AAHELD = "aaheld";
+int gAaHeldAt = -999999;
+void AaHeldPublish()
+{
+	if (ai.frame - gAaHeldAt < 2 * SECOND)
+		return;
+	gAaHeldAt = ai.frame;
+	float held = 0.f;
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		if ((gOwnCount[own[i]] > 0) && EcoSeatAADef(own[i]))
+			held += float(gOwnCount[own[i]]) * Catalog::gCostM[own[i]];
+	}
+	ai.PublishTeamValue(TV_AAHELD, held);
+}
+
+int gEsAirAt = -999999;
+bool gEsAir = false;
 bool EcoSeatAirDanger()
 {
-	return Military::AirLossRate() > 0.f;
+	if (Military::AirLossRate() <= 0.f)
+		return false;
+	if (ai.frame - gEsAirAt < SECOND)
+		return gEsAir;
+	gEsAirAt = ai.frame;
+	float held = 0.f;
+	array<Id>@ mates = ai.GetTeamIds();
+	for (uint i = 0; (mates !is null) && (i < mates.length()); ++i)
+		held += ai.ReadTeamValue(int(mates[i]), TV_AAHELD, 0.f);
+	gEsAir = held < FoeAirFreshM() * ai.GetTunable("apex_aa_match", TUNE_AA_MATCH);
+	return gEsAir;
+}
+
+// A growing eco seat's plant makes hands and nothing else: with none of them wanted, no work is coming to it
+bool EcoSeatPlantDone(int plant)
+{
+	if (!EcoSeatStrict() || (EcoRoleRamp() > 0.f))
+		return false;
+	const array<int>@ made = Catalog::BuildsOf(plant);
+	for (uint i = 0; i < made.length(); ++i) {
+		const int d = made[i];
+		if (!Catalog::gAvailable[d] || !Catalog::gMobile[d] || !Catalog::gBuilder[d] || Catalog::gRezzer[d] || ConPoolFull(d))
+			continue;
+		if (Catalog::gAdvHand[d] && !Catalog::gFlyer[d] && (CeilingWalkersAll() >= EcoSeatT2LandCons()))
+			continue;
+		if (!Catalog::gAdvHand[d] && ((CeilingWalkersAll() > 0) || AdvPlantInFlight()))
+			continue;
+		return false;
+	}
+	return true;
 }
 
 bool EcoSeatAADef(int d)
@@ -64,6 +114,8 @@ bool EcoSeatKeeps(Want@ w)
 		if (w.def is null)
 			return false;
 		const int pd = int(w.def.id);
+		if (EcoRoleRamp() > 0.f)
+			return true;   // the army it owes needs a lab again
 		return AirPlant(pd) && (!FlyingConLab(false) || ((PlantTier(pd) >= 2) && !FlyingConLab(true)));
 	}
 	if (k == WK_ASSIST) {
@@ -102,7 +154,8 @@ bool EcoSeatFacKeeps(int d)
 		return EcoSeatAirDanger();
 	// metal the economy cannot take goes to the army (his 11-10 spend ruling; 11-25: his T1-only eco seat sat on a full
 	// bank for 25 minutes and made nothing); production.as asks only for that metal while the seat grows
-	return Catalog::gMobile[d] && MetalWasting();
+	// Past half its growth the army target ramps in, and what it makes is lent to the lanes that are short.
+	return Catalog::gMobile[d] && (MetalWasting() || (EcoRoleRamp() > 0.f));
 }
 
 array<int> gEsJobs(20, 0);

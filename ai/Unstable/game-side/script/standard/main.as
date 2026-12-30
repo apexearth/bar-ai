@@ -327,6 +327,7 @@ void AiUnitGivenAway(CCircuitUnit@ unit)
 	const int id = int(unit.id);
 	Market::NoteDead(unit);
 	Market::LiftNoteDead(unit);
+	Market::GiftFlyNoteDead(unit);
 	Military::SpamNoteDeath(unit);
 	Market::CalibNoteGone(unit, false);
 	Market::ComUnitDead(unit);
@@ -418,6 +419,7 @@ void AiUnitDestroyed(CCircuitUnit@ unit)
 		Trial::NoteLoss(unit.circuitDef.costM);
 	Market::NoteDead(unit);
 	Market::LiftNoteDead(unit);
+	Market::GiftFlyNoteDead(unit);
 	if (unit is null)
 		return;
 	Military::DropCombatUnit(int(unit.id));

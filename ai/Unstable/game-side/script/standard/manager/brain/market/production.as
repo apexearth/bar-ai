@@ -2548,6 +2548,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// against their raid, 0 owned, armfig refused "metalpath" while the T2 lab went up).
 		if (metalPath && !Catalog::gBuilder[d] && !Air::IsLookDef(d)
 			&& !((Catalog::gFloater[d] || Catalog::gSub[d]) && LandLocked())
+			&& !(Catalog::gFlyer[d] && AirOnlyOut())
 			&& !(Air::IsFighterDef(d) && (Air::EveryFighterGainFor(d, 180.f) > 0.f))
 			&& !(Air::IsFighterDef(d) && Air::NaEscortOn() && (Air::EscortFighterGainFor(d, 180.f) > 0.f))) {
 			if (prankNow)
@@ -2614,7 +2615,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 		}
 		if (!Catalog::gBuilder[d] && IsLiftDef(d)) {
-			const float gainT = LiftGainFor(d, fillS) * roleMul;
+			const float gainT = LiftGainFor(d, fillS) * roleMul + GiftFlyGainFor(d, fillS);
 			if (gainT > 0.f) {
 				const float vT = gainT / Catalog::gCostM[d];
 				candDef.insertLast(d);
@@ -3776,6 +3777,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// basic fleet that fills the room cannot moho anything (apexearth
 		// 2026-10-02: "we don't have enough constructors").
 		gain += upOnly * bpProt;
+		if (Catalog::gBuilder[d] && Catalog::gMobile[d] && !Catalog::gRezzer[d])
+			gain += YardHandWorth(int(d)) * bpProt;
 		if (gain <= 0.5f) {
 			// A cut candidate leaves no trace otherwise -- it is absent from
 			// prodrank, so "we stopped making pawns" reads as a lost election

@@ -118,8 +118,46 @@ const array<int>@ TeamTechRoster()
 }
 
 // Uncovered upgrade hands a seat published: what it wants less what it holds.
+// While the tech seat's economy grows, each ally is owed its first advanced constructor and no more, and the seat holds
+// two back: seven allies' full upgrade crews were 34 constructors, and its lab made little else from minute 7 to 15
+// while its fusions waited (Isthmus 8v8, 12-30)
+const string TV_TT_GROW = "ttgrow";
+// Its first two reactors and the advanced one stand, read as energy: two of the smallest generator its advanced hands
+// build and one of the largest. Let go at the second fusion, ten constructors went out in 72 s while the advanced
+// reactor waited (Isthmus 8v8, 12-30)
+bool TtFusionsStand()
+{
+	const int lab = TtCheapLab();
+	const int con = (lab >= 0) ? TtConOf(lab) : -1;
+	if (con < 0)
+		return true;
+	const array<int>@ bl = Catalog::gBuildsList[con];
+	float least = 0.f, most = 0.f, have = 0.f;
+	for (uint q = 0; q < bl.length(); ++q) {
+		const int d = bl[q];
+		if (Catalog::gMobile[d] || (Catalog::gMakeE[d] <= 0.f) || !Catalog::gAvailable[d])
+			continue;
+		have += Catalog::gMakeE[d] * float(gOwnCount[d]);
+		if ((least <= 0.f) || (Catalog::gMakeE[d] < least))
+			least = Catalog::gMakeE[d];
+		if (Catalog::gMakeE[d] > most)
+			most = Catalog::gMakeE[d];
+	}
+	return (least <= 0.f) || (have >= 2.f * least + most);
+}
+bool TtSeatGrowing()
+{
+	return (gTtSeat >= 0) && (ai.ReadTeamValue(gTtSeat, TV_TT_GROW, 0.f) > 0.5f);
+}
+int TtSeatKeeps()
+{
+	return 2;
+}
+
 float TtUncovered(int id)
 {
+	if (TtSeatGrowing())
+		return ((ai.ReadTeamValue(id, TV_TT_WANT, 0.f) >= 1.f) && (ai.ReadTeamValue(id, Military::TV_T2CON, 0.f) < 1.f)) ? 1.f : 0.f;
 	const float w = ai.ReadTeamValue(id, TV_TT_WANT, 0.f);
 	const float h = ai.ReadTeamValue(id, Military::TV_T2CON, 0.f);
 	return (w > h) ? (w - h) : 0.f;
@@ -484,6 +522,7 @@ void TeamTechTick()
 		ai.PublishTeamValue(TV_TT_PAID, gTtPaid);
 	}
 	gTtOwed = 0.f;
+	ai.PublishTeamValue(TV_TT_GROW, (TeamTechIsSeat() && !TtFusionsStand()) ? 1.f : 0.f);
 	gTtCover = 0.f;
 	gTtLabState = 0;
 	gTtTown = 0.f;
@@ -556,7 +595,7 @@ void TeamTechTick()
 	if ((gTtPayOn != 0) && (gTtLabState > 0) && (ownCon >= 0) && (Catalog::gCostM[ownCon] > 1.f)) {
 		const int served = int(ai.ReadTeamValue(gTtSeat, TV_TT_SERVED + ai.teamId, 0.f) + 0.5f);
 		const float cost = Catalog::gCostM[ownCon];
-		if ((gTtAskPaid - served < 1) && (CeilingConsAny() < want) && (Eco::MCur() >= cost)) {
+		if ((gTtAskPaid - served < 1) && (CeilingConsAny() < (TtSeatGrowing() ? AiMin(float(want), 1.f) : float(want))) && (Eco::MCur() >= cost)) {
 			ai.SendResources(cost, 0.f, gTtSeat);
 			gTtPaid += cost;
 			++gTtAskPaid;
@@ -694,7 +733,7 @@ CCircuitDef@ TeamTechAskOrder(CCircuitUnit@ fac)
 	const int con = TtConOf(f);
 	if (con < 0)
 		return null;
-	const int spare = CeilingConsAny() - 1;
+	const int spare = CeilingConsAny() - TtSeatKeeps();
 	if (gTtAskOpen <= ((spare > 0) ? spare : 0) + CeilingConsInFlight())
 		return null;
 	++gTtAskOrdered;

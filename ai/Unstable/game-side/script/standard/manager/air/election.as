@@ -109,6 +109,8 @@ bool IsAirLead()
 	// `corhurc:wing0` at 999 income while it made 128 scouts.
 	if (Market::gWasEcoSeat && !Market::EcoRoleGrowing())
 		return true;
+	if (Market::CutOffAirSeat())
+		return true;
 	const int lead = AirLeadTeamId();
 	return (lead >= 0) && (lead == ai.teamId);
 }

@@ -765,6 +765,10 @@ bool PnTechRunning(PnProj@ self)
 {
 	if ((self !is null) && (self.w.def !is null) && PnUnlockOwned(int(self.w.def.id)))
 		return true;
+	// ...nor one an ally's lab brings: seven seats handed an advanced constructor each still framed a lab of their own
+	// at minutes 4-8 on 18-30 metal a second, and stood at that income to minute 12 (Isthmus 8v8, 12-30)
+	if (TeamTechActive() && !TeamTechIsSeat() && (gTtLabState > 0))
+		return true;
 	for (uint i = 0; i < gPn.length(); ++i) {
 		PnProj@ q = gPn[i];
 		if ((q !is self) && (q.w.kind == WK_TECH) && (q.t !is null) && !q.t.IsDead())
@@ -5917,12 +5921,17 @@ PnProj@ PnBest(CCircuitUnit@ unit, float &out bestS, bool &out bestHelp, bool st
 	const bool leanDefOnly = (ai.LearnedBuildMode() == 3);
 	PnProj@ rawBest = null;
 	float rawS = 0.f;
+	const bool esStrict = EcoSeatStrict();
 	for (uint i = 0; i < gPnOrd.length(); ++i) {
 		PnProj@ p = gPnOrd[i];
 		if (p.sv * leanMax <= bestS)
 			break;
 		if (p.gone || PnExcluded(p, uid))
 			continue;
+		if (esStrict && (p.t is null) && !EcoSeatKeeps(p.w)) {   // the election asked this, the plan did not
+			EcoSeatRefuse(p.w);
+			continue;
+		}
 		const bool can = unit.circuitDef.CanBuild(p.w.def);
 		if (p.t !is null) {
 			if (startsOnly)
@@ -6059,6 +6068,150 @@ int gPnRoadDbgAt = 0;
 int gPnRoadMexAt = 0;
 array<int> gPnRoadWhy(3, 0);
 int gPnRoadEAt = 0;
+// What a plant brings comes with its first constructor, so its bill and time are part of the job
+int PnFirstCon(int plant)
+{
+	int con = 0;
+	const array<int>@ made = Catalog::BuildsOf(plant);
+	for (uint i = 0; i < made.length(); ++i) {
+		const int d = made[i];
+		if (Catalog::gBuilder[d] && Catalog::gMobile[d] && !Catalog::gRezzer[d] && ((con == 0) || (Catalog::gCostM[d] < Catalog::gCostM[con])))
+			con = d;
+	}
+	return con;
+}
+
+// Where job q would stand. A plant is asked for at the commander's feet; started in water, a vehicle plant read 0 away
+// and went before the shipyard beside him, then he walked 838 to dry ground (Glacial Gap, 12-30)
+array<AIFloat3> gPnPlantAt;
+array<AIFloat3> gPnPlantAsk;
+AIFloat3 PnStandsAt(PnProj@ q)
+{
+	if (q.w.kind != WK_PLANT)
+		return q.w.pos;
+	const uint d = uint(q.w.def.id);
+	while (gPnPlantAt.length() <= d) {
+		gPnPlantAt.insertLast(AIFloat3(-1.f, 0.f, -1.f));
+		gPnPlantAsk.insertLast(AIFloat3(-1.f, 0.f, -1.f));
+	}
+	if (gPnPlantAsk[d].distance2D(q.w.pos) > 1.f) {
+		gPnPlantAsk[d] = q.w.pos;
+		const AIFloat3 at = ai.FindBuildSiteNear(q.w.def, q.w.pos, 2000.f);
+		gPnPlantAt[d] = OnMap(at) ? at : q.w.pos;
+	}
+	return gPnPlantAt[d];
+}
+
+// Seconds until this hand is free of job q, starting from here with bankM / bankE banked; done: until q pays
+float PnJobSec(PnProj@ q, const AIFloat3& in from, float speed, float myBP, float bankM, float bankE, float incM, float incE, float &out done)
+{
+	const int d = int(q.w.def.id);
+	const float far = from.distance2D(PnStandsAt(q)) - 145.f;   // his build reach
+	float t = ((far > 0.f) ? (far / ((speed > 1.f) ? speed : 1.f)) : 0.f) + Catalog::gBuildTime[d] / ((myBP > 1.f) ? myBP : 1.f);
+	const float tM = (Catalog::gCostM[d] - bankM) / ((incM > 0.1f) ? incM : 0.1f);
+	const float tE = (Catalog::gCostE[d] - bankE) / ((incE > 0.1f) ? incE : 0.1f);
+	if (t < tM)
+		t = tM;
+	if (t < tE)
+		t = tE;
+	done = t;
+	const int con = (q.w.kind == WK_PLANT) ? PnFirstCon(d) : 0;
+	if (con > 0) {
+		const float cM = tM + Catalog::gCostM[con] / ((incM > 0.1f) ? incM : 0.1f), cE = tE + Catalog::gCostE[con] / ((incE > 0.1f) ? incE : 0.1f);
+		done += Catalog::gBuildTime[con] / ((Catalog::gBuildPower[d] > 1.f) ? Catalog::gBuildPower[d] : 1.f);
+		if (done < cM)
+			done = cM;
+		if (done < cE)
+			done = cE;
+	}
+	return t;
+}
+
+// What job q brings once done, metal a second. A generator's own yield is small beside what it lets the next job
+// start sooner, which PnJobSec reads. The market's gain carries shortage premiums: one extractor 1,150 away read 22,
+// then 73, for its 3 metal/s, and the commander walked to it with no lab begun (Kings Assault, 12-30)
+// A plant turns out no more than the metal and the energy coming in: 7.8 metal/s of army read off 5.5 metal and 45 energy
+// put the lab before the second extractor in every seat. mix: energy per metal of the first constructor
+float PnBrings(PnProj@ q, float incM, float incE, float mix)
+{
+	const int d = int(q.w.def.id);
+	const float fed = (mix > 0.01f) ? (incE / mix) : incM;   // metal the energy income lets us spend
+	if (q.w.kind == WK_MEX)
+		return SpotM();
+	if (q.w.kind == WK_ENERGY) {
+		const float conv = Catalog::gMakeE[d] * ConvRate();
+		const float frees = (fed < incM) ? AiMin(Catalog::gMakeE[d] / mix, incM - fed) : 0.f;
+		return (frees > conv) ? frees : conv;
+	}
+	return AiMin(q.w.gain, AiMin(fed, incM));
+}
+
+// ONE HAND DOES ITS JOBS ONE AFTER THE OTHER, so whichever goes first holds back what the other brings for as long as it
+// takes, the walk and the bank it empties included. Scored each on its own, the lab went before the extractor at the
+// commander's feet, and an extractor 900 away went before the lab (Comet, 12-30)
+PnProj@ PnOneHandFirst(CCircuitUnit@ unit, PnProj@ p)
+{
+	// what beats the first pick is held against the rest in turn
+	for (int k = 0; k < 4; ++k) {
+		PnProj@ q = PnOneHandBetter(unit, p);
+		if (q is p)
+			break;
+		@p = q;
+	}
+	return p;
+}
+
+PnProj@ PnOneHandBetter(CCircuitUnit@ unit, PnProj@ p)
+{
+	if ((ConsOwnedAny() + ConsInFlightAny() > 0) || (Factory::gFactoryCount > 0) || (p.t !is null) || (p.w.def is null))
+		return p;
+	const int uid = int(unit.id), cd = int(unit.circuitDef.id);
+	const float speed = Catalog::gSpeed[cd], myBP = Catalog::gBuildPower[cd];
+	const AIFloat3 me = unit.GetPos(ai.frame);
+	const float bankM = Eco::MCur(), bankE = Eco::ECur(), incM = Eco::MInc(), incE = Eco::EInc();
+	float mix = 0.f;
+	for (uint i = 0; (i < gPnOrd.length()) && (mix <= 0.f); ++i) {
+		const int con = (!gPnOrd[i].gone && (gPnOrd[i].w.kind == WK_PLANT) && (gPnOrd[i].w.def !is null)) ? PnFirstCon(int(gPnOrd[i].w.def.id)) : 0;
+		if (con > 0)
+			mix = Catalog::gCostE[con] / AiMax(Catalog::gCostM[con], 1.f);
+	}
+	const float gP = PnBrings(p, incM, incE, mix);
+	const float mexP = (p.w.kind == WK_MEX) ? SpotM() : 0.f;
+	float dP = 0.f, dQ = 0.f, dQP = 0.f, dPQ = 0.f;
+	const float tP = PnJobSec(p, me, speed, myBP, bankM, bankE, incM, incE, dP);
+	const int pd = int(p.w.def.id), pc = (p.w.kind == WK_PLANT) ? PnFirstCon(pd) : 0;
+	PnProj@ best = p;
+	float bestD = 0.f, bestT = 0.f;
+	for (uint i = 0; i < gPnOrd.length(); ++i) {
+		PnProj@ q = gPnOrd[i];
+		if (q.gone || (q is p) || (q.t !is null) || (q.w.def is null) || !(q.w.gain > 0.f) || !unit.circuitDef.CanBuild(q.w.def)
+			|| ((q.w.kind != WK_MEX) && (q.w.kind != WK_ENERGY) && (q.w.kind != WK_PLANT)) || PnExcluded(q, uid)
+			|| RecentlyRefused(unit, q.w) || PlFailed(q.w) || !FloorCanReach(unit, q.w.pos) || !ai.BuildSiteSafe(unit, q.w.pos))
+			continue;
+		if ((q.w.kind == WK_PLANT) && (p.w.kind == WK_PLANT))
+			continue;   // one or the other, not both in turn
+		const int qd = int(q.w.def.id);
+		const int qc = (q.w.kind == WK_PLANT) ? PnFirstCon(qd) : 0;
+		const float tQ = PnJobSec(q, me, speed, myBP, bankM, bankE, incM, incE, dQ);
+		float mM = bankM + incM * tQ - Catalog::gCostM[qd] - Catalog::gCostM[qc], mE = bankE + incE * tQ - Catalog::gCostE[qd] - Catalog::gCostE[qc];
+		PnJobSec(p, PnStandsAt(q), speed, myBP, mM, mE, incM + Catalog::gMakeM[qd] + ((q.w.kind == WK_MEX) ? SpotM() : 0.f), incE + Catalog::gMakeE[qd], dQP);
+		mM = bankM + incM * tP - Catalog::gCostM[pd] - Catalog::gCostM[pc];
+		mE = bankE + incE * tP - Catalog::gCostE[pd] - Catalog::gCostE[pc];
+		PnJobSec(q, PnStandsAt(p), speed, myBP, mM, mE, incM + Catalog::gMakeM[pd] + mexP, incE + Catalog::gMakeE[pd], dPQ);
+		const float won = PnBrings(q, incM, incE, mix) * (tP + dPQ - dQ) - gP * (tQ + dQP - dP);
+		if (won / tQ > bestD) {
+			bestD = won / tQ;
+			bestT = tQ;
+			@best = q;
+		}
+	}
+	AiLog(Factory::T() + "apex: pn-onehand t=" + ai.teamId + " pick=" + p.w.def.GetName() + " g=" + formatFloat(gP, "", 0, 2)
+		+ " t=" + int(dP) + " d=" + int(me.distance2D(p.w.pos)) + " first=" + best.w.def.GetName() + " g=" + formatFloat(PnBrings(best, incM, incE, mix), "", 0, 2)
+		+ " t=" + int((best is p) ? tP : bestT) + " d=" + int(me.distance2D(best.w.pos)) + " won=" + formatFloat(bestD, "", 0, 2)
+		+ " bank=" + int(bankM) + "/" + int(bankE) + " inc=" + formatFloat(incM, "", 0, 1) + "/" + int(incE));
+	return best;
+}
+
 PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly = false)
 {
 	for (int tries = 0; tries < 4; ++tries) {
@@ -6088,7 +6241,7 @@ PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly
 		}
 		if (r > 0.f) {
 			s *= r;
-			return p;
+			return (help || startsOnly) ? p : PnOneHandFirst(unit, p);
 		}
 		if (p.w.kind == WK_MEX) {
 			const int why = unit.HotRoadTo(p.w.pos) ? 0 : (PnSitePulled(unit, p) ? 1 : 2);

@@ -259,6 +259,8 @@ int EscortShortfall()
 // "is not prioritizing water").
 float NavyShare()
 {
+	if (LandLocked() && AirOnlyOut())
+		return 0.f;
 	const float cut = WaterMapShare();
 	if (cut > 0.f)
 		return cut;
@@ -268,9 +270,9 @@ float NavyShare()
 		if (WaterControlled()) {
 			const float full = ArmyTargetFull();
 			const float held = (full > 1.f) ? (NavyValue() / full) : 0.f;
-			return (held < 0.75f) ? held : 0.75f;
+			return (held < NAVY_SEAT_SHARE) ? held : NAVY_SEAT_SHARE;
 		}
-		return 0.75f;
+		return NAVY_SEAT_SHARE;
 	}
 	return 0.f;
 }
@@ -571,15 +573,49 @@ float WaterFightMul(int d)
 
 // A HOVER, from the def alone: a ground unit, not amphibious, not a ship,
 // that can move over more of the map than the land is.
+// Can this hull stand on the map's deepest water. Its share of the map against the land share lied on steep ground: the
+// hover tank of Glacial Gap read as a walker, so every island seat read as joined to the enemy (8v8, 12-30)
+AIFloat3 gDeep(-1.f, 0.f, -1.f);
+bool gDeepSet = false;
+array<int> gCrosses;
+
+bool CrossesWater(int d)
+{
+	if (!gDeepSet) {
+		gDeepSet = true;
+		float low = -40.f;
+		for (float z = 128.f; z < float(AiTerrainHeight()); z += 256.f) {
+			for (float x = 128.f; x < float(AiTerrainWidth()); x += 256.f) {
+				const AIFloat3 p(x, 0.f, z);
+				const float h = ai.GetElevationAt(p);
+				if (h < low) {
+					low = h;
+					gDeep = p;
+				}
+			}
+		}
+	}
+	if (!OnMap(gDeep))
+		return false;
+	if (int(gCrosses.length()) <= Catalog::gDefCount) {
+		const uint was = gCrosses.length();
+		gCrosses.resize(Catalog::gDefCount + 1);
+		for (uint i = was; i < gCrosses.length(); ++i)
+			gCrosses[i] = -1;
+	}
+	if ((gCrosses[d] < 0) || ((gCrosses[d] == 0) && (ai.frame < MINUTE))) {   // read before the ground areas are up, no
+		CCircuitDef@ cd = Catalog::Def(d);
+		gCrosses[d] = ((cd !is null) && ai.CanDefReach(cd, gDeep, gDeep)) ? 1 : 0;
+	}
+	return gCrosses[d] == 1;
+}
+
 bool IsHoverDef(int d)
 {
 	if (!Catalog::gMobile[d] || Catalog::gFlyer[d] || Catalog::gAmphib[d]
 		|| IsNavyDef(d) || Catalog::gBuilder[d])
 		return false;
-	float lp = aiTerrainMgr.GetLandPercent();
-	if (lp <= 1.5f)
-		lp *= 100.f;
-	return ai.DefMapCoverage(Catalog::Def(d)) > lp + 5.f;
+	return CrossesWater(d);
 }
 
 // Have we seen them field hovers: a laser tower on the water is for those,
@@ -735,6 +771,13 @@ float CheapestScoutM()
 	return gCheapScoutM;
 }
 
+float FoeAirFreshM()
+{
+	const float fresh = aiEnemyMgr.GetEnemyCostFresh(RT::AIR);
+	const float ever = aiEnemyMgr.GetEnemyCost(RT::AIR);
+	return (fresh > ever) ? ever : fresh;
+}
+
 float RoleTarget(int role, float armyTarget)
 {
 	// AA is a PURE COUNTER: it has no value without enemy air, so it gets
@@ -751,11 +794,7 @@ float RoleTarget(int role, float armyTarget)
 		// (apexearth 2026-09-16: scouts flew out alone and died).
 		// never above all the air we have ever seen: the fresh total leaked dead uncounted planes (C++ DelEnemyCost,
 		// fixed 11-10) and read 779k against 128k seen in his scavenger game -- AA 2-3x the whole army target
-		float airM = aiEnemyMgr.GetEnemyCostFresh(RT::AIR);
-		const float airEver = aiEnemyMgr.GetEnemyCost(RT::AIR);
-		if (airM > airEver)
-			airM = airEver;
-		return airM
+		return FoeAirFreshM()
 				* ai.GetTunable("apex_aa_match", TUNE_AA_MATCH) * share * gAAMul
 				+ Air::CoverDemandM();
 	}

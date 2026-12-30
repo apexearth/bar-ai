@@ -17,6 +17,37 @@ AIFloat3 gArcLine(-1.f, 0.f, -1.f);
 AIFloat3 gArcAx(0.f, 0.f, 0.f);
 float gArcLaneW = 0.f;
 
+// THE SHARE OF THIS SEAT'S LANE THAT IS DRY: its part of the full width between the sides, water included, halfway to the
+// next base on either hand and out to the map edge at the ends. The walkable front leaves water out, so no lane had any.
+float gArcDry = 1.f;
+float ArcDryShare(const AIFloat3& in M, const AIFloat3& in ax, float axLen, const AIFloat3& in lat, float tMin, float tMax,
+		const array<float>& in hx, const array<float>& in hz)
+{
+	const float mine = (hx[0] - M.x) * lat.x + (hz[0] - M.z) * lat.z;
+	float a = tMin, b = tMax;
+	for (uint i = 1; i < hx.length(); ++i) {
+		const float t = (hx[i] - M.x) * lat.x + (hz[i] - M.z) * lat.z;
+		const float half = 0.5f * (t + mine);
+		if ((t < mine) && (half > a))
+			a = half;
+		if ((t > mine) && (half < b))
+			b = half;
+	}
+	int n = 0, dry = 0;
+	for (float t = a; t <= b; t += 128.f) {
+		for (int r = -1; r <= 1; ++r) {
+			const float u = 0.12f * axLen * float(r);
+			const AIFloat3 p(M.x + lat.x * t + ax.x * u, 0.f, M.z + lat.z * t + ax.z * u);
+			if (!OnMap(p))
+				continue;
+			++n;
+			if (ai.GetElevationAt(p) >= -20.f)
+				++dry;
+		}
+	}
+	return (n > 0) ? (float(dry) / float(n)) : 1.f;
+}
+
 bool ArcOurSide(const AIFloat3& in p)
 {
 	if (ai.WalkFrontLen() > 0.f)
@@ -79,6 +110,10 @@ void ArcFrontUpdate()
 		if (!OnMap(AIFloat3(M.x + lat.x * t, 0.f, M.z + lat.z * t)))
 			break;
 		tMin = t;
+	}
+	if (Market::MapHasWater()) {
+		gArcDry = ArcDryShare(M, ax, axLen, lat, tMin, tMax, hx, hz);
+		ai.PublishTeamValue(Market::TV_NAVDRY, gArcDry);
 	}
 	// THE POST STANDS IN FRONT OF WHAT THIS SEAT HOLDS, not of its lab: posts on the base rows left the middle of the line
 	// open, their raiders walked through it, and the bottom-middle seat lost 19 extractors on its spots up the left
@@ -162,7 +197,7 @@ void ArcFrontUpdate()
 			+ " dir=" + formatFloat(ax.x, "", 0, 2) + "," + formatFloat(ax.z, "", 0, 2) + " seats=" + hx.length()
 			+ " stand=" + int(stand.x) + "," + int(stand.z) + " across=" + int(across.x) + "," + int(across.z)
 			+ " back=" + int(back) + " net=" + formatFloat(net, "", 0, 1)
-			+ " walk=" + int(walkW) + " line=" + int(onLine.x) + "," + int(onLine.z));
+			+ " dry=" + formatFloat(gArcDry, "", 0, 2) + " walk=" + int(walkW) + " line=" + int(onLine.x) + "," + int(onLine.z));
 	}
 }
 

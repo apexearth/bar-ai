@@ -539,7 +539,7 @@ CCircuitUnit@ ConToGive(const AIFloat3& in toHome, float &out bestD)
 		if (u is null)
 			continue;
 		const int d = int(u.circuitDef.id);
-		if (!Market::ReachesCeiling(d) || u.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		if (!Market::ReachesCeiling(d) || u.circuitDef.IsRoleAny(Unit::Role::COMM.mask) || Market::GiftFlies(u))
 			continue;
 		if ((u.task !is null) && (Requests::Progress(u.task) > 0.01f))
 			continue;
@@ -561,6 +561,18 @@ CCircuitUnit@ ConToGive(const AIFloat3& in toHome, float &out bestD)
 // time to the ally still owed one that holds the fewest, the nearest first on a tie.
 void TeamTechGift(int mineN)
 {
+	{
+		int to = -1;
+		CCircuitUnit@ landed = Market::GiftFlyLanded(to);
+		if (landed !is null) {
+			array<CCircuitUnit@> give = {landed};
+			ai.PublishTeamValue("cgift", float(landed.id));
+			ai.GiveUnits(give, to);   // join-arrive: a constructor handed over, not sent to a fight
+			return;
+		}
+		if (Market::gGfCon !is null)
+			--mineN;
+	}
 	const array<int>@ roster = Market::TeamTechRoster();
 	const float hx = ai.ReadTeamValue(ai.teamId, "homex", -1.f);
 	const float hz = ai.ReadTeamValue(ai.teamId, "homez", -1.f);
@@ -571,7 +583,7 @@ void TeamTechGift(int mineN)
 	float total = 0.f;
 	for (uint i = 0; i < roster.length(); ++i) {
 		const int id = roster[i];
-		if (id == ai.teamId)
+		if ((id == ai.teamId) || ((Market::gGfCon !is null) && (id == Market::gGfTo)))
 			continue;
 		float need = Market::TtUncovered(id);
 		int has = int(ai.ReadTeamValue(id, TV_T2CON, 0.f) + 0.5f);
@@ -595,7 +607,7 @@ void TeamTechGift(int mineN)
 	const int askPick = Market::TtAskPick();
 	if (askPick >= 0)
 		pick = askPick;
-	if ((pick < 0) || (mineN < 2))
+	if ((pick < 0) || (mineN <= Market::TtSeatKeeps()))
 		return;
 	// Hand h+1 is worth 1/(h(h+1)) of the first (UpgradeHandsWant), so one moves while it leaves the ally holding
 	// no more than us; hands past our own upgrade crew go regardless. Own crew first, the first gift left at
@@ -609,15 +621,18 @@ void TeamTechGift(int mineN)
 	CCircuitUnit@ best = ConToGive(toHome, bestD);
 	if (best is null)
 		return;
-	array<CCircuitUnit@> give = {best};
-	// join-arrive: a constructor handed over, not sent to a fight
-	ai.PublishTeamValue("cgift", float(best.id));
-	ai.GiveUnits(give, pick);
+	const bool flies = Market::GiftFlyStart(best, pick);
+	if (!flies) {
+		array<CCircuitUnit@> give = {best};
+		// join-arrive: a constructor handed over, not sent to a fight
+		ai.PublishTeamValue("cgift", float(best.id));
+		ai.GiveUnits(give, pick);
+	}
 	Market::TeamTechNoteGift(pick);
 	++gConGiftShipped;
 	AiLog(Factory::T() + "apex: congift -> t=" + pick + " " + best.circuitDef.GetName()
 		+ " #" + best.id + " dist=" + int(bestD) + " mine=" + mineN + " keep=" + (mineN - 1)
-		+ " ally=" + pickN + " owed=" + int(total) + ((askPick >= 0) ? " ask" : "") + " teamtech (total " + gConGiftShipped + ")");
+		+ " ally=" + pickN + " owed=" + int(total) + ((askPick >= 0) ? " ask" : "") + (flies ? " flown" : "") + " teamtech (total " + gConGiftShipped + ")");
 }
 
 void UpdateConGift()
@@ -625,6 +640,7 @@ void UpdateConGift()
 	if (ai.frame < gConGiftAt)
 		return;
 	gConGiftAt = ai.frame + 5 * SECOND;
+	Market::GiftFlyTick();
 	// Walkers too: CeilingConsOwned counts only flyers once an advanced air
 	// plant stands, so a seat full of walking T2 cons read zero and drew one
 	// gift after another.

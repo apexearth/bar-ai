@@ -159,6 +159,7 @@ public:
 	const std::shared_ptr<CFactoryData>&   GetFactoryData()   const { return factoryData; }
 
 	void OccupyCluster(int clusterId, int teamId);
+	std::vector<std::vector<float>> startWalk;  // apex: the walk from each metal spot, for the start picks
 	std::vector<springai::AIFloat3> startPicks;  // apex: starts our seats have chosen, in pick order
 	SClusterTeam GetClusterTeam(int clusterId);
 	void OccupyArea(terrain::SArea* area, int teamId);

@@ -4209,6 +4209,61 @@ def eco_seat_mobile_aa(s: Seat):
     return float(sum(int(m.group(1)) for _f, b in s.lines["aathreat-stat "] for m in [AA_ORD_E.search(b)] if m))
 
 
+ECO_GUN = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:llt|hllt|beamer|hlt|guard|pun|mg|lupara|claw|maw|dtl|vipe|pb|toast|amb|hlt) ")
+ECO_FUS = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(a?)fus ")
+
+
+def eco_seat_guns(s: Seat):
+    """The economy seat sits behind its allies and still covers its base in ground towers, metal its economy needed.
+    Ground towers it finished before minute 17; None on other seats."""
+    if not eco_seat(s):
+        return None
+    return float(sum(1 for f, b in s.lines["placed t="] if f < 17 * 1800 and ECO_GUN.match(b)))
+
+
+def eco_seat_fusions(s: Seat):
+    """The economy seat gets its fusions late: with its metal kept for economy and its labs reclaimed to pay for them,
+    two fusions and an advanced one stand by minute 15. An advanced one counts as three. Negated, lower is better."""
+    if not eco_seat(s) or max((f for f, _ in s.lines["placed t="]), default=0) < 15 * 1800:
+        return None
+    hit = [ECO_FUS.match(b) for f, b in s.lines["placed t="] if f <= 15 * 1800]
+    return -float(sum(3 if m.group(1) else 1 for m in hit if m))
+
+
+ADV_LAB = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:alab|avp|aap|asy) ")
+
+
+def early_advanced_lab(s: Seat):
+    """Every seat of a team builds an advanced lab of its own at the same moment, on an income one lab eats whole,
+    while a teammate's lab already hands it advanced constructors. 1 when a seat that hands out none finished an
+    advanced lab before minute 13; None on the giving seat."""
+    if s.lines["congift "] or max((f for f, _ in s.lines["placed t="]), default=0) < 13 * 1800:
+        return None
+    return float(any(f <= 13 * 1800 and ADV_LAB.match(b) for f, b in s.lines["placed t="]))
+
+
+CON_GIFT = re.compile(r"^congift -> t=(\d+) \S+ #\d+ dist=\d+ mine=\d+ keep=(\d+)")
+
+
+def eco_seat_cons_given_early(s: Seat):
+    """While its own economy still grows, the economy seat makes advanced constructors by the dozen for its allies. One
+    each is enough that early. Advanced constructors a giving seat gave before minute 15 past the first to each ally;
+    None on a seat that gave none."""
+    if not s.lines["congift "] or max((f for f, _ in s.lines["placed t="]), default=0) < 15 * 1800:
+        return None
+    to = [m.group(1) for f, b in s.lines["congift "] if f <= 15 * 1800 for m in [CON_GIFT.match(b)] if m]
+    return float(len(to) - len(set(to)))
+
+
+def eco_seat_gave_its_last_cons(s: Seat):
+    """The economy seat gives an advanced constructor away and is left with fewer than two for its own extractor
+    upgrades and fusions. Such gifts before minute 15; None on a seat that gave none."""
+    if not s.lines["congift "]:
+        return None
+    return float(sum(1 for f, b in s.lines["congift "] if f <= 15 * 1800
+                     for m in [CON_GIFT.match(b)] if m and int(m.group(2)) < 2))
+
+
 LIGHT_GUN_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:llt|hllt|beamer|hlt|guard|pun|mg|lupara|claw|maw|dtl) ")
 
 
@@ -4276,12 +4331,39 @@ def army_never_leaves_home(s: Seat):
     return sum(1 for uid in made if best[uid] < 0.3) / len(made) if len(made) >= 10 else None
 
 
+FIRST_LAB = re.compile(r"^(arm|cor|leg)(lab|vp|ap|hp|sy|fhp|plat|amsub)$")
+
+
+def commander_walk_before_first_lab(s: Seat):
+    """The commander wanders to other jobs before the first factory is begun, when an ordinary start needs almost no
+    walking. Distance he must cover between the sites begun before it and to it, less his build reach at each stop."""
+    raw = _raw(s)
+    if raw is None or s.start is None:
+        return None
+    (x0, z0), walk = s.start, 0.0
+    for _f, u, x, z in sorted((f, u, x, z) for t, f, u, x, z in raw[0] if t == s.team):
+        d = math.hypot(x - x0, z - z0)
+        go = max(0.0, d - 145.0)
+        walk += go
+        if d > 0:
+            x0, z0 = x0 + (x - x0) * go / d, z0 + (z - z0) * go / d
+        if FIRST_LAB.match(u):
+            return walk
+    return None
+
+
 CHECKS = [
+    ("commander walk before the first factory", commander_walk_before_first_lab, "mean", 60.0, 150.0),
     ("land factory told enough army, target under the army held", army_target_under_held, "mean", 0.05, 0.15),
     ("army units that never leave home, made min 8-16", army_never_leaves_home, "mean", 0.10, None),
     ("raid seconds in our base, min 4-20", raid_seconds_in_base, "mean", 10.0, None),
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
+    ("eco seat ground towers before minute 17", eco_seat_guns, "mean", 2.0, 5.0),
+    ("eco seat fusions by minute 15", eco_seat_fusions, "mean", -5.0, -4.0),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
+    ("own advanced lab before minute 13 beside a team one", early_advanced_lab, "mean", 0.25, 0.5),
+    ("eco seat second advanced cons given before minute 15", eco_seat_cons_given_early, "mean", 0.0, 1.0),
+    ("eco seat gifts that left it under two advanced cons", eco_seat_gave_its_last_cons, "mean", 0.0, 0.0),
     ("army lost on a retreat walk", retreat_dies_standing, "mean", 0.25, 0.40),
     ("reclaim decisions per building", reclaim_decisions_per_building, "mean", 0.7, 1.2),
     ("side metal spilled, whole game", side_metal_spilled_whole_game, "mean", 0.02, 0.04),

@@ -837,7 +837,7 @@ int CCircuitAI::Init(int skirmishAIId, const struct SSkirmishAICallback* sAICall
 
 	{
 		const char* ownStart = sAICallback->SkirmishAI_OptionValues_getValueByKey(skirmishAIId, "own_start");
-		if ((ownStart != nullptr) && (std::atoi(ownStart) > 0) && setupManager->HasStartBoxes()
+		if (((ownStart == nullptr) || (std::atoi(ownStart) > 0)) && setupManager->HasStartBoxes()
 				&& setupManager->CanChooseStartPos() && metalManager->HasMetalSpots()) {
 			setupManager->PickOwnStart();
 		}

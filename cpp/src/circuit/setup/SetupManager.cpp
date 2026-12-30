@@ -30,6 +30,8 @@
 #include "Log.h"
 #include "Lua.h"
 
+#include <algorithm>
+#include <queue>
 #include <regex>
 #include <random>
 
@@ -250,92 +252,173 @@ bool CSetupManager::CanChooseStartPos() const
 	return setupData->CanChooseStartPos();
 }
 
-// apex: THE START IS THE SPOT WITH THE MOST METAL A SHORT WALK AWAY ON GROUND A BASE FITS ON. Each extractor spot in
-// the box is a candidate; a spot near it counts at its income, less for the walk, shared with every seat of ours
-// that already chose within reach of it; the sum is scaled by the share of the ground around the candidate that is
-// dry and level with it. Seats choose one after another, so the second sees the first. Handed positions spread
-// evenly along the box put commanders on hilltops with no room to build.
+// apex: THE START IS THE GROUND IN THE BOX WITH THE MOST METAL A SHORT WALK AWAY. Every extractor spot counts, in the
+// box or out of it, at its income over how far the first lab's constructors WALK to it: a hilltop with no way down
+// reaches nothing, and a box with no spots in it starts beside the ones outside. A spot is shared with the seats of
+// ours that already start near it, and the sum is scaled by the share of the ground around that is dry, level and
+// not a mate's. Ground nearer the middle is worth more, the line it has to hold is a shorter walk; on a team of five or
+// more the first seat to pick is the economy's and reads it the other way round, with twice the room, so the rest
+// stand in front of it and the script's shelter election seats it. Handed positions had 8 commanders on the box's
+// front edge away from any metal.
 bool CSetupManager::PickOwnStart()
 {
 	CAllyTeam* allyTeam = circuit->GetAllyTeam();
 	const utils::CRegion& box = allyTeam->GetStartBox();
 	const CMetalData::Metals& spots = circuit->GetMetalManager()->GetSpots();
+	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
 	CMap* map = circuit->GetMap();
-	if (spots.empty()) {
+	terrain::SMobileType* walker = nullptr;
+	for (const char* name : {"armcom", "corcom", "legcom", "armck", "corck"}) {
+		CCircuitDef* cdef = circuit->GetCircuitDef(name);
+		walker = (cdef == nullptr) ? nullptr : terrainMgr->GetMobileTypeById(cdef->GetMobileId());
+		if (walker != nullptr) {
+			break;
+		}
+	}
+	if (spots.empty() || (walker == nullptr)) {
 		return false;
 	}
-	static constexpr float REACH = 1200.f, ROOM = 480.f, STEP = 96.f, LEVEL = 40.f;
+	static constexpr float WALK_NEAR = 500.f, WALK_MAX = 6000.f, STEP_N = 5.f, LEVEL = 40.f, GRID = 128.f, CLEAR = 90.f;
 	const float W = CTerrainManager::GetTerrainWidth(), H = CTerrainManager::GetTerrainHeight();
-	float best = 0.f;
-	AIFloat3 bestPos = -RgtVector;
-	for (const CMetalData::SMetal& c : spots) {
-		const AIFloat3& p = c.position;
-		if (!box.ContainsPoint(p)) {
-			continue;
+	const int size = terrainMgr->GetConvertStoP(), nx = terrainMgr->GetSectorXSize(), nz = terrainMgr->GetSectorZSize();
+	auto walks = [walker, nx, nz](int x, int z) {
+		return (x >= 0) && (z >= 0) && (x < nx) && (z < nz) && (walker->sector[z * nx + x].area != nullptr);
+	};
+
+	const bool eco = allyTeam->startPicks.empty() && (allyTeam->GetSize() >= 5);
+	const float room = eco ? 960.f : 480.f, step = room / STEP_N;
+	const AIFloat3 foe = GetEnemyBoxCentre();
+	const utils::SBox& bb = box.GetBox();
+	const AIFloat3 home(0.5f * (bb.left + bb.right), 0.f, 0.5f * (bb.top + bb.bottom));
+	const float axis = utils::is_valid(foe) ? home.distance2D(foe) : 0.f;
+	auto along = [&home, &foe, axis](float x, float z) {
+		return (axis < 1.f) ? 0.f : ((x - home.x) * (foe.x - home.x) + (z - home.z) * (foe.z - home.z)) / axis;
+	};
+	const float c1 = along(bb.left, bb.top), c2 = along(bb.right, bb.top), c3 = along(bb.left, bb.bottom), c4 = along(bb.right, bb.bottom);
+	const float uFront = std::max(std::max(c1, c2), std::max(c3, c4)), uBack = std::min(std::min(c1, c2), std::min(c3, c4));
+	auto front = [&along, uFront, uBack, eco](const AIFloat3& p) {
+		if (uFront - uBack < 1.f) {
+			return 1.f;
 		}
-		const float h0 = map->GetElevationAt(p.x, p.z);
-		if (h0 <= 0.f) {
-			continue;
-		}
-		float metal = 0.f;
+		const float back = (uFront - along(p.x, p.z)) / (uFront - uBack);  // 0 on the box's front edge, 1 on its rear
+		return eco ? back : 1.f / (1.f + back);
+	};
+
+	std::vector<std::vector<float>>& walkTo = allyTeam->startWalk;  // [spot][sector]: the walk between them
+	if (walkTo.empty()) {
+		using Node = std::pair<float, int>;
+		const float INF = std::numeric_limits<float>::max();
 		for (const CMetalData::SMetal& s : spots) {
-			const float d = p.distance2D(s.position);
-			if (d > REACH) {
-				continue;
-			}
-			int share = 1;
-			for (const AIFloat3& m : allyTeam->startPicks) {
-				if (m.distance2D(s.position) <= REACH) {
-					++share;
+			std::vector<float> d(nx * nz, INF);
+			std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
+			const int sx = int(s.position.x) / size, sz = int(s.position.z) / size;
+			for (int dz = -1; dz <= 1; ++dz) {
+				for (int dx = -1; dx <= 1; ++dx) {
+					if (walks(sx + dx, sz + dz)) {
+						const float c = size * sqrtf(float(dx * dx + dz * dz));
+						d[(sz + dz) * nx + sx + dx] = c;
+						open.push({c, (sz + dz) * nx + sx + dx});
+					}
 				}
 			}
-			metal += s.income / (float(share) * (1.f + d / REACH));
-		}
-		int n = 0, ok = 0;
-		for (float dz = -ROOM; dz <= ROOM; dz += STEP) {
-			for (float dx = -ROOM; dx <= ROOM; dx += STEP) {
-				++n;
-				const float x = p.x + dx, z = p.z + dz;
-				if ((x < 0.f) || (z < 0.f) || (x >= W) || (z >= H)) {
+			while (!open.empty()) {
+				const Node n = open.top();
+				open.pop();
+				if ((n.first > d[n.second]) || (n.first > WALK_MAX)) {
 					continue;
 				}
-				const float h = map->GetElevationAt(x, z);
-				if ((h > 0.f) && (std::fabs(h - h0) <= LEVEL)) {
-					++ok;
+				const int x = n.second % nx, z = n.second / nx;
+				for (int dz = -1; dz <= 1; ++dz) {
+					for (int dx = -1; dx <= 1; ++dx) {
+						// a diagonal step needs both of its sides open
+						if (((dx == 0) && (dz == 0)) || !walks(x + dx, z + dz) || !walks(x + dx, z) || !walks(x, z + dz)) {
+							continue;
+						}
+						const int i = (z + dz) * nx + x + dx;
+						const float c = n.first + size * (((dx != 0) && (dz != 0)) ? 1.4142f : 1.f);
+						if (c < d[i]) {
+							d[i] = c;
+							open.push({c, i});
+						}
+					}
 				}
 			}
-		}
-		const float score = metal * float(ok) / float(n);
-		if (score > best) {
-			best = score;
-			bestPos = p;
+			walkTo.push_back(std::move(d));
 		}
 	}
-	if (!utils::is_valid(bestPos)) {
+	auto worth = [&walkTo, nx, size](size_t spot, const AIFloat3& p) {
+		const float d = walkTo[spot][(int(p.z) / size) * nx + int(p.x) / size] / WALK_NEAR;
+		return (d * WALK_NEAR > WALK_MAX) ? 0.f : 1.f / (1.f + d * d * d);
+	};
+	std::vector<float> share(spots.size(), 1.f);
+	for (size_t i = 0; i < spots.size(); ++i) {
+		for (const AIFloat3& m : allyTeam->startPicks) {
+			share[i] += worth(i, m);
+		}
+	}
+
+	float best = 0.f;
+	AIFloat3 pos = -RgtVector;
+	for (float cz = 0.5f * GRID; cz < H; cz += GRID) {
+		for (float cx = 0.5f * GRID; cx < W; cx += GRID) {
+			const AIFloat3 p(cx, 0.f, cz);
+			if (!box.ContainsPoint(p) || !walks(int(cx) / size, int(cz) / size)) {
+				continue;
+			}
+			// he walks the seabed, so a spot under water is a start like any other; the economy needs dry ground
+			const float h0 = map->GetElevationAt(cx, cz);
+			const bool wet = h0 <= 0.f;
+			if (wet && eco) {
+				continue;
+			}
+			float metal = 0.f;
+			bool onSpot = false;
+			for (size_t i = 0; i < spots.size(); ++i) {
+				onSpot |= p.distance2D(spots[i].position) < CLEAR;
+				metal += spots[i].income * worth(i, p) / share[i];
+			}
+			metal *= front(p);
+			if (onSpot || (metal <= best)) {
+				continue;
+			}
+			int n = 0, ok = 0;
+			for (float dz = -room; dz <= room + 1.f; dz += step) {
+				for (float dx = -room; dx <= room + 1.f; dx += step) {
+					++n;
+					const AIFloat3 q(cx + dx, 0.f, cz + dz);
+					if ((q.x < 0.f) || (q.z < 0.f) || (q.x >= W) || (q.z >= H)) {
+						continue;
+					}
+					const float h = map->GetElevationAt(q.x, q.z);
+					bool mine = wet ? (h <= 0.f) : ((h > 0.f) && (std::fabs(h - h0) <= LEVEL));
+					for (const AIFloat3& m : allyTeam->startPicks) {
+						mine = mine && (m.distance2D(q) > 960.f);
+					}
+					ok += mine ? 1 : 0;
+				}
+			}
+			const float score = metal * float(ok) / float(n);
+			if (score > best) {
+				best = score;
+				pos = p;
+			}
+		}
+	}
+	if (!utils::is_valid(pos)) {
 		return false;
 	}
-	// beside the spot, toward the level ground, so the extractor still fits on it
-	AIFloat3 pos = bestPos;
-	float bestDiff = std::numeric_limits<float>::max();
-	const float hSpot = map->GetElevationAt(bestPos.x, bestPos.z);
-	for (int k = 0; k < 8; ++k) {
-		const float a = float(k) * 0.7853982f;
-		const AIFloat3 q(bestPos.x + cosf(a) * 120.f, 0.f, bestPos.z + sinf(a) * 120.f);
-		if ((q.x < 0.f) || (q.z < 0.f) || (q.x >= W) || (q.z >= H) || !box.ContainsPoint(q)) {
-			continue;
-		}
-		const float h = map->GetElevationAt(q.x, q.z);
-		if ((h > 0.f) && (std::fabs(h - hSpot) < bestDiff)) {
-			bestDiff = std::fabs(h - hSpot);
-			pos = q;
-		}
+	std::vector<float> walk;
+	for (const std::vector<float>& d : walkTo) {
+		walk.push_back(d[(int(pos.z) / size) * nx + int(pos.x) / size]);
 	}
+	std::sort(walk.begin(), walk.end());
 	allyTeam->startPicks.push_back(pos);
 	pos.y = map->GetElevationAt(pos.x, pos.z);
 	SetBasePos(pos);
 	circuit->GetGame()->SendStartPosition(false, pos);
-	circuit->LOG("apex: own-start t=%i at=%i,%i score=%.2f mates=%i", circuit->GetTeamId(), int(pos.x), int(pos.z),
-			best, int(allyTeam->startPicks.size()) - 1);
+	const auto nth = [&walk](size_t i) { return (i < walk.size()) && (walk[i] < 99999.f) ? int(walk[i]) : -1; };
+	circuit->LOG("apex: own-start t=%i%s at=%i,%i score=%.2f mates=%i walk to spots 1/3/6=%i/%i/%i", circuit->GetTeamId(),
+			eco ? " eco" : "", int(pos.x), int(pos.z), best, int(allyTeam->startPicks.size()) - 1, nth(0), nth(2), nth(5));
 	return true;
 }
 

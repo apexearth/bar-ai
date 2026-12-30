@@ -400,6 +400,21 @@ const int PC_WATER = 2;
 const string TV_NAVDIST = "navdist";
 const string TV_NAVX = "navx";
 const string TV_NAVZ = "navz";
+const string TV_NAVDRY = "navdry";
+const string TV_CUTOFF = "cutoff";
+const string TV_CUTAIR = "cutair";
+
+// WHAT A SEAT'S FLEET COSTS THE TEAM, in seconds: the army its lane goes without, the fleet's share of the seat's army
+// over the stake horizon for the part of the lane that is dry, and the walk to its shore. On the walk alone the middle
+// seats of Supreme Isthmus built the ships and the seat beside the west lake never held the job (4 of 4 games, 12-30)
+const float NAVY_SEAT_SHARE = 0.75f;
+const float NAV_WALK = 40.f;
+float NavSeatCost(int t, float dist)
+{
+	const float dry = ai.ReadTeamValue(t, TV_NAVDRY, 1.f);
+	const float T = ai.GetTunable("apex_stake_horizon_s", TUNE_STAKE_HORIZON_S);
+	return dry * NAVY_SEAT_SHARE * T + dist / NAV_WALK;
+}
 
 // A REAL navy floats: a plant counts only if something it builds is a ship
 // or a sub. The hover platform floats but its products do not -- it is the
@@ -460,6 +475,7 @@ void NavalPublish()
 		}
 	}
 	ai.PublishTeamValue(TV_NAVDIST, dist);
+	ai.PublishTeamValue(TV_CUTOFF, LandLocked() ? 1.f : 0.f);
 }
 
 // A ship hull the yard makes, for "is that shore the same body of water".
@@ -493,11 +509,48 @@ bool OwnShore()
 		&& OnMap(WetPlantSite(Catalog::Def(sd), Builder::gHomePos));
 }
 
-// No walking line reaches them and there is no water to cross: what flies is the only army this seat can field, so
+// THE TEAM'S AIR SEAT AMONG ITS CUT-OFF SEATS. A seat with no walk to the enemy gives up no land army by flying; of
+// two or more, the one furthest from its water gives up least at sea. Held once taken: it is paid for in plants.
+bool gCutAir = false;
+int gCutAirAt = -999999;
+bool CutOffAirSeat()
+{
+	if (ai.frame < gCutAirAt + 5 * SECOND)
+		return gCutAir;
+	gCutAirAt = ai.frame;
+	array<Id>@ mates = ai.GetTeamIds();
+	if ((mates is null) || (mates.length() <= 1))
+		return gCutAir;
+	int best = -1, cut = 0;
+	float bestD = -1.f;
+	for (uint i = 0; i < mates.length(); ++i) {
+		const int t = int(mates[i]);
+		if (ai.ReadTeamValue(t, TV_CUTAIR, 0.f) > 0.5f) {
+			gCutAir = (t == ai.teamId);
+			return gCutAir;
+		}
+		if ((ai.ReadTeamValue(t, TV_CUTOFF, 0.f) < 0.5f) || (ai.ReadTeamValue(t, Military::TV_ECOSEAT, 0.f) > 0.5f))
+			continue;
+		++cut;
+		const float d = ai.ReadTeamValue(t, TV_NAVDIST, 1e9f);
+		if (d > bestD) {
+			bestD = d;
+			best = t;
+		}
+	}
+	gCutAir = (cut >= 2) && (best == ai.teamId);
+	if (gCutAir && (ai.frame >= 10 * SECOND)) {
+		ai.PublishTeamValue(TV_CUTAIR, 1.f);
+		AiLog(Factory::T() + "apex: cutoff-air t=" + ai.teamId + " of=" + cut + " shore=" + int(bestD));
+	}
+	return gCutAir;
+}
+
+// No walking line reaches them and this seat does not take the water: what flies is the only army it can field, so
 // the ground-before-air holds have no ground army to wait for.
 bool AirOnlyOut()
 {
-	return LandLocked() && !OwnShore();
+	return LandLocked() && (!OwnShore() || CutOffAirSeat());
 }
 
 bool NavalLead()
@@ -505,6 +558,10 @@ bool NavalLead()
 	if (ai.frame < gNavLeadAt + 10 * SECOND)
 		return gNavLead;
 	gNavLeadAt = ai.frame;
+	if (LandLocked() && CutOffAirSeat()) {
+		gNavLead = false;
+		return gNavLead;
+	}
 	if (LandLocked() && OwnShore()) {
 		gNavLead = true;
 		return gNavLead;
@@ -521,6 +578,7 @@ bool NavalLead()
 		gNavLead = false;   // no usable shore of our own
 		return gNavLead;
 	}
+	const float myCost = NavSeatCost(ai.teamId, mine);
 	// PER BODY OF WATER (his 2026-09-28 on Supreme Isthmus: "two bodies of
 	// water, so ideally ... one from each side"): a mate only competes for
 	// the mandate when a ship could sail from its shore to ours.
@@ -533,19 +591,34 @@ bool NavalLead()
 		if (t == ai.teamId)
 			continue;
 		const float d = ai.ReadTeamValue(t, TV_NAVDIST, 1e9f);
-		if (d >= 8e8f)
+		if ((d >= 8e8f) || (ai.ReadTeamValue(t, TV_CUTAIR, 0.f) > 0.5f))
 			continue;
 		const AIFloat3 theirWet(ai.ReadTeamValue(t, TV_NAVX, -1.f), 0.f,
 				ai.ReadTeamValue(t, TV_NAVZ, -1.f));
 		if ((hull > 0) && OnMap(myWet) && OnMap(theirWet)
 			&& !ai.CanDefReach(Catalog::Def(hull), myWet, theirWet))
 			continue;   // another lake: its own lead
-		if ((d < mine) || ((d == mine) && (t < ai.teamId)))
+		const float c = NavSeatCost(t, d);
+		if ((c < myCost) || ((c == myCost) && (t < ai.teamId)))
 			++ahead;
 	}
 	gNavLead = ahead < quota;
+	if (gNavLead && (ai.frame >= gNavOwedLogAt)) {
+		gNavOwedLogAt = ai.frame + MINUTE;
+		const int sd = NavShipyardDef();
+		string hands = "";
+		if (sd > 0) {
+			const array<int>@ by = Catalog::gBuiltBy[sd];
+			for (uint i = 0; i < by.length(); ++i)
+				hands += " " + Catalog::Def(by[i]).GetName() + ":" + gOwnCount[uint(by[i])] + (WaterReachDef(by[i]) ? "w" : "");
+		}
+		AiLog(Factory::T() + "apex: navy-owed t=" + ai.teamId + " rate=" + NnF(NavyOwedRate(), 2) + " share=" + NnF(NavyShare(), 2)
+			+ " target=" + int(ArmyTargetFull()) + " navy=" + int(NavyValue()) + " yards=" + OwnedWaterPlants()
+			+ " yard=" + ((sd > 0) ? Catalog::Def(sd).GetName() : "-") + hands);
+	}
 	return gNavLead;
 }
+int gNavOwedLogAt = 0;
 
 int PlantClass(int plantId)
 {
@@ -686,10 +759,7 @@ bool WaterReachDef(int d)
 {
 	if (Catalog::gFlyer[d] || Catalog::gAmphib[d] || Catalog::gFloater[d])
 		return true;
-	float lp = aiTerrainMgr.GetLandPercent();
-	if (lp <= 1.5f)
-		lp *= 100.f;
-	return ai.DefMapCoverage(Catalog::Def(d)) > lp + 5.f;
+	return CrossesWater(d);
 }
 
 // Does a constructor of ours (the commander aside) reach the water?
@@ -707,6 +777,39 @@ bool OwnWaterCon()
 			return true;
 	}
 	return false;
+}
+
+// THE FLEET A NAVAL SEAT OWES AND HAS NO YARD FOR, metal a second: no other line can spend it, so it is what the first
+// yard adds, and what the first hand able to raise that yard adds. Priced on extractors alone, a lab of the two water
+// seats on Supreme Isthmus always made the hand that stops at the beach: a lead for 23 minutes, no yard (12-30)
+float NavyOwedRate()
+{
+	if (!MapHasWater() || !NavalLead() || (OwnedWaterPlants() > 0))
+		return 0.f;
+	const float gap = ArmyTargetFull() * NavyShare() - NavyValue();
+	if (gap <= 0.f)
+		return 0.f;
+	const float fill = gap / ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
+	const float feed = Eco::MInc() * Brain::TargetShare(Brain::ARMY) * NavyShare();
+	return (fill < feed) ? fill : feed;
+}
+
+float YardHandWorth(int d)
+{
+	const int sd = NavShipyardDef();
+	if ((sd <= 0) || !WaterReachDef(d))
+		return 0.f;
+	const array<int>@ by = Catalog::gBuiltBy[sd];
+	bool can = false;
+	for (uint i = 0; i < by.length(); ++i) {
+		const int b = by[i];
+		if (b == d)
+			can = true;
+		const CCircuitDef@ bd = Catalog::Def(b);
+		if ((gOwnCount[uint(b)] > 0) && WaterReachDef(b) && (bd !is null) && !bd.IsRoleAny(Unit::Role::COMM.mask))
+			return 0.f;
+	}
+	return can ? NavyOwedRate() : 0.f;
 }
 
 // This plant makes a constructor that reaches the water (his 2026-09-28: "a
@@ -1487,6 +1590,22 @@ array<int> gReachAt;
 array<bool> gReachDead;
 bool gReachProbeLogged = false;
 
+// Their base is ground, not a point: the middle of a start box can be a cliff or a pond. On that point alone 7 of 8
+// seats on Glacial Gap read as cut off and built ships, hovers and aircraft with a walk to the enemy open (12-30)
+bool ReachesGroundNear(CCircuitDef@ cd, const AIFloat3& in from, const AIFloat3& in at, float r)
+{
+	for (int ring = 0; ring <= 4; ++ring) {
+		const int n = (ring == 0) ? 1 : 8;
+		for (int k = 0; k < n; ++k) {
+			const float a = 6.2831853f * float(k) / float(n);
+			const AIFloat3 p(at.x + 256.f * ring * cos(a), 0.f, at.z + 256.f * ring * sin(a));
+			if (OnMap(p) && ai.CanDefReachAt(cd, from, p, r))
+				return true;
+		}
+	}
+	return false;
+}
+
 bool ReachDead(int pd)
 {
 	// A ship holds the water and shells the shore; whether it can sail to
@@ -1525,7 +1644,7 @@ bool ReachDead(int pd)
 		}
 	}
 	bool dead = false;
-	if (!gReachProbeLogged && (cd !is null) && !Catalog::gAmphib[pd]) {
+	if (!gReachProbeLogged && (cd !is null) && !Catalog::gAmphib[pd] && !IsHoverDef(pd)) {
 		gReachProbeLogged = true;
 		const AIFloat3 fa = Front::FoeAnchor();
 		const AIFloat3 bx = aiSetupMgr.GetEnemyBoxCentre();
@@ -1545,11 +1664,10 @@ bool ReachDead(int pd)
 		foe.insertLast(AIFloat3(float(AiTerrainWidth()) - home.x, 0.f,
 				float(AiTerrainHeight()) - home.z));
 		dead = true;
-		for (uint i = 0; i < foe.length(); ++i) {
-			if (OnMap(foe[i]) && ai.CanDefReachAt(cd, home, foe[i], r)) {
-				dead = false;
-				break;
-			}
+		for (uint i = 0; (i < foe.length()) && dead; ++i) {
+			if ((i == 1) && (foe[1].distance2D(foe[0]) < 1.f))
+				continue;
+			dead = !ReachesGroundNear(cd, home, foe[i], r);
 		}
 	}
 	if (dead != gReachDead[pd])
@@ -1579,6 +1697,26 @@ bool LineReaches(int plantDef)
 	return !any;
 }
 
+// Whether what WALKS out of this plant gets to them: an amphibious tank on a vehicle plant's list crosses the seabed,
+// and by it alone every island seat with a vehicle plant read as connected (Glacial Gap, 12-30). 1, 0, or -1: none walks.
+int LineWalks(int plantDef)
+{
+	bool any = false;
+	const array<int>@ prods = Catalog::gBuildsList[plantDef];
+	for (uint i = 0; i < prods.length(); ++i) {
+		const int pd = prods[i];
+		if (!Catalog::gAvailable[pd] || !LineCombat(pd) || Catalog::gFlyer[pd] || Catalog::gAmphib[pd] || IsHoverDef(pd))
+			continue;
+		const CCircuitDef@ cd = Catalog::Def(pd);
+		if ((cd is null) || cd.IsRoleAny(Unit::Role::AA.mask))
+			continue;
+		if (!ReachDead(pd))
+			return 1;
+		any = true;
+	}
+	return any ? 0 : -1;
+}
+
 // A T1 ground line of ours cannot reach the enemy: the island start, where
 // the water has to be taken early (his ruling 2026-09-27).
 bool gLandLocked = false;
@@ -1601,9 +1739,10 @@ bool LandLocked()
 			|| (Catalog::gBuildsList[d].length() == 0) || (LineTier(d) != 1)
 			|| (PlantClass(d) != PC_LAND) || !Producible(d) || LineAllCrossers(d))
 			continue;
-		if (LineReaches(d))
+		const int w = LineWalks(d);
+		if (w > 0)
 			walks = true;
-		else
+		else if (w == 0)
 			by = d;
 	}
 	gLandLocked = !walks && (by > 0);
@@ -2510,10 +2649,9 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		if (LandLocked() && (OwnedWaterPlants() > 0) && (OwnedCrosserPlants() == 0)
 			&& (dClass == PC_LAND) && !CrosserLine(d))
 			{ PlantSkipNote(unit, d, "hoverfirst"); continue; }
-		// Cut off from the enemy, the first plant is a way onto the water: a
-		// yard or a hover lab (his standing call, restated 2026-09-28).
-		if (LandLocked() && OwnShore() && (Factory::gFacUnits.length() == 0) && !AnyPlantInFlight()
-			&& (dClass != PC_WATER) && !CrosserLine(d))
+		// Cut off from the enemy, the first plant is one that crosses: a yard, a hover lab or an air plant, on price.
+		if (LandLocked() && !AirOnlyOut() && (Factory::gFacUnits.length() == 0) && !AnyPlantInFlight()
+			&& (dClass != PC_WATER) && (dClass != PC_AIR) && !CrosserLine(d))
 			{ PlantSkipNote(unit, d, "cutoff"); continue; }
 		// An air line for a player who is neither the air lead nor the eco
 		// seat waits for his mandatory-air income, the same bar the air
@@ -2532,7 +2670,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// ground army and defense to survive").
 		{
 			AIFloat3 smh;
-			if (!evAir && (dClass == PC_AIR) && !Air::IsAirLead() && !gEcoRole && !AirOnlyOut()
+			if (!evAir && (dClass == PC_AIR) && !Air::IsAirLead() && !gEcoRole && !LandLocked()
 				&& (ShelterMate(smh) < 0) && Military::TeamHasSheltered())
 				{ PlantSkipNote(unit, d, "frontseat"); continue; }
 		}
@@ -2665,6 +2803,11 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		float prodOwn = evAir ? Air::EvPlantProdYield(d, fillS0)
 				: (padCopy ? (cFeed * padWorth + reRoute) * pipe : prodHalf * ((firstBest > 0.f) ? (BestLineUnitWorth(d) / firstBest) : 1.f))
 					* FoeTierPlantMul(d) * LineTerrainMul(d) * TeamLineMul(d) * RecordLineMul(d) * TeamFrontMul(d);
+		if ((dClass == PC_WATER) && PlantMakesShips(d)) {
+			const float owed = NavyOwedRate() * pipe;
+			if (owed > prodOwn)
+				prodOwn = owed;
+		}
 		// WHAT A LINE FIELDS IS WORTH WHAT REACHES THEM. A seat no walking line leaves priced its bot lab's army at
 		// 0.88 and its air plant's at nothing once the constructors were covered: six of eight cut-off seats stood a
 		// bot lab whose every unit was refused for reach, and no air plant by minute 12 (Kings Assault 8v8, 12-30)
@@ -2888,11 +3031,11 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// The seat caution (an air army before the ground army fills, in a duel) holds the PRODUCTION half only:
 		// the air constructors are the hands that raise the turrets (his 10-20: "we don't have nano turrets because
 		// we don't have the air cons building them"). On the whole price it zeroed the plant while no army stood.
-		const float evCaution = (evAir && !AirOnlyOut()) ? Air::EvSeatCaution() : 1.f;
+		const float evCaution = (evAir && !LandLocked()) ? Air::EvSeatCaution() : 1.f;
 		// The pad copy's production half is already the one new line's own addition, so the copies do not share it.
 		const float prodDup = prodOwn * evCaution * ((evAir && !isCopy) ? 1.f : dupSubst);
 		// In the opening the constructor half is held with it: an air plant's hands are metal the ground army has not had.
-		const float conHeld = conSub * ((evAir && !AirOnlyOut()) ? Air::EvOpeningCaution() : 1.f);
+		const float conHeld = conSub * ((evAir && !LandLocked()) ? Air::EvOpeningCaution() : 1.f);
 		// A copy adds one pad, which builds constructors or army at any moment, not both: its worth is the better use.
 		float dupGain = padCopy ? ((conHeld / float(1 + dupKin) > prodDup) ? (conHeld / float(1 + dupKin)) : prodDup) : ((conHeld + prodDup) / float(1 + dupKin));
 		if (liveOther > 0)
@@ -2944,7 +3087,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 		// smaller.
 		const bool airUpgrade = evAir && unlockCap && (PlantTier(d) >= 2) && (OwnAirPlants() > 0)
 			&& (Eco::MCur() >= Catalog::gCostM[d]);
-		if (evAir && !airUpgrade && !AirOnlyOut() && (Air::EvOpeningCaution() < 1.f))
+		if (evAir && !airUpgrade && !LandLocked() && (Air::EvOpeningCaution() < 1.f))
 			{ PlantSkipNote(unit, d, "ground"); continue; }
 		// Plants stand at the base anchor -- the middle of what we own;
 		// a floating one stands at the water it was priced against. Priced
@@ -2979,7 +3122,7 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 					+ " plant=" + formatFloat(plantG, "", 0, 3)
 					+ " lift=" + formatFloat(liftG, "", 0, 3));
 		}
-		ValueOf(d, (plantG + liftG) * (AirOnlyOut() ? 1.f : AirLineGroundMul(d)) * BreachPlantMul(d, Catalog::gBuildPower[uid])
+		ValueOf(d, (plantG + liftG) * (LandLocked() ? 1.f : AirLineGroundMul(d)) * BreachPlantMul(d, Catalog::gBuildPower[uid])
 				* Builder::PlantSiteOdds(d),
 				WalkSecTo(unit, lands), Catalog::gBuildPower[uid], c);
 		if ((isCopy || AirPlant(d)) && (PlantTier(d) >= 2) && (ai.frame >= gNextAdvCopyLog)) {

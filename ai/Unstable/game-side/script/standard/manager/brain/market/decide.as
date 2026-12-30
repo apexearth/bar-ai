@@ -2331,6 +2331,8 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 		if (safe !is null)
 			return safe;
 	}
+	if (GiftFlies(unit))
+		return null;
 	{
 		IUnitTask@ gw = GiftWalk(unit);
 		if (gw !is null)

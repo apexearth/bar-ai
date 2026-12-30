@@ -1491,7 +1491,7 @@ float IdlePlantGain(CCircuitUnit@ f, float ePM, float hz)
 		return 0.f;
 	const int d = int(f.circuitDef.id);
 	const float again = Catalog::gCostE[d] * ePM + Catalog::gBuildTime[d] * (7.f / 80.f);
-	const float stays = idleS / (idleS + hz);
+	const float stays = EcoSeatPlantDone(d) ? 1.f : (idleS / (idleS + hz));
 	const float net = Catalog::gCostM[d] * stays - again * (1.f - stays);
 	const int id = int(f.id);
 	if ((net <= 0.f) || (id < 0) || (id >= int(gOnlyWayAt.length())))
