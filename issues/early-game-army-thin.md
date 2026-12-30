@@ -50,3 +50,16 @@ path is where to look first.
 
 First change under test (branch `exp-nanohands`): a turret beside a lab making owed constructors is priced for the
 hand-time it saves, as a hand guarding that lab already is. Not yet run.
+
+## Direction, 12-29 (second report): urgency, and a spend balance that moves
+
+More military, territory taken aggressively, and the army's share rising hard when they take our ground.
+What moves the army's share today (`apex: budget armyW=` factors, a lost low-conversion game): stance 0.85-1.0,
+loss 1.0-1.05, protect 1.0 at minute 4 and 3.0 from minute 9; the territory factor stays 1.00 all game while our
+share of held spots falls 0.24 -> 0.05, because its switch (`apex_army_price`) is off and its formula fades when we
+are out-armied. Under test on the Mac: the switch on, 16 Comet games against the nano build.
+
+Also read 12-29 (64 seats, Comet): first labs are not late there (finished at 0.80 min, worst 1.55, BARb 1.05), no
+commander chose a job over 1,200 away before its lab; the far walk seen online is a start with no spot near. Towers
+beside a spot with no extractor: 1.2 a game by minute 10 against BARb's 0.4; in each traced case a hand on the
+extractor frame was pulled to a tower or solar and the frame died.
