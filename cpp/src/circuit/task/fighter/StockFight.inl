@@ -100,6 +100,49 @@ struct SRepairGrid {
 	}
 };
 
+// our buildings: what an enemy with one in reach burns down, metal a second
+struct SBurnGrid {
+	struct SHouse { AIFloat3 pos; float metalPerHp; int armor; };
+	std::unordered_map<int, std::vector<SHouse>> cells;
+	static constexpr float CELL = 512.f;
+
+	void Fill(CCircuitAI* circuit, const int frame)
+	{
+		for (const auto& kv : circuit->GetTeamUnits()) {
+			CCircuitUnit* u = kv.second;
+			if ((u == nullptr) || u->IsDead() || u->GetCircuitDef()->IsMobile()) {
+				continue;
+			}
+			const CCircuitDef* d = u->GetCircuitDef();
+			const AIFloat3& p = u->GetPos(frame);
+			cells[SRepairGrid::Key(int(p.x / CELL), int(p.z / CELL))].push_back(
+					{p, d->GetCostM() / std::max(d->GetHealth(), 1.f), d->GetArmorType()});
+		}
+	}
+
+	float At(const AIFloat3& p, const CCircuitDef* ed) const
+	{
+		const float reach = ed->GetMaxRange() + 200.f;  // a building's own size, and its next step
+		const int n = int(reach / CELL) + 1;
+		const int cx = int(p.x / CELL), cz = int(p.z / CELL);
+		float best = 0.f;
+		for (int x = cx - n; x <= cx + n; ++x) {
+			for (int z = cz - n; z <= cz + n; ++z) {
+				const auto it = cells.find(SRepairGrid::Key(x, z));
+				if (it == cells.end()) {
+					continue;
+				}
+				for (const SHouse& h : it->second) {
+					if (p.SqDistance2D(h.pos) <= SQUARE(reach)) {
+						best = std::max(best, ed->GetDpsVs(h.armor) * h.metalPerHp);
+					}
+				}
+			}
+		}
+		return best;
+	}
+};
+
 }  // namespace
 
 bool IsLaneStanding(int aiId);  // SquadNet.inc: this seat's lane holds, so its pools do not leave in small parties
@@ -489,12 +532,38 @@ void CAttackTask::StockFindTarget()
 		}
 	}
 	float bestKillS = 0.f, bestRep = 0.f;
+	// WHAT IS LEFT ALONE GOES ON BURNING: a squad out front weighed only its own walk and fire, and one of 26 that had
+	// picked the raiders in our base dropped them when it became an attack group and stood at the front for two
+	// minutes while 20 of them took the base (Comet 4v4 12-30). The metal a group burns while this squad gets there,
+	// per metal of the squad the walk ties up, brings it nearer: one stray does not turn a front, eight do
+	SBurnGrid burnAt;
+	float squadM = 0.f;
+	burnAt.Fill(circuit, circuit->GetLastFrame());
+	for (CCircuitUnit* u : units) {
+		squadM += u->GetCircuitDef()->GetCostM();
+	}
+	float bestBurn = 0.f, mostBurn = 0.f;
+	std::unordered_map<int, float> burnOf;
 	int pickWeak = 0, pickLane = 0;
 	float pickWeakMax = 0.f;
 	for (unsigned i = 0; i < groups.size(); ++i) {
 		const CEnemyManager::SEnemyGroup& group = groups[i];
 		const bool isOverpowered = maxPower * 0.125f > group.influence;
-		const bool isPassed = hasGoodTarget && isOverpowered;
+		float burn = 0.f;
+		burnOf.clear();
+		for (const ICoreUnit::Id eId : group.units) {
+			CEnemyInfo* e = circuit->GetEnemyInfo(eId);
+			if ((e == nullptr) || e->IsHidden() || (e->GetCircuitDef() == nullptr) || !e->GetCircuitDef()->IsMobile()) {
+				continue;
+			}
+			const float m = burnAt.At(e->GetPos(), e->GetCircuitDef());
+			if (m > 0.f) {
+				burnOf[eId] = m;
+				burn += m;
+			}
+		}
+		mostBurn = std::max(mostBurn, burn);
+		const bool isPassed = hasGoodTarget && isOverpowered && (burn <= 0.f);
 		if (isPassed && (nPlaces <= 0)) {
 			continue;
 		}
@@ -520,7 +589,8 @@ void CAttackTask::StockFindTarget()
 			}
 			const AIFloat3& ePos = enemy->GetPos();
 			const AIFloat3& eVel = enemy->GetVel();
-			if ((eVel.SqLength2D() >= maxSpeed)/* && (eVel.dot2D(pos - ePos) < 0)*/) {  // speed and direction
+			// a faster one is not caught, but one with our buildings in reach stops for them
+			if ((eVel.SqLength2D() >= maxSpeed) && (burnOf.count(eId) == 0)) {
 				continue;
 			}
 
@@ -590,6 +660,10 @@ void CAttackTask::StockFindTarget()
 					sqOEDist = d * d;
 				}
 			}
+			if ((burn > 0.f) && (burnOf.count(eId) > 0)) {
+				const float goS = std::sqrt(sqOEDist) / std::max(lowestSpeed, 1.f);
+				sqOEDist /= SQUARE(1.f + burn * goS / std::max(squadM, 1.f));
+			}
 			sqOEDist *= group.vagueMetric * scale * lane;  // Own to Enemy distance
 			const float unlock = UnlockAt(ePos);
 			if (unlock > 0.f) {
@@ -607,6 +681,7 @@ void CAttackTask::StockFindTarget()
 				hasGoodTarget |= !isOverpowered;
 				bestKillS = killS;
 				bestRep = rep;
+				bestBurn = (burnOf.count(eId) > 0) ? burn : 0.f;
 			}
 		}
 	}
@@ -614,11 +689,12 @@ void CAttackTask::StockFindTarget()
 	if (circuit->GetLastFrame() >= atkPickLogAt) {
 		atkPickLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
 		circuit->LOG("apex: atk-pick t=%i f=%i n=%i pow=%.0f at=%.0f,%.0f target=%i groups=%i weak=%i weakMax=%.0f lane=%i freed=%i"
-				" kill=%i dps=%.0f killS=%.1f rep=%.0f kept=%i sunk=%.0f sunkRep=%.0f sw=%i swAlive=%i swSunk=%.0f",
+				" kill=%i dps=%.0f killS=%.1f rep=%.0f kept=%i sunk=%.0f sunkRep=%.0f sw=%i swAlive=%i swSunk=%.0f"
+				" burn=%.1f mostBurn=%.1f squadM=%.0f",
 				circuit->GetTeamId(), circuit->GetLastFrame(), (int)units.size(), maxPower, pos.x, pos.z, (bestTarget != nullptr) ? 1 : 0,
 				(int)groups.size(), pickWeak, pickWeakMax, pickLane, isLaneFreed ? 1 : 0,
 				killTimeOn ? 1 : 0, fire.dpsSurf, bestKillS, bestRep, ((bestTarget != nullptr) && (bestTarget == last)) ? 1 : 0,
-				sunk, sunkRep, killSw, killSwAlive, killSwSunk);
+				sunk, sunkRep, killSw, killSwAlive, killSwSunk, bestBurn, mostBurn, squadM);
 	}
 
 	// trial: the network's places, likeliest first; the first where there is a fight this squad can take, or safe ground, is where it goes.

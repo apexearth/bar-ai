@@ -4222,7 +4222,25 @@ def light_guns_late(s: Seat):
     return float(sum(1 for f, b in s.lines["placed t="] if f > 25 * 1800 and LIGHT_GUN_E.match(b)))
 
 
+def raid_seconds_in_base(s: Seat):
+    """Enemy ground units stand in our base and wreck it while our army is elsewhere. Seconds of minutes 4-20 with
+    five or more enemy mobile ground units within 1,100 of the seat's start; None when its start is not known."""
+    if s.start is None or not s.army_snaps:
+        return None
+    n = collections.Counter()
+    for foe in s.foes:
+        for f, us in foe.army_snaps.items():
+            if 4 * 1800 <= f <= 20 * 1800:
+                n[f] += sum(1 for uid, x, z, _q in us
+                            if (x - s.start[0]) ** 2 + (z - s.start[1]) ** 2 < 1100 ** 2
+                            and "com" not in foe.army_def.get(uid, "")[3:] and not _air(foe.army_def.get(uid, "?"))[0])
+    fr = sorted({f for o in [s, *s.foes] for f in o.army_snaps})
+    step = min((b - a for a, b in zip(fr, fr[1:]) if b - a >= 30), default=300)
+    return sum(1 for v in n.values() if v >= 5) * step / 30.0
+
+
 CHECKS = [
+    ("raid seconds in our base, min 4-20", raid_seconds_in_base, "mean", 10.0, None),
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
     ("army lost on a retreat walk", retreat_dies_standing, "mean", 0.25, 0.40),

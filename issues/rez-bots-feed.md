@@ -32,3 +32,16 @@ the bot died was under 0.25 for 82% of deaths (median 0.04), and under 0.25 at t
 job is young at death (median 5 s), so for the idle-stand deaths the log shows the walk home, not the trip that took
 the bot out; the job before it is what the log needs next. Front salvage and hand-off targets with no army level
 with them are 47 of the 87.
+
+## Two trip prices tried and reverted, 12-30 (4v4 Comet, 24 minutes, BARb hard, +50)
+
+- Trip risk scaled by the hand-loss field at the job: 46-48 killed a game against 44 and 77 without (2 v 2 games).
+  Ground nobody had looked at read as safe.
+- Trip risk by the fleet's own deaths per second at that army screen: 82 killed a game (4 games) against 73 over
+  17 games without; metal reclaimed 15.7k against 15.9k. No effect.
+- The measure behind the second is sound: a bot dies several times as often per second where under a quarter of our
+  army is level with it. Deaths are spread over every job (idle stand 30%, front salvage 27%, hand-off 26%), and no
+  single trip is long enough for its risk to outweigh its wreck.
+- Buying: about 127 a game, 16.5k metal, for 15.9k reclaimed by the whole team. A bot is priced to bring about
+  0.85 metal/s; the seats' whole reclaim over bot-seconds is 0.4-0.7. The next attempt prices a bot on the metal
+  its fleet has brought, which needs a per-bot reclaim count from the DLL. Worth 2-3% of our metal at most.
