@@ -151,6 +151,7 @@ void CBombTask::RemoveAssignee(CCircuitUnit* unit)
 	aims.erase(unit->GetId());
 	dropUntil.erase(unit->GetId());
 	dropAt.erase(unit->GetId());
+	flyOn.erase(unit->GetId());
 	if (units.empty()) {
 		manager->AbortTask(this);
 	}
@@ -277,6 +278,7 @@ void CBombTask::Update()
 	state = State::ROAM;
 	if (GetTarget() != nullptr) {
 		state = State::ENGAGE;
+		commitMoveAt = -1;  // the aims replace the move: the next one is sent at once
 		if (spreadable && (units.size() > 1)) {
 			AttackSpread(frame);
 		} else {
@@ -1192,6 +1194,41 @@ void CBombTask::IssueAims(int frame)
 		// A re-issued attack restarts the run: send one only for a new aim or
 		// an order that has run out.
 		auto is = issued.find(u->GetId());
+		// a new aim nearer than the flight its reload takes cannot be dropped on: turning onto it circles the plane
+		// over their guns with an empty bay, so it flies on through for the reload and is aimed when it can drop
+		const int rf = u->GetWeaponReloadFrame();
+		if ((rf > frame) && ((is == issued.end()) || (is->second.first != e->GetId()))) {
+			const AIFloat3& up = u->GetPos(frame);
+			const float reloadD = float(rf - frame) / FRAMES_PER_SEC * u->GetCircuitDef()->GetSpeed();
+			const float d = up.distance2D(e->GetPos());
+			if (d < reloadD) {
+				auto fo = flyOn.find(u->GetId());
+				if ((fo == flyOn.end()) || (frame >= fo->second)) {
+					AIFloat3 to = up;
+					if (d > 1.f) {
+						to += (e->GetPos() - up) * (reloadD / d);
+					}
+					to.y = up.y;
+					CTerrainManager::CorrectPosition(to);
+					if (u->GetTravelAct() != nullptr) {
+						u->GetTravelAct()->StateWait();
+					}
+					TRY_UNIT(circuit, u,
+						u->CmdMoveTo(to, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + timeout, CCircuitUnit::OrdSrc::ENGAGE);
+					)
+					flyOn[u->GetId()] = rf;
+					issued.erase(u->GetId());
+					++nFlyOn;
+					if (frame >= flyOnLogAt) {
+						flyOnLogAt = frame + FRAMES_PER_SEC * 10;
+						circuit->LOG("apex: bomb fly-on t=%i f=%i u=%i aim=%i d=%.0f reloadD=%.0f reloadS=%.1f n=%i units=%i",
+								circuit->GetTeamId(), frame, u->GetId(), e->GetId(), d, reloadD,
+								float(rf - frame) / FRAMES_PER_SEC, nFlyOn, (int)units.size());
+					}
+				}
+				continue;
+			}
+		}
 		if (is != issued.end()) {
 			if ((is->second.first == e->GetId()) && (frame < is->second.second + timeout)) {
 				continue;

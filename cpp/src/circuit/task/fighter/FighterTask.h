@@ -36,6 +36,7 @@ public:
 	virtual void OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 	// apex: false keeps a damaged unit in the task where it would retreat; everything else still runs.
 	virtual bool AllowRetreat(CCircuitUnit* unit) { return true; }
+	bool IsRetreatWorth(CCircuitUnit* unit, float health);
 	virtual void OnUnitDestroyed(CCircuitUnit* unit, CEnemyInfo* attacker) override;
 	// apex: true when dropping members that are dead or tasked elsewhere left the task empty.
 	virtual bool PurgeStrays() { return false; }

@@ -254,6 +254,52 @@ bool IFighterTask::ScriptMoveUpdate()
 	return true;
 }
 
+// Going home takes a unit out of the fight for the walk, the repair and the walk back, and saves it only from fire that is
+// still there: hurt units left at once when no target was in sight, which is when their defences are dead (12-30 hosted
+// game: 551 of one seat's turned back, 110 came to be repaired). Both sides are shares of the unit's own metal.
+bool IFighterTask::IsRetreatWorth(CCircuitUnit* unit, float health)
+{
+	CCircuitAI* circuit = manager->GetCircuit();
+	CCircuitDef* cdef = unit->GetCircuitDef();
+	if (cdef->IsAbleToFly() || cdef->IsRoleComm() || (circuit->GetTunable("apex_retreat_worth", 1.f) <= 0.f)) {
+		return true;
+	}
+	const int frame = circuit->GetLastFrame();
+	const AIFloat3& pos = unit->GetPos(frame);
+	CThreatMap* threatMap = circuit->GetThreatMap();
+	float threat = threatMap->GetThreatAt(unit, pos);
+	if (target != nullptr) {
+		threat = std::max(threat, threatMap->GetThreatAt(unit, position));
+	}
+	const float ours = attackPower / circuit->GetMilitaryManager()->GetRangeUnitCountCompensatorScale() * std::max(health, 0.05f);
+	const float die = threat / std::max(threat + ours, 1e-3f);
+
+	constexpr float MEND_BP = 200.f;  // one resurrection bot
+	const float horizon = circuit->GetTunable("apex_stake_horizon_s", 300.f);
+	CSetupManager* setupMgr = circuit->GetSetupManager();
+	float sqHome = setupMgr->GetBasePos().SqDistance2D(pos);
+	if (setupMgr->GetLanePos().x > 0.f) {
+		sqHome = std::min(sqHome, setupMgr->GetLanePos().SqDistance2D(pos));
+	}
+	const float away = 2.f * std::sqrt(sqHome) / std::max(cdef->GetSpeed(), 1.f) + (1.f - health) * cdef->GetBuildTime() / MEND_BP;
+	const float idle = away / (away + horizon);
+	const float saved = CRetreatTask::SavedShare(circuit);
+	const bool go = die * saved > idle;
+
+	struct Tally { int go = 0, stay = 0, logAt = 0; float goM = 0.f, stayM = 0.f; };
+	static std::map<const CCircuitAI*, Tally> tally;
+	Tally& t = tally[circuit];
+	++(go ? t.go : t.stay);
+	(go ? t.goM : t.stayM) += cdef->GetCostM();
+	if (frame >= t.logAt) {
+		t.logAt = frame + FRAMES_PER_SEC * 60;
+		circuit->LOG("apex: retreat-worth t=%i f=%i go=%i/%.0f stay=%i/%.0f | last %s hp=%.2f at=%.0f,%.0f threat=%.2f ours=%.2f die=%.2f saved=%.2f away=%.0f idle=%.2f n=%i",
+				circuit->GetTeamId(), frame, t.go, t.goM, t.stay, t.stayM, cdef->GetDef()->GetName(), health, pos.x, pos.z,
+				threat, ours, die, saved, away, idle, (int)units.size());
+	}
+	return go;
+}
+
 void IFighterTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 {
 	CCircuitAI* circuit = manager->GetCircuit();
@@ -274,6 +320,9 @@ void IFighterTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 	}
 
 	const float healthPerc = unit->GetHealthPercent();
+	if (healthPerc <= 0.f) {
+		return;  // the blow that killed it
+	}
 
 	if (unit->HasShield()) {
 		const float minShield = circuit->GetSetupManager()->GetEmptyShield();
@@ -292,7 +341,7 @@ void IFighterTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 		}
 		return;
 	} else if (healthPerc < 0.2f) {  // stuck units workaround: they don't shoot and don't see distant threat
-		if (!stock && !AllowRetreat(unit)) {
+		if (stock ? !IsRetreatWorth(unit, healthPerc) : !AllowRetreat(unit)) {
 			return;
 		}
 		CRetreatTask* task = manager->EnqueueRetreat();
@@ -300,7 +349,7 @@ void IFighterTask::OnUnitDamaged(CCircuitUnit* unit, CEnemyInfo* attacker)
 		return;
 	}
 
-	if (!stock && !AllowRetreat(unit)) {
+	if (stock ? !IsRetreatWorth(unit, healthPerc) : !AllowRetreat(unit)) {
 		return;
 	}
 	CThreatMap* threatMap = circuit->GetThreatMap();

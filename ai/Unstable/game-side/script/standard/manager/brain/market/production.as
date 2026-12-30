@@ -4102,9 +4102,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	{
 		const bool loOn = LineObsOn();
 		const int askTier = PlantTier(fid);
-		const float mStore = aiEconomyMgr.metal.storage;
-		const float mFill = (mStore > 1.f) ? Eco::MCur() / mStore : 0.f;
-		const float obsSpill = (Eco::MInc() > Eco::MPull()) ? ((mFill < 1.f) ? mFill : 1.f) : 0.f;
+		const float obsSpill = BankSpill();
 		bool cutAny = false;
 		for (uint ci = 0; ci < candV.length(); ++ci) {
 			const float s0 = LineObsShare(candDef[ci], askTier);
@@ -4124,8 +4122,13 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		LineObsLog();
 	}
 	// Like the obsolete share, the upkeep charge stays in sumV as a no-order ticket.
+	// ...and is worth the metal not ordering saves: none of what a spilling bank would lose anyway. The units keep
+	// their weights against each other, so the dearer body is still the one drawn.
 	const float upM0 = UpkeepCharge(candDef, candV);
-	const float upM = UpkeepOn() ? upM0 : 0.f;
+	const float sumV0 = sumV;
+	const float upM = UpkeepOn() ? upM0 * (1.f - UpkeepSpill(upM0)) : 0.f;
+	if (UpkeepOn())
+		sumV -= upM0 - upM;
 	gRedrawObsM = obsM;
 	gRedrawUpM = upM;
 	// Deterministic weighted pick: seeded from frame+line so replays hold.
@@ -4133,7 +4136,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			+ uint(slot) * 2246822519;
 	h ^= (h >> 13);
 	const float rollF = float(h % 10000) / 10000.f;
-	UpkeepNote(candDef, sumV, rollF);
+	UpkeepNote(candDef, sumV0, sumV, rollF);
 	VScaleLabNote(candDef, candV);
 	float roll = rollF * sumV;
 	uint pick = 0;

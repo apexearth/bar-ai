@@ -97,6 +97,7 @@ class NaPrice {
 	AIFloat3 at;
 	float v = 0.f, hp = 0.f, aaT = 0.f, aaPath = 0.f, aaFtr = 0.f;
 	float flyS = 0.f, killS = 0.f, killF = 0.f, lossN = 0.f, lossM = 0.f, netM = 0.f;
+	float lostIn = 0.f, wingN = 0.f;   // planes the route's AA takes before the cell, of how many sent
 	int n = 0;
 	bool army = false;
 }
@@ -595,27 +596,25 @@ float NaPathAA(const AIFloat3& in from, const AIFloat3& in to)
 	const float len = from.distance2D(to);
 	if ((len < 1.f) || (gNaAAP.length() == 0))
 		return 0.f;
-	const float seg = len / 6.f;
 	float sum = 0.f;
-	const float dx = to.x - from.x, dz = to.z - from.z;
-	const float len2 = dx * dx + dz * dz;
+	const float ux = (to.x - from.x) / len, uz = (to.z - from.z) / len;
 	for (uint e = 0; e < gNaAAP.length(); ++e) {
 		// over the cell is the race's, not the path's
 		if (gNaAAP[e].distance2D(to) <= gNaAAR[e])
 			continue;
-		// farther from the whole segment than its reach: no sample point on it can be inside (the same sum, one
-		// distance instead of six; this pass was 72% of the demand step and grew 107x over an hour)
-		float u = ((gNaAAP[e].x - from.x) * dx + (gNaAAP[e].z - from.z) * dz) / len2;
-		u = (u < 0.f) ? 0.f : ((u > 1.f) ? 1.f : u);
-		const float cx = from.x + dx * u - gNaAAP[e].x, cz = from.z + dz * u - gNaAAP[e].z;
-		if (cx * cx + cz * cz > gNaAAR[e] * gNaAAR[e])
+		// the stretch of the line inside its reach, exactly: six sample points a sixth of the flight apart read an
+		// AA standing between two of them as nothing, and the best of many cells was the one whose AA fell there
+		const float rx = gNaAAP[e].x - from.x, rz = gNaAAP[e].z - from.z;
+		const float along = rx * ux + rz * uz;
+		const float off2 = rx * rx + rz * rz - along * along;
+		const float r2 = gNaAAR[e] * gNaAAR[e];
+		if (off2 >= r2)
 			continue;
-		for (int k = 0; k < 6; ++k) {
-			const float f = (float(k) + 0.5f) / 6.f;
-			const AIFloat3 p(from.x + (to.x - from.x) * f, 0.f, from.z + (to.z - from.z) * f);
-			if (gNaAAP[e].distance2D(p) <= gNaAAR[e])
-				sum += gNaAAV[e] * seg;
-		}
+		const float half = sqrt(r2 - off2);
+		const float a = (along - half > 0.f) ? along - half : 0.f;
+		const float b = (along + half < len) ? along + half : len;
+		if (b > a)
+			sum += gNaAAV[e] * (b - a);
 	}
 	return sum;
 }
@@ -850,6 +849,7 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 		res.aaPath = pathAAx; res.aaFtr = ftrA; res.flyS = flyS; res.killS = tk;
 		res.killF = killF; res.lossN = lossN; res.lossM = lossN * cost1;
 		res.netM = got - lossN * cost1;
+		res.lostIn = lostIn; res.wingN = N;
 	}
 	return got - lossN * cost1;
 }
@@ -947,7 +947,14 @@ void NaLogCand(int kind, uint i, int n, float cost1, NaPrice@ p)
 		+ "," + int(p.at.z) + " v=" + int(p.v) + " hp=" + int(p.hp) + " bld=" + p.n + " army=" + (p.army ? 1 : 0)
 		+ " wing=" + n + " planeM=" + int(cost1) + " aaT=" + int(p.aaT) + " aaPath=" + int(p.aaPath) + " aaFtr="
 		+ int(p.aaFtr) + " flyS=" + int(p.flyS) + " killS=" + int(p.killS) + " killF=" + Market::NnF(p.killF, 3)
-		+ " lossN=" + Market::NnF(p.lossN, 2) + " netM=" + int(p.netM));
+		+ " lossN=" + Market::NnF(p.lossN, 2) + " netM=" + int(p.netM)
+		+ " routeLost=" + Market::NnF(p.lostIn, 2) + " routeSurv=" + Market::NnF(NaRouteSurv(p), 2));
+}
+
+// The share of the wing the launch was priced on reaching the cell past the AA along the way in.
+float NaRouteSurv(NaPrice@ p)
+{
+	return (p.wingN > 0.f) ? 1.f - p.lostIn / p.wingN : 1.f;
 }
 
 // The helper's scores replace the rule's expected kill and loss per candidate (Fable L128). The DLL hands it the list
@@ -1335,7 +1342,8 @@ void NaBind(int kind, int chosen, NaPrice@ best, bool have, const string why, fl
 			gStrikeAA = best.aaT;
 		}
 		Release("nnair " + why + " net=" + int(best.netM) + " killF=" + Market::NnF(best.killF, 2)
-			+ " lossN=" + Market::NnF(best.lossN, 1));
+			+ " lossN=" + Market::NnF(best.lossN, 1) + " aaPath=" + int(best.aaPath)
+			+ " routeSurv=" + Market::NnF(NaRouteSurv(best), 2));
 		return;
 	}
 	gNaGunNow = chosen;

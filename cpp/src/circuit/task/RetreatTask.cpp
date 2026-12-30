@@ -87,11 +87,19 @@ void CRetreatTask::ClearRelease()
 	IUnitTask::ClearRelease();
 }
 
+struct SWalkStat { int n[4] = {0, 0, 0, 0}; float m[4] = {0.f, 0.f, 0.f, 0.f}; int logAt = 0; };
+static std::map<const CCircuitAI*, SWalkStat> gWalkStats;
+
+float CRetreatTask::SavedShare(const CCircuitAI* circuit)
+{
+	constexpr float PRIOR_M = 1000.f;
+	const SWalkStat& s = gWalkStats[circuit];
+	return (s.m[1] + 0.5f * PRIOR_M) / (s.m[1] + s.m[2] + PRIOR_M);
+}
+
 void CRetreatTask::WalkStat(CCircuitAI* circuit, int what, float metal)
 {
-	struct S { int n[4] = {0, 0, 0, 0}; float m[4] = {0.f, 0.f, 0.f, 0.f}; int logAt = 0; };
-	static std::map<const CCircuitAI*, S> stats;
-	S& s = stats[circuit];
+	SWalkStat& s = gWalkStats[circuit];
 	++s.n[what];
 	s.m[what] += metal;
 	if (circuit->GetLastFrame() >= s.logAt) {

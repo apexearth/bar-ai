@@ -66,6 +66,10 @@ private:
 	std::map<CCircuitUnit*, int> postState;
 	// for the death line: when the unit joined, how often its walk was planned, how often by the lane's middle
 	struct SWalkLog { int since = 0, starts = 0, paths = 0, lane = 0, hits = 0; float hp0 = 0.f; };
+public:
+	// The share of the metal that turned back and was repaired, by this seat's own record; half before there is one
+	static float SavedShare(const CCircuitAI* circuit);
+private:
 	static void WalkStat(CCircuitAI* circuit, int what, float metal);  // 0 joined, 1 recovered, 2 died, 3 died within 3 s of joining
 	std::map<CCircuitUnit*, SWalkLog> walkLog;
 };

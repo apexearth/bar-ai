@@ -36,6 +36,8 @@ namespace circuit {
 using namespace springai;
 using namespace terrain;
 
+bool IsLaneStanding(int aiId);  // SquadNet.inc
+
 CDefendTask::CDefendTask(ITaskModule* mgr, const AIFloat3& position,
 						 FightType check, FightType promote, float maxPower, float powerMod)
 		: ISquadTask(mgr, FightType::DEFEND, powerMod)
@@ -210,9 +212,56 @@ void CDefendTask::PathToEnemies(int frame)
 	});
 }
 
+// Stock lets a pool under its bar leave the moment any attack squad exists, and one out of that squad's reach then
+// picks a target of its own. A pool under its bar joins a squad in reach or keeps filling (apex_pool_join).
+// True when the pool handed its units over.
+bool CDefendTask::StockJoinOrWait()
+{
+	CCircuitAI* circuit = manager->GetCircuit();
+	if (((updCount + 1) % 32 != 1) || (promote != FightType::ATTACK) || (leader == nullptr) || (attackPower >= maxPower)
+		|| (circuit->squadHold > 0.f) || (IsLaneBound() && IsLaneStanding(circuit->GetSkirmishAIId()))
+		|| (circuit->GetTunable("apex_pool_join", 1.f) <= 0.f))
+	{
+		return false;
+	}
+	CMilitaryManager* militaryMgr = static_cast<CMilitaryManager*>(manager);
+	if (militaryMgr->GetTasks(check).empty()) {
+		return false;
+	}
+	struct Tally { int joined = 0, waited = 0, logAt = 0; };
+	static std::map<const CCircuitAI*, Tally> tally;
+	Tally& t = tally[circuit];
+	IFighterTask* best = militaryMgr->BestSquadToJoin(check, leader, this);
+	((best != nullptr) ? t.joined : t.waited) += (int)units.size();
+	const int frame = circuit->GetLastFrame();
+	if (frame >= t.logAt) {
+		t.logAt = frame + FRAMES_PER_SEC * 60;
+		circuit->LOG("apex: pool-join t=%i f=%i joined=%i waited=%i n=%i pool=%.1f bar=%.1f squad=%.1f", circuit->GetTeamId(), frame,
+				t.joined, t.waited, (int)units.size(), attackPower, maxPower, (best != nullptr) ? best->GetAttackPower() : 0.f);
+	}
+	if (best != nullptr) {
+		decltype(units) tmpUnits = units;
+		for (CCircuitUnit* unit : tmpUnits) {
+			manager->AssignTask(unit, best);
+		}
+		return true;
+	}
+	++updCount;  // past stock's leave tick; its pool merge of the same tick is run here
+	ISquadTask* task = IsMergeSafe() ? CheckMergeTask() : nullptr;
+	if ((task != nullptr) && task->Merge(this)) {
+		units.clear();
+		manager->AbortTask(this);
+		return true;
+	}
+	return false;
+}
+
 void CDefendTask::Update()
 {
 	if (IsStockTask()) {
+		if (StockJoinOrWait()) {
+			return;
+		}
 		StockUpdate();
 		if (!units.empty()) {
 			ScriptMoveUpdate();  // apex: safetynet.as sends a stock pool to a gap or a breach; promotion and merge stay stock's

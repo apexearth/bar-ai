@@ -195,10 +195,45 @@ void CAttackTask::Start(CCircuitUnit* unit)
 	}
 }
 
+// First contact: how much of the squad stands with its leader, and what else of ours is beside it.
+void CAttackTask::LogArrive()
+{
+	CCircuitAI* circuit = manager->GetCircuit();
+	const int frame = circuit->GetLastFrame();
+	if (frame < arriveLogAt) {
+		return;
+	}
+	arriveLogAt = frame + FRAMES_PER_SEC * 20;
+	const AIFloat3& lp = leader->GetPos(frame);
+	const float sqNear = SQUARE(std::max<float>(SQUARE_SIZE * 8 * units.size(), highestRange));
+	float metal = 0.f, closeM = 0.f, tail = 0.f;
+	for (CCircuitUnit* u : units) {
+		const float m = u->GetCircuitDef()->GetCostM();
+		const float sq = u->GetPos(frame).SqDistance2D(lp);
+		metal += m;
+		closeM += (sq <= sqNear) ? m : 0.f;
+		tail = std::max(tail, sq);
+	}
+	float with = 0.f;
+	for (IFighterTask* t : static_cast<CMilitaryManager*>(manager)->GetTasks(FightType::ATTACK)) {
+		ISquadTask* sq = static_cast<ISquadTask*>(t);
+		if ((t != this) && (sq->GetLeader() != nullptr) && (sq->GetLeader()->GetPos(frame).SqDistance2D(lp) < SQUARE(1000.f))) {
+			with += t->GetAttackPower();
+		}
+	}
+	circuit->LOG("apex: atk-arrive t=%i f=%i n=%i metal=%.0f pow=%.0f at=%.0f,%.0f near=%.2f tail=%.0f with=%.0f foe=%.1f",
+			circuit->GetTeamId(), frame, (int)units.size(), metal, attackPower * powerMod, lp.x, lp.z,
+			closeM / std::max(metal, 1.f), std::sqrt(tail), with * powerMod, circuit->GetInflMap()->GetEnemyInflAt(position));
+}
+
 void CAttackTask::Update()
 {
 	if (IsStockTask()) {
+		const State was = state;
 		StockUpdate();
+		if ((State::ENGAGE == state) && (State::ENGAGE != was) && !units.empty() && (leader != nullptr)) {
+			LogArrive();
+		}
 		if (!units.empty() && !(manager->GetCircuit()->isSquadNet && !manager->GetCircuit()->isSquadLean)) {  // trial: the network alone says where an attack squad goes
 			ScriptMoveUpdate();  // apex: safetynet.as sends a stock pool to a gap or a breach; promotion and merge stay stock's
 		}

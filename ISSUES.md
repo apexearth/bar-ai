@@ -10,6 +10,7 @@ unproven. `python tools/trial_report.py` after his games.
 
 | Issue | Since | In one line |
 |---|---|---|
+| [towers-piled-at-the-back](issues/towers-piled-at-the-back.md) | 12-30 | 93 of 315 towers in one game stood in the rear fifth of the base, most from the perimeter wall and extractor guards |
 | [army-arrives-piecemeal](issues/army-arrives-piecemeal.md) | 12-30 | attacks reach the enemy a few units at a time instead of formed up together |
 | [jammers-not-hunted](issues/jammers-not-hunted.md) | 12-29 | aircraft and raiders pass enemy jammers without attacking; what a jammer hides is never targeted |
 | [heavy-units-walk-into-dgun](issues/heavy-units-walk-into-dgun.md) | 12-29 | a heavy unit advances with nothing cheap ahead and is killed by a cloaked commander |

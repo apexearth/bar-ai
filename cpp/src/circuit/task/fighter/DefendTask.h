@@ -54,6 +54,7 @@ private:
 	virtual void MergeFrom(ISquadTask* task) override;
 	bool FindTarget();
 	void StockUpdate();  // apex_stock_army (StockFight.inl)
+	bool StockJoinOrWait();
 	bool StockFindTarget();
 	void ApplyTargetPath(const CQueryPathMulti* query);
 	void FallbackFrontPos();

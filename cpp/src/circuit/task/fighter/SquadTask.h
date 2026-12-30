@@ -49,10 +49,9 @@ public:
 private:
 	void FindLeader(decltype(units)::iterator itBegin, decltype(units)::iterator itEnd);
 
+protected:
 	bool IsMergeSafe() const;
 	ISquadTask* CheckMergeTask();
-
-protected:
 	ISquadTask* GetMergeTask();
 	bool IsMustRegroup();
 	void ActivePath(float speed = NO_SPEED_LIMIT);
@@ -107,6 +106,12 @@ protected:
 	bool focusArmedKilled = false;
 	bool focusOn = false;
 	bool focusOrdered = false;
+	// apex_kill_time: the enemy picked last, its health at that pick, and the picks that left one alive
+	int killId = -1;
+	float killHp0 = 0.f;
+	int killSw = 0;
+	int killSwAlive = 0;
+	float killSwSunk = 0.f;
 protected:
 
 	float lowestRange;
