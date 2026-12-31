@@ -1,11 +1,11 @@
-<!-- meta {"date": "2026-12-31", "topic": "early-raids", "title": "Lab-time split alone vs v0.5.30, 4v4 Comet +50, 40 min", "games": 4, "W": 0, "L": 3, "w": 0, "l": 1, "inc20": 0.48, "verdict": "0W 3L 1 time limit. Metal/s at minute 16 205 (204 without), at minute 20 371 (219 without); buildings lost by minute 8 not better. BARb hard result pending on the Mac."} -->
+<!-- meta {"date": "2026-12-31", "topic": "early-raids", "title": "Lab-time split alone vs v0.5.30, 4v4 Comet +50, 40 min", "games": 4, "W": 0, "L": 3, "w": 0, "l": 1, "inc20": 0.48, "verdict": "0W 3L 1 time limit. Metal/s at minute 16 205 (204 without), at minute 20 371 (219 without); buildings lost by minute 8 not better. BARb hard on the Mac, 8 games a side: 4W 2D 2L against 5W 3D 0L without it, extractors at minute 8 32.6 against 39.6, home killed 1,517 against 908. Not kept."} -->
 # Lab-time split alone vs v0.5.30, 4v4 Comet +50, 40 min
 
 - **Date:** 2026-12-31
 - **Topic:** early-raids
 - **Purpose:** The split without the budget-hold change (40c87a9a)
 - **Result:** 4 games: won 0, lost 3, timeouts ahead 0, behind 1; income at 20 min x0.48 ours/theirs
-- **Verdict:** 0W 3L 1 time limit. Metal/s at minute 16 205 (204 without), at minute 20 371 (219 without); buildings lost by minute 8 not better. BARb hard result pending on the Mac.
+- **Verdict:** 0W 3L 1 time limit. Metal/s at minute 16 205 (204 without), at minute 20 371 (219 without); buildings lost by minute 8 not better. BARb hard on the Mac, 8 games a side: 4W 2D 2L against 5W 3D 0L without it, extractors at minute 8 32.6 against 39.6, home killed 1,517 against 908. Not kept.
 - **Game build tested:** test-32305-b6ea122 (4 games) | **his lobby's build:** test-32409-40ec00b
 - **Ours:** Apexunlock-lane-unlock-standard
 - **Opponents:** Apex-v0.5.30-standard
