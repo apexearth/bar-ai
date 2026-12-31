@@ -70,7 +70,7 @@ void SnSample()
 		gSnJobLogAt = ai.frame + 60 * SECOND;
 		string line = "apex: army-jobs t=" + ai.teamId + " post=" + int(gArcFront.x) + "," + int(gArcFront.z);
 		for (uint j = 0; j < SN_JOB.length(); ++j) {
-			if (jn[j] == 0)
+			if ((jn[j] == 0) || (jm[j] <= 0.f))
 				continue;
 			line += " " + SN_JOB[j] + "=" + jn[j] + "/" + int(jm[j]) + "m@" + int(jx[j] / jm[j]) + "," + int(jz[j] / jm[j])
 					+ "/post" + int(100.f * jp[j] / jm[j]) + "%";
