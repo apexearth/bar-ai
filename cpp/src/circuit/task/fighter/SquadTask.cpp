@@ -728,6 +728,47 @@ void ISquadTask::AssignFlierSlots(int frame)
 	}
 }
 
+// WHAT DIES TAKES THE WING WITH IT: gunships hover at about two thirds of their range, 250 from a commander whose
+// explosion reaches 350, and 15 of 16 died in the frame he did. Once his health is down to what the wing deals while
+// the orders go round and the rest fly clear, only the finishers stay: each one is lost to the blast, and fewer of
+// them leave him shooting for longer. -1: everyone fires.
+int ISquadTask::BlastFinishers() const
+{
+	static constexpr float CLEAR_S = 3.f;  // up to 2 s between orders, 1 s to fly out
+	CEnemyInfo* e = GetTarget();
+	CCircuitDef* ed = (e != nullptr) ? e->GetCircuitDef() : nullptr;
+	if ((ed == nullptr) || (ed->GetBlastRadius() <= 1.f) || (ed->GetBlastDamage() <= 0.f)) {
+		return -1;
+	}
+	const SFire f = SquadFire();
+	const float dps = FireAt(f, ed);
+	const float hp = EnemyHp(e);
+	if ((dps <= 0.f) || (hp > dps * CLEAR_S)) {
+		return -1;
+	}
+	CCircuitAI* circuit = manager->GetCircuit();
+	const int frame = circuit->GetLastFrame();
+	const float R = ed->GetBlastRadius();
+	float cost = 0.f;
+	bool lethal = false;
+	for (CCircuitUnit* u : units) {
+		cost += u->GetCircuitDef()->GetCostM();
+		const float x = u->GetPos(frame).distance2D(e->GetPos()) / R;
+		if (x < 1.f) {
+			const float dmg = ed->GetBlastDamage() * (1.f - x) / std::max(1.f - x * ed->GetBlastEdge(), 0.01f);
+			lethal |= dmg >= u->GetCircuitDef()->GetHealth();
+		}
+	}
+	const float n = (float)units.size();
+	if (!lethal || (n < 2.f) || (cost <= 0.f)) {
+		return -1;
+	}
+	// k planes lost cost k * cost/n; he fires for hp / (k * dps/n) seconds: the k where the two sum least
+	const float fireM = circuit->DpsVs(ed, f.air) * f.mph;
+	const float k = std::sqrt(hp * fireM * n * n / (dps * cost));
+	return std::min(std::max((int)std::ceil(k), 1), (int)units.size());
+}
+
 float ISquadTask::EnemyHp(CEnemyInfo* e)
 {
 	float h = e->GetHealth();

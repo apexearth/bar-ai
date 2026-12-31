@@ -621,11 +621,13 @@ bool CDefendTask::FindTarget()
 	if (frame >= pickLogAt) {
 		pickLogAt = frame + FRAMES_PER_SEC * 20;
 		const AIFloat3 tp = (bestTarget != nullptr) ? AIFloat3(bestTarget->GetPos()) : AIFloat3(-1.f, 0.f, -1.f);
-		circuit->LOG("apex: defend-pick t=%i n=%u pow=%.0f at=%.0f,%.0f post=%.0f,%.0f lined=%i cand=%i strong=%i petty=%i leash=%i target=%s@%.0f,%.0f",
+		circuit->LOG("apex: defend-pick t=%i n=%u pow=%.0f at=%.0f,%.0f post=%.0f,%.0f lined=%i cand=%i strong=%i petty=%i leash=%i target=%s@%.0f,%.0f lead=%s all=%i held=%.2f line=%.0f,%.0f dir=%.2f,%.2f",
 				circuit->GetTeamId(), (unsigned)units.size(), attackPower, pos.x, pos.z, post.x, post.z, lined ? 1 : 0,
 				pickCand, pickStrong, pettySkipped, leashSkipped,
 				((bestTarget != nullptr) && (bestTarget->GetCircuitDef() != nullptr)) ? bestTarget->GetCircuitDef()->GetDef()->GetName() : "-",
-				tp.x, tp.z);
+				tp.x, tp.z, cdef->GetDef()->GetName(), (int)enemies.size(),
+				(bestTarget != nullptr) ? inflMap->GetAllyDefendInflAt(bestTarget->GetPos()) : -1.f,
+				lineAt.x, lineAt.z, lineDir.x, lineDir.z);
 	}
 	if (detached && (bestTarget != nullptr)) {
 		detachUntil = std::max(detachUntil, frame + FRAMES_PER_SEC * 10);
@@ -668,6 +670,9 @@ bool CDefendTask::FindTarget()
 	if (bestTarget != nullptr) {
 		SetTarget(bestTarget);
 		position = GetTarget()->GetPos();
+		// the way leads to the enemy that was picked: among all of them the path ended at the nearest, the pick stayed out
+		// of range, and the squad crossed their ground on move orders, shooting at what it passed
+		enemyPositions.assign(1, position);
 	}
 	if (enemyPositions.empty()) {
 		return false;
