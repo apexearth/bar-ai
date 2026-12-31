@@ -82,3 +82,19 @@ Two brj18 games against v0.5.28 (seeds 6 and 8), ours / theirs:
   at minute 20 0.13-0.18 against 0.15-0.19. Guns beside extractors still 21% (v0.5.28 54-60%).
 - v0.5.28's gun metal is still 2.5 times ours at minute 12 (16-19k against 6-7.5k) at a similar share: it spends
   more by then, and from minute 12 twice as much (93k started in minutes 12-18 against 55k).
+
+## 12-31: v0.6.0 candidate against v0.5.30, release held
+
+203e2e49 against v0.5.30, +50 both, same faction both sides, seats swapped: 4v4 Comet Catcher 0-4 (ended at minutes
+19.5-25.2), 1v1 Comet Catcher 0-4, 1v1 Full Metal Plate 0-2 with two timeouts. In the four 4v4s, new / old:
+
+| minute | extractors built | metal in towers | metal lost |
+|---|---|---|---|
+| 4 | 9-15 / 18-21 | 0.1-0.3k / 0.9-1.2k | 0-0.9k / 0-3.0k |
+| 8 | 20-26 / 32-39 | 0.7-1.0k / 3.3-3.7k | 3.4-8.2k / 0.3-4.3k |
+| 10 | 24-35 / 38-45 | 1.1-2.2k / 4.7-5.7k | 6.8-15.3k / 2.0-5.9k |
+
+Army metal is level to minute 10 (19.6-23.2k / 22.3-25.8k). First to die on our side: solars, extractors, raiders.
+
+Also left out of the candidate: main's price for a first ground lab beside a lone air plant (868aef63, branch
+ground-lab-price); measure it with seats that go air because their land is cut off before merging it.
