@@ -440,6 +440,11 @@ void WaveNext(const AIFloat3& in at)
 		const float r = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
 		const float spd = Catalog::gSpeed[d], h = Catalog::gHealth[d];
 		const float waveM = float(gWaveBombers) * Catalog::gCostM[d];
+		// NaEval reads the plane being priced from these; the last decision may have been the gunships'
+		gNaObsDmg = ObsDmg(d);
+		gNaObsLost = ObsLost(d);
+		gNaVolS = VolSec(d);
+		gNaMissN = MissN();
 		array<NaCand@> cs = gNaCs;
 		UnseenCands(r, cs);
 		const float lostHome = ((spd > 0.f) && (h > 0.f)) ? NaPathAA(at, Builder::gHomePos) / (spd * h) : 0.f;
