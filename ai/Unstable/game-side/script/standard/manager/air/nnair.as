@@ -598,19 +598,24 @@ void NaHomeCand(float r, float spd, array<NaCand@>& cs)
 {
 	if (!Builder::gHomeSet || (r <= 0.f) || (spd <= 0.f))
 		return;
+	// past this range a gunship goal is a raid on buildings (CRaidTask::IsCommitted), which shoots no tank
+	const float homeR = aiMilitaryMgr.GetBaseDefRange();
+	array<int> near;
+	for (uint e = 0; e < gNaArmP.length(); ++e) {
+		if (gNaArmP[e].distance2D(Builder::gHomePos) <= homeR)
+			near.insertLast(int(e));
+	}
 	int at = -1;
 	float bestM = 0.f;
-	for (uint e = 0; e < gNaArmP.length(); ++e) {
-		if (gNaArmP[e].distance2D(Builder::gHomePos) > Builder::BASE_DANGER_DIST)
-			continue;
+	for (uint e = 0; e < near.length(); ++e) {
 		float m = 0.f;
-		for (uint o = 0; o < gNaArmP.length(); ++o) {
-			if (gNaArmP[o].distance2D(gNaArmP[e]) <= r)
-				m += Catalog::gCostM[gNaArmD[o]];
+		for (uint o = 0; o < near.length(); ++o) {
+			if (gNaArmP[near[o]].distance2D(gNaArmP[near[e]]) <= r)
+				m += Catalog::gCostM[gNaArmD[near[o]]];
 		}
 		if (m > bestM) {
 			bestM = m;
-			at = int(e);
+			at = near[e];
 		}
 	}
 	if (at < 0)
@@ -1966,20 +1971,33 @@ void NaDemandStep()
 				continue;
 			const float flyS = from.distance2D(cs[i].at) / spd;
 			const float fAA = NaEscorted(0, NaFighterAA(cs[i].at, flyS), escort);
-			// the wing that finishes the cell: a load a plane, past the planes known to fall before they drop. A wing
-			// that only just pays kills one building, and the rest of the cell priced no bomber at all.
-			const float load = Catalog::gSurfDps[d] * gNaVolS;
-			if (load <= 0.f)
-				continue;
-			const float before = (pAA[i] + cs[i].aaL + fAA * TUNE_AIR_CLUSTER_R) / (spd * Catalog::gHealth[d])
-				+ 0.5f * gNaMissN;
-			int need = int(before + cs[i].hp / load) + 1;
-			need = (need > 256) ? 256 : need;
-			const float v = NaEval(cs[i], pAA[i], fAA, need, Catalog::gHealth[d], Catalog::gSurfDps[d],
-					Catalog::gCostM[d], spd, flyS, true, obs, null);
-			if (v > gNaNeedV[k]) {
-				gNaNeedV[k] = v;
-				gNaNeedN[k] = need;
+			for (int nn = 1; nn <= 256; nn *= 2) {
+				// doubling, then halving down to the smallest wing that pays
+				const float net = NaEval(cs[i], pAA[i], fAA, nn, Catalog::gHealth[d], Catalog::gSurfDps[d],
+						Catalog::gCostM[d], spd, flyS, true, obs, null);
+				if (net <= 0.f)
+					continue;
+				int lo = (nn > 1) ? nn / 2 + 1 : 1;
+				int need = nn;
+				float v = net;
+				int hi = nn - 1;
+				while (lo <= hi) {
+					const int m = (lo + hi) / 2;
+					const float nm = NaEval(cs[i], pAA[i], fAA, m, Catalog::gHealth[d], Catalog::gSurfDps[d],
+							Catalog::gCostM[d], spd, flyS, true, obs, null);
+					if (nm > 0.f) {
+						need = m;
+						v = nm;
+						hi = m - 1;
+					} else {
+						lo = m + 1;
+					}
+				}
+				if (v > gNaNeedV[k]) {
+					gNaNeedV[k] = v;
+					gNaNeedN[k] = need;
+				}
+				break;
 			}
 		}
 	}
@@ -2171,6 +2189,8 @@ bool NaArrived()
 {
 	if ((gNaGunNow != NA_GO) || (gNaGunR <= 0.f) || (gNaTask is null) || gNaTask.IsDead())
 		return false;
+	if (gNaGunGoal.distance2D(Builder::gHomePos) <= aiMilitaryMgr.GetBaseDefRange())
+		return false;   // no building of theirs stands here to say when it is done
 	array<CCircuitUnit@>@ on = gNaTask.GetUnits();
 	if (on is null)
 		return false;
