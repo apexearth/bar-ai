@@ -477,6 +477,17 @@ CCircuitDef@ gCon2    = null;   // T2 air constructor
 array<float> gObsSurv;   // per def: measured survival fraction, <0 unmeasured
 array<float> gObsDmg;    // per def: measured metal destroyed per bomber sent
 array<float> gObsLost;   // per def: measured planes lost per run, <0 unmeasured
+array<int> gObsAt;       // ...and the frame of the last run scored
+// A LESSON FADES. A type priced below its cost flies no more runs, so nothing ever corrected its record: four seats
+// lost 1 to 36 bombers each by minute 27 and no seat bought another (hosted 8v8). Gone after the ghost horizon.
+float ObsFresh(int d)
+{
+	if ((d < 0) || (d >= int(gObsAt.length())) || (gObsAt[d] < 0))
+		return 0.f;
+	const float H = ai.GetTunable("apex_ghost_stale_min", TUNE_GHOST_STALE_MIN) * float(MINUTE);
+	const float f = (H > 1.f) ? (1.f - float(ai.frame - gObsAt[d]) / H) : 1.f;
+	return (f > 0.f) ? f : 0.f;
+}
 int   gRunDef      = -1;
 int   gRunSent     = 0;
 int   gRunPlan     = 0;  // the wing the model sized for this type at launch (0 = none)
@@ -510,10 +521,12 @@ void ObsInit()
 		gObsSurv.resize(Catalog::gDefCount + 1);
 		gObsDmg.resize(Catalog::gDefCount + 1);
 		gObsLost.resize(Catalog::gDefCount + 1);
+		gObsAt.resize(Catalog::gDefCount + 1);
 		for (uint i = 0; i < gObsSurv.length(); ++i) {
 			gObsSurv[i] = -1.f;
 			gObsDmg[i] = -1.f;
 			gObsLost[i] = -1.f;
+			gObsAt[i] = -1;
 		}
 	}
 }
@@ -551,9 +564,8 @@ float MarginalGain(int d, int n)
 	const float oneWay = OneWayGain(d, n);
 	if (oneWay >= 0.f)
 		return oneWay;
-	const float obsPer = ObsDmg(d);
-	if (obsPer >= 0.f)
-		return obsPer;
+	ObsInit();
+	const float fresh = ((d < int(gObsDmg.length())) && (gObsDmg[d] >= 0.f)) ? ObsFresh(d) : 0.f;
 	// Sized against everything they own, not one cell: a mass that survives
 	// the AA works through their base cell by cell, and one cell's 16k
 	// priced a six-plane wing (measured) -- not the mass he asked for. The
@@ -567,7 +579,41 @@ float MarginalGain(int d, int n)
 	const float mirror = MirrorPrize();
 	if (mirror > prize)
 		prize = mirror;
-	return PrizeGain(d, n, prize);
+	const float model = WingGain(d, n, prize);
+	return (fresh > 0.f) ? (fresh * gObsDmg[d] + (1.f - fresh) * model) : model;
+}
+
+// THE NEXT BOMBER IS BOUGHT FOR THE WING IT COMPLETES: alone into their anti-air it drops once and dies, 125 metal for
+// 150, so an empty wing never started one that at 55 brings back twice its cost. The best mean gain a plane, from the
+// planes held to any size up to the wing the strike masses.
+float WingGain(int d, int n, float prize)
+{
+	const float one = PrizeGain(d, n, prize);
+	const float aa = StrikeAACost();
+	const float s = Catalog::gHealth[d] * ai.GetTunable("apex_air_aa_soak", TUNE_AIR_AA_SOAK);
+	const int full = ScaledBombers();
+	if ((aa <= 0.f) || (s <= 0.f) || (prize <= 0.f) || (full <= n + 1))
+		return one;
+	const float base = WingTakes(d, n, prize, s, aa);
+	float best = one;
+	for (int k = 1; k <= 4; ++k) {
+		const int N = n + ((full - n) * k + 3) / 4;
+		const float g = (WingTakes(d, N, prize, s, aa) - base) / float(N - n);
+		if (g > best)
+			best = g;
+	}
+	return best;
+}
+
+float WingTakes(int d, int N, float prize, float s, float aa)
+{
+	if (N <= 0)
+		return 0.f;
+	const float held = float(N) * s;
+	const float through = held / (held + aa);
+	const float c = BombDeliverM(d, through) * float(N);
+	const float g = prize * through;
+	return ((c >= 0.f) && (c < g)) ? c : g;
 }
 
 // A plane that destroys itself to attack is spent on every sortie, so each one lost is a sample: metal destroyed per
@@ -1133,10 +1179,13 @@ void SettleStrike()
 	// metal a bomber, because each run halved the model's prior whatever its size. Now a run of the wing the
 	// model planned moves the estimate by w, as before, and one of k times that wing by 1-(1-w)^k.
 	if ((ai.GetTunable("apex_air_obs_evidence", TUNE_AIR_OBS_EVIDENCE) > 0.f) && (w > 0.f) && (w < 1.f)) {
-		const float k = float(sent) / float((gRunPlan > 0) ? gRunPlan : sent);
+		// ...of the wing we mass where none was planned: 4 bombers taken as a whole wing settled what 56 would do
+		const int full = (gRunPlan > 0) ? gRunPlan : ((ScaledBombers() > 0) ? ScaledBombers() : sent);
+		const float k = float(sent) / float(full);
 		w = 1.f - pow(1.f - w, k);
 	}
 	gObsSurv[d] = (gObsSurv[d] < 0.f) ? surv : (1.f - w) * gObsSurv[d] + w * surv;
+	gObsAt[d] = ai.frame;
 	const float lost = float(sent - left);
 	gObsLost[d] = (gObsLost[d] < 0.f) ? lost : (1.f - w) * gObsLost[d] + w * lost;
 	// The first run moves the model's own expectation, as later runs move the
@@ -1148,10 +1197,7 @@ void SettleStrike()
 		const float mirror = MirrorPrize();
 		if (mirror > prize)
 			prize = mirror;
-		float sum = 0.f;
-		for (int k = 0; k < sent; ++k)
-			sum += PrizeGain(d, k, prize, true);
-		prior = sum / float(sent);
+		prior = WingGain(d, 0, prize);
 	}
 	gObsDmg[d]  = (gObsDmg[d]  < 0.f) ? ((1.f - w) * prior + w * per)
 			: ((1.f - w) * gObsDmg[d] + w * per);
@@ -1167,19 +1213,22 @@ void SettleStrike()
 float ObsSurv(int defId)
 {
 	ObsInit();
-	return ((defId >= 0) && (defId < int(gObsSurv.length()))) ? gObsSurv[defId] : -1.f;
+	return ((defId >= 0) && (defId < int(gObsSurv.length())) && (gObsSurv[defId] >= 0.f) && (ObsFresh(defId) > 0.f))
+			? (1.f - (1.f - gObsSurv[defId]) * ObsFresh(defId)) : -1.f;
 }
 
 float ObsLost(int defId)
 {
 	ObsInit();
-	return ((defId >= 0) && (defId < int(gObsLost.length()))) ? gObsLost[defId] : -1.f;
+	return ((defId >= 0) && (defId < int(gObsLost.length())) && (gObsLost[defId] >= 0.f) && (ObsFresh(defId) > 0.f))
+			? (gObsLost[defId] * ObsFresh(defId)) : -1.f;
 }
 
 float ObsDmg(int defId)
 {
 	ObsInit();
-	return ((defId >= 0) && (defId < int(gObsDmg.length()))) ? gObsDmg[defId] : -1.f;
+	return ((defId >= 0) && (defId < int(gObsDmg.length())) && (gObsDmg[defId] >= 0.f) && (ObsFresh(defId) > 0.f))
+			? (gObsDmg[defId] / ObsFresh(defId)) : -1.f;
 }
 
 CCircuitDef@ gBomber  = null;   // advanced bomber
