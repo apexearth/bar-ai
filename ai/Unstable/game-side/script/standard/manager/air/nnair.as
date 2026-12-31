@@ -48,6 +48,37 @@ int gNaGunN = 0, gNaGunHome = 0, gNaGunOut = 0;
 float gNaE2M = -1.f;
 float gNaObsDmg = -1.f;        // measured metal destroyed per bomber sent, for the type being priced
 float gNaObsLost = -1.f;       // ...and planes lost per run
+float gNaVolS = 0.f;           // seconds of its own dps the bomber being priced drops in one pass
+
+float VolSec(int d)
+{
+	if ((d < 0) || (Catalog::gSurfDps[d] <= 0.f))
+		return 0.f;
+	return Catalog::gVolSurf[d] / Catalog::gSurfDps[d];
+}
+
+// Planes the best cell for a massed wing costs it: before the drop, and on the way home. False: nothing priced yet.
+array<float> gNaTollIn;
+array<float> gNaTollOut;
+bool NaToll(int d, float& out tin, float& out tout)
+{
+	tin = 0.f;
+	tout = 0.f;
+	for (uint k = 0; (k < gNaNeedDef.length()) && (k < gNaTollIn.length()); ++k) {
+		if ((gNaNeedDef[k] != d) || (gNaTollIn[k] < 0.f))
+			continue;
+		tin = gNaTollIn[k];
+		tout = gNaTollOut[k];
+		const float seen = ObsLost(d);
+		if (seen > tin + tout) {
+			const float f = (tin + tout > 0.f) ? tin / (tin + tout) : 0.5f;
+			tin = seen * f;
+			tout = seen * (1.f - f);
+		}
+		return true;
+	}
+	return false;
+}
 
 // the enemy as we know it, one snapshot per decision
 array<AIFloat3> gNaTurP;        // their armed ground statics: the push's breach is made of these
@@ -766,7 +797,11 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	// Shadows read as destroying nothing in a cell worth 16 times their cost and stood home all game.
 	const float crossN = (!race2 && (ai.GetTunable("apex_aa_dwell", TUNE_AA_DWELL) > 0.f) && (spd > 0.f) && (h > 0.f))
 			? c.aaL / (spd * h) : 0.f;
-	float N1 = N - lostIn - crossN;
+	// A BOMBER THAT ARRIVES DROPS ITS WHOLE LOAD: their fighters get the seconds it takes to cross the cell, not a duel
+	// at its average dps. 36 bombers with 25 left past the route were priced at 4% of a 12,681 hp cell.
+	const float loadS = (back && (spd > 0.f) && (h > 0.f)) ? gNaVolS : 0.f;
+	const float ftrN = (loadS > 0.f) ? ftrA * TUNE_AIR_CLUSTER_R / (spd * h) : 0.f;
+	float N1 = N - lostIn - crossN - ftrN;
 	N1 = (N1 > 0.f) ? N1 : 0.f;
 	if (race2 && (N1 > 0.f)) {
 		const float Ht = c.aaH * A / c.aaT;
@@ -778,6 +813,13 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 			tk = Ht / (0.5f * (N1 + Ns) * dps1) + c.hp / (Ns * dps1);
 		} else {
 			lostT = N1;
+		}
+	} else if (loadS > 0.f) {
+		if ((N1 > 0.f) && (c.hp > 0.f)) {
+			killF = N1 * dps1 * loadS / c.hp;
+			killF = (killF > 1.f) ? 1.f : killF;
+			tk = TUNE_AIR_CLUSTER_R / spd;
+			lostT = ftrN;
 		}
 	} else if ((N1 > 0.f) && (dps1 > 0.f) && (c.hp > 0.f)) {
 		if (A <= 0.f) {
@@ -813,11 +855,10 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	// ...as a number of planes, not a share: AA kills so many per pass, so a wing
 	// bigger than the measured run loses no more than it did (his 10-11: mass and rush)
 	if (obsSurv >= 0.f) {
-		// ...and a run that lost its whole wing measured no limit: the count holds by the share that came home
-		const float shareN = N * (1.f - obsSurv);
-		float floorN = shareN;
+		// ...a wing lost whole too: 4 lost of 4 is 4, not all of the next 56
+		float floorN = N * (1.f - obsSurv);
 		if ((gNaObsLost >= 0.f) && (floorN > gNaObsLost))
-			floorN = gNaObsLost + (shareN - gNaObsLost) * (1.f - obsSurv);
+			floorN = gNaObsLost;
 		if (lossN < floorN)
 			lossN = floorN;
 	}
@@ -1114,6 +1155,7 @@ int NaDecide(int kind, const string why)
 	const float obs = (kind == 0) ? ObsSurv(DominantBomberDef()) : -1.f;
 	gNaObsDmg = (kind == 0) ? ObsDmg(DominantBomberDef()) : -1.f;
 	gNaObsLost = (kind == 0) ? ObsLost(DominantBomberDef()) : -1.f;
+	gNaVolS = (kind == 0) ? VolSec(DominantBomberDef()) : 0.f;
 	if ((kind == 0) && (ai.GetTunable("apex_air_aa_unlock", TUNE_AIR_AA_UNLOCK) > 0.f))
 		NaAACands(cs, r, ctr, n, h, dps1, cost1, spd, obs);
 	if (kind == 0)
@@ -1722,6 +1764,8 @@ void NaDemandStep()
 		gNaNeedDef.resize(2);
 		gNaNeedN.resize(2);
 		gNaNeedV.resize(2);
+		gNaTollIn.resize(2);
+		gNaTollOut.resize(2);
 	}
 	const AIFloat3 foe = NaFoe();
 	if (!OnMap(foe))
@@ -1746,11 +1790,14 @@ void NaDemandStep()
 	Perf::Add("air.nd.pathaa", _tP);
 	gNdCandsN += int(cs.length());
 	const double _tE = Perf::T0();
+	const float escort = NaEscortDps();
 	for (int k = 0; k < 2; ++k) {
 		CCircuitDef@ cd = StrikeDef(k);
 		gNaNeedDef[k] = (cd is null) ? -1 : int(cd.id);
 		gNaNeedN[k] = 0;
 		gNaNeedV[k] = 0.f;
+		gNaTollIn[k] = -1.f;
+		gNaTollOut[k] = 0.f;
 		if (cd is null)
 			continue;
 		const int d = int(cd.id);
@@ -1760,13 +1807,34 @@ void NaDemandStep()
 		const float obs = ObsSurv(d);
 		gNaObsDmg = ObsDmg(d);
 		gNaObsLost = ObsLost(d);
+		gNaVolS = VolSec(d);
+		const float mass = float(ScaledBombers());
+		const float hd = Catalog::gHealth[d];
+		float tollBest = 0.f;
+		for (uint i = 0; (i < cs.length()) && (hd > 0.f); ++i) {
+			const float flyT = from.distance2D(cs[i].at) / spd;
+			const float ft = NaEscorted(0, NaFighterAA(cs[i].at, flyT), escort);
+			const float over = (cs[i].aaL + ft * TUNE_AIR_CLUSTER_R) / (spd * hd);
+			const float way = pAA[i] / (spd * hd);
+			// the cell that leaves a massed wing the most: what it destroys there, less the planes it costs
+			float left = mass - way - over;
+			float got = left * Catalog::gVolSurf[d];
+			got = (got > cs[i].hp) ? cs[i].hp : got;
+			const float net = ((left > 0.f) && (cs[i].hp > 0.f) ? cs[i].v * got / cs[i].hp : 0.f)
+				- 2.f * (way + over) * Catalog::gCostM[d];
+			if ((gNaTollIn[k] < 0.f) || (net > tollBest)) {
+				tollBest = net;
+				gNaTollIn[k] = way + over;
+				gNaTollOut[k] = way + over;
+			}
+		}
 		for (uint i = 0; i < cs.length(); ++i) {
 			// no wing nets more than the cell holds
 			if (cs[i].v <= gNaNeedV[k])
 				continue;
 			const float flyS = from.distance2D(cs[i].at) / spd;
-			const float fAA = NaFighterAA(cs[i].at, flyS);
-			for (int nn = 1; nn <= 64; nn *= 2) {
+			const float fAA = NaEscorted(0, NaFighterAA(cs[i].at, flyS), escort);
+			for (int nn = 1; nn <= 256; nn *= 2) {
 				// doubling, then halving down to the smallest wing that pays
 				const float net = NaEval(cs[i], pAA[i], fAA, nn, Catalog::gHealth[d], Catalog::gSurfDps[d],
 						Catalog::gCostM[d], spd, flyS, true, obs, null);

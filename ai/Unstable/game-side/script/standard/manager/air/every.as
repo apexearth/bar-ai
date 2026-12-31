@@ -356,6 +356,7 @@ void EvDemandStep(float fillSec)
 			const float obs = ObsSurv(d);
 			gNaObsDmg = ObsDmg(d);
 			gNaObsLost = ObsLost(d);
+			gNaVolS = IsBomberDef(d) ? VolSec(d) : 0.f;
 			for (uint i = 0; i < cs.length(); ++i) {
 				const float flyS = from.distance2D(cs[i].at) / spd;
 				const float fAA = NaFighterAA(cs[i].at, flyS);

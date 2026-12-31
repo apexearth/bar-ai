@@ -583,37 +583,58 @@ float MarginalGain(int d, int n)
 	return (fresh > 0.f) ? (fresh * gObsDmg[d] + (1.f - fresh) * model) : model;
 }
 
-// THE NEXT BOMBER IS BOUGHT FOR THE WING IT COMPLETES: alone into their anti-air it drops once and dies, 125 metal for
-// 150, so an empty wing never started one that at 55 brings back twice its cost. The best mean gain a plane, from the
-// planes held to any size up to the wing the strike masses.
+// THE NEXT BOMBER IS BOUGHT FOR THE WING IT COMPLETES: the best mean gain a plane, from the planes held to any larger
+// wing. Their anti-air fires for the seconds we are over it, so it takes a number of planes, not a share: below that
+// number a wing brings back nothing, and every plane past it drops its whole load.
 float WingGain(int d, int n, float prize)
 {
-	const float one = PrizeGain(d, n, prize);
-	const float aa = StrikeAACost();
-	const float s = Catalog::gHealth[d] * ai.GetTunable("apex_air_aa_soak", TUNE_AIR_AA_SOAK);
-	const int full = ScaledBombers();
-	if ((aa <= 0.f) || (s <= 0.f) || (prize <= 0.f) || (full <= n + 1))
-		return one;
-	const float base = WingTakes(d, n, prize, s, aa);
-	float best = one;
-	for (int k = 1; k <= 4; ++k) {
-		const int N = n + ((full - n) * k + 3) / 4;
-		const float g = (WingTakes(d, N, prize, s, aa) - base) / float(N - n);
+	float tin = 0.f, tout = 0.f;
+	if ((prize <= 0.f) || !NaToll(d, tin, tout))
+		return PrizeGain(d, n, prize);
+	const float base = WingTakes(d, n, prize, tin, tout);
+	float best = WingTakes(d, n + 1, prize, tin, tout) - base;
+	int top = ScaledBombers();
+	const int past = n + int(2.f * (tin + tout)) + 1;
+	top = (top > past) ? top : past;
+	for (int k = 1; k <= 8; ++k) {
+		const int N = n + ((top - n) * k + 7) / 8;
+		const float g = (WingTakes(d, N, prize, tin, tout) - base) / float(N - n);
 		if (g > best)
 			best = g;
 	}
+	if (ai.frame >= gWingLogAt) {
+		gWingLogAt = ai.frame + 60 * SECOND;
+		AiLog(Factory::T() + "apex: wing-toll def=" + Catalog::Def(d).GetName() + " held=" + n + " in=" + formatFloat(tin, "", 0, 1)
+			+ " out=" + formatFloat(tout, "", 0, 1) + " top=" + top + " perPlane=" + int(best) + " cost=" + int(Catalog::gCostM[d]));
+	}
 	return best;
 }
+int gWingLogAt = 0;
 
-float WingTakes(int d, int N, float prize, float s, float aa)
+// What a wing of N destroys over the runs it lives through, in metal.
+float WingTakes(int d, int N, float prize, float tin, float tout)
 {
-	if (N <= 0)
+	const float vol = (Catalog::gVolSurf[d] > 0.f) ? Catalog::gVolSurf[d] : Catalog::gVolAlpha[d];
+	float runs = 1.f;
+	AIFloat3 foe = Front::FoeAnchor();
+	if (!OnMap(foe))
+		foe = aiEnemyMgr.GetEnemyPos();
+	if (Builder::gHomeSet && OnMap(foe) && (Catalog::gSpeed[d] > 1.f)) {
+		const float sortie = 2.f * Builder::gHomePos.distance2D(foe) / Catalog::gSpeed[d];
+		runs = ai.GetTunable("apex_payback_h", TUNE_PAYBACK_H) / ((sortie > 1.f) ? sortie : 1.f);
+	}
+	const float first = float(N) - tin;
+	if (first <= 0.f)
 		return 0.f;
-	const float held = float(N) * s;
-	const float through = held / (held + aa);
-	const float c = BombDeliverM(d, through) * float(N);
-	const float g = prize * through;
-	return ((c >= 0.f) && (c < g)) ? c : g;
+	const float lose = tin + tout;
+	if (lose > 0.f) {
+		const float lives = first / lose + 1.f;
+		runs = (lives < runs) ? lives : runs;
+	}
+	runs = (runs < 1.f) ? 1.f : runs;
+	const float drops = runs * first - 0.5f * lose * runs * (runs - 1.f);
+	const float g = drops * vol * StructMetalPerHp();
+	return (g < prize) ? g : prize;
 }
 
 // A plane that destroys itself to attack is spent on every sortie, so each one lost is a sample: metal destroyed per
