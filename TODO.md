@@ -128,3 +128,5 @@ code after 3.6 min, with no clear gain).
 - [Chat commands to the AI during a game](todo/chat-commands.md) - 12-08 idea: a help listing and a model switch typed in chat mid-game; the AI already receives chat, host-side
 - [A network for what is built and where](todo/build-network-prototype.md) - 12-03 idea, not for now: a fork where a network decides production and base layout
 - [Epic and T3 aircraft priced by their worth](todo/epic-air-priced-by-its-worth.md) - 12-30: the Epic Tyrannus scores 0.37 to a ground epic's 11.6 because of hand-set power bonuses and uncounted shells
+- [Gunships open the way](todo/gunships-open-the-way.md)
+- [Walking battleships push](todo/walking-battleships-push.md)

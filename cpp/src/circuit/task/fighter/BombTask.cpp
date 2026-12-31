@@ -936,7 +936,18 @@ void CBombTask::FindTarget()
 		bestOnRoute = false;
 	}
 
-	if (committed && overFocus && (bestTarget == nullptr) && !utils::is_valid(position)) {
+	// the script's next cell for this wave (update.as WaveNext): what is left of it flies on to that one
+	const AIFloat3 nextPos(circuit->ReadTeamValue(myTeam, "strike_nx", -1.f), 0.f,
+			circuit->ReadTeamValue(myTeam, "strike_nz", -1.f));
+	if (committed && overFocus && (bestTarget == nullptr) && !utils::is_valid(position)
+		&& (nextPos.x >= 0.f) && (nextPos.SqDistance2D(focusPos) > sqFocusR))
+	{
+		commitPos = nextPos;
+		position = nextPos;
+		commitMoveAt = -1;
+		circuit->LOG("apex: bomb run flies on from %.0f,%.0f to %.0f,%.0f units=%d",
+				focusPos.x, focusPos.z, nextPos.x, nextPos.z, (int)units.size());
+	} else if (committed && overFocus && (bestTarget == nullptr) && !utils::is_valid(position)) {
 		committed = false;
 		spent = true;
 		circuit->LOG("apex: bomb run spent over %.0f,%.0f units=%d -- nothing left in the cell, home",

@@ -426,6 +426,46 @@ void Release(const string& in why)
 //
 // Either way the survivors come home and mass with the pool, and the next
 // Release throws the whole thing at once.
+// WHERE WHAT IS LEFT OF THE WAVE GOES NEXT: past their outer guns, the cell further in that it destroys the most of
+// from where it is, while that beats what the flight home would bring back. Published before the cell runs empty: the
+// bomb task takes it the moment nothing is left to drop on.
+AIFloat3 gWaveNext(-1.f, 0.f, -1.f);
+int gWaveNextAt = 0, gWaveOnN = 0;
+void WaveNext(const AIFloat3& in at)
+{
+	if (ai.frame < gWaveNextAt)
+		return;
+	gWaveNextAt = ai.frame + 2 * SECOND;
+	gWaveNext = AIFloat3(-1.f, 0.f, -1.f);
+	CCircuitDef@ bd = DominantBomberDef();
+	if ((bd !is null) && (gWaveBombers > 0) && (gNaCs.length() > 0)) {
+		const int d = int(bd.id);
+		const float r = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
+		const float spd = Catalog::gSpeed[d], h = Catalog::gHealth[d];
+		const float waveM = float(gWaveBombers) * Catalog::gCostM[d];
+		array<NaCand@> cs = gNaCs;
+		UnseenCands(r, cs);
+		const float lostHome = ((spd > 0.f) && (h > 0.f)) ? NaPathAA(at, Builder::gHomePos) / (spd * h) : 0.f;
+		const float left = float(gWaveBombers) - lostHome;
+		float bestGot = ((left > 0.f) ? left : 0.f) * Catalog::gCostM[d];
+		for (uint i = 0; i < cs.length(); ++i) {
+			const float far = at.distance2D(cs[i].at);
+			if (far <= r)
+				continue;
+			NaPrice p;
+			NaEval(cs[i], NaPathAA(at, cs[i].at), 0.f, gWaveBombers, h, Catalog::gSurfDps[d], Catalog::gCostM[d], spd,
+					far / ((spd > 1.f) ? spd : 1.f), true, -1.f, p);
+			const float got = p.netM + p.lossM;
+			if (got > bestGot) {
+				bestGot = got;
+				gWaveNext = cs[i].at;
+			}
+		}
+	}
+	ai.PublishTeamValue("strike_nx", gWaveNext.x);
+	ai.PublishTeamValue("strike_nz", gWaveNext.z);
+}
+
 void ReArm()
 {
 	if (Military::StockQuietAir("air"))
@@ -452,12 +492,26 @@ void ReArm()
 			CCircuitUnit@ wu = ai.GetTeamUnit(gWave[i]);
 			gWaveArrived = (wu !is null) && (wu.GetPos(ai.frame).distance2D(gNaCellAt) <= cr);
 		}
+		if (gWaveArrived)
+			WaveNext(gNaCellAt);
 		if (aiEnemyMgr.GetEnemyStructCostAt(gNaCellAt, cr) <= 1.f) {
 			for (uint i = 0; (i < gWave.length()) && !cleared; ++i) {
 				CCircuitUnit@ wu = ai.GetTeamUnit(gWave[i]);
 				cleared = (wu !is null) && (wu.GetPos(ai.frame).distance2D(gNaCellAt) <= cr);
 			}
 		}
+	}
+	if (cleared && (have > 0) && OnMap(gWaveNext) && (gWaveNext.distance2D(gNaCellAt) > 1.f)) {
+		++gWaveOnN;
+		AiLog(Factory::T() + "apex: wave flies on " + int(gNaCellAt.x) + "," + int(gNaCellAt.z) + " -> "
+			+ int(gWaveNext.x) + "," + int(gWaveNext.z) + " bombers=" + have + "/" + gWaveLaunched + " n=" + gWaveOnN);
+		gNaCellAt = gWaveNext;
+		gStrikeAt = gWaveNext;
+		gWaveArrived = false;
+		gWaveNextAt = 0;
+		ai.PublishTeamValue("strike_x", gStrikeAt.x);
+		ai.PublishTeamValue("strike_z", gStrikeAt.z);
+		return;
 	}
 	// A RUN DOES NOT TURN BACK BEFORE IT DROPS (his 11-14, watching: the bombers "are met by the enemy fighters and
 	// then we turn around and we just run ... we're just dying to enemy fighters"; his standing "Air bombing attacks
@@ -477,6 +531,8 @@ void ReArm()
 			+ " bombers=" + have + "/" + gWaveLaunched + " n=" + gNaCellCleared);
 	}
 	gNaCellOn = false;
+	gWaveNext = AIFloat3(-1.f, 0.f, -1.f);
+	ai.PublishTeamValue("strike_nx", -1.f);
 	RecallWave();
 	ai.PublishTeamValue("strike_r", 0.f);
 	gStrike = false;
