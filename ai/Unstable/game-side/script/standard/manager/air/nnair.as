@@ -418,7 +418,7 @@ void NaSnapEnemy(const AIFloat3& in foe)
 				gNaAAV.insertLast(aDps);
 				gNaAAD.insertLast(d);
 			}
-		} else if (armyOn && Catalog::gMobile[d] && !Catalog::gFlyer[d] && !Catalog::gBuilder[d]
+		} else if ((armyOn || ((los & 3) != 0)) && Catalog::gMobile[d] && !Catalog::gFlyer[d] && !Catalog::gBuilder[d]
 			&& (Catalog::gPower[d] > 1.f) && (Catalog::gCostM[d] > 0.f)) {
 			const AIFloat3 p = aiEnemyMgr.GetEnemyUnitPosAt(i);
 			if (!Catalog::gSub[d] && (p.y >= -16.f)) {
@@ -588,6 +588,63 @@ void NaArmyCands(float r, array<NaCand@>& cs)
 			cs.insertLast(c);
 			++gNaArmyCandN;
 		}
+	}
+}
+
+// THEIR ARMY IN OUR OWN BUILDINGS IS A TARGET TOO: priced against nothing, a launch left a raid that was killing our lab
+// for one of theirs worth 470. Worth the raiders' metal, and what they destroy here while the wing is away and back.
+int gNaHomeLogAt = 0;
+void NaHomeCand(float r, float spd, array<NaCand@>& cs)
+{
+	if (!Builder::gHomeSet || (r <= 0.f) || (spd <= 0.f))
+		return;
+	int at = -1;
+	float bestM = 0.f;
+	for (uint e = 0; e < gNaArmP.length(); ++e) {
+		if (gNaArmP[e].distance2D(Builder::gHomePos) > Builder::BASE_DANGER_DIST)
+			continue;
+		float m = 0.f;
+		for (uint o = 0; o < gNaArmP.length(); ++o) {
+			if (gNaArmP[o].distance2D(gNaArmP[e]) <= r)
+				m += Catalog::gCostM[gNaArmD[o]];
+		}
+		if (m > bestM) {
+			bestM = m;
+			at = int(e);
+		}
+	}
+	if (at < 0)
+		return;
+	NaCand c;
+	c.army = true;
+	c.at = gNaArmP[at];
+	float dps = 0.f;
+	for (uint o = 0; o < gNaArmP.length(); ++o) {
+		if (gNaArmP[o].distance2D(c.at) > r)
+			continue;
+		c.v += Catalog::gCostM[gNaArmD[o]];
+		c.hp += Catalog::gHealth[gNaArmD[o]];
+		dps += Catalog::gSurfDps[gNaArmD[o]];
+		++c.n;
+	}
+	const AIFloat3 foe = NaFoe();
+	const float awayS = OnMap(foe) ? 2.f * Builder::gHomePos.distance2D(foe) / spd : 0.f;
+	const float stake = Market::StakeAt(c.at, r);
+	float lost = dps * awayS * StructMetalPerHp();
+	lost = (lost > stake) ? stake : lost;
+	c.v += lost;
+	for (uint e = 0; e < gNaAAP.length(); ++e) {
+		if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e] + r * 0.5f) {
+			c.aaT += gNaAAV[e];
+			c.aaH += Catalog::gHealth[gNaAAD[e]];
+			c.aaL += gNaAAV[e] * gNaAAR[e];
+		}
+	}
+	cs.insertLast(c);
+	if (ai.frame >= gNaHomeLogAt) {
+		gNaHomeLogAt = ai.frame + 10 * SECOND;
+		AiLog("apex: air-home-cell t=" + ai.teamId + " at=" + int(c.at.x) + "," + int(c.at.z) + " n=" + c.n
+			+ " foeM=" + int(c.v - lost) + " saves=" + int(lost) + " stake=" + int(stake));
 	}
 }
 
@@ -1230,6 +1287,8 @@ int NaDecide(int kind, const string why)
 		NaAACands(cs, r, ctr, n, h, dps1, cost1, spd, obs);
 	if (kind == 0)
 		UnseenCands(r, cs);
+	else
+		NaHomeCand(r, spd, cs);
 	NaPrice@ best = NaPrice();
 	bool have = false;
 	uint bestI = 0;
@@ -1907,33 +1966,20 @@ void NaDemandStep()
 				continue;
 			const float flyS = from.distance2D(cs[i].at) / spd;
 			const float fAA = NaEscorted(0, NaFighterAA(cs[i].at, flyS), escort);
-			for (int nn = 1; nn <= 256; nn *= 2) {
-				// doubling, then halving down to the smallest wing that pays
-				const float net = NaEval(cs[i], pAA[i], fAA, nn, Catalog::gHealth[d], Catalog::gSurfDps[d],
-						Catalog::gCostM[d], spd, flyS, true, obs, null);
-				if (net <= 0.f)
-					continue;
-				int lo = (nn > 1) ? nn / 2 + 1 : 1;
-				int need = nn;
-				float v = net;
-				int hi = nn - 1;
-				while (lo <= hi) {
-					const int m = (lo + hi) / 2;
-					const float nm = NaEval(cs[i], pAA[i], fAA, m, Catalog::gHealth[d], Catalog::gSurfDps[d],
-							Catalog::gCostM[d], spd, flyS, true, obs, null);
-					if (nm > 0.f) {
-						need = m;
-						v = nm;
-						hi = m - 1;
-					} else {
-						lo = m + 1;
-					}
-				}
-				if (v > gNaNeedV[k]) {
-					gNaNeedV[k] = v;
-					gNaNeedN[k] = need;
-				}
-				break;
+			// the wing that finishes the cell: a load a plane, past the planes known to fall before they drop. A wing
+			// that only just pays kills one building, and the rest of the cell priced no bomber at all.
+			const float load = Catalog::gSurfDps[d] * gNaVolS;
+			if (load <= 0.f)
+				continue;
+			const float before = (pAA[i] + cs[i].aaL + fAA * TUNE_AIR_CLUSTER_R) / (spd * Catalog::gHealth[d])
+				+ 0.5f * gNaMissN;
+			int need = int(before + cs[i].hp / load) + 1;
+			need = (need > 256) ? 256 : need;
+			const float v = NaEval(cs[i], pAA[i], fAA, need, Catalog::gHealth[d], Catalog::gSurfDps[d],
+					Catalog::gCostM[d], spd, flyS, true, obs, null);
+			if (v > gNaNeedV[k]) {
+				gNaNeedV[k] = v;
+				gNaNeedN[k] = need;
 			}
 		}
 	}

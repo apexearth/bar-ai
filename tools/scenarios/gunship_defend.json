@@ -1,0 +1,17 @@
+{
+  "about": "12 Brawler gunships (guns fixed forward) at home; 12 of their light tanks come at our extractors, with no anti-air",
+  "passes": "the gunships turn on the raid and kill it: at least 10 of the 12 tanks die and our lab stands (gone to raid theirs, it fell in all 8 games of 12-31 before the home cell)",
+  "map": "Geyser Plains",
+  "sides": "Armada,Cortex",
+  "seconds": 150,
+  "units": [
+    {"side": 0, "def": "armlab", "n": 1, "at": ["s0", 0, 0], "order": "ai"},
+    {"side": 0, "def": "armmex", "n": 6, "at": ["s0", 400, 0], "spacing": 150, "order": "ai"},
+    {"side": 0, "def": "armbrawl", "n": 12, "at": ["s0", -100, 0], "spacing": 60, "order": "ai"},
+    {"side": 1, "def": "corlab", "n": 1, "at": ["s1", 0, 0], "order": "ai"},
+    {"side": 1, "def": "corraid", "n": 12, "at": ["s0", 1700, 0], "to": ["s0", 300, 0], "spacing": 60, "order": "fight"}
+  ],
+  "expect": [
+    {"killed:corraid": [">=", 10], "lost:armlab": ["<=", 0]}
+  ]
+}

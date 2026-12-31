@@ -37,12 +37,16 @@ ESC_ON = re.compile(r"\w+ #(\d+) escorts \w+ #\d+")
 ESC_OFF = re.compile(r"(?:escort-off \w+|rm-by guards) #(\d+)")
 
 
+BOMBER_NAME = re.compile(r"(?:arm|cor)(?:thund|shad|pnix|hurc|liche|blade)$|legkam$|legphoenix$")
+
+
 class Seat:
     def __init__(self, match: str, team: int, ai: str):
         self.match, self.team, self.ai = match, team, ai
         self.stats: list[dict] = []
         self.lines: dict[str, list[tuple[int, str]]] = collections.defaultdict(list)
         self.deaths: list[tuple[int, str, str]] = []   # (frame, unit, killer) from [BARAI_DEATH]
+        self.bombed: list[tuple[int, float]] = []   # (frame, metal) enemy buildings this seat's bombers killed
         self.home_killed: list[tuple[int, float]] = []   # (frame, metal) buildings and constructors an enemy killed
         self.done_deaths: list[tuple[int, str]] = []   # (frame, unit), finished units only (built=1)
         self.frames_lost: list[tuple[int, str, float]] = []  # (frame, unit, cost), building frames gone unfinished, no attacker
@@ -152,6 +156,9 @@ def load(match: Path) -> list[Seat]:
                         and ally_of.get(int(d.group(4)), int(d.group(4))) != ally_of.get(int(d.group(2)), int(d.group(2)))
                         and (bp.group(3) == "0" or EARLY_CON.match(d.group(3)))):
                     seats[int(d.group(2))].home_killed.append((int(d.group(1)), float(c.group(2))))
+                if (d and bp and c and bp.group(3) == "0" and int(d.group(4)) in seats and BOMBER_NAME.match(d.group(5))
+                        and ally_of.get(int(d.group(4)), int(d.group(4))) != ally_of.get(int(d.group(2)), int(d.group(2)))):
+                    seats[int(d.group(4))].bombed.append((int(d.group(1)), float(c.group(2))))
                 if d and bp and c and bp.group(3) == "1" and int(d.group(2)) in seats:
                     seats[int(d.group(2))].mob_deaths.append(
                         (int(d.group(1)), float(bp.group(1)), float(bp.group(2)), float(c.group(2)), int(c.group(3))))
@@ -888,6 +895,17 @@ def home_killed_by_8(s: Seat):
     if not s.built:
         return None
     return sum(m for f, m in s.home_killed if f <= 8 * 1800)
+
+
+def bombed_short_of_foe_by_26(s: Seat):
+    """Bombers are bought in numbers that destroy bases, not one or two at a time. Metal of enemy buildings the best
+    opposing seat's bombers killed by minute 26 beyond what this seat's killed."""
+    if not s.built or not s.foes:
+        return None
+
+    def killed(seat: Seat):
+        return sum(m for f, m in seat.bombed if f <= 26 * 1800)
+    return max(0.0, max(killed(o) for o in s.foes) - killed(s))
 
 
 def mex_short_of_foe_at_5(s: Seat):
@@ -4505,6 +4523,7 @@ CHECKS = [
     ("constructors, share of plant metal by minute 10", con_share_of_plant_metal_by_10, "mean", 0.05, None),
     ("constructors made by minute 5, short of the opponent", cons_short_of_foe_at_5, "mean", 0.5, None),
     ("metal of buildings and constructors killed by minute 8", home_killed_by_8, "mean", 200.0, None),
+    ("metal of buildings the foe's bombers killed by minute 26 beyond ours", bombed_short_of_foe_by_26, "mean", 300.0, None),
     ("resurrection bots lost over the whole game, share of those made", rez_bots_lost_share, "mean", 0.25, 0.50),
     ("resurrection bots, share of plant metal by minute 20", rez_bot_share_of_plant_metal_by_20, "mean", 0.03, None),
     ("constructors owed an escort that hold one (neg)", lambda s: (None if (v := escorted_share(s)) is None else -v), "mean", 0.10, None),
