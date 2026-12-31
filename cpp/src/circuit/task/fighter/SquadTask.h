@@ -77,6 +77,8 @@ protected:
 	void AllocateFire(int frame, const springai::AIFloat3& tPos, bool apply);
 	bool FireStale() const;
 	void AssignFlierSlots(int frame);
+	int BlastFinishers() const;
+	int blastLogId = -1;
 	float flierSplash = 0.f;
 	int flierSplashAt = -1;
 	int flierLogAt = 0;

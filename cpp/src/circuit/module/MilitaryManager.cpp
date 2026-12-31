@@ -343,6 +343,10 @@ void CMilitaryManager::InitHandlers()
 			for (CCircuitDef::RoleT role = 0; role < CMaskHandler::GetMaxMasks(); ++role) {
 				cdef.ModThreatMod(role, commMod);
 			}
+			// commMod undoes the D-gun in a commander's numbers; the air threat never held it
+			if (commMod > 0.f) {
+				cdef.ModAirThreat(1.f / commMod);
+			}
 			cdef.ModPower(commMod);
 		}
 		if (cdef.GetDef()->IsBuilder() && (cdef.IsBuilder() || cdef.IsAbleToResurrect())) {

@@ -259,12 +259,33 @@ void CRaidTask::Update()
 					)
 				}
 			} else {
+				const int finishers = BlastFinishers();
+				const AIFloat3& tPos = GetTarget()->GetPos();
+				if ((finishers >= 0) && (blastLogId != GetTarget()->GetId())) {
+					blastLogId = GetTarget()->GetId();
+					circuit->LOG("apex: raid-blast t=%i x%i stay=%i target=%s hp=%.0f blastR=%.0f", circuit->GetTeamId(),
+							static_cast<int>(units.size()), finishers, GetTarget()->GetCircuitDef()->GetDef()->GetName(),
+							EnemyHp(GetTarget()), GetTarget()->GetCircuitDef()->GetBlastRadius());
+				}
+				int idx = 0;
 				for (CCircuitUnit* unit : units) {
+					const bool leaves = (finishers >= 0) && (idx++ >= finishers);
 					if (unit->Blocker() != nullptr) {
 						continue;  // Do not interrupt current action
 					}
 					if (unit->GetTravelAct() != nullptr) {
 						unit->GetTravelAct()->StateWait();
+					}
+					if (leaves) {
+						AIFloat3 out = unit->GetPos(frame) - tPos;
+						out.y = 0.f;
+						out = (out.SqLength2D() > 1.f) ? out.Normalize2D() : AIFloat3(1.f, 0.f, 0.f);
+						AIFloat3 clear = tPos + out * (GetTarget()->GetCircuitDef()->GetBlastRadius() + 100.f);
+						CTerrainManager::CorrectPosition(clear);
+						TRY_UNIT(circuit, unit,
+							unit->CmdMoveTo(clear, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
+						)
+						continue;
 					}
 
 					TRY_UNIT(circuit, unit,
@@ -417,6 +438,10 @@ bool CRaidTask::FindTarget()
 	float minSqDist = SQUARE(range);
 	float maxThreat = 0.f;
 	float minPower = maxPower;
+	const SFire fire = flies ? SquadFire() : SFire();
+	const float sqReach = minSqDist;
+	const float ourSpeed = std::max(lowestSpeed, 1.f);
+	float bestRate = 0.f;
 
 	const AIFloat3& basePos = circuit->GetSetupManager()->GetBasePos();
 	const float baseRange = circuit->GetMilitaryManager()->GetBaseDefRange();
@@ -495,7 +520,9 @@ bool CRaidTask::FindTarget()
 			defThreat = enemy->GetInfluence();
 			isBuilder = edef->IsEnemyRoleAny(CCircuitDef::RoleMask::BUILDER | CCircuitDef::RoleMask::COMM);
 			// Committed: the economy only. Their army and their guns are walked past (shot in passing).
-			if (committed && (edef->IsEnemyRoleAny(CCircuitDef::RoleMask::COMM)
+			// ...but a commander is worth what he costs to an aircraft, which no D-gun reaches; the threat test above
+			// still says whether this wing beats him.
+			if (committed && ((edef->IsEnemyRoleAny(CCircuitDef::RoleMask::COMM) && !flies)
 				|| (!isBuilder && (edef->IsMobile()
 					|| (edef->IsAttacker() && !edef->IsAttrStock())))))
 			{
@@ -519,6 +546,26 @@ bool CRaidTask::FindTarget()
 		}
 
 		float sqDist = pos.SqDistance2D(ePos);
+		// AIRCRAFT TAKE THE MOST METAL A SECOND, the flight and the kill counted: by the nearest, or by whichever was
+		// listed last of the strongest, the pick changed as they flew, and 16 gunships passed a lone commander by.
+		// What is half dead already takes less time, so the pick holds. On a priced raid all of its ground is in reach.
+		if (flies && (edef != nullptr)
+			&& ((sqDist < sqReach) || (committed && (goalPos.SqDistance2D(ePos) <= SQUARE(goalR)))))
+		{
+			const float dps = FireAt(fire, edef);
+			if ((dps > 0.f) && enemy->IsInRadarOrLOS() && ((targetCat & noChaseCat) == 0) && !enemy->IsBeingBuilt()) {
+				const float killS = EnemyHp(enemy) / dps;
+				const float rate = TargetWorth(fire, enemy, killS) / (killS + std::sqrt(sqDist) / ourSpeed);
+				if (rate > bestRate) {
+					bestRate = rate;
+					bestTarget = enemy;
+				}
+				continue;
+			}
+		}
+		if (bestRate > 0.f) {
+			continue;
+		}
 		if (((committed && !flies) || (minPower + fightPow > power)) && (minSqDist > sqDist)) {
 			if (enemy->IsInRadarOrLOS()) {
 				if (((targetCat & noChaseCat) == 0) && !enemy->IsBeingBuilt()) {
