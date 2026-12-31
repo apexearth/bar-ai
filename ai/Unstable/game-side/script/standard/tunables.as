@@ -1241,6 +1241,9 @@ const float TUNE_T2_CON_PER_M = 31.f;
 //   plain "how many hands" floor. See docs/tunables.md.
 const float TUNE_CON_BASE = 4.38f;
 
+// [count] -- raiders a seat owes itself beside its first constructors, for two minutes from its first lab.
+const float TUNE_OPEN_RAIDERS = 2.f;
+
 // [count] -- basic air constructors kept once an air lab stands, one in the
 //   queue at a time so the other air keeps coming. See docs/tunables.md.
 

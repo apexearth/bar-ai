@@ -354,6 +354,34 @@ int ConsOwnedAny()
 	return n;
 }
 
+// THE FIRST RAIDERS: their first raid meets a base with nothing that shoots when every early slot of the lab goes to
+// the constructor floor. Owed beside the constructors, whichever is further behind; made, they are owed no more.
+int gOpenRaidFrom = -1;
+int gOpenRaidMade = 0;
+int OpenRaiderPick(const array<int>@ prods)
+{
+	const float want = ai.GetTunable("apex_open_raiders", TUNE_OPEN_RAIDERS);
+	if (gOpenRaidFrom < 0)
+		gOpenRaidFrom = ai.frame;
+	if ((want <= 0.f) || (ai.frame > gOpenRaidFrom + 2 * MINUTE))
+		return -1;
+	int have = 0;
+	int pick = -1;
+	for (uint i = 0; i < prods.length(); ++i) {
+		const CCircuitDef@ cd = Catalog::Def(prods[i]);
+		if ((cd is null) || !cd.IsRoleAny(Unit::Role::RAIDER.mask)
+			|| Catalog::gFlyer[prods[i]] || Catalog::gBuilder[prods[i]])
+			continue;
+		have += gOwnCount[prods[i]] + Brain::PendAnyOf(prods[i]);
+		if (Catalog::gAvailable[prods[i]] && (cd.maxThisUnit > 0) && ((pick < 0) || (Catalog::gCostM[prods[i]] < Catalog::gCostM[pick])))
+			pick = prods[i];
+	}
+	if (have > gOpenRaidMade)
+		gOpenRaidMade = have;   // one lost is not owed again
+	const float hands = float(ConsOwnedAny() + ConsInFlightAny()) / ai.GetTunable("apex_con_base", TUNE_CON_BASE);
+	return (float(gOpenRaidMade) / want < ((hands < 1.f) ? hands : 1.f)) ? pick : -1;
+}
+
 // Ordered but not standing. gOwnCount counts FINISHED units, and an order is
 // not applied on the frame it is issued, so without this the floor re-orders
 // for the whole build and lands a crowd.
@@ -3530,6 +3558,12 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 						+ " need=" + consNeedA + " held=" + int(held) + " -> " + (shareBehind ? "army" : "con"));
 				}
 			}
+		}
+		const int raider = walker ? OpenRaiderPick(prods) : -1;
+		if (raider > 0) {
+			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName() + " #" + fac.id + " -> produce:"
+				+ Catalog::Def(raider).GetName() + " (first raiders made=" + gOpenRaidMade + " cons=" + ConsOwnedAny() + ")");
+			return Catalog::Def(raider);
 		}
 		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || shareBehind);
 		const bool floorOn = !armyBehind;
