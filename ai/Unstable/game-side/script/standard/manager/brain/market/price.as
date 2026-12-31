@@ -1128,7 +1128,10 @@ float ValueOf(int defId, float gain, float walkSec, float builderBP, Want@ w,
 	}
 	w.mCost = Catalog::gCostM[defId] * MCostScale() * (makesM ? 1.f : MStallPremium())			+ Catalog::gCostE[defId] * ePriceE * gVwECost
 			+ float(Catalog::gAreaCells[defId])
-				* gPrSpaceM;
+				* gPrSpaceM
+			// one more body for a lagging host to run (upkeep.as; 0 when it keeps up): 860 nano turrets stood in an 8v8
+			// at 0.71x. An extractor mostly stands where one stood
+			+ ((Catalog::gExtractsM[defId] > 0.f) ? 0.f : gUkPrice);
 	const float wageNow = Wage();
 	w.walkSlope = WalkRateWith(builderBP, wageNow) * gVwWalk;
 	gPrLastWalkC = walkSec * w.walkSlope;
