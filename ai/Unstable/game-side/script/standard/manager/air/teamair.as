@@ -816,8 +816,10 @@ float TairReturn(int d)
 		}
 	}
 	for (uint e = 0; e < gNaAAP.length(); ++e) {
-		if (gNaAAP[e].distance2D(at) <= gNaAAR[e] + r * 0.5f)
+		if (gNaAAP[e].distance2D(at) <= gNaAAR[e] + r * 0.5f) {
 			c.aaT += gNaAAV[e];
+			c.aaL += gNaAAV[e] * gNaAAR[e];
+		}
 	}
 	const AIFloat3 from = TairRally();
 	const float flyS = from.distance2D(at) / spd;

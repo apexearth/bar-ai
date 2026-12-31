@@ -88,7 +88,7 @@ class NaCand {
 	float hp = 0.f;
 	int n = 0;
 	float aaT = 0.f;      // air dps over the cell
-	float aaR = 0.f;      // the longest air reach among the AA over it
+	float aaL = 0.f;      // each of those guns' dps times its own reach: the fire of one crossing, times the speed
 	float aaH = 0.f;      // the health of the AA over it
 	bool army = false;
 }
@@ -380,8 +380,7 @@ void NaCands(float r, array<NaCand@>& out cs)
 			if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e] + r * 0.5f) {
 				c.aaT += gNaAAV[e];
 				c.aaH += Catalog::gHealth[gNaAAD[e]];
-				if (gNaAAR[e] > c.aaR)
-					c.aaR = gNaAAR[e];
+				c.aaL += gNaAAV[e] * gNaAAR[e];
 			}
 		}
 		cs.insertLast(c);
@@ -416,8 +415,7 @@ void NaCands(float r, array<NaCand@>& out cs)
 			if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e] + r * 0.5f) {
 				c.aaT += gNaAAV[e];
 				c.aaH += Catalog::gHealth[gNaAAD[e]];
-				if (gNaAAR[e] > c.aaR)
-					c.aaR = gNaAAR[e];
+				c.aaL += gNaAAV[e] * gNaAAR[e];
 			}
 		}
 		if (c.n > 0)
@@ -485,8 +483,7 @@ void NaArmyCands(float r, array<NaCand@>& cs)
 			if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e] + r * 0.5f) {
 				c.aaT += gNaAAV[e];
 				c.aaH += Catalog::gHealth[gNaAAD[e]];
-				if (gNaAAR[e] > c.aaR)
-					c.aaR = gNaAAR[e];
+				c.aaL += gNaAAV[e] * gNaAAR[e];
 			}
 		}
 		if (c.n > 0) {
@@ -582,8 +579,7 @@ void NaCandsWon(float r, const array<int>& in top, array<NaCand@>& cs)
 			if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e] + r * 0.5f) {
 				c.aaT += gNaAAV[e];
 				c.aaH += Catalog::gHealth[gNaAAD[e]];
-				if (gNaAAR[e] > c.aaR)
-					c.aaR = gNaAAR[e];
+				c.aaL += gNaAAV[e] * gNaAAR[e];
 			}
 		}
 		cs.insertLast(c);
@@ -640,8 +636,7 @@ NaCand@ NaGunRoute(const AIFloat3& in from, const NaCand@ c)
 			continue;
 		o.aaT += gNaAAV[e];
 		o.aaH += Catalog::gHealth[gNaAAD[e]];
-		if (gNaAAR[e] > o.aaR)
-			o.aaR = gNaAAR[e];
+		o.aaL += gNaAAV[e] * gNaAAR[e];
 	}
 	return o;
 }
@@ -690,8 +685,7 @@ void NaAACands(array<NaCand@>& cs, float r, const AIFloat3& in ctr, int n, float
 			if (gNaAAP[e].distance2D(c.at) <= gNaAAR[e] + r * 0.5f) {
 				c.aaT += gNaAAV[e];
 				c.aaH += Catalog::gHealth[gNaAAD[e]];
-				if (gNaAAR[e] > c.aaR)
-					c.aaR = gNaAAR[e];
+				c.aaL += gNaAAV[e] * gNaAAR[e];
 			}
 		}
 		// the prize without this cluster: its guns silenced over the cell and along the path
@@ -701,13 +695,14 @@ void NaAACands(array<NaCand@>& cs, float r, const AIFloat3& in ctr, int n, float
 		q.hp = prize.hp;
 		q.n = prize.n;
 		q.aaT = prize.aaT;
-		q.aaR = prize.aaR;
+		q.aaL = prize.aaL;
 		q.aaH = prize.aaH;
 		array<float> keep;
 		for (uint m = 0; m < mem.length(); ++m) {
 			const uint e = mem[m];
 			if (gNaAAP[e].distance2D(prize.at) <= gNaAAR[e] + r * 0.5f) {
 				q.aaT -= gNaAAV[e];
+				q.aaL -= gNaAAV[e] * gNaAAR[e];
 				q.aaH -= Catalog::gHealth[gNaAAD[e]];
 			}
 			keep.insertLast(gNaAAV[e]);
@@ -715,6 +710,8 @@ void NaAACands(array<NaCand@>& cs, float r, const AIFloat3& in ctr, int n, float
 		}
 		if (q.aaT < 0.f)
 			q.aaT = 0.f;
+		if (q.aaL < 0.f)
+			q.aaL = 0.f;
 		if (q.aaH < 0.f)
 			q.aaH = 0.f;
 		const float pathQ = NaPathAA(ctr, prize.at);
@@ -756,7 +753,6 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	const float pathD = (spd > 0.f) ? pathAAx / spd : 0.f;
 	float lostIn = (h > 0.f) ? pathD / h : N;
 	lostIn = (lostIn > N) ? N : lostIn;
-	const float N1 = N - lostIn;
 	const float A = c.aaT + ftrA;
 	float killF = 0.f, tk = 0.f, lostT = 0.f;
 	// A GUNSHIP WING SHOOTS THE AA THAT SHOOTS IT (his 11-13: a 80-103 gunship wing held all game, "too scared to use
@@ -765,6 +761,13 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	// taken at the AA's health per dps. Bombers do not shoot back and keep the race below.
 	const bool race2 = !back && (c.aaT > 0.f) && (c.aaH > 0.f) && (h > 0.f) && (dps1 > 0.f)
 		&& (ai.GetTunable("apex_air_gun_race", 1.f) > 0.f);
+	// THEIR AA FIRES ON THE WAY OVER THE TARGET AND ON THE WAY OUT (apex_aa_dwell), each gun for its own reach. What
+	// falls on the way out has already dropped: counted before the bombs, and every gun at the longest reach there, 156
+	// Shadows read as destroying nothing in a cell worth 16 times their cost and stood home all game.
+	const float crossN = (!race2 && (ai.GetTunable("apex_aa_dwell", TUNE_AA_DWELL) > 0.f) && (spd > 0.f) && (h > 0.f))
+			? c.aaL / (spd * h) : 0.f;
+	float N1 = N - lostIn - crossN;
+	N1 = (N1 > 0.f) ? N1 : 0.f;
 	if (race2 && (N1 > 0.f)) {
 		const float Ht = c.aaH * A / c.aaT;
 		const float K = A * Ht / (h * dps1);
@@ -795,20 +798,9 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 			}
 		}
 	}
-	// THE WING FLIES THROUGH THEIR AA TO REACH THE TARGET AND BACK OUT (apex_aa_dwell; his 10-23: "make sure that
-	// pricing factors in enemy AA we've seen"). The kill time alone left a 12-Brawler wing under 6 light AA and a
-	// flak priced at killF 1.00 lossN 0.1; it lost all 12. One crossing of the cell's AA reach each way, at the
-	// wing's speed, under the cell's whole AA.
-	if (!race2 && (ai.GetTunable("apex_aa_dwell", TUNE_AA_DWELL) > 0.f) && (c.aaT > 0.f) && (c.aaR > 0.f) && (spd > 0.f)
-		&& (h > 0.f) && (N1 > 0.f))
-	{
-		const float dwellS = 2.f * c.aaR / spd;
-		lostT += c.aaT * dwellS / h;
-		if (lostT > N1) {
-			lostT = N1;
-			killF = 0.f;
-		}
-	}
+	const float overN = N - lostIn - N1;
+	lostT += crossN;
+	lostT = (lostT > N1) ? N1 : lostT;
 	float N2 = N1 - lostT;
 	N2 = (N2 > 0.f) ? N2 : 0.f;
 	float lostOut = 0.f;
@@ -816,7 +808,7 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 		lostOut = pathD / h;
 		lostOut = (lostOut > N2) ? N2 : lostOut;
 	}
-	float lossN = lostIn + lostT + lostOut;
+	float lossN = lostIn + overN + lostT + lostOut;
 	// MEASURED BEATS MODELLED: a scored run of this type carries the AA we never saw
 	// ...as a number of planes, not a share: AA kills so many per pass, so a wing
 	// bigger than the measured run loses no more than it did (his 10-11: mass and rush)
@@ -1102,16 +1094,15 @@ int NaDecide(int kind, const string why)
 				if (gNaAAP[e].distance2D(deep) <= gNaAAR[e] + r * 0.5f) {
 					c.aaT += gNaAAV[e];
 					c.aaH += Catalog::gHealth[gNaAAD[e]];
-					if (gNaAAR[e] > c.aaR)
-						c.aaR = gNaAAR[e];
+					c.aaL += gNaAAV[e] * gNaAAR[e];
 				}
 			}
 			if (c.aaT < aaAll / seats) {
 				c.aaT = aaAll / seats;
 				c.aaH = aaHAll / seats;
+				c.aaL = 0.f;
 				for (uint e = 0; e < gNaAAR.length(); ++e)
-					if (gNaAAR[e] > c.aaR)
-						c.aaR = gNaAAR[e];
+					c.aaL += gNaAAV[e] * gNaAAR[e] / seats;
 			}
 			cs.insertLast(c);
 			++gNaDeepN;
@@ -1125,6 +1116,8 @@ int NaDecide(int kind, const string why)
 	gNaObsLost = (kind == 0) ? ObsLost(DominantBomberDef()) : -1.f;
 	if ((kind == 0) && (ai.GetTunable("apex_air_aa_unlock", TUNE_AIR_AA_UNLOCK) > 0.f))
 		NaAACands(cs, r, ctr, n, h, dps1, cost1, spd, obs);
+	if (kind == 0)
+		UnseenCands(r, cs);
 	NaPrice@ best = NaPrice();
 	bool have = false;
 	uint bestI = 0;

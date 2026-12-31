@@ -577,7 +577,10 @@ bool LookDispatch(CCircuitUnit@ unit)
 {
 	if (int(unit.id) == gLookScout)
 		return true;
-	if ((gLookScout >= 0) || !LookPays(int(unit.circuitDef.id)))
+	if (gLookScout >= 0)
+		return false;
+	gUnGoal = UnseenLook(Catalog::gCostM[int(unit.circuitDef.id)]);
+	if ((gUnGoal < 0) && !LookPays(int(unit.circuitDef.id)))
 		return false;
 	// A pass that showed nothing means the mirror is not where they live:
 	// the next one crosses their army instead, then the mirror again wider.
@@ -588,13 +591,17 @@ bool LookDispatch(CCircuitUnit@ unit)
 			&& (army.SqLength2D() > 1.f))
 			over = army;
 	}
-	if (!OnMap(over))
+	if (!OnMap(over) && (gUnGoal < 0))
 		return false;
 	const float ang = float((ai.frame / SECOND) % 8) * 0.785398f;
 	const AIFloat3 jit = over + AIFloat3(cos(ang), 0.f, sin(ang))
 			* (500.f * float(1 + (gLookMiss / 2) % 3));
 	if (OnMap(jit))
 		over = jit;
+	if (gUnGoal >= 0)
+		over = gUnCells[gUnGoal].at;
+	ai.PublishTeamValue("look_x", (gUnGoal >= 0) ? over.x : -1.f);
+	ai.PublishTeamValue("look_z", (gUnGoal >= 0) ? over.z : -1.f);
 	gLookWay = LookRoute(unit, over);
 	gLookLeg = gLookWay.distance2D(over) > 1.f ? 0 : 1;
 	unit.CmdMoveTo((gLookLeg == 0) ? gLookWay : over);
@@ -702,6 +709,15 @@ void LookWatch()
 		+ " miss=" + gLookMiss
 		+ " next=" + int(MarginalGain(BuyableBomberDef(), HeldBombers())));
 	CoverRelease(Id(gLookScout), (scout is null) ? "look lost" : "look landed");
+	if (gUnGoal >= 0) {
+		UnCell@ uc = gUnCells[gUnGoal];
+		if (scout is null)
+			++uc.misses;
+		else
+			uc.seenAt = ai.frame;
+	}
+	gUnGoal = -1;
+	ai.PublishTeamValue("look_x", -1.f);
 	gLookScout = -1;
 }
 
@@ -834,6 +850,7 @@ void Update()
 	{ double _tA = Perf::T0(); AtomicWatch(); Perf::Add("air.AtomicWatch", _tA); }
 	{ double _tA = Perf::T0(); AtomicLookWatch(); Perf::Add("air.AtomicLookWatch", _tA); }
 	{ double _tA = Perf::T0(); LookWatch(); Perf::Add("air.LookWatch", _tA); }
+	{ double _tA = Perf::T0(); UnseenWatch(); Perf::Add("air.UnseenWatch", _tA); }
 	{ double _tA = Perf::T0(); FlightWatch(); Perf::Add("air.FlightWatch", _tA); }
 	{ double _tA = Perf::T0(); VanguardWatch(); Perf::Add("air.VanguardWatch", _tA); }
 	{ double _tA = Perf::T0(); ShareWing(); Perf::Add("air.ShareWing", _tA); }

@@ -2539,6 +2539,33 @@ def wing_wiped_runs(s: Seat):
     return worst / n if n >= 2 else None
 
 
+def bombers_parked(s: Seat):
+    """12-30: a bomber wing is used. Two seats held 156 and 183 bombers over their bases while five times the enemy
+    economy they could see stood unscouted.
+
+    Share of the seat's minutes with 30 or more bombers in which no strike was released since the minute before."""
+    parked = seen = 0
+    last = None
+    for _f, body in s.lines["airevery-stat "]:
+        n = re.search(r"air=\[bomb (\d+)", body)
+        g = re.search(r" go=(\d+)/", body)
+        if not n or not g:
+            continue
+        if int(n.group(1)) >= 30 and last is not None:
+            seen += 1
+            parked += int(g.group(1)) == last
+        last = int(g.group(1))
+    return parked / seen if seen else None
+
+
+def scouts_all_lost(s: Seat):
+    """12-30: scouts go over ground not yet seen and by different ways: 32 of 34 sent to one place died, one landed.
+
+    Share of the seat's finished looks in which the scout died."""
+    ends = [body for _f, body in s.lines["air look "] if body.startswith(("lost", "landed")) or " lost #" in body or " landed #" in body]
+    return sum("lost #" in b for b in ends) / len(ends) if len(ends) >= 5 else None
+
+
 def gunships_sent_to_lose(s: Seat):
     """His 11-15, a hosted 4v4 at minute 78: "50 or more Tyrannus ... just sitting around doing nothing", "they're under
     attack ... not even using them defensively". The stale net turned the rule's WAIT into GO at a cell the wing's own
@@ -4539,6 +4566,8 @@ CHECKS = [
     ("minutes without a converter",no_converter_minutes, "mean", 1.0, 0.0),  # "no energy converters ... massive energy"
     ("wiped bomber runs", wing_wiped_runs, "mean", 0.15, 0.0),       # share; the release alone spans 0.40-0.57 on the same seeds
     ("runs turned back", runs_turned_back, "mean", 0.25, 0.0),       # "we turn around and we just run"
+    ("bombers parked", bombers_parked, "mean", 0.50, 0.0),
+    ("scouts all lost", scouts_all_lost, "mean", 0.75, 0.0),
     ("gunships sent to lose", gunships_sent_to_lose, "mean", 0.10, 0.0),  # "just sitting around doing nothing"
     ("stacked radar/jammers", stacked_senses, "mean", 0.5, 0.0),     # "completely adjacent ... pretty much pointless"
     ("army stuck /10min/1k army", army_stuck_per_10, "median", 1.0, 0.0),  # "continuously retries to move to a place it can't go"
