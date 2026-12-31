@@ -48,6 +48,7 @@ int gNaGunN = 0, gNaGunHome = 0, gNaGunOut = 0;
 float gNaE2M = -1.f;
 float gNaObsDmg = -1.f;        // measured metal destroyed per bomber sent, for the type being priced
 float gNaObsLost = -1.f;       // ...and planes lost per run
+float gNaMissN = 0.f;          // planes a run lost past what the anti-air we know of explains
 float gNaVolS = 0.f;           // seconds of its own dps the bomber being priced drops in one pass
 
 float VolSec(int d)
@@ -75,9 +76,55 @@ bool NaToll(int d, float& out tin, float& out tout)
 			tin = seen * f;
 			tout = seen * (1.f - f);
 		}
+		const float miss = 0.5f * MissN();
+		tin += miss;
+		tout += miss;
 		return true;
 	}
 	return false;
+}
+
+// THE ANTI-AIR WE NEVER SAW TAKES A NUMBER OF PLANES TOO: runs priced at 6 to 8 lost all 16, on routes that read clear.
+// Kept by the seat that flew, read by every seat that buys for the wing; the newest run in the team speaks.
+float gMissVal = 0.f;
+int gMissAt = -1;
+float MissN()
+{
+	const float H = ai.GetTunable("apex_ghost_stale_min", TUNE_GHOST_STALE_MIN) * float(MINUTE);
+	float val = gMissVal;
+	float at = float(gMissAt);
+	array<Id>@ mates = ai.GetTeamIds();
+	for (uint i = 0; (mates !is null) && (i < mates.length()); ++i) {
+		const float a = ai.ReadTeamValue(int(mates[i]), "airmissat", -1.f);
+		if (a > at) {
+			at = a;
+			val = ai.ReadTeamValue(int(mates[i]), "airmiss", 0.f);
+		}
+	}
+	if ((at < 0.f) || (H <= 1.f))
+		return 0.f;
+	const float f = 1.f - (float(ai.frame) - at) / H;
+	return (f > 0.f) ? val * f : 0.f;
+}
+
+float gRunToll = -1.f;   // planes the known anti-air was priced to take from the run now out, both ways
+
+void NoteMiss(int sent, int left, float w)
+{
+	if (gRunToll < 0.f)
+		return;
+	const float over = float(sent - left) - gRunToll;
+	const float was = MissN();
+	// a wing lost whole says at least that many
+	float now = (left <= 0) ? ((over > was) ? over : was) : (was + w * (over - was));
+	now = (now > 0.f) ? now : 0.f;
+	gMissVal = now;
+	gMissAt = ai.frame;
+	ai.PublishTeamValue("airmiss", now);
+	ai.PublishTeamValue("airmissat", float(ai.frame));
+	AiLog(Factory::T() + "apex: air-miss sent=" + sent + " home=" + left + " priced=" + formatFloat(gRunToll, "", 0, 1)
+		+ " miss=" + formatFloat(was, "", 0, 1) + "->" + formatFloat(now, "", 0, 1));
+	gRunToll = -1.f;
 }
 
 // the enemy as we know it, one snapshot per decision
@@ -128,6 +175,7 @@ class NaPrice {
 	AIFloat3 at;
 	float v = 0.f, hp = 0.f, aaT = 0.f, aaPath = 0.f, aaFtr = 0.f;
 	float flyS = 0.f, killS = 0.f, killF = 0.f, lossN = 0.f, lossM = 0.f, netM = 0.f;
+	float tollN = 0.f;   // planes the known anti-air takes, both ways, whatever the wing
 	float lostIn = 0.f, wingN = 0.f;   // planes the route's AA takes before the cell, of how many sent
 	int n = 0;
 	bool army = false;
@@ -801,7 +849,8 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	// at its average dps. 36 bombers with 25 left past the route were priced at 4% of a 12,681 hp cell.
 	const float loadS = (back && (spd > 0.f) && (h > 0.f)) ? gNaVolS : 0.f;
 	const float ftrN = (loadS > 0.f) ? ftrA * TUNE_AIR_CLUSTER_R / (spd * h) : 0.f;
-	float N1 = N - lostIn - crossN - ftrN;
+	const float missN = (loadS > 0.f) ? 0.5f * gNaMissN : 0.f;
+	float N1 = N - lostIn - crossN - ftrN - missN;
 	N1 = (N1 > 0.f) ? N1 : 0.f;
 	if (race2 && (N1 > 0.f)) {
 		const float Ht = c.aaH * A / c.aaT;
@@ -819,7 +868,7 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 			killF = N1 * dps1 * loadS / c.hp;
 			killF = (killF > 1.f) ? 1.f : killF;
 			tk = TUNE_AIR_CLUSTER_R / spd;
-			lostT = ftrN;
+			lostT = ftrN + missN;
 		}
 	} else if ((N1 > 0.f) && (dps1 > 0.f) && (c.hp > 0.f)) {
 		if (A <= 0.f) {
@@ -880,6 +929,7 @@ float NaEval(const NaCand@ c, float pathAAx, float ftrA, int n, float h, float d
 	if (res !is null) {
 		res.at = c.at; res.v = c.v; res.hp = c.hp; res.n = c.n; res.aaT = c.aaT; res.army = c.army;
 		res.aaPath = pathAAx; res.aaFtr = ftrA; res.flyS = flyS; res.killS = tk;
+		res.tollN = (h > 0.f) ? 2.f * (pathD / h + crossN + ftrN) : 0.f;
 		res.killF = killF; res.lossN = lossN; res.lossM = lossN * cost1;
 		res.netM = got - lossN * cost1;
 		res.lostIn = lostIn; res.wingN = N;
@@ -1156,6 +1206,7 @@ int NaDecide(int kind, const string why)
 	gNaObsDmg = (kind == 0) ? ObsDmg(DominantBomberDef()) : -1.f;
 	gNaObsLost = (kind == 0) ? ObsLost(DominantBomberDef()) : -1.f;
 	gNaVolS = (kind == 0) ? VolSec(DominantBomberDef()) : 0.f;
+	gNaMissN = (kind == 0) ? MissN() : 0.f;
 	if ((kind == 0) && (ai.GetTunable("apex_air_aa_unlock", TUNE_AIR_AA_UNLOCK) > 0.f))
 		NaAACands(cs, r, ctr, n, h, dps1, cost1, spd, obs);
 	if (kind == 0)
@@ -1375,6 +1426,7 @@ void NaBind(int kind, int chosen, NaPrice@ best, bool have, const string why, fl
 			gNaCellAt = best.at;
 			gNaCellOn = true;
 			gStrikeAA = best.aaT;
+			gRunToll = best.tollN;
 		}
 		Release("nnair " + why + " net=" + int(best.netM) + " killF=" + Market::NnF(best.killF, 2)
 			+ " lossN=" + Market::NnF(best.lossN, 1) + " aaPath=" + int(best.aaPath)
@@ -1808,6 +1860,7 @@ void NaDemandStep()
 		gNaObsDmg = ObsDmg(d);
 		gNaObsLost = ObsLost(d);
 		gNaVolS = VolSec(d);
+		gNaMissN = MissN();
 		const float mass = float(ScaledBombers());
 		const float hd = Catalog::gHealth[d];
 		float tollBest = 0.f;
