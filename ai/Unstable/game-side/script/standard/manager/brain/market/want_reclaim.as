@@ -378,7 +378,7 @@ void NanoReclaimAssist()
 			plotSent += ai.TurretsReclaim(po[i], int((30.f + Catalog::gBuildTime[int(po[i].circuitDef.id)] / 200.f)
 					* float(SECOND)), int(po.length()));
 	}
-	int obsSent = 0, obsTgt = 0;
+	int obsSent = 0, obsTgt = 0, obsNano = 0;
 	if (sent < NANO_SEND_MAX) {
 		float idle = ConvCapE() - ConvUseE() - ClaimedConvE();
 		const float ePM = EPrice();
@@ -426,6 +426,18 @@ void NanoReclaimAssist()
 				continue;
 			obs.insertLast(g);
 		}
+		// ...AND BASIC TURRETS WHOSE WORK THE DENSER ONES STANDING ALREADY CARRY
+		for (uint i = 0; (i < gOwnNano.length()) && (obs.length() < OBS_PASS_MAX); ++i) {
+			CCircuitUnit@ nt = gOwnNano[i];
+			if ((nt is null) || (nt.circuitDef is null) || ReclaimClaimed(nt.id, nt.id) || InLiftJob(nt))
+				continue;
+			const int d = int(nt.circuitDef.id);
+			if (PnBuysDef(d) || BuiltYoung(nt) || !LatheObsoleteOnArrival(d)
+				|| (DenserLatheStandingBP(d) < BusyNanoBP() + Catalog::gBuildPower[d]) || (RetireGain(nt, d, ePM, hz) <= 0.f))
+				continue;
+			obs.insertLast(nt);
+			++obsNano;
+		}
 		for (uint i = 0; i < obs.length(); ++i) {
 			const int d = int(obs[i].circuitDef.id);
 			const int k = ai.TurretsReclaim(obs[i], int((30.f + Catalog::gBuildTime[d] / 200.f) * float(SECOND)),
@@ -436,8 +448,8 @@ void NanoReclaimAssist()
 			++obsTgt;
 		}
 	}
-	if ((sent > 0) || (plotSent > 0))
-		AiLog("apex: nano-assist reclaim x" + sent + " pen=" + penSent + " obsolete=" + obsTgt + "/" + obsSent + " plot=" + plotSent);
+	if ((sent > 0) || (plotSent > 0) || (obsNano > 0))
+		AiLog("apex: nano-assist reclaim x" + sent + " pen=" + penSent + " obsolete=" + obsTgt + "/" + obsSent + " nanos=" + obsNano + " plot=" + plotSent);
 }
 
 // TURRETS HELP THE MEX UPGRADE (his 10-19: "nano turrets still prefer helping make another T2 con or army unit
@@ -616,7 +628,9 @@ float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.
 	// The build side charges a converter its BlastCollateralM; standing, it
 	// still carries that expected loss, and retiring it stops the bill.
 	// METAL HANDED BACK TO A BANK THAT SPILLS BUYS NOTHING, and all of it counts where metal is what we are short of
-	return (Catalog::gCostM[d] * (1.f - MFullW()) + SpaceRentM(at, cells) + room
+	// ...but a body gone gives the lagging host its frame time back whatever the bank (gUkPrice, 0 while it keeps up): on
+	// full banks 274 basic turrets the advanced ones already covered were worth 0 each to retire, and stood to the end
+	return (Catalog::gCostM[d] * (1.f - MFullW()) + SpaceRentM(at, cells) + room + gUkPrice
 				+ RetireBlastM(tgt, d, at) - lostM) / hz
 			+ upside
 			- trickle;
