@@ -4987,7 +4987,7 @@ void PnPrune()
 // from the plan as it stands (PlannerAssign); the first round runs whole so the opening has a plan.
 // a slice every PN_SLICE_EVERY frames: the economy's per-frame totals a price reads are taken once per slice and shared by
 // the spots priced in it (one spot a frame paid them for every spot, 0.3 ms each)
-const double PN_SLICE_US = 3000.0;
+const double PN_SLICE_US = 2350.0;
 const int PN_SLICE_EVERY = 10;
 int gPnRound = 0;
 int gPnRoundAt = -100000;
