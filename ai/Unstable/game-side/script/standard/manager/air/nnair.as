@@ -1445,6 +1445,7 @@ void NaBind(int kind, int chosen, NaPrice@ best, bool have, const string why, fl
 			gNaCellAt = best.at;
 			gNaCellOn = true;
 			gStrikeAA = best.aaT;
+			ScoreRun();
 			gRunToll = best.tollN;
 		}
 		Release("nnair " + why + " net=" + int(best.netM) + " killF=" + Market::NnF(best.killF, 2)

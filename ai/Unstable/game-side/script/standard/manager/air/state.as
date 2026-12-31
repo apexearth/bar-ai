@@ -1170,6 +1170,15 @@ void SettleStrike()
 		return;
 	if ((gRunDef < 0) || (ai.frame < gRunSettleAt))
 		return;
+	ScoreRun();
+}
+
+// Also called as the next wave leaves: its launch takes over the run's roster and toll, and a wing spent inside the
+// settle window was never scored, so the worst runs taught nothing.
+void ScoreRun()
+{
+	if (gRunDef < 0)
+		return;
 	const int sent = gRunSent;
 	const int d = gRunDef;
 	gRunDef = -1;

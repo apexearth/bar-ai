@@ -354,6 +354,7 @@ void Intercept()
 void Release(const string& in why)
 {
 	gStrike = true;
+	ScoreRun();
 	BuildWave();
 	// A frame is not a bomber: a wave of none ends on the next tick and is
 	// released again, every few seconds.
