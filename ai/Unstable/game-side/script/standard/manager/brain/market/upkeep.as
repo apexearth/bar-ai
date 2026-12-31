@@ -96,7 +96,9 @@ void UpkeepTick()
 	if (gUkRho > 0.99f)
 		gUkRho = 0.99f;
 	gUkBody = (nT > 0) ? mT / float(nT) : 0.f;
-	gUkPrice = gUkLag * gUkBody / (1.f - gUkRho);
+	// what one body fewer gives back is its part of the load the bodies are: with ten standing it is nothing, and priced
+	// at their mean metal (the commanders') every early building cost 2,700 more on a host slow from the start
+	gUkPrice = gUkLag * gUkBody * gUkRho / (1.f - gUkRho);
 	UpkeepLog();
 }
 
