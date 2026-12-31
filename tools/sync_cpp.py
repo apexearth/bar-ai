@@ -123,7 +123,7 @@ def do_apply() -> None:
             print(f"  SKIP   {rel}  (no such path in vendor)")
             continue
         if not dst.exists() or not filecmp.cmp(src, dst, shallow=False):
-            # copyfile, not copy2: with the edit's own mtime ninja takes an object built since then as up to date (S60)
+            # copyfile, not copy2: with the edit's own mtime ninja takes an object built since then as up to date (S70)
             shutil.copyfile(src, dst)
             print(f"  write  {rel}")
     print(f"{len(names)} files applied to vendor")
