@@ -426,7 +426,12 @@ void NanoReclaimAssist()
 				continue;
 			obs.insertLast(g);
 		}
-		// ...AND BASIC TURRETS WHOSE WORK THE DENSER ONES STANDING ALREADY CARRY
+		// ...AND BASIC TURRETS PAST WHAT THE INCOME CAN FEED. Asked instead whether the denser ones carry every turret with
+		// a job in reach, it never fired: in a packed base that is all of them, 250 basic and 115 advanced on one seat
+		float standBP = 0.f;
+		for (uint i = 0; (gUkPrice > 0.f) && (i < gOwnNanoBP.length()); ++i)
+			standBP += gOwnNanoBP[i];
+		const float fedBP = Eco::MInc() * (80.f / 7.f);
 		float goneBP = 0.f;   // this pass's own victims carry nothing
 		for (uint i = 0; (gUkPrice > 0.f) && (i < gOwnNano.length()) && (obs.length() < OBS_PASS_MAX); ++i) {
 			CCircuitUnit@ nt = gOwnNano[i];
@@ -434,7 +439,7 @@ void NanoReclaimAssist()
 				continue;
 			const int d = int(nt.circuitDef.id);
 			if (PnBuysDef(d) || BuiltYoung(nt) || !LatheObsoleteOnArrival(d)
-				|| (DenserLatheStandingBP(d) < BusyNanoBP() + goneBP + Catalog::gBuildPower[d]) || (RetireGain(nt, d, ePM, hz) <= 0.f))
+				|| (standBP - goneBP - Catalog::gBuildPower[d] < fedBP) || (RetireGain(nt, d, ePM, hz) <= 0.f))
 				continue;
 			obs.insertLast(nt);
 			goneBP += Catalog::gBuildPower[d];
@@ -451,7 +456,7 @@ void NanoReclaimAssist()
 		}
 	}
 	if ((sent > 0) || (plotSent > 0) || (obsNano > 0))
-		AiLog("apex: nano-assist reclaim x" + sent + " pen=" + penSent + " obsolete=" + obsTgt + "/" + obsSent + " nanos=" + obsNano + " plot=" + plotSent);
+		AiLog("apex: nano-assist reclaim x" + sent + " pen=" + penSent + " obsolete=" + obsTgt + "/" + obsSent + " nanos=" + obsNano + " t=" + ai.teamId + " plot=" + plotSent);
 }
 
 // TURRETS HELP THE MEX UPGRADE (his 10-19: "nano turrets still prefer helping make another T2 con or army unit
