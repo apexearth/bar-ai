@@ -1030,7 +1030,9 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 	scoreAirDps = std::max(0.f, rawAirDps - sweepLossAir);
 	defThrDmg = pwrDmg = sqrtf(dps) * std::pow(dmg, 0.25f) * THREAT_MOD;
 	defThreat = power = defThrDmg * sqrtf(health + maxShield * SHIELD_MOD);
-	airThrDmg = sqrtf(airDps) * std::pow(airDmg, 0.25f) * THREAT_MOD;
+	// Without the manual-fire weapons: a D-gun hits nothing that flies, and counted here it kept every air raid off
+	// commanders.
+	airThrDmg = sqrtf(rawAirDps) * std::pow(rawAirDmg, 0.25f) * THREAT_MOD;
 	surfThrDmg = sqrtf(surfDps) * std::pow(surfDmg, 0.25f) * THREAT_MOD;
 	waterThrDmg = sqrtf(waterDps) * std::pow(waterDmg, 0.25f) * THREAT_MOD;
 #if 0
@@ -1200,6 +1202,7 @@ void CCircuitDef::SetRange(RangeType type, float range)
 	}
 }
 
+// The air layer keeps its own value: this raises what a D-gun does to ground units (the com and Behemoth berths).
 void CCircuitDef::SetThreatKernel(float thrDmg)
 {
 	// TODO: Asserts >= 0?
@@ -1209,7 +1212,6 @@ void CCircuitDef::SetThreatKernel(float thrDmg)
 		waterThrDmg = thrDmg * waterThrMod;
 	} else {
 		const float orgDefThrDmg = defThrDmg / defThrMod;
-		airThrDmg = thrDmg * (airThrDmg / orgDefThrDmg);
 		surfThrDmg = thrDmg * (surfThrDmg / orgDefThrDmg);
 		waterThrDmg = thrDmg * (waterThrDmg / orgDefThrDmg);
 	}
