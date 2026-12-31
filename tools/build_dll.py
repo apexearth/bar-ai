@@ -93,7 +93,8 @@ def main():
     started = time.time()
 
     cwd = win(ENGINE)
-    cmd = ["docker", "run", "--rm",
+    cpus = os.environ.get("BARAI_BUILD_CPUS")   # a game is running: leave it the rest
+    cmd = ["docker", "run", "--rm", *(["--cpus", cpus, "--cpu-shares", "128"] if cpus else []),
            "-v", "%s:/build/src:ro" % cwd,
            "-v", "%s\\.cache\\ccache-amd64-windows:/build/cache" % cwd,
            "-v", "%s:/build/out" % win(BUILD_OUT),
