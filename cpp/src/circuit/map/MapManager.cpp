@@ -315,6 +315,12 @@ bool CMapManager::IsUpdating() const
 	return threatMap->IsUpdating() || inflMap->IsUpdating();
 }
 
+void CMapManager::DropUpdate()
+{
+	threatMap->DropUpdate();
+	inflMap->DropUpdate();
+}
+
 bool CMapManager::HostileInLOS(CEnemyUnit* enemy)
 {
 	if (enemy->IsHidden()) {

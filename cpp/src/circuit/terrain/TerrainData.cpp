@@ -690,6 +690,9 @@ bwem::CGridAnalyzer::SConfig CTerrainData::ReadConfig(CCircuitAI* circuit)
 
 void CTerrainData::DelegateAuthority(CCircuitAI* curOwner)
 {
+	if (aiToUpdate <= 0) {  // an area pass still on the old owner's scheduler dies with it
+		isUpdating = false;
+	}
 	for (CCircuitAI* circuit : gameAttribute->GetCircuits()) {
 		if (circuit->IsInitialized() && (circuit != curOwner)) {
 			map = circuit->GetMap();

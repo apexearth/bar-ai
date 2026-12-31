@@ -545,6 +545,7 @@ void CAllyTeam::ApplyAuthority(CCircuitAI* newOwner)
 		kv.second->ResetUnit(newOwner->GetCallback()->WrapUnit(kv.first));
 	}
 	enemyManager->ApplyAuthority(newOwner);
+	mapManager->DropUpdate();
 	for (CCircuitAI* ai : circuit->GetGameAttribute()->GetCircuits()) {
 		// TODO: Is updating oldOwner desired?
 		if (ai->GetAllyTeamId() == circuit->GetAllyTeamId()) {

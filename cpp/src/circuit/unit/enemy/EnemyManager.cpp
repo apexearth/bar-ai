@@ -164,15 +164,8 @@ void CEnemyManager::ApplyAuthority(CCircuitAI* authority)
 {
 	circuit = authority;
 
-	for (auto& kv : enemyUnits) {
-		CEnemyUnit* enemy = kv.second;
-		delete enemy->GetUnit();
-		enemy->unit = WrappUnit::GetInstance(authority->GetSkirmishAIId(), enemy->GetId());
-		if (enemy->GetCircuitDef() != nullptr) {
-			enemy->SetCircuitDef(authority->GetCircuitDef(enemy->GetCircuitDef()->GetId()));
-		}
-	}
-	for (CEnemyUnit* enemy : enemyDying) {
+	// enemyUpdates and not enemyUnits: the dead stay there until the walk deletes them, and the script reads them by index
+	for (CEnemyUnit* enemy : enemyUpdates) {
 		delete enemy->GetUnit();
 		enemy->unit = WrappUnit::GetInstance(authority->GetSkirmishAIId(), enemy->GetId());
 		if (enemy->GetCircuitDef() != nullptr) {
@@ -185,6 +178,14 @@ void CEnemyManager::ApplyAuthority(CCircuitAI* authority)
 			ef->data.cdef = authority->GetCircuitDef(ef->GetCircuitDef()->GetId());
 		}
 	}
+	for (std::vector<SEnemyData>* datas : {&hostileDatas, &peaceDatas}) {
+		for (SEnemyData& data : *datas) {
+			if (data.cdef != nullptr) {
+				data.cdef = authority->GetCircuitDef(data.cdef->GetId());
+			}
+		}
+	}
+	isUpdating = false;  // the running update dies with the old authority's scheduler
 }
 
 CEnemyUnit* CEnemyManager::GetEnemyUnit(ICoreUnit::Id unitId) const

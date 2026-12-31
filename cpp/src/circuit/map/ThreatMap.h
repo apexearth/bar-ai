@@ -40,6 +40,7 @@ public:
 
 	void EnqueueUpdate();
 	bool IsUpdating() const { return isUpdating; }
+	void DropUpdate() { isUpdating = false; }
 
 	void SetEnemyUnitRange(CEnemyUnit* e) const;
 	void SetEnemyUnitThreat(CEnemyUnit* e) const;

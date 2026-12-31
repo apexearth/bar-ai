@@ -972,7 +972,7 @@ private:
 	float perfReachMax = 0.f;
 	uint64_t perfReachRebuildNs = 0;
 	unsigned perfReachRebuilds = 0;
-	CCircuitDef* perfReachMaxDef = nullptr;
+	int perfReachMaxDef = -1;  // def id
 	uint64_t perfOwnSweep = 0;    // own units visited by GetOwn*Near/OfDef
 	unsigned perfOwnCalls = 0;
 	// ...split four ways, because "own" named a helper family, not a helper, and

@@ -98,6 +98,7 @@ public:
 	void PrepareUpdate();
 	void EnqueueUpdate();
 	bool IsUpdating() const;
+	void DropUpdate();
 	bool HostileInLOS(CEnemyUnit* enemy);
 	bool PeaceInLOS(CEnemyUnit* enemy);
 

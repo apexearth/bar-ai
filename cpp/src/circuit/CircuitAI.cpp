@@ -1301,13 +1301,13 @@ int CCircuitAI::Update(int frame)
 		LOG("apex: perf reach worst=%.0f maxReach=%.0f def=%s n=%u rebuildMs=%.1f/%u",
 				(perfReachWorst < std::numeric_limits<float>::max()) ? perfReachWorst : 0.f,
 				perfReachMax,
-				(perfReachMaxDef != nullptr) ? perfReachMaxDef->GetDef()->GetName() : "-",
+				(perfReachMaxDef >= 0) ? GetCircuitDef(perfReachMaxDef)->GetDef()->GetName() : "-",
 				(unsigned)reachCache.size(), perfReachRebuildNs / 1e6, perfReachRebuilds);
 		perfReachRebuildNs = 0;
 		perfReachRebuilds = 0;
 		perfReachWorst = std::numeric_limits<float>::max();
 		perfReachMax = 0.f;
-		perfReachMaxDef = nullptr;
+		perfReachMaxDef = -1;
 		perfFeatSweep = 0; perfFeatCalls = 0;
 		perfReachSweep = 0; perfReachCalls = 0;
 		perfOwnSweep = 0; perfOwnCalls = 0;
@@ -2937,7 +2937,7 @@ void CCircuitAI::RecordFoeRefresh()
 		if ((d == nullptr) || !d->IsAttacker() || d->IsRoleBuilder()) {
 			continue;
 		}
-		byDef[d] += d->GetCostM();
+		byDef[GetCircuitDef(d->GetId())] += d->GetCostM();  // our own def: theirs dies with the ally that made it
 	}
 	recFoe.assign(byDef.begin(), byDef.end());
 	recFoeTotal = .0f;
@@ -4393,7 +4393,7 @@ void CCircuitAI::RebuildReachCache()
 		}
 		if (reach > perfReachMax) {
 			perfReachMax = reach;
-			perfReachMaxDef = edef;
+			perfReachMaxDef = edef->GetId();
 		}
 		const springai::AIFloat3& p = e->GetPos();
 		reachCache.push_back({p.x, p.z, reach, edef->GetSpeed(), edef->GetAutoShellSpeed(rt),
