@@ -427,15 +427,17 @@ void NanoReclaimAssist()
 			obs.insertLast(g);
 		}
 		// ...AND BASIC TURRETS WHOSE WORK THE DENSER ONES STANDING ALREADY CARRY
-		for (uint i = 0; (i < gOwnNano.length()) && (obs.length() < OBS_PASS_MAX); ++i) {
+		float goneBP = 0.f;   // this pass's own victims carry nothing
+		for (uint i = 0; (gUkPrice > 0.f) && (i < gOwnNano.length()) && (obs.length() < OBS_PASS_MAX); ++i) {
 			CCircuitUnit@ nt = gOwnNano[i];
 			if ((nt is null) || (nt.circuitDef is null) || ReclaimClaimed(nt.id, nt.id) || InLiftJob(nt))
 				continue;
 			const int d = int(nt.circuitDef.id);
 			if (PnBuysDef(d) || BuiltYoung(nt) || !LatheObsoleteOnArrival(d)
-				|| (DenserLatheStandingBP(d) < BusyNanoBP() + Catalog::gBuildPower[d]) || (RetireGain(nt, d, ePM, hz) <= 0.f))
+				|| (DenserLatheStandingBP(d) < BusyNanoBP() + goneBP + Catalog::gBuildPower[d]) || (RetireGain(nt, d, ePM, hz) <= 0.f))
 				continue;
 			obs.insertLast(nt);
+			goneBP += Catalog::gBuildPower[d];
 			++obsNano;
 		}
 		for (uint i = 0; i < obs.length(); ++i) {

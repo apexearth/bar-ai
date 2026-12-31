@@ -64,9 +64,15 @@ void ScrapIdleUnits()
 		if ((nu is null) || (nu.circuitDef is null) || InLiftJob(nu))
 			continue;
 		const float cost = Catalog::gCostM[int(nu.circuitDef.id)];
-		const float idleS = float(ai.frame - gOwnNanoWorkAt[i]) / float(SECOND);
-		if ((cost * back + gUkPrice) * idleS > cost * (idleS + hz))
-			eat.insertLast(nu);
+		// the clock is read once in ten passes (LiftSample), and an order still on its way to a lagging host reads as no
+		// work: neither is idle time. At full lag a turret that never stopped working came up between two reads
+		const float idleS = float(ai.frame - gOwnNanoWorkAt[i]) / float(SECOND) - 10.f * float(Perf::Stretch())
+				- ai.GetOrderLagSec();
+		if ((idleS <= 0.f) || ((cost * back + gUkPrice) * idleS <= cost * (idleS + hz)))
+			continue;
+		if (BuiltYoung(nu) || ReclaimClaimed(nu.id, nu.id) || (ai.GetResUse(nu, false) > 0.f) || (ai.LatheJobRate(nu) != 0.f))
+			continue;
+		eat.insertLast(nu);
 	}
 	for (uint k = 0; k < gSiId.length(); ) {
 		if (gSiSeen[k] == ai.frame) {

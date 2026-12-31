@@ -3560,7 +3560,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				++gCfHand;
 			else if (!FloorUnderCap(d))
 				++gCfCap;
-			else if (!UpkeepFloorPasses(d, fac, slot))
+			else if ((ConsOwnedAny() + ConsInFlightAny() > 0) && !UpkeepFloorPasses(d, fac, slot))
 				++gCfUpk;
 			else if (!Brain::BudgetHoldPasses(Brain::BDH_CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97))
 				++gCfHold;
@@ -3592,7 +3592,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		const bool ceilOpen = ceilBare ? (CeilingPendAny() == 0)
 				: (!foeOutguns && !ftrOwed && HandIsBest(d, true) && (CeilingConsInFlight() == 0));
 		if ((ceilNeed > 0) && ReachesCeiling(d) && (ai.frame >= gNextT2SkipLog)) {
-			const bool upk = UpkeepFloorPasses(d, fac, slot);
+			const bool upk = ceilBare || UpkeepFloorPasses(d, fac, slot);
 			const bool cap = FloorUnderCap(d);
 			const bool hold = Brain::BudgetHoldPasses(Brain::BDH_T2CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97);
 			if (!ceilOpen || !(cap || ceilBare) || !upk || !hold) {
@@ -3606,7 +3606,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 		}
 		// The fleet cap pools every flyer, T1 air cons too: a seat full of them could never order its first T2 air con.
-		if ((ceilNeed > 0) && ceilOpen && ReachesCeiling(d) && (ceilBare || FloorUnderCap(d)) && UpkeepFloorPasses(d, fac, slot)
+		if ((ceilNeed > 0) && ceilOpen && ReachesCeiling(d) && (ceilBare || (FloorUnderCap(d) && UpkeepFloorPasses(d, fac, slot)))
 			&& Brain::BudgetHoldPasses(Brain::BDH_T2CON, Brain::BUILDPOWER, uint(fac.id) + uint(slot) * 97)) {
 			AiLog("apex: decide t=" + ai.teamId + " " + fac.circuitDef.GetName()
 				+ " #" + fac.id + " -> produce:" + Catalog::Def(d).GetName()

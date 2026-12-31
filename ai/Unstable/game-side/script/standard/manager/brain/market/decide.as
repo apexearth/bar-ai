@@ -676,6 +676,11 @@ void ElecSpend(double us)
 	if (us > 0.0) {
 		gElecSpentUs += us;
 		gElecCredit -= us;
+		// a second of the budget is the most that is owed: a planner's debt run up while the game still kept its speed
+		// stood every constructor of a seat still for 2-5 minutes once the speed fell
+		const double most = 30.0 * ElecFrameUs();
+		if (gElecCredit < -most)
+			gElecCredit = -most;
 	}
 }
 
