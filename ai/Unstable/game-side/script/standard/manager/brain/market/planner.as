@@ -2836,10 +2836,6 @@ float PnStartFed(PnProj@ p, float myBP, float s)
 		if (fN < fE)
 			fE = fN;
 	}
-	// ...and on a lagging host one more basic body is worth the build power the income has left for it: 250 stood on a
-	// seat that could feed 85, with one more started every few minutes
-	if ((p.w.kind == WK_NANO) && (gUkPrice > 0.f) && LatheObsoleteOnArrival(d))
-		s *= LatheFedShare();
 	const float f = (fM < fE) ? fM : fE;
 	const float over = (p.sv > 0.f) ? (1.f - PnDisplacedSv(myBP) / p.sv) : 0.f;
 	return s * (f + (1.f - f) * ((over > 0.f) ? over : 0.f));

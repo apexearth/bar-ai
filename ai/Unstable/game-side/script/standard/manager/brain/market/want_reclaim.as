@@ -426,19 +426,15 @@ void NanoReclaimAssist()
 				continue;
 			obs.insertLast(g);
 		}
-		// ...AND BASIC TURRETS PAST WHAT THE INCOME CAN FEED. Asked instead whether the denser ones carry every turret with
-		// a job in reach, it never fired: in a packed base that is all of them, 250 basic and 115 advanced on one seat
-		LatheFedFill();
-		const float standBP = gLfStand, fedBP = gLfFed;
+		// ...AND BASIC TURRETS WHOSE WORK THE DENSER ONES STANDING ALREADY CARRY
 		float goneBP = 0.f;   // this pass's own victims carry nothing
 		for (uint i = 0; (gUkPrice > 0.f) && (i < gOwnNano.length()) && (obs.length() < OBS_PASS_MAX); ++i) {
 			CCircuitUnit@ nt = gOwnNano[i];
 			if ((nt is null) || (nt.circuitDef is null) || ReclaimClaimed(nt.id, nt.id) || InLiftJob(nt))
 				continue;
 			const int d = int(nt.circuitDef.id);
-			// (not PnBuysDef: the plan starts one more somewhere every few minutes, and none was ever retired)
-			if (BuiltYoung(nt) || !LatheObsoleteOnArrival(d)
-				|| (standBP - goneBP - Catalog::gBuildPower[d] < fedBP) || (RetireGain(nt, d, ePM, hz) <= 0.f))
+			if (PnBuysDef(d) || BuiltYoung(nt) || !LatheObsoleteOnArrival(d)
+				|| (DenserLatheStandingBP(d) < BusyNanoBP() + goneBP + Catalog::gBuildPower[d]) || (RetireGain(nt, d, ePM, hz) <= 0.f))
 				continue;
 			obs.insertLast(nt);
 			goneBP += Catalog::gBuildPower[d];
@@ -455,7 +451,7 @@ void NanoReclaimAssist()
 		}
 	}
 	if ((sent > 0) || (plotSent > 0) || (obsNano > 0))
-		AiLog("apex: nano-assist reclaim x" + sent + " pen=" + penSent + " obsolete=" + obsTgt + "/" + obsSent + " nanos=" + obsNano + " t=" + ai.teamId + " plot=" + plotSent);
+		AiLog("apex: nano-assist reclaim x" + sent + " pen=" + penSent + " obsolete=" + obsTgt + "/" + obsSent + " nanos=" + obsNano + " plot=" + plotSent);
 }
 
 // TURRETS HELP THE MEX UPGRADE (his 10-19: "nano turrets still prefer helping make another T2 con or army unit
@@ -566,43 +562,6 @@ float ReclaimHandMul(CCircuitUnit@ unit)
 
 // lostM: metal the victim's output would have made before its replacement
 // stands -- a one-shot, amortized like the refund.
-// THE BUILD POWER THE INCOME CAN SPEND, against what stands: metal per build power is that of the thinnest line we run
-// (a gantry's units take twice the lathe per metal a lab's do). A turret past it lathes nothing.
-int gLfAt = -1;
-float gLfStand = 0.f, gLfFed = 0.f;
-void LatheFedFill()
-{
-	if (gLfAt == ai.frame)
-		return;
-	gLfAt = ai.frame;
-	gLfStand = 0.f;
-	for (uint i = 0; i < gOwnNanoBP.length(); ++i)
-		gLfStand += gOwnNanoBP[i];
-	float dens = 7.f / 80.f;
-	for (uint i = 0; i < Factory::gFacUnits.length(); ++i) {
-		CCircuitUnit@ f = Factory::gFacUnits[i];
-		if ((f is null) || (f.circuitDef is null))
-			continue;
-		const float q = LineDensityOf(int(f.circuitDef.id));
-		if ((q > 0.f) && (q < dens))
-			dens = q;
-	}
-	gLfFed = Eco::MInc() / dens;
-}
-
-bool LatheUnfed(int d)
-{
-	LatheFedFill();
-	return (LatheCellBP(d) > 0.f) && (gLfStand - Catalog::gBuildPower[d] >= gLfFed);
-}
-
-// The part of one more turret's build power the income can feed.
-float LatheFedShare()
-{
-	LatheFedFill();
-	return (gLfStand > gLfFed) ? gLfFed / gLfStand : 1.f;
-}
-
 float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.f)
 {
 	const int cells = (Catalog::gAreaCells[d] > 0) ? Catalog::gAreaCells[d] : 1;
@@ -667,7 +626,7 @@ float RetireGain(CCircuitUnit@ tgt, int d, float ePM, float hz, float lostM = 0.
 	// from 567 to 480 metal a second (plansync26, 8 games)
 	const float trickle = Catalog::gMakeE[d] * ePM
 			+ (dwarfed ? 0.f : (Catalog::gConvCapacity[d] * Catalog::gConvRatio[d]   // the metal it converts
-				+ ((gUkPrice > 0.f) && LatheUnfed(d) ? 0.f : LatheCellBP(d) * float(cells) * (7.f / 80.f))));
+				+ LatheCellBP(d) * float(cells) * (7.f / 80.f)));
 	// The build side charges a converter its BlastCollateralM; standing, it
 	// still carries that expected loss, and retiring it stops the bill.
 	// METAL HANDED BACK TO A BANK THAT SPILLS BUYS NOTHING, and all of it counts where metal is what we are short of
