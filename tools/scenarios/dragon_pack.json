@@ -1,0 +1,108 @@
+{
+  "about": "8 Epic Dragons spread over our front, a ground army and turrets worth more than any one of them before their base, AA on one side only",
+  "passes": "they gather and go in together, by the side with no AA: 6 of their eco buildings die and half the Dragons live",
+  "map": "Geyser Plains",
+  "seconds": 300,
+  "sides": "Cortex,Armada",
+  "units": [
+    {
+      "side": 1,
+      "def": "armlab",
+      "n": 1,
+      "at": [
+        "s1",
+        0,
+        0
+      ],
+      "order": "ai"
+    },
+    {
+      "side": 1,
+      "def": "armmex",
+      "n": 6,
+      "at": [
+        "s1",
+        250,
+        0
+      ],
+      "spacing": 150,
+      "order": "ai"
+    },
+    {
+      "side": 1,
+      "def": "armadvsol",
+      "n": 6,
+      "at": [
+        "s1",
+        100,
+        250
+      ],
+      "spacing": 120,
+      "order": "ai"
+    },
+    {
+      "side": 0,
+      "def": "corcrwt4",
+      "n": 8,
+      "at": [
+        "s0",
+        0,
+        0
+      ],
+      "spacing": 1300,
+      "order": "ai"
+    },
+    {
+      "side": 1,
+      "def": "armbull",
+      "n": 14,
+      "at": [
+        "c",
+        400,
+        0
+      ],
+      "spacing": 90,
+      "order": "ai"
+    },
+    {
+      "side": 1,
+      "def": "armguard",
+      "n": 4,
+      "at": [
+        "c",
+        600,
+        0
+      ],
+      "spacing": 200,
+      "order": "ai"
+    },
+    {
+      "side": 1,
+      "def": "armflak",
+      "n": 4,
+      "at": [
+        "c",
+        600,
+        600
+      ],
+      "spacing": 150,
+      "order": "ai"
+    }
+  ],
+  "expect": [
+    {
+      "killed:armmex": [
+        ">=",
+        3
+      ],
+      "killed:armadvsol": [
+        ">=",
+        3
+      ],
+      "lost:corcrwt4": [
+        "<=",
+        4
+      ]
+    }
+  ]
+}

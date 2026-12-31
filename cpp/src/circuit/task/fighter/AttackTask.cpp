@@ -69,8 +69,11 @@ bool CAttackTask::CanAssignTo(CCircuitUnit* unit) const
 	}
 
 	const int frame = manager->GetCircuit()->GetLastFrame();
+	// 1000 is a walk; aircraft are bounded by the flight time (CheckMergeTask) alone: at the walkers' distance 23 Epic
+	// Dragons over one front were 23 squads, each too weak for what they met
+	const bool bothFly = leader->GetCircuitDef()->IsAbleToFly() && unit->GetCircuitDef()->IsAbleToFly();
 	const float mergeR = 1000.f * std::max(1.f, manager->GetCircuit()->GetMilitaryManager()->GetSplitMul());
-	if (leader->GetPos(frame).SqDistance2D(unit->GetPos(frame)) > SQUARE(mergeR)) {
+	if (!bothFly && (leader->GetPos(frame).SqDistance2D(unit->GetPos(frame)) > SQUARE(mergeR))) {
 		return false;
 	}
 	if (!IsStockTask()
