@@ -57,9 +57,14 @@ void StuckDrop(uint i)
 
 void UpdateStuckBuilds()
 {
-	const float secs = ai.GetTunable("apex_stuck_secs", TUNE_STUCK_SECS);
+	float secs = ai.GetTunable("apex_stuck_secs", TUNE_STUCK_SECS);
 	if (secs <= 0.f)
 		return;
+	// no order can have arrived sooner than the lag: at 40 s every new job was read as stuck before its order landed
+	float lagS = ai.GetOrderLagSec();
+	if (lagS <= 2.f)
+		lagS = 0.f;
+	secs += lagS;
 	const uint n = gWorkers.length();
 	if (n == 0)
 		return;
@@ -152,8 +157,8 @@ void UpdateStuckBuilds()
 		// The order-lag verdict only hurries the 30 s stuck rule; it never
 		// undercuts a third of it. At 2 s it beat the engine to the order.
 		int deadWait = 3 * gOrderLagMax;
-		if (deadWait < int(secs * float(SECOND)) / 3)
-			deadWait = int(secs * float(SECOND)) / 3;
+		if (deadWait < int((lagS + (secs - lagS) / 3.f) * float(SECOND)))
+			deadWait = int((lagS + (secs - lagS) / 3.f) * float(SECOND));
 		// No verdict before the lag has been measured once: the 2 s floor
 		// fired before any order could arrive, aborting the lab 13 times in
 		// a row -- and each abort kept the lag from ever being learned.

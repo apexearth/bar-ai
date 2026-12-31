@@ -700,6 +700,16 @@ void ElecSpendRest(double totalUs)
 	ElecSpend(rest);
 }
 
+// The planner's hands spend the same budget: outside it, a seat ran 13 s of debt up and 1.4 ms a frame at 0.71x
+int gElecOwed = 0;
+bool ElecOwes()
+{
+	if (!Perf::HostShort())
+		return false;
+	ElecFrameRoll();
+	return gElecCredit <= 0.0;
+}
+
 bool ElecAfford(int step)
 {
 	ElecFrameRoll();
@@ -1799,7 +1809,7 @@ void ElecLog()
 		+ " worstWaitS=" + formatFloat(float(gElecWorstWait) / float(SECOND), "", 0, 2)
 		+ " revisitS=" + formatFloat(gRevisitEma / float(SECOND), "", 0, 2)
 		+ " sliceUs=" + int(ElecFrameUs()) + " needUs=" + int(ElecSliceUs())
-		+ " credit=" + int(gElecCredit)
+		+ " credit=" + int(gElecCredit) + " owed=" + gElecOwed
 		+ " lagSev=" + formatFloat(Perf::LagSeverity(), "", 0, 1)
 		+ " keep=" + gKeepMin + " offCrew=" + gOffCrewMin
 		+ " mexLoss=" + formatFloat(MexLossShare(), "", 0, 2) + " covPicked=" + gCovPicked
@@ -2279,6 +2289,10 @@ IUnitTask@ Decide(CCircuitUnit@ unit)
 	EcoSeatStat();
 	ProdBrainStat();
 	gElecCallUs = 0.0;
+	if (!unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask) && ElecOwes()) {
+		++gElecOwed;
+		return null;
+	}
 	// A unit whose task keeps dying young re-enters every frame; 2s per
 	// unit caps the global decide rate without touching legit elections
 	// (a successful decide holds its task far longer than this).

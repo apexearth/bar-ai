@@ -285,6 +285,8 @@ public:
 	// apex: how late our orders land, sampled by CMoveAction (sent -> in the unit's queue), smoothed; 0 until measured
 	void NoteOrderLag(int frames);
 	float GetOrderLagSec() const { return orderLagF / FRAMES_PER_SEC; }
+	// frames, 0 under the probe's own cadence
+	int GetRealOrderLag() const { return (GetOrderLagSec() > ORDER_LAG_REAL_S) ? int(orderLagF) : 0; }
 	int GetOrderLagN() const { return orderLagN; }
 	// the script's TUNE_X constants, as the default of apex_x for every C++ read (tunables.as is the one config)
 	void SetScriptDefaults(std::unordered_map<std::string, float>&& defs);

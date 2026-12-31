@@ -263,6 +263,7 @@ public:
 	// apex: the move actually sent (after formation and reach) and its frame, for the order-lag probe
 	const springai::AIFloat3& GetMoveSentPos() const { return moveSentPos; }
 	int GetMoveSentAt() const { return moveSentAt; }
+	int LandedTimeout(int timeout) const;
 	void CmdRepeat(bool repeat, short options = 0, int timeout = INT_MAX);
 	void CmdJumpTo(const springai::AIFloat3& pos, short options = 0, int timeout = INT_MAX);
 	void CmdFightTo(const springai::AIFloat3& pos, short options = 0, int timeout = INT_MAX,

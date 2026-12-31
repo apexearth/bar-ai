@@ -64,7 +64,8 @@ void CIdleTask::Update()
 		askFrames = std::max(1.f, manager->GetCircuit()->GetTunable("apex_idle_ask_f", 1.f));
 		settleFrames = (int)manager->GetCircuit()->GetTunable("apex_idle_settle_f", 2.f);
 	}
-	const float IDLE_ASK_FRAMES = askFrames;
+	// an ask costs host time, and its order lands a lag later: a tenth of that lag between asks
+	const float IDLE_ASK_FRAMES = askFrames + 0.1f * manager->GetCircuit()->GetRealOrderLag();
 	const float sz = float(units.size());
 	sliceCredit += std::min(sz / IDLE_ASK_FRAMES, sz / float(TEAM_SLOWUPDATE_RATE * 8) + 1.f);
 	updateSlice = (unsigned int)sliceCredit;

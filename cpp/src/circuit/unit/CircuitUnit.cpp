@@ -256,9 +256,9 @@ void CCircuitUnit::ManualFire(CEnemyInfo* target, int timeout)
 	TRY_UNIT(manager->GetCircuit(), this,
 		if (circuitDef->HasDGun()) {
 			if (target->GetUnit()->IsCloaked()) {  // los-cheat related
-				(CountCmd(6), unit)->DGunPosition(target->GetPos(), UNIT_COMMAND_OPTION_ALT_KEY | UNIT_COMMAND_OPTION_CONTROL_KEY, timeout);
+				(CountCmd(6), unit)->DGunPosition(target->GetPos(), UNIT_COMMAND_OPTION_ALT_KEY | UNIT_COMMAND_OPTION_CONTROL_KEY, LandedTimeout(timeout));
 			} else {
-				(CountCmd(6), unit)->DGun(target->GetUnit(), UNIT_COMMAND_OPTION_ALT_KEY | UNIT_COMMAND_OPTION_CONTROL_KEY, timeout);
+				(CountCmd(6), unit)->DGun(target->GetUnit(), UNIT_COMMAND_OPTION_ALT_KEY | UNIT_COMMAND_OPTION_CONTROL_KEY, LandedTimeout(timeout));
 			}
 		} else {
 			if (circuitDef->IsPlane()) {
@@ -645,6 +645,17 @@ AIFloat3 CCircuitUnit::ReachOrder(const AIFloat3& pos, OrdSrc src)
 	return out;
 }
 
+// An order's life runs from when it lands: at 40 s of lag (hosted 8v8) one good for 60 s from sending had 20 left to
+// walk on, was dropped by the engine on the way, and the job was started over
+int CCircuitUnit::LandedTimeout(int timeout) const
+{
+	if ((timeout == INT_MAX) || (manager == nullptr)) {
+		return timeout;
+	}
+	const int lag = manager->GetCircuit()->GetRealOrderLag();
+	return (timeout > INT_MAX - lag) ? INT_MAX : timeout + lag;
+}
+
 void CCircuitUnit::CmdMoveTo(const AIFloat3& p0, short options, int timeout, OrdSrc src)
 {
 	if ((manager != nullptr) && IsDGunHeld(manager->GetCircuit()->GetLastFrame())) {
@@ -659,7 +670,7 @@ void CCircuitUnit::CmdMoveTo(const AIFloat3& p0, short options, int timeout, Ord
 	NoteSniperOrder(CCircuitDef::SniperOrder::MOVE);
 	moveSentPos = pos;
 	moveSentAt = (manager != nullptr) ? manager->GetCircuit()->GetLastFrame() : -1;
-	(CountCmd(4), unit)->MoveTo(pos, options, timeout);
+	(CountCmd(4), unit)->MoveTo(pos, options, LandedTimeout(timeout));
 //	(CountCmd(9), unit)->ExecuteCustomCommand(CMD_RAW_MOVE, {pos.x, pos.y, pos.z}, options, timeout);
 }
 
@@ -667,7 +678,7 @@ void CCircuitUnit::CmdMoveTo(const AIFloat3& p0, short options, int timeout, Ord
 // without waiting to be handed the next task.
 void CCircuitUnit::CmdRepeat(bool repeat, short options, int timeout)
 {
-	(CountCmd(9), unit)->SetRepeat(repeat, options, timeout);
+	(CountCmd(9), unit)->SetRepeat(repeat, options, LandedTimeout(timeout));
 }
 
 void CCircuitUnit::CmdJumpTo(const AIFloat3& pos, short options, int timeout)
@@ -698,7 +709,7 @@ void CCircuitUnit::CmdFightTo(const AIFloat3& p0, short options, int timeout, Or
 	if (NoteOrder(OrdKind::FIGHT, options, pos, 0, timeout, src)) {
 		return;
 	}
-	(CountCmd(5), unit)->Fight(pos, options, timeout);
+	(CountCmd(5), unit)->Fight(pos, options, LandedTimeout(timeout));
 }
 
 void CCircuitUnit::CmdPatrolTo(const AIFloat3& p0, short options, int timeout)
@@ -711,7 +722,7 @@ void CCircuitUnit::CmdPatrolTo(const AIFloat3& p0, short options, int timeout)
 	if (NoteOrder(OrdKind::PATROL, options, pos, 0, timeout, OrdSrc::PATROL)) {
 		return;
 	}
-	(CountCmd(8), unit)->PatrolTo(pos, options, timeout);
+	(CountCmd(8), unit)->PatrolTo(pos, options, LandedTimeout(timeout));
 }
 
 void CCircuitUnit::CmdAttackGround(const AIFloat3& pos, short options, int timeout)
@@ -727,7 +738,7 @@ void CCircuitUnit::CmdAttackGround(const AIFloat3& pos, short options, int timeo
 	if (NoteOrder(OrdKind::ATTACK, options, pos, -1, timeout, OrdSrc::ATTACK)) {
 		return;
 	}
-	(CountCmd(9), unit)->ExecuteCustomCommand(CMD_ATTACK_GROUND, {pos.x, pos.y, pos.z}, options, timeout);
+	(CountCmd(9), unit)->ExecuteCustomCommand(CMD_ATTACK_GROUND, {pos.x, pos.y, pos.z}, options, LandedTimeout(timeout));
 }
 
 AIFloat3 CCircuitUnit::SniperHoldPos(const AIFloat3& tPos)
@@ -769,7 +780,7 @@ void CCircuitUnit::CmdAttack(CEnemyInfo* enemy, short options, int timeout)
 	if (NoteOrder(OrdKind::ATTACK, options, ZeroVector, enemy->GetId(), timeout, OrdSrc::ATTACK)) {
 		return;
 	}
-	(CountCmd(6), unit)->Attack(enemy->GetUnit(), options, timeout);
+	(CountCmd(6), unit)->Attack(enemy->GetUnit(), options, LandedTimeout(timeout));
 }
 
 void CCircuitUnit::CmdWantedSpeed(float speed)
@@ -784,7 +795,7 @@ void CCircuitUnit::CmdStop(short options, int timeout)
 	if ((manager != nullptr) && IsDGunHeld(manager->GetCircuit()->GetLastFrame())) {
 		return;
 	}
-	(CountCmd(7), unit)->Stop(options, timeout);
+	(CountCmd(7), unit)->Stop(options, LandedTimeout(timeout));
 	// CMD_STOP is one of unit_target_on_the_move's own removal paths (we never
 	// pass ctrl, so ignoreStop is false and it drops the holder outright).
 	if (manager != nullptr) {
@@ -849,7 +860,7 @@ void CCircuitUnit::CmdFireAtRadar(bool state)
 void CCircuitUnit::CmdFindPad(int timeout)
 {
 //	(CountCmd(9), unit)->ExecuteCustomCommand(CMD_FIND_PAD, {}, 0, timeout);
-	(CountCmd(9), unit)->ExecuteCustomCommand(CMD_LAND_AT_AIRBASE, {}, 0, timeout);
+	(CountCmd(9), unit)->ExecuteCustomCommand(CMD_LAND_AT_AIRBASE, {}, 0, LandedTimeout(timeout));
 }
 
 void CCircuitUnit::CmdManualFire(short options, int timeout)
@@ -921,7 +932,7 @@ void CCircuitUnit::CmdRepair(CAllyUnit* target, short options, int timeout)
 	if ((manager != nullptr) && IsDGunHeld(manager->GetCircuit()->GetLastFrame())) {
 		return;
 	}
-	(CountCmd(1), unit)->Repair(target->GetUnit(), options, timeout);
+	(CountCmd(1), unit)->Repair(target->GetUnit(), options, LandedTimeout(timeout));
 	taskState = ETaskState::EXECUTE;
 }
 
@@ -930,7 +941,7 @@ void CCircuitUnit::CmdBuild(CCircuitDef* buildDef, const AIFloat3& buildPos, int
 	if ((manager != nullptr) && IsDGunHeld(manager->GetCircuit()->GetLastFrame())) {
 		return;
 	}
-	(CountCmd(0), unit)->Build(buildDef->GetDef(), buildPos, facing, options, timeout);
+	(CountCmd(0), unit)->Build(buildDef->GetDef(), buildPos, facing, options, LandedTimeout(timeout));
 	taskState = ETaskState::EXECUTE;
 }
 
@@ -939,7 +950,7 @@ void CCircuitUnit::CmdReclaimEnemy(CEnemyInfo* enemy, short options, int timeout
 	if ((manager != nullptr) && IsDGunHeld(manager->GetCircuit()->GetLastFrame())) {
 		return;
 	}
-	(CountCmd(2), unit)->ReclaimUnit(enemy->GetUnit(), options, timeout);
+	(CountCmd(2), unit)->ReclaimUnit(enemy->GetUnit(), options, LandedTimeout(timeout));
 }
 
 void CCircuitUnit::CmdReclaimUnit(CAllyUnit* toReclaim, short options, int timeout)
@@ -947,7 +958,7 @@ void CCircuitUnit::CmdReclaimUnit(CAllyUnit* toReclaim, short options, int timeo
 	if ((manager != nullptr) && IsDGunHeld(manager->GetCircuit()->GetLastFrame())) {
 		return;
 	}
-	(CountCmd(2), unit)->ReclaimUnit(toReclaim->GetUnit(), options, timeout);
+	(CountCmd(2), unit)->ReclaimUnit(toReclaim->GetUnit(), options, LandedTimeout(timeout));
 	taskState = ETaskState::EXECUTE;
 }
 
@@ -956,7 +967,7 @@ void CCircuitUnit::CmdReclaimInArea(const AIFloat3& pos, float radius, short opt
 	if ((manager != nullptr) && IsDGunHeld(manager->GetCircuit()->GetLastFrame())) {
 		return;
 	}
-	(CountCmd(2), unit)->ReclaimInArea(pos, radius, options, timeout);
+	(CountCmd(2), unit)->ReclaimInArea(pos, radius, options, LandedTimeout(timeout));
 }
 
 void CCircuitUnit::CmdResurrectInArea(const AIFloat3& pos, float radius, short options, int timeout)
@@ -964,7 +975,7 @@ void CCircuitUnit::CmdResurrectInArea(const AIFloat3& pos, float radius, short o
 	if ((manager != nullptr) && IsDGunHeld(manager->GetCircuit()->GetLastFrame())) {
 		return;
 	}
-	(CountCmd(2), unit)->ResurrectInArea(pos, radius, options, timeout);
+	(CountCmd(2), unit)->ResurrectInArea(pos, radius, options, LandedTimeout(timeout));
 }
 
 void CCircuitUnit::CmdSetFireState(CCircuitDef::FireT state)
@@ -1142,7 +1153,7 @@ void CCircuitUnit::Guard(CCircuitUnit* target, int timeout)
 {
 	TRY_UNIT(manager->GetCircuit(), this,
 //		(CountCmd(9), unit)->ExecuteCustomCommand(CMD_ORBIT, {(float)target->GetId(), 300.0f}, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
-		(CountCmd(3), unit)->Guard(target->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, timeout);
+		(CountCmd(3), unit)->Guard(target->GetUnit(), UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, LandedTimeout(timeout));
 //		CmdWantedSpeed(NO_SPEED_LIMIT);
 	)
 }

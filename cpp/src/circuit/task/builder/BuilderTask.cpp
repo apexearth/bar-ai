@@ -1316,7 +1316,7 @@ void IBuilderTask::Update(CCircuitUnit* unit)
 				auto it = ordSilent.find(unit);
 				if (it == ordSilent.end()) {
 					ordSilent[unit] = frame;
-				} else if ((frame - it->second >= FRAMES_PER_SEC * 5) && (reexecN[unit] < 3)) {
+				} else if ((frame - it->second >= FRAMES_PER_SEC * 5 + circuit->GetRealOrderLag()) && (reexecN[unit] < 3)) {
 					++reexecN[unit];
 					ordSilent.erase(unit);
 					circuit->LOG("apex: build-resend #%d %s n=%d", unit->GetId(),
