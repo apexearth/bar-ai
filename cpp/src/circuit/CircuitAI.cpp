@@ -1074,6 +1074,15 @@ int CCircuitAI::Update(int frame)
 		UnregisterTeamUnit(unit);
 		garbage.erase(unit);  // NOTE: UnregisterTeamUnit may erase unit
 	}
+	if (!squadLeavers.empty()) {
+		CCircuitUnit* unit = GetTeamUnit(squadLeavers.back());
+		squadLeavers.pop_back();
+		if ((unit != nullptr) && !unit->IsDead() && (unit->GetTask() != nullptr)
+			&& (unit->GetTask()->GetType() == IUnitTask::Type::FIGHTER))
+		{
+			unit->GetTask()->RemoveAssignee(unit);
+		}
+	}
 
 	// apex: a dev gadget that commands some of our units itself (dev_armynet, dev_arena) marks them
 	// disableAiControl and sets the game rules param barai_handsoff; only then is the mark read live (stock reads
@@ -4629,6 +4638,17 @@ void CCircuitAI::GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId)
 	economy->SendUnits(migrants, newTeamId);
 }
 
+// Out of its squad and back to the idle ones at the start of a later frame: the squad asking is in its own update
+void CCircuitAI::LeaveSquad(CCircuitUnit* unit)
+{
+	if (std::find(squadLeavers.begin(), squadLeavers.end(), unit->GetId()) != squadLeavers.end()) {
+		return;
+	}
+	squadLeavers.push_back(unit->GetId());
+	LOG("apex: squad-left-behind t=%i id=%i def=%s metal=%.0f", teamId, unit->GetId(),
+			unit->GetCircuitDef()->GetDef()->GetName(), unit->GetCircuitDef()->GetCostM());
+}
+
 void CCircuitAI::Garbage(CCircuitUnit* unit, const char* reason)
 {
 	// NOTE: Happens because engine can send EVENT_UNIT_FINISHED after EVENT_UNIT_DESTROYED.
@@ -4637,6 +4657,8 @@ void CCircuitAI::Garbage(CCircuitUnit* unit, const char* reason)
 		return;  // given away or destroyed already: a second UnitDestroyed re-counts it
 	}
 	garbage.insert(unit);
+	LOG("apex: unit-dropped t=%i id=%i def=%s metal=%.0f why=%s", teamId, unit->GetId(),
+			unit->GetCircuitDef()->GetDef()->GetName(), unit->GetCircuitDef()->GetCostM(), reason);
 #ifdef DEBUG_LOG
 	LOG("AI: %i | Garbage unit: %i | reason: %s", skirmishAIId, unit->GetId(), reason);
 #endif
