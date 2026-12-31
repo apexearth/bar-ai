@@ -3506,14 +3506,11 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// BOTH SHORT, THE LINE'S TIME IS SPLIT BY HOW SHORT EACH IS (his 12-15): constructors 10% short of their need and
 		// army 20% short of its share get a third and two thirds of the line. Yielding whole to the army share held 10
 		// constructors by minute 10 against the release's 29 while the planner asked for 11-20 (Comet +50).
-		// ...AT THE SHARE THE CONSTRUCTOR HEAD YIELDS TO, after the hands it asks for first (target / v, v cons): the split
-		// dropped both, every first lab turned to army after one constructor, and v0.5.28 stood 29 extractors at minute 4 to
-		// our 16 (Comet 4v4 12-22, its v 5.8-6.8).
-		const float yieldMul = (gConFloorMul > 0.01f) ? gConFloorMul : 0.01f;
-		const float yieldCons = (gConFloorMul > 1.f) ? gConFloorMul : 1.f;
+		// ...from the first unit: with the first 5-7 kept for constructors four labs made 150 metal of army by minute 3 to
+		// v0.5.30's 1,450, and its raiders killed 7 of our constructors by minute 5 to none of theirs (4v4 Comet 12-31).
 		bool shareBehind = false;
-		if ((Brain::gSpentTotal > 1.f) && (float(ConsOwnedAny() + ConsInFlightAny()) >= yieldCons)) {
-			const float tA = Brain::TargetShare(Brain::ARMY) / yieldMul;
+		if ((Brain::gSpentTotal > 1.f)) {
+			const float tA = Brain::TargetShare(Brain::ARMY);
 			const float sA = Brain::ShareOf(Brain::ARMY);
 			const float armyShort = ((tA > 0.f) && (sA < tA)) ? ((tA - sA) / tA) : 0.f;
 			const float held = float(ConsOwnedAny() + ConsInFlightAny());
@@ -3531,7 +3528,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				}
 			}
 		}
-		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || shareBehind);
+		const bool armyBehind = shareBehind || (!handsBare && (foeOutguns || ftrOwed));
 		const bool floorOn = !armyBehind;
 		if (!floorOn && (consNeedA > 0)) {
 			++gConFloorYieldN;
