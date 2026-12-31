@@ -345,12 +345,7 @@ float BudgetHoldKeep(Cat c)
 	if (a <= 1.f)
 		return 1.f;
 	const float m = BudgetHoldMult(c);
-	if (m >= 1.f)
-		return 1.f;
-	// What is held back is the army's only where metal or energy is short; unspent, it buys nothing. Held whole, half the
-	// constructors the plan asked for were refused over 700 metal, 28 stood at minute 8 to v0.5.30's 55 (4v4 Comet)
-	const float shortU = Market::PnShortShare();
-	return 1.f - shortU * (1.f - m / a);
+	return (m < 1.f) ? (m / a) : 1.f;
 }
 
 // A floor or hoist on `path` fires with probability BudgetHoldKeep; seeded like the line's draw.
