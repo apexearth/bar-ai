@@ -1,4 +1,6 @@
 #include <numeric>
+#include <algorithm>
+#include <array>
 #include <random>
 /*
  * StockFight.inl (included by SquadTask.cpp: a new .cpp needs a cmake re-glob)
@@ -1174,6 +1176,46 @@ void CDefendTask::StockUpdate()
 	});
 }
 
+// Which of our seats' defence squads is on which enemy: strength and walk, by enemy id, for the seats this host runs.
+struct SAnswer {
+	const void* squad;
+	int allyTeam;
+	int frame;
+	float power;
+	float dist;
+};
+static std::unordered_map<int, std::vector<SAnswer>> gAnswers;
+static constexpr int ANSWER_FRAMES = FRAMES_PER_SEC * 10;
+
+static float AnsweredNearer(int enemyId, const void* squad, int allyTeam, int frame, float dist)
+{
+	auto it = gAnswers.find(enemyId);
+	if (it == gAnswers.end()) {
+		return 0.f;
+	}
+	float power = 0.f;
+	for (const SAnswer& a : it->second) {
+		if ((a.squad != squad) && (a.allyTeam == allyTeam) && (a.frame <= frame) && (frame - a.frame < ANSWER_FRAMES) && (a.dist < dist)) {
+			power += a.power;
+		}
+	}
+	return power;
+}
+
+static void NoteAnswer(int enemyId, const void* squad, int allyTeam, int frame, float power, float dist)
+{
+	for (auto it = gAnswers.begin(); it != gAnswers.end(); ) {
+		std::vector<SAnswer>& v = it->second;
+		v.erase(std::remove_if(v.begin(), v.end(), [&](const SAnswer& a) {
+			return (a.squad == squad) || (a.frame > frame) || (frame - a.frame >= ANSWER_FRAMES);
+		}), v.end());
+		it = v.empty() ? gAnswers.erase(it) : std::next(it);
+	}
+	if (enemyId >= 0) {
+		gAnswers[enemyId].push_back({squad, allyTeam, frame, power, dist});
+	}
+}
+
 bool CDefendTask::StockFindTarget()
 {
 	CCircuitAI* circuit = manager->GetCircuit();
@@ -1210,6 +1252,12 @@ bool CDefendTask::StockFindTarget()
 	CEnemyInfo* bestTarget = nullptr;
 	float minSqDist = std::numeric_limits<float>::max();
 	int fixedPassed = 0;
+	const bool splitOn = circuit->GetTunable("apex_answer_split", 1.f) > 0.f;
+	const int nowF = circuit->GetLastFrame();
+	const float ourV = std::max(lowestSpeed, 1.f);
+	CEnemyInfo* plainTarget = nullptr;
+	float plainSq = std::numeric_limits<float>::max();
+	float bestAnswered = 0.f;
 
 	// trial: with the side's map a defence squad leans on it too, among the enemies BARb would let it answer
 	float places[3 * 128];
@@ -1302,10 +1350,30 @@ bool CDefendTask::StockFindTarget()
 		// seats' pools followed anti-air vehicles (no ground weapon) along our back edge for minutes while the front
 		// of the base fell (Comet 4v4 12-28).
 		const float harm = (circuit->GetTunable("apex_harm_pick", 1.f) > 0.f) ? (1.f + eThr) : 1.f;
-		float sqDist = pos.SqDistance2D(ePos) * lane * own / SQUARE(harm);
+		// apex: ...AND A WALK BUYS ONLY WHAT IT STOPS. What runs from us is met where it will be once the gap is walked,
+		// and one a nearer squad of the team is strong enough for needs that much less of this one: four seats' pools
+		// crossed the map to the same Grunt while others took 14 extractors a game by minute 8 (4v4 Comet 12-31).
+		const float d = pos.distance2D(ePos);
+		float meet = d;
+		float answered = 0.f;
+		if (splitOn) {
+			if (walks && (d > weaponRange)) {
+				const AIFloat3& vel = enemy->GetVel();
+				const float away = ((ePos.x - pos.x) * vel.x + (ePos.z - pos.z) * vel.z) / d * FRAMES_PER_SEC;
+				meet = d * (1.f + std::max(away, 0.f) / ourV);
+			}
+			answered = AnsweredNearer(enemy->GetId(), this, circuit->GetAllyTeamId(), nowF, d);
+		}
+		const float weigh = lane * own / SQUARE(harm);
+		float sqDist = SQUARE(meet * (1.f + answered / std::max(eThr, 1.f))) * weigh;
+		if (plainSq > d * d * weigh) {
+			plainSq = d * d * weigh;
+			plainTarget = enemy;
+		}
 		if (minSqDist > sqDist) {
 			minSqDist = sqDist;
 			bestTarget = enemy;
+			bestAnswered = answered;
 		}
 		if (nPlaces > 0) {
 			scored.emplace_back(enemy, sqDist);
@@ -1333,6 +1401,21 @@ bool CDefendTask::StockFindTarget()
 		}
 	}
 
+	NoteAnswer((bestTarget != nullptr) ? bestTarget->GetId() : -1, this, circuit->GetAllyTeamId(), nowF, maxPower,
+			(bestTarget != nullptr) ? pos.distance2D(bestTarget->GetPos()) : 0.f);
+	{
+		static std::unordered_map<int, std::array<int, 3>> stat;  // team: picks, changed, next log
+		std::array<int, 3>& st = stat[circuit->GetTeamId()];
+		if (st[2] > nowF + FRAMES_PER_SEC * 60) {
+			st = {0, 0, 0};
+		}
+		st[0] += (bestTarget != nullptr) ? 1 : 0;
+		st[1] += ((bestTarget != nullptr) && (bestTarget != plainTarget)) ? 1 : 0;
+		if (nowF >= st[2]) {
+			circuit->LOG("apex: answer-split t=%i on=%i picks=%i changed=%i answered=%.1f", circuit->GetTeamId(), splitOn ? 1 : 0, st[0], st[1], bestAnswered);
+			st = {0, 0, nowF + FRAMES_PER_SEC * 60};
+		}
+	}
 	if (circuit->GetLastFrame() >= pickLogAt) {
 		pickLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
 		const CCircuitDef* bd = (bestTarget != nullptr) ? bestTarget->GetCircuitDef() : nullptr;
