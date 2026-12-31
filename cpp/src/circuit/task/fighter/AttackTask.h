@@ -24,6 +24,9 @@ public:
 	// weakest one refused for power, and what was chosen ("front" = none, the squad went to the front post)
 	int pressReal = -1, pressLane = 0, pressPow = 0, pressReach = 0;
 	float pressNeed = 0.f;
+	void LaneStandFree(const char* why);
+	springai::AIFloat3 standPos = springai::AIFloat3(-1.f, 0.f, -1.f);
+	int standAt = -1, standSeen = -1;
 	const char* pressWhy = "-";
 	const char* atkExit = "-";  // where the last update left off
 	CAttackTask(ITaskModule* mgr, float minPower, float powerMod);

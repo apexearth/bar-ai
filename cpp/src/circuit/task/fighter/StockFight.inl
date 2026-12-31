@@ -248,7 +248,10 @@ bool ISquadTask::LaneLeash()
 	// A SQUAD THAT REACHED THE END OF ITS LANE could only take what also stood past that line, so it waited there
 	// beside enemies a step back in the next lane (8v8 12-29: 44k of one seat at the far end, then home)
 	if (isLaneFreed) {
-		if (!circuit->IsLaneFree(pos) && circuit->IsOwnLane(pos, -100.f)) {
+		if (isLaneIdleFreed && !circuit->IsOwnLane(pos, 300.f)) {
+			isLaneIdleFreed = false;
+		}
+		if (!isLaneIdleFreed && !circuit->IsLaneFree(pos) && circuit->IsOwnLane(pos, -100.f)) {
 			isLaneFreed = false;
 		}
 	} else if (IsLaneBound() && circuit->IsLaneFree(pos)) {
@@ -457,6 +460,9 @@ void CAttackTask::StockUpdate()
 				this->StockApplyPressPos(static_cast<const CQueryPathSingle*>(q));
 			});
 			return;
+		}
+		if (pressPow == 0) {
+			LaneStandFree("empty");
 		}
 		StockFallbackFrontPos();
 		return;
@@ -858,8 +864,37 @@ void CAttackTask::StockApplyTargetPath(const CQueryPathSingle* query)
 	if (!pPath->posPath.empty() && (!IsLaneBound() || manager->GetCircuit()->IsLanePath(pPath->posPath, leader->GetPos(manager->GetCircuit()->GetLastFrame())))) {
 		ActivePath(lowestSpeed);
 	} else {
+		LaneStandFree("way");
 		StockFallbackFrontPos();
 	}
+}
+
+// A lane ends where nothing is left to do in it, not at a depth: the outer lanes run off the map before that line, and
+// 128k of one seat stood nine minutes with every known enemy in another lane, 100k of another with its only way refused
+// (hosted 6-seat game, 12-31). What stands is worth nothing there, so it goes at whatever it can beat.
+void CAttackTask::LaneStandFree(const char* why)
+{
+	if (!IsLaneBound() || (leader == nullptr)) {
+		return;
+	}
+	CCircuitAI* circuit = manager->GetCircuit();
+	const int frame = circuit->GetLastFrame();
+	const AIFloat3& pos = leader->GetPos(frame);
+	if ((standSeen < 0) || (frame - standSeen > FRAMES_PER_SEC * 15) || (pos.SqDistance2D(standPos) > SQUARE(300.f))) {
+		standPos = pos;
+		standAt = frame;
+	}
+	standSeen = frame;
+	if (frame - standAt < FRAMES_PER_SEC * 20) {
+		return;
+	}
+	isLaneFreed = isLaneIdleFreed = true;
+	standSeen = -1;
+	float metal = 0.f;
+	for (CCircuitUnit* u : units) {
+		metal += u->GetCircuitDef()->GetCostM();
+	}
+	circuit->LOG("apex: lane-idle-freed t=%i f=%i n=%i metal=%.0f at=%.0f,%.0f why=%s", circuit->GetTeamId(), frame, (int)units.size(), metal, pos.x, pos.z, why);
 }
 
 // apex: NOTHING IN SIGHT IS NOT NOTHING THERE (apex_army_press; his 10-23: "the human was completely at risk for dying
@@ -965,6 +1000,7 @@ void CAttackTask::StockApplyPressPos(const CQueryPathSingle* query)
 			ActivePath();
 		}
 	} else {
+		LaneStandFree("way");
 		StockFallbackFrontPos();
 	}
 }
