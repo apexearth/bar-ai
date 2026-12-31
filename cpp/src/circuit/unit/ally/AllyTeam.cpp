@@ -537,7 +537,13 @@ void CAllyTeam::ApplyAuthority(CCircuitAI* newOwner)
 	energyManager->SetAuthority(newOwner);
 	energyGrid->SetAuthority(newOwner);
 
-	UpdateFriendlyUnits();
+	// Every wrapper and def in the list belongs to the AI that made it: one left from a released AI is a call through
+	// its cleared callback (/aireload in a hosted 8v8, crash in the next seat's CreateAssistTask). Re-pointed in place,
+	// tasks hold these objects
+	ForceUpdateFriendlyUnits();
+	for (auto& kv : friendlyUnits) {
+		kv.second->ResetUnit(newOwner->GetCallback()->WrapUnit(kv.first));
+	}
 	enemyManager->ApplyAuthority(newOwner);
 	for (CCircuitAI* ai : circuit->GetGameAttribute()->GetCircuits()) {
 		// TODO: Is updating oldOwner desired?

@@ -26,6 +26,7 @@ public:
 
 	Id GetId() const { return id; }
 	springai::Unit* GetUnit() const { return unit; }
+	void ResetUnit(springai::Unit* u) { delete unit; unit = u; }
 
 	bool operator==(const ICoreUnit& rhs) { return id == rhs.GetId(); }
 	bool operator!=(const ICoreUnit& rhs) { return id != rhs.GetId(); }

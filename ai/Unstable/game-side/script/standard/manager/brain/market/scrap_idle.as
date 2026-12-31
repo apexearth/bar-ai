@@ -7,7 +7,7 @@ namespace Market {
 array<Id> gSiId;
 array<AIFloat3> gSiPos;
 array<int> gSiSince, gSiSeen;
-int gSiCalled = 0, gSiNext = 0, gSiN = 0, gSiLogAt = 0, gSiFrom = 0;
+int gSiBusy = 0, gSiCalled = 0, gSiNext = 0, gSiN = 0, gSiLogAt = 0, gSiFrom = 0;
 float gSiM = 0.f;
 
 int SiIdle(Id id, const AIFloat3& in p)
@@ -49,6 +49,11 @@ void ScrapIdleUnits()
 		for (uint i = 0; (us !is null) && (i < us.length()); ++i) {
 			if (us[i] is null)
 				continue;
+			// a unit on a job, holding a line included, is not idle however still it stands: its clock starts over
+			if ((us[i].task !is null) && (us[i].task.GetType() != Task::Type::IDLE)) {
+				++gSiBusy;
+				continue;
+			}
 			const float idleS = float(SiIdle(us[i].id, us[i].GetPos(ai.frame))) / float(SECOND);
 			if ((idleS > 0.f) && !danger && (gone * idleS > keep * (idleS + hz)))
 				eat.insertLast(us[i]);
@@ -91,10 +96,11 @@ void ScrapIdleUnits()
 	}
 	if (ai.frame >= gSiLogAt) {
 		gSiLogAt = ai.frame + 60 * SECOND;
-		AiLog(Factory::T() + "apex: scrap-idle-stat t=" + ai.teamId + " units=" + gSiId.length() + " priced=" + n
+		AiLog(Factory::T() + "apex: scrap-idle-stat t=" + ai.teamId + " units=" + gSiId.length() + " busy=" + gSiBusy + " priced=" + n
 			+ " ordered=" + gSiN + " called=" + gSiCalled + " m=" + int(gSiM) + " best=" + formatFloat(best, "", 0, 3)
 			+ " sev=" + formatFloat(Perf::gLagSev, "", 0, 1) + " danger=" + (danger ? 1 : 0));
 	}
+	gSiBusy = 0;
 }
 
 }  // namespace Market
