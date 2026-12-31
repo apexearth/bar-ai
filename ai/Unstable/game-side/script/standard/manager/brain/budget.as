@@ -55,7 +55,9 @@ void BudgetDecay()
 	}
 	gSpentTotal *= k;
 	gLabBuilderSpent *= k;
+	gPlantSpent *= k;
 }
+float gPlantSpent = 0.f;   // the plants' part of the build power row
 
 // What the labs spend on constructors per second, from the same faded ledger. A lab's lines make the army AND the
 // economy's hands: sized from the army's flow alone, Armada's air lab (its constructor plant) lost a third of its
@@ -228,6 +230,8 @@ void NoteSpend(CCircuitUnit@ unit, Unit::UseAs usage)
 	const int did = int(unit.circuitDef.id);
 	if (Catalog::gMobile[did] && Catalog::gBuilder[did])
 		gLabBuilderSpent += m;
+	if (usage == Unit::UseAs::FACTORY)
+		gPlantSpent += m;
 	if (cat == ARMY)
 		gBdhArmyM += m;
 	gBdhOrd[cat] = (gBdhOrd[cat] > m) ? (gBdhOrd[cat] - m) : 0.f;
@@ -320,7 +324,10 @@ float BudgetHoldMult(Cat c)
 	float tot = gSpentTotal;
 	for (int i = 0; i < int(CATS); ++i)
 		tot += gBdhOrd[i];
-	const float have = (tot > 1.f) ? (gSpent[c] + gBdhOrd[c]) / tot : 0.f;
+	// The hold is asked for hands and nanos, never for a plant: the first lab's own metal read as build power over its
+	// share and refused the constructors it was built to make, with the bank full (4v4 Comet, minutes 1-6).
+	const float row = gSpent[c] - ((c == BUILDPOWER) ? gPlantSpent : 0.f);
+	const float have = (tot > 1.f) ? (row + gBdhOrd[c]) / tot : 0.f;
 	const float mult = target / ((have > 0.001f) ? have : 0.001f);
 	const bool wide = Market::TtOnly() && !Market::TeamTechIsSeat();
 	if (mult > (wide ? 4.f : BUDGET_MAX))

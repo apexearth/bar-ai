@@ -25,6 +25,7 @@ unproven. `python tools/trial_report.py` after his games.
 | [cons-walk-past-the-front](issues/cons-walk-past-the-front.md) | 12-29 | constructors expand ahead of the front line and the army; check, then price the site |
 | [front-line-does-not-creep-forward](issues/front-line-does-not-creep-forward.md) | 12-29 | the tower line should follow ground the army takes |
 | [bombers-turn-back-to-rebomb](issues/bombers-turn-back-to-rebomb.md) | 12-29 | after a drop a wing comes round for a second pass instead of flying on to what lies ahead |
+| [test-starts-trap-a-seat](issues/test-starts-trap-a-seat.md) | 12-31 | run_match places one commander a side on ground it cannot leave in 4v4 Comet with 0.2 boxes: those games were 3v3; use BARAI_OWN_START=1 |
 | [lane-end-squads-stuck](issues/lane-end-squads-stuck.md) | 12-29 | a squad past the end of its lane may only take targets also past it and waits there; change written, unproven |
 | [exploding-units-retreat](issues/exploding-units-retreat.md) | 12-29 | units with a large death blast go home hurt instead of dying among their buildings |
 | [commander-walks-before-first-lab](issues/commander-walks-before-first-lab.md) | 12-29 | the commander walks far for extractors before the first lab; a tower beside a spot left empty |

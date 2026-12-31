@@ -862,6 +862,21 @@ def con_share_of_plant_metal_by_10(s: Seat):
     return sum(s.cost.get(u, 0.0) for f, u, _fac in s.built if f <= 10 * 1800 and EARLY_CON.match(u)) / tot
 
 
+def cons_short_of_foe_at_5(s: Seat):
+    """The first lab stands with metal in the bank and makes army while few constructors are out, so the extractors go
+    to the other side. Constructors the opposing seats' plants made by minute 5, on average, beyond this seat's; None
+    when this seat's plants made nothing by then."""
+    def made(o: Seat) -> int:
+        return sum(1 for f, u, _fac in o.built if f <= 5 * 1800 and EARLY_CON.match(u))
+
+    def live(o: Seat) -> bool:
+        return any(f <= 5 * 1800 for f, _u, _fac in o.built)
+    theirs = [made(o) for o in s.foes if live(o)]
+    if not live(s) or not theirs:
+        return None
+    return max(0.0, sum(theirs) / len(theirs) - made(s))
+
+
 def mex_short_of_foe_at_5(s: Seat):
     """His 12-14: too slow to the extractors at the start. Extractors the opponent stands at minute 5 beyond ours."""
     if not s.bld_snaps or not s.foes:
@@ -4475,6 +4490,7 @@ CHECKS = [
     ("constructors and resurrection bots lost by minute 20, share of those made", walkers_lost_share_by_20, "mean", 0.10, None),
     ("resurrection bots lost by minute 20, share of those made", rez_bots_lost_share_by_20, "mean", 0.10, None),
     ("constructors, share of plant metal by minute 10", con_share_of_plant_metal_by_10, "mean", 0.05, None),
+    ("constructors made by minute 5, short of the opponent", cons_short_of_foe_at_5, "mean", 0.5, None),
     ("resurrection bots lost over the whole game, share of those made", rez_bots_lost_share, "mean", 0.25, 0.50),
     ("resurrection bots, share of plant metal by minute 20", rez_bot_share_of_plant_metal_by_20, "mean", 0.03, None),
     ("constructors owed an escort that hold one (neg)", lambda s: (None if (v := escorted_share(s)) is None else -v), "mean", 0.10, None),
