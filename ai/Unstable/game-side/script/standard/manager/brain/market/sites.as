@@ -901,92 +901,6 @@ AIFloat3 LatheSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in inte
 	return p;
 }
 
-// ONE DEATH TAKES THE WHOLE FIELD. Reactors within a killing blast of each other are one chain, with the converters in
-// reach of it: 21 advanced fusions, 38 advanced converters and 268 turrets died in 2 s and 8,960 metal/s became 117,
-// because a reactor's ground was scored on build power alone.
-array<AIFloat3> gChP;
-array<int> gChD;
-array<int> gChG;      // chain of each reactor
-array<float> gChM;    // metal per chain
-bool ChainKills(int d, int n, float dist)
-{
-	return BlastDamageAt(d, dist) >= Catalog::gHealth[n];
-}
-
-void ChainFill()
-{
-	gChP.resize(0); gChD.resize(0); gChG.resize(0); gChM.resize(0);
-	for (uint i = 0; i < gOwnGen.length(); ++i) {
-		CCircuitUnit@ g = gOwnGen[i];
-		if ((g is null) || (g.circuitDef is null) || !BigEcoDef(int(g.circuitDef.id)))
-			continue;
-		gChP.insertLast(g.GetPos(ai.frame));
-		gChD.insertLast(int(g.circuitDef.id));
-		gChG.insertLast(-1);
-	}
-	array<uint> open;
-	for (uint i = 0; i < gChP.length(); ++i) {
-		if (gChG[i] >= 0)
-			continue;
-		const int c = int(gChM.length());
-		gChM.insertLast(0.f);
-		gChG[i] = c;
-		open.insertLast(i);
-		while (open.length() > 0) {
-			const uint a = open[open.length() - 1];
-			open.removeLast();
-			gChM[c] += Catalog::gCostM[gChD[a]];
-			for (uint b = 0; b < gChP.length(); ++b) {
-				if (gChG[b] >= 0)
-					continue;
-				const float dist = gChP[a].distance2D(gChP[b]);
-				if (!ChainKills(gChD[a], gChD[b], dist) && !ChainKills(gChD[b], gChD[a], dist))
-					continue;
-				gChG[b] = c;
-				open.insertLast(b);
-			}
-		}
-	}
-	for (uint i = 0; (i < gOwnConv.length()) && (gChP.length() > 0); ++i) {
-		CCircuitUnit@ v = gOwnConv[i];
-		if ((v is null) || (v.circuitDef is null))
-			continue;
-		const int d = int(v.circuitDef.id);
-		const AIFloat3 p = v.GetPos(ai.frame);
-		for (uint a = 0; a < gChP.length(); ++a) {
-			if (!ChainKills(gChD[a], d, p.distance2D(gChP[a])))
-				continue;
-			gChM[gChG[a]] += Catalog::gCostM[d];
-			break;
-		}
-	}
-}
-
-// The metal that goes when a reactor at `s` does.
-float ChainMAt(int d, const AIFloat3& in s)
-{
-	float m = 0.f;
-	array<int> hit;
-	for (uint a = 0; a < gChP.length(); ++a) {
-		if (hit.find(gChG[a]) >= 0)
-			continue;
-		const float dist = s.distance2D(gChP[a]);
-		if (!ChainKills(d, gChD[a], dist) && !ChainKills(gChD[a], d, dist))
-			continue;
-		hit.insertLast(gChG[a]);
-		m += gChM[gChG[a]];
-	}
-	return m;
-}
-
-// The part of a site's build power left once what it adds to one explosion is paid: its own metal over that and the
-// chain's, at the ground's chance of being hit.
-float ChainKeep(int d, const AIFloat3& in s)
-{
-	const float own = Catalog::gCostM[d];
-	return (own > 0.f) ? own / (own + ChainMAt(d, s) * (1.f - StreamSurvival(s))) : 1.f;
-}
-
 AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in interior)
 {
 	if ((def is null) || (gOwnNanoPos.length() == 0) || !Base::gAnchorSet)
@@ -1074,11 +988,6 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 	// step the executor takes), and is refused only when it cannot.
 	const bool doorway = !AirPlant(did) && (Catalog::gBuildsList[did].length() > 0);
 	const bool plant = doorway;   // an air plant may stand at the back, on the eco nanos (his 10-13)
-	const bool reactor = BigEcoDef(did) && (Catalog::gMakeE[did] > 0.f);
-	if (reactor)
-		ChainFill();
-	// the hands that raise it anywhere: without them ground with no turret by it scored nothing
-	const float hands = reactor ? GenCrewBP(int(mover.id), did, 0.f) : 0.f;
 	int doorRefused = 0;
 	AIFloat3 exitDir(0.f, 0.f, 0.f);
 	if (Base::Ready()) {
@@ -1112,11 +1021,9 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 			best = s0;
 			bestStand = RingBPAt(s0);
 			bestRoom = RoomBPAt(did, nanoDef, due, s0);
-			bestBP = (bestStand + bestRoom + hands) / float(1 + RisingNear(s0, NanoRange()));
+			bestBP = (bestStand + bestRoom) / float(1 + RisingNear(s0, NanoRange()));
 			if (!plant)
 				bestBP *= StreamSurvival(s0);
-			if (reactor)
-				bestBP *= ChainKeep(did, s0);
 			interiorBP = bestBP;
 		}
 	}
@@ -1180,11 +1087,9 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 		// middle, a fusion took ground 2-6 turrets reach of the 21-78 standing (400-1,200 build power, 38-88 s a
 		// fusion against 13) and held 5-9 of 16-23 advanced hands off the extractor upgrades (plansync21 s3: 102
 		// sites refused for depth by minute 17, metal bank 94-100%). The enemy's reach is the cost of the front.
-		float bp = (stand + room + hands) / float(1 + RisingNear(s, r));
+		float bp = (stand + room) / float(1 + RisingNear(s, r));
 		if (!plant)
 			bp *= StreamSurvival(s);
-		if (reactor)
-			bp *= ChainKeep(did, s);
 		if (fromBlock)
 			why += " " + int(gOwnNanoPos[i].x) + "," + int(gOwnNanoPos[i].z) + ":block-fit@"
 				+ int(s.x) + "," + int(s.z) + "/" + int(bp);
@@ -1195,55 +1100,6 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 			best = s;
 		}
 	}
-	// ...and ground clear of the heaviest chain, to either flank and behind it: every candidate above stands by the
-	// turrets the chain already stands by
-	if (reactor && (gChM.length() > 0) && Base::gAxisSet) {
-		uint big = 0;
-		for (uint c = 1; c < gChM.length(); ++c)
-			if (gChM[c] > gChM[big])
-				big = c;
-		AIFloat3 mid(0.f, 0.f, 0.f);
-		float clear = Catalog::gBlastR[did];
-		int n = 0;
-		for (uint a = 0; a < gChP.length(); ++a) {
-			if (gChG[a] != int(big))
-				continue;
-			mid += gChP[a];
-			++n;
-			if (Catalog::gBlastR[gChD[a]] > clear)
-				clear = Catalog::gBlastR[gChD[a]];
-		}
-		mid = mid * (1.f / float(n));
-		float ext = 0.f;
-		for (uint a = 0; a < gChP.length(); ++a)
-			if ((gChG[a] == int(big)) && (gChP[a].distance2D(mid) > ext))
-				ext = gChP[a].distance2D(mid);
-		for (int k = 0; k < 3; ++k) {
-			const AIFloat3 dir = (k == 0) ? Base::gAcross : ((k == 1) ? Base::gAcross * -1.f : Base::gFwd * -1.f);
-			const AIFloat3 ask = mid + dir * (ext + clear);
-			if (!OnMap(ask))
-				continue;
-			AIFloat3 s = ai.FindBuildSiteNear(def, ask, NanoRange());
-			if (OnMap(s))
-				s = LatticeFit(def, ClearOfSpots(s, 180.f));
-			if (!OnMap(s) || NearBlockedFor(s, did) || !ReachableBy(mover, s) || (s.distance2D(Base::gAnchor) > leash)
-				|| Builder::PastFront(s))
-				continue;
-			const float stand = RingBPAt(s);
-			const float room = RoomBPAt(did, nanoDef, due, s);
-			const float bp = (stand + room + hands) / float(1 + RisingNear(s, NanoRange())) * StreamSurvival(s) * ChainKeep(did, s);
-			why += " clear@" + int(s.x) + "," + int(s.z) + "/" + int(bp);
-			if (bp > bestBP) {
-				bestBP = bp;
-				bestStand = stand;
-				bestRoom = room;
-				best = s;
-			}
-		}
-	}
-	if (reactor)
-		why += " chains=" + gChM.length() + " joinM=" + int(ChainMAt(did, best)) + " hitP="
-			+ formatFloat(1.f - StreamSurvival(best), "", 0, 3) + " keep=" + formatFloat(ChainKeep(did, best), "", 0, 2);
 	Perf::AddUs("ls.find", _lsFind);
 	Perf::AddUs("ls.room", _lsRoom);
 	Perf::Add("ls.raw", _tLs);
