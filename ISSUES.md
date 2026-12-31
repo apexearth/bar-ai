@@ -108,6 +108,7 @@ unproven. `python tools/trial_report.py` after his games.
 | [base-edge-leaks](issues/base-edge-leaks.md) | 10-08 | enemy ground kills 2.86M of economy at the base rim over 121 games |
 | [home-siege-prior](issues/home-siege-prior.md) | 10-07 | the siege prior discounts home ground; his ruling says it must not |
 | [exceptions-to-price](issues/exceptions-to-price.md) | 10-04 | four rule exceptions still to become prices (valuation job) |
+| [freed-squad-lane-count](issues/freed-squad-lane-count.md) | 12-31 | a squad freed from its lane leaves the lane push count and may never be bound again |
 
 Entries dated before 10-15 were measured on code that has changed a great deal since; re-measure before acting.
 The September findings (pre-policy-net) were dropped 2026-11-03: `git show 2aefc570:ISSUES.md`.
