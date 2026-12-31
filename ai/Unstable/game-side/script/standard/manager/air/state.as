@@ -1207,7 +1207,7 @@ void SettleStrike()
 	}
 	gObsSurv[d] = (gObsSurv[d] < 0.f) ? surv : (1.f - w) * gObsSurv[d] + w * surv;
 	gObsAt[d] = ai.frame;
-	NoteMiss(sent, left, w);
+	NoteMiss(d, sent, left, w);
 	const float lost = float(sent - left);
 	gObsLost[d] = (gObsLost[d] < 0.f) ? lost : (1.f - w) * gObsLost[d] + w * lost;
 	// The first run moves the model's own expectation, as later runs move the

@@ -103,15 +103,16 @@ float MissN()
 	}
 	if ((at < 0.f) || (H <= 1.f))
 		return 0.f;
-	const float f = 1.f - (float(ai.frame) - at) / H;
-	return (f > 0.f) ? val * f : 0.f;
+	// whole for one horizon, gone after two: faded from the first minute it had halved by the next wing, 62 of 69 lost
+	const float f = 2.f - (float(ai.frame) - at) / H;
+	return (f >= 1.f) ? val : ((f > 0.f) ? val * f : 0.f);
 }
 
 float gRunToll = -1.f;   // planes the known anti-air was priced to take from the run now out, both ways
 
-void NoteMiss(int sent, int left, float w)
+void NoteMiss(int d, int sent, int left, float w)
 {
-	if (gRunToll < 0.f)
+	if ((gRunToll < 0.f) || Catalog::gKamikaze[d])   // a plane that is its own bomb never comes home
 		return;
 	const float over = float(sent - left) - gRunToll;
 	const float was = MissN();
