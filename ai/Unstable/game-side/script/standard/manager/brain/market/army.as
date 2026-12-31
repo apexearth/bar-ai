@@ -541,6 +541,14 @@ float NavySupportCount(bool jam)
 		if (jam ? (Catalog::gJamR[di] > 100.f) : (Catalog::gRadarR[di] > 0.f))
 			n += float(gOwnCount[d]);
 	}
+	for (uint i = 0; i < Brain::gFQPendDef.length(); ++i) {
+		CCircuitDef@ pd = Brain::gFQPendDef[i];
+		if (pd is null)
+			continue;
+		const int di = int(pd.id);
+		if (Catalog::gMobile[di] && IsNavyDef(di) && (jam ? (Catalog::gJamR[di] > 100.f) : (Catalog::gRadarR[di] > 0.f)))
+			n += 1.f;
+	}
 	return n;
 }
 

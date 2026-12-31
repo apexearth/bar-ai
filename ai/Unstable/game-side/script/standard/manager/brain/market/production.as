@@ -1471,6 +1471,20 @@ CCircuitDef@ RedrawFor(CCircuitUnit@ fac, int slot)
 			pg *= k;
 		}
 	}
+	// ...and an escort is worth the squads the batch has not already covered: one squad short drew 16 jammers in one go
+	if ((pd < int(gSupUncovOf.length())) && (gSupUncovOf[pd] > 0.f)) {
+		SupportCensus();
+		const bool jam = gSupNavyOf[pd] ? (Catalog::gJamR[pd] > 100.f) : !Catalog::gRadar[pd];
+		const float have = gSupNavyOf[pd] ? NavySupportCount(jam) : (jam ? gSupJamN : gSupRadarN);
+		const float left = (gSupNeedOf[pd] - have) / gSupNeedOf[pd];
+		if (left <= 0.f)
+			return null;
+		const float k = left / gSupUncovOf[pd];
+		if (k < 1.f) {
+			pv *= k;
+			pg *= k;
+		}
+	}
 	if ((FreeMetalFlow() <= 0.5f) && (gWantEmaV > 0.f)
 		&& (pv < gWantEmaV
 			* ai.GetTunable("apex_line_floor", TUNE_LINE_FLOOR)))
@@ -1668,6 +1682,10 @@ int RezFleetHave()
 // types the labs happened to offer.
 int gNextAllocLog = 0;
 int gSupHaveAt = -1;
+uint gSupHavePend = 0;
+// The squads a mobile radar or jammer was priced against, and the share of them that had none: what a redraw asks again.
+array<float> gSupNeedOf, gSupUncovOf;
+array<bool> gSupNavyOf;
 float gSupRadarN = 0.f;
 float gSupJamN = 0.f;
 // The strongest mobile radar/jammer radius in the game -- static def data,
@@ -1695,9 +1713,11 @@ float SupRef(bool jam)
 }
 void SupportCensus()
 {
-	if (gSupHaveAt == ai.frame)
+	// the orders of this batch count too: read once a frame, every slot of it saw none ordered yet
+	if ((gSupHaveAt == ai.frame) && (gSupHavePend == Brain::gFQPendDef.length()))
 		return;
 	gSupHaveAt = ai.frame;
+	gSupHavePend = Brain::gFQPendDef.length();
 	gSupRadarN = 0;
 	gSupJamN = 0;
 	for (uint d = 1; d < gOwnCount.length(); ++d) {
@@ -2721,6 +2741,14 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 						/ 60.f * roleMul * capW * (Catalog::gFlyer[d] ? Air::LifeShare(d, fillS) : 1.f))
 					: 0.f;
 			if (gainS > 0.f) {
+				if (int(gSupNeedOf.length()) <= Catalog::gDefCount) {
+					gSupNeedOf.resize(Catalog::gDefCount + 1);
+					gSupUncovOf.resize(Catalog::gDefCount + 1);
+					gSupNavyOf.resize(Catalog::gDefCount + 1);
+				}
+				gSupNeedOf[d] = need;
+				gSupUncovOf[d] = uncov;
+				gSupNavyOf[d] = navySup;
 				const float vS = gainS / Catalog::gCostM[d];
 				candDef.insertLast(d);
 				candV.insertLast(vS);
