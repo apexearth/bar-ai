@@ -9,6 +9,8 @@
 #define SRC_CIRCUIT_TASK_FIGHTER_ATTACKTASK_H_
 
 #include "task/fighter/SquadTask.h"
+#include "unit/CircuitDef.h"
+#include "unit/enemy/EnemyManager.h"
 
 #include <vector>
 
@@ -51,6 +53,8 @@ private:
 	bool FlankStep(const springai::AIFloat3& tgtPos, int key, int frame, springai::AIFloat3& via);
 	springai::AIFloat3 SideArrivals(const springai::AIFloat3& at, int key, float nearR) const;
 	void FindTarget();
+	CCircuitDef::ThreatType FoeGuns() const;
+	float FoePower(const CEnemyManager::SEnemyGroup& group) const;
 	// a counter of theirs offered on the team board (unlock.as): its worth at p, and whether a fight we would lose pays
 	float UnlockAt(const springai::AIFloat3& p) const;
 	bool UnlockPays(const std::vector<int>& gUnits, float gCost, float ours, float theirs);  // ICoreUnit::Id is int
