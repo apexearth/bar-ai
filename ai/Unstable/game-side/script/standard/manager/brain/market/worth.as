@@ -214,7 +214,7 @@ float WorthModOf(int d)
 
 // behaviour.json's "power" key hand-corrects a def the raw stats misread, and
 // the DLL applies it to `power` only -- so a score rebuilt from dps/alpha/hp
-// would silently discard it (22 defs here: armvader x100, armthor x0.1,
+// would silently discard it (armthor x0.1,
 // corak x0.9). Recovered as the ratio between the fused number and its own
 // inputs, which is exactly the override and nothing else.
 float PowerMod(int d)

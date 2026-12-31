@@ -1227,8 +1227,7 @@
 			],
 			"attribute": [
 				"melee"
-			],
-			"power": 2.5
+			]
 		},
 		"armvang": {
 			"role": [
@@ -1236,8 +1235,7 @@
 			],
 			"attribute": [
 				"siege"
-			],
-			"power": 2.0
+			]
 		},
 		"armbanth": {
 			"role": [
@@ -1245,8 +1243,7 @@
 			],
 			"attribute": [
 				"melee"
-			],
-			"power": 2.0
+			]
 		},
 		"armthor": {
 			"role": [
@@ -1721,8 +1718,7 @@
 			],
 			"attribute": [
 				"siege"
-			],
-			"power": 2.0
+			]
 		},
 		"corkorg": {
 			"role": [
@@ -1730,8 +1726,7 @@
 			],
 			"attribute": [
 				"melee"
-			],
-			"power": 2.2
+			]
 		},
 		"corjugg": {
 			"role": [
@@ -1739,8 +1734,7 @@
 			],
 			"attribute": [
 				"melee"
-			],
-			"power": 2.5
+			]
 		},
 		"corfav": {
 			"role": [

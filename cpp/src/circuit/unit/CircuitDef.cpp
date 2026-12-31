@@ -530,6 +530,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 
 		float dps = .0f;
 		float dmg = .0f;
+		// damage is per projectile: a shot fires salvo x projectiles of them
 		const float volMul = (float)wd->GetSalvoSize() * (float)std::max(1, wd->GetProjectilesPerShot());
 		bool wDeals = false;  // extra_damage / statsdamage: every domain
 		bool dAir = false, dLand = false, dWater = false;
@@ -603,7 +604,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 			const int fireF = (int)std::floor(fireS * FRAMES_PER_SEC + 0.5f);
 			const float shots = (float)std::max(1, wd->GetProjectilesPerShot()) * fireF / beamF;
 			if ((shots > 0.f) && (cycleS > 0.f)) {
-				reloadTime = cycleS * wd->GetSalvoSize() / shots;
+				reloadTime = cycleS * volMul / shots;
 			}
 			// An aircraft's beam moves with it: one target is inside the AoE for 2 x aoe of flight, not the whole sweep.
 			if (isAbleToFly && (speed > 0.f) && (wd->GetAreaOfEffect() > 0.f) && (fireF > 0)) {
@@ -624,7 +625,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 		if (extraDmg > 0.1f) {
 			wDeals = true;
 			dmg += extraDmg;
-			dps += extraDmg * wd->GetSalvoSize() / reloadTime * scale;
+			dps += extraDmg * volMul / reloadTime * scale;
 		}
 
 		// BAR SAYS "DO NOT SHOOT AT AIR" WITH badtargetcategory, not by leaving
@@ -676,7 +677,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 			localDmg *= std::pow(2.0f, (wd->IsDynDamageInverted() ? 1 : -1) * wd->GetDynDamageExp());
 			wDeals |= localDmg > 0.f;
 			dmg += localDmg;
-			dps += localDmg * wd->GetSalvoSize() / reloadTime * scale;
+			dps += localDmg * volMul / reloadTime * scale;
 		} else {
 			Damage* damage = wd->GetDamage();
 			const std::vector<float>& damages = damage->GetTypes();
@@ -687,7 +688,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 			const float stockS = !wd->IsStockpileable() ? 0.f
 					: wd->IsManualFire() ? wd->GetStockpileTime() : wd->GetStockpileTime() / FRAMES_PER_SEC;
 			const float stockOldS = wd->IsStockpileable() ? wd->GetStockpileTime() : 0.f;
-			auto adjustDamage = [&damages, wd, reloadTime, scale, stockS, stockOldS](const std::vector<int>& armorTypes, float& outDmg, float& outDps, float& outShift) {
+			auto adjustDamage = [&damages, wd, volMul, reloadTime, scale, stockS, stockOldS](const std::vector<int>& armorTypes, float& outDmg, float& outDps, float& outShift) {
 				float localDmg = .0f;
 				for (int type : armorTypes) {
 					// if the weapon is paralyzer, limit the damage contribution to 100, eg: armthor missle doesnt actually do 80000 damage
@@ -697,7 +698,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 				localDmg *= std::pow(2.0f, (wd->IsDynDamageInverted() ? 1 : -1) * wd->GetDynDamageExp());
 				outDmg += localDmg;
 				// factor in stockpile weapons that take a long time to build, use their build time and assume thats their 'reload' time
-				const float d = localDmg * wd->GetSalvoSize() * scale;
+				const float d = localDmg * volMul * scale;
 				outDps += d / std::max(reloadTime, stockS);
 				outShift += d / std::max(reloadTime, stockOldS) - d / std::max(reloadTime, stockS);
 			};
@@ -713,7 +714,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 				for (size_t ty = 0; ty < damages.size(); ++ty) {
 					float one = wd->IsParalyzer() ? std::min(100.0f, damages[ty]) : damages[ty];
 					one *= std::pow(2.0f, (wd->IsDynDamageInverted() ? 1 : -1) * wd->GetDynDamageExp());
-					dpsByArmor[ty] += one * wd->GetSalvoSize() / std::max(reloadTime, stockS) * scale;
+					dpsByArmor[ty] += one * volMul / std::max(reloadTime, stockS) * scale;
 				}
 			}
 			if ((weaponCat & circuit->GetWaterCategory()) && isWaterWeapon) {
