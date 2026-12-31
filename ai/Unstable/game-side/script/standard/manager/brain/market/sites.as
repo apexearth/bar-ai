@@ -908,7 +908,7 @@ AIFloat3 LatheSite(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in inte
 array<AIFloat3> gChP;
 array<int> gChD;
 array<int> gChG;      // chain of each building
-array<float> gChM;    // metal per chain
+array<float> gChM;    // metal per chain, its output over the horizon with it
 int gChAt = -999999;
 float ChainBlast(int d, int n, float dist)
 {
@@ -957,7 +957,7 @@ void ChainFill()
 		while (open.length() > 0) {
 			const uint a = open[open.length() - 1];
 			open.removeLast();
-			gChM[c] += Catalog::gCostM[gChD[a]];
+			gChM[c] += Catalog::gCostM[gChD[a]] + ReactorOutM(gChD[a]) * ReactorHorizon();
 			for (uint b = 0; b < n; ++b) {
 				if (gChG[b] >= 0)
 					continue;
@@ -993,12 +993,33 @@ float ChainMAt(int d, const AIFloat3& in s)
 	return m;
 }
 
-// The part of a site's build power left once what it adds to one explosion is paid: its own metal over that and the
-// chain's, at the ground's chance of being hit.
-float ChainKeep(int d, const AIFloat3& in s)
+// WHAT A REACTOR'S GROUND COSTS, in metal: its output while it is being raised, and at the ground's chance of being hit
+// the reactor and every chain it joins, metal and output. Given back as the build power that alone would cost as much.
+// Multiplied instead, build power by safety, ten times the turrets beat three times the safety: 48 of 48 in one group.
+float ReactorOutM(int d)
 {
-	const float own = Catalog::gCostM[d];
-	return (own > 0.f) ? own / (own + ChainMAt(d, s) * (1.f - StreamSurvival(s))) : 1.f;
+	return Catalog::gMakeE[d] * ConvRate() * IncomeMult();
+}
+
+float ReactorHorizon()
+{
+	const float T = ai.GetTunable("apex_stake_horizon_s", TUNE_STAKE_HORIZON_S);
+	return (T > 1.f) ? T : 300.f;
+}
+
+float ReactorSiteBP(int d, const AIFloat3& in s, float bp)
+{
+	const float outM = ReactorOutM(d);
+	if ((bp <= 0.f) || (outM <= 0.f))
+		return 0.f;
+	const float work = Catalog::gBuildTime[d];
+	const float mInc = Eco::MInc();
+	const float feedS = (mInc > 0.1f) ? Catalog::gCostM[d] / mInc : 0.f;
+	const float sec = (work / bp > feedS) ? (work / bp) : feedS;
+	const float live = StreamSurvival(s);
+	const float cost = live * outM * sec
+			+ (1.f - live) * (Catalog::gCostM[d] + outM * ReactorHorizon() + ChainMAt(d, s));
+	return (cost > 0.f) ? (outM * work / cost) : bp;
 }
 
 AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in interior)
@@ -1127,10 +1148,10 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 			bestStand = RingBPAt(s0);
 			bestRoom = RoomBPAt(did, nanoDef, due, s0);
 			bestBP = (bestStand + bestRoom + hands) / float(1 + RisingNear(s0, NanoRange()));
-			if (!plant)
-				bestBP *= StreamSurvival(s0);
 			if (reactor)
-				bestBP *= ChainKeep(did, s0);
+				bestBP = ReactorSiteBP(did, s0, bestBP);
+			else if (!plant)
+				bestBP *= StreamSurvival(s0);
 			interiorBP = bestBP;
 		}
 	}
@@ -1195,10 +1216,10 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 		// fusion against 13) and held 5-9 of 16-23 advanced hands off the extractor upgrades (plansync21 s3: 102
 		// sites refused for depth by minute 17, metal bank 94-100%). The enemy's reach is the cost of the front.
 		float bp = (stand + room + hands) / float(1 + RisingNear(s, r));
-		if (!plant)
-			bp *= StreamSurvival(s);
 		if (reactor)
-			bp *= ChainKeep(did, s);
+			bp = ReactorSiteBP(did, s, bp);
+		else if (!plant)
+			bp *= StreamSurvival(s);
 		if (fromBlock)
 			why += " " + int(gOwnNanoPos[i].x) + "," + int(gOwnNanoPos[i].z) + ":block-fit@"
 				+ int(s.x) + "," + int(s.z) + "/" + int(bp);
@@ -1245,7 +1266,7 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 				continue;
 			const float stand = RingBPAt(s);
 			const float room = RoomBPAt(did, nanoDef, due, s);
-			const float bp = (stand + room + hands) / float(1 + RisingNear(s, NanoRange())) * StreamSurvival(s) * ChainKeep(did, s);
+			const float bp = ReactorSiteBP(did, s, (stand + room + hands) / float(1 + RisingNear(s, NanoRange())));
 			why += " clear@" + int(s.x) + "," + int(s.z) + "/" + int(bp);
 			if (bp > bestBP) {
 				bestBP = bp;
@@ -1257,7 +1278,7 @@ AIFloat3 LatheSiteRaw(CCircuitDef@ def, CCircuitDef@ mover, const AIFloat3& in i
 	}
 	if (reactor)
 		why += " chains=" + gChM.length() + " joinM=" + int(ChainMAt(did, best)) + " hitP="
-			+ formatFloat(1.f - StreamSurvival(best), "", 0, 3) + " keep=" + formatFloat(ChainKeep(did, best), "", 0, 2);
+			+ formatFloat(1.f - StreamSurvival(best), "", 0, 3) + " worthBP=" + int(bestBP) + " standBP=" + int(bestStand);
 	Perf::AddUs("ls.find", _lsFind);
 	Perf::AddUs("ls.room", _lsRoom);
 	Perf::Add("ls.raw", _tLs);
