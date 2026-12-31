@@ -2,6 +2,7 @@
   "about": "16 Mosquito gunships in four groups at home; their commander stands in the open with extractors and wind generators round him, no anti-air",
   "passes": "the gunships gather and kill the commander: 16 of them do about 390 damage a second to his 3,700 health",
   "map": "Geyser Plains",
+  "sides": "Legion,Armada",
   "seconds": 240,
   "units": [
     {"side": 0, "def": "leglab", "n": 1, "at": ["s0", 0, 0], "order": "ai"},
