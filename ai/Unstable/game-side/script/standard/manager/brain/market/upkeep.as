@@ -19,8 +19,6 @@ array<int> gUkTouched;
 array<float> gUkKeepSum(UK_CLS, 0.f);
 array<int> gUkKeepN(UK_CLS, 0);
 int gUkAsk = 0, gUkCut = 0, gUkNone = 0, gUkShift = 0, gUkUp = 0, gUkFloorSkip = 0;
-int gUkSpillN = 0;
-float gUkSpillSum = 0.f;
 int gNextUkLog = 0;
 
 bool UpkeepOn()
@@ -145,19 +143,6 @@ float BankSpill()
 	return (fill < 1.f) ? fill : 1.f;
 }
 
-// BankSpill for a draw the charge cut, counted for the stat.
-float UpkeepSpill(float moved)
-{
-	if (moved <= 0.f)
-		return 0.f;
-	const float s = BankSpill();
-	if (s > 0.f) {
-		++gUkSpillN;
-		gUkSpillSum += s;
-	}
-	return s;
-}
-
 int UkPick(const array<float>&in v, float roll)
 {
 	for (uint i = 0; i < v.length(); ++i) {
@@ -201,7 +186,7 @@ bool UpkeepFloorPasses(int d, CCircuitUnit@ fac, int slot)
 	const float k0 = UpkeepKeep(d);
 	if (k0 >= 1.f)
 		return true;
-	const float k = k0 + (1.f - k0) * UpkeepSpill(1.f);
+	const float k = k0;
 	uint h = uint(ai.frame) * 2246822519 + uint(fac.id) * 40503 + uint(slot) * 2654435761 + uint(d) * 97;
 	h ^= (h >> 13);
 	if (float(h % 10000) / 10000.f < k)
@@ -247,10 +232,7 @@ void UpkeepLog()
 		+ " keep(gnd/air/con/rez)=" + keep
 		+ " asks=" + gUkAsk + " cut=" + gUkCut + " shift=" + gUkShift + " none=" + gUkNone
 		+ " up=" + gUkUp + " floorSkip=" + gUkFloorSkip
-		+ " spillN=" + gUkSpillN + " spillMean=" + formatFloat((gUkSpillN > 0) ? gUkSpillSum / float(gUkSpillN) : 0.f, "", 0, 2)
 		+ " top=" + top);
-	gUkSpillN = 0;
-	gUkSpillSum = 0.f;
 	gUkAsk = 0;
 	gUkCut = 0;
 	gUkShift = 0;

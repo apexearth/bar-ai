@@ -4158,13 +4158,11 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		LineObsLog();
 	}
 	// Like the obsolete share, the upkeep charge stays in sumV as a no-order ticket.
-	// ...and is worth the metal not ordering saves: none of what a spilling bank would lose anyway. The units keep
-	// their weights against each other, so the dearer body is still the one drawn.
+	// ...whole on a spilling bank too: the charge is the host's time, which spilled metal does not pay. Forgiven there,
+	// it cut nothing in the hosted 8v8 that fell to 0.71x (spill 0.83-1.00). The dearer body is still the one drawn.
 	const float upM0 = UpkeepCharge(candDef, candV);
 	const float sumV0 = sumV;
-	const float upM = UpkeepOn() ? upM0 * (1.f - UpkeepSpill(upM0)) : 0.f;
-	if (UpkeepOn())
-		sumV -= upM0 - upM;
+	const float upM = UpkeepOn() ? upM0 : 0.f;
 	gRedrawObsM = obsM;
 	gRedrawUpM = upM;
 	// Deterministic weighted pick: seeded from frame+line so replays hold.
