@@ -5454,8 +5454,14 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	// measures against. Charged as metal at the walk rate on a turret's own small bill, a 100-second queue left a
 	// rocket tower at a fifth of its worth while an extractor on the ladder kept two thirds; no hand started anti-air
 	// in 14 minutes and bombers made ten passes before one stood (his 12-14 watch). The hand's own walk stays its cost.
-	float tc = w.tCost + walk * w.walkSlope + feedM;
 	const float buildS = Catalog::gBuildTime[int(w.def.id)] / ((myBP > 1.f) ? myBP : 1.f);
+	// WITH METAL AND ENERGY TO SPARE THE HANDS ARE WHAT IS SHORT, so a start is worth the share of its trip it lathes,
+	// as a help is; short of either, the walk is its metal. On the ladder the walk read as seconds on a ten-minute plan
+	// alone: the commander walked 900-1,500 between jobs of 5-10 s, 65% of minutes 2-3, over 700 metal unspent
+	// (4v4 Comet, v0.5.30 45% and 170)
+	const float shortU = (ai.GetTunable("apex_test_hw", 0.f) > 0.f) ? PnShortShare() : 1.f;
+	const float lathed = help ? 1.f : (shortU + (1.f - shortU) * buildS / (buildS + walk));
+	float tc = w.tCost + walk * w.walkSlope * (help ? 1.f : shortU) + feedM;
 	const float riskM = PnHandRiskM(p, int(unit.circuitDef.id), walk + buildS, buildS);
 	const float riskS = riskM / ((gPnBuildM > 1.f) ? gPnBuildM : 1.f);
 	tc += riskM;
@@ -5539,7 +5545,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 		const float nanoH = ((w.kind == WK_NANO) && (w.spotId != NS_FORT))
 				? (PnNanoHandsRatio(w, myBP, walk + hold + dOpen) * PnBuildShare() * gPnRunSv) : 0.f;
 		if (onLadder)
-			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS))
+			return lathed * PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS))
 					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep + nanoH);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
@@ -5554,7 +5560,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 				+ " q=" + int(gPnQueueS) + " base=" + int(baseS) + " late=" + formatFloat(late, "", 0, 3)
 				+ " bM=" + formatFloat(gPnBuildM, "", 0, 2) + " bE=" + formatFloat(gPnBuildE, "", 0, 2));
 		}
-		return PnStartFed(p, myBP, sOut + nanoH);
+		return lathed * PnStartFed(p, myBP, sOut + nanoH);
 	}
 	if (p.t.IsDead() || (p.t.GetUnits() is null))
 		return 0.f;

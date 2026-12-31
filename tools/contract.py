@@ -43,6 +43,7 @@ class Seat:
         self.stats: list[dict] = []
         self.lines: dict[str, list[tuple[int, str]]] = collections.defaultdict(list)
         self.deaths: list[tuple[int, str, str]] = []   # (frame, unit, killer) from [BARAI_DEATH]
+        self.home_killed: list[tuple[int, float]] = []   # (frame, metal) buildings and constructors an enemy killed
         self.done_deaths: list[tuple[int, str]] = []   # (frame, unit), finished units only (built=1)
         self.frames_lost: list[tuple[int, str, float]] = []  # (frame, unit, cost), building frames gone unfinished, no attacker
         self.kills: list[tuple[int, str, str]] = []    # (frame, their unit, our killer)
@@ -147,6 +148,10 @@ def load(match: Path) -> list[Seat]:
                 c = DEATH_COST.search(raw)
                 if c:
                     cost_of[c.group(1)] = float(c.group(2))
+                if (d and bp and c and int(d.group(2)) in seats and int(d.group(4)) >= 0
+                        and ally_of.get(int(d.group(4)), int(d.group(4))) != ally_of.get(int(d.group(2)), int(d.group(2)))
+                        and (bp.group(3) == "0" or EARLY_CON.match(d.group(3)))):
+                    seats[int(d.group(2))].home_killed.append((int(d.group(1)), float(c.group(2))))
                 if d and bp and c and bp.group(3) == "1" and int(d.group(2)) in seats:
                     seats[int(d.group(2))].mob_deaths.append(
                         (int(d.group(1)), float(bp.group(1)), float(bp.group(2)), float(c.group(2)), int(c.group(3))))
@@ -875,6 +880,14 @@ def cons_short_of_foe_at_5(s: Seat):
     if not live(s) or not theirs:
         return None
     return max(0.0, sum(theirs) / len(theirs) - made(s))
+
+
+def home_killed_by_8(s: Seat):
+    """The first raiders walk through our half while the towers stand at the front and the army at home. Metal of
+    buildings and constructors enemy units killed before minute 8."""
+    if not s.built:
+        return None
+    return sum(m for f, m in s.home_killed if f <= 8 * 1800)
 
 
 def mex_short_of_foe_at_5(s: Seat):
@@ -4491,6 +4504,7 @@ CHECKS = [
     ("resurrection bots lost by minute 20, share of those made", rez_bots_lost_share_by_20, "mean", 0.10, None),
     ("constructors, share of plant metal by minute 10", con_share_of_plant_metal_by_10, "mean", 0.05, None),
     ("constructors made by minute 5, short of the opponent", cons_short_of_foe_at_5, "mean", 0.5, None),
+    ("metal of buildings and constructors killed by minute 8", home_killed_by_8, "mean", 200.0, None),
     ("resurrection bots lost over the whole game, share of those made", rez_bots_lost_share, "mean", 0.25, 0.50),
     ("resurrection bots, share of plant metal by minute 20", rez_bot_share_of_plant_metal_by_20, "mean", 0.03, None),
     ("constructors owed an escort that hold one (neg)", lambda s: (None if (v := escorted_share(s)) is None else -v), "mean", 0.10, None),
