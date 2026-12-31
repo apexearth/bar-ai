@@ -1029,7 +1029,9 @@ void NaSnapGroup(int kind, float& out grpM, float& out hp, float& out dps, float
 	grpM = 0.f; hp = 0.f; dps = 0.f; spd = 0.f;
 	float cx = 0.f, cz = 0.f;
 	if (kind == 0) {
-		for (int i = 0; i < 2; ++i) {
+		for (int i = 0; i < StrikeN(); ++i) {
+			if (!StrikeShared(i))
+				continue;
 			CCircuitDef@ d = StrikeDef(i);
 			if (d is null)
 				continue;
@@ -1896,12 +1898,13 @@ void NaLegacy(const string why)
 // Production prices bombers on it (StrikeGainFor).
 void NaDemandStep()
 {
-	if (gNaNeedDef.length() != 2) {
-		gNaNeedDef.resize(2);
-		gNaNeedN.resize(2);
-		gNaNeedV.resize(2);
-		gNaTollIn.resize(2);
-		gNaTollOut.resize(2);
+	const int NN = 2 + int(gBombX.length());
+	if (gNaNeedDef.length() != uint(NN)) {
+		gNaNeedDef.resize(NN);
+		gNaNeedN.resize(NN);
+		gNaNeedV.resize(NN);
+		gNaTollIn.resize(NN);
+		gNaTollOut.resize(NN);
 	}
 	const AIFloat3 foe = NaFoe();
 	if (!OnMap(foe))
@@ -1927,8 +1930,8 @@ void NaDemandStep()
 	gNdCandsN += int(cs.length());
 	const double _tE = Perf::T0();
 	const float escort = NaTeamEscortDps();
-	for (int k = 0; k < 2; ++k) {
-		CCircuitDef@ cd = StrikeDef(k);
+	for (int k = 0; k < NN; ++k) {
+		CCircuitDef@ cd = StrikeDef((k < 2) ? k : k + 3);
 		gNaNeedDef[k] = (cd is null) ? -1 : int(cd.id);
 		gNaNeedN[k] = 0;
 		gNaNeedV[k] = 0.f;

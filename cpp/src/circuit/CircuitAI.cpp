@@ -1052,6 +1052,8 @@ void CCircuitAI::DrainDeferredReleases()
 	}
 }
 
+static void RehomeStaleTask(CCircuitAI* circuit, CCircuitUnit* unit, const char* at);
+
 int CCircuitAI::Update(int frame)
 {
 	const auto perfT0 = std::chrono::steady_clock::now();
@@ -1075,12 +1077,14 @@ int CCircuitAI::Update(int frame)
 		garbage.erase(unit);  // NOTE: UnregisterTeamUnit may erase unit
 	}
 	if (!squadLeavers.empty()) {
-		CCircuitUnit* unit = GetTeamUnit(squadLeavers.back());
+		const auto leaver = squadLeavers.back();
 		squadLeavers.pop_back();
-		if ((unit != nullptr) && !unit->IsDead() && (unit->GetTask() != nullptr)
-			&& (unit->GetTask()->GetType() == IUnitTask::Type::FIGHTER))
-		{
-			unit->GetTask()->RemoveAssignee(unit);
+		CCircuitUnit* unit = GetTeamUnit(leaver.first);
+		if ((unit != nullptr) && !unit->IsDead()) {
+			RehomeStaleTask(this, unit, "leaver");
+			if ((unit->GetTask() != nullptr) && (unit->GetTask() == leaver.second)) {  // still in the squad that left it
+				unit->GetTask()->RemoveAssignee(unit);
+			}
 		}
 	}
 
@@ -4641,10 +4645,12 @@ void CCircuitAI::GiveUnits(std::vector<CCircuitUnit*>&& units, int newTeamId)
 // Out of its squad and back to the idle ones at the start of a later frame: the squad asking is in its own update
 void CCircuitAI::LeaveSquad(CCircuitUnit* unit)
 {
-	if (std::find(squadLeavers.begin(), squadLeavers.end(), unit->GetId()) != squadLeavers.end()) {
-		return;
+	for (const auto& l : squadLeavers) {
+		if (l.first == unit->GetId()) {
+			return;
+		}
 	}
-	squadLeavers.push_back(unit->GetId());
+	squadLeavers.emplace_back(unit->GetId(), unit->GetTask());
 	LOG("apex: squad-left-behind t=%i id=%i def=%s metal=%.0f", teamId, unit->GetId(),
 			unit->GetCircuitDef()->GetDef()->GetName(), unit->GetCircuitDef()->GetCostM());
 }

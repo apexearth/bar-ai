@@ -422,12 +422,9 @@ bool ISquadTask::IsMustRegroup()
 					unit->CmdStop();
 					unit->CmdSetMoveState(CCircuitDef::MoveType::ROAM);
 				)
-				// only far away, it is no broken unit: dropped as one, it stood without an order for the rest of the game
-				if (terrainMgr->CanMoveToPos(unit->GetArea(), pos)) {
-					circuit->LeaveSquad(unit);
-				} else {
-					circuit->Garbage(unit, "stuck");
-				}
+				// not dropped as broken: it stood without an order for the rest of the game. CanMoveToPos is no test of it,
+				// it refused the ground 66 units had just walked onto
+				circuit->LeaveSquad(unit);
 //				circuit->GetBuilderManager()->EnqueueTask(TaskB::Reclaim(IBuilderTask::Priority::HIGH, unit));
 			}
 		}
@@ -483,11 +480,7 @@ bool ISquadTask::IsMustRegroup()
 				leader->CmdStop();
 				leader->CmdSetMoveState(CCircuitDef::MoveType::ROAM);
 			)
-			if (circuit->GetTerrainManager()->CanMoveToPos(leader->GetArea(), leader->GetPos(frame))) {
-				circuit->LeaveSquad(leader);
-			} else {
-				circuit->Garbage(leader, "leader-stuck");
-			}
+			circuit->LeaveSquad(leader);
 //			circuit->GetBuilderManager()->EnqueueTask(TaskB::Reclaim(IBuilderTask::Priority::HIGH, leader));
 		}
 		prevGroupPos = groupPos;

@@ -286,6 +286,28 @@ void CFactoryManager::ReadConfig()
 			continue;
 		}
 
+		// A game that remakes the units (a randomizer) leaves the names: its Flea flew and dropped bombs, and scouted
+		bool isAirRole = false;
+		for (const Json::Value& r : role) {
+			isAirRole |= (r.asString() == "air") || (r.asString() == "bomber");
+		}
+		if (cdef->IsBombDropper() && !isAirRole && !cdef->IsBuilder()) {
+			auto bomb = roleNames.find("bomber");
+			auto air = roleNames.find("air");
+			if (bomb != roleNames.end()) {
+				cdef->SetRoleByStats();
+				cdef->SetMainRole(bomb->second.type);
+				cdef->AddRole(bomb->second.type, circuit->GetBindedRole(bomb->second.type));
+				roleDefs[bomb->second.type].insert(cdef->GetId());
+				cdef->AddEnemyRoles(bomb->second.mask);
+				if (air != roleNames.end()) {
+					cdef->AddEnemyRoles(air->second.mask);
+				}
+				circuit->LOG("apex: role-by-stats %s bomber, the config says %s", defName.c_str(), role[0].asString().c_str());
+				continue;
+			}
+		}
+
 		const std::string& mainName = role[0].asString();
 		auto it = roleNames.find(mainName);
 		if (it == roleNames.end()) {

@@ -657,6 +657,7 @@ CCircuitDef::CCircuitDef(CCircuitAI* circuit, UnitDef* def, std::unordered_set<I
 				|| (wt == "BeamLaser") || (wt == "LightningCannon") || (wt == "Rifle")  // Instant-hit
 				|| (((wt == "MissileLauncher") || (wt == "StarburstLauncher") || ((wt == "TorpedoLauncher") && wd->IsSubMissile())) && wd->IsTracks()));  // Missiles
 		isAlwaysHit |= wAlwaysHit;
+		isBombDropper |= isAbleToFly && (wt == "AircraftBomb");
 		const bool isAirWeapon = wAlwaysHit && (range > 150.f);
 		canSurfTargetAir |= isAirWeapon;
 

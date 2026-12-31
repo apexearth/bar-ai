@@ -148,7 +148,9 @@ AIFloat3 gAtomCellCurAt, gAtomCellAt;
 
 CCircuitUnit@ AnyBomber()
 {
-	for (int i = 0; i < 3; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
+		if (!StrikeBomb(i))
+			continue;
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -537,12 +539,34 @@ bool IsBomberDef(int d)
 	if ((gBomber  !is null) && (int(gBomber.id)  == d)) return true;
 	if ((gBomber1 !is null) && (int(gBomber1.id) == d)) return true;
 	if ((gBomberN !is null) && (int(gBomberN.id) == d)) return true;
+	for (uint i = 0; i < gBombX.length(); ++i) {
+		if (int(gBombX[i].id) == d)
+			return true;
+	}
 	return false;
 }
 
 // The bomber the plant would build next: the advanced one where it exists.
 int BuyableBomberDef()
 {
+	if (gBombX.length() > 0) {
+		// units remade by the game: the one our plants can make that brings the most bombs through per metal
+		int best = -1;
+		float bestV = 0.f;
+		for (int i = 0; i < StrikeN(); ++i) {
+			CCircuitDef@ b = StrikeShared(i) ? StrikeDef(i) : null;
+			if ((b is null) || !b.IsAbleToFly() || !b.IsAvailable(ai.frame) || !Market::CanBuildEver(int(b.id)))
+				continue;
+			const int d = int(b.id);
+			const float v = Catalog::gVolSurf[d] * Catalog::gHealth[d] / (Catalog::gCostM[d] * Catalog::gCostM[d] + 1.f);
+			if (v > bestV) {
+				bestV = v;
+				best = d;
+			}
+		}
+		if (best >= 0)
+			return best;
+	}
 	if ((gBomber !is null) && gBomber.IsAvailable(ai.frame))
 		return int(gBomber.id);
 	if (gBomber1 !is null)
@@ -1142,6 +1166,12 @@ int DominantBomberDef()
 	if ((gBomber  !is null) && (Have(gBomber)  > bestN)) { bestN = Have(gBomber);  bestId = int(gBomber.id); }
 	if ((gBomber1 !is null) && (Have(gBomber1) > bestN)) { bestN = Have(gBomber1); bestId = int(gBomber1.id); }
 	if ((gBomberN !is null) && (Have(gBomberN) > bestN)) { bestN = Have(gBomberN); bestId = int(gBomberN.id); }
+	for (uint i = 0; i < gBombX.length(); ++i) {
+		if (Have(gBombX[i]) > bestN) {
+			bestN = Have(gBombX[i]);
+			bestId = int(gBombX[i].id);
+		}
+	}
 	return bestId;
 }
 
@@ -1267,6 +1297,7 @@ CCircuitDef@ gFighter = null;   // advanced fighter
 // BASIC tier, built off the T1 plant rather than waiting on the advanced one --
 // cheaper, and surprise is cheapest early.
 CCircuitDef@ gBomber1  = null;
+array<CCircuitDef@> gBombX;   // bombers by their weapon that no name above holds
 CCircuitDef@ gBomberN  = null;  // atomic bomber, may be null (Armada only)
 CCircuitDef@ gFighter1 = null;
 

@@ -195,7 +195,9 @@ float CoverDemandM()
 CCircuitUnit@ WaveBomberFor(CCircuitUnit@ fighter)
 {
 	array<CCircuitUnit@> bombers;
-	for (int i = 0; i < 3; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
+		if (!StrikeBomb(i))
+			continue;
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;

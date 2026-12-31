@@ -27,6 +27,15 @@ void ResolveDefs()
 		@gBomber1 = ai.GetCircuitDef("armthund"); @gFighter1 = ai.GetCircuitDef("armfig");
 		@gBomberN = ai.GetCircuitDef("armliche"); // Liche, the Atomic Bomber
 	}
+	for (int d = 1; d <= Catalog::gDefCount; ++d) {
+		CCircuitDef@ b = Catalog::Def(d);
+		if ((b is null) || !b.IsRoleByStats() || IsBomberDef(d))
+			continue;
+		b.AddAttribute(Unit::Attr::ANTI_STAT.type);
+		b.SetRetreat(0.f);
+		gBombX.insertLast(b);
+	}
+	AiLog(Factory::T() + "apex: bombers-by-weapon t=" + ai.teamId + " n=" + gBombX.length());
 }
 
 // The elector -- lowest team id in the ally roster -- is Factory::ElectorTeamId().

@@ -37,7 +37,7 @@ bool HoldsUnit(CCircuitUnit@ unit)
 			|| (Military::EnemyCostOf(Unit::Role::SUB.type) <= 1.f)))
 		return true;
 	bool strikeDef = false;
-	for (int i = 0; i < 5; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if ((d !is null) && (id == int(d.id))) {
 			strikeDef = true;
@@ -949,7 +949,9 @@ void Update()
 		// "Air bombing attacks should never retreat. You'll take 75% losses
 		// and achieve nothing." Previously zeroed only at Release; a wave
 		// that took hits inbound still peeled home with bombs unspent.
-		for (int i = 0; i <= 2; ++i) {
+		for (int i = 0; i < StrikeN(); ++i) {
+			if (!StrikeBomb(i))
+				continue;
 			CCircuitDef@ b = StrikeDef(i);
 			if (b is null)
 				continue;

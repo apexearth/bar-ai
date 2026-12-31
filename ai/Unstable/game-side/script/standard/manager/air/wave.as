@@ -19,8 +19,13 @@ CCircuitDef@ StrikeDef(int i)
 	if (i == 2) return gBomberN;
 	if (i == 3) return gFighter;
 	if (i == 4) return gFighter1;
+	if ((i >= 5) && (i < StrikeN())) return gBombX[i - 5];
 	return null;
 }
+// 5 and on: bombers by their weapon and not by name (a game that remakes the units), one per type
+int StrikeN() { return 5 + int(gBombX.length()); }
+bool StrikeBomb(int i) { return (i < 3) || (i >= 5); }
+bool StrikeShared(int i) { return (i < 2) || (i >= 5); }   // not the atomic
 
 bool InList(const array<Id>@ l, Id id)
 {
@@ -97,7 +102,7 @@ void BuildWave()
 	if (!atRally && (aiMilitaryMgr.GetBaseDefRange() > gatherR))
 		gatherR = aiMilitaryMgr.GetBaseDefRange();
 	int away = 0;
-	for (int i = 0; i < 5; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -115,7 +120,7 @@ void BuildWave()
 				continue;
 			}
 			gWave.insertLast(us[k].id);
-			if (i < 3) {
+			if (StrikeBomb(i)) {
 				gRunWave.insertLast(us[k].id);
 				++gWaveBombers;
 				gWaveMass += BomberUnits(d);
@@ -131,7 +136,9 @@ void BuildWave()
 float WavePower()
 {
 	float p = 0.f;
-	for (int i = 0; i < 3; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
+		if (!StrikeBomb(i))
+			continue;
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -160,7 +167,7 @@ void ScanWave()
 	int bomb = 0;
 	float mass = 0.f;
 	int fight = 0;
-	for (int i = 0; i < 5; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -171,7 +178,7 @@ void ScanWave()
 			if ((us[k] is null) || !InWave(us[k].id))
 				continue;
 			alive.insertLast(us[k].id);
-			if (i < 3) { ++bomb; mass += BomberUnits(d); } else ++fight;
+			if (StrikeBomb(i)) { ++bomb; mass += BomberUnits(d); } else ++fight;
 		}
 	}
 	gWave = alive;
@@ -190,7 +197,9 @@ int RunSurvivors()
 	if (gRunWave.length() == 0)
 		return 0;
 	int n = 0;
-	for (int i = 0; i < 3; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
+		if (!StrikeBomb(i))
+			continue;
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -229,16 +238,18 @@ float BomberUnits(CCircuitDef@ d)
 }
 float BomberMass()
 {
-	return float(Have(gBomber)) * BomberUnits(gBomber) + float(Have(gBomber1)) * BomberUnits(gBomber1)
-		+ float(Have(gBomberN)) * BomberUnits(gBomberN);
+	float m = 0.f;
+	for (int i = 0; i < StrikeN(); ++i)
+		m += StrikeBomb(i) ? float(Have(StrikeDef(i))) * BomberUnits(StrikeDef(i)) : 0.f;
+	return m;
 }
 int HeldBombers()  { const float n = BomberMass() - gWaveMass;  return (n < 0.f) ? 0 : int(n); }
 // health per unit of BomberMass over the wing we own, so a mass of T1s soaks as T1s
 float BomberHpPerUnit()
 {
 	float hp = 0.f;
-	for (int k = 0; k < 3; ++k) {
-		CCircuitDef@ d = (k == 0) ? gBomber : (k == 1) ? gBomber1 : gBomberN;
+	for (int k = 0; k < StrikeN(); ++k) {
+		CCircuitDef@ d = StrikeBomb(k) ? StrikeDef(k) : null;
 		if ((d !is null) && (BomberUnits(d) > 0.f))
 			hp += float(Have(d)) * Catalog::gHealth[int(d.id)];
 	}
@@ -250,8 +261,10 @@ float BomberHpPerUnit()
 // the wing would rebuy what the model took); a launch tests these (they are what would fly).
 float CmdBomberMass()
 {
-	return float(CmdHave(gBomber)) * BomberUnits(gBomber) + float(CmdHave(gBomber1)) * BomberUnits(gBomber1)
-		+ float(CmdHave(gBomberN)) * BomberUnits(gBomberN);
+	float m = 0.f;
+	for (int i = 0; i < StrikeN(); ++i)
+		m += StrikeBomb(i) ? float(CmdHave(StrikeDef(i))) * BomberUnits(StrikeDef(i)) : 0.f;
+	return m;
 }
 int HomeBombers()  { const float n = CmdBomberMass() - gWaveMass;  return (n < 0.f) ? 0 : int(n); }
 
@@ -261,7 +274,9 @@ int HomeBombers()  { const float n = CmdBomberMass() - gWaveMass;  return (n < 0
 float StandingHeldMass()
 {
 	float m = 0.f;
-	for (int i = 0; i < 3; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
+		if (!StrikeBomb(i))
+			continue;
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -320,7 +335,7 @@ void RecallWave()
 	if (!Builder::gHomeSet)
 		return;
 	int kept = 0;
-	for (int i = 0; i < 5; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;

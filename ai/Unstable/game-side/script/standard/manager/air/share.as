@@ -105,7 +105,9 @@ void ShareWing()
 	if (mine <= 0.f)
 		return;
 	array<CCircuitUnit@> give;
-	for (int i = 0; i < 2; ++i) {   // advanced, basic -- not the atomic
+	for (int i = 0; i < StrikeN(); ++i) {   // advanced, basic -- not the atomic
+		if (!StrikeShared(i))
+			continue;
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;
@@ -150,7 +152,9 @@ float TeamWingHeld()
 float HeldMassAtHome()
 {
 	float m = 0.f;
-	for (int i = 0; i < 2; ++i) {
+	for (int i = 0; i < StrikeN(); ++i) {
+		if (!StrikeShared(i))
+			continue;
 		CCircuitDef@ d = StrikeDef(i);
 		if (d is null)
 			continue;

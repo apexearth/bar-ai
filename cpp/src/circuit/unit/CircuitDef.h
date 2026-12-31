@@ -409,6 +409,9 @@ public:
 	bool IsSonarStealth()    const { return isSonarStealth; }
 	bool IsTurnLarge()       const { return isTurnLarge; }
 	bool IsAbleToFly()       const { return isAbleToFly; }
+	bool IsBombDropper()     const { return isBombDropper; }
+	void SetRoleByStats()    { isRoleByStats = true; }
+	bool IsRoleByStats()     const { return isRoleByStats; }
 	bool IsAbleToSwim()      const { return isAbleToSwim; }
 	bool IsAbleToDive()      const { return isAbleToDive; }  // for any aircraft = false
 	bool IsAbleToCloak()     const { return isAbleToCloak; }
@@ -646,6 +649,8 @@ private:
 	bool isSonarStealth : 1;
 	bool isTurnLarge : 1;
 	bool isAbleToFly : 1;
+	bool isBombDropper = false;  // flies and its weapon is an aircraft bomb
+	bool isRoleByStats = false;  // the config names another role for this unit than its weapons give
 	bool isAbleToSwim : 1;  // isFloater && isAmphibious
 	bool isAbleToDive : 1;  // isSubmarine || isAmphibious
 	bool isAbleToCloak : 1;

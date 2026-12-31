@@ -584,7 +584,7 @@ public:
 	float GetUnitThreatAt(CCircuitUnit* unit, const springai::AIFloat3& pos) const;
 	void Garbage(CCircuitUnit* unit, const char* reason);
 	void LeaveSquad(CCircuitUnit* unit);
-	std::vector<ICoreUnit::Id> squadLeavers;
+	std::vector<std::pair<ICoreUnit::Id, const void*>> squadLeavers;  // the task only to compare, it may be freed
 	CCircuitUnit* GetTeamUnit(ICoreUnit::Id unitId) const;
 	const Units& GetTeamUnits() const { return teamUnits; }
 
