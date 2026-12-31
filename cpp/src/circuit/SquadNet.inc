@@ -856,6 +856,10 @@ void CCircuitAI::SquadLendUpdate(int frame)
 
 static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 {
+	if (ai->GetTunable("apex_attack_now", 0.f) > 0.f) {
+		p.isGo = true;  // all out: no lane stands
+		return;
+	}
 	if (!p.isOn || (ai->laneMe < 0) || (frame < p.at)) {
 		return;
 	}

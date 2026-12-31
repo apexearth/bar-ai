@@ -34,8 +34,38 @@ void AttackModSet(float m)
 	aiMilitaryMgr.SetAttackMod(m, m);
 	AiLog(Factory::T() + "apex: attack-mod t=" + ai.teamId + " " + Market::NnF(m, 2));
 }
+// ALL OUT, on order (apex_attack_now): no seat holds a lane, no pool waits, theirs counts for a quarter, the wings go.
+// A game already won stood unfinished with 300k of army waiting. Lanes are read from the team values, and the C++
+// writes its own back to 0, so it is said again every frame.
+bool gAllOut = false;
+int gAllOutAt = -1, gAllOutPool = 0;
+bool AllOut() { return gAllOut; }
+void AllOutTick()
+{
+	if (gAllOutAt < 0)
+		gAllOutAt = ai.frame + 10 * SECOND;
+	const bool on = (ai.frame >= gAllOutAt) && (ai.GetTunable("apex_attack_now", TUNE_ATTACK_NOW) > 0.f);
+	if (on != gAllOut) {
+		gAllOut = on;
+		gAllOutPool = 0;
+		Market::Say(on ? "all out: every army attacks" : "all out is over");
+	}
+	if (!on)
+		return;
+	ai.PublishTeamValue("lnair", 1.f);
+	if (ai.frame < gAllOutPool)
+		return;
+	// one squad of all of it, those already out too: said often it only starts them over
+	gAllOutPool = ai.frame + 120 * SECOND;
+	AttackModSet(0.25f);
+	const uint n = aiMilitaryMgr.LaunchPools();
+	AiLog(Factory::T() + "apex: all-out t=" + ai.teamId + " f=" + ai.frame + " pools=" + n);
+}
+
 void AttackModTick()
 {
+	if (AllOut())
+		return;
 	if ((Market::StrikePhase() != Market::SK_NONE) || (Market::DynModOn() > 0.f))
 		return;   // the strike phases or the balance set it (strike.as)
 	// 0 means the config's -- restored, not ignored: a strike's mod otherwise stood for the rest of the game

@@ -1361,7 +1361,7 @@ int NaDecide(int kind, const string why)
 		&& NaEscortWaitPays(cs[bestI], best, escD, n, h, dps1, cost1, spd, obs);
 	int rule;
 	if (have)
-		rule = ((best.netM > gNaAskWait) && !escWait) ? NA_GO : NA_WAIT;
+		rule = (((best.netM > gNaAskWait) && !escWait) || Military::AllOut()) ? NA_GO : NA_WAIT;
 	else
 		rule = legacy ? NA_GO : NA_WAIT;   // nothing of theirs known: the wing's own clock
 	array<float> st;

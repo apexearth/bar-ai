@@ -162,6 +162,7 @@ bool gCycleRun = true;
 void AiFrame()
 {
 	gFrameHook = true;
+	Military::AllOutTick();
 	// the planner takes its slice of every frame (planner.as PlannerWork)
 	if (gCycleRun) { double _t = Perf::T0(); Market::PlannerPush(); Perf::Add("up.plannerpush", _t); }
 	const int span = 30 / UP_CHUNKS;

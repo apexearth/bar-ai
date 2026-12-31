@@ -805,6 +805,43 @@ bool CCircuitAI::ArmyNetSeatTaken() const
 // engine dies; at a normal end it is killed here)
 // Chat: "!apex help", "!apex status", "!apex model zone|4m [team]", any case. Any player in the game may give one
 // (in his games the people are the AI's opponents); a spectator may not. Only the lowest-team Apex seat answers.
+// The player whose machine runs this AI: Host in the [aiN] section of the start script that has our team. -1: not found
+int CCircuitAI::HostPlayer()
+{
+	std::string s = GetGame()->GetSetupScript();
+	std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+	s.erase(std::remove_if(s.begin(), s.end(), [](unsigned char c) { return std::isspace(c); }), s.end());
+	auto num = [](const std::string& b, const std::string& key) {
+		size_t at = b.find(";" + key);
+		return (at == std::string::npos) ? -1 : std::atoi(b.c_str() + at + 1 + key.size());
+	};
+	for (size_t i = s.find("[ai"); i != std::string::npos; i = s.find("[ai", i + 3)) {
+		if (!std::isdigit((unsigned char)s[std::min(i + 3, s.size() - 1)])) {
+			continue;
+		}
+		const size_t open = s.find('{', i);
+		size_t end = open;
+		int depth = 0;
+		std::string flat = ";";  // this section's own keys, not those of [options] in it
+		for (; (end != std::string::npos) && (end < s.size()); ++end) {
+			if (s[end] == '{') {
+				++depth;
+			} else if (s[end] == '}') {
+				flat += ';';
+				if (--depth == 0) {
+					break;
+				}
+			} else if (depth == 1) {
+				flat += s[end];
+			}
+		}
+		if (num(flat, "team=") == teamId) {
+			return num(flat, "host=");
+		}
+	}
+	return -1;
+}
+
 void CCircuitAI::ArmyNetChat(int playerId, const char* message)
 {
 	std::string m(message);
@@ -815,6 +852,16 @@ void CCircuitAI::ArmyNetChat(int playerId, const char* message)
 	std::vector<std::string> w;
 	for (std::string t; ss >> t; ) {
 		w.push_back(t);
+	}
+	// "!apex attack" / "!apex normal", from the player whose machine runs this AI: every army and wing goes at once (stockarmy.as AllOutTick)
+	if ((w.size() > 1) && (w[0] == "!apex") && ((w[1] == "attack") || (w[1] == "normal"))) {
+		if (playerId != HostPlayer()) {
+			LOG("apex: chat t=%i order from player %i refused, the host is %i", teamId, playerId, HostPlayer());
+			return;
+		}
+		tunables["apex_attack_now"] = (w[1] == "attack") ? 1.f : 0.f;
+		LOG("apex: chat t=%i %s from player %i", teamId, w[1].c_str(), playerId);
+		return;
 	}
 	if (w.empty() || (w[0] != "!apex") || gArmyNetZone.empty()) {
 		return;

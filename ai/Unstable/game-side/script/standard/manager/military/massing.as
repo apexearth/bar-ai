@@ -423,6 +423,8 @@ int HoldWhy()
 
 bool HoldReason()
 {
+	if (AllOut())
+		return false;
 	const int ov = PostOverride();
 	if (ov >= 0)
 		return PostHolds(ov);

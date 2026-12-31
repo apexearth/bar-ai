@@ -1064,6 +1064,7 @@ private:
 	std::string armyNetSize;         // the lobby's model size, passed as --size; empty = the package default
 	bool ArmyNetSeatTaken() const;
 	void ArmyNetStopHelper();
+	int HostPlayer();
 	void ArmyNetChat(int playerId, const char* message);
 	void ArmyNetChatCmd(int playerId, const std::string& m);
 	void ArmyNetAirSync();
