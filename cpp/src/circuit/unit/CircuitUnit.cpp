@@ -1044,7 +1044,9 @@ void CCircuitUnit::Attack(CEnemyInfo* enemy, bool isGround, int timeout)
 		}
 		CmdFightTo(pos, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY | UNIT_COMMAND_OPTION_SHIFT_KEY, timeout, OrdSrc::RING);  // los-cheat related
 		CmdWantedSpeed(NO_SPEED_LIMIT);
-		CmdSetTarget(target);
+		if (!circuitDef->IsPlane()) {  // a bomber's attack run aims itself
+			CmdSetTarget(target);
+		}
 	)
 }
 

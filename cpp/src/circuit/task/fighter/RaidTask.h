@@ -58,6 +58,7 @@ private:
 	int keptN = 0;          // retreats a committed raid did not take
 	int blockedSince = -1;   // apex_gather: frame the bounded path to the goal first failed
 	int nextCommitLog = 0;
+	int aaPickId = -1;       // the AA it is shooting, kept until it dies, hides or falls out of reach
 	int nextAaPick = 0;      // a committed gunship wing re-aims at the nearest AA once a second
 	int aaSetN = 0;          // AA set-targets issued (raid-commit log)
 	mutable int commitAt = -1;   // IsCommitted is asked per damage event: once a frame

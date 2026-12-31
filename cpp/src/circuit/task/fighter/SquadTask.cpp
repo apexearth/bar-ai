@@ -1356,8 +1356,13 @@ void ISquadTask::Attack(const int frame, const bool isGround)
 	std::advance(it, rangeUnits.begin()->second.size() / 2);  // TODO: Optimize
 	AIFloat3 dir = (*it)->GetPos(frame) - tPos;
 
-	if (leader->GetCircuitDef()->IsPlane() || (std::fabs(dir.y) > leader->GetCircuitDef()->GetMaxRange() * 0.5f)) {
-		if (isRepeatAttack) {
+	// Most gunships' guns are fixed forward: a ring point plus a set-target flies them side-on or away from what they
+	// are to shoot. The attack order turns the hull, and holds it at range.
+	if (leader->GetCircuitDef()->IsAbleToFly() || (std::fabs(dir.y) > leader->GetCircuitDef()->GetMaxRange() * 0.5f)) {
+		const bool isNew = GetTarget()->GetId() != engTgt;
+		engTgt = GetTarget()->GetId();
+		if (isRepeatAttack || isNew) {
+			attackFrame = frame;
 			for (CCircuitUnit* unit : units) {
 				if (unit->Blocker() != nullptr) {
 					continue;  // Do not interrupt current action

@@ -20,6 +20,7 @@
 #include "unit/enemy/EnemyUnit.h"
 #include "unit/enemy/EnemyManager.h"
 #include "unit/CircuitUnit.h"
+#include "unit/CircuitWDef.h"
 #include "CircuitAI.h"
 #include "util/Utils.h"
 
@@ -197,8 +198,15 @@ void CRaidTask::Update()
 	if ((GetTarget() == nullptr) && (frame >= nextAaPick) && leader->GetCircuitDef()->IsAbleToFly() && IsCommitted()) {
 		nextAaPick = frame + FRAMES_PER_SEC;
 		const AIFloat3& lp = leader->GetPos(frame);
-		float best = SQUARE(leader->GetCircuitDef()->GetMaxRange());
+		const float reachSq = SQUARE(leader->GetCircuitDef()->GetMaxRange());
+		float best = reachSq;
 		CEnemyInfo* aa = nullptr;
+		// a gun fixed to the hull bears only on what lies ahead of the flight
+		CWeaponDef* gun = leader->GetCircuitDef()->GetWeaponDef();
+		const bool isFixed = (gun != nullptr) && !gun->IsTurret();
+		AIFloat3 ahead = goalPos - lp;
+		ahead.y = 0.f;
+		ahead = (ahead.SqLength2D() > 1.f) ? ahead.Normalize2D() : AIFloat3(0.f, 0.f, 0.f);
 		for (auto& kv : circuit->GetEnemyInfos()) {
 			CEnemyInfo* e = kv.second;
 			CCircuitDef* ed = e->GetCircuitDef();
@@ -206,11 +214,25 @@ void CRaidTask::Update()
 				continue;
 			}
 			const float d2 = lp.SqDistance2D(e->GetPos());
+			if (d2 >= reachSq) {
+				continue;
+			}
+			if (isFixed) {
+				const AIFloat3 to = e->GetPos() - lp;
+				if (to.x * ahead.x + to.z * ahead.z < 0.7f * std::sqrt(d2)) {
+					continue;
+				}
+			}
+			if (e->GetId() == aaPickId) {
+				aa = e;
+				break;
+			}
 			if (d2 < best) {
 				best = d2;
 				aa = e;
 			}
 		}
+		aaPickId = (aa != nullptr) ? aa->GetId() : -1;
 		if (aa != nullptr) {
 			++aaSetN;
 			for (CCircuitUnit* unit : units) {
