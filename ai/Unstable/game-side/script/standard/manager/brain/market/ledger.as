@@ -43,9 +43,7 @@ float MobilityMult(int defId)
 // returns the MAP's raw spot income -- so at his +100% every extraction gain
 // priced HALF its real value while energy priced off true (doubled)
 // income/pull, which is "all our T2 cons are going for a fusion" seen from
-// the arithmetic. dev_team_income.lua publishes the multiplier as
-// ai_handicap_<team>; without the gadget this reads 1 and prices as before.
-// Re-read on a clock, never latched -- the param lands a few frames in.
+// the arithmetic. Re-read on a clock, never latched.
 float gIncomeMult = 1.f;
 int gIncomeMultAt = -999999;
 float IncomeMult()
@@ -53,7 +51,8 @@ float IncomeMult()
 	if (ai.frame - gIncomeMultAt < 30 * SECOND)
 		return gIncomeMult;
 	gIncomeMultAt = ai.frame;
-	const float m = ai.GetGameRulesParam("ai_handicap_" + ai.teamId, -1.f);
+	// The engine's own number: the rules param came from a test gadget, so hosted games read no bonus at all
+	const float m = ai.GetTeamIncomeMult(ai.teamId);
 	if (m > 0.f) {
 		gIncomeMult = m;
 		Catalog::ScaleMake(m);

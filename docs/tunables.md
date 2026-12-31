@@ -262,6 +262,7 @@ override reaches a game only through the deployed `dev_tunables.lua` gadget (S8)
 - `TUNE_RAIDER_MASSING` = 0. At 1: zero raid and zero attack elections across 11 matches. Off, they raid all game as stock does.
 - `TUNE_SPAM_RAIDERS` = 1. On at his call (escorts should be the fodder/spam units); judge on where they die.
 - `TUNE_ECO_TARGET_BASE` = 250. His "no army and no defense until like 20 minutes", as economy (x handicap).
+- `TUNE_ECO_TARGET_BASE_8` = 1143. 2,000 metal/s of economic power at +75% before the eight-player seat is ordinary; army and defence ramp in (squared) from half of it. At 500 with the bonus unread, the seat owed 61k of army at 387.
 - `TUNE_LINE_TERRAIN` = 1. His rule: bots on hills, vehicles on flats.
 - `TUNE_TEAM_LINE` = 1. His 4v4 complaint about four bot labs; a price, not exclusivity.
 - `TUNE_COVER_LEAVES` = 1. His "try doing both" after 427 units sat in cover; with TUNE_COVER_BY_RAID.

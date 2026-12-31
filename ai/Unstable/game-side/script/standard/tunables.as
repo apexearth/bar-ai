@@ -1966,10 +1966,9 @@ const float TUNE_ARMY_ECO_S = 66.f;
 const float TUNE_ECO_TARGET_BASE = 250.f;
 
 // The same economy for an EIGHT-player team, where the rear seat is far enough
-//   from the war to spend the whole early game on it. 2026-09-14: "just let
-//   it go full military and normal behavior at 1k metal instead of 2k" --
-//   500 x the +100% handicap is his 1k. See docs/tunables.md.
-const float TUNE_ECO_TARGET_BASE_8 = 500.f;
+//   from the war to spend the whole early game on it: 2,000 at +75%, army
+//   ramping in from half of that. See docs/tunables.md.
+const float TUNE_ECO_TARGET_BASE_8 = 1143.f;
 
 // Weigh a production line by how much of the map its ARMY can move around in
 //   (ai.DefMapCoverage, the engine's own per-movement-type partition). See

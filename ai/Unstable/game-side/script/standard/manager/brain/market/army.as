@@ -2497,7 +2497,7 @@ void IncomeMultProbe()
 		return;
 	gIncomeMultLogged = true;
 	AiLog("apex: income-mult t=" + ai.teamId
-		+ " raw=" + formatFloat(ai.GetGameRulesParam("ai_handicap_" + ai.teamId, -1.f), "", 0, 3)
+		+ " raw=" + formatFloat(ai.GetTeamIncomeMult(ai.teamId), "", 0, 3)
 		+ " used=" + formatFloat(IncomeMult(), "", 0, 3)
 		+ " ecoTarget=" + int(EcoRoleTargetM())
 		+ " P=" + int(EcoPowerM()));
