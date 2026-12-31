@@ -2177,6 +2177,9 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		gapSrc = (armyGap > 0.f) ? "ecowaste" : gapSrc;
 		coverShare = 0.f;
 	}
+	// What the growth throws away buys any army, bombers too: with them at zero whatever the gap, a seat stuck at
+	// 190 metal/s for 50 minutes put it all into gunships.
+	const bool ecoSaves = ecoGrowing && (armyGap <= 0.f);
 	// THE BETTER LINES SPEND FIRST. Every factory filled the whole army gap
 	// on its own, so a T1 lab kept turning out Hammers at full rate beside a
 	// T2 lab against an enemy that was all T2 (Carrot 1v1: 179 T1-lab orders
@@ -2758,7 +2761,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			continue;
 		}
 		// THE TEAM AIR PLAN'S GUNSHIPS: the team's shortfall against its target, at their return there.
-		if (!Catalog::gBuilder[d] && !ecoGrowing && Air::IsGunshipDef(d)) {
+		if (!Catalog::gBuilder[d] && !ecoSaves && Air::IsGunshipDef(d)) {
 			const float gainTa = Air::TairGainFor(d, fillS) * roleMul;
 			if (gainTa > 0.f) {
 				candDef.insertLast(d);
@@ -2779,7 +2782,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// through to the line pricing: it cannot hold ground, and priced there
 		// by power-per-cost it flies alone to the stock attack.
 		if (!Catalog::gBuilder[d] && Air::IsBomberDef(d)) {
-			const float gainB = ecoGrowing ? 0.f : Air::StrikeGainFor(d, fillS, armyGap) * roleMul;
+			const float gainB = ecoSaves ? 0.f : Air::StrikeGainFor(d, fillS, armyGap) * roleMul;
 			if (gainB > 0.f) {
 				// THE SAME CURRENCY AS THE ARMY BID. The army candidate's
 				// value below is its demand RATE (gap over the fill window,
@@ -2796,7 +2799,7 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				if (prankNow)
 					prank += " " + Catalog::Def(d).GetName() + ":wing=" + formatFloat(vB * 1000.f, "", 0, 2);
 			} else if (prankNow) {
-				prank += " " + Catalog::Def(d).GetName() + ":wing0(" + (ecoGrowing ? "eco-seat" : Air::StrikeWhy(d)) + ")";
+				prank += " " + Catalog::Def(d).GetName() + ":wing0(" + (ecoSaves ? "eco-seat" : Air::StrikeWhy(d)) + ")";
 			}
 			continue;
 		}
