@@ -437,9 +437,8 @@ void WaveNext(const AIFloat3& in at)
 		return;
 	gWaveNextAt = ai.frame + 2 * SECOND;
 	gWaveNext = AIFloat3(-1.f, 0.f, -1.f);
-	CCircuitDef@ bd = DominantBomberDef();
-	if ((bd !is null) && (gWaveBombers > 0) && (gNaCs.length() > 0)) {
-		const int d = int(bd.id);
+	const int d = DominantBomberDef();
+	if ((d > 0) && (gWaveBombers > 0) && (gNaCs.length() > 0)) {
 		const float r = ai.GetTunable("apex_air_cluster_r", TUNE_AIR_CLUSTER_R);
 		const float spd = Catalog::gSpeed[d], h = Catalog::gHealth[d];
 		const float waveM = float(gWaveBombers) * Catalog::gCostM[d];
