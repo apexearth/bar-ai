@@ -634,7 +634,6 @@ const float TUNE_INTERCEPT_MIN_FIGHTERS = 4.f;
 //   (enough to match the route's air threat, never none); 0 = they fly alone.
 //   See docs/tunables.md.
 const float TUNE_AIR_COVER = 1.f;
-const float TUNE_AIR_VANGUARD_LATE = 0.f;   // [toggle 0/1] wave fighters guard the bombers and break ahead only when the bombers reach the target cell plus its AA reach (his 11-09: fighters sent at launch arrived first and gave the strike away)
 const float TUNE_AIR_ESCORT_PRICED = 1.f;   // apex-patch (local): on, so bombers wait for an escort sized to the fighters at the target. ACCEPTED: bombers may wait at home longer. Was: [toggle 0/1] a bomber strike counts its escort fighters against the fighters of theirs that reach the cell, and the escort asked of the plant covers those fighters (his 11-09: too few fighters went with the bombers)
 
 // [ratio] -- One-shot bombers (Legion Martyr) get their wanted count scaled by

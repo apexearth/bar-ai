@@ -252,6 +252,22 @@ float NaEscortDps()
 	return a;
 }
 
+// The escort a wing bought now would fly with: bombers pool on one seat and the team's free fighters go to it.
+float NaTeamEscortDps()
+{
+	const float own = NaEscortDps();
+	ai.PublishTeamValue(TV_AIRESCDPS, own);
+	float all = own;
+	const float bdef = (gBomber !is null) ? float(gBomber.id) : -1.f;
+	array<Id>@ mates = ai.GetTeamIds();
+	for (uint i = 0; (bdef >= 0.f) && (mates !is null) && (i < mates.length()); ++i) {
+		const int t = int(mates[i]);
+		if ((t != ai.teamId) && (ai.ReadTeamValue(t, TV_AIRBDEF, -1.f) == bdef))
+			all += ai.ReadTeamValue(t, TV_AIRESCDPS, 0.f);
+	}
+	return all;
+}
+
 float NaEscorted(int kind, float ftrA, float escD)
 {
 	if ((kind != 0) || (escD <= 0.f))
@@ -387,6 +403,8 @@ void NaSnapEnemy(const AIFloat3& in foe)
 			continue;
 		const int los = aiEnemyMgr.GetEnemyUnitLosAt(i);
 		if ((los < 0) || ((los & (8 | 32 | 64)) != 0))
+			continue;
+		if (!Catalog::gMobile[d] && ((los & 4) != 0))   // a building whose ground was seen empty is gone
 			continue;
 		const float aDps = NaAirDps(d);
 		if ((aDps > 0.f) && (Catalog::gMaxRange[d] > 0.f)) {
@@ -1843,7 +1861,7 @@ void NaDemandStep()
 	Perf::Add("air.nd.pathaa", _tP);
 	gNdCandsN += int(cs.length());
 	const double _tE = Perf::T0();
-	const float escort = NaEscortDps();
+	const float escort = NaTeamEscortDps();
 	for (int k = 0; k < 2; ++k) {
 		CCircuitDef@ cd = StrikeDef(k);
 		gNaNeedDef[k] = (cd is null) ? -1 : int(cd.id);

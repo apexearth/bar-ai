@@ -405,7 +405,6 @@ local NAMES = {
 	"apex_metal_box_n",      -- C++ ParseMetalSpots: lattice spots per start box on a metal map (400)
 	"apex_mex_push_real",    -- econet.as EcoMexPush: extractor push scaled by the realize share (0)
 	"apex_plant_choice",     -- want_plant.as: plant copy vs nano by pad-limited throughput per cost (0)
-	"apex_air_vanguard_late", -- air/flight.as VanguardWatch: wave fighters escort the bombers and go ahead only at the target's AA reach (0)
 	"apex_air_escort_priced", -- air/nnair.as NaEscorted + wave.as EscortWant: escorts priced against their fighters at the cell, escort sized to them (0)
 	"apex_small_hard",       -- smallhard.as + army.as ArmyFloor + production.as + nnraid.as + plannet.as TaPick + want_assist.as + comdecide.as: short path contact prices army to their strength at arrival, starves their extractors (0)
 	"apex_com_home_assist",  -- decide.as: past the first plant the commander takes no job farther than 1,400 from home; a far choice becomes the lab (0)
