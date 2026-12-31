@@ -7377,7 +7377,10 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 	for (int tries = 0; tries < 3; ++tries) {
 		float s = 0.f;
 		bool help = false;
+		const double _tPk = Perf::T0();
 		PnProj@ p = PnPick(unit, s, help);
+		Perf::Add("dp.pick", _tPk);
+		float hv = -1.f;   // the hand's own work, read once a try
 		if ((tries == 0) && (p !is null) && !help && PnPlanStale(unit, p)) {
 			gPnHoldUid = int(unit.id);
 			gPnHoldAt = ai.frame;
@@ -7461,11 +7464,14 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		// for it, so with every hand on a project the old generators stood (first reclaim at minute 15)
 		{
 			Want@ rw;
+			const double _tRv = Perf::T0();
 			const float rv = PnReclaimV(unit, rw);
-			if ((rv > s) && (rv >= PnHandV(unit))) {
+			Perf::Add("dp.reclaim", _tRv);
+			if (rv > s)
+				hv = PnHandV(unit);
+			if ((rv > s) && (rv >= hv)) {
 				IUnitTask@ rt = ExecuteWant(unit, rw);
 				if (rt !is null) {
-					const float hv = PnHandV(unit);
 					if (rv > 0.f)
 						RqForm(unit, rw, ((s > hv) ? s : hv) / rv);
 					if (DecideLogOn())
@@ -7482,7 +7488,11 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 				}
 			}
 		}
-		if (s <= PnHandV(unit)) {
+		const double _tHv = Perf::T0();
+		if (hv < 0.f)
+			hv = PnHandV(unit);
+		Perf::Add("dp.hand", _tHv);
+		if (s <= hv) {
 			// HAND WORK WINS ONLY WHEN IT IS GIVEN: sent away with nothing, the hand got neither the lab it was priced
 			// against nor the project, and stood by or patrolled. 13-22 of 18-26 advanced constructors guarded or
 			// patrolled for three minutes beside 62 open extractor upgrades and 7 fusions at 0.9-1.0 with both banks
@@ -7498,10 +7508,12 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 			if (ai.frame >= gPnHandMissAt) {
 				gPnHandMissAt = ai.frame + 10 * SECOND;
 				AiLog(Factory::T() + "apex: pn-handmiss t=" + ai.teamId + " " + unit.circuitDef.GetName() + " s=" + formatFloat(s, "", 0, 3)
-					+ " handV=" + formatFloat(PnHandV(unit), "", 0, 3) + " to=" + p.w.def.GetName() + " n=" + gPnHandMiss);
+					+ " handV=" + formatFloat(hv, "", 0, 3) + " to=" + p.w.def.GetName() + " n=" + gPnHandMiss);
 			}
 		}
+		const double _tGv = Perf::T0();
 		IUnitTask@ t = PnGive(unit, p, help, s);
+		Perf::Add("dp.give", _tGv);
 		if (t !is null)
 			return t;
 	}

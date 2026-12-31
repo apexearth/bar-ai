@@ -849,8 +849,49 @@ int AllyProtCount(int cls, const AIFloat3& in pos, float r)
 }
 
 // How many of a class cover pos: standing, framed and ordered alike.
+// Every anti-nuke standing, coming or claimed, ours and allies': the rows ProtCoverCount would find, gathered once a
+// frame. Its reach takes in most of the base, so asked per building it walked the whole ledger for each one.
+array<AIFloat3> gAnRowPos;
+int gAnRowAt = -1;
+int gAnRowStamp = -1;
+void AntiRowsSync()
+{
+	AllyStaticsSync();
+	AllyClaimsSync();
+	if ((gAnRowAt == ai.frame) && (gAnRowStamp == gComStamp))
+		return;
+	gAnRowAt = ai.frame;
+	gAnRowStamp = gComStamp;
+	gAnRowPos.resize(0);
+	for (uint i = 0; i < gComDef.length(); ++i) {
+		if ((ProtClassOf(gComDef[i]) == PROT_ANTINUKE) && OnMap(gComPos[i]))
+			gAnRowPos.insertLast(gComPos[i]);
+	}
+	for (uint i = 0; i < gAllyStPos.length(); ++i) {
+		if (ProtClassOf(gAllyStDef[i]) == PROT_ANTINUKE)
+			gAnRowPos.insertLast(gAllyStPos[i]);
+	}
+	for (uint i = 0; i < gClaimPos.length(); ++i) {
+		if (gClaimCls[i] == PROT_ANTINUKE)
+			gAnRowPos.insertLast(gClaimPos[i]);
+	}
+}
+
+int AntiCoverCount(const AIFloat3& in pos, float r)
+{
+	AntiRowsSync();
+	int n = 0;
+	for (uint i = 0; i < gAnRowPos.length(); ++i) {
+		if (pos.distance2D(gAnRowPos[i]) < r)
+			++n;
+	}
+	return n;
+}
+
 int ProtCoverCount(int cls, const AIFloat3& in pos, float r)
 {
+	if (cls == PROT_ANTINUKE)
+		return AntiCoverCount(pos, r);
 	int n = 0;
 	ComNear(pos, r);
 	for (uint q = 0; q < gComGrid.hit.length(); ++q) {
@@ -865,6 +906,8 @@ int ProtCoverCount(int cls, const AIFloat3& in pos, float r)
 
 bool ProtCovered(int cls, const AIFloat3& in pos, float r)
 {
+	if (cls == PROT_ANTINUKE)
+		return AntiCoverCount(pos, r) > 0;
 	// ONE ALREADY COMING COVERS THIS GROUND, whoever remembers it: standing,
 	// half-built, orphaned frame and outstanding order are all one ledger.
 	// The OnMap guard skips orders not yet sited.
