@@ -1354,10 +1354,16 @@ int NaDecide(int kind, const string why)
 	}
 	const bool escWait = have && (kind == 0) && (bestI < cs.length())
 		&& NaEscortWaitPays(cs[bestI], best, escD, n, h, dps1, cost1, spd, obs);
+	const float shareM = (have && (kind == 0)) ? best.lossN * NaWingShare(n) : 0.f;
 	int rule;
 	if (have)
-		rule = ((best.netM > gNaAskWait) && !escWait) ? NA_GO : NA_WAIT;
-	else
+		rule = ((best.netM - shareM > gNaAskWait) && !escWait) ? NA_GO : NA_WAIT;
+	if (have && (shareM > 0.f) && (ai.frame >= gNaShareLogAt)) {
+		gNaShareLogAt = ai.frame + 20 * SECOND;
+		AiLog(Factory::T() + "apex: air-share t=" + ai.teamId + " n=" + n + " net=" + int(best.netM) + " lossN="
+			+ Market::NnF(best.lossN, 1) + " share=" + int(NaWingShare(n)) + " -> " + ((rule == NA_GO) ? "go" : "wait"));
+	}
+	if (!have)
 		rule = legacy ? NA_GO : NA_WAIT;   // nothing of theirs known: the wing's own clock
 	array<float> st;
 	Market::NnState(null, st);
@@ -2026,6 +2032,19 @@ float NaFinishBar()
 		}
 	}
 	return need;
+}
+
+// A plane lost on a small run is not in the wing that finishes the best cell: what each adds there, past its metal.
+// Charged at its metal alone, one to three bombers at a time left for a single building worth 60-200 net.
+int gNaShareLogAt = 0;
+float NaWingShare(int n)
+{
+	const int d = DominantBomberDef();
+	for (uint k = 0; k < gNaNeedDef.length(); ++k) {
+		if ((gNaNeedDef[k] == d) && (gNaNeedN[k] > n) && (gNaNeedV[k] > 0.f))
+			return gNaNeedV[k] / float(gNaNeedN[k]);
+	}
+	return 0.f;
 }
 
 float NaTargetGain(int d, float fillSec, float armyGap)
