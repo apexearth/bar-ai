@@ -259,12 +259,33 @@ void CRaidTask::Update()
 					)
 				}
 			} else {
+				const int finishers = BlastFinishers();
+				const AIFloat3& tPos = GetTarget()->GetPos();
+				if ((finishers >= 0) && (blastLogId != GetTarget()->GetId())) {
+					blastLogId = GetTarget()->GetId();
+					circuit->LOG("apex: raid-blast t=%i x%i stay=%i target=%s hp=%.0f blastR=%.0f", circuit->GetTeamId(),
+							static_cast<int>(units.size()), finishers, GetTarget()->GetCircuitDef()->GetDef()->GetName(),
+							EnemyHp(GetTarget()), GetTarget()->GetCircuitDef()->GetBlastRadius());
+				}
+				int idx = 0;
 				for (CCircuitUnit* unit : units) {
+					const bool leaves = (finishers >= 0) && (idx++ >= finishers);
 					if (unit->Blocker() != nullptr) {
 						continue;  // Do not interrupt current action
 					}
 					if (unit->GetTravelAct() != nullptr) {
 						unit->GetTravelAct()->StateWait();
+					}
+					if (leaves) {
+						AIFloat3 out = unit->GetPos(frame) - tPos;
+						out.y = 0.f;
+						out = (out.SqLength2D() > 1.f) ? out.Normalize2D() : AIFloat3(1.f, 0.f, 0.f);
+						AIFloat3 clear = tPos + out * (GetTarget()->GetCircuitDef()->GetBlastRadius() + 100.f);
+						CTerrainManager::CorrectPosition(clear);
+						TRY_UNIT(circuit, unit,
+							unit->CmdMoveTo(clear, UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY, frame + FRAMES_PER_SEC * 60);
+						)
+						continue;
 					}
 
 					TRY_UNIT(circuit, unit,
