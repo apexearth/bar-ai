@@ -1249,6 +1249,7 @@ const float TUNE_OPEN_RAIDERS = 2.f;
 
 // [metal/s per extra constructor] --
 const float TUNE_CON_PER_M = 44.f;
+const float TUNE_GEN_TEAM_GROUND = 0.f;   // [0..1] want_energy.as: a generator's ground is charged at the densest generator any of our constructors builds, not only its own
 
 // LINE_FLOOR: a factory order must be worth at least this fraction of the
 //   rolling executed-want value, unless metal is overflowing (idle is free).

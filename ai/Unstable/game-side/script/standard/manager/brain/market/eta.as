@@ -2129,6 +2129,7 @@ float DPowerOf(Want@ w, int d)
 // premiums, and fed to the plan as income the first extractor read 15-22 m/s on spots that yield ~2. Every path that
 // began with one won by the solars after it unlocking that phantom metal: extractors before solars, and solars left
 // half built for extractors (his watch games, 12-13). DPowerOf keeps the offer's read for the nets trained on it.
+int gGroundLogAt = 0;
 float PlanPowerOf(Want@ w, int d)
 {
 	if ((w.kind == WK_MEX) || (w.kind == WK_MEXUP)) {
@@ -2157,7 +2158,21 @@ float PlanPowerOf(Want@ w, int d)
 		}
 		const float made = Eco::EInc();
 		const float drawn = ((spill > 0.f) && (made > 0.f)) ? ((spill < made) ? (1.f - spill / made) : 0.f) : 1.f;
-		return Catalog::gMakeM[d] + (DPowerOf(w, d) - Catalog::gMakeM[d]) * drawn + PaceLiftM(Catalog::gMakeE[d]);
+		// ...LESS WHAT ITS GROUND WOULD MAKE under the densest generator any of our constructors builds, by how full it is
+		float kept = 1.f;
+		const float genTeamK = ai.GetTunable("apex_gen_team_ground", TUNE_GEN_TEAM_GROUND);
+		if ((genTeamK > 0.f) && OnMap(w.pos) && (Catalog::gAreaCells[d] > 0)) {
+			kept = 1.f - genTeamK * float(Catalog::gAreaCells[d]) * TeamBestEcell() * PfCrowdAt(w.pos, 400.f) / Catalog::gMakeE[d];
+			if (kept < 0.f)
+				kept = 0.f;
+			if (ai.frame >= gGroundLogAt) {
+				gGroundLogAt = ai.frame + 30 * SECOND;
+				AiLog(Factory::T() + "apex: gen-ground t=" + ai.teamId + " " + w.def.GetName() + " kept=" + formatFloat(kept, "", 0, 2)
+					+ " cells=" + Catalog::gAreaCells[d] + " teamEcell=" + formatFloat(TeamBestEcell(), "", 0, 1)
+					+ " crowd=" + formatFloat(PfCrowdAt(w.pos, 400.f), "", 0, 3) + " makeE=" + int(Catalog::gMakeE[d]));
+			}
+		}
+		return Catalog::gMakeM[d] + ((DPowerOf(w, d) - Catalog::gMakeM[d]) * drawn + PaceLiftM(Catalog::gMakeE[d])) * kept;
 	}
 	return DPowerOf(w, d);
 }

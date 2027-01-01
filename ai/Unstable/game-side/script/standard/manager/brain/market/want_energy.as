@@ -61,6 +61,54 @@ float GenCrewBP(int uid, int d, float nanoLathe)
 	return Catalog::gBuildPower[uid] * float(Requests::SiteWorkerCap(Catalog::Def(d))) + nanoLathe;
 }
 
+// Energy per cell of the densest generator any constructor we own, or any plant we own can make, would build.
+int gTeamEcellStamp = -1;
+float gTeamEcell = 0.f;
+float EcellOfBuilder(int b)
+{
+	float best = 0.f;
+	const array<int>@ gb = Catalog::BuildsOf(b);
+	for (uint i = 0; i < gb.length(); ++i) {
+		const int d = gb[i];
+		if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || (Catalog::gMakeE[d] <= 0.f) || (Catalog::gAreaCells[d] <= 0))
+			continue;
+		const float ec = Catalog::gMakeE[d] / float(Catalog::gAreaCells[d]);
+		if (ec > best)
+			best = ec;
+	}
+	return best;
+}
+float TeamBestEcell()
+{
+	if (gTeamEcellStamp == gOwnStamp)
+		return gTeamEcell;
+	gTeamEcellStamp = gOwnStamp;
+	gTeamEcell = 0.f;
+	const array<int>@ own = OwnedDefs();
+	for (uint oi = 0; oi < own.length(); ++oi) {
+		const int b = own[oi];
+		if (gOwnCount[b] <= 0)
+			continue;
+		if (Catalog::gMobile[b]) {
+			if (Catalog::gBuilder[b]) {
+				const float ec = EcellOfBuilder(b);
+				if (ec > gTeamEcell)
+					gTeamEcell = ec;
+			}
+			continue;
+		}
+		const array<int>@ mk = Catalog::gBuildsList[b];
+		for (uint mi = 0; mi < mk.length(); ++mi) {
+			if (!Catalog::gAvailable[mk[mi]] || !Catalog::gMobile[mk[mi]] || !Catalog::gBuilder[mk[mi]])
+				continue;
+			const float ec = EcellOfBuilder(mk[mi]);
+			if (ec > gTeamEcell)
+				gTeamEcell = ec;
+		}
+	}
+	return gTeamEcell;
+}
+
 Want@ ProposeEnergy(CCircuitUnit@ unit)
 {
 	Want w;
@@ -123,6 +171,14 @@ Want@ ProposeEnergy(CCircuitUnit@ unit)
 			if (ec > genBestEcell)
 				genBestEcell = ec;
 		}
+	}
+	// ...or that another hand of ours builds, now or from a plant that stands: a basic constructor's densest is the advanced
+	// solar, so its ground was free and 111 stood by minute 20 to v0.5.30's 44, fusions 2.6 to 3.9 (8 games, 12-31)
+	const float genTeamK = ai.GetTunable("apex_gen_team_ground", TUNE_GEN_TEAM_GROUND);
+	if (genTeamK > 0.f) {
+		const float te = TeamBestEcell();
+		if (te > genBestEcell)
+			genBestEcell += genTeamK * (te - genBestEcell);
 	}
 	const float genCrowdCell = genCrowdAt * PfMetalPerCell()
 			* ai.GetTunable("apex_room_worth", TUNE_ROOM_WORTH);
