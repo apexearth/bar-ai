@@ -1262,6 +1262,14 @@ SUPPORT_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:rad|nanotc\w*) ")
 GEN_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:solar|wind|adsol|advsol|tide)\w* ")
 
 
+def small_generators_mid(s: Seat):
+    """Advanced solars, solars and winds go on being built by the dozen while no fusion is started. Small generators
+    placed in minutes 12-22; None when the game ended before minute 22."""
+    if max((f for f, _ in s.lines["placed t="]), default=0) < 21 * 1800:
+        return None
+    return float(sum(1 for f, b in s.lines["placed t="] if 12 * 1800 <= f <= 22 * 1800 and GEN_E.match(b)))
+
+
 def support_before_gen4(s: Seat):
     """The opening spends its little energy on a radar and a construction turret (630 and 3,200 energy) while the
     generators that would carry them are not built, and the whole economy runs at a third. Radar and construction
@@ -4475,6 +4483,7 @@ CHECKS = [
     ("economy seat: army ordered while growing, k metal", eco_seat_army_ordered, "mean", 2.0, 2.0),
     ("air fleets pulled back from a target", air_fleet_sent_back, "mean", 0.5, 0.0),
     ("fights away from home picked by three units or fewer", small_pools_go_alone, "mean", 0.05, None),
+    ("small generators placed, min 12-22", small_generators_mid, "mean", 2.0, None),
     ("eco seat fusions by minute 15", eco_seat_fusions, "mean", -5.0, -4.0),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
     ("own advanced lab before minute 13 beside a team one", early_advanced_lab, "mean", 0.25, 0.5),

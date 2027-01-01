@@ -702,6 +702,7 @@ local NAMES = {
 	"apex_threat_mul", -- coverage.as: threat perception multiplier, 0 in the eco test (1)
 	"apex_eco_gift", -- ecogift.as: the eco seat sends spare metal to allies who are short
 	"apex_fight_whole", -- StockFight.inl: a fight weighs their whole group against all of ours that arrives with the squad
+	"apex_gen_rival", -- planner.as: a generator scores against the better one a hand of ours could build
 	"apex_eco_seat_t3", -- ecoseat.as: past half its growth target the eco seat builds the team gantry and its T3 (0)
 	"apex_eco_seats", -- army.as: the N most sheltered seats play eco, the second on 8-player teams (2)
 	"apex_eco_seat2_share", -- army.as: the second eco seat's growth target as a share of the first's (1)

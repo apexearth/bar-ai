@@ -1784,12 +1784,78 @@ float PnWorthInRow(PnProj@ p, int g)
 	return ((bk > 0.f) && (p.w.value < bk)) ? (p.w.value / bk) : 1.f;
 }
 
+// A SMALL GENERATOR DELAYS THE BETTER ONE. Against a target minutes away every start scores 0.96-0.97, so the nearest won:
+// one seat placed 34 advanced solars and no fusion by minute 21, its fusion paying back a third sooner. A generator
+// that one of our hands could better on both counts, seconds of our economy per energy and energy per cell, scores the
+// share of that time it is worth. A vent is another question, and a larger reactor is not beaten on its ground.
+array<int> gGrDef;
+array<float> gGrSec, gGrCell;
+int gGrAt = -1;
+int gGrLogAt = 0;
+
+float GenSecPerE(int d)
+{
+	return StepSec(d, Catalog::gCostM[d], EcoPowerM(), 0.f, EffBP(0.f), EtaEnergyAvail()) / Catalog::gMakeE[d];
+}
+
+void GenRivalFill()
+{
+	if ((gGrAt >= 0) && (ai.frame < gGrAt + 5 * SECOND))
+		return;
+	gGrAt = ai.frame;
+	gGrDef.resize(0);
+	gGrSec.resize(0);
+	gGrCell.resize(0);
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		const int b = own[i];
+		if ((gOwnCount[b] <= 0) || !Catalog::gMobile[b] || !Catalog::gBuilder[b])
+			continue;
+		const array<int>@ mk = Catalog::BuildsOf(b);
+		for (uint j = 0; j < mk.length(); ++j) {
+			const int d = mk[j];
+			if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || (Catalog::gMakeE[d] <= 0.f) || (Catalog::gAreaCells[d] <= 0)
+				|| Catalog::gNeedGeo[d] || (gGrDef.find(d) >= 0))
+				continue;
+			gGrDef.insertLast(d);
+			gGrSec.insertLast(GenSecPerE(d));
+			gGrCell.insertLast(Catalog::gMakeE[d] / float(Catalog::gAreaCells[d]));
+		}
+	}
+}
+
+float GenRivalShare(PnProj@ p)
+{
+	if ((p.w.kind != WK_ENERGY) || (p.w.def is null) || ((p.t !is null) && !p.t.IsDead())
+		|| (ai.GetTunable("apex_gen_rival", TUNE_GEN_RIVAL) <= 0.f))
+		return 1.f;
+	GenRivalFill();
+	const int at = gGrDef.find(int(p.w.def.id));
+	if (at < 0)
+		return 1.f;
+	float best = gGrSec[at];
+	int by = -1;
+	for (uint i = 0; i < gGrDef.length(); ++i) {
+		if ((gGrCell[i] > gGrCell[at]) && (gGrSec[i] < best)) {
+			best = gGrSec[i];
+			by = gGrDef[i];
+		}
+	}
+	const float share = (gGrSec[at] > 0.f) ? (best / gGrSec[at]) : 1.f;
+	if ((by >= 0) && (ai.frame >= gGrLogAt)) {
+		gGrLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: gen-rival t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + Catalog::Def(by).GetName()
+			+ " share=" + formatFloat(share, "", 0, 2) + " P=" + int(EcoPowerM()) + " bp=" + int(EffBP(0.f)));
+	}
+	return share;
+}
+
 void PnScaleOne(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
 	if (p.w.value > gPnBest[g])
 		gPnBest[g] = p.w.value;
-	p.rowM = PnRowMultOwn(p, g);
+	p.rowM = PnRowMultOwn(p, g) * GenRivalShare(p);   // the hand's own score reads it too
 	if (g == int(Brain::ARMY)) {
 		p.sv = (p.w.kind == WK_PLANT) ? (p.svA * PnContactShare(p, g)) : p.svA;
 		if ((p.w.kind == WK_PLANT) && (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))
