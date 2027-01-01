@@ -1051,7 +1051,9 @@ void NaSnapGroup(int kind, float& out grpM, float& out hp, float& out dps, float
 			if ((t is null) || t.IsDead())
 				continue;
 			const int ft = t.GetFightType();
-			if ((ft != int(Task::FightType::RAID)) && (ft != int(Task::FightType::DEFEND)))
+			// the army's squads too: 39 Dragons stood in one while this priced nine Wasps beside them
+			if ((ft != int(Task::FightType::RAID)) && (ft != int(Task::FightType::DEFEND))
+				&& (ft != int(Task::FightType::ATTACK)))
 				continue;
 			array<CCircuitUnit@>@ on = t.GetUnits();
 			if (on is null)
@@ -1540,7 +1542,7 @@ void NaBind(int kind, int chosen, NaPrice@ best, bool have, const string why, fl
 			IUnitTask@ t = gNaT[i];
 			if ((t is null) || t.IsDead())
 				continue;
-			if (gth && (t !is gNaTask) && t.IsJoinCommitted() && !NaAtWait(t, homeR))   // 110: or where it waited
+			if (gth && (t !is gNaTask) && (t.GetFightType() != int(Task::FightType::ATTACK)) && t.IsJoinCommitted() && !NaAtWait(t, homeR))   // 110: or where it waited
 				continue;
 			// ONE WING, ONE TASK: a gunship goaled in its own raid flew alone and arrived alone (his 10-12:
 			// "they do this with just 1 at a time"), while the GO was priced on all n arriving together.

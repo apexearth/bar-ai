@@ -716,7 +716,14 @@ void ISquadTask::AssignFlierSlots(int frame)
 		const CCircuitDef* d = u->GetCircuitDef();
 		s = std::max(s, std::min(400.f, std::max(16.f * d->GetFootX(), 0.25f * d->GetMaxRange())));
 	}
-	const int cols = (int)std::ceil(std::sqrt((float)n));
+	// A LINE, AS DEEP AS ALL OF IT CAN FIRE: the front row hovers at about two thirds of its range, so a row more than
+	// the last third behind it shoots at nothing. A square of 43 Dragons stood seven rows deep.
+	float range = std::numeric_limits<float>::max();
+	for (CCircuitUnit* u : fliers) {
+		range = std::min(range, u->GetCircuitDef()->GetMaxRange());
+	}
+	const int rows = 1 + (int)(range / 3.f / std::max(s, 1.f));
+	const int cols = (n + rows - 1) / rows;
 	for (int i = 0; i < n; ++i) {
 		const float lat = ((float)(i % cols) - 0.5f * (float)(cols - 1)) * s;
 		const float depth = (float)(i / cols) * s;
@@ -726,7 +733,7 @@ void ISquadTask::AssignFlierSlots(int frame)
 	}
 	if (frame >= flierLogAt) {
 		flierLogAt = frame + FRAMES_PER_SEC * 60;
-		manager->GetCircuit()->LOG("apex: squad air-formation n=%d cols=%d spacing=%.0f splash=%.0f", n, cols, s, flierSplash);
+		manager->GetCircuit()->LOG("apex: squad air-formation n=%d cols=%d rows=%d spacing=%.0f range=%.0f splash=%.0f", n, cols, rows, s, range, flierSplash);
 	}
 }
 
