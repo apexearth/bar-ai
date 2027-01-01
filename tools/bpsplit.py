@@ -23,7 +23,7 @@ for arg in sys.argv[1:]:
             if t>20: continue
             g='con' if CON.match(u) else 'rez' if re.search('necro|rectr',u) else 'nano' if 'nanotc' in u else None
             if g is None and k=='PROD': g='army'
-            if g is None: g='lab' if LABS.search(u) else 'mex' if re.search('mex|moho|amex|exp$',u) else 'eco' if re.search('solar|win|fus|makr|mmkr|tide|geo|estor|mstor|uwes|uwms',u) else 'def/other'
+            if g is None: g='lab' if LABS.search(u) else 'mex' if re.search('mex|moho|amex|exp$',u) else 'eco' if re.search('solar|advsol|win|fus|makr|mmkr|tide|geo|estor|mstor|uwes|uwms',u) else 'def/other'
             for x in T:
                 if t<=x: tot[o(int(a))][(x,g)]+=c; tot[o(int(a))][(x,g+'#')]+=1
             continue
