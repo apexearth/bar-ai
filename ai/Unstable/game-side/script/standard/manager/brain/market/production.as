@@ -1890,7 +1890,8 @@ CCircuitDef@ SpamLineDef(CCircuitUnit@ fac)
 	// only once a T2 LAND plant makes the ground army: a seat whose T2 was an air plant gave its one land lab to spam
 	// and built no ground army from minute 15 to 45 (his watch game, 10-24)
 	// none in the eco test (his 11-22 watch: ~2k metal of spam in an eco-only game)
-	if (EcoOnly() || !Military::SpamSendOn() || !Military::SpamPhase() || (TopOwnLandPlantTier() < 2)
+	// none from a growing eco seat: a full bank is its allies' metal
+	if (EcoOnly() || EcoRoleGrowing() || !Military::SpamSendOn() || !Military::SpamPhase() || (TopOwnLandPlantTier() < 2)
 		|| (fac is null) || (fac.circuitDef is null))
 		return null;
 	if (ai.frame >= gSpamFacAt) {

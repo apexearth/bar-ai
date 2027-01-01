@@ -2278,8 +2278,9 @@ bool EcoSeatDangerNear()
 		gEsDangerTickAt = ai.frame + 10 * SECOND;
 		const bool hot = Military::HomeForceUnheld()
 				|| (Military::RaidPressure() > ai.GetTunable("apex_stance_pressure", TUNE_STANCE_PRESSURE));
-		gEsDangerStreak = hot ? (gEsDangerStreak + 1) : 0;
-		const bool armed = gEsDangerStreak >= 3;
+		// as long to clear as to arm: a raid pausing ten seconds sent the army orders back to none
+		gEsDangerStreak += hot ? ((gEsDangerStreak < 3) ? 1 : 0) : ((gEsDangerStreak > 0) ? -1 : 0);
+		const bool armed = gEsDangerArmed ? (gEsDangerStreak > 0) : (gEsDangerStreak >= 3);
 		if (armed != gEsDangerArmed)
 			AiLog("apex: ecoseat-danger " + (armed ? "ARMED" : "cleared") + " team=" + ai.teamId + " f=" + ai.frame);
 		gEsDangerArmed = armed;
@@ -2478,7 +2479,7 @@ string T2SwitchRates()
 
 // HOW MUCH OF THE WAR THE SEAT OWES: none while it grows, the full targets at its economic target or while a force it
 // cannot hold stands at its base. Ramped in from half the target, an eco seat at half its size bought twelve Dragons
-// (36,000 of 129,000 metal) by minute 28, none of them flown.
+// by minute 28, none of them flown, and had ordered 255,000 metal of army by minute 30.
 float EcoRoleRamp()
 {
 	return EcoRoleGrowing() ? 0.f : 1.f;
