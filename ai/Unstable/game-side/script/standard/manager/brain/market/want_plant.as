@@ -3122,7 +3122,9 @@ Want@ ProposePlant(CCircuitUnit@ unit)
 					+ " plant=" + formatFloat(plantG, "", 0, 3)
 					+ " lift=" + formatFloat(liftG, "", 0, 3));
 		}
-		ValueOf(d, (plantG + liftG) * (LandLocked() ? 1.f : AirLineGroundMul(d)) * BreachPlantMul(d, Catalog::gBuildPower[uid])
+		// the ground line discounts an air army, not the walks a transport saves the ground's own hands
+		const float gmA = LandLocked() ? 1.f : AirLineGroundMul(d);
+		ValueOf(d, (plantG * gmA + liftG * (LiftHandsOn() ? 1.f : gmA)) * BreachPlantMul(d, Catalog::gBuildPower[uid])
 				* Builder::PlantSiteOdds(d),
 				WalkSecTo(unit, lands), Catalog::gBuildPower[uid], c);
 		if ((isCopy || AirPlant(d)) && (PlantTier(d) >= 2) && (ai.frame >= gNextAdvCopyLog)) {

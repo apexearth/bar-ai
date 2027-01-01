@@ -1784,6 +1784,28 @@ float PnWorthInRow(PnProj@ p, int g)
 	return ((bk > 0.f) && (p.w.value < bk)) ? (p.w.value / bk) : 1.f;
 }
 
+// THE WALKS A PLANT'S TRANSPORTS SAVE ARE ECONOMY: per metal and lathe sunk, against the best the economy offers now.
+int gPnLiftLogAt = 0;
+float PnPlantLift(PnProj@ p)
+{
+	if ((p.w.kind != WK_PLANT) || (p.w.def is null))
+		return 0.f;
+	const float best = gPnBest[int(Brain::ECONOMY)];
+	const float cost = p.w.mCost + p.w.tCost;
+	if ((best <= 0.f) || (cost <= 0.f))
+		return 0.f;
+	const float g = PlantHandsGain(int(p.w.def.id));
+	if (g <= 0.f)
+		return 0.f;
+	const float sv = g / cost / best;
+	if (ai.frame >= gPnLiftLogAt) {
+		gPnLiftLogAt = ai.frame + 20 * SECOND;
+		AiLog("apex: pn-plantlift t=" + ai.teamId + " " + p.w.def.GetName() + " g=" + formatFloat(g, "", 0, 2) + " cost=" + int(cost)
+			+ " bestEco=" + formatFloat(best * 1000.f, "", 0, 2) + " lift=" + formatFloat(sv, "", 0, 2) + " sv=" + formatFloat(p.sv, "", 0, 2));
+	}
+	return sv;
+}
+
 void PnScaleOne(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
@@ -1794,6 +1816,7 @@ void PnScaleOne(PnProj@ p)
 		p.sv = (p.w.kind == WK_PLANT) ? (p.svA * PnContactShare(p, g)) : p.svA;
 		if ((p.w.kind == WK_PLANT) && (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))
 			p.sv += PnPlantEco(p, PnEtaRef(0.f), gPnEtaBase, p.eta);
+		p.sv += PnPlantLift(p);
 	} else if ((p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f)) {
 		// a gun's site ranks by the stream it keeps, which is the time its plan saves (DPowerOf)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))

@@ -2668,7 +2668,8 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		if (!Catalog::gBuilder[d] && IsLiftDef(d)) {
 			const float gainT = LiftGainFor(d, fillS) * roleMul + GiftFlyGainFor(d, fillS);
 			if (gainT > 0.f) {
-				const float vT = gainT / Catalog::gCostM[d];
+				// a demand rate beside the fighters' and bombers' rates: per metal it read 30-100 times under them
+				const float vT = LiftHandsOn() ? gainT : (gainT / Catalog::gCostM[d]);
 				candDef.insertLast(d);
 				candV.insertLast(vT);
 				candGain.insertLast(gainT);

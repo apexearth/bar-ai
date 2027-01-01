@@ -1261,8 +1261,28 @@ float LiftTurretWorth(int d, float& out took)
 // fill]: the best net saving -- carried cargo less the plane's own price --
 // of any transport on its list. Nothing while a plant we already own offers
 // one: that demand is served, and a second plant would count it twice.
+// The hands' walks alone, for the planner: what the best transport of this plant saves, less its own price [metal/s].
+float PlantHandsGain(int plant)
+{
+	if (!LiftHandsOn() || PlantOffersLift())
+		return 0.f;
+	float fill = ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
+	if (fill <= 1.f)
+		fill = 180.f;
+	float best = 0.f;
+	const array<int>@ pl = Catalog::gBuildsList[plant];
+	for (uint i = 0; i < pl.length(); ++i) {
+		if (!Catalog::gAvailable[pl[i]] || !IsLiftDef(pl[i]))
+			continue;
+		const float net = LiftHandsWorthFor(pl[i], fill) - Catalog::gCostM[pl[i]];
+		if (net > best)
+			best = net;
+	}
+	return best / fill;
+}
+
 float gPlantLiftLast = 0.f;
-float PlantLiftGain(int plant)
+bool PlantOffersLift()
 {
 	for (uint fi = 0; fi < Factory::gFacUnits.length(); ++fi) {
 		CCircuitUnit@ f = Factory::gFacUnits[fi];
@@ -1271,9 +1291,16 @@ float PlantLiftGain(int plant)
 		const array<int>@ fl = Catalog::gBuildsList[int(f.circuitDef.id)];
 		for (uint k = 0; k < fl.length(); ++k) {
 			if (Catalog::gAvailable[fl[k]] && IsLiftDef(fl[k]))
-				return 0.f;
+				return true;
 		}
 	}
+	return false;
+}
+
+float PlantLiftGain(int plant)
+{
+	if (PlantOffersLift())
+		return 0.f;
 	float fill = ai.GetTunable("apex_army_fill_s", TUNE_ARMY_FILL_S);
 	if (fill <= 1.f)
 		fill = 180.f;
