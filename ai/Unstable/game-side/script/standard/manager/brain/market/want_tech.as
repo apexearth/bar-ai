@@ -1051,7 +1051,9 @@ Want@ ProposeTech(CCircuitUnit@ unit)
 			// existing lines can substitute for gets neither the gap nor the
 			// penetration term, and is left with real overflow only.
 			const bool unlocksTier = (prodCeil > ownCeil) || (prodConv > ownConv) || waterUnlock;
-			if (prodMax > 2.f * OwnedProdCostCeil()) {
+			// ...and a seat that fields no army breaks no defences and fills no army gap with it: priced on both, a second
+			// advanced lab was started beside the first at 45 metal a second, before any fusion
+			if (!EcoSeatNoArmy() && (prodMax > 2.f * OwnedProdCostCeil())) {
 				// The gantry's value is PENETRATION plus the army gap that
 				// ONLY its products can fill: at 250 m/s nobody built one
 				// because porc-and-overflow were its only terms (watched).

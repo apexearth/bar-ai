@@ -4307,6 +4307,43 @@ def eco_seat_army_ordered(s: Seat):
     return got[-1] / 1000.0 if got else None
 
 
+PLACED_DEF = re.compile(r"^placed t=\d+ (\w+) at=(-?\d+),(-?\d+)")
+LOST_OWN = re.compile(r"^unit-destroyed ((?:arm|cor|leg)\w+) acts= id=\d+ frame=\d+ at=(-?\d+),(-?\d+)")
+LAB_T = re.compile(r"^(?:arm|cor|leg)(?:lab|vp|ap|hp|alab|avp|aap)$")
+ADV_T = re.compile(r"^(?:arm|cor|leg)(?:alab|avp|aap)$")
+ECO_T = re.compile(r"^(?:arm|cor|leg)(?:solar|win|adsol|advsol|makr|mmkr|econv|aeconv)\w*$")
+
+
+def eco_seat_sold_rebought(s: Seat):
+    """The economy seat takes down its own factories, generators and converters and builds the same thing again: own
+    ones gone with no enemy involved and the same kind finished within four minutes after, by minute 15."""
+    if not eco_seat(s):
+        return None
+    made = [(f, m.group(1)) for f, b in s.lines["placed t="] for m in [PLACED_DEF.match(b)] if m]
+    n = 0
+    for f, b in s.lines["unit-destroyed "]:
+        m = LOST_OWN.match(b)
+        if not m or f > 15 * 1800 or not (LAB_T.match(m.group(1)) or ECO_T.match(m.group(1))):
+            continue
+        hit = next((x for x in made if x[1] == m.group(1) and f < x[0] <= f + 4 * 1800), None)
+        if hit:
+            made.remove(hit)
+            n += 1
+    return float(n)
+
+
+def eco_seat_t2_minute(s: Seat):
+    """The economy seat has no advanced factory ten minutes in: the minute its first one stood; the game's last minute
+    when none did."""
+    if not eco_seat(s):
+        return None
+    last = max((f for f, _ in s.lines["placed t="]), default=0)
+    if last < 10 * 1800:
+        return None
+    got = [f for f, b in s.lines["placed t="] for m in [PLACED_DEF.match(b)] if m and ADV_T.match(m.group(1))]
+    return (min(got) if got else last) / 1800.0
+
+
 def eco_seat_fusions(s: Seat):
     """The economy seat gets its fusions late: with its metal kept for economy and its labs reclaimed to pay for them,
     two fusions and an advanced one stand by minute 15. An advanced one counts as three. Negated, lower is better."""
@@ -4447,6 +4484,8 @@ CHECKS = [
     ("eco seat ground towers before minute 17", eco_seat_guns, "mean", 2.0, 5.0),
     ("economy seat: army ordered while growing, k metal", eco_seat_army_ordered, "mean", 2.0, 2.0),
     ("eco seat fusions by minute 15", eco_seat_fusions, "mean", -5.0, -4.0),
+    ("economy seat's own buildings sold and built again, by min 15", eco_seat_sold_rebought, "mean", 1.0, None),
+    ("minute the economy seat's first advanced factory stood", eco_seat_t2_minute, "mean", 1.0, None),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
     ("own advanced lab before minute 13 beside a team one", early_advanced_lab, "mean", 0.25, 0.5),
     ("eco seat second advanced cons given before minute 15", eco_seat_cons_given_early, "mean", 0.0, 1.0),

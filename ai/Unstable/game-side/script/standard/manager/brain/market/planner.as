@@ -771,7 +771,10 @@ bool PnTechRunning(PnProj@ self)
 		return true;
 	for (uint i = 0; i < gPn.length(); ++i) {
 		PnProj@ q = gPn[i];
-		if ((q !is self) && (q.w.kind == WK_TECH) && (q.t !is null) && !q.t.IsDead())
+		if ((q is self) || (q.t is null) || q.t.IsDead())
+			continue;
+		// an advanced air plant comes in as a plant and brings the same unlock
+		if ((q.w.kind == WK_TECH) || ((q.w.kind == WK_PLANT) && (q.w.def !is null) && LabOpensPool(int(q.w.def.id))))
 			return true;
 	}
 	return false;
@@ -2234,6 +2237,16 @@ float PnLabFedShare(int con, float myBP)
 // builder spends, as a hand on the lab is read (PnAssistLab). Unpriced, the first turret stood at minute 6.1 to BARb's
 // 4.3 with the metal bank 78% full, the lab alone, and 60% of BARb's army on the same metal spent (Comet 4v4, 64 seats).
 int gPnNanoHandsLogAt = 0;
+bool PnLabMakesHands(CCircuitUnit@ f, const array<int>@ pr)
+{
+	for (uint q = 0; q < pr.length(); ++q) {
+		const int d = pr[q];
+		if (Catalog::gMobile[d] && Catalog::gBuilder[d] && (f.CountQueued(Catalog::Def(d)) > 0))
+			return true;
+	}
+	return false;
+}
+
 float PnNanoHandsRatio(const Want@ w, float myBP, float waitS)
 {
 	const int g = PnConsNeed();
@@ -2255,7 +2268,9 @@ float PnNanoHandsRatio(const Want@ w, float myBP, float waitS)
 					&& !Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask) && ((con < 0) || (Catalog::gCostM[d] < Catalog::gCostM[con])))
 				con = d;
 		}
-		if (con < 0)
+		// A LAB MAKING NONE IS SPED UP BY NOTHING, as a hand on it is read (PnAssistLab): an idle bot lab with 12 owed
+		// priced a turret at 3.4-10, and the only hand at the advanced lab's fresh frame left it for that
+		if ((con < 0) || !PnLabMakesHands(f, pr))
 			continue;
 		float lathe = Brain::LineBuildPower(f);
 		for (uint i = 0; i < gGuardBId.length(); ++i) {

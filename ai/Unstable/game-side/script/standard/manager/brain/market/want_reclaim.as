@@ -677,6 +677,12 @@ bool EconReplaced(int d)
 	return true;
 }
 
+// What raising d once more costs beside its metal: its energy and the build work.
+float RebuildWorkM(int d, float ePM)
+{
+	return Catalog::gCostE[d] * ePM + Catalog::gBuildTime[d] * (7.f / 80.f);
+}
+
 float RetireValue(CCircuitUnit@ unit, CCircuitUnit@ tgt, int d, float ePM,
 		float wage, float hz, float lostM = 0.f)
 {
@@ -692,7 +698,10 @@ float RetireValue(CCircuitUnit@ unit, CCircuitUnit@ tgt, int d, float ePM,
 	// spare energy covers its output.
 	if (!EconReplaced(d))
 		return 0.f;
-	const float gain = RetireGain(tgt, d, ePM, hz, lostM);
+	// SOLD WHILE THE PLAN STILL BUYS THE SAME DEF, IT IS BOUGHT AGAIN: its metal, energy and build work once more. A dip in
+	// energy idles every converter for a few seconds, and read as spare they were sold and raised again beside the base
+	const float again = PnBuysDef(d) ? (Catalog::gCostM[d] + RebuildWorkM(d, ePM)) : 0.f;
+	const float gain = RetireGain(tgt, d, ePM, hz, lostM) - again / hz;
 	if (gain <= 0.f)
 		return 0.f;
 	const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];
@@ -1506,9 +1515,10 @@ float IdlePlantGain(CCircuitUnit@ f, float ePM, float hz)
 	if (idleS <= 0.f)
 		return 0.f;
 	const int d = int(f.circuitDef.id);
-	const float again = Catalog::gCostE[d] * ePM + Catalog::gBuildTime[d] * (7.f / 80.f);
+	const float again = RebuildWorkM(d, ePM);
 	const float stays = EcoSeatPlantDone(d) ? 1.f : (idleS / (idleS + hz));
-	const float net = Catalog::gCostM[d] * stays - again * (1.f - stays);
+	// ...and metal handed to a bank that spills buys nothing, as RetireGain reads it
+	const float net = Catalog::gCostM[d] * (1.f - MFullW()) * stays - again * (1.f - stays);
 	const int id = int(f.id);
 	if ((net <= 0.f) || (id < 0) || (id >= int(gOnlyWayAt.length())))
 		return 0.f;

@@ -62,6 +62,12 @@ bool EcoSeatAirDanger()
 	return gEsAir;
 }
 
+// The seat that grows and fields nothing: what a plant would add to an army is worth nothing in its hands.
+bool EcoSeatNoArmy()
+{
+	return EcoSeatStrict() && (EcoRoleRamp() <= 0.f);
+}
+
 // A growing eco seat's plant makes hands and nothing else: with none of them wanted, no work is coming to it
 bool EcoSeatPlantDone(int plant)
 {
@@ -74,7 +80,8 @@ bool EcoSeatPlantDone(int plant)
 			continue;
 		if (Catalog::gAdvHand[d] && !Catalog::gFlyer[d] && (CeilingWalkersAll() >= EcoSeatT2LandCons()))
 			continue;
-		if (!Catalog::gAdvHand[d] && ((CeilingWalkersAll() > 0) || AdvPlantInFlight()))
+		// an advanced plant still going up can be lost, and its first hand with it: the basic one's work ends when one stands
+		if (!Catalog::gAdvHand[d] && AdvancedHandOwned())
 			continue;
 		return false;
 	}

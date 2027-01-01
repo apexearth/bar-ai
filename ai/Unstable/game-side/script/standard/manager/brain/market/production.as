@@ -3560,7 +3560,11 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 				+ Catalog::Def(raider).GetName() + " (first raiders made=" + gOpenRaidMade + " cons=" + ConsOwnedAny() + ")");
 			return Catalog::Def(raider);
 		}
-		const bool armyBehind = !handsBare && (foeOutguns || ftrOwed || shareBehind);
+		// A growing eco seat's lab has no army to step aside for: yielded to one it may not make, the lab stood idle from
+		// minute 2.8 to 5.8 with 12-16 hands owed and the bank full
+		const bool noArmy = EcoSeatNoArmy();
+		const bool armyBehind = !handsBare && (((foeOutguns || shareBehind) && !noArmy)
+				|| (ftrOwed && (!noArmy || EcoSeatAirDanger())));
 		const bool floorOn = !armyBehind;
 		if (!floorOn && (consNeedA > 0)) {
 			++gConFloorYieldN;
