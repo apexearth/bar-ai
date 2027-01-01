@@ -112,8 +112,11 @@ void ISquadTask::RemoveAssignee(CCircuitUnit* unit)
 // The squad disengages as one (its own regroup and turn-back); a lone member or a flyer still goes.
 bool ISquadTask::AllowRetreat(CCircuitUnit* unit)
 {
-	if (unit->GetCircuitDef()->IsAbleToFly() || (units.size() <= 1)) {
+	if (units.size() <= 1) {
 		return true;
+	}
+	if (unit->GetCircuitDef()->IsAbleToFly()) {
+		return IsRetreatWorth(unit, unit->GetHealthPercent());
 	}
 	CCircuitAI* circuit = manager->GetCircuit();
 	static std::map<const CCircuitAI*, std::pair<int, int>> kept;   // count, next log frame
