@@ -70,7 +70,10 @@ void ISquadTask::AssignTo(CCircuitUnit* unit)
 		if (cdef->IsRoleSupport()) {
 			return;
 		}
-		if ((leader->GetArea() == nullptr) ||
+		// Aircraft have no ground area, so each one that joined took the lead: a Dragon fresh from the plant led the
+		// fleet over their base, which then chose its targets and its way from our base.
+		const bool bothFly = leader->GetCircuitDef()->IsAbleToFly() && cdef->IsAbleToFly();
+		if (((leader->GetArea() == nullptr) && !bothFly) ||
 			leader->GetCircuitDef()->IsRoleSupport() ||
 			((unit->GetArea() != nullptr) && (unit->GetArea()->percentOfMap < leader->GetArea()->percentOfMap)))
 		{
@@ -245,6 +248,25 @@ void ISquadTask::FindLeader(decltype(units)::iterator itBegin, decltype(units)::
 			(ass->GetArea()->percentOfMap < leader->GetArea()->percentOfMap))
 		{
 			leader = ass;
+		}
+	}
+	if ((leader == nullptr) || !leader->GetCircuitDef()->IsAbleToFly() || (units.size() <= 2)) {
+		return;
+	}
+	// the aircraft with the least flying between it and the rest speaks for them
+	const int frame = manager->GetCircuit()->GetLastFrame();
+	float best = std::numeric_limits<float>::max();
+	for (CCircuitUnit* a : units) {
+		if (a->GetCircuitDef()->IsRoleSupport()) {
+			continue;
+		}
+		float sum = 0.f;
+		for (CCircuitUnit* b : units) {
+			sum += a->GetPos(frame).distance2D(b->GetPos(frame)) * b->GetCircuitDef()->GetPower();
+		}
+		if (sum < best) {
+			best = sum;
+			leader = a;
 		}
 	}
 }

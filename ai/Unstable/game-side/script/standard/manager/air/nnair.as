@@ -1432,7 +1432,7 @@ int NaDecide(int kind, const string why)
 		}
 		// Gunships never go where their own price loses (his 11-15: 100+ gunships hovered over a killF=0, net=-321
 		// cell for 14 minutes while their base died; WAIT holds them on home ground).
-		if ((kind == 1) && (rule == NA_WAIT) && (chosen == NA_GO) && have && (best.netM < 0.f)) {
+		if ((kind == 1) && (rule == NA_WAIT) && (chosen == NA_GO) && have && (best.netM <= 0.f)) {   // a cell worth nothing is no reason to leave
 			chosen = NA_WAIT;
 			++gNaRuleHeldN;
 		}
