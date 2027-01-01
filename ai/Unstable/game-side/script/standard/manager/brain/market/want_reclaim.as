@@ -197,7 +197,8 @@ IUnitTask@ RqNext(CCircuitUnit@ unit)
 			const float reach = still ? ReachVictimMul(unit, vp, d) : 0.f;
 			const float val = (reach > 0.f) ? RetireValue(unit, v, d, ePM, wage, hz, lostM) * reach : 0.f;
 			// the price moved since the pass (the first victim is gone): the rest are a fresh election's to judge
-			if (val < b.floorV) { ++b.stale; ++gRqStale; b.id.resize(0); b.def.resize(0); b.lost.resize(0); b.pos.resize(0); break; }
+			// (a pass with no other job has a floor of zero, and a victim worth nothing was sold under it)
+			if ((val <= 0.f) || (val < b.floorV)) { ++b.stale; ++gRqStale; b.id.resize(0); b.def.resize(0); b.lost.resize(0); b.pos.resize(0); break; }
 			Want w;
 			w.kind = WK_RECLAIM;
 			@w.def = Catalog::Def(d);
@@ -698,10 +699,12 @@ float RetireValue(CCircuitUnit@ unit, CCircuitUnit@ tgt, int d, float ePM,
 	// spare energy covers its output.
 	if (!EconReplaced(d))
 		return 0.f;
-	// SOLD WHILE THE PLAN STILL BUYS THE SAME DEF, IT IS BOUGHT AGAIN: its metal, energy and build work once more. A dip in
-	// energy idles every converter for a few seconds, and read as spare they were sold and raised again beside the base
-	const float again = PnBuysDef(d) ? (Catalog::gCostM[d] + RebuildWorkM(d, ePM)) : 0.f;
-	const float gain = RetireGain(tgt, d, ePM, hz, lostM) - again / hz;
+	// SOLD WHILE THE PLAN STILL BUYS THE SAME DEF, IT IS BOUGHT AGAIN: the metal, the ground and the blast it gave back all
+	// return with the next one, and the energy and build work are paid twice. A dip in energy idles every converter for
+	// a few seconds, and read as spare they were sold and raised again beside the base
+	if (PnBuysDef(d))
+		return 0.f;
+	const float gain = RetireGain(tgt, d, ePM, hz, lostM);
 	if (gain <= 0.f)
 		return 0.f;
 	const float speed = Catalog::gSpeed[int(unit.circuitDef.id)];

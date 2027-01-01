@@ -78,7 +78,8 @@ bool EcoSeatPlantDone(int plant)
 		const int d = made[i];
 		if (!Catalog::gAvailable[d] || !Catalog::gMobile[d] || !Catalog::gBuilder[d] || Catalog::gRezzer[d] || ConPoolFull(d))
 			continue;
-		if (Catalog::gAdvHand[d] && !Catalog::gFlyer[d] && (CeilingWalkersAll() >= EcoSeatT2LandCons()))
+		// ...nor while an ally is still owed its first advanced hand
+		if (Catalog::gAdvHand[d] && !Catalog::gFlyer[d] && (CeilingWalkersAll() >= EcoSeatT2LandCons()) && (TeamTechOwed() < 0.5f))
 			continue;
 		// an advanced plant still going up can be lost, and its first hand with it: the basic one's work ends when one stands
 		if (!Catalog::gAdvHand[d] && AdvancedHandOwned())
