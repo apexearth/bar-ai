@@ -543,6 +543,7 @@ void LiftStep(LiftJob@ jb)
 	if (jb.stage == 1) {
 		if (Carried(jb.cargo, jb.plane)) {
 			jb.stage = 2;
+			LiftRetarget(jb);
 			jb.deadline = ai.frame + int((cp.distance2D(jb.to) / LiftSpeed(jb.plane) * 3.f + 30.f) * float(SECOND));
 			jb.plane.CmdUnloadAt(jb.to, jb.cargo);
 			AiLog("apex: lift up t=" + ai.teamId + " #" + jb.cargo.id);
@@ -932,6 +933,7 @@ float gNanoIdleShare = 0.f;   // share of our turrets idle over 60 s, the last c
 void LiftUpdate()
 {
 	{ const double _t = Perf::T0(); LiftSample(); Perf::Add("lift.sample", _t); }
+	{ const double _t = Perf::T0(); LiftHandsSample(); Perf::Add("lift.hands", _t); }
 	{ const double _t = Perf::T0(); NanoPriorityPass(); Perf::Add("lift.prio", _t); }
 	{ const double _t = Perf::T0(); FerryUpdate(); Perf::Add("lift.ferry", _t); }
 	gLiftIdleMiss.resize(0);
@@ -958,7 +960,7 @@ void LiftUpdate()
 			+ " dropClear=" + gDropClear + "/" + gDropTried + " dropNone=" + gDropNone + " ferryDropped=" + gFerryDropped + " ferryOnsite=" + gFerryOnsite
 			+ " repriced=" + gFerryRepriced + " ferryHeld=" + gFerryHeld
 			+ " missSlots=" + gFerryMissM.length() + " missM=" + formatFloat(FerryMissSum(), "", 0, 1)
-			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3));
+			+ " plantLift=" + formatFloat(gPlantLiftLast, "", 0, 3) + " handsSent=" + gLiftHandsSent + LiftHandsText());
 }
 
 // What a transport of def d is worth [metal/s over the fill]: the turrets it
@@ -976,9 +978,13 @@ bool LiftHandsOn() { return ai.GetTunable("apex_lift_hands", TUNE_LIFT_HANDS) > 
 
 float LiftRouteLossP(CCircuitUnit@ plane, const AIFloat3& in a, const AIFloat3& in b)
 {
-	const int pd = int(plane.circuitDef.id);
+	return LiftRouteLossOf(int(plane.circuitDef.id), LiftSpeed(plane), a, b);
+}
+
+float LiftRouteLossOf(int pd, float speed, const AIFloat3& in a, const AIFloat3& in b)
+{
 	const float hp = (Catalog::gHealth[pd] > 1.f) ? Catalog::gHealth[pd] : 1.f;
-	const float sec = a.distance2D(b) / LiftSpeed(plane);
+	const float sec = a.distance2D(b) / speed;
 	float dmg = 0.f;
 	for (int k = 0; k <= 8; ++k) {
 		const float f = float(k) / 8.f;
@@ -1016,6 +1022,35 @@ float LiftHandWorth(CCircuitUnit@ plane, CCircuitUnit@ u, AIFloat3& out site, fl
 	return saved * WageOf(u) - LiftRouteLossP(plane, at, site) * stake;
 }
 
+string LiftHandsText()
+{
+	string s = "";
+	for (uint k = 0; k < gLhV.length(); ++k)
+		if (gLhLoad[k] > 0.01f)
+			s += " " + Catalog::Def(gLiftDefs[k]).GetName() + ":v" + formatFloat(gLhV[k], "", 0, 2) + "/load" + formatFloat(gLhLoad[k], "", 0, 2);
+	return s;
+}
+
+// Short of the site by most of the hand's reach, on the side it comes from.
+AIFloat3 LiftHandDrop(CCircuitUnit@ u, const AIFloat3& in at, const AIFloat3& in site)
+{
+	const float reach = Catalog::gBuildDist[int(u.circuitDef.id)] * 0.7f;
+	const float d = at.distance2D(site);
+	return (d > reach) ? (site + (at - site) * (reach / d)) : at;
+}
+
+// A hand given another job while the plane was on its way is flown to that one.
+void LiftRetarget(LiftJob@ jb)
+{
+	CCircuitUnit@ u = jb.cargo;
+	if ((jb.ferry !is null) || !Catalog::gMobile[int(u.circuitDef.id)] || (u.task is null)
+			|| (u.task.GetType() != Task::Type::BUILDER))
+		return;
+	const AIFloat3 site = u.task.GetBuildPos();
+	if (OnMap(site))
+		jb.to = LiftHandDrop(u, u.GetPos(ai.frame), site);
+}
+
 bool HandDispatch(LiftJob@ jb)
 {
 	if (!LiftHandsOn())
@@ -1037,9 +1072,7 @@ bool HandDispatch(LiftJob@ jb)
 	if (best is null)
 		return false;
 	const AIFloat3 at = best.GetPos(ai.frame);
-	const float reach = Catalog::gBuildDist[int(best.circuitDef.id)] * 0.7f;
-	const float d = at.distance2D(bestSite);
-	jb.to = (d > reach) ? (bestSite + (at - bestSite) * (reach / d)) : at;
+	jb.to = LiftHandDrop(best, at, bestSite);
 	@jb.cargo = best;
 	jb.src = at;
 	jb.stage = 1;
@@ -1054,33 +1087,67 @@ bool HandDispatch(LiftJob@ jb)
 	return true;
 }
 
-// What the hands' walks would save a plane of def d, for the production market: the best lift on offer now.
-float LiftHandsWorthFor(int d)
+// THE HANDS' WALKS ARE A STREAM, NOT ONE TRIP: each hand on the road now stands for one on the road all through the
+// fill. Per second of it a flight saves its wage for the share of the walk it cuts, less the plane and hand the AA on
+// the way takes, and holds a plane for the flight out, the flight back and the loading. Averaged over a minute.
+array<float> gLhV, gLhLoad;
+int gLhAt = 0;
+void LiftHandsSample()
 {
-	if (!LiftHandsOn())
-		return 0.f;
-	float best = 0.f;
-	for (uint j = 0; j < gLift.length(); ++j)
-		if ((gLift[j] !is null) && (gLift[j].plane !is null) && (gLift[j].stage == 0))
-			return 0.f;
-	for (uint i = 0; i < gWorkers.length(); ++i) {
-		CCircuitUnit@ u = gWorkers[i];
-		if ((u is null) || (u.circuitDef is null) || (u.task is null) || (u.task.GetType() != Task::Type::BUILDER))
-			continue;
-		const int ud = int(u.circuitDef.id);
-		if (!Catalog::gMobile[ud] || Catalog::gFlyer[ud] || !Catalog::Def(d).CanLift(u.circuitDef))
-			continue;
-		const AIFloat3 site = u.task.GetBuildPos();
-		const float speed = Catalog::gSpeed[ud];
-		if (!OnMap(site) || (speed <= 1.f))
-			continue;
-		const float dist = u.GetPos(ai.frame).distance2D(site) - Catalog::gBuildDist[ud];
+	if (!LiftHandsOn() || (ai.frame < gLhAt))
+		return;
+	gLhAt = ai.frame + 5 * SECOND;
+	LiftDefsList();
+	const bool first = gLhV.length() != gLiftDefs.length();
+	gLhV.resize(gLiftDefs.length());
+	gLhLoad.resize(gLiftDefs.length());
+	for (uint k = 0; k < gLiftDefs.length(); ++k) {
+		const int d = gLiftDefs[k];
 		const float vp = (Catalog::gSpeed[d] > 1.f) ? Catalog::gSpeed[d] : 100.f;
-		const float saved = dist / speed - dist / vp - LIFT_HAND_OVERHEAD_S;
-		if (saved > 0.f)
-			best += saved * WageOf(u);
+		float v = 0.f, load = 0.f;
+		for (uint i = 0; i < gWorkers.length(); ++i) {
+			CCircuitUnit@ u = gWorkers[i];
+			if ((u is null) || (u.circuitDef is null) || (u.task is null) || (u.task.GetType() != Task::Type::BUILDER)
+					|| u.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+				continue;
+			const int ud = int(u.circuitDef.id);
+			const float speed = Catalog::gSpeed[ud];
+			if (!Catalog::gMobile[ud] || Catalog::gFlyer[ud] || (speed <= 1.f) || !LiftFits(d, ud))
+				continue;
+			const AIFloat3 site = u.task.GetBuildPos();
+			if (!OnMap(site))
+				continue;
+			const AIFloat3 at = u.GetPos(ai.frame);
+			const float dist = at.distance2D(site) - Catalog::gBuildDist[ud];
+			if (dist <= 0.f)
+				continue;
+			const float walk = dist / speed;
+			const float net = (walk - dist / vp - LIFT_HAND_OVERHEAD_S) * WageOf(u)
+					- LiftRouteLossOf(d, vp, at, site) * (Catalog::gCostM[ud] + Catalog::gCostM[d]);
+			if (net <= 0.f)
+				continue;
+			v += net / walk;
+			load += (2.f * dist / vp + LIFT_HAND_OVERHEAD_S) / walk;
+		}
+		const float a = first ? 1.f : (5.f / 60.f);
+		gLhV[k] += (v - gLhV[k]) * a;
+		gLhLoad[k] += (load - gLhLoad[k]) * a;
 	}
-	return best;
+}
+
+// What one more plane of def d would save over the fill beside the planes flying and ordered [metal].
+float LiftHandsWorthFor(int d, float fill)
+{
+	const int k = gLiftDefs.find(d);
+	if (!LiftHandsOn() || (k < 0) || (uint(k) >= gLhV.length()) || (gLhLoad[k] <= 0.f))
+		return 0.f;
+	float have = float(gLift.length());
+	for (uint q = 0; q < gLiftDefs.length(); ++q)
+		have += float(Brain::PendAnyOf(gLiftDefs[q]));
+	const float open = gLhLoad[k] - have;
+	if (open <= 0.f)
+		return 0.f;
+	return gLhV[k] * fill * ((open < 1.f) ? open : 1.f) / gLhLoad[k];
 }
 
 float gLiftTookDist = 0.f;   // the summed flight of the turrets LiftTurretWorth took, for the fleet's throughput
@@ -1108,15 +1175,16 @@ float LiftGainFor(int d, float fillSec)
 	// planes were doing, the rest hovering over the air plant (10-01).
 	// ...with TUNE_LIFT_TURRETS the fleet answers what it can carry in the fill, not whether one plane is free this
 	// instant: between trips one always was, and six planes served 578 turrets with 305 idle (his 10-20 game).
+	const float fill = (fillSec > 1.f) ? fillSec : 180.f;
+	const float handM = LiftHandsWorthFor(d, fill);
 	if (!LiftTurretsOn()) {
 		for (uint i = 0; i < gLift.length(); ++i) {
 			if ((gLift[i] !is null) && (gLift[i].plane !is null) && (gLift[i].stage == 0))
-				return 0.f;
+				return handM / fill;
 		}
 	}
-	const float fill = (fillSec > 1.f) ? fillSec : 180.f;
 	float took = 0.f;
-	float worth = LiftTurretWorth(d, took) + LiftHandsWorthFor(d);
+	float worth = LiftTurretWorth(d, took) + handM;
 	if (LiftTurretsOn() && (took > 0.f)) {
 		const float v = (Catalog::gSpeed[d] > 1.f) ? Catalog::gSpeed[d] : 100.f;
 		const float planeSec = took * (2.f * gLiftTookDist / took / v + LIFT_HAND_OVERHEAD_S);
@@ -1216,7 +1284,7 @@ float PlantLiftGain(int plant)
 		if (!Catalog::gAvailable[t] || !IsLiftDef(t))
 			continue;
 		float took = 0.f;
-		const float net = LiftTurretWorth(t, took) + FerryMissedFor(t, fill)
+		const float net = LiftTurretWorth(t, took) + FerryMissedFor(t, fill) + LiftHandsWorthFor(t, fill)
 				- Catalog::gCostM[t];
 		if (net > best)
 			best = net;
