@@ -1249,6 +1249,7 @@ const float TUNE_OPEN_RAIDERS = 2.f;
 
 // [metal/s per extra constructor] --
 const float TUNE_CON_PER_M = 44.f;
+const float TUNE_PLAN_CON_COUNT = 0.f;   // [toggle 0/1] production.as: under the planner, the income-and-spots constructor count where it asks more
 
 // LINE_FLOOR: a factory order must be worth at least this fraction of the
 //   rolling executed-want value, unless metal is overflowing (idle is free).

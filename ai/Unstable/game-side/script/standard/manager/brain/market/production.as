@@ -791,9 +791,12 @@ int ConsNeedAny(bool walkers = false)
 // mul: the constructor net's floor size (econet.as nncon), 1 = the rule's
 int ConsNeedAt(bool walkers, float mul)
 {
+	int planGap = 0;
 	if (PlannerOn()) {
 		const int g = PnConsNeed() - ConsInFlightAny() - SpareHands(walkers ? 0 : 2);
-		return (g > 0) ? g : 0;
+		planGap = (g > 0) ? g : 0;
+		if (ai.GetTunable("apex_plan_con_count", TUNE_PLAN_CON_COUNT) <= 0.f)
+			return planGap;
 	}
 	const float per = ai.GetTunable("apex_con_per_m", TUNE_CON_PER_M);
 	float want = ai.GetTunable("apex_con_base", TUNE_CON_BASE)
@@ -842,7 +845,7 @@ int ConsNeedAt(bool walkers, float mul)
 	}
 	const int have = ConsOwnedAny() + ConsInFlightAny();
 	const int gap = int(want) - have - SpareHands(walkers ? 0 : (FlyingConLab(false) ? 1 : 2));
-	return (gap > 0) ? gap : 0;
+	return (gap > planGap) ? gap : planGap;
 }
 
 // THE HANDS OUR OPEN SPOTS OWE: the k that claims them all soonest. Paying for
