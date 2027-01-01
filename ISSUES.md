@@ -34,6 +34,7 @@ unproven. `python tools/trial_report.py` after his games.
 | [early-game-army-thin](issues/early-game-army-thin.md) | 12-29 | the early game is weak: plant time goes to constructors, the army is thin |
 | [rez-bots-feed](issues/rez-bots-feed.md) | 12-29 | resurrection bots run into the enemy and die one after another (multiplayer, beta lane) |
 | [pushes-not-coordinated](issues/pushes-not-coordinated.md) | 12-29 | seats push alone; a team at 3x their army with every seat pushing got under halfway for 14 minutes |
+| [army-walks-into-fights](issues/army-walks-into-fights.md) | 01-01 | the army walks into fights that trade a third worse than the same fight met on our ground |
 | [team-overflows-in-8v8](issues/team-overflows-in-8v8.md) | 12-29 | 5% of the side's metal spilled; economy seat built no plant (fixed, unproven); half the turret requests expire unmanned |
 | [reclaim-one-at-a-time](issues/reclaim-one-at-a-time.md) | 12-29 | reclaim chain built; first game 18 of 161 chained |
 | [glacial-gap-ships-air-no-land-army](issues/glacial-gap-ships-air-no-land-army.md) | 12-29 | Glacial Gap 8v8 online: five of eight seats build only shipyards and air plants, anti-air is up to half a seat's army on an inflated enemy-air figure, and a basic lab idles with every unit ruled out; to reproduce and test |
