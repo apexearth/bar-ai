@@ -6212,8 +6212,43 @@ PnProj@ PnOneHandBetter(CCircuitUnit@ unit, PnProj@ p)
 	return best;
 }
 
+// TRIAL: the best-scored first lab, before the commander's jobs are reordered by what each brings
+PnProj@ PnLabFirst(CCircuitUnit@ unit, float &out s)
+{
+	s = 0.f;
+	if ((ai.GetTunable("apex_lab_first", TUNE_LAB_FIRST) <= 0.f) || (Factory::gFacUnits.length() > 0)
+			|| !unit.circuitDef.IsRoleAny(Unit::Role::COMM.mask))
+		return null;
+	const int cd = int(unit.circuitDef.id);
+	PnProj@ best = null;
+	for (uint i = 0; i < gPnOrd.length(); ++i) {
+		PnProj@ q = gPnOrd[i];
+		if (q.gone || (q.w.kind != WK_PLANT) || (q.w.def is null))
+			continue;
+		if (q.t !is null)
+			return null;
+		if (!unit.circuitDef.CanBuild(q.w.def) || PnExcluded(q, int(unit.id)) || RecentlyRefused(unit, q.w) || PlFailed(q.w)
+				|| !FloorCanReach(unit, q.w.pos) || !ai.BuildSiteSafe(unit, q.w.pos))
+			continue;
+		bool hq = false;
+		const float sq = PnScore(q, unit, unit.GetPos(ai.frame), Catalog::gSpeed[cd], Catalog::gBuildPower[cd], hq);
+		if (sq > s) {
+			s = sq;
+			@best = q;
+		}
+	}
+	if (best !is null)
+		AiLog(Factory::T() + "apex: lab-first t=" + ai.teamId + " " + best.w.def.GetName() + " s=" + formatFloat(s, "", 0, 3));
+	return best;
+}
+
 PnProj@ PnPick(CCircuitUnit@ unit, float &out s, bool &out help, bool startsOnly = false)
 {
+	PnProj@ lf = PnLabFirst(unit, s);
+	if (lf !is null) {
+		help = false;
+		return lf;
+	}
 	for (int tries = 0; tries < 4; ++tries) {
 		PnProj@ p = PnBest(unit, s, help, startsOnly);
 		if (p is null)

@@ -2150,6 +2150,7 @@ const float TUNE_AUCTION_DIAG = 0.f;   // script: manager/brain/market/decide.as
 const float TUNE_DEF_TEAMPOW_AFFORD = 1.f;   // script: manager/brain/market/protect_want.as
 const float TUNE_EFLOOR_DIAG = 0.f;   // script: manager/brain/market/price.as
 const float TUNE_ETA_TRACE = 0.f;   // script: manager/brain/market/decide.as
+const float TUNE_LAB_FIRST = 0.f;   // [toggle 0/1] trial: the commander starts the first lab before extractors
 const float TUNE_FIRST_LAB = 0.f;   // script: manager/brain/market/want_plant.as
 const float TUNE_GUARD_POSTS = 1.f;   // script: manager/military/guardposts.as
 const float TUNE_MSTALL_PREM = 1.f;   // script: manager/brain/market/price.as
