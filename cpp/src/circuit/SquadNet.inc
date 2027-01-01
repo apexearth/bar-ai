@@ -869,7 +869,7 @@ static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 	if (!p.isOn || (ai->laneMe < 0) || (frame < p.at)) {
 		return;
 	}
-	constexpr float PUSH_ON = 1.5f, PUSH_OFF = 0.9f;
+	const float PUSH_ON = ai->GetTunable("apex_push_on", 1.5f), PUSH_OFF = ai->GetTunable("apex_push_off", 0.9f);
 	p.at = frame + FRAMES_PER_SEC * 4;
 	CMilitaryManager* mil = ai->GetMilitaryManager();
 	// the army that is free to go: waiting pools and attack squads on the ground
