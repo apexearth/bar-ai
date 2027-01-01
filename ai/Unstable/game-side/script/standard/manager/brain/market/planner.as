@@ -2126,6 +2126,7 @@ CCircuitUnit@ PnAssistLab(CCircuitUnit@ unit, float &out ratio, float &out durS)
 	const int g = PnConsNeed();
 	if ((g <= 0) || (unit is null))
 		return null;
+	const bool anyQ = ai.GetTunable("apex_lab_help", TUNE_LAB_HELP) > 0.f;
 	const float myBP = Catalog::gBuildPower[int(unit.circuitDef.id)];
 	const float spd = Catalog::gSpeed[int(unit.circuitDef.id)];
 	if ((myBP <= 0.f) || (spd <= 1.f))
@@ -2141,7 +2142,8 @@ CCircuitUnit@ PnAssistLab(CCircuitUnit@ unit, float &out ratio, float &out durS)
 		int con = -1;
 		for (uint q = 0; q < pr.length(); ++q) {
 			const int d = pr[q];
-			if (Catalog::gMobile[d] && Catalog::gBuilder[d] && (Catalog::gBuildPower[d] > 0.f) && (f.CountQueued(Catalog::Def(d)) > 0)
+			if (Catalog::gMobile[d] && Catalog::gBuilder[d] && (Catalog::gBuildPower[d] > 0.f)
+					&& ((f.CountQueued(Catalog::Def(d)) > 0) || (anyQ && Catalog::gAvailable[d]))
 					&& !Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask)) {
 				con = d;
 				break;
@@ -2177,7 +2179,7 @@ CCircuitUnit@ PnAssistArmy(CCircuitUnit@ unit, float &out worth, float &out durS
 {
 	worth = 0.f;
 	durS = 0.f;
-	if ((unit is null) || !TtOnly() || TeamTechIsSeat() || (gPnArmyNeed <= 0.f))
+	if ((unit is null) || (!TtOnly() && (ai.GetTunable("apex_army_help", TUNE_ARMY_HELP) <= 0.f)) || TeamTechIsSeat() || (gPnArmyNeed <= 0.f))
 		return null;
 	const float shortM = gPnArmyNeed - Brain::ArmyFlow();
 	const float myBP = Catalog::gBuildPower[int(unit.circuitDef.id)];
@@ -5639,6 +5641,8 @@ PnProj@ PnWalkJob(CCircuitUnit@ u)
 // forward by the time until the soonest constructor could stand there. Taken when the second outweighs the first.
 void ComWalkInsert()
 {
+	if (ai.GetTunable("apex_com_insert", TUNE_COM_INSERT) <= 0.f)
+		return;
 	for (uint i = 0; i < gWorkers.length(); ++i) {
 		CCircuitUnit@ u = gWorkers[i];
 		PnProj@ j = PnWalkJob(u);

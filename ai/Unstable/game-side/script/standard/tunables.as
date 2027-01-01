@@ -2179,3 +2179,6 @@ const float TUNE_RAID_MASSIVE_M = 3000.f;
 const float TUNE_RAID_MASSIVE_X = 2.f;
 // 1: every army and wing attacks at once, whatever lane it is in
 const float TUNE_ATTACK_NOW = 0.f;
+const float TUNE_LAB_HELP = 0.f;   // [0..1] planner.as: 1 = a hand on a lab is worth the constructors it owes whatever it is making now
+const float TUNE_ARMY_HELP = 0.f;   // [0..1] planner.as: 1 = a hand on a lab is worth the army short of its share outside the test mode too
+const float TUNE_COM_INSERT = 1.f;   // [0..1] planner.as: 0 = the commander takes no extractor on the way to a job
