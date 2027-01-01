@@ -145,6 +145,7 @@ struct SBurnGrid {
 
 }  // namespace
 
+bool TeamAttackPlace(int allyTeamId, int op, AIFloat3& to, float& power, float& speed, bool& isGo);  // TeamAttack.inc
 bool IsLaneStanding(int aiId);  // SquadNet.inc: this seat's lane holds, so its pools do not leave in small parties
 
 void ISquadTask::StockAttack(const int frame, const bool isGround)
@@ -440,12 +441,18 @@ void CAttackTask::StockUpdate()
 	if (GetTarget() == nullptr) {
 		AIFloat3 pressPos;
 		const char* why = "";
-		const bool isNet = (netGo.x >= 0.f) && (leader->GetCircuitDef()->IsAbleToFly() || (circuit->SquadLaneFactor(netGo) > 0.f));
+		float teamPower = 0.f, teamSpeed = 0.f;
+		bool isTeamGo = false;
+		const bool isTeam = TeamAttackPlace(circuit->GetAllyTeamId(), teamOp, pressPos, teamPower, teamSpeed, isTeamGo);
+		if (isTeam) {
+			why = isTeamGo ? "team" : "gather";
+		}
+		const bool isNet = !isTeam && (netGo.x >= 0.f) && (leader->GetCircuitDef()->IsAbleToFly() || (circuit->SquadLaneFactor(netGo) > 0.f));
 		if (isNet) {
 			pressPos = netGo;
 			why = "net";
 		}
-		if (isNet || ((circuit->GetTunable("apex_army_press", 1.f) > 0.f) && StockPressPos(pressPos, why) && (leader->GetCircuitDef()->IsAbleToFly() || (circuit->SquadLaneFactor(pressPos) > 0.f)))) {
+		if (isTeam || isNet || ((circuit->GetTunable("apex_army_press", 1.f) > 0.f) && StockPressPos(pressPos, why) && (leader->GetCircuitDef()->IsAbleToFly() || (circuit->SquadLaneFactor(pressPos) > 0.f)))) {
 			if (frame >= nextPressLog) {
 				nextPressLog = frame + FRAMES_PER_SEC * 30;
 				circuit->LOG("apex: atk-press t=%i lead=%s n=%i pow=%.0f to=%.0f,%.0f d=%.0f why=%s",
@@ -496,7 +503,12 @@ void CAttackTask::StockFindTarget()
 	CCircuitDef* cdef = leader->GetCircuitDef();
 	const bool isAntiStatic = cdef->IsAttrAntiStat();
 	const float maxSpeed = SQUARE(highestSpeed * 1.01f / FRAMES_PER_SEC);
-	const float maxPower = attackPower * powerMod;
+	AIFloat3 teamTo;
+	float teamPower = 0.f, teamSpeed = 0.f;
+	bool isTeamGo = false;
+	const bool isTeam = TeamAttackPlace(circuit->GetAllyTeamId(), teamOp, teamTo, teamPower, teamSpeed, isTeamGo);
+	// it fights beside the others, so what it meets is weighed against all of them
+	const float maxPower = std::max(attackPower, isTeamGo ? teamPower : 0.f) * powerMod;
 	const float weaponRange = cdef->GetMaxRange() * 0.9f;
 	const int canTargetCat = cdef->GetTargetCategory();
 	const int noChaseCat = cdef->GetNoChaseCategory();
@@ -632,7 +644,12 @@ void CAttackTask::StockFindTarget()
 				}
 			}
 
-			const float lane = (cdef->IsAbleToFly() || isLaneFreed) ? 1.f : circuit->SquadLaneFactor(ePos, false, &pos);  // aircraft know no lanes
+			if (isTeam && (pos.SqDistance2D(ePos) > SQUARE(highestRange + 300.f))
+				&& (!isTeamGo || (teamTo.SqDistance2D(ePos) > SQUARE(1200.f))))
+			{
+				continue;  // neither in its way nor what the attack is for
+			}
+			const float lane = (cdef->IsAbleToFly() || isLaneFreed || isTeam) ? 1.f : circuit->SquadLaneFactor(ePos, false, &pos);  // aircraft know no lanes
 			if (lane < 0.f) {
 				++pickLane;
 				continue;
@@ -997,7 +1014,11 @@ void CAttackTask::StockApplyPressPos(const CQueryPathSingle* query)
 	pPath = query->GetPathInfo();
 	if (!pPath->path.empty() && (!IsLaneBound() || manager->GetCircuit()->IsLanePath(pPath->posPath, leader->GetPos(manager->GetCircuit()->GetLastFrame())))) {
 		if (pPath->path.size() > 2) {
-			ActivePath();
+			AIFloat3 to;
+			float power = 0.f, speed = NO_SPEED_LIMIT;
+			bool isGo = false;
+			TeamAttackPlace(manager->GetCircuit()->GetAllyTeamId(), teamOp, to, power, speed, isGo);
+			ActivePath(isGo ? speed : NO_SPEED_LIMIT);
 		}
 	} else {
 		LaneStandFree("way");

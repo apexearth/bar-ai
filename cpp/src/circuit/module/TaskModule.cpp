@@ -24,6 +24,8 @@
 
 namespace circuit {
 
+void TeamAttackLeft(CCircuitAI* ai, CCircuitUnit* unit, const IUnitTask* to);  // TeamAttack.inc
+
 ITaskModule::ITaskModule(CCircuitAI* circuit, IScript* script)
 		: IModule(circuit, script)
 		, nilTask(nullptr)
@@ -105,6 +107,10 @@ void ITaskModule::AssignTask(CCircuitUnit* unit, IUnitTask* task)
 	// AV on `this->units` right after the idle AssignTo returned.
 	IUnitTask* cur = unit->GetTask();
 	if (cur != nullptr) {
+		const int op = (cur->GetType() == IUnitTask::Type::FIGHTER) ? static_cast<IFighterTask*>(cur)->teamOp : -1;
+		if ((op >= 0) && ((task->GetType() != IUnitTask::Type::FIGHTER) || (static_cast<IFighterTask*>(task)->teamOp != op))) {
+			TeamAttackLeft(circuit, unit, task);
+		}
 		cur->AddRef();
 		IBuilderTask::sRmWhy = (task->GetType() == IUnitTask::Type::IDLE) ? "to-idle" : "reassign";
 		cur->RemoveAssignee(unit);

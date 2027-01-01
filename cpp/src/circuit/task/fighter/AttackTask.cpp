@@ -58,6 +58,11 @@ CAttackTask::~CAttackTask()
 bool CAttackTask::CanAssignTo(CCircuitUnit* unit) const
 {
 	assert(leader != nullptr);
+	const IUnitTask* from = unit->GetTask();
+	const int fromOp = ((from != nullptr) && (from->GetType() == IUnitTask::Type::FIGHTER)) ? static_cast<const IFighterTask*>(from)->teamOp : -1;
+	if (fromOp != teamOp) {
+		return false;  // who did not set off with the team's attack would walk after it alone, and who did stays with it
+	}
 
 	float speedLeader = leader->GetCircuitDef()->GetSpeed();
 	float speedUnit = unit->GetCircuitDef()->GetSpeed();
@@ -179,7 +184,7 @@ void CAttackTask::RemoveAssignee(CCircuitUnit* unit)
 {
 	unit->ClearFormSlot();
 	ISquadTask::RemoveAssignee(unit);
-	if ((attackPower < minPower) || (leader == nullptr)) {
+	if (((teamOp < 0) && (attackPower < minPower)) || (leader == nullptr)) {
 		manager->AbortTask(this);
 	} else {
 		highestRange = std::max(highestRange, leader->GetCircuitDef()->GetLosRadius());

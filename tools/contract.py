@@ -4425,7 +4425,40 @@ def commander_walk_before_first_lab(s: Seat):
     return None
 
 
+ARRIVE_AT = re.compile(r"metal=\d+ .*?at=(-?\d+),(-?\d+)")
+
+
+def attacks_by_a_small_part(s: Seat):
+    """Seats attack one at a time, so the enemy meets a part of our army with all of theirs. Share of this seat's attack
+    arrivals from minute 6 where under a quarter of the side's ground army stood within 1500; None under five arrivals
+    or when the army snapshots are missing."""
+    side = [s] + s.mates
+    n = small = 0
+    for f, body in s.lines["atk-arrive t="]:
+        m = ARRIVE_AT.search(body)
+        if f < 6 * 1800 or not m:
+            continue
+        x, z = float(m.group(1)), float(m.group(2))
+        here = team = 0.0
+        for q in side:
+            at = min(q.army_snaps, key=lambda g: abs(g - f), default=None)
+            if at is None or abs(at - f) > 600:
+                continue
+            for uid, ux, uz, _q in q.army_snaps[at]:
+                u = q.army_def.get(uid, "?")
+                if NOT_ARMY.match(u) or _air(u)[0]:
+                    continue
+                c = next((r.cost[u] for r in side if u in r.cost), 0.0)
+                team += c
+                here += c if (ux - x) ** 2 + (uz - z) ** 2 < 1500 ** 2 else 0.0
+        if team > 0:
+            n += 1
+            small += here < team / 4
+    return small / n if n >= 5 else None
+
+
 CHECKS = [
+    ("attacks made by under a quarter of the side's army", attacks_by_a_small_part, "mean", 0.30, None),
     ("commander walk before the first factory", commander_walk_before_first_lab, "mean", 60.0, 150.0),
     ("land factory told enough army, target under the army held", army_target_under_held, "mean", 0.05, 0.15),
     ("army units that never leave home, made min 8-16", army_never_leaves_home, "mean", 0.10, None),

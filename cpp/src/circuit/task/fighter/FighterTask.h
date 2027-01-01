@@ -78,6 +78,7 @@ public:
 	bool ScriptMoveActive() const;
 	bool IsLaneBound() const;  // trial: a task of the main army on the ground, while lanes are strict
 	bool isLaneIdleFreed = false;  // freed because it stood with nothing to do, until it has left its lane and come back
+	int teamOp = -1;  // the team attack it goes with (TeamAttack.inc)
 	bool isLaneFreed = false;  // reached the far end of its lane: any lane is open to it until it stands in its own again
 	// ...and the defended point it decided not to take: targets inside the ring are not picked until `until`
 	void SetKeepOut(const springai::AIFloat3& pos, float r, int until) { keepPos = pos; keepR = r; keepUntil = until; }

@@ -185,7 +185,7 @@ void IFighterTask::OnUnitIdle(CCircuitUnit* unit)
 
 bool IFighterTask::IsLaneBound() const
 {
-	if (isLaneFreed || !manager->GetCircuit()->IsLaneStrict() || units.empty() || (*units.begin())->GetCircuitDef()->IsAbleToFly()
+	if (isLaneFreed || (teamOp >= 0) || !manager->GetCircuit()->IsLaneStrict() || units.empty() || (*units.begin())->GetCircuitDef()->IsAbleToFly()
 		|| (*units.begin())->GetCircuitDef()->IsRoleComm())
 	{
 		return false;

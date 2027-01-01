@@ -854,10 +854,16 @@ void CCircuitAI::SquadLendUpdate(int frame)
 // squad_push: a lane goes forward with all it has, or stands. Its army as one against what is known of theirs in the lane, at any depth (never less than an even
 // share of all of their army we know of), towers up to 1500 past the front counted; on at PUSH_ON times that while no team mate is short, off at PUSH_OFF
 
+static bool UpdateTeamAttack(CCircuitAI* ai, int frame);  // TeamAttack.inc
+
 static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 {
 	if (ai->GetTunable("apex_attack_now", 0.f) > 0.f) {
 		p.isGo = true;  // all out: no lane stands
+		return;
+	}
+	if (UpdateTeamAttack(ai, frame)) {
+		p.isGo = false;
 		return;
 	}
 	if (!p.isOn || (ai->laneMe < 0) || (frame < p.at)) {

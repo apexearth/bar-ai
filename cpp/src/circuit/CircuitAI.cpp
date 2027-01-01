@@ -5122,3 +5122,4 @@ void CCircuitAI::PrepareAreaUpdate()
 // apex: lanes (AI options squad_lane, squad_lend, squad_push; BAR Learned's squad trial, 12-28)
 #include "WalkFront.inc"
 #include "SquadNet.inc"
+#include "TeamAttack.inc"
