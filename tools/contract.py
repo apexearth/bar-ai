@@ -4294,6 +4294,18 @@ def eco_seat_guns(s: Seat):
     return float(sum(1 for f, b in s.lines["placed t="] if f < 17 * 1800 and ECO_GUN.match(b)))
 
 
+ECO_ARMY_E = re.compile(r"growing=1 .*?armyM=(\d+)/(\d+)")
+
+
+def eco_seat_army_share(s: Seat):
+    """The economy seat buys army while its economy is still growing and nothing threatens it: the share of the metal it
+    had spent by its last growing minute that went to mobile army. None for the other seats and before minute 10."""
+    if not eco_seat(s):
+        return None
+    got = [(f, m) for f, b in s.lines["ecoseat-stat "] for m in [ECO_ARMY_E.search(b)] if m and f >= 10 * 1800]
+    return float(got[-1][1].group(1)) / max(float(got[-1][1].group(2)), 1.0) if got else None
+
+
 def eco_seat_fusions(s: Seat):
     """The economy seat gets its fusions late: with its metal kept for economy and its labs reclaimed to pay for them,
     two fusions and an advanced one stand by minute 15. An advanced one counts as three. Negated, lower is better."""
@@ -4432,6 +4444,7 @@ CHECKS = [
     ("raid seconds in our base, min 4-20", raid_seconds_in_base, "mean", 10.0, None),
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
     ("eco seat ground towers before minute 17", eco_seat_guns, "mean", 2.0, 5.0),
+    ("economy seat: share of its metal in army while growing", eco_seat_army_share, "mean", 0.03, 0.0),
     ("eco seat fusions by minute 15", eco_seat_fusions, "mean", -5.0, -4.0),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
     ("own advanced lab before minute 13 beside a team one", early_advanced_lab, "mean", 0.25, 0.5),

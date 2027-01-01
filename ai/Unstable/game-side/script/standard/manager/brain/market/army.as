@@ -2476,23 +2476,12 @@ string T2SwitchRates()
 	return s;
 }
 
-// HOW MUCH OF THE WAR THE GROWING SEAT ALREADY OWES: nothing to half its
-// economic target, the full targets at the target, linear between. The
-// seat with zero army and zero silos to the target died in every game
-// (apexearth 2026-09-14: "we would do better if we made some nuclear
-// missile launchers, and if we started to ramp up the army at like 500
-// metal income, doesn't mean we have to go full throttle"). 1 off the role.
+// HOW MUCH OF THE WAR THE SEAT OWES: none while it grows, the full targets at its economic target or while a force it
+// cannot hold stands at its base. Ramped in from half the target, an eco seat at half its size bought twelve Dragons
+// (36,000 of 129,000 metal) by minute 28, none of them flown.
 float EcoRoleRamp()
 {
-	if (!EcoRoleGrowing())
-		return 1.f;
-	const float t = EcoRoleTargetM();
-	if (t <= 1.f)
-		return 1.f;
-	const float r = (EcoPowerM() - 0.5f * t) / (0.5f * t);
-	// Squared: "some", not a linear march to the full targets -- linear read
-	// 139k of army and 138k of defence by minute 30 at 970 income.
-	return (r <= 0.f) ? 0.f : ((r >= 1.f) ? 1.f : (r * r));
+	return EcoRoleGrowing() ? 0.f : 1.f;
 }
 
 // IS THE HANDICAP BINDING REAL? Logged once, raw, because this repo has been

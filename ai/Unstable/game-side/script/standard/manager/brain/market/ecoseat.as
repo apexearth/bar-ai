@@ -152,10 +152,7 @@ bool EcoSeatFacKeeps(int d)
 		return true;
 	if ((Catalog::gRole[d] == int(Unit::Role::AA.type)) || EcoSeatAADef(d))
 		return EcoSeatAirDanger();
-	// metal the economy cannot take goes to the army (his 11-10 spend ruling; 11-25: his T1-only eco seat sat on a full
-	// bank for 25 minutes and made nothing); production.as asks only for that metal while the seat grows
-	// Past half its growth the army target ramps in, and what it makes is lent to the lanes that are short.
-	return Catalog::gMobile[d] && (MetalWasting() || (EcoRoleRamp() > 0.f));
+	return Catalog::gMobile[d] && (EcoRoleRamp() > 0.f);
 }
 
 array<int> gEsJobs(20, 0);

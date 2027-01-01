@@ -2195,18 +2195,12 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 	// bought army past it -- his watched specialist spent 76k on army against
 	// 48k on economy and lost the most metal on its team. While growing, none
 	// of those asks; the raid valve (EcoDangerNear) ends the growth instead.
-	// ...EXCEPT METAL IT IS THROWING AWAY (his 11-10: "all the excess metal, it better be going into military"; 11-25:
-	// "the eco player never seems to get to the point of making army"). In his T1-only Hellas Basin game the eco seat's
-	// power sat at 430-490 under a 500 target for 25 minutes with its bank full at 2,000, growing all game and making
-	// nothing: the economy it names was out of reach, and the metal it could not spend on economy was wasted, not army.
+	// Metal it cannot spend overflows to the allies, whose labs are at the front.
 	const bool ecoGrowing = EcoRoleGrowing();
-	if (ecoGrowing && (EcoRoleRamp() <= 0.f)) {
-		armyGap = (MetalWasting() && !ovfHands) ? richGap : 0.f;   // ArmyTarget already carries the ramp past half the target
-		gapSrc = (armyGap > 0.f) ? "ecowaste" : gapSrc;
+	if (ecoGrowing) {
+		armyGap = 0.f;
 		coverShare = 0.f;
 	}
-	// What the growth throws away buys any army, bombers too: with them at zero whatever the gap, a seat stuck at
-	// 190 metal/s for 50 minutes put it all into gunships.
 	const bool ecoSaves = ecoGrowing && (armyGap <= 0.f);
 	// THE BETTER LINES SPEND FIRST. Every factory filled the whole army gap
 	// on its own, so a T1 lab kept turning out Hammers at full rate beside a
