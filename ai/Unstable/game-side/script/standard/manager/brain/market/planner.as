@@ -32,6 +32,7 @@ final class PnProj {
 	int handPsAt = -1000000;
 	float sv = 0.f;     // the project's worth on the base's scale
 	float svA = 0.f;    // the part of it that is army: what its lathe lets the army share buy
+	float genK = 1.f;   // a generator's share against the better one it delays (GenRivalShare)
 	float rowM = 1.f;   // its row's weight with it bought (PnRowMultFor)
 	float eta = 1.0e9f; // the ladder's time to target with this project first (economy kinds)
 	int etaAt = 0;      // the frame it was priced
@@ -1855,7 +1856,8 @@ void PnScaleOne(PnProj@ p)
 	const int g = PnGroup(p.w.kind, p.w.spotId);
 	if (p.w.value > gPnBest[g])
 		gPnBest[g] = p.w.value;
-	p.rowM = PnRowMultOwn(p, g) * GenRivalShare(p);   // the hand's own score reads it too
+	p.rowM = PnRowMultOwn(p, g);
+	p.genK = GenRivalShare(p);
 	if (g == int(Brain::ARMY)) {
 		p.sv = (p.w.kind == WK_PLANT) ? (p.svA * PnContactShare(p, g)) : p.svA;
 		if ((p.w.kind == WK_PLANT) && (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))
@@ -1865,7 +1867,7 @@ void PnScaleOne(PnProj@ p)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta)
 				: ((g == int(Brain::DEFENCE)) ? (p.rowM * PnEtaRef(0.f) / p.eta * PnWorthInRow(p, g))
-					: (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) + p.svA));
+					: (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) * p.genK + p.svA));
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
@@ -5535,7 +5537,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	const float armyS = armyG ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
 	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS))
-			: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS)) + armyS + p.dep)
+			: (PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS) * p.genK)) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
 	if (!help) {
 		// A START SLOWS THE WORK ALREADY OPEN by the part of its bill the bank does not cover, over what the
@@ -5606,7 +5608,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 				? (PnNanoHandsRatio(w, myBP, walk + hold + dOpen) * PnBuildShare() * gPnRunSv) : 0.f;
 		if (onLadder)
 			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS))
-					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep + nanoH);
+					: (PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS) * p.genK)) + armyS + p.dep + nanoH);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
 		const float late = (baseS + gPnQueueS) / (baseS + gPnQueueS + hold);
@@ -6345,6 +6347,7 @@ void PnPriceNext(PnProj@ q, PnProj@ from)
 	q.etaN = from.etaN;
 	q.etaAt = from.etaAt;
 	q.rowM = from.rowM;
+	q.genK = from.genK;
 	q.svA = from.svA;
 	q.dep = from.dep;
 	q.svAN = from.svAN;

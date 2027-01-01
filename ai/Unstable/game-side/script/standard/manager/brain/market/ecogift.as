@@ -17,7 +17,9 @@ void EcoGiftTick()
 {
 	if (!EcoGiftOn() || (ai.frame < gEgAt))
 		return;
-	gEgAt = ai.frame + 5 * SECOND;
+	// a gift still on its way is in neither bank: asked again before it lands, the same need is paid twice
+	const float landS = EcoRoleActive() ? (ai.GetOrderLagSec() + 2.f) : 0.f;
+	gEgAt = ai.frame + int(((landS > 5.f) ? landS : 5.f) * SECOND);
 	const float cur = Eco::MCur();
 	if (!EcoRoleActive()) {
 		// the engine counts what is received as income: a gift is metal once, not a stream
@@ -27,7 +29,9 @@ void EcoGiftTick()
 			got += ai.ReadTeamValue(int(from[i]), "egto" + ai.teamId, 0.f);
 		const float own = Eco::MInc() - (got - gEgGotSeen) / 5.f;
 		gEgGotSeen = got;
-		const float lack = (MPullSmooth() - ((own > 0.f) ? own : 0.f)) * ECOGIFT_S - cur;
+		float lack = (MPullSmooth() - ((own > 0.f) ? own : 0.f)) * ECOGIFT_S - cur;
+		if (lack > Eco::MStor() - cur)
+			lack = Eco::MStor() - cur;
 		ai.PublishTeamValue(TV_EG_NEED, (lack > 0.f) ? lack : 0.f);
 		return;
 	}

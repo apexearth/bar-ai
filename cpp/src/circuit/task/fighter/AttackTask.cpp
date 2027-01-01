@@ -1506,8 +1506,8 @@ void CAttackTask::FindTarget()
 	}
 	// A stronger group that can already hit us is not walked past to a target
 	// beyond it (docs/doctrine.md: never throw the army at a superior force; concentrate).
-	// Aircraft fly round it: pastStrong has already refused what lies behind its guns, and turning back meets them too.
-	const bool turnBack = outgunnedNear && !(flies && (bestTarget != nullptr));
+	// Aircraft fly round it; asked again here, as a target listed before that group was picked without it.
+	const bool turnBack = outgunnedNear && !(flies && (bestTarget != nullptr) && !pastStrong(bestTarget->GetPos()));
 	CEnemyInfo* const dropped = turnBack ? bestTarget : nullptr;
 	if (turnBack) {
 		bestTarget = nullptr;

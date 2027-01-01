@@ -45,10 +45,14 @@ using namespace terrain;
 
 namespace {
 
-// how far from a fight ours may stand and still be there when this squad is: no farther than the squad itself
+// how near a fight a unit of theirs stands to join it
+constexpr float JOIN_R = 2200.f;
+
+// how far from a fight ours may stand and still be there when this squad is: no farther than the squad itself, with
+// slack so that closing in does not drop the ones it counted on
 float ArriveRadius(const AIFloat3& from, const AIFloat3& to)
 {
-	return std::max(2200.f, std::ceil(from.distance2D(to) / 500.f) * 500.f);
+	return std::max(JOIN_R, std::ceil(from.distance2D(to) / 500.f) * 500.f + 1000.f);
 }
 
 // their repair that reaches a point: build speed (health per second = speed * target health / target build time)
@@ -1261,13 +1265,25 @@ bool CDefendTask::StockFindTarget()
 	int fixedPassed = 0;
 	int wholePassed = 0, wholeJoined = 0;
 	// A POOL OF THREE WEIGHED ONE ENEMY, NOT THE GROUP IT STANDS IN, and went alone: two thirds of the sampled picks
-	// were three units or fewer. The target's whole group is weighed against all of ours that can be there by then.
-	std::unordered_map<int, const CEnemyManager::SEnemyGroup*> groupOf;
+	// were three units or fewer. Those of its group near enough to join are weighed against all of ours that can be
+	// there by then: the grouping is map-wide, and a lone raider in the base can be filed with their main army.
+	struct SWhole { float scale; std::vector<std::pair<AIFloat3, float>> units; };
+	std::vector<SWhole> wholes;
+	std::unordered_map<int, size_t> groupOf;
 	if (circuit->GetTunable("apex_fight_whole", 0.f) > 0.f) {
 		for (const CEnemyManager::SEnemyGroup& g : circuit->GetEnemyManager()->GetEnemyGroups()) {
+			SWhole w{0.f, {}};
+			float sum = 0.f;
 			for (const ICoreUnit::Id eId : g.units) {
-				groupOf[eId] = &g;
+				groupOf[eId] = wholes.size();
+				CEnemyInfo* e = circuit->GetEnemyInfo(eId);
+				if (e != nullptr) {
+					w.units.emplace_back(e->GetPos(), e->GetInfluence());
+					sum += e->GetInfluence();
+				}
 			}
+			w.scale = (sum > 0.f) ? (g.influence / sum) : 0.f;
+			wholes.push_back(std::move(w));
 		}
 	}
 
@@ -1317,12 +1333,23 @@ bool CDefendTask::StockFindTarget()
 		}
 
 		const auto whole = groupOf.find(enemy->GetId());
-		if ((whole != groupOf.end()) && (checkPower <= whole->second->influence)) {
-			if (militaryMgr->GetSidePowerAt(whole->second->pos, ArriveRadius(pos, whole->second->pos)) <= whole->second->influence) {
-				++wholePassed;
-				continue;
+		if (whole != groupOf.end()) {
+			const SWhole& w = wholes[whole->second];
+			float theirs = 0.f;
+			for (const auto& u : w.units) {
+				if (u.first.SqDistance2D(ePos) < SQUARE(JOIN_R)) {
+					theirs += u.second * w.scale;
+				}
 			}
-			++wholeJoined;
+			if (checkPower <= theirs) {
+				// the home odds are the side's too
+				const float homeOdds = (maxPower > 0.f) ? (checkPower / maxPower) : 1.f;
+				if (militaryMgr->GetSidePowerAt(ePos, ArriveRadius(pos, ePos)) * homeOdds <= theirs) {
+					++wholePassed;
+					continue;
+				}
+				++wholeJoined;
+			}
 		}
 
 		const float elevation = map->GetElevationAt(ePos.x, ePos.z);

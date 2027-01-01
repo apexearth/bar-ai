@@ -747,8 +747,19 @@ void ISquadTask::AssignFlierSlots(int frame)
 	for (CCircuitUnit* u : fliers) {
 		range = std::min(range, u->GetCircuitDef()->GetMaxRange());
 	}
-	const int rows = 1 + (int)(range / 3.f / std::max(s, 1.f));
-	const int cols = (n + rows - 1) / rows;
+	int rows = 1 + (int)(range / 3.f / std::max(s, 1.f));
+	int cols = (n + rows - 1) / rows;
+	// ...and no farther from the leader than IsMustRegroup lets a unit stand: spread for a 212 splash, 43 Dragons made a
+	// line 17,850 wide that was held regrouping
+	const float together = std::max<float>(SQUARE_SIZE * 8 * n, range);
+	while ((cols > 1) && (std::hypot(0.5f * cols * s, (float)(rows - 1) * s) > together)) {
+		--cols;
+		rows = (n + cols - 1) / cols;
+	}
+	const auto lead = std::find(fliers.begin(), fliers.end(), leader);
+	if (lead != fliers.end()) {
+		std::iter_swap(lead, fliers.begin() + cols / 2);
+	}
 	for (int i = 0; i < n; ++i) {
 		const float lat = ((float)(i % cols) - 0.5f * (float)(cols - 1)) * s;
 		const float depth = (float)(i / cols) * s;
