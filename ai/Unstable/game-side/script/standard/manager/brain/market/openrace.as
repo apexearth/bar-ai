@@ -234,7 +234,7 @@ float OpenRaceFighterV(int fd, float lineBp, float H, float tR, float A, float a
 	// whole horizon, one 43-metal raider held 354 of our income against a constructor's 175 of spots
 	float holdS = H - tP;
 	const float eDpsP = (gEbArmyAt + gEbRs * tP) * gEbQD + gEbComDps;
-	if ((eDpsP > 0.f) && (Catalog::gCostM[fd] > 0.f)) {
+	if (!RaceRaidHold() && (eDpsP > 0.f) && (Catalog::gCostM[fd] > 0.f)) {
 		const float lifeP = Catalog::gHealth[fd] * (A + c) / (Catalog::gCostM[fd] * eDpsP);
 		if (lifeP < holdS)
 			holdS = lifeP;
@@ -245,8 +245,18 @@ float OpenRaceFighterV(int fd, float lineBp, float H, float tR, float A, float a
 	return deny + prot;
 }
 
+// Trial: a commander out building stops no raid, and a raider holds for as long as it is at home, as v0.5.30 priced both.
+// With both 12-21 charges a Grunt read 1.7 to a constructor's 9.1 and raids took 900 metal of our buildings and
+// constructors a game by minute 5 to 25 of theirs (4v4 Comet vs v0.5.30, 4 games)
+bool RaceRaidHold()
+{
+	return ai.GetTunable("apex_race_raid_hold", TUNE_RACE_RAID_HOLD) > 0.f;
+}
+
 float OpenRaceComHoldM()
 {
+	if (RaceRaidHold())
+		return 0.f;
 	const int bd = gSmhWalkDef;
 	if ((gPnComDef <= 0) || (bd <= 0) || (Builder::gComm is null))
 		return 0.f;
