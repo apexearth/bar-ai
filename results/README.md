@@ -389,6 +389,7 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
 |---|---|---|---|---|---|---|
+| 2026-12-31 | [Four-extractor Isthmus drill: 34febaf9 beside v0.5.30 and v0.5.29](eco-drill/2026-12-31-four-extractor-isthmus-drill-34febaf9-beside-v0-5-30-and-v0-.md) | 24 | 0-0 | 0-0 | - | Level with v0.5.30. Metal/s at minute 20, mean of 8 seeds at +50: 34febaf9 411 (worst 285), v0.5.30 425 (worst 362), v0.5.29 380 (worst 306); at minute 15 155, 128, 141. First T2 lab 7.5, 5.9, 5.8 min: by minute 6 ours has 1,000 metal in wind, two basic labs and four construction turrets where v0.5.30 has its T2 lab. |
 | 2026-12-28 | [One-seat Isthmus economy game, the plant chain in the ladder (567e7339)](eco-drill/2026-12-28-one-seat-isthmus-economy-game-the-plant-chain-in-the-ladder-.md) | 8 | 0-0 | 0-0 | - | 8 games of 567e7339 at +50: 191, 710, 165, 338, 418, 348, 361, 357 metal/s at minute 20, a land or air plant first in all, no hover platform; the build before (4 games): 142, 59, 142, 151 with the floating hover platform first in three. Still far from the 750 aim in seven of eight; the first plant's minute (0.6 to 3.9) is the spread. |
 
 ## eco-pricing
