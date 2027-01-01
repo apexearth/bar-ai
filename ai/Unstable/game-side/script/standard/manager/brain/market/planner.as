@@ -7005,6 +7005,35 @@ void PnRealEnd(PnProj@ p, const string &in how)
 			+ " expOff=" + int(p.leaveOffS)) : ""));
 }
 
+// Seconds until another constructor that can build q ends its own job and stands at q; -1 when none is due.
+// A job past its due time says nothing about when it ends, so it is not counted.
+int gPnOtherHand = 0;   // leaves priced on another hand's arrival, since the last status line
+float PnNextHandS(CCircuitUnit@ u, PnProj@ p, PnProj@ q)
+{
+	float best = -1.f;
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ r = gPn[i];
+		if ((r is p) || (r is q) || (r.hands.length() == 0) || (r.expAt < 0) || (r.expDoneS <= 0.f) || (r.t is null) || r.t.IsDead())
+			continue;
+		const float left = r.expDoneS - float(ai.frame - r.expAt) / float(SECOND);
+		if ((left <= 0.f) || ((best >= 0.f) && (left >= best)))
+			continue;
+		for (uint h = 0; h < r.hands.length(); ++h) {
+			CCircuitUnit@ o = ai.GetTeamUnit(Id(r.hands[h]));
+			if ((o is null) || (o is u) || !(o.task is r.t) || o.circuitDef.IsRoleAny(Unit::Role::COMM.mask)
+				|| !o.circuitDef.CanBuild(q.w.def))
+				continue;
+			const float sp = Catalog::gSpeed[int(o.circuitDef.id)];
+			if (sp <= 1.f)
+				continue;
+			const float at = left + r.w.pos.distance2D(q.w.pos) / sp;
+			if ((best < 0.f) || (at < best))
+				best = at;
+		}
+	}
+	return best;
+}
+
 // STAYING DELAYS THE OTHER JOB, IT DOES NOT FORFEIT IT: what leaving buys is q done that much sooner than if this hand
 // finishes p first and then goes, the same currency as PnStay's delay to p. Priced at q's whole worth, a lone hand left
 // a 53% extractor for another (Mithril eco game: 142 of 161 failed extractors followed a leave).
@@ -7029,7 +7058,16 @@ float PnLeaveGain(CCircuitUnit@ u, PnProj@ p, PnProj@ q, float alt)
 		}
 	}
 	const float tLeave = u.GetPos(ai.frame).distance2D(q.w.pos) / sp + qBuild;
-	const float tStay = gStayOnS + p.w.pos.distance2D(q.w.pos) / sp + qBuild;
+	float tStay = gStayOnS + p.w.pos.distance2D(q.w.pos) / sp + qBuild;
+	// ...and it waits for the next hand free to take it, not for this one: on a 300 s advanced lab every small job read
+	// as 300 s late, and lone hands left 54 lab frames at 2-15% for towers, solars and converters (4 games, 12-31)
+	if (ai.GetTunable("apex_pn_other_hand", TUNE_PN_OTHER_HAND) > 0.f) {
+		const float other = PnNextHandS(u, p, q);
+		if ((other >= 0.f) && (other + qBuild < tStay)) {
+			tStay = other + qBuild;
+			++gPnOtherHand;
+		}
+	}
 	gLvTStay = tStay;
 	gLvTLeave = tLeave;
 	if (tStay <= tLeave)
@@ -7092,6 +7130,8 @@ void PnReleaseOne(uint i)
 				continue;
 			p.leaveAt = ai.frame;
 			p.leaveOffS = off;
+			if (ai.GetTunable("apex_pn_other_hand", TUNE_PN_OTHER_HAND) > 0.f)
+				AiLog("apex: pn-otherhand t=" + ai.teamId + " priced=" + gPnOtherHand + " tStay=" + int(gLvTStay) + " tLeave=" + int(gLvTLeave));
 			AiLog(Factory::T() + "apex: pn-leave t=" + ai.teamId + " p=" + p.id + " u=" + u.id + " " + p.w.def.GetName()
 				+ " done=" + formatFloat(prog, "", 0, 2) + " expOff=" + int(off) + " expOn=" + int(on)
 				+ " here=" + int(PnCrewBP(p, u, true)) + " all=" + int(PnCrewBP(p, u)) + " ring=" + int(PnRingBP(p))

@@ -1249,6 +1249,7 @@ const float TUNE_OPEN_RAIDERS = 2.f;
 
 // [metal/s per extra constructor] --
 const float TUNE_CON_PER_M = 44.f;
+const float TUNE_PN_OTHER_HAND = 0.f;   // [toggle 0/1] planner.as: a job left waiting is priced to the next free hand, not to the end of this one's
 
 // LINE_FLOOR: a factory order must be worth at least this fraction of the
 //   rolling executed-want value, unless metal is overflowing (idle is free).
