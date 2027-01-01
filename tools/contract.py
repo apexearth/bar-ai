@@ -74,7 +74,7 @@ class Seat:
 
 KEEP = ("front-line t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
-        "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
+        "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "stock-pick ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
         "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
@@ -4294,6 +4294,17 @@ def eco_seat_guns(s: Seat):
     return float(sum(1 for f, b in s.lines["placed t="] if f < 17 * 1800 and ECO_GUN.match(b)))
 
 
+PICK_E = re.compile(r"stock-pick t=\d+ n=(\d+) .*?target=(\S+?)@.*?walks=(\d) .*?dBase=(-?\d+) baseR=(\d+)")
+
+
+def small_pools_go_alone(s: Seat):
+    """Small groups of army leave alone for a fight away from home and die one after the other. Share of the sampled
+    target choices beyond our base's defence range, at enemy units that move, made by a pool of three or fewer."""
+    got = [int(m.group(1)) for _f, b in s.lines["stock-pick "] for m in [PICK_E.search(b)]
+           if m and m.group(2) != "-" and m.group(3) == "1" and int(m.group(4)) > int(m.group(5))]
+    return sum(1 for n in got if n <= 3) / len(got) if len(got) >= 10 else None
+
+
 def eco_seat_fusions(s: Seat):
     """The economy seat gets its fusions late: with its metal kept for economy and its labs reclaimed to pay for them,
     two fusions and an advanced one stand by minute 15. An advanced one counts as three. Negated, lower is better."""
@@ -4432,6 +4443,7 @@ CHECKS = [
     ("raid seconds in our base, min 4-20", raid_seconds_in_base, "mean", 10.0, None),
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
     ("eco seat ground towers before minute 17", eco_seat_guns, "mean", 2.0, 5.0),
+    ("fights away from home picked by three units or fewer", small_pools_go_alone, "mean", 0.05, None),
     ("eco seat fusions by minute 15", eco_seat_fusions, "mean", -5.0, -4.0),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
     ("own advanced lab before minute 13 beside a team one", early_advanced_lab, "mean", 0.25, 0.5),

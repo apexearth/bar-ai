@@ -700,6 +700,7 @@ local NAMES = {
 	"apex_pn_explore_tilt", -- policy.as: training push on a choice or list option's output (0.05)
 	"apex_pn_log_rate", -- policy.as: share of auction/production option calls logged (0.02)
 	"apex_threat_mul", -- coverage.as: threat perception multiplier, 0 in the eco test (1)
+	"apex_fight_whole", -- StockFight.inl: a fight weighs their whole group against all of ours that arrives with the squad
 	"apex_eco_seat_t3", -- ecoseat.as: past half its growth target the eco seat builds the team gantry and its T3 (0)
 	"apex_eco_seats", -- army.as: the N most sheltered seats play eco, the second on 8-player teams (2)
 	"apex_eco_seat2_share", -- army.as: the second eco seat's growth target as a share of the first's (1)
