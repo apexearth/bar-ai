@@ -982,6 +982,7 @@ const float TUNE_BP_BACKLOG_S = 60.f;
 // Offer the spaced front posts (Military::FrontBuildSpots) to the defence
 //   auction alongside mexes and big structures. See docs/tunables.md.
 const float TUNE_FRONT_LINE = 1.f;
+const float TUNE_FRONT_OPEN = 1.f;   // [0..1] planner.as: share of the unclaimed extractor spots in its reach a front line gun is credited with
 
 // Measure turret coverage on the ring the enemy can SHOOT FROM (their observed
 //   weapon range), taking the weakest bearing, instead of asking only whether a

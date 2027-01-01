@@ -4234,6 +4234,7 @@ void PnFrontLine()
 			for (uint q = 0; q < openD.length(); ++q)
 				if (openD[q] <= Catalog::gLandRange[g])
 					openG += openY[q];
+			openG *= ai.GetTunable("apex_front_open", TUNE_FRONT_OPEN);
 			const float gain = (((s < fwdFrom) ? share : fwdShare) * ((reachN > 1.f) ? reachN : 1.f) * lost + openG) * (leak - waveK / (coverK + kG + waveK))
 					* (1.f - PnOutShare(g)) * TeamObsShare(g);
 			if (gain <= 0.f)
