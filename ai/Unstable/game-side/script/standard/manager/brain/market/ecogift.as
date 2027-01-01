@@ -8,6 +8,8 @@ const float ECOGIFT_S = 30.f;
 int gEgAt = 0;
 int gEgStatAt = 0;
 float gEgSent = 0.f;
+array<float> gEgTo;       // sent to each ally so far
+float gEgGotSeen = 0.f;
 
 bool EcoGiftOn() { return ai.GetTunable("apex_eco_gift", TUNE_ECO_GIFT) > 0.f; }
 
@@ -16,15 +18,22 @@ void EcoGiftTick()
 	if (!EcoGiftOn() || (ai.frame < gEgAt))
 		return;
 	gEgAt = ai.frame + 5 * SECOND;
-	const float draw = MPullSmooth() * ECOGIFT_S;
 	const float cur = Eco::MCur();
 	if (!EcoRoleActive()) {
-		const float lack = draw - Eco::MInc() * ECOGIFT_S - cur;
+		// the engine counts what is received as income: a gift is metal once, not a stream
+		float got = 0.f;
+		array<Id>@ from = ai.GetTeamIds();
+		for (uint i = 0; (from !is null) && (i < from.length()); ++i)
+			got += ai.ReadTeamValue(int(from[i]), "egto" + ai.teamId, 0.f);
+		const float own = Eco::MInc() - (got - gEgGotSeen) / 5.f;
+		gEgGotSeen = got;
+		const float lack = (MPullSmooth() - ((own > 0.f) ? own : 0.f)) * ECOGIFT_S - cur;
 		ai.PublishTeamValue(TV_EG_NEED, (lack > 0.f) ? lack : 0.f);
 		return;
 	}
 	ai.PublishTeamValue(TV_EG_NEED, 0.f);
-	const float spare = cur - draw;
+	const float over = MPullSmooth() - Eco::MInc();
+	const float spare = cur - ((over > 0.f) ? over : 0.f) * ECOGIFT_S;
 	array<Id>@ mates = ai.GetTeamIds();
 	if ((spare < 1.f) || (mates is null))
 		return;
@@ -44,6 +53,10 @@ void EcoGiftTick()
 			continue;
 		ai.SendResources(amt, 0.f, id);
 		gEgSent += amt;
+		while (int(gEgTo.length()) <= id)
+			gEgTo.insertLast(0.f);
+		gEgTo[id] += amt;
+		ai.PublishTeamValue("egto" + id, gEgTo[id]);
 	}
 	if (ai.frame >= gEgStatAt) {
 		gEgStatAt = ai.frame + 60 * SECOND;
