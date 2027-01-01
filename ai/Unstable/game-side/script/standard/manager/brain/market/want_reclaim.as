@@ -395,8 +395,8 @@ void NanoReclaimAssist()
 				continue;
 			const int d = int(cv.circuitDef.id);
 			const float capD = Catalog::gConvCapacity[d];
-			if ((capD <= 0.f) || !ConvObsoleteOnArrival(d))
-				continue;
+			if ((capD <= 0.f) || PnBuysDef(d) || !ConvObsoleteOnArrival(d))
+				continue;   // bought again while it goes: RetireValue
 			// still converting (rich14: every converter busy on a huge surplus, so 20-40 dwarfed basics waited on idle
 			// capacity until minute 25): its output is lost until a denser one stands, priced as the market prices it
 			float lostM = 0.f;
@@ -1520,8 +1520,7 @@ float IdlePlantGain(CCircuitUnit@ f, float ePM, float hz)
 	const int d = int(f.circuitDef.id);
 	const float again = RebuildWorkM(d, ePM);
 	const float stays = EcoSeatPlantDone(d) ? 1.f : (idleS / (idleS + hz));
-	// ...and metal handed to a bank that spills buys nothing, as RetireGain reads it
-	const float net = Catalog::gCostM[d] * (1.f - MFullW()) * stays - again * (1.f - stays);
+	const float net = Catalog::gCostM[d] * stays - again * (1.f - stays);
 	const int id = int(f.id);
 	if ((net <= 0.f) || (id < 0) || (id >= int(gOnlyWayAt.length())))
 		return 0.f;

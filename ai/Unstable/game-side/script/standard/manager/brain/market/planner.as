@@ -2237,16 +2237,6 @@ float PnLabFedShare(int con, float myBP)
 // builder spends, as a hand on the lab is read (PnAssistLab). Unpriced, the first turret stood at minute 6.1 to BARb's
 // 4.3 with the metal bank 78% full, the lab alone, and 60% of BARb's army on the same metal spent (Comet 4v4, 64 seats).
 int gPnNanoHandsLogAt = 0;
-bool PnLabMakesHands(CCircuitUnit@ f, const array<int>@ pr)
-{
-	for (uint q = 0; q < pr.length(); ++q) {
-		const int d = pr[q];
-		if (Catalog::gMobile[d] && Catalog::gBuilder[d] && (f.CountQueued(Catalog::Def(d)) > 0))
-			return true;
-	}
-	return false;
-}
-
 float PnNanoHandsRatio(const Want@ w, float myBP, float waitS)
 {
 	const int g = PnConsNeed();
@@ -2268,9 +2258,9 @@ float PnNanoHandsRatio(const Want@ w, float myBP, float waitS)
 					&& !Catalog::Def(d).IsRoleAny(Unit::Role::COMM.mask) && ((con < 0) || (Catalog::gCostM[d] < Catalog::gCostM[con])))
 				con = d;
 		}
-		// A LAB MAKING NONE IS SPED UP BY NOTHING, as a hand on it is read (PnAssistLab): an idle bot lab with 12 owed
-		// priced a turret at 3.4-10, and the only hand at the advanced lab's fresh frame left it for that
-		if ((con < 0) || !PnLabMakesHands(f, pr))
+		// A LAB STANDING IDLE IS SPED UP BY NOTHING: a bot lab idle for minutes with 12 owed priced a turret at 3.4-10, and
+		// the only hand at the advanced lab's fresh frame left it for that
+		if ((con < 0) || (Brain::PlantIdleS(f.id) > 0))
 			continue;
 		float lathe = Brain::LineBuildPower(f);
 		for (uint i = 0; i < gGuardBId.length(); ++i) {

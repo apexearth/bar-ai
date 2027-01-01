@@ -216,7 +216,9 @@ void TtElect()
 				leadSt = s;
 			}
 		}
-		if (lead >= 0) {
+		// ...but from the eco seat only one that stands: a front seat's fresh frame took the role at minute 3.9 and stood at
+		// 8.0, and the eco seat, its own lab dropped for it, waited for its first advanced hand till then (Isthmus 01-01)
+		if ((lead >= 0) && ((eco < 0) || (lead == eco) || (leadSt > 1.5f))) {
 			gTtSeat = lead;
 			return;
 		}
