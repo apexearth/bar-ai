@@ -70,7 +70,10 @@ void ISquadTask::AssignTo(CCircuitUnit* unit)
 		if (cdef->IsRoleSupport()) {
 			return;
 		}
-		if ((leader->GetArea() == nullptr) ||
+		// Aircraft have no ground area, so each one that joined took the lead: a Dragon fresh from the plant led the
+		// fleet over their base, which then chose its targets and its way from our base.
+		const bool bothFly = leader->GetCircuitDef()->IsAbleToFly() && cdef->IsAbleToFly();
+		if (((leader->GetArea() == nullptr) && !bothFly) ||
 			leader->GetCircuitDef()->IsRoleSupport() ||
 			((unit->GetArea() != nullptr) && (unit->GetArea()->percentOfMap < leader->GetArea()->percentOfMap)))
 		{
@@ -109,8 +112,11 @@ void ISquadTask::RemoveAssignee(CCircuitUnit* unit)
 // The squad disengages as one (its own regroup and turn-back); a lone member or a flyer still goes.
 bool ISquadTask::AllowRetreat(CCircuitUnit* unit)
 {
-	if (unit->GetCircuitDef()->IsAbleToFly() || (units.size() <= 1)) {
+	if (units.size() <= 1) {
 		return true;
+	}
+	if (unit->GetCircuitDef()->IsAbleToFly()) {
+		return IsRetreatWorth(unit, unit->GetHealthPercent());
 	}
 	CCircuitAI* circuit = manager->GetCircuit();
 	static std::map<const CCircuitAI*, std::pair<int, int>> kept;   // count, next log frame
@@ -245,6 +251,25 @@ void ISquadTask::FindLeader(decltype(units)::iterator itBegin, decltype(units)::
 			(ass->GetArea()->percentOfMap < leader->GetArea()->percentOfMap))
 		{
 			leader = ass;
+		}
+	}
+	if ((leader == nullptr) || !leader->GetCircuitDef()->IsAbleToFly() || (units.size() <= 2)) {
+		return;
+	}
+	// the aircraft with the least flying between it and the rest speaks for them
+	const int frame = manager->GetCircuit()->GetLastFrame();
+	float best = std::numeric_limits<float>::max();
+	for (CCircuitUnit* a : units) {
+		if (a->GetCircuitDef()->IsRoleSupport()) {
+			continue;
+		}
+		float sum = 0.f;
+		for (CCircuitUnit* b : units) {
+			sum += a->GetPos(frame).distance2D(b->GetPos(frame)) * b->GetCircuitDef()->GetPower();
+		}
+		if (sum < best) {
+			best = sum;
+			leader = a;
 		}
 	}
 }
@@ -716,7 +741,14 @@ void ISquadTask::AssignFlierSlots(int frame)
 		const CCircuitDef* d = u->GetCircuitDef();
 		s = std::max(s, std::min(400.f, std::max(16.f * d->GetFootX(), 0.25f * d->GetMaxRange())));
 	}
-	const int cols = (int)std::ceil(std::sqrt((float)n));
+	// A LINE, AS DEEP AS ALL OF IT CAN FIRE: the front row hovers at about two thirds of its range, so a row more than
+	// the last third behind it shoots at nothing. A square of 43 Dragons stood seven rows deep.
+	float range = std::numeric_limits<float>::max();
+	for (CCircuitUnit* u : fliers) {
+		range = std::min(range, u->GetCircuitDef()->GetMaxRange());
+	}
+	const int rows = 1 + (int)(range / 3.f / std::max(s, 1.f));
+	const int cols = (n + rows - 1) / rows;
 	for (int i = 0; i < n; ++i) {
 		const float lat = ((float)(i % cols) - 0.5f * (float)(cols - 1)) * s;
 		const float depth = (float)(i / cols) * s;
@@ -726,7 +758,7 @@ void ISquadTask::AssignFlierSlots(int frame)
 	}
 	if (frame >= flierLogAt) {
 		flierLogAt = frame + FRAMES_PER_SEC * 60;
-		manager->GetCircuit()->LOG("apex: squad air-formation n=%d cols=%d spacing=%.0f splash=%.0f", n, cols, s, flierSplash);
+		manager->GetCircuit()->LOG("apex: squad air-formation n=%d cols=%d rows=%d spacing=%.0f range=%.0f splash=%.0f", n, cols, rows, s, range, flierSplash);
 	}
 }
 

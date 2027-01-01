@@ -74,7 +74,7 @@ class Seat:
 
 KEEP = ("front-line t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
-        "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
+        "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "atk-front ", "raid-refused ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
         "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
@@ -4307,6 +4307,21 @@ def eco_seat_army_ordered(s: Seat):
     return got[-1] / 1000.0 if got else None
 
 
+REFUSED_E = re.compile(r"raid-refused t=\d+ (\w+) x(\d+)")
+FRONT_E = re.compile(r"lead=(\w+) n=(\d+) .*?back=(-?\d+)")
+
+
+def air_fleet_sent_back(s: Seat):
+    """A fleet of armed aircraft is pulled back from the enemy because one of their groups is too strong, though it can
+    fly round it, and the enemy gets the time to build anti-air. Times a flying squad of five or more was pulled back
+    by more than 300 or its raid gave up at the target; None for a seat that never had such a fleet."""
+    got = [(int(m.group(2)), int(m.group(3))) for _f, b in s.lines["atk-front "]
+           for m in [FRONT_E.search(b)] if m and int(m.group(2)) >= 5 and _air(m.group(1))[0]]
+    gave = [1 for _f, b in s.lines["raid-refused "] for m in [REFUSED_E.search(b)]
+            if m and int(m.group(2)) >= 5 and _air(m.group(1))[0]]
+    return float(sum(1 for _n, back in got if back > 300) + len(gave)) if got or gave else None
+
+
 def eco_seat_fusions(s: Seat):
     """The economy seat gets its fusions late: with its metal kept for economy and its labs reclaimed to pay for them,
     two fusions and an advanced one stand by minute 15. An advanced one counts as three. Negated, lower is better."""
@@ -4446,6 +4461,7 @@ CHECKS = [
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
     ("eco seat ground towers before minute 17", eco_seat_guns, "mean", 2.0, 5.0),
     ("economy seat: army ordered while growing, k metal", eco_seat_army_ordered, "mean", 2.0, 2.0),
+    ("air fleets pulled back from a target", air_fleet_sent_back, "mean", 0.5, 0.0),
     ("eco seat fusions by minute 15", eco_seat_fusions, "mean", -5.0, -4.0),
     ("eco seat mobile aa metal", eco_seat_mobile_aa, "mean", 500.0, 1000.0),
     ("own advanced lab before minute 13 beside a team one", early_advanced_lab, "mean", 0.25, 0.5),
