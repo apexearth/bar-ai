@@ -752,9 +752,15 @@ void ISquadTask::AssignFlierSlots(int frame)
 	// ...and no farther from the leader than IsMustRegroup lets a unit stand: spread for a 212 splash, 43 Dragons made a
 	// line 17,850 wide that was held regrouping
 	const float together = std::max<float>(SQUARE_SIZE * 8 * n, range);
-	while ((cols > 1) && (std::hypot(0.5f * cols * s, (float)(rows - 1) * s) > together)) {
-		--cols;
-		rows = (n + cols - 1) / cols;
+	float least = std::numeric_limits<float>::max();
+	for (int k = cols; (k >= 1) && (least > together); --k) {  // the widest that fits, else the most compact
+		const int deep = (n + k - 1) / k;
+		const float r = std::hypot(0.5f * k * s, (float)(deep - 1) * s);
+		if (r < least) {
+			least = r;
+			cols = k;
+			rows = deep;
+		}
 	}
 	const auto lead = std::find(fliers.begin(), fliers.end(), leader);
 	if (lead != fliers.end()) {
