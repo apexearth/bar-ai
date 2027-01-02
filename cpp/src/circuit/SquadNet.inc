@@ -240,6 +240,13 @@ static bool HasLane(const CCircuitAI* ai, int t)
 	return (ai->ReadTeamValue(t, "ecoseat", 0.f) <= 0.5f) && (ai->ReadTeamValue(t, "lnair", 0.f) <= 0.5f);
 }
 
+// Dead or gone: it told its army's strength before and has stopped. One that never told is only starting
+static bool IsGone(const CCircuitAI* ai, int t, int frame)
+{
+	const float at = ai->ReadTeamValue(t, "lnat", -1.f);
+	return (t != ai->GetTeamId()) && (at >= 0.f) && (float(frame) - at > FRAMES_PER_SEC * 6);
+}
+
 // The middle of a seat's lane at a depth: from its base to the middle of its part of the front by half way, on from there unchanged
 static float LaneOut(const CCircuitAI::SLaneSeat& s, float u)
 {
@@ -332,8 +339,8 @@ void CCircuitAI::SquadLaneUpdate()
 	AIFloat3 mid(0.f, 0.f, 0.f);
 	for (int t : allyTeam->GetTeamIds()) {
 		const AIFloat3 h = LaneBase(this, t);
-		// who makes no ground army holds no lane: the others share the whole front
-		if ((h.x < 0.f) || !HasLane(this, t)) {
+		// who makes no ground army, or is dead, holds no lane: the others share the whole front
+		if ((h.x < 0.f) || !HasLane(this, t) || IsGone(this, t, lastFrame)) {
 			continue;
 		}
 		mid += h;
@@ -1190,7 +1197,8 @@ void CCircuitAI::SquadNetEvent(int topic, const void* data)
 		gAirSeat.erase(skirmishAIId);
 		gPush.erase(skirmishAIId);
 		gLaneAttack.erase(allyTeamId);
-		gLaneOrder.erase(allyTeamId);
+		std::vector<int>& order = gLaneOrder[allyTeamId];
+		order.erase(std::remove(order.begin(), order.end(), teamId), order.end());
 		gGive.erase(skirmishAIId);
 		gBase.erase(skirmishAIId);
 	}
