@@ -351,6 +351,8 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 	// point with margin (ProtCovered's 0.8). No arc constant: an off-map
 	// bearing is a wall, a covered one is closed, and the auction prices the
 	// rest individually -- surrounded means every bearing is for sale.
+	const uint path0 = sites.length();
+	RaidPathSites(sites, reach);
 	const uint ringStart = sites.length();
 	if (!wallOn && (ai.GetTunable("apex_def_ring", TUNE_DEF_RING) > 0.f)) {
 		ClosurePrep();
@@ -530,6 +532,7 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		const bool isRing = (si >= ringStart) && !isAllyF && !isKeep;
 		const bool isFront = (((si >= nAsset) && !isRing) || isAllyF) && !isKeep;
 		const bool isGate = isFront && !isAllyF && (si < nAsset + nGates);
+		const bool isPath = (si >= path0) && (si < ringStart);
 		const bool isWall = wallOn && (si < nWall);
 		// AS CLOSE TO THE FRONT AS IS REASONABLY SAFE (apexearth 2026-09-02:
 		// "They're trying to walk straight into the fight to make the
@@ -571,7 +574,7 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		// where the base is about to be; an extractor's own gun is exempt.
 		if (!isMexG && !isFront && !isKeep && KoInsideGrowth(s))
 			continue;
-		if (Gate(GATE_SITE_INTERIOR, InteriorGunSite(d, s)))
+		if (Gate(GATE_SITE_INTERIOR, !isPath && InteriorGunSite(d, s)))
 			continue;
 		// Only the GUARD-SITE prefix is in the field's slot cache; the knot and
 		// mex guard sites appended after it are not, and gates, front spots and
@@ -709,9 +712,9 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 		}
 		if (pullBase && !pullHere && (foeHere >= 0.f))
 			prevA[si] = -foeHere;   // overwritten if evidence prices it below
-		if (pullHere && (threat < 1.f))
+		if ((pullHere || isPath) && (threat < 1.f))
 			threat = 1.f;
-		if (Gate(GATE_SITE_THREAT, (threat <= 1.f) && !pullHere))
+		if (Gate(GATE_SITE_THREAT, (threat <= 1.f) && !pullHere && !isPath))
 			continue;
 		// BOTH STAKE READINGS OUT OF ONE TRAVERSAL. What stands inside the
 		// gun's reach and what it shields beyond that reach are the two sides
@@ -744,7 +747,7 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 			stake = allyStake;
 			beyondC = 0.f;
 		}
-		if (Gate(GATE_SITE_STAKE, (stake <= 1.f) && !pullHere))
+		if (Gate(GATE_SITE_STAKE, (stake <= 1.f) && !pullHere && !isPath))
 			continue;
 		// WHAT IT SHIELDS BEHIND IT FACES THE WAVE THAT STAKE INVITES, and what stands in its reach the raid its own stake
 		// invites: two claims, each stopped at its own size. Behind it read against the in-reach threat, a line slot with
@@ -814,7 +817,7 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 				step = gained;
 			stopped = (gained > 0.f) ? (step / gained) : 0.f;
 		}
-		if (Gate(GATE_SITE_STOP, (stopped <= 0.f) && !pullHere))
+		if (Gate(GATE_SITE_STOP, (stopped <= 0.f) && !pullHere && !isPath))
 			continue;
 		const float hazard = cached ? PfSiteHz(si)
 				: (isWall ? PfWallHz(si) : HazardWith(s, cover0));
@@ -933,6 +936,8 @@ void DefSiteFill(int d, float reach, float adds, float mexFloorWave,
 			if (prevented < pullPrev)
 				prevented = pullPrev;
 		}
+		if (isPath)
+			prevented += RaidPathPrevents(s, reach, cover0, cover1);
 		prevented *= Military::OpenFraction(s, reach);
 		{
 			const float k = tuneUnprot;

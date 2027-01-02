@@ -4475,7 +4475,68 @@ def commander_walk_before_first_lab(s: Seat):
     return None
 
 
+ARRIVE_AT = re.compile(r"metal=\d+ .*?at=(-?\d+),(-?\d+)")
+
+
+def deep_through_one_column(s: Seat):
+    """One path to our base is left open and raiders keep using it. The side's ground is cut in eight columns across the
+    front; enemy ground units standing nearer our start line than a quarter of the way to theirs are counted by column,
+    minutes 6 to 20. Units in the worst column per snapshot (one every ten seconds); the same number for every seat of the side."""
+    ours = [q.start for q in [s, *s.mates] if q.start]
+    theirs = [q.start for q in s.foes if q.start]
+    if not ours or not theirs:
+        return None
+    mid = lambda v, k: sum(p[k] for p in v) / len(v)
+    k = 0 if abs(mid(ours, 0) - mid(theirs, 0)) > abs(mid(ours, 1) - mid(theirs, 1)) else 1
+    a, b = mid(ours, k), mid(theirs, k)
+    snaps = {(q.team, f): v for q in s.foes for f, v in q.army_snaps.items() if 6 * 1800 <= f <= 20 * 1800}
+    if not snaps or a == b:
+        return None
+    wide = max([p[2 - k] for v in snaps.values() for p in v] + [p[1 - k] for p in ours + theirs]) + 1.0
+    hit = collections.Counter()
+    for (team, _f), v in snaps.items():
+        defs = next(q.army_def for q in s.foes if q.team == team)
+        for uid, x, z, _q in v:
+            u = defs.get(uid, "?")
+            if NOT_ARMY.match(u) or _air(u)[0]:
+                continue
+            if ((x, z)[k] - a) / (b - a) < 0.25:
+                hit[int((x, z)[1 - k] / wide * 8)] += 1
+    return max(hit.values(), default=0) / len({f for _t, f in snaps})
+
+
+def attacks_by_a_small_part(s: Seat):
+    """Seats attack one at a time, so the enemy meets a part of our army with all of theirs. Share of this seat's attack
+    arrivals from minute 6 where under a quarter of the side's ground army stood within 1500; None under five arrivals
+    or when the army snapshots are missing."""
+    side = [s] + s.mates
+    n = small = 0
+    for f, body in s.lines["atk-arrive t="]:
+        m = ARRIVE_AT.search(body)
+        if f < 6 * 1800 or not m:
+            continue
+        x, z = float(m.group(1)), float(m.group(2))
+        here = team = 0.0
+        for q in side:
+            at = min(q.army_snaps, key=lambda g: abs(g - f), default=None)
+            if at is None or abs(at - f) > 600:
+                continue
+            for uid, ux, uz, _q in q.army_snaps[at]:
+                u = q.army_def.get(uid, "?")
+                if NOT_ARMY.match(u) or _air(u)[0]:
+                    continue
+                c = next((r.cost[u] for r in side if u in r.cost), 0.0)
+                team += c
+                here += c if (ux - x) ** 2 + (uz - z) ** 2 < 1500 ** 2 else 0.0
+        if team > 0:
+            n += 1
+            small += here < team / 4
+    return small / n if n >= 5 else None
+
+
 CHECKS = [
+    ("busiest column of enemy ground units deep behind us, mean at a time", deep_through_one_column, "mean", 1.0, None),
+    ("attacks made by under a quarter of the side's army", attacks_by_a_small_part, "mean", 0.30, None),
     ("commander walk before the first factory", commander_walk_before_first_lab, "mean", 60.0, 150.0),
     ("land factory told enough army, target under the army held", army_target_under_held, "mean", 0.05, 0.15),
     ("army units that never leave home, made min 8-16", army_never_leaves_home, "mean", 0.10, None),

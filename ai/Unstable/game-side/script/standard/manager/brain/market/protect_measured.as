@@ -353,6 +353,7 @@ void DefMeasuredStep()
 	}
 	DefMeasuredLog();
 	BareMexStep();
+	RaidPathStep();
 }
 
 // apex-patch (local) 131: A SIGHTING IS AN ATTACK ONLY AS OFTEN AS SIGHTINGS COST US SOMETHING (user 2026-12-18:

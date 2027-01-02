@@ -2178,4 +2178,6 @@ const float TUNE_LANE_CHOKE_R = 3500.f;
 const float TUNE_RAID_MASSIVE_M = 3000.f;
 const float TUNE_RAID_MASSIVE_X = 2.f;
 // 1: every army and wing attacks at once, whatever lane it is in
+const float TUNE_RAID_PATH = 0.f;   // [toggle 0/1] protect_raidpath.as: tower sites where enemy ground army walks in, priced on what it destroys behind them
+const float TUNE_LANE_ATTACK = 0.f;   // [toggle 0/1] C++ SquadNet: one lane attacks with the army every other lane can spare
 const float TUNE_ATTACK_NOW = 0.f;

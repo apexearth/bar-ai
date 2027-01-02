@@ -561,6 +561,90 @@ bool CCircuitAI::SquadNetGather(AIFloat3& out)
 	return true;
 }
 
+constexpr float LEND_MARGIN = 1.25f;
+constexpr float PUSH_ON = 1.5f, PUSH_OFF = 0.9f;
+
+// apex_lane_attack: one lane attacks with what every other can spare. Each lane keeps what it needs to hold; for each the army it would then
+// have is set against what stands before it, and the lane where the most of theirs dies for what we lose, soonest, is the one: what is sent is
+// out of use while it walks, from where it stands. What falls behind a beaten lane counts with the army in it: on the army alone a lane was
+// worth less the nearer it was to broken, and the attack left for another just then (34-51 changes in 24 minutes). Lanes only evened out meet
+// an even enemy evenly, and none is ever strong enough to go
+struct SLaneAttack { int seat = -1; int at = 0; int since = 0; int logAt = 0; };
+static std::map<int, SLaneAttack> gLaneAttack;  // by ally team
+
+static int LaneAttackSeat(CCircuitAI* ai, int frame)
+{
+	if (ai->GetTunable("apex_lane_attack", 0.f) <= 0.f) {
+		return -1;
+	}
+	SLaneAttack& a = gLaneAttack[ai->GetAllyTeamId()];
+	if (frame < a.at) {
+		return a.seat;
+	}
+	a.at = frame + FRAMES_PER_SEC * 4;
+	struct SSide { int id; float have, free, foe, against, spare; bool isLane; AIFloat3 home; float prize, out; };
+	std::vector<SSide> sides;
+	float all = 0.f, prizes = 0.f;
+	int nLanes = 0;
+	for (int t : ai->GetAllyTeam()->GetTeamIds()) {
+		if (float(frame) - ai->ReadTeamValue(t, "lnat", -1e6f) > FRAMES_PER_SEC * 6) {
+			continue;
+		}
+		sides.push_back({t, ai->ReadTeamValue(t, "lnhave", 0.f), ai->ReadTeamValue(t, "lnfree", 0.f), ai->ReadTeamValue(t, "lnfoe", 0.f),
+				ai->ReadTeamValue(t, "lnagn", 0.f), 0.f, HasLane(ai, t), LaneBase(ai, t), ai->ReadTeamValue(t, "lnprize", 0.f), ai->ReadTeamValue(t, "lnout", 0.f)});
+		all += sides.back().have;
+		nLanes += sides.back().isLane ? 1 : 0;
+		prizes += sides.back().isLane ? sides.back().prize : 0.f;
+	}
+	float spare = 0.f;
+	for (SSide& s : sides) {
+		s.spare = s.isLane ? std::max(0.f, s.have - std::max(LEND_MARGIN * s.foe, 0.5f * all / sides.size())) : s.have;
+		spare += s.spare;
+	}
+	int best = -1;
+	float bestNet = 0.f, bestPot = 0.f, bestFoe = 0.f, bestWalk = 0.f;
+	const float across = std::max(1.f, float(std::min(CTerrainManager::GetTerrainWidth(), CTerrainManager::GetTerrainHeight())) * 0.5f);
+	for (const SSide& s : sides) {
+		if (!s.isLane || (s.against <= 0.f)) {
+			continue;
+		}
+		const bool isNow = s.id == a.seat;
+		const float pot = s.free + spare - s.spare;
+		if ((pot < 1000.f) || (pot < s.against * (isNow ? PUSH_OFF : PUSH_ON))) {
+			continue;
+		}
+		// the square law: what is left of the stronger side
+		const float r = s.against / pot;
+		const float left = (r < 1.f) ? std::sqrt(1.f - r * r) : 0.f;
+		// the way the average unit has to go: to this lane from its own, then up it
+		float walk = 0.f;
+		for (const SSide& o : sides) {
+			walk += ((o.id == s.id) || (o.home.x < 0.f) || (s.home.x < 0.f)) ? 0.f : o.spare * (o.home.distance2D(s.home) + o.out);
+		}
+		walk = std::max(0.25f * across, 2.f * across + (walk - s.free * s.out) / pot);
+		// a lane not looked at hides as much as the others show
+		const float prize = std::max(s.prize, prizes / std::max(nLanes, 1));
+		const float net = (s.against + prize - pot * (1.f - left)) * across / walk;
+		if ((best < 0) || (net > bestNet)) {
+			best = s.id;
+			bestNet = net;
+			bestPot = pot;
+			bestFoe = s.against;
+			bestWalk = walk;
+		}
+	}
+	if ((best != a.seat) || (frame >= a.logAt)) {
+		a.logAt = frame + FRAMES_PER_SEC * 20;
+		ai->LOG("apex: lane-attack f=%i seat=%i was=%i held=%i net=%.0f pot=%.0f against=%.0f spare=%.0f all=%.0f walk=%.0f", frame, best, a.seat,
+				(a.seat >= 0) ? (frame - a.since) / FRAMES_PER_SEC : 0, bestNet, bestPot, bestFoe, spare, all, bestWalk);
+	}
+	if (best != a.seat) {
+		a.seat = best;
+		a.since = frame;
+	}
+	return a.seat;
+}
+
 // unit -> {the seat that lent it, its def}; one table for every seat of this process
 static std::map<int, std::pair<int, int>> gLent;
 
@@ -573,7 +657,6 @@ void CCircuitAI::SquadLendUpdate(int frame)
 	if (!isSquadLend || !isInitialized || (frame < lendAt)) {
 		return;
 	}
-	constexpr float LEND_MARGIN = 1.25f;
 	lendAt = frame + FRAMES_PER_SEC * 2;
 	UpdateLaneBase(this, frame, gBase[skirmishAIId]);
 	SGiveState& giving = gGive[skirmishAIId];
@@ -737,6 +820,13 @@ void CCircuitAI::SquadLendUpdate(int frame)
 	}
 	const float floor = 0.5f * all / (seats.size() + 1);
 	auto spareOf = [&](float h, float f) { return std::max(0.f, h - std::max(LEND_MARGIN * f, floor)); };
+	const int attackId = LaneAttackSeat(this, frame);
+	const SSeat* attack = nullptr;
+	for (const SSeat& s : seats) {
+		if ((s.id == attackId) && s.isLane) {
+			attack = &s;
+		}
+	}
 	// the nearest of these to a place, up to an amount; none that has an enemy close by
 	auto hand = [&](std::vector<CCircuitUnit*> from, const SSeat& to, float amount, const char* why) {
 		std::sort(from.begin(), from.end(), [&](CCircuitUnit* a, CCircuitUnit* b) {
@@ -790,12 +880,18 @@ void CCircuitAI::SquadLendUpdate(int frame)
 				weak = &s;
 			}
 		}
+		if ((attack != nullptr) && (weak != nullptr) && (weak->have >= weak->foe)) {
+			weak = attack;
+		}
 		if ((weak != nullptr) && !army.empty()) {
 			hand(army, *weak, have * 2.f, "nolane");
 		}
 		return;
 	}
 
+	if (attackId == teamId) {
+		return;  // it attacks with what it was given
+	}
 	// back to whoever lent it
 	if (frame - lendQuiet >= FRAMES_PER_SEC * 10) {
 		for (const SSeat& s : seats) {
@@ -827,6 +923,12 @@ void CCircuitAI::SquadLendUpdate(int frame)
 		}
 	}
 	const float mine = spareOf(have, foe);
+	if ((to == nullptr) && (attack != nullptr)) {
+		if (mine > 0.f) {
+			hand(army, *attack, mine, "attack");
+		}
+		return;
+	}
 	if ((to == nullptr) || (mine <= 0.f)) {
 		return;
 	}
@@ -834,7 +936,7 @@ void CCircuitAI::SquadLendUpdate(int frame)
 	const float myDist = own.SqDistance2D(to->home);
 	float total = mine, nearer = 0.f;
 	for (const SSeat& s : seats) {
-		if (s.id == to->id) {
+		if ((s.id == to->id) || (s.id == attackId)) {
 			continue;
 		}
 		const float sp = spareOf(s.have, s.foe);
@@ -863,12 +965,12 @@ static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 	if (!p.isOn || (ai->laneMe < 0) || (frame < p.at)) {
 		return;
 	}
-	constexpr float PUSH_ON = 1.5f, PUSH_OFF = 0.9f;
 	p.at = frame + FRAMES_PER_SEC * 4;
 	CMilitaryManager* mil = ai->GetMilitaryManager();
 	// the army that is free to go: waiting pools and attack squads on the ground
 	std::vector<std::pair<IFighterTask*, float>> squads;
-	float have = 0.f;
+	float have = 0.f, there = 0.f, out = 0.f;  // there: what of it stands in the lane already; out: how far from home
+	const AIFloat3 home = LaneBase(ai, ai->GetTeamId());
 	auto count = [&](IFighterTask* t) {
 		if (t->GetAssignees().empty() || !t->IsLaneBound()) {
 			return;
@@ -876,6 +978,8 @@ static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 		float m = 0.f;
 		for (CCircuitUnit* u : t->GetAssignees()) {
 			m += u->GetCircuitDef()->GetCostM();
+			out += (home.x >= 0.f) ? u->GetCircuitDef()->GetCostM() * home.distance2D(u->GetPos(frame)) : 0.f;
+			there += ai->LaneHas(ai->laneMe, u->GetPos(frame), 0.f) ? u->GetCircuitDef()->GetCostM() : 0.f;
 		}
 		squads.emplace_back(t, m);
 		have += m;
@@ -889,10 +993,17 @@ static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 		}
 	}
 	const int lanes = ai->laneSeats.size();
-	float inLane = 0.f, all = 0.f;
+	float inLane = 0.f, all = 0.f, prize = 0.f;
 	for (const auto& kv : ai->GetEnemyInfos()) {
 		CEnemyInfo* e = kv.second;
 		CCircuitDef* d = e->GetCircuitDef();
+		if (!e->IsHidden() && (d != nullptr) && !d->IsMobile() && ai->LaneHas(ai->laneMe, e->GetPos(), 0.f)) {
+			int n = 0;
+			for (int i = 0; i < lanes; ++i) {
+				n += ai->LaneHas(i, e->GetPos(), 0.f) ? 1 : 0;
+			}
+			prize += d->GetCostM() / std::max(n, 1);
+		}
 		if (e->IsHidden() || (d == nullptr) || !d->IsAttacker() || d->IsAbleToFly() || d->IsRoleComm() || d->IsBuilder()) {
 			continue;
 		}
@@ -927,18 +1038,26 @@ static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 	}
 	const float known = std::max(inLane, all / std::max(lanes, 1));
 	const float against = std::max(known, inLane + p.unseen * ours * (6 - nSeen) / 6);
+	ai->PublishTeamValue("lnfree", have);
+	ai->PublishTeamValue("lnagn", against);
+	ai->PublishTeamValue("lnprize", prize);
+	ai->PublishTeamValue("lnout", (have > 0.f) ? out / have : 0.f);
+	const int attackId = LaneAttackSeat(ai, frame);
+	const bool isAttack = attackId == ai->GetTeamId();
 	bool isShort = false;
 	for (int i = std::max(ai->laneMe - 1, 0); i <= std::min(ai->laneMe + 1, lanes - 1); ++i) {  // of the lanes beside it: with eight seats someone always is
 		const auto& s = ai->laneSeats[i];
 		isShort |= (i != ai->laneMe) && (ai->ReadTeamValue(s.id, "lnfoe", 0.f) * 1.25f > ai->ReadTeamValue(s.id, "lnhave", 0.f));
 	}
 	const bool was = p.isGo;
-	p.isGo = was ? ((have >= against * PUSH_OFF) && (have > 0.f)) : (!isShort && (have >= 1000.f) && (have >= against * PUSH_ON));
+	// the lane all give to goes once it is there, not while it is on its way; what the lanes beside it need was kept back already
+	p.isGo = was ? ((have >= against * PUSH_OFF) && (have > 0.f))
+			: ((isAttack || !isShort) && (have >= 1000.f) && ((isAttack ? there : have) >= against * PUSH_ON));
 	if ((p.isGo != was) || (frame >= p.logAt)) {
 		p.logAt = frame + FRAMES_PER_SEC * 20;
 		p.n += (p.isGo && !was) ? 1 : 0;
-		ai->LOG("apex: lane-push t=%i f=%i go=%i have=%.0f against=%.0f inlane=%.0f short=%i squads=%i n=%i seen=%i", ai->GetTeamId(), frame, p.isGo ? 1 : 0, have, against, inLane,
-				isShort ? 1 : 0, (int)squads.size(), p.n, nSeen);
+		ai->LOG("apex: lane-push t=%i f=%i go=%i have=%.0f against=%.0f inlane=%.0f short=%i squads=%i n=%i seen=%i there=%.0f attack=%i", ai->GetTeamId(), frame, p.isGo ? 1 : 0, have, against, inLane,
+				isShort ? 1 : 0, (int)squads.size(), p.n, nSeen, there, attackId);
 	}
 	if (p.isGo != was) {
 		p.since = frame;
@@ -1011,6 +1130,7 @@ void CCircuitAI::SquadNetEvent(int topic, const void* data)
 		for (auto it = gLent.begin(); it != gLent.end();) it = (it->second.first == teamId) ? gLent.erase(it) : std::next(it);  // this seat's; the others play on
 		gAirSeat.erase(skirmishAIId);
 		gPush.erase(skirmishAIId);
+		gLaneAttack.erase(allyTeamId);
 		gGive.erase(skirmishAIId);
 		gBase.erase(skirmishAIId);
 	}
