@@ -648,6 +648,7 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
 |---|---|---|---|---|---|---|
+| 2027-01-02 | [No-wait trial on other maps and in an 8v8](release-gate/2027-01-02-no-wait-trial-on-other-maps-and-in-an-8v8.md) | 5 | 2-0 | 2-1 | x1.78 | No errors. 4v4: 2 won, 0 lost, 2 at the limit (Isthmus ahead on income, Kings Assault behind). 8v8 ahead on income at 10, 20 and 22 minutes. One game a map. |
 | 2026-12-17 | [Six maps vs v0.5.28 at +50: a283f17d](release-gate/2026-12-17-six-maps-vs-v0-5-28-at-50-a283f17d.md) | 18 | 6-5 | 4-3 | x1.25 | 10/18 ahead (won 6, lost 5): not clearly better at +50 |
 | 2026-12-17 | [Six maps vs BARb hard at +50: a283f17d](release-gate/2026-12-17-six-maps-vs-barb-hard-at-50-a283f17d.md) | 18 | 7-3 | 6-2 | x1.05 | 13/18 ahead (won 7, lost 3) |
 | 2026-12-17 | [Six maps vs BARb hard at +0, clean wind DLL (rez survival trial inert)](release-gate/2026-12-17-six-maps-vs-barb-hard-at-0-clean-wind-dll-rez-survival-trial.md) | 18 | 3-3 | 3-9 | x0.97 | Standing read: 6 ahead, 12 behind (3 won, 3 lost, 3 ahead and 9 behind at the limit); earlier same-code batches read 9/9 and 10/8, so this is inside the noise seen today. |
