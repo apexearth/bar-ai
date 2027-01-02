@@ -4478,6 +4478,18 @@ def commander_walk_before_first_lab(s: Seat):
 ARRIVE_AT = re.compile(r"metal=\d+ .*?at=(-?\d+),(-?\d+)")
 
 
+def first_t2_lab_cons(s: Seat):
+    """Extractors wait to be upgraded while the seat's first advanced ground lab makes army between each constructor.
+    Constructors among the first four units of the team's first advanced ground lab. Only that lab's seat counts."""
+    def first(q):
+        v = [(f, u) for f, u, fac in q.built if re.search(r"(alab|avp)$", fac)]
+        return v[:4] if len(v) >= 4 else None
+    me = first(s)
+    if me is None or any((o := first(m)) and o[0][0] < me[0][0] for m in s.mates):
+        return None
+    return float(sum(bool(re.search(r"(ack|acv)$", u)) for _f, u in me))
+
+
 LANE_LINE = re.compile(r"lane t=\d+ f=(\d+) part=(\d+) of=(\d+) pts=([-\d,;]+)")
 
 
@@ -4573,6 +4585,7 @@ def attacks_by_a_small_part(s: Seat):
 
 
 CHECKS = [
+    ("constructors among the first advanced lab's first four units", first_t2_lab_cons, "mean", 3.0, None),
     ("times a seat was moved to another lane, minutes 1 to 20", lane_owner_changes, "mean", 0.5, None),
     ("share of the front lane that is also another seat's", lane_front_shared, "mean", 0.05, None),
     ("busiest column of enemy ground units deep behind us, mean at a time", deep_through_one_column, "mean", 1.0, None),
