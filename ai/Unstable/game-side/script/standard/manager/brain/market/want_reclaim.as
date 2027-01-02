@@ -1519,7 +1519,8 @@ float IdlePlantGain(CCircuitUnit@ f, float ePM, float hz)
 		return 0.f;
 	const int d = int(f.circuitDef.id);
 	const float again = RebuildWorkM(d, ePM);
-	const float stays = EcoSeatPlantDone(d) ? 1.f : (idleS / (idleS + hz));
+	// the last plant standing is the only way to more hands: sold as done, another was bought a minute later (Scylla 01-01)
+	const float stays = (EcoSeatPlantDone(d) && (Factory::gFacUnits.length() > 1)) ? 1.f : (idleS / (idleS + hz));
 	const float net = Catalog::gCostM[d] * stays - again * (1.f - stays);
 	const int id = int(f.id);
 	if ((net <= 0.f) || (id < 0) || (id >= int(gOnlyWayAt.length())))

@@ -116,7 +116,8 @@ bool EcoSeatKeeps(Want@ w)
 		|| (k == WK_RECLAIM))
 		return true;
 	if (k == WK_PLANT) {
-		if (Factory::gFacUnits.length() == 0)
+		// ...a plant on its way is a lab: two sold in one second, a second advanced lab went up beside the air plant's frame
+		if ((Factory::gFacUnits.length() == 0) && !AdvPlantInFlight())
 			return true;   // no lab, no hands
 		// air cons spend an overflowing bank in parallel where walkers crowd the ground (his 10-15)
 		if (w.def is null)
