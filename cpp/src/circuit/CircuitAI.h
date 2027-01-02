@@ -231,7 +231,8 @@ public:
 	float squadLane = 0.f;
 	int laneAt = -1;
 	// the front, a line through the middle of the map, in equal parts, one a seat, in the order of their bases; a lane runs from the base to its part
-	struct SLaneSeat { int id; float a, u, front, frontU; };  // a across, u along laneWay: the base; front, frontU: the middle of its part
+	int laneCount = 0;  // seats share a lane where the front is too narrow for one each
+	struct SLaneSeat { int id; float a, u, front, frontU; int lane = 0; };  // a across, u along laneWay: the base; front, frontU: the middle of its part
 	std::vector<SLaneSeat> laneSeats;
 	int laneMe = -1;
 	std::shared_ptr<struct SWalkFront> walkFront;

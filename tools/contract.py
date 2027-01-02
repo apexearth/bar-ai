@@ -72,7 +72,7 @@ class Seat:
         self.con_killed: list[tuple[int, str, float, float, float]] = []  # (frame, unit, x, z, cost), mobile builders an enemy killed
 
 
-KEEP = ("front-line t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
+KEEP = ("front-line t=", "lane t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
         "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
@@ -4478,6 +4478,44 @@ def commander_walk_before_first_lab(s: Seat):
 ARRIVE_AT = re.compile(r"metal=\d+ .*?at=(-?\d+),(-?\d+)")
 
 
+LANE_LINE = re.compile(r"lane t=\d+ f=(\d+) part=(\d+) of=(\d+) pts=([-\d,;]+)")
+
+
+def _lanes(s: Seat):
+    return [(int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)) for _f, b in s.lines["lane t="] for m in [LANE_LINE.search(b)] if m]
+
+
+def lane_owner_changes(s: Seat):
+    """Two seats keep swapping lanes as their bases grow, and both armies walk across for it. Times this seat's part of
+    the front changed while the number of parts did not."""
+    v = [q for q in _lanes(s) if 1800 <= q[0] <= 20 * 1800]
+    return float(sum(a[1] != b[1] and a[2] == b[2] for a, b in zip(v, v[1:]))) if v else None
+
+
+def lane_front_shared(s: Seat):
+    """Two seats are given the same ground at the front and neither knows which is theirs. At minute 8, the largest part
+    of this seat's lane, where it meets the front, that lies in another lane. Seats told to share one lane do not count."""
+    def front(q):
+        v = [r for r in _lanes(q) if r[0] <= 8 * 1800]
+        if not v:
+            return None
+        p = [tuple(map(float, c.split(","))) for c in v[-1][3].split(";") if c]
+        return v[-1][1], p[len(p) // 2 - 1], p[len(p) // 2]
+    me = front(s)
+    if me is None:
+        return None
+    _part, a, b = me
+    k = 0 if abs(b[0] - a[0]) > abs(b[1] - a[1]) else 1
+    lo, hi = max(min(a[k], b[k]), 0.0), max(a[k], b[k])
+    worst = 0.0
+    for o in s.mates:
+        q = front(o)
+        if q and q[0] != me[0]:
+            l2, h2 = sorted((q[1][k], q[2][k]))
+            worst = max(worst, (min(hi, h2) - max(lo, l2)) / max(hi - lo, 1.0))
+    return worst
+
+
 def deep_through_one_column(s: Seat):
     """One path to our base is left open and raiders keep using it. The side's ground is cut in eight columns across the
     front; enemy ground units standing nearer our start line than a quarter of the way to theirs are counted by column,
@@ -4535,6 +4573,8 @@ def attacks_by_a_small_part(s: Seat):
 
 
 CHECKS = [
+    ("times a seat was moved to another lane, minutes 1 to 20", lane_owner_changes, "mean", 0.5, None),
+    ("share of the front lane that is also another seat's", lane_front_shared, "mean", 0.05, None),
     ("busiest column of enemy ground units deep behind us, mean at a time", deep_through_one_column, "mean", 1.0, None),
     ("attacks made by under a quarter of the side's army", attacks_by_a_small_part, "mean", 0.30, None),
     ("commander walk before the first factory", commander_walk_before_first_lab, "mean", 60.0, 150.0),

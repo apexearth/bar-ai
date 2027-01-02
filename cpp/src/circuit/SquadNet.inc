@@ -240,22 +240,35 @@ static bool HasLane(const CCircuitAI* ai, int t)
 	return (ai->ReadTeamValue(t, "ecoseat", 0.f) <= 0.5f) && (ai->ReadTeamValue(t, "lnair", 0.f) <= 0.5f);
 }
 
-// The middle of a seat's lane at a depth: from its base straight to the middle of its part of the front, on from there unchanged
+// The middle of a seat's lane at a depth: from its base to the middle of its part of the front by half way, on from there unchanged
+static float LaneOut(const CCircuitAI::SLaneSeat& s, float u)
+{
+	return std::min(std::max(2.f * (u - s.u) / std::max(s.frontU - s.u, 1.f), 0.f), 1.f);
+}
+
 float CCircuitAI::LaneMid(int i, float u) const
 {
 	const SLaneSeat& s = laneSeats[i];
-	const float k = std::min(std::max((u - s.u) / std::max(s.frontU - s.u, 1.f), 0.f), 1.f);
-	return s.a + (s.front - s.a) * k;
+	return s.a + (s.front - s.a) * LaneOut(s, u);
 }
 
-// Up to half way to the next lane and a quarter thousand more, so that neighbours meet; the outer lanes reach the map's edge.
-// Never narrower than LANE_HALF_MIN to either side: many seats on a small map have lanes that lie over each other
+// Up to half way to the next lane; the outer lanes reach the map's edge. Around its own base a seat has room whoever else is there, and from
+// half way to the front the lanes do not overlap: with a least width kept all the way, neighbours shared 40-85% of their front (8v8s, 01-01)
 void CCircuitAI::LaneEdges(int i, float u, float& lo, float& hi) const
 {
-	constexpr float LANE_HALF_MIN = 900.f;
+	constexpr float HOME_ROOM = 900.f;
+	const int n = laneSeats.size();
 	const float me = LaneMid(i, u);
-	lo = (i == 0) ? -1e6f : std::min((LaneMid(i - 1, u) + me) * 0.5f - 250.f, me - LANE_HALF_MIN);
-	hi = (i + 1 == (int)laneSeats.size()) ? 1e6f : std::max((LaneMid(i + 1, u) + me) * 0.5f + 250.f, me + LANE_HALF_MIN);
+	const float room = HOME_ROOM * (1.f - LaneOut(laneSeats[i], u));
+	int l = i, r = i;
+	while ((l >= 0) && (laneSeats[l].lane == laneSeats[i].lane)) {
+		--l;
+	}
+	while ((r < n) && (laneSeats[r].lane == laneSeats[i].lane)) {
+		++r;
+	}
+	lo = (l < 0) ? -1e6f : std::min((LaneMid(l, u) + me) * 0.5f, me - room);
+	hi = (r >= n) ? 1e6f : std::max((LaneMid(r, u) + me) * 0.5f, me + room);
 }
 
 bool CCircuitAI::LaneHas(int i, const AIFloat3& p, float slack) const
@@ -264,6 +277,46 @@ bool CCircuitAI::LaneHas(int i, const AIFloat3& p, float slack) const
 	LaneEdges(i, p.x * laneWay.x + p.z * laneWay.z, lo, hi);
 	const float at = p.x * laneAcross.x + p.z * laneAcross.z;
 	return (at >= lo - slack) && (at <= hi + slack);
+}
+
+// Who is beside whom, by ally team. Two bases one behind the other are as good as level across the front, and each step of either one's middle
+// changed the lanes over (6 times in 5 minutes, 8v8 01-01): both armies walk a lane's width for it, so it takes a base that much further over
+static std::map<int, std::vector<int>> gLaneOrder;
+
+static void LaneOrder(std::vector<CCircuitAI::SLaneSeat>& seats, std::vector<int>& order, float width)
+{
+	std::sort(seats.begin(), seats.end(), [](const CCircuitAI::SLaneSeat& a, const CCircuitAI::SLaneSeat& b) { return (a.a != b.a) ? (a.a < b.a) : (a.id < b.id); });
+	std::vector<CCircuitAI::SLaneSeat> out;
+	for (int id : order) {
+		for (const auto& s : seats) {
+			if (s.id == id) {
+				out.push_back(s);
+			}
+		}
+	}
+	for (const auto& s : seats) {
+		if (std::find(order.begin(), order.end(), s.id) != order.end()) {
+			continue;
+		}
+		auto it = out.begin();
+		while ((it != out.end()) && (it->a < s.a)) {
+			++it;
+		}
+		out.insert(it, s);
+	}
+	const int n = out.size();
+	for (int pass = 0; pass < n; ++pass) {
+		for (int i = 0; i + 1 < n; ++i) {
+			if (out[i].a > out[i + 1].a + width) {
+				std::swap(out[i], out[i + 1]);
+			}
+		}
+	}
+	seats = out;
+	order.clear();
+	for (const auto& s : seats) {
+		order.push_back(s.id);
+	}
 }
 
 void CCircuitAI::SquadLaneUpdate()
@@ -304,14 +357,19 @@ void CCircuitAI::SquadLaneUpdate()
 		const AIFloat3& h = kv.second;
 		laneSeats.push_back({kv.first, h.x * laneAcross.x + h.z * laneAcross.z, h.x * laneWay.x + h.z * laneWay.z, 0.f, laneFrontU});
 	}
-	std::sort(laneSeats.begin(), laneSeats.end(), [](const SLaneSeat& a, const SLaneSeat& b) { return (a.a != b.a) ? (a.a < b.a) : (a.id < b.id); });
 	// the front line within the map, to either side of the middle
 	const float half = std::min(W * 0.5f / std::max(std::fabs(laneAcross.x), 1e-3f), H * 0.5f / std::max(std::fabs(laneAcross.z), 1e-3f));
 	const float ctr = W * 0.5f * laneAcross.x + H * 0.5f * laneAcross.z;
 	const int n = laneSeats.size();
+	// a front too narrow for a lane each is held together: seats next to each other share one
+	constexpr float LANE_WIDTH_MIN = 900.f;
+	const float front = (WalkFrontLen() > 0.f) ? WalkFrontLen() : 2.f * half;
+	laneCount = std::min(n, std::max(1, int(front / LANE_WIDTH_MIN + 0.5f)));
+	LaneOrder(laneSeats, gLaneOrder[allyTeamId], 2.f * half / n);
 	for (int i = 0; i < n; ++i) {
-		laneSeats[i].front = ctr - half + 2.f * half * (i + 0.5f) / n;
-		const AIFloat3 f = WalkFrontAt((i + 0.5f) / n, laneAcross);
+		const int lane = laneSeats[i].lane = i * laneCount / n;
+		laneSeats[i].front = ctr - half + 2.f * half * (lane + 0.5f) / laneCount;
+		const AIFloat3 f = WalkFrontAt((lane + 0.5f) / laneCount, laneAcross);
 		if (f.x >= 0.f) {
 			laneSeats[i].front = f.x * laneAcross.x + f.z * laneAcross.z;
 			laneSeats[i].frontU = f.x * laneWay.x + f.z * laneWay.z;
@@ -348,7 +406,7 @@ void CCircuitAI::SquadLaneUpdate()
 	}
 	if (left + right != laneDrawn) {
 		laneDrawn = left + right;
-		LOG("apex: lane t=%i f=%i part=%i of=%i pts=%s", teamId, lastFrame, laneMe + 1, n, laneDrawn.c_str());
+		LOG("apex: lane t=%i f=%i part=%i of=%i pts=%s", teamId, lastFrame, me.lane + 1, laneCount, laneDrawn.c_str());
 		const AIFloat3 a = laneAcross * (ctr - W - H) + laneWay * laneFreeU, b = laneAcross * (ctr + W + H) + laneWay * laneFreeU;
 		LOG("apex: lane-free t=%i f=%i from=%i,%i to=%i,%i", teamId, lastFrame, (int)a.x, (int)a.z, (int)b.x, (int)b.z);
 	}
@@ -358,8 +416,9 @@ void CCircuitAI::SquadLaneUpdate()
 float CCircuitAI::LaneShare(float share)
 {
 	SquadLaneUpdate();
-	const float n = laneSeats.size();
-	return (laneMe < 0) ? share : std::min(std::max(share, (laneMe + 0.25f) / n), (laneMe + 0.75f) / n);
+	const float n = std::max(laneCount, 1);
+	const float i = (laneMe < 0) ? 0.f : laneSeats[laneMe].lane;
+	return (laneMe < 0) ? share : std::min(std::max(share, (i + 0.25f) / n), (i + 0.75f) / n);
 }
 
 bool CCircuitAI::IsOwnLane(const AIFloat3& p, float slack)
@@ -1131,6 +1190,7 @@ void CCircuitAI::SquadNetEvent(int topic, const void* data)
 		gAirSeat.erase(skirmishAIId);
 		gPush.erase(skirmishAIId);
 		gLaneAttack.erase(allyTeamId);
+		gLaneOrder.erase(allyTeamId);
 		gGive.erase(skirmishAIId);
 		gBase.erase(skirmishAIId);
 	}
