@@ -1,5 +1,6 @@
-// WHERE THEY WALK IN. Enemy ground army seen on our half is remembered by place, and the busiest places are tower sites
-// (apex_raid_path). A tower there is worth what raiders are destroying deep in the team's ground, by the share of that
+// WHERE THEY WALK IN. Enemy ground army arriving deep in our ground is remembered by place, and the busiest places are tower
+// sites (apex_raid_path). Arrivals, not time spent: standing at the front or shooting at our back is not a way in, and read as
+// one it put the towers in the middle while raiders used the edge (Scylla 8v8). A tower there is worth what raiders are destroying deep in the team's ground, by the share of that
 // traffic its guns meet and the part of a passing group they stop. Front, rim and extractor sites are all placed by what
 // we own, so a path that runs between them was never for sale: three 8v8s lost up to 39k of buildings to light raiders
 // through one edge strip with three towers in it.
@@ -7,8 +8,10 @@ namespace Market {
 
 const float RP_CELL = 512.f;
 const uint RP_TOP = 4;
-array<float> gRpM;    // metal x share of time, over LossTau
-array<float> gRpP;    // share of time anything was there
+const float RP_DEEP = 0.35f;   // the ground whose losses are counted is the ground whose visitors are
+array<float> gRpM;    // metal arrived, fading over LossTau
+array<float> gRpP;    // arrivals, the same
+array<float> gRpWas;  // metal there at the last look
 array<int>   gRpAt;
 int gRpNx = 0, gRpNz = 0, gRpIdx = 0;
 int gRpPubAt = 0, gRpLogAt = 0;
@@ -40,10 +43,12 @@ void RaidPathStep()
 		const uint n = uint(gRpNx * gRpNz);
 		gRpM.resize(n);
 		gRpP.resize(n);
+		gRpWas.resize(n);
 		gRpAt.resize(n);
 		for (uint i = 0; i < n; ++i) {
 			gRpM[i] = 0.f;
 			gRpP[i] = 0.f;
+			gRpWas[i] = 0.f;
 			gRpAt[i] = ai.frame;
 		}
 	}
@@ -51,15 +56,20 @@ void RaidPathStep()
 		gRpIdx = 0;
 	const int c = gRpIdx++;
 	const AIFloat3 p = RpCentre(c);
-	if (OnMap(p) && (Military::ForwardFraction(p) < 0.5f)) {
+	if (OnMap(p) && (Military::ForwardFraction(p) < RP_DEEP)) {
 		float m = ai.GetEnemyArmedCostNear(p, RP_CELL * 0.6f) - ai.GetEnemyAirCostNear(p, RP_CELL * 0.6f);
 		if (m < 0.f)
 			m = 0.f;
 		float k = float(ai.frame - gRpAt[uint(c)]) / 30.f / LossTau();
 		if (k > 1.f)
 			k = 1.f;
-		gRpM[uint(c)] += (m - gRpM[uint(c)]) * k;
-		gRpP[uint(c)] += (((m > 0.f) ? 1.f : 0.f) - gRpP[uint(c)]) * k;
+		gRpM[uint(c)] *= 1.f - k;
+		gRpP[uint(c)] *= 1.f - k;
+		if (m > gRpWas[uint(c)] + 1.f) {
+			gRpM[uint(c)] += m - gRpWas[uint(c)];
+			gRpP[uint(c)] += 1.f;
+		}
+		gRpWas[uint(c)] = m;
 		gRpAt[uint(c)] = ai.frame;
 	}
 	if (ai.frame >= gRpPubAt) {
@@ -67,7 +77,7 @@ void RaidPathStep()
 		DecayLossField();
 		float deep = 0.f;
 		for (uint i = 0; i < gLossPos.length(); ++i) {
-			if (Military::ForwardFraction(gLossPos[i]) < 0.35f)
+			if (Military::ForwardFraction(gLossPos[i]) < RP_DEEP)
 				deep += gLossM[i];
 		}
 		ai.PublishTeamValue("rploss", deep / LossTau());
