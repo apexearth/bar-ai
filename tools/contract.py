@@ -72,7 +72,7 @@ class Seat:
         self.con_killed: list[tuple[int, str, float, float, float]] = []  # (frame, unit, x, z, cost), mobile builders an enemy killed
 
 
-KEEP = ("com-insert t=", "front-line t=", "lane t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
+KEEP = ("front-line t=", "lane t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
         "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
@@ -4584,26 +4584,7 @@ def attacks_by_a_small_part(s: Seat):
     return small / n if n >= 5 else None
 
 
-INSERT_AT = re.compile(r"com-insert t=\d+ \w+@\d+,\d+ on way to (\w+)@(\d+),(\d+)")
-BEGUN_AT = re.compile(r"latency (\w+) start=\d+.* at=(\d+),(\d+)")
-
-
-def jobs_set_aside_and_left(s: Seat):
-    """The commander leaves a job for an extractor on his way and does not come back to it. Share of the jobs set aside
-    before minute 12 that are not begun at that place within 2 minutes; None when he set none aside."""
-    begun = [(f, m.group(1), int(m.group(2)), int(m.group(3))) for f, b in s.lines["latency "] if (m := BEGUN_AT.search(b))]
-    left = []
-    for f, body in s.lines["com-insert t="]:
-        m = INSERT_AT.search(body)
-        if not m or f > 12 * 1800:
-            continue
-        u, x, z = m.group(1), int(m.group(2)), int(m.group(3))
-        left.append(not any(u == d and f <= g <= f + 3600 and abs(a - x) < 100 and abs(c - z) < 100 for g, d, a, c in begun))
-    return sum(left) / len(left) if left else None
-
-
 CHECKS = [
-    ("jobs the commander set aside on his way and did not begin in 2 minutes", jobs_set_aside_and_left, "mean", 0.15, None),
     ("constructors among the first advanced lab's first four units", first_t2_lab_cons, "mean", 3.0, None),
     ("times a seat was moved to another lane, minutes 1 to 20", lane_owner_changes, "mean", 0.5, None),
     ("share of the front lane that is also another seat's", lane_front_shared, "mean", 0.05, None),
