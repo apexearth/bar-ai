@@ -1651,6 +1651,26 @@ int ConFleetHave()
 	return n;
 }
 
+// The share of the metal nobody spends that the build power standing could not take either: metal unspent beside
+// lathe with nothing to do waits for work, and one more hand adds none (154 advanced fliers on one seat, 8v8 01-01)
+int gUplLogAt = 0;
+float UnspentPastLathe()
+{
+	if (ai.GetTunable("apex_con_lathe", TUNE_CON_LATHE) <= 0.f)
+		return 1.f;
+	const float pull = Eco::MPull();
+	const float unspent = Eco::MInc() * SlackFrac();
+	const float cap = BPCapacity();
+	const float spare = (cap > pull) ? (cap - pull) : 0.f;
+	const float s = (unspent > spare) ? ((unspent - spare) / unspent) : 0.f;
+	if (ai.frame >= gUplLogAt) {
+		gUplLogAt = ai.frame + 30 * SECOND;
+		AiLog("apex: con-lathe t=" + ai.teamId + " unspent=" + int(unspent) + " cap=" + int(cap) + " pull=" + int(pull)
+			+ " share=" + formatFloat(s, "", 0, 2) + " cons=" + ConFleetHave() + " advneed=" + PnConsNeedAdv());
+	}
+	return s;
+}
+
 // No new constructor while one we own stands idle (apexearth 2026-09-27:
 // "don't make constructors when we aren't even using the ones we have").
 // ...of the same KIND: an idle bot con cannot do an air con's job, and it held
@@ -3812,8 +3832,10 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 			}
 			if (!Catalog::gFlyer[d])
 				gain -= capG * (1.f - shortK);
-			else
-				gain -= capG * (1.f - ((PnWorkShare(int(d)) > shortK) ? PnWorkShare(int(d)) : shortK));
+			else {
+				const float work = PnWorkShare(int(d)) * UnspentPastLathe();
+				gain -= capG * (1.f - ((work > shortK) ? work : shortK));
+			}
 			claimGain *= shortK;
 			upOnly *= shortK;
 		}
