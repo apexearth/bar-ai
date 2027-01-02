@@ -3623,11 +3623,9 @@ CCircuitDef@ ConOrderForInner(CCircuitUnit@ fac, int line, int slot)
 		// both standing neither made one (pkg3-rc-A9501: one T2 con from minute 14 to 30, no moho finished; t1 four
 		// moho 12 min after T2, the release's seats 6-8). Under the base con floor, walking and flying counted
 		// together, the floor never yields and either plant fills it, one at a time.
-		// ...OR IN A ROW (apex_t2con_run): one at a time gave every other slot to army whatever the need, 4-7 upgrades
-		// waited on one advanced con for 2-4 minutes, and the need already counts the ones in production
 		const bool ceilBare = (ceilNeed > 0) && (ai.GetTunable("apex_con_bare_ceiling", 1.f) > 0.f)
 				&& (float(CeilingConsAny() + CeilingPendAny()) < ai.GetTunable("apex_con_base", TUNE_CON_BASE));
-		const bool ceilOpen = ceilBare ? ((CeilingPendAny() == 0) || (ai.GetTunable("apex_t2con_run", TUNE_T2CON_RUN) > 0.f))
+		const bool ceilOpen = ceilBare ? (CeilingPendAny() == 0)
 				: (!foeOutguns && !ftrOwed && HandIsBest(d, true) && (CeilingConsInFlight() == 0));
 		if ((ceilNeed > 0) && ReachesCeiling(d) && (ai.frame >= gNextT2SkipLog)) {
 			const bool upk = ceilBare || UpkeepFloorPasses(d, fac, slot);

@@ -1244,9 +1244,6 @@ const float TUNE_CON_BASE = 4.38f;
 // [count] -- raiders a seat owes itself beside its first constructors, for two minutes from its first lab.
 const float TUNE_OPEN_RAIDERS = 2.f;
 
-// [toggle 0/1] -- a lab makes the advanced constructors its upgrades need in a row, up to TUNE_CON_BASE, not one between army units.
-const float TUNE_T2CON_RUN = 0.f;
-
 // [x] -- the economy plan aims at this many times today's economic power.
 const float TUNE_ETA_MUL = 12.f;
 
