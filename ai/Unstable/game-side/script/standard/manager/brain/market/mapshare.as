@@ -67,6 +67,43 @@ float TerritoryArmyMul()
 }
 float MapShareMul() { return 1.f + gMsGap; }
 
+// HOW HARD WE ARE PUSHED, 0..1: the part of the ground we held at our most that is gone, and by how much the army seen
+// in our lanes outweighs ours, as a part of all the metal facing off there. What stands is lost to that army unless
+// ours beats it, so this much of every other row's share is army's (two hosted 8v8s lost with army at a quarter of spend)
+int gMsHeldMost = 0;
+int gPushAt = -100000;
+int gPushLogAt = 0;
+float gPushVal = 0.f;
+float PushedShare()
+{
+	if (ai.GetTunable("apex_push_army", TUNE_PUSH_ARMY) <= 0.f)
+		return 0.f;
+	if (ai.frame - gPushAt < 2 * SECOND)
+		return gPushVal;
+	gPushAt = ai.frame;
+	gPushVal = 0.f;
+	if (EcoSeatStrict())   // no army of its own: its metal overflows to those who make it
+		return 0.f;
+	const float lost = (gMsHeldMost > gMsOurs) ? (float(gMsHeldMost - gMsOurs) / float(gMsHeldMost)) : 0.f;
+	float have = 0.f, foe = 0.f;
+	array<Id>@ mates = ai.GetTeamIds();
+	for (uint i = 0; (mates !is null) && (i < mates.length()); ++i) {
+		const int t = int(mates[i]);
+		if (float(ai.frame) - ai.ReadTeamValue(t, "lnat", -1000000.f) > 6.f * SECOND)
+			continue;
+		have += ai.ReadTeamValue(t, "lnhave", 0.f);
+		foe += ai.ReadTeamValue(t, "lnfoe", 0.f);
+	}
+	const float over = ((have > 0.f) && (foe > have)) ? ((foe - have) / (foe + have)) : 0.f;
+	gPushVal = 1.f - (1.f - lost) * (1.f - over);
+	if (ai.frame >= gPushLogAt) {
+		gPushLogAt = ai.frame + 30 * SECOND;
+		AiLog("apex: pushed t=" + ai.teamId + " share=" + formatFloat(gPushVal, "", 0, 2) + " held=" + gMsOurs + "/" + gMsHeldMost
+			+ " lost=" + formatFloat(lost, "", 0, 2) + " have=" + int(have) + " foe=" + int(foe) + " over=" + formatFloat(over, "", 0, 2));
+	}
+	return gPushVal;
+}
+
 // A position's spot, nearest within 64 elmo (the cache want_tech's ally upgrade walk keeps).
 int MsSpotOf(const AIFloat3& in p)
 {
@@ -241,6 +278,8 @@ void MsFinish()
 	gMsHeld = gMsMark;
 	SprFoeFinish();
 	gMsOurs = ours;
+	if (ours > gMsHeldMost)
+		gMsHeldMost = ours;
 	gMsFoe = foe;
 	gMsSpots = int(n);
 	gMsShare = (n > 0) ? float(ours) / float(n) : 0.f;

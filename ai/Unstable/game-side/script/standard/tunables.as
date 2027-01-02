@@ -2185,6 +2185,7 @@ const float TUNE_RAID_MASSIVE_M = 3000.f;
 const float TUNE_RAID_MASSIVE_X = 2.f;
 // 1: every army and wing attacks at once, whatever lane it is in
 const float TUNE_RAID_PATH = 0.f;   // [toggle 0/1] protect_raidpath.as: tower sites where enemy ground army walks in, priced on what it destroys behind them
+const float TUNE_PUSH_ARMY = 0.f;   // [toggle 0/1] mapshare.as: ground lost and being outweighed in our lanes move that share of all spending to army
 const float TUNE_CON_LATHE = 0.f;   // [toggle 0/1] production.as: metal nobody spends buys a flying constructor only past what the build power standing could spend
 const float TUNE_LANE_ATTACK = 0.f;   // [toggle 0/1] C++ SquadNet: one lane attacks with the army every other lane can spare
 const float TUNE_ATTACK_NOW = 0.f;

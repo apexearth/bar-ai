@@ -172,6 +172,12 @@ float TargetShare(Cat c)
 		}
 		for (int i = 0; i < int(CATS); ++i)
 			gTgtShare[i] = (sum > 0.f) ? (gTgtShare[i] / sum) : 0.f;
+		const float pushed = Market::PushedShare();
+		if (pushed > 0.f) {
+			for (int i = 0; i < int(CATS); ++i)
+				gTgtShare[i] *= 1.f - pushed;
+			gTgtShare[int(ARMY)] += pushed;
+		}
 	}
 	return gTgtShare[int(c)];
 }
