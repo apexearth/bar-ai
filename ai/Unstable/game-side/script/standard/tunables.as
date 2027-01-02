@@ -1247,6 +1247,9 @@ const float TUNE_OPEN_RAIDERS = 2.f;
 // [x] -- the economy plan aims at this many times today's economic power.
 const float TUNE_ETA_MUL = 12.f;
 
+// [toggle 0/1] -- the commander goes back to the job he set aside for an extractor on his way.
+const float TUNE_COM_BACK = 0.f;
+
 // [count] -- basic air constructors kept once an air lab stands, one in the
 //   queue at a time so the other air keeps coming. See docs/tunables.md.
 

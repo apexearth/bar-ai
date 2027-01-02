@@ -5642,10 +5642,40 @@ PnProj@ PnWalkJob(CCircuitUnit@ u)
 // ...SO HE TAKES THEM AS HE GOES (his 12-21): an extractor near his road is an insertion, not a new job. It delays the
 // job he walks to by the detour and its own lathe, at that job's gain a second; it brings the extractor's income
 // forward by the time until the soonest constructor could stand there. Taken when the second outweighs the first.
+array<int> gCwU, gCwD;       // the job set aside for an extractor on the way: his id, its def
+array<AIFloat3> gCwP;
+// The detour is priced as a delay of the job he walks to, so he goes back to it.
+void ComWalkBack(CCircuitUnit@ u)
+{
+	const int at = gCwU.find(int(u.id));
+	if ((at < 0) || !PnFree(u))
+		return;
+	const int d = gCwD[at];
+	const AIFloat3 pos = gCwP[at];
+	gCwU.removeAt(at);
+	gCwD.removeAt(at);
+	gCwP.removeAt(at);
+	PnProj@ j = null;
+	for (uint k = 0; (k < gPn.length()) && (j is null); ++k) {
+		PnProj@ m = gPn[k];
+		if (!m.gone && (m.t is null) && (int(m.w.def.id) == d) && (m.w.pos.distance2D(pos) < 100.f))
+			@j = m;
+	}
+	const float road = (j is null) ? 0.f : PnRoad(u, j);
+	IUnitTask@ t = (road > 0.f) ? PnGive(u, j, false, road) : null;
+	if (t !is null)
+		aiBuilderMgr.AssignTask(u, t);
+	AiLog(Factory::T() + "apex: com-back t=" + ai.teamId + " " + Catalog::Def(d).GetName() + "@" + int(pos.x) + "," + int(pos.z)
+		+ " open=" + ((j is null) ? 0 : 1) + " road=" + formatFloat(road, "", 0, 2) + " given=" + ((t is null) ? 0 : 1));
+}
+
 void ComWalkInsert()
 {
+	const bool back = ai.GetTunable("apex_com_back", TUNE_COM_BACK) > 0.f;
 	for (uint i = 0; i < gWorkers.length(); ++i) {
 		CCircuitUnit@ u = gWorkers[i];
+		if (back)
+			ComWalkBack(u);
 		PnProj@ j = PnWalkJob(u);
 		if (j is null)
 			continue;
@@ -5689,6 +5719,11 @@ void ComWalkInsert()
 		if (wi >= 0)
 			j.hands.removeAt(wi);
 		aiBuilderMgr.AssignTask(u, t);
+		if (back && (gCwU.find(int(u.id)) < 0)) {
+			gCwU.insertLast(int(u.id));
+			gCwD.insertLast(int(j.w.def.id));
+			gCwP.insertLast(j.w.pos);
+		}
 		++gPnWalkSwapN;
 		AiLog(Factory::T() + "apex: com-insert t=" + ai.teamId + " mex@" + int(best.w.pos.x) + "," + int(best.w.pos.z) + " on way to "
 			+ j.w.def.GetName() + "@" + int(j.w.pos.x) + "," + int(j.w.pos.z) + " detour=" + int(bestDet) + "s other=" + int(bestA)
