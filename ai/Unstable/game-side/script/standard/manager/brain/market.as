@@ -63,6 +63,7 @@
 #include "market/liveban.as"        // apex_live_not_ban: site judgements read live or priced, never held on a clock
 #include "market/ecoseat.as"        // the strict eco seat: what its hands and labs may take while it grows
 #include "market/teamtech.as"       // one seat techs and hands out advanced cons; the others price their own lab down
+#include "market/ecogift.as"        // the eco seat sends its spare metal to the allies who are short
 #include "market/teamgant.as"       // a middle seat hosts the team's first gantry; the others pay what it is short
 #include "market/stuck.as"          // the stuck-builder watchdog: no progress, no movement
 #include "market/floor.as"          // the job ledger, the value ranking, the never-idle floor

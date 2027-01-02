@@ -1,0 +1,202 @@
+{
+ "about": "30 Dragons, their base under a few light anti-air towers, one strong ground group with anti-air well off the line",
+ "passes": "the fleet kills most of the base and does not fly home with targets left",
+ "map": "Comet Catcher Remake 1.8",
+ "seconds": 420,
+ "sides": "Cortex,Armada",
+ "los": "global",
+ "units": [
+  {
+   "side": 0,
+   "def": "corcrwh",
+   "n": 30,
+   "at": [
+    "s0",
+    0,
+    0
+   ],
+   "spacing": 150,
+   "order": "ai"
+  },
+  {
+   "side": 0,
+   "def": "coraap",
+   "n": 1,
+   "at": [
+    "s0",
+    -500,
+    300
+   ],
+   "spacing": 140,
+   "order": "ai"
+  },
+  {
+   "side": 0,
+   "def": "corfus",
+   "n": 3,
+   "at": [
+    "s0",
+    -500,
+    -300
+   ],
+   "spacing": 220,
+   "order": "ai"
+  },
+  {
+   "side": 1,
+   "def": "armafus",
+   "n": 2,
+   "at": [
+    "s1",
+    500,
+    0
+   ],
+   "spacing": 300,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armfus",
+   "n": 5,
+   "at": [
+    "s1",
+    300,
+    500
+   ],
+   "spacing": 220,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armmoho",
+   "n": 6,
+   "at": [
+    "s1",
+    0,
+    -400
+   ],
+   "spacing": 250,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armadvsol",
+   "n": 12,
+   "at": [
+    "s1",
+    -100,
+    300
+   ],
+   "spacing": 120,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armmmkr",
+   "n": 8,
+   "at": [
+    "s1",
+    500,
+    -500
+   ],
+   "spacing": 120,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armnanotc",
+   "n": 10,
+   "at": [
+    "s1",
+    0,
+    0
+   ],
+   "spacing": 80,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armalab",
+   "n": 1,
+   "at": [
+    "s1",
+    -200,
+    -200
+   ],
+   "spacing": 140,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armavp",
+   "n": 1,
+   "at": [
+    "s1",
+    -200,
+    0
+   ],
+   "spacing": 140,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armrl",
+   "n": 6,
+   "at": [
+    "s1",
+    -300,
+    0
+   ],
+   "spacing": 350,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armflak",
+   "n": 1,
+   "at": [
+    "s1",
+    200,
+    100
+   ],
+   "spacing": 140,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armbanth",
+   "n": 6,
+   "at": [
+    "c",
+    600,
+    -3200
+   ],
+   "spacing": 250,
+   "order": "hold"
+  },
+  {
+   "side": 1,
+   "def": "armaak",
+   "n": 8,
+   "at": [
+    "c",
+    600,
+    -3200
+   ],
+   "spacing": 120,
+   "order": "hold"
+  }
+ ],
+ "expect": [
+  {
+   "killed:armfus": [
+    ">=",
+    4
+   ],
+   "alive_frac0": [
+    ">=",
+    0.5
+   ]
+  }
+ ]
+}

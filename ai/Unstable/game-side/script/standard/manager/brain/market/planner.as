@@ -32,6 +32,7 @@ final class PnProj {
 	int handPsAt = -1000000;
 	float sv = 0.f;     // the project's worth on the base's scale
 	float svA = 0.f;    // the part of it that is army: what its lathe lets the army share buy
+	float genK = 1.f;   // a generator's share against the better one it delays (GenRivalShare)
 	float rowM = 1.f;   // its row's weight with it bought (PnRowMultFor)
 	float eta = 1.0e9f; // the ladder's time to target with this project first (economy kinds)
 	int etaAt = 0;      // the frame it was priced
@@ -1787,12 +1788,79 @@ float PnWorthInRow(PnProj@ p, int g)
 	return ((bk > 0.f) && (p.w.value < bk)) ? (p.w.value / bk) : 1.f;
 }
 
+// A SMALL GENERATOR DELAYS THE BETTER ONE. Against a target minutes away every start scores 0.96-0.97, so the nearest won:
+// one seat placed 34 advanced solars and no fusion by minute 21, its fusion paying back a third sooner. A generator
+// that one of our hands could better on both counts, seconds of our economy per energy and energy per cell, scores the
+// share of that time it is worth. A vent is another question, and a larger reactor is not beaten on its ground.
+array<int> gGrDef;
+array<float> gGrSec, gGrCell;
+int gGrAt = -1;
+int gGrLogAt = 0;
+
+float GenSecPerE(int d)
+{
+	return StepSec(d, Catalog::gCostM[d], EcoPowerM(), 0.f, EffBP(0.f), EtaEnergyAvail()) / Catalog::gMakeE[d];
+}
+
+void GenRivalFill()
+{
+	if ((gGrAt >= 0) && (ai.frame < gGrAt + 5 * SECOND))
+		return;
+	gGrAt = ai.frame;
+	gGrDef.resize(0);
+	gGrSec.resize(0);
+	gGrCell.resize(0);
+	const array<int>@ own = OwnedDefs();
+	for (uint i = 0; i < own.length(); ++i) {
+		const int b = own[i];
+		if ((gOwnCount[b] <= 0) || !Catalog::gMobile[b] || !Catalog::gBuilder[b])
+			continue;
+		const array<int>@ mk = Catalog::BuildsOf(b);
+		for (uint j = 0; j < mk.length(); ++j) {
+			const int d = mk[j];
+			if (!Catalog::gAvailable[d] || Catalog::gMobile[d] || (Catalog::gMakeE[d] <= 0.f) || (Catalog::gAreaCells[d] <= 0)
+				|| Catalog::gNeedGeo[d] || (gGrDef.find(d) >= 0))
+				continue;
+			gGrDef.insertLast(d);
+			gGrSec.insertLast(GenSecPerE(d));
+			gGrCell.insertLast(Catalog::gMakeE[d] / float(Catalog::gAreaCells[d]));
+		}
+	}
+}
+
+float GenRivalShare(PnProj@ p)
+{
+	if ((p.w.kind != WK_ENERGY) || (p.w.def is null) || ((p.t !is null) && !p.t.IsDead())
+		|| (ai.GetTunable("apex_gen_rival", TUNE_GEN_RIVAL) <= 0.f))
+		return 1.f;
+	GenRivalFill();
+	const int at = gGrDef.find(int(p.w.def.id));
+	if (at < 0)
+		return 1.f;
+	float best = gGrSec[at];
+	int by = -1;
+	for (uint i = 0; i < gGrDef.length(); ++i) {
+		if ((gGrCell[i] > gGrCell[at]) && (gGrSec[i] < best)) {
+			best = gGrSec[i];
+			by = gGrDef[i];
+		}
+	}
+	const float share = (gGrSec[at] > 0.f) ? (best / gGrSec[at]) : 1.f;
+	if ((by >= 0) && (ai.frame >= gGrLogAt)) {
+		gGrLogAt = ai.frame + 30 * SECOND;
+		AiLog(Factory::T() + "apex: gen-rival t=" + ai.teamId + " " + p.w.def.GetName() + " by=" + Catalog::Def(by).GetName()
+			+ " share=" + formatFloat(share, "", 0, 2) + " P=" + int(EcoPowerM()) + " bp=" + int(EffBP(0.f)));
+	}
+	return share;
+}
+
 void PnScaleOne(PnProj@ p)
 {
 	const int g = PnGroup(p.w.kind, p.w.spotId);
 	if (p.w.value > gPnBest[g])
 		gPnBest[g] = p.w.value;
 	p.rowM = PnRowMultOwn(p, g);
+	p.genK = GenRivalShare(p);
 	if (g == int(Brain::ARMY)) {
 		p.sv = (p.w.kind == WK_PLANT) ? (p.svA * PnContactShare(p, g)) : p.svA;
 		if ((p.w.kind == WK_PLANT) && (p.eta < ETA_BIG) && (gPnEtaMin < ETA_BIG) && (p.eta > 0.f))
@@ -1802,7 +1870,7 @@ void PnScaleOne(PnProj@ p)
 		p.sv = ((p.w.kind == WK_TECH) && ((p.t is null) || p.t.IsDead()) && PnTechRunning(p))
 				? PnUnlockSv(p, p.eta)
 				: ((g == int(Brain::DEFENCE)) ? (p.rowM * PnEtaRef(0.f) / p.eta * PnWorthInRow(p, g))
-					: (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) + p.svA));
+					: (PnRowTime(p.rowM, PnEtaRef(0.f), gPnEtaBase, p.eta) * p.genK + p.svA));
 	}
 	// A QUESTION IS READ ON ITS OWN SCALE, BUT NEVER ABOVE WHAT THE ECONOMY'S BEST BUYS PER METAL: the row weight spends the
 	// row's share and the value ranks within the question (a radar 59 set the tower's scale at 0.2-0.4 and defence held 8%
@@ -5565,7 +5633,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 	const float armyS = armyG ? 0.f
 			: ((before > 0.f) ? (p.svA * before / (w.mCost + tc)) : p.svA);
 	const float s0 = onLadder ? ((armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS))
-			: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS)) + armyS + p.dep)
+			: (PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + riskS) * p.genK)) + armyS + p.dep)
 			: ((before > 0.f) ? (p.sv * before / (w.mCost + tc)) : p.sv);
 	if (!help) {
 		// A START SLOWS THE WORK ALREADY OPEN by the part of its bill the bank does not cover, over what the
@@ -5636,7 +5704,7 @@ float PnScoreRaw(PnProj@ p, CCircuitUnit@ unit, const AIFloat3 &in at, float spe
 				? (PnNanoHandsRatio(w, myBP, walk + hold + dOpen) * PnBuildShare() * gPnRunSv) : 0.f;
 		if (onLadder)
 			return PnStartFed(p, myBP, (armyG ? (p.rowM * PnEtaRef(wait) / (p.eta + wait + hold + dOpen + riskS) + PnPlantEco(p, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS))
-					: PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS)) + armyS + p.dep + nanoH);
+					: (PnRowTime(p.rowM, PnEtaRef(wait), gPnEtaBase + wait, p.eta + wait + hold + dOpen + riskS) * p.genK)) + armyS + p.dep + nanoH);
 		tc += dOpen * gPnOwedHands * w.walkSlope;
 		// the queue is every start's wait, on the ladder or off it; only what this start holds back is its own
 		const float late = (baseS + gPnQueueS) / (baseS + gPnQueueS + hold);
@@ -6375,6 +6443,7 @@ void PnPriceNext(PnProj@ q, PnProj@ from)
 	q.etaN = from.etaN;
 	q.etaAt = from.etaAt;
 	q.rowM = from.rowM;
+	q.genK = from.genK;
 	q.svA = from.svA;
 	q.dep = from.dep;
 	q.svAN = from.svAN;

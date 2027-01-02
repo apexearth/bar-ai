@@ -1179,6 +1179,21 @@ void CAttackTask::FindTarget()
 		strongMem = still;
 	}
 	const float sqStrongBase = strongMem ? strongPos.SqDistance2D(basePos) : 0.f;
+	// A ground squad meets that group on the way to anything farther out. Aircraft meet it only where the straight
+	// flight passes its anti-air: 37 Dragons turned home from a base with little of it, one group refused for them all.
+	const bool flies = cdef->IsAbleToFly();
+	auto pastStrong = [&](const AIFloat3& to) -> bool {
+		if (!flies) {
+			return to.SqDistance2D(basePos) >= sqStrongBase;
+		}
+		const float dx = to.x - pos.x, dz = to.z - pos.z;
+		const float len2 = dx * dx + dz * dz;
+		const float k = (len2 > 1.f)
+				? std::min(1.f, std::max(0.f, ((strongPos.x - pos.x) * dx + (strongPos.z - pos.z) * dz) / len2)) : 0.f;
+		const AIFloat3 pass(pos.x + k * dx, 0.f, pos.z + k * dz);
+		// flying off from inside its reach is leaving it
+		return (k > 0.f) && (pass.SqDistance2D(strongPos) < SQUARE(strongR));
+	};
 
 	// THE WHOLE THREAT AROUND A TARGET (his 10-13: "they don't consider the entire threat around
 	// that target"): a ball the clustering cut in pieces read as several small groups, each
@@ -1240,7 +1255,7 @@ void CAttackTask::FindTarget()
 			}
 			continue;
 		}
-		if (strongMem && !atFocus(group.pos) && (group.pos.SqDistance2D(basePos) >= sqStrongBase)) {
+		if (strongMem && !atFocus(group.pos) && pastStrong(group.pos)) {
 			countGroupNear(group, NR_STRONG);
 			continue;
 		}
@@ -1491,8 +1506,10 @@ void CAttackTask::FindTarget()
 	}
 	// A stronger group that can already hit us is not walked past to a target
 	// beyond it (docs/doctrine.md: never throw the army at a superior force; concentrate).
-	CEnemyInfo* const dropped = outgunnedNear ? bestTarget : nullptr;
-	if (outgunnedNear) {
+	// Aircraft fly round it; asked again here, as a target listed before that group was picked without it.
+	const bool turnBack = outgunnedNear && !(flies && (bestTarget != nullptr) && !pastStrong(bestTarget->GetPos()));
+	CEnemyInfo* const dropped = turnBack ? bestTarget : nullptr;
+	if (turnBack) {
 		bestTarget = nullptr;
 		if (frame >= nextDropLog) {
 			nextDropLog = frame + FRAMES_PER_SEC * 10;

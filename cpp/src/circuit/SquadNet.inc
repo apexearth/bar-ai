@@ -39,7 +39,7 @@ const char* SqOption(int, const char* key)
 
 namespace circuit {
 
-struct SLanePush { float unseen = 1.f; int seen[6] = {-1, -1, -1, -1, -1, -1}; bool isOn = false; bool isGo = false; int at = 0; int since = 0; int logAt = 0; int n = 0; };
+struct SLanePush { float unseen = 1.f; int seen[6] = {-1, -1, -1, -1, -1, -1}; bool isOn = false; bool hasLane = false; bool isGo = false; int at = 0; int since = 0; int logAt = 0; int n = 0; };
 static std::map<int, SLanePush> gPush;  // by AI id
 // units given and not yet seen to be gone: a game may refuse a gift, and then they must be ours again
 struct SGiveState { bool isOff = false; std::map<int, int> sent; };
@@ -1028,7 +1028,11 @@ static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 		p.isGo = true;  // all out: no lane stands
 		return;
 	}
-	if (!p.isOn || (ai->laneMe < 0) || (frame < p.at)) {
+	p.hasLane = ai->laneMe >= 0;
+	if (!p.hasLane) {
+		p.isGo = false;  // a lane drawn later starts as standing
+	}
+	if (!p.isOn || !p.hasLane || (frame < p.at)) {
 		return;
 	}
 	p.at = frame + FRAMES_PER_SEC * 4;
@@ -1175,11 +1179,12 @@ static void UpdateLanePush(CCircuitAI* ai, int frame, SLanePush& p)
 	}
 }
 
-// While a lane stands, its pools do not leave in small parties (StockFight.inl)
+// While a lane stands, its pools do not leave in small parties (StockFight.inl). A seat with no lane has none to hold:
+// lanes need two seats, and in a 1v1 no pool ever left (14 Centurions stood 900 from a base of two light towers)
 bool IsLaneStanding(int aiId)
 {
 	auto it = gPush.find(aiId);
-	return (it != gPush.end()) && it->second.isOn && !it->second.isGo;
+	return (it != gPush.end()) && it->second.isOn && it->second.hasLane && !it->second.isGo;
 }
 
 void CCircuitAI::SquadNetEvent(int topic, const void* data)

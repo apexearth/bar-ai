@@ -1445,6 +1445,9 @@ const float TUNE_LADDER_YIELDS = 1.f;   // [toggle 0/1] decide.as CategoryDraw: 
 const float TUNE_ECO_SEAT_T3 = 0.f;   // [toggle 0/1] ecoseat.as EcoSeatT3: past half its growth target the eco seat builds the team's gantry and its T3 (his 10-26)
 const float TUNE_ECO_SEAT2_SHARE = 0.33f;   // [0.33/0.5/1] army.as EcoRoleTargetM: the second eco seat grows to this share of the first's target (his 10-31: a half eco)
 const float TUNE_ECO_SEATS = 1.f;   // [1/2] how many of the most sheltered seats play eco (his 10-25: 2 on bigger maps, 1 on smaller)
+const float TUNE_ECO_GIFT = 0.f;   // [toggle 0/1] ecogift.as: the eco seat sends metal it will not draw in 30 s to allies who are short
+const float TUNE_FIGHT_WHOLE = 0.f;   // [toggle 0/1] StockFight.inl: a fight weighs their whole group against all of ours that arrives with the squad
+const float TUNE_GEN_RIVAL = 0.f;   // [toggle 0/1] planner.as: a generator scores the share of the time the better one a hand of ours could build is worth
 const float TUNE_ECO_SEAT_STRICT = 1.f;  // the growing eco seat's hands and labs take only economy (+AA while air kills us); see docs/tunables.md
 
 // GANTRY_AFFORD_S [seconds] -- the gantry's affordability horizon, over TEAM

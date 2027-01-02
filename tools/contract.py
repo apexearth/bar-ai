@@ -74,7 +74,8 @@ class Seat:
 
 KEEP = ("budget army=", "com-idle t=", "front-line t=", "lane t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
-        "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
+        "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "atk-front ", "raid-refused ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
+        "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "stock-pick ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
         "lrpc-focus ", "armynet t=", "com-withdraw t=", "NUKE VOLLEY ", "bomb spread ", "def-refuse ", "plot-drop ",
         "volley window closed", "volley landed", "volley complete", "nukemath t=", "escort-diag ", "fightcensus ", "unbuildable t=",
@@ -1284,6 +1285,14 @@ def tech_start_income_neg(s: Seat):
 
 SUPPORT_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:rad|nanotc\w*) ")
 GEN_E = re.compile(r"^placed t=\d+ (?:arm|cor|leg)(?:solar|wind|adsol|advsol|tide)\w* ")
+
+
+def small_generators_mid(s: Seat):
+    """Advanced solars, solars and winds go on being built by the dozen while no fusion is started. Small generators
+    placed in minutes 12-22; None when the game ended before minute 22."""
+    if max((f for f, _ in s.lines["placed t="]), default=0) < 21 * 1800:
+        return None
+    return float(sum(1 for f, b in s.lines["placed t="] if 12 * 1800 <= f <= 22 * 1800 and GEN_E.match(b)))
 
 
 def support_before_gen4(s: Seat):
@@ -4368,6 +4377,31 @@ def eco_seat_t2_minute(s: Seat):
     got = [f for f, b in s.lines["placed t="] for m in [PLACED_DEF.match(b)] if m and ADV_T.match(m.group(1))]
     return (min(got) if got else last) / 1800.0
 
+REFUSED_E = re.compile(r"raid-refused t=\d+ (\w+) x(\d+)")
+FRONT_E = re.compile(r"lead=(\w+) n=(\d+) .*?back=(-?\d+)")
+
+
+def air_fleet_sent_back(s: Seat):
+    """A fleet of armed aircraft is pulled back from the enemy because one of their groups is too strong, though it can
+    fly round it, and the enemy gets the time to build anti-air. Times a flying squad of five or more was pulled back
+    by more than 300 or its raid gave up at the target; None for a seat that never had such a fleet."""
+    got = [(int(m.group(2)), int(m.group(3))) for _f, b in s.lines["atk-front "]
+           for m in [FRONT_E.search(b)] if m and int(m.group(2)) >= 5 and _air(m.group(1))[0]]
+    gave = [1 for _f, b in s.lines["raid-refused "] for m in [REFUSED_E.search(b)]
+            if m and int(m.group(2)) >= 5 and _air(m.group(1))[0]]
+    return float(sum(1 for _n, back in got if back > 300) + len(gave)) if got or gave else None
+
+
+PICK_E = re.compile(r"stock-pick t=\d+ n=(\d+) .*?target=(\S+?)@.*?walks=(\d) .*?dBase=(-?\d+) baseR=(\d+)")
+
+
+def small_pools_go_alone(s: Seat):
+    """Small groups of army leave alone for a fight away from home and die one after the other. Share of the sampled
+    target choices beyond our base's defence range, at enemy units that move, made by a pool of three or fewer."""
+    got = [int(m.group(1)) for _f, b in s.lines["stock-pick "] for m in [PICK_E.search(b)]
+           if m and m.group(2) != "-" and m.group(3) == "1" and int(m.group(4)) > int(m.group(5))]
+    return sum(1 for n in got if n <= 3) / len(got) if len(got) >= 10 else None
+
 
 def eco_seat_fusions(s: Seat):
     """The economy seat gets its fusions late: with its metal kept for economy and its labs reclaimed to pay for them,
@@ -4622,6 +4656,9 @@ CHECKS = [
     ("light guns after m25", light_guns_late, "mean", 1.0, 2.0),
     ("eco seat ground towers before minute 17", eco_seat_guns, "mean", 2.0, 5.0),
     ("economy seat: army ordered while growing, k metal", eco_seat_army_ordered, "mean", 2.0, 2.0),
+    ("air fleets pulled back from a target", air_fleet_sent_back, "mean", 0.5, 0.0),
+    ("fights away from home picked by three units or fewer", small_pools_go_alone, "mean", 0.05, None),
+    ("small generators placed, min 12-22", small_generators_mid, "mean", 2.0, None),
     ("eco seat fusions by minute 15", eco_seat_fusions, "mean", -5.0, -4.0),
     ("economy seat's own buildings sold and built again, by min 15", eco_seat_sold_rebought, "mean", 1.0, None),
     ("minute the economy seat's first advanced factory stood", eco_seat_t2_minute, "mean", 1.0, None),

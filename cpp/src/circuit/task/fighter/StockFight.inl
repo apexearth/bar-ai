@@ -45,6 +45,16 @@ using namespace terrain;
 
 namespace {
 
+// how near a fight a unit of theirs stands to join it
+constexpr float JOIN_R = 2200.f;
+
+// how far from a fight ours may stand and still be there when this squad is: no farther than the squad itself, with
+// slack so that closing in does not drop the ones it counted on
+float ArriveRadius(const AIFloat3& from, const AIFloat3& to)
+{
+	return std::max(JOIN_R, std::ceil(from.distance2D(to) / 500.f) * 500.f + 1000.f);
+}
+
 // their repair that reaches a point: build speed (health per second = speed * target health / target build time)
 // and the health standing in the units that give it
 struct SRepairGrid {
@@ -552,6 +562,7 @@ void CAttackTask::StockFindTarget()
 	std::unordered_map<int, float> burnOf;
 	int pickWeak = 0, pickLane = 0;
 	float pickWeakMax = 0.f;
+	const bool isWhole = circuit->GetTunable("apex_fight_whole", 0.f) > 0.f;
 	for (unsigned i = 0; i < groups.size(); ++i) {
 		const CEnemyManager::SEnemyGroup& group = groups[i];
 		const bool isOverpowered = maxPower * 0.125f > group.influence;
@@ -574,14 +585,20 @@ void CAttackTask::StockFindTarget()
 			continue;
 		}
 		const float distBE = group.pos.distance2D(basePos);  // Base to Enemy distance
-		const float scale = std::min(distBE / sqOBDist, 1.f);
+		// BARb divides a distance by a squared one, so an enemy group weighs next to nothing and none is ever refused.
+		// Counted whole: their group against all of ours that stands nearer to it than this squad.
+		const float scale = isWhole ? std::min(SQUARE(distBE) / std::max(sqOBDist, 1.f), 1.f) : std::min(distBE / sqOBDist, 1.f);
+		float sidePower = maxPower;
+		if (isWhole && (maxPower <= group.influence * scale)) {
+			sidePower = std::max(maxPower, static_cast<CMilitaryManager*>(manager)->GetSidePowerAt(group.pos, ArriveRadius(pos, group.pos)));
+		}
 		// seat-local: stock BARb verbatim, the switch's whole point -- except a counter of theirs offered on the team
 		// board (his 12-10), which is fought when the fight pays (UnlockPays) and ranks nearer by what it unlocks
-		if (((maxPower <= group.influence * scale) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE)
+		if (((sidePower <= group.influence * scale) && (inflMap->GetInfluenceAt(group.pos) < INFL_SAFE)
 				&& !UnlockPays(group.units, group.cost, maxPower, group.influence * scale))
 			|| !terrainMgr->CanMobileReachAt(area, group.pos, highestRange))
 		{
-			if (maxPower <= group.influence * scale) {
+			if (sidePower <= group.influence * scale) {
 				++pickWeak;
 				pickWeakMax = std::max(pickWeakMax, group.influence * scale);
 			}
@@ -1246,6 +1263,29 @@ bool CDefendTask::StockFindTarget()
 	CEnemyInfo* bestTarget = nullptr;
 	float minSqDist = std::numeric_limits<float>::max();
 	int fixedPassed = 0;
+	int wholePassed = 0, wholeJoined = 0;
+	// A POOL OF THREE WEIGHED ONE ENEMY, NOT THE GROUP IT STANDS IN, and went alone: two thirds of the sampled picks
+	// were three units or fewer. Those of its group near enough to join are weighed against all of ours that can be
+	// there by then: the grouping is map-wide, and a lone raider in the base can be filed with their main army.
+	struct SWhole { float scale; std::vector<std::pair<AIFloat3, float>> units; };
+	std::vector<SWhole> wholes;
+	std::unordered_map<int, size_t> groupOf;
+	if (circuit->GetTunable("apex_fight_whole", 0.f) > 0.f) {
+		for (const CEnemyManager::SEnemyGroup& g : circuit->GetEnemyManager()->GetEnemyGroups()) {
+			SWhole w{0.f, {}};
+			float sum = 0.f;
+			for (const ICoreUnit::Id eId : g.units) {
+				groupOf[eId] = wholes.size();
+				CEnemyInfo* e = circuit->GetEnemyInfo(eId);
+				if (e != nullptr) {
+					w.units.emplace_back(e->GetPos(), e->GetInfluence());
+					sum += e->GetInfluence();
+				}
+			}
+			w.scale = (sum > 0.f) ? (g.influence / sum) : 0.f;
+			wholes.push_back(std::move(w));
+		}
+	}
 
 	// trial: with the side's map a defence squad leans on it too, among the enemies BARb would let it answer
 	float places[3 * 128];
@@ -1290,6 +1330,26 @@ bool CDefendTask::StockFindTarget()
 				++fixedPassed;
 			}
 			continue;
+		}
+
+		const auto whole = groupOf.find(enemy->GetId());
+		if (whole != groupOf.end()) {
+			const SWhole& w = wholes[whole->second];
+			float theirs = 0.f;
+			for (const auto& u : w.units) {
+				if (u.first.SqDistance2D(ePos) < SQUARE(JOIN_R)) {
+					theirs += u.second * w.scale;
+				}
+			}
+			if (checkPower <= theirs) {
+				// the home odds are the side's too
+				const float homeOdds = (maxPower > 0.f) ? (checkPower / maxPower) : 1.f;
+				if (militaryMgr->GetSidePowerAt(ePos, ArriveRadius(pos, ePos)) * homeOdds <= theirs) {
+					++wholePassed;
+					continue;
+				}
+				++wholeJoined;
+			}
 		}
 
 		const float elevation = map->GetElevationAt(ePos.x, ePos.z);
@@ -1373,12 +1433,12 @@ bool CDefendTask::StockFindTarget()
 		pickLogAt = circuit->GetLastFrame() + FRAMES_PER_SEC * 20;
 		const CCircuitDef* bd = (bestTarget != nullptr) ? bestTarget->GetCircuitDef() : nullptr;
 		const AIFloat3 tp = (bestTarget != nullptr) ? AIFloat3(bestTarget->GetPos()) : AIFloat3(-1.f, 0.f, -1.f);
-		circuit->LOG("apex: stock-pick t=%i n=%u pow=%.1f at=%.0f,%.0f target=%s@%.0f,%.0f walks=%i thr=%.1f dBase=%.0f baseR=%.0f towersPassed=%i",
+		circuit->LOG("apex: stock-pick t=%i n=%u pow=%.1f at=%.0f,%.0f target=%s@%.0f,%.0f walks=%i thr=%.1f dBase=%.0f baseR=%.0f towersPassed=%i wholePassed=%i wholeJoined=%i",
 				circuit->GetTeamId(), (unsigned)units.size(), maxPower, pos.x, pos.z,
 				(bd != nullptr) ? bd->GetDef()->GetName() : "-", tp.x, tp.z,
 				((bd == nullptr) || bd->IsMobile()) ? 1 : 0,
 				(bestTarget != nullptr) ? threatMap->GetThreatAt(tp) : 0.f,
-				(bestTarget != nullptr) ? basePos.distance2D(tp) : -1.f, baseRange, fixedPassed);
+				(bestTarget != nullptr) ? basePos.distance2D(tp) : -1.f, baseRange, fixedPassed, wholePassed, wholeJoined);
 	}
 	if (bestTarget != nullptr) {
 		SetTarget(bestTarget);

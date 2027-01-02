@@ -261,7 +261,8 @@ bool IFighterTask::IsRetreatWorth(CCircuitUnit* unit, float health)
 {
 	CCircuitAI* circuit = manager->GetCircuit();
 	CCircuitDef* cdef = unit->GetCircuitDef();
-	if (cdef->IsAbleToFly() || cdef->IsRoleComm() || (circuit->GetTunable("apex_retreat_worth", 1.f) <= 0.f)) {
+	// a hovering gunship is weighed like the rest: 26 of 27 Dragons of one game died alone on the way home at half health
+	if (cdef->IsPlane() || cdef->IsRoleComm() || (circuit->GetTunable("apex_retreat_worth", 1.f) <= 0.f)) {
 		return true;
 	}
 	const int frame = circuit->GetLastFrame();
