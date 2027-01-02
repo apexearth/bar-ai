@@ -72,7 +72,7 @@ class Seat:
         self.con_killed: list[tuple[int, str, float, float, float]] = []  # (frame, unit, x, z, cost), mobile builders an enemy killed
 
 
-KEEP = ("front-line t=", "lane t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
+KEEP = ("budget army=", "com-idle t=", "front-line t=", "lane t=", "atk-arrive t=", "dgun held t=", "com-death t=", "exec t=", "pn-leave t=", "decide t=", "ring-trim ", "congift ", "air run scored", "air run end", "peeled ", "metal cur=", "request new ",
         "facqueue takes ", "facqueue lines=", "placed t=", "latency ", "con-letgo ",
         "unit-destroyed ", "bomb drop ", "defmeasured-stat ", "ecoseat-stat ", "aathreat-stat ", "nnair-go gunships", "unstick-nudge ", "frontline perim",
         "com-pos ", "armyest t=", "AA PANIC", "standout t=", "calib-build ", "airevery-stat ", "air ", "prodrank fac=",
@@ -872,6 +872,31 @@ def con_share_of_plant_metal_by_10(s: Seat):
     if tot <= 0:
         return None
     return sum(s.cost.get(u, 0.0) for f, u, _fac in s.built if f <= 10 * 1800 and EARLY_CON.match(u)) / tot
+
+
+BUDGET_ROWS = re.compile(r"(army|def|aa)=([-\d.]+)/([-\d.]+)")
+BUDGET_RAW = re.compile(r" raw=([-\d.]+)/([-\d.]+)/([-\d.]+)/([-\d.]+)/([-\d.]+)")
+COM_IDLE = re.compile(r"min=(\d+) idleS=([\d.]+)")
+
+
+def military_spend_short_of_target(s: Seat):
+    """The economy is bought while the army, guns and anti-air are owed. Mean over the minutes from 4 on of the share
+    of spending the military rows aim at less the share they got, counting only minutes short of it. None before
+    five such readings."""
+    gap = []
+    for f, body in s.lines["budget army="]:
+        rows = BUDGET_ROWS.findall(body)
+        if f < 4 * 1800 or len(rows) < 3 or not BUDGET_RAW.search(body):
+            continue
+        d = sum(float(w) for _n, _h, w in rows[:3]) - sum(float(h) for _n, h, _w in rows[:3])
+        gap.append(max(d, 0.0))
+    return sum(gap) / len(gap) if len(gap) >= 5 else None
+
+
+def commander_idle_seconds_by_4(s: Seat):
+    """The commander stands with no job while there is work. Seconds a minute over the first four minutes."""
+    v = [float(m.group(2)) for _f, b in s.lines["com-idle t="] if (m := COM_IDLE.search(b)) and int(m.group(1)) <= 4]
+    return sum(v) / len(v) if len(v) >= 3 else None
 
 
 def cons_short_of_foe_at_5(s: Seat):
@@ -4688,6 +4713,8 @@ CHECKS = [
     ("constructors and resurrection bots lost by minute 20, share of those made", walkers_lost_share_by_20, "mean", 0.10, None),
     ("resurrection bots lost by minute 20, share of those made", rez_bots_lost_share_by_20, "mean", 0.10, None),
     ("constructors, share of plant metal by minute 10", con_share_of_plant_metal_by_10, "mean", 0.05, None),
+    ("military spending short of its target, share of all spending", military_spend_short_of_target, "mean", 0.03, None),
+    ("commander idle in the first four minutes, seconds a minute", commander_idle_seconds_by_4, "mean", 1.0, None),
     ("constructors made by minute 5, short of the opponent", cons_short_of_foe_at_5, "mean", 0.5, None),
     ("metal of buildings and constructors killed by minute 8", home_killed_by_8, "mean", 200.0, None),
     ("metal of buildings the foe's bombers killed by minute 26 beyond ours", bombed_short_of_foe_by_26, "mean", 300.0, None),

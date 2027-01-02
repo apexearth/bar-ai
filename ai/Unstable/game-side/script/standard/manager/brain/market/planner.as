@@ -5061,6 +5061,11 @@ int gPnHurryN = 0;
 bool PnHurryOn() { return ai.GetTunable("apex_pn_hurry", TUNE_PN_HURRY) > 0.f; }
 void PnHoldNote(CCircuitUnit@ unit)
 {
+	if (!PnHurryOn())
+		return;
+	// with no round running the hand waits for one to begin, and an unchanged plan begins none for PN_STAND
+	if ((gPnPhase == 0) && (gPnSub == 0))
+		gPnUsed = true;
 	const int i = gPnHeldUid.find(int(unit.id));
 	if (i >= 0) {
 		gPnHeldAt[i] = ai.frame;
@@ -5076,7 +5081,7 @@ int PnSliceEvery()
 	float held = 0.f, all = 0.f;
 	for (uint i = 0; i < gPnHeldUid.length(); ) {
 		CCircuitUnit@ u = ai.GetTeamUnit(Id(gPnHeldUid[i]));
-		if ((u is null) || (ai.frame - gPnHeldAt[i] > 2 * SECOND)) {
+		if ((u is null) || (ai.frame - gPnHeldAt[i] > 2 * SECOND) || !PnFree(u)) {
 			gPnHeldUid.removeAt(i);
 			gPnHeldAt.removeAt(i);
 			continue;
