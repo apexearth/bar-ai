@@ -578,6 +578,15 @@ is on its page; uncommitted code is in `patches/`. This index is generated (`too
 | 2026-11-16 | [lrpc_melee + lrpc_army after review 2: director holds guns, own-fire guard](lrpc/2026-11-16-lrpc-melee-lrpc-army-after-review-2-director-holds-guns-own-.md) | 6 | 0-0 | 0-0 | - | lrpc_army (on): 4 and 12 Hammers killed (was 10/6/12/15). lrpc_melee: Warriors lost 12 and 7 with the battery on, 12 and 12 off; Hammers all dead in 62/45 s on, 82/70 s off. No sign of own fire. 2+2 runs: direction. |
 | 2026-11-16 | [lrpc_army: the battery on an encroaching army (focus on vs off)](lrpc/2026-11-16-lrpc-army-the-battery-on-an-encroaching-army-focus-on-vs-off.md) | 4 | 0-0 | 0-0 | - | After the fix: focus on killed 5 and 12 of 16 Hammers, focus off 0 and 0 (fusions 8/8 both). The cannons still die: 16 Hammers vs 4 unescorted guns. 2+2 runs: direction, needs a long game. |
 
+## opening
+
+| date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
+|---|---|---|---|---|---|---|
+| 2027-01-02 | [Tower target not cut by past attacks](opening/2027-01-02-tower-target-not-cut-by-past-attacks.md) | 2 | 0-0 | 0-2 | x1.02 | No clear change: towers by minute 4 2 and 8 against 10 and 3; the defence row stays 5-7 points under from minute 4 to 8 either way. The cut is not the cause on this map. |
+| 2027-01-02 | [The commander waited for the planner: no-wait trial](opening/2027-01-02-the-commander-waited-for-the-planner-no-wait-trial.md) | 12 | 0-0 | 4-8 | x0.87 | Kept as a trial. Idle in minute 1 4.4 s to 0.3 s; at minute 8 extractors 40.2 to 43.8, towers 19.5 to 22.8, income 137 to 154, army 6.8k to 7.0k; AI time level. Plant share on top: towers 26.8, army 6.2k. Four seeds, a direction only; full games next. |
+| 2027-01-02 | [On-the-way extractors: none, as today, or back to the job](opening/2027-01-02-on-the-way-extractors-none-as-today-or-back-to-the-job.md) | 8 | 0-0 | 1-7 | x0.62 | Rejected both. None: extractors at 4 min 17.5 to 8.8, army at 10 min 11.1k to 6.7k. Going back: towers at 8 min 19.5 to 24.5, army 6.8k to 5.5k. |
+| 2027-01-02 | [A tower carries the walk to it](opening/2027-01-02-a-tower-carries-the-walk-to-it.md) | 6 | 0-0 | 3-3 | x0.91 | Rejected. gwb (each hand at its own rate, 4 seeds): idle bank 555 to 210, towers at 4 min 4.2 to 6.0, but extractors at 4 min 18 to 14 and army at 8 min 7.0k to 5.9k: the walk out is also how the commander reaches the extractors he takes on the way. |
+
 ## perf
 
 | date | batch | games | W-L | timeouts w-l | income at 20 | verdict |
