@@ -3751,6 +3751,7 @@ float PnGunStop(int gd)
 string gPnGuardTrace = "";
 // The extractors and the economy this round's guard offers are priced on, taken once; the pass then prices one
 // extractor a step.
+int gPmgAltN = 0;   // cheaper guns offered beside the richest, this game
 int gPmgD = -1, gPmgN = 0, gPmgCov = 0, gPmgG0 = 0, gPmgV0 = 0;
 float gPmgH = 900.f, gPmgGrowK = 0.f, gPmgP = 0.f, gPmgNow = 0.f;
 float gPmgBG = 0.f, gPmgBHz = 0.f, gPmgBM = 0.f, gPmgBT = 0.f, gPmgBV = 0.f, gPmgBDs = 0.f, gPmgBDh = 0.f, gPmgBB = 0.f;
@@ -3797,6 +3798,7 @@ void PnMexGuardRow(const uint q0)
 	PnArmFill();
 	const float now = gPmgNow, H = gPmgH, growK = gPmgGrowK, P = gPmgP;
 	const array<int>@ mexDefs = gPmgMexDefs;
+	const bool guardAlts = ai.GetTunable("apex_guard_alts", TUNE_GUARD_ALTS) > 0.f;
 	int mexD = -1;
 	for (uint q = q0; (q < q0 + 1) && (q < gPmgAt.length()); ++q) {
 		const AIFloat3 at = gPmgAt[q];
@@ -3838,6 +3840,7 @@ void PnMexGuardRow(const uint q0)
 		const array<int>@ guardGuns = PnLineGuns();
 		const float raidK = PnSpotWave(Catalog::gCostM[d]) * PfTowerKill(d) / Catalog::gCostM[d];
 		Want c;
+		array<Want@> alts;
 		float bldKept = 0.f, gain = 0.f;
 		string tr = "";
 		const uint nGuns = (guardGuns.length() > 0) ? guardGuns.length() : 1;
@@ -3879,12 +3882,30 @@ void PnMexGuardRow(const uint q0)
 				bldKept = bldG;
 				c.keptM = (sG * lost + bldG) * stopG;
 			}
+			if (guardAlts && (cg.value > 0.f)) {
+				cg.keptM = (sG * lost + bldG) * stopG;
+				alts.insertLast(WantCopy(cg));
+			}
 		}
 		if ((gain <= 0.f) && (++gPmgG0 > 0))
 			continue;
 		if ((c.value <= 0.f) && (++gPmgV0 > 0))
 			continue;
 		PnOffer(WantCopy(c), PN_ASK, -1, PN_GUARD_STEP);
+		// THE GUNS FOR ONE SPOT ARE ALTERNATIVES AT DIFFERENT PRICES: with the dearest alone on the list the spot stood bare
+		// for as long as that gun could not be paid for. A cheaper one is offered too when nothing cheaper still beats it.
+		for (uint a = 0; a < alts.length(); ++a) {
+			if (alts[a].mCost >= c.mCost)
+				continue;
+			bool beaten = false;
+			for (uint b = 0; (b < alts.length()) && !beaten; ++b)
+				beaten = (b != a) && (alts[b].mCost <= alts[a].mCost) && ((alts[b].value > alts[a].value)
+						|| ((alts[b].value == alts[a].value) && (b < a)));
+			if (!beaten) {
+				PnOffer(alts[a], PN_ASK, -1, PN_GUARD_STEP);
+				++gPmgAltN;
+			}
+		}
 		++gPmgN;
 		if (c.def !is null) {
 			const int pk = gPnGuardPick.find(c.def.GetName());
@@ -3913,7 +3934,7 @@ void PnMexGuardsEnd()
 		gPnGuardLogAt = ai.frame + 30 * SECOND;
 		AiLog("apex: pn-mexguard t=" + ai.teamId + " def=" + Catalog::Def(gPmgD).GetName() + " bare=" + gPmgN + "/" + gPmgAt.length() + " cov=" + gPmgCov + "[r" + int(MexCoverR(r)) + gPmgCovS + "]" + " g0=" + gPmgG0 + " v0=" + gPmgV0
 				+ " bestGain=" + formatFloat(gPmgBG, "", 0, 2) + " lost=" + formatFloat(gPmgBHz, "", 0, 2) + " bld=" + formatFloat(gPmgBB, "", 0, 2) + " m=" + int(gPmgBM) + " t=" + int(gPmgBT) + " dispS=" + int(gPmgBDs) + " dispH=" + int(gPmgBDh) + " v=" + formatFloat(gPmgBV * 1000.f, "", 0, 1)
-				+ " picks=" + PnGuardPicks());
+				+ " alts=" + gPmgAltN + " picks=" + PnGuardPicks());
 		AiLog("apex: pn-guntrace t=" + ai.teamId + " " + gPnGuardTrace);
 		gPnGuardPick.resize(0);
 		gPnGuardPickN.resize(0);

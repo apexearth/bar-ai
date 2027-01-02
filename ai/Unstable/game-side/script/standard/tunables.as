@@ -1250,6 +1250,9 @@ const float TUNE_ETA_MUL = 12.f;
 // [toggle 0/1] -- the commander goes back to the job he set aside for an extractor on his way.
 const float TUNE_COM_BACK = 0.f;
 
+// [toggle 0/1] -- an extractor asks for its cheaper guards beside the richest one.
+const float TUNE_GUARD_ALTS = 0.f;
+
 // [count] -- basic air constructors kept once an air lab stands, one in the
 //   queue at a time so the other air keeps coming. See docs/tunables.md.
 
