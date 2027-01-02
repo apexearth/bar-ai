@@ -2190,6 +2190,7 @@ const float TUNE_RAID_MASSIVE_X = 2.f;
 const float TUNE_RAID_PATH = 0.f;   // [toggle 0/1] protect_raidpath.as: tower sites where enemy ground army walks in, priced on what it destroys behind them
 const float TUNE_AA_OWED = 0.f;   // [toggle 0/1] budget.as: what anti-air turrets leave of their share is the army's to spend, as with ground guns
 const float TUNE_PLANT_SHARE = 0.f;   // [toggle 0/1] planner.as: a plant is fed the share of energy it would draw beside the other builds, not what they leave over
+const float TUNE_NEXT_HAND = 0.f;   // [toggle 0/1] planner.as: the job a hand would leave a frame for waits only until our next hand comes free
 const float TUNE_PN_HURRY = 0.f;   // [toggle 0/1] planner.as: a planning round runs sooner by the share of our build power standing by for it
 const float TUNE_PUSH_ARMY = 0.f;   // [toggle 0/1] mapshare.as: ground lost and being outweighed in our lanes move that share of all spending to army
 const float TUNE_CON_LATHE = 0.f;   // [toggle 0/1] production.as: metal nobody spends buys a flying constructor only past what the build power standing could spend

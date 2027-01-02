@@ -7173,7 +7173,43 @@ void PnRealEnd(PnProj@ p, const string &in how)
 // STAYING DELAYS THE OTHER JOB, IT DOES NOT FORFEIT IT: what leaving buys is q done that much sooner than if this hand
 // finishes p first and then goes, the same currency as PnStay's delay to p. Priced at q's whole worth, a lone hand left
 // a 53% extractor for another (Mithril eco game: 142 of 161 failed extractors followed a leave).
-float PnLeaveGain(CCircuitUnit@ u, PnProj@ p, PnProj@ q, float alt)
+// Seconds until q stands if u stays on p: the soonest any other hand of ours ends its job, walks to q and builds it.
+float PnNextHandS(CCircuitUnit@ u, PnProj@ p, PnProj@ q, float qWork)
+{
+	float best = -1.f;
+	const float mInc = Eco::MInc();
+	for (uint i = 0; i < gPn.length(); ++i) {
+		PnProj@ r = gPn[i];
+		if ((r is p) || (r is q) || (r.t is null) || r.t.IsDead() || (r.hands.length() == 0))
+			continue;
+		const float bp = PnCrewBP(r, null) + PnRingBP(r);
+		if (bp <= 0.f)
+			continue;
+		const int rd = int(r.w.def.id);
+		const float left = 1.f - Requests::Progress(r.t);
+		float build = Catalog::gBuildTime[rd] * left / bp;
+		const float feed = (mInc > 0.1f) ? ((Catalog::gCostM[rd] * left - Eco::MCur()) / mInc) : 0.f;
+		if (build < feed)
+			build = feed;
+		for (uint h = 0; h < r.hands.length(); ++h) {
+			CCircuitUnit@ w = ai.GetTeamUnit(Id(r.hands[h]));
+			if ((w is null) || (w is u) || !w.circuitDef.CanBuild(q.w.def))
+				continue;
+			const int wd = int(w.circuitDef.id);
+			const float sp = Catalog::gSpeed[wd];
+			if ((sp <= 1.f) || (Catalog::gBuildPower[wd] <= 0.f))
+				continue;
+			const float walk = PnAtFrame(r, w) ? 0.f : (w.GetPos(ai.frame).distance2D(r.w.pos) / sp);
+			const float s = walk + build + r.w.pos.distance2D(q.w.pos) / sp + qWork / Catalog::gBuildPower[wd];
+			if ((best < 0.f) || (s < best))
+				best = s;
+		}
+	}
+	return best;
+}
+
+int gPnNextHandN = 0;
+float PnLeaveGain(CCircuitUnit@ u, PnProj@ p, PnProj@ q, float alt, float stay)
 {
 	const int ud = int(u.circuitDef.id);
 	const float sp = Catalog::gSpeed[ud];
@@ -7194,7 +7230,16 @@ float PnLeaveGain(CCircuitUnit@ u, PnProj@ p, PnProj@ q, float alt)
 		}
 	}
 	const float tLeave = u.GetPos(ai.frame).distance2D(q.w.pos) / sp + qBuild;
-	const float tStay = gStayOnS + p.w.pos.distance2D(q.w.pos) / sp + qBuild;
+	float tStay = gStayOnS + p.w.pos.distance2D(q.w.pos) / sp + qBuild;
+	// WHAT WAITS FOR THIS HAND WAITS ONLY FOR THE NEXT ONE FREE: priced as waiting until the whole frame stood, a lone
+	// hand left an advanced lab at 0-9% for a light tower (15 of 54 advanced labs dropped, v0.5.30 4 of 40)
+	if ((tStay > tLeave) && (alt * (tStay - tLeave) / tStay > stay) && (ai.GetTunable("apex_next_hand", TUNE_NEXT_HAND) > 0.f)) {
+		const float tNext = PnNextHandS(u, p, q, Catalog::gBuildTime[qd] * qLeft);
+		if ((tNext >= 0.f) && (tNext < tStay)) {
+			tStay = tNext;
+			++gPnNextHandN;
+		}
+	}
 	gLvTStay = tStay;
 	gLvTLeave = tLeave;
 	if (tStay <= tLeave)
@@ -7223,7 +7268,7 @@ void PnReleaseOne(uint i)
 			const float stay = PnStay(p, u, q);
 			const float altFull = alt;
 			gLvTStay = 0.f;
-			alt = PnLeaveGain(u, p, q, alt);
+			alt = PnLeaveGain(u, p, q, alt, stay);
 			// staying keeps the frame the pay this hand's lathe draws to it, as joining it would
 			if ((alt <= stay) || (alt <= PnShortShare() * p.sv)) {
 				if (ai.frame >= gPnStayLogAt) {
@@ -7888,7 +7933,7 @@ void PnLog()
 		types += " " + Catalog::Def(gPnUd[i]).GetName() + "x" + gOwnCount[gPnUd[i]];
 	AiLog(Factory::T() + "apex: planner t=" + ai.teamId + " open mex=" + nMex + " up=" + nUp + " other=" + nAsk
 		+ " running=" + nRun + " unframed=" + nBare + " crewless=" + nIdle + " etaMin=" + int(gPnEtaMin) + " tech=" + tech + " | starts=" + gPnStart + " helps=" + gPnHelp + " hand=" + gPnHand + " short=" + formatFloat(PnShortShare(), "", 0, 2) + " lean=" + gPnLeanFlip + "/" + gPnLeanPick + " none=" + gPnNone
-		+ " refused=" + gPnRefused + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " use=" + formatFloat(gPnArmyUse, "", 0, 2) + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
+		+ " refused=" + gPnRefused + " nextHand=" + gPnNextHandN + " allyGone=" + gPnAllyGone + " teamShared=" + gScShared + " road=" + gPnRoad + " use=" + formatFloat(gPnArmyUse, "", 0, 2) + " unreach=" + gPnUnreachN + " unsafe=" + gPnUnsafeN + " evade=" + gPnEvade + " done=" + gPnDone + " orphan=" + gPnOrphan + " failed=" + gPnFailed + " pushed=" + gPnPushN + " left=" + gPnLeft + " handoff=" + gPnHandoff + " fallDrop=" + gPnFallDropN + " released=" + gPnBare + " owed=" + int(gPnOwedM) + "m/" + int(gPnQueueS) + "s buildM=" + formatFloat(gPnBuildM, "", 0, 1) + " cons=" + formatFloat(gPnConHaveH, "", 0, 1) + "/" + formatFloat(gPnConNeedH, "", 0, 1) + " | share eco=" + formatFloat(gPnMult[int(Brain::ECONOMY)], "", 0, 2) + " bp=" + formatFloat(gPnMult[int(Brain::BUILDPOWER)], "", 0, 2) + " def=" + formatFloat(gPnMult[int(Brain::DEFENCE)], "", 0, 2) + " aa=" + formatFloat(gPnMult[int(Brain::AIRDEF)], "", 0, 2) + " army=" + formatFloat(gPnMult[int(Brain::ARMY)], "", 0, 2) + "(cap " + formatFloat(gPnArmyCap, "", 0, 1) + "/" + formatFloat(gPnArmyNeed, "", 0, 1) + " spare " + formatFloat(gPnArmySpare, "", 0, 1) + " con " + formatFloat(gPnArmyConShare, "", 0, 2) + ")" + " | income=" + formatFloat(Eco::MInc(), "", 0, 1)
 		+ " spendE=" + formatFloat(SpendRatioE(), "", 0, 1) + " locked=" + formatFloat(LockedM(Eco::MInc(), Eco::EInc() - ConvUseE() - UpkeepDrainE(), SpendRatioE()), "", 0, 1)
 		+ " |hands" + types + " |top" + top);
 	{
