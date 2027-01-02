@@ -5052,9 +5052,64 @@ int PnPlanKey()
 	}
 	return k;
 }
+// Hands standing by for the round are build power it costs: the larger their share of ours, the sooner the same work is
+// done. At one slice in ten frames a round took 7-12 s in the opening and the commander stood 4-9 s a minute for it.
+array<int> gPnHeldUid;
+array<int> gPnHeldAt;
+float gPnRoundLenS = 0.f;
+int gPnHurryN = 0;
+bool PnHurryOn() { return ai.GetTunable("apex_pn_hurry", TUNE_PN_HURRY) > 0.f; }
+void PnHoldNote(CCircuitUnit@ unit)
+{
+	const int i = gPnHeldUid.find(int(unit.id));
+	if (i >= 0) {
+		gPnHeldAt[i] = ai.frame;
+		return;
+	}
+	gPnHeldUid.insertLast(int(unit.id));
+	gPnHeldAt.insertLast(ai.frame);
+}
+int PnSliceEvery()
+{
+	if ((gPnHeldUid.length() == 0) || !PnHurryOn())
+		return PN_SLICE_EVERY;
+	float held = 0.f, all = 0.f;
+	for (uint i = 0; i < gPnHeldUid.length(); ) {
+		CCircuitUnit@ u = ai.GetTeamUnit(Id(gPnHeldUid[i]));
+		if ((u is null) || (ai.frame - gPnHeldAt[i] > 2 * SECOND)) {
+			gPnHeldUid.removeAt(i);
+			gPnHeldAt.removeAt(i);
+			continue;
+		}
+		held += Catalog::gBuildPower[int(u.circuitDef.id)];
+		++i;
+	}
+	if (held <= 0.f)
+		return PN_SLICE_EVERY;
+	for (uint i = 0; i < gWorkers.length(); ++i) {
+		if (gWorkers[i] !is null)
+			all += Catalog::gBuildPower[int(gWorkers[i].circuitDef.id)];
+	}
+	const float share = (all > held) ? (held / all) : 1.f;
+	++gPnHurryN;
+	return 1 + int(float(PN_SLICE_EVERY - 1) * (1.f - share) + 0.5f);
+}
+// seconds to the end of the round: past its usual length it is as likely to run as long again as it already has
+float PnRoundRestS()
+{
+	if ((gPnPhase == 0) && (gPnSub == 0))
+		return gPnRoundLenS;
+	const float el = float(ai.frame - gPnRoundAt) / float(SECOND);
+	const float r = (gPnRoundLenS > el) ? (gPnRoundLenS - el) : (el - gPnRoundLenS);
+	return (r > 0.3f) ? r : 0.3f;
+}
+
 void PlannerWork()
 {
-	if ((gPnRound > 0) && ((ai.frame + ai.skirmishAIId) % PN_SLICE_EVERY != 0))
+	// the first round runs whole: spent before the commander and the spots are known, it lists nothing and the next one is sliced
+	if ((gPnRound == 0) && (ai.frame < PN_TICK) && ((gWorkers.length() == 0) || (gAllSpots.length() == 0)) && PnHurryOn())
+		return;
+	if ((gPnRound > 0) && ((ai.frame + ai.skirmishAIId) % PnSliceEvery() != 0))
 		return;
 	const double end = ai.ClockUs() + PN_SLICE_US;
 	while (true) {
@@ -5184,9 +5239,10 @@ void PlannerWork()
 				gPnPhase = 0;
 				gPnCur = 0;
 				gPnEndAt = ai.frame;
+				gPnRoundLenS = float(ai.frame - gPnRoundAt) / float(SECOND);
 				if (gPnRound % 15 == 1)
 					AiLog("apex: pn-round t=" + ai.teamId + " n=" + gPnRound + " sec=" + formatFloat(float(ai.frame - gPnRoundAt) / float(SECOND), "", 0, 1)
-						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + " same=" + gPnSameN + "/" + gPnKeyN + PnWalkLog());
+						+ " projects=" + gPn.length() + " src=" + PnSrcCount() + " same=" + gPnSameN + "/" + gPnKeyN + " hurry=" + gPnHurryN + PnWalkLog());
 				PnLog();
 			}
 			Perf::Add("pn.release", _p);
@@ -5391,11 +5447,20 @@ float PnPlantFedDraw(int d, float &out draw)
 	const float own = Catalog::gCostE[d];
 	const float taken = (bank > 0.f) ? ((bank < own) ? bank : own) : 0.f;
 	const float free = PnENet() - taken / lk;
-	const float fed = (free <= 0.f) ? 0.f : ((free >= draw) ? 1.f : (free / draw));
+	float fed = (free <= 0.f) ? 0.f : ((free >= draw) ? 1.f : (free / draw));
+	// Everything on a lathe is paid at one pace, so a plant beside other builds runs at the supply over all the draws. Read
+	// as what the builds under way leave over, a seat whose lab was shot had no plant to order for 80 s on 1,040 metal.
+	if (ai.GetTunable("apex_plant_share", TUNE_PLANT_SHARE) > 0.f) {
+		const float supply = Eco::EInc() + EMakeInFlight() - taken / lk;
+		const float pull = EPullSmooth();
+		const float sh = (supply > 0.f) ? (supply / (((pull > 0.f) ? pull : 0.f) + draw)) : 0.f;
+		fed = (sh < 1.f) ? sh : 1.f;
+	}
 	if ((fed < 1.f) && (ai.frame >= gPnPlantFedAt)) {
 		gPnPlantFedAt = ai.frame + 10 * SECOND;
 		AiLog(Factory::T() + "apex: pn-plant-fed t=" + ai.teamId + " " + Catalog::Def(d).GetName() + " fed=" + formatFloat(fed, "", 0, 2)
-			+ " free=" + formatFloat(free, "", 0, 1) + " draw=" + formatFloat(draw, "", 0, 1) + " bank=" + int(bank) + " own=" + int(own));
+			+ " free=" + formatFloat(free, "", 0, 1) + " draw=" + formatFloat(draw, "", 0, 1) + " bank=" + int(bank) + " own=" + int(own)
+			+ " eInc=" + int(Eco::EInc()) + " pull=" + int(EPullSmooth()));
 	}
 	return fed;
 }
@@ -7338,6 +7403,8 @@ bool PnPlanStale(CCircuitUnit@ unit, PnProj@ pick)
 	float restS = gPnPubLenS - float(ai.frame - gPnPubAt) / float(SECOND);
 	if (restS < 2.f)
 		restS = 2.f;
+	if (PnHurryOn())
+		restS = PnRoundRestS();
 	if (off * tripS <= restS)
 		return false;
 	++gPnWaitStale;
@@ -7358,8 +7425,13 @@ bool PnUnpricedNearer(CCircuitUnit@ unit, PnProj@ pick)
 	for (uint i = 0; i < gPn.length(); ++i) {
 		PnProj@ q = gPn[i];
 		if ((q.born == gPnRound) && (q.t is null) && !q.gone && unit.circuitDef.CanBuild(q.w.def) && OnMap(q.w.pos)
-				&& (at.distance2D(q.w.pos) < d))
-			return true;
+				&& (at.distance2D(q.w.pos) < d)) {
+			if (!PnHurryOn())
+				return true;
+			const float sp = Catalog::gSpeed[int(unit.circuitDef.id)];
+			if ((sp > 1.f) && ((d - at.distance2D(q.w.pos)) / sp > PnRoundRestS()))
+				return true;
+		}
 	}
 	return false;
 }
@@ -7410,12 +7482,14 @@ IUnitTask@ PlannerAssign(CCircuitUnit@ unit)
 		if ((tries == 0) && (p !is null) && !help && PnPlanStale(unit, p)) {
 			gPnHoldUid = int(unit.id);
 			gPnHoldAt = ai.frame;
+			PnHoldNote(unit);
 			return null;
 		}
 		if ((tries == 0) && (p !is null) && !help && PnUnpricedNearer(unit, p)) {
 			++gPnWaitPrice;
 			gPnHoldUid = int(unit.id);
 			gPnHoldAt = ai.frame;
+			PnHoldNote(unit);
 			if (ai.frame >= gPnWaitPriceLogAt) {
 				gPnWaitPriceLogAt = ai.frame + 30 * SECOND;
 				AiLog("apex: pn-waitprice t=" + ai.teamId + " n=" + gPnWaitPrice + " by=" + unit.circuitDef.GetName()

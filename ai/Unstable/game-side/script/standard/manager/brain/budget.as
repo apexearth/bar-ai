@@ -310,11 +310,17 @@ void BudgetHoldNoteOrder(float m, bool hands)
 }
 
 // Army and defence are one obligation: what the ground guns leave of their share is the army's to spend, not the
-// economy's.
+// economy's. The same for the anti-air row: it counts turrets only, and the mobile half of that answer is army.
 float ArmyOwedShare()
 {
-	const float left = TargetShare(DEFENCE) - ShareOf(DEFENCE);
-	return TargetShare(ARMY) + ((left > 0.f) ? left : 0.f);
+	float left = TargetShare(DEFENCE) - ShareOf(DEFENCE);
+	if (left < 0.f)
+		left = 0.f;
+	if (ai.GetTunable("apex_aa_owed", TUNE_AA_OWED) > 0.f) {
+		const float aa = TargetShare(AIRDEF) - ShareOf(AIRDEF);
+		left += (aa > 0.f) ? aa : 0.f;
+	}
+	return TargetShare(ARMY) + left;
 }
 
 float BudgetHoldMult(Cat c)
